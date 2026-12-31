@@ -92,7 +92,7 @@ A `scroll` directly inside a bounded `column` scrolls on its own. When a flex wr
 
 On iOS and Android, the default `viewport-fit="auto"` lays out routes inside the safe area and leaves `env(safe-area-inset-top)` at 0. Omit extra padding on an ordinary route. To draw behind the bars and read the [window insets](styles.md#safe-areas-and-layout-regions) with `env()`, set `viewport-fit="cover"` on the root element. `env()` measures the window, so it leaves out the navigation bar that a route's `header` makes. To start a route's content below that bar, write `padding-top="var(--exact-safe-area-inset-top)"` on the route.
 
-On native hosts, `var(--exact-safe-area-inset-top)` measures the remaining overlap at this box. It reads zero if the route has already cleared the bar, the box is below the safe edge or a `scroll` above it has taken the inset. To supply your own top padding, set `-exact-safe-area-ignore="container top"` on the route. The web ignores this setting and inherits the inset from the document unless a box overrides it. In a test, `prefer safe-area "47 0 34 0"` sets the top inset to 47 and the bottom to 34.
+On native hosts, `var(--exact-safe-area-inset-top)` measures the remaining overlap at this box. It reads zero if the route has already cleared the bar, the box is below the safe edge or a `scroll` above it has taken the inset. To supply your own top padding, set `-exact-safe-area-ignore="container top"` on the route. The web ignores this setting and inherits the inset from the document unless a box overrides it. The `top`, `right`, `bottom`, `left` and margins of an absolute box measure the overlap of its containing block instead, so `bottom="calc(12px + var(--exact-safe-area-inset-bottom, 0px))"` keeps a floating button 12 points above the home indicator. In a test, `prefer safe-area "47 0 34 0"` sets the top inset to 47 and the bottom to 34.
 
 For a feed that scrolls under a floating bar and the status bar, put `-exact-safe-area-ignore="container top"` on the [document scroller](navigation.md#going-back) itself. This lets the feed add the window inset once with `env(safe-area-inset-top)`, even inside a horizontal carousel.
 
@@ -493,7 +493,7 @@ component About:
 
 ### `exact check` passes and a control is missing
 
-`exact check` without a host checks the language and the hosts that `app.json` names under `host`. If the check passes, it lists any hosts that it left out. One of those can still refuse a control, as Android and Windows do with `input type="color"`.
+`exact check` without a host checks the language and the hosts that `app.json` names under `host`. If the check passes, it lists any hosts that it left out. One of those can still refuse a control, as Android does with `input type="color"`.
 
 Name each host you ship, as in `"host": {"web": {}, "linux": {}}`, or check one with `exact check linux`. Then compare your controls with [Which control each host draws](controls.md#which-control-each-host-draws).
 

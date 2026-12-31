@@ -66,6 +66,39 @@ pub(super) fn resolve_action_prop<const DATA: bool, const SELECT: u32>(
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// Whether dispatching this input can observe the last published layout.
+    #[cfg(not(exact_core_no_std))]
+    pub fn handler_reads_layout(&self, target: SlotId, kind: EventKind) -> bool {
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        if state.action_hook.is_some() {
+            return true;
+        }
+        if !state.layout_reads.any {
+            return false;
+        }
+        #[cfg(exact_list_selection)]
+        if const { SELECT & crate::WINDOWS != 0 }
+            && kind == EventKind::Press
+            && self.row_selection(target).is_some_and(|row| row.editing())
+        {
+            return true;
+        }
+        // A large plan can have thousands of actions. Inspect only the
+        // handlers that receive input and retain their answers for this mount.
+        let node = (self.node_site(target)).and_then(|site| self.plan.nodes.get(site.0 as usize));
+        // The payload of a message can select any of the node's message handlers.
+        node.is_some_and(|node| {
+            (node.handlers.iter().map(|id| self.plan.handler(id)))
+                .filter(|handler| handler.event == kind)
+                .any(|handler| {
+                    *state.layout_actions[handler.action.0 as usize]
+                        .get_or_init(|| LayoutReads::action(&self.plan, handler.action))
+                })
+        })
+    }
+
     pub(super) fn press_invocation(
         &self,
         target: SlotId,
@@ -122,12 +155,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn dispatch_terminal_key(
         &mut self,
         target: SlotId,
+        event: EventKind,
         chord: &str,
         record: impl FnOnce() -> Value,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let missing = ActionError::Event(EventError::UnknownTarget(target));
         self.sampled(None, missing, |s| {
-            let (action, mut args, context) = s.invocation(target, EventKind::Key, None)?;
+            let (action, mut args, context) = s.invocation(target, event, None)?;
             args.push(Value::str(chord));
             if args.len() < s.plan.action(action).params.len as usize {
                 args.push(record());
@@ -277,6 +311,11 @@ impl<'a> Call<'a> {
                 .map_err(|e| ActionError::argument(e, plan.str(row.name), name))?;
         }
         Ok(Self(id, args))
+    }
+
+    /// The decoder checked the action and the count of arguments.
+    pub(super) fn within(id: ActionsId, args: &'a [Value]) -> Self {
+        Self(id, args)
     }
 }
 

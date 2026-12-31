@@ -475,6 +475,7 @@ pub struct Flow {
     cell_styles: Vec<u32>,
     atomics: Vec<(u32, AtomicCell)>,
     pub(crate) has_paint_positions: bool,
+    pub(crate) has_non_text: bool,
     pub(crate) space_or_hyphen_shapes: Vec<u32>,
     /// An out-of-flow box has its place in the paragraph.
     pub(crate) has_place: bool,
@@ -631,6 +632,7 @@ impl Flow {
         }
         self.has_paint_positions |= cell.is_outside_line_breaking();
         self.has_place |= cell.is_place();
+        self.has_non_text |= !cell.is_text();
         self.text.push(ch);
         if matches!(tag, TAG_TAB | TAG_SOFT_HYPHEN) {
             self.space_or_hyphen_shapes.push(
@@ -673,6 +675,10 @@ impl Flow {
             }
             self.indices = indices;
         }
+    }
+
+    pub(crate) fn has_identity_source(&self) -> bool {
+        self.sources.is_empty()
     }
 
     #[inline(always)]

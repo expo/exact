@@ -12,10 +12,23 @@ internal typealias UniformPage = Unit
 @Suppress("NOTHING_TO_INLINE")
 internal inline fun uniformPage() {}
 internal val UniformPage.draws: Boolean get() = false
+internal fun bundledFont(face: Int, size: Float): android.graphics.fonts.Font? = null
+internal fun UniformPage.prepare(cache: java.io.File) {}
 internal fun UniformPage.join(session: Long, cache: java.io.File) {}
 internal fun UniformPage.close() {}
 internal fun UniformPage.pictureArrived() {}
+internal fun UniformPage.trim() {}
+internal typealias PictureDecoder = Unit
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun pictureDecoder() {}
+internal fun PictureDecoder.decode(
+    bytes: ByteArray?, file: java.io.FileDescriptor?, boxW: Int, boxH: Int, fit: Int, most: Int,
+): exact.android.images.Decoded? = null
+internal fun PictureDecoder.draws(bitmap: android.graphics.Bitmap) {}
+internal fun PictureDecoder.takeBack(bitmap: android.graphics.Bitmap) {}
+internal fun PictureDecoder.rest() {}
 internal fun UniformPage.draw(view: ExactCanvasView, canvas: Canvas, ground: Int) = false
 internal fun UniformPage.beneath(view: ExactCanvasView, parent: ViewGroup) {}
 internal fun UniformPage.redraws(view: ExactCanvasView) = false
+internal fun UniformPage.shows(view: ExactCanvasView?) = false
 internal fun UniformPage.body(view: ExactCanvasView, canvas: Canvas, node: SceneNode) = false

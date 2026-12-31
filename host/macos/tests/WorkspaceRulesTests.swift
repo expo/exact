@@ -65,23 +65,14 @@ struct WorkspaceRulesTests {
     precondition(MacWorkspaceLayout.load(from: defaults).table, "refused a layout without columns")
     defaults.set(Data([0xff]), forKey: MacWorkspaceLayout.key)
     precondition(MacWorkspaceLayout.load(from: defaults).widths.isEmpty)
-    var discarded: [Int] = []
-    precondition(
-      !MacReview.confirm(
-        [1, 2], allows: { $0 == 1 },
-        discard: {
-          discarded.append($0)
-          return true
-        }))
-    precondition(discarded.isEmpty)
-    precondition(
-      !MacReview.confirm(
-        [1, 2], allows: { _ in true },
-        discard: {
-          discarded.append($0)
-          return false
-        }))
-    precondition(discarded == [1])
+    var asked: [Int] = []
+    let cancelled = MacReview([1, 2, 3, 4]) { window in
+      asked.append(window)
+      return window == 1 ? .discard : window == 2 ? .save : .cancel
+    }
+    precondition(cancelled == nil && asked == [1, 2, 3])
+    let review = MacReview([1, 2, 3]) { $0 == 2 ? .discard : .save }
+    precondition(review?.saves == [1, 3] && review?.discards == [2])
 
     let document = "كلمات\r\n📄\n"
     precondition(tryPlain(Data(document.utf8)) == document)

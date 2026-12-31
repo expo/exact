@@ -4,22 +4,23 @@ mod present;
 mod sheets;
 
 use crate::artwork::Artwork;
-use crate::picture::{Codec, FileBytes};
+mod files;
 use crate::Host;
 use display::{
     paint::{Label, Palette, View},
     Calls, Frame, Rect,
 };
 use exact_scene::{exgl, flag, GlyphLines, Kind};
-use exact_uniform_windows as uniform;
+use exact_uniform_windows::{self as uniform, Look, State};
+pub(crate) use files::{File, Files};
 pub(crate) use present::Presenter;
 use sheets::Sheets;
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     ops::Range,
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 #[cfg(not(exact_tier2_text))]
@@ -27,73 +28,6 @@ compile_error!("the uniform renderer lays its own text out, which needs --cfg ex
 
 /// Names the page among the parts of a window, whose other parts have the names of their nodes.
 const PAGE: u32 = u32::MAX;
-
-/// A picture's file, and its upright size. The renderer decodes it for each size that a box shows.
-#[derive(Clone)]
-pub(crate) struct File {
-    bytes: FileBytes,
-    size: [u32; 2],
-    codec: Codec,
-}
-
-impl File {
-    pub fn new(bytes: FileBytes, (width, height): (u32, u32), codec: &Codec) -> Self {
-        Self {
-            bytes,
-            size: [width, height],
-            codec: codec.clone(),
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        (*self.bytes).as_ref().len()
-    }
-
-    fn read(&self) -> Result<exact_linux_api::Raster, String> {
-        let bytes = (*self.bytes).as_ref();
-        if exact_linux_api::heif(bytes) {
-            let decode = self.codec.0.lock().unwrap();
-            return decode(bytes, u16::MAX).map(|(raster, ..)| raster);
-        }
-        let whole = (u32::MAX, u32::MAX);
-        exact_linux_api::own_still(bytes, whole).map(|still| still.raster)
-    }
-}
-
-impl uniform::Encoded for File {
-    fn decode(&self) -> uniform::Picture {
-        let read = self.read();
-        let read = read.map_err(|why| eprintln!("Windows cannot show a picture: {why}"));
-        let (size, pixels) = read.map_or(([1; 2], vec![0; 4]), |raster| {
-            ([raster.width, raster.height], raster.rgba)
-        });
-        uniform::Picture {
-            size,
-            pixels: pixels.into(),
-        }
-    }
-}
-
-/// The files of the pictures that the page shows, by source.
-#[derive(Clone, Default)]
-pub(crate) struct Files(Arc<Mutex<Given>>);
-
-#[derive(Default)]
-struct Given {
-    files: HashMap<String, File>,
-    /// Those that the renderer has not heard of.
-    new: HashSet<String>,
-}
-
-impl Files {
-    pub fn give(&self, source: &str, file: &File) {
-        let mut all = self.0.lock().unwrap();
-        let known = all.files.insert(source.to_owned(), file.clone());
-        if !known.is_some_and(|known| Arc::ptr_eq(&known.bytes, &file.bytes)) {
-            all.new.insert(source.to_owned());
-        }
-    }
-}
 
 /// What the last page was made from.
 #[derive(PartialEq)]
@@ -125,6 +59,11 @@ pub(crate) struct Uniform {
     pub scale: f32,
     /// The images that show one of the system's symbols, which the host draws.
     symbols: HashSet<u32>,
+    /// What the page shows otherwise while an element is in a state, those states, and the ones that it was
+    /// last shown in.
+    looks: Vec<Look>,
+    states: BTreeSet<(State, u32)>,
+    shown: Vec<(State, u32)>,
 }
 
 impl Uniform {
@@ -141,6 +80,9 @@ impl Uniform {
             presenter: None,
             scale: dpi as f32 / 96.,
             symbols: HashSet::new(),
+            looks: Vec::new(),
+            states: BTreeSet::new(),
+            shown: Vec::new(),
         }
     }
 
@@ -160,6 +102,28 @@ impl Uniform {
         self.symbols = symbols.map(|row| row.node).collect();
         self.links.clear();
         self.sheets.begin();
+        self.looks = looks(host, host.palette());
+        let states = self.looks.iter();
+        self.states = states.map(|look| (look.state, look.element)).collect();
+    }
+
+    /// Whether the page shows a node otherwise under the pointer.
+    pub fn hovers(&self, id: u32) -> bool {
+        self.states.contains(&(State::Over, id))
+    }
+
+    /// Whether elements that the page then shows otherwise came into a state, or left one.
+    pub fn turns<C: Calls>(&self, host: &Host<C>) -> bool {
+        self.presenter.is_some() && self.now(host) != self.shown
+    }
+
+    /// The states that change the page now.
+    fn now<C: Calls>(&self, host: &Host<C>) -> Vec<(State, u32)> {
+        let over = host.hovered().iter().map(|node| (State::Over, *node));
+        let keyed = host.view().focus.map(|node| (State::Keyed, node));
+        let held = host.active().map(|node| (State::Held, node));
+        let all = over.chain(keyed).chain(held);
+        all.filter(|state| self.states.contains(state)).collect()
     }
 
     /// Whether the renderer draws what this node shows.
@@ -253,8 +217,10 @@ impl Uniform {
         };
         let again = new || self.made.as_ref() != Some(&made);
         let meta = host.companion().nodes.iter();
-        let layers = meta.filter(|(_, meta)| {
-            meta.popover.is_some() || meta.semantic_tag.as_deref() == Some("dialog")
+        // The button of a menu has the facts of a popover too, and belongs to the page.
+        let layers = meta.filter(|(node, meta)| {
+            meta.popover.is_some() && host.companion().menu_root(**node)
+                || meta.semantic_tag.as_deref() == Some("dialog")
         });
         let layers: Vec<u32> = layers.map(|(node, _)| *node).collect();
         // As the host itself fades what it paints, so that a disabled control is faint too.
@@ -270,8 +236,7 @@ impl Uniform {
             layers: &layers,
             links: &made.links,
             faded: &faded,
-            // The host has no states of `:hover` or `:active` to draw.
-            looks: &[],
+            looks: &self.looks,
         };
         let scheme = match palette.dark {
             true => uniform::Scheme::Dark,
@@ -305,6 +270,7 @@ impl Uniform {
         });
         let storeys = storeys.collect();
         self.made = Some(made);
+        self.shown = self.now(host);
         let items = (0..scene.node_count()).filter_map(|place| scene.item_at(place));
         let scrollers = items.filter(|item| item.node.flags & flag::SCROLLS != 0);
         let scrolled = scrollers.map(|item| {
@@ -317,28 +283,40 @@ impl Uniform {
                 size: [width, height],
                 storeys,
                 scrolled: scrolled.filter(|(_, by)| *by != [0; 2]).collect(),
+                states: self.shown.clone(),
             },
         }
     }
 
     /// Give the reader the files of new pictures, and forget those that no image names.
     fn follow_pictures<C: Calls>(&mut self, host: &Host<C>, fresh: bool) -> bool {
-        let given = &mut *self.files.0.lock().unwrap();
         let named = host.companion().nodes.values();
         let named: HashSet<&str> = named.filter_map(|m| m.image_source.as_deref()).collect();
-        let (reader, new) = (&mut self.reader, &mut given.new);
-        given.files.retain(|source, file| {
-            if !named.contains(source.as_str()) {
-                reader.forget(source);
-                return false;
-            }
-            if fresh || new.contains(source) {
-                reader.picture(source, file.size, file.clone());
-            }
-            true
-        });
-        !std::mem::take(new).is_empty()
+        self.files.follow(&mut self.reader, &named, fresh)
     }
+}
+
+/// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
+fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
+    let scene = host.snapshot();
+    let role = |role| {
+        let role = exact_scene::ColourRole::of(role)?;
+        palette.role(role).map(|colour| [colour; 2])
+    };
+    let mut looks = uniform::hovered(scene, role);
+    for (node, meta) in &host.companion().nodes {
+        if let Some(held) = meta.held.as_deref() {
+            for (state, row) in [(State::Keyed, held.focus), (State::Held, held.press)] {
+                looks.extend(Look::of(scene, state, *node, &row, role));
+            }
+        }
+    }
+    if palette.contrast().is_some() {
+        // The system's colours replace the app's in each state too.
+        looks.retain(|look| look.fades().is_some());
+    }
+    looks.sort_by_key(|look| look.node);
+    looks
 }
 
 /// Measures the page's text in the fonts that the renderer draws.

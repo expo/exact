@@ -399,6 +399,39 @@ fn owns_ink<'p>(
             .any(|id| shares_ink(&plan.node(id)))
 }
 
+/// A value-only edit preserves stacking if its declaration cannot change a paint fact
+/// or the display that makes its children flex or grid items.
+fn dynamic_stacking(plan: &Plan, node: &NodesRow) -> bool {
+    use exact_schema::{PropId as P, StyleId as S};
+    const STYLES: [u16; 9] = [
+        S::PositionType as u16,
+        S::Display as u16,
+        S::ZIndex as u16,
+        S::Order as u16,
+        S::Opacity as u16,
+        S::TintColor as u16,
+        S::Translate as u16,
+        S::Scale as u16,
+        S::Rotate as u16,
+    ];
+    const PROPS: [u16; 7] = [
+        P::SemanticTag as u16,
+        P::ImageSource as u16,
+        P::Type as u16,
+        P::ButtonStyle as u16,
+        P::BackgroundMaterial as u16,
+        P::Disabled as u16,
+        P::Popover as u16,
+    ];
+    node_bindings(plan, node).any(|b| {
+        let keys = match b.kind {
+            BindingKind::Style => STYLES.as_slice(),
+            BindingKind::Prop => PROPS.as_slice(),
+        };
+        keys.contains(&b.id) && crate::code::Scan::scalar(&plan.code_at(b.expr)).is_none()
+    })
+}
+
 #[derive(Copy, Clone, Default)]
 pub struct Site {
     pub declaration: u32,
@@ -408,6 +441,7 @@ pub struct Site {
     pub root: bool,
     pub clips: Clips,
     pub hidden: bool,
+    pub dynamic_stacking: bool,
     pub placeholder_colour: Option<[u32; 2]>,
     pub press: bool,
     #[cfg(exact_native)]
@@ -471,17 +505,21 @@ impl Site {
 
     /// The site with the product's style and clip links; admission through the same
     /// links has refused a plan that needs one the product lacks.
-    pub fn with_styles(
+    pub fn with_styles<const SELECT: u32>(
         p: &Plan,
         id: exact_plan::NodesId,
         styles: Option<crate::StyleLink>,
         clips: Option<&'static crate::ClipUnit>,
+        stacking: bool,
     ) -> Self {
         let node = p.node(id);
         Self {
             declaration: id.0,
             node_type: node.node_type,
             hidden: false,
+            dynamic_stacking: const { SELECT & crate::PAINT_ORDER != 0 && !cfg!(exact_core_no_std) }
+                && stacking
+                && dynamic_stacking(p, &node),
             clips: scroll::clips(clips, p, &node),
             #[cfg(exact_native)]
             content_sizing: Self::growing_textarea(p, &node),
@@ -498,9 +536,7 @@ impl Site {
                 && node.node_type == NodeType::TextInput as u8
                 && handles(p, &node, EventKind::Compositionend),
             #[cfg(exact_native)]
-            paste: crate::PASTES
-                && node.node_type == NodeType::TextInput as u8
-                && handles(p, &node, EventKind::Paste),
+            paste: crate::PASTES && handles(p, &node, EventKind::Paste),
             placeholder_colour: node_bindings(p, &node)
                 .filter(|b| b.is_style(StyleId::PlaceholderColor))
                 .last()
@@ -552,9 +588,9 @@ pub fn handles(p: &Plan, node: &NodesRow, event: EventKind) -> bool {
 
 /// Whether code computes the `translate` of a box.
 pub fn computes_translate(p: &Plan) -> bool {
-    let mut bindings = p.bindings.iter();
-    bindings
-        .any(|b| b.style_id() == Some(StyleId::Translate) && crate::literal_value(p, &b).is_none())
+    p.bindings
+        .unique_iter()
+        .any(|b| b.is_style(StyleId::Translate) && crate::literal_value(p, &b).is_none())
 }
 
 /// Whether layout has to place the boxes of a column by what they are. A plan holds the word
@@ -571,7 +607,7 @@ pub fn writes_system_spacing(p: &Plan) -> bool {
 }
 
 fn system_gap(p: &Plan, computed: impl Fn(exact_plan::Code) -> bool) -> bool {
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         matches!(b.style_id(), Some(StyleId::RowGap | StyleId::ColumnGap))
             && (crate::result_has(p, b.expr, |s| s == exact_schema::spacing::NAME)
                 || computed(b.expr))
@@ -714,6 +750,11 @@ pub fn reads_orientation(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
     reads_viewport(p, r, &["orientationType", "orientationAngle"])
 }
 
+/// Whether the plan reads how the screen is turned.
+pub fn plan_reads_orientation(p: &Plan) -> bool {
+    p.resources.iter().any(|r| reads_orientation(p, &r))
+}
+
 /// Whether a resource reads which pointers the device has.
 pub fn reads_pointers(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
     reads_viewport(p, r, &["pointer", "hover", "anyPointer", "anyHover"])
@@ -722,6 +763,16 @@ pub fn reads_pointers(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
 fn reads_viewport(p: &Plan, r: &exact_plan::ResourcesRow, fields: &[&str]) -> bool {
     let reads = |field: &&str| p.field_index(r.ty, field).is_some();
     p.str(r.source) == "exactViewport" && fields.iter().any(reads)
+}
+
+/// Whether a font size can follow a reference style's custom font metrics.
+pub fn scales_font(p: &Plan) -> impl Fn(BindingsRow) -> bool + '_ {
+    let scaled = word_test(p, |word| {
+        word.trim_start()
+            .split_once('(')
+            .is_some_and(|(name, _)| name.eq_ignore_ascii_case("-exact-scaled"))
+    });
+    move |b| b.is_style(StyleId::FontSize) && scaled(&b)
 }
 
 /// Whether this binding can put room between lines that keep their height.
@@ -862,14 +913,12 @@ pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     if !scrolls && n.node_type != NodeType::View as u8 {
         return None;
     }
-    let (mut tag, mut popover, mut sticky) = (None, false, false);
+    let (mut tag, mut popover) = (None, false);
     for b in node_bindings(p, n) {
         if b.is_prop(PropId::SemanticTag) {
             tag = b.direct_text(p);
         } else if b.is_prop(PropId::Popover) {
             popover = b.direct_text(p).is_some();
-        } else if b.written && b.is_style(StyleId::PositionType) {
-            sticky = b.direct_text(p) == Some("sticky");
         }
     }
     match tag {
@@ -879,7 +928,7 @@ pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
             Some(LayoutKind::Popover)
         }
         Some("dialog") if !scrolls => Some(LayoutKind::Dialog),
-        _ if popover && !sticky => Some(if scrolls {
+        _ if popover => Some(if scrolls {
             LayoutKind::ScrollPopover
         } else {
             LayoutKind::Popover
@@ -940,7 +989,8 @@ pub(super) fn control_box(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     Some(if days { LayoutKind::Dates } else { kind })
 }
 
-pub(super) fn color_input(p: &Plan, n: &NodesRow) -> bool {
+/// Whether `n` is an `input type="color"`.
+pub fn color_input(p: &Plan, n: &NodesRow) -> bool {
     n.node_type == NodeType::TextInput as u8 && literal_text(p, n, PropId::Type) == Some("color")
 }
 
@@ -1059,6 +1109,13 @@ pub fn file_drop_filter(list: &str) -> bool {
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("x-exact/"))
                 || token.eq_ignore_ascii_case("x-exact/file"))
     })
+}
+
+/// Only an explicit file filter registers a native destination for files from another app.
+pub fn needs_file_drops(p: &Plan) -> bool {
+    p.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(p).is_some_and(file_drop_filter))
 }
 
 /// File inputs need a document picker on the target host.
@@ -1322,24 +1379,16 @@ pub(super) fn progress(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     {
         return None;
     }
-    let mut determinate = false;
-    for b in node_bindings(p, n) {
-        if b.is_prop(PropId::Value) || b.is_prop(PropId::Start) {
-            if may_emit_none(&p.code_at(b.expr)) {
-                return None;
-            }
-            determinate = true;
-        }
-    }
+    // The host shows the activity indicator in the bar's box while a computed value is `none`.
+    let determinate = node_bindings(p, n).any(|b| {
+        (b.is_prop(PropId::Value) || b.is_prop(PropId::Start))
+            && p.code_at(b.expr) != [Opcode::None as u8, Opcode::Return as u8]
+    });
     Some(if determinate {
         LayoutKind::ProgressBar
     } else {
         LayoutKind::Progress
     })
-}
-
-fn may_emit_none(code: &[u8]) -> bool {
-    exact_plan::bytecode::instructions(code).any(|step| step.map_or(true, |i| i.op == Opcode::None))
 }
 
 /// The kind a node mounts as, before a text binding is read: a native button, a

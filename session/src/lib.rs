@@ -53,6 +53,8 @@ pub mod edit;
 mod executable;
 mod handles;
 mod hosts;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod libraries;
 mod observed;
 mod origin;
 #[cfg(test)]
@@ -196,6 +198,11 @@ pub trait Resolved {
 pub trait Carries: Engine {
     /// Change one host fact for an authored test.
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict;
+    /// Set the virtual MIDI ports, deliver a batch or look for a queued message.
+    /// Only a look can answer `false`.
+    fn test_midi(&mut self, _: &api::TestMidi) -> Result<bool, String> {
+        Err("No authored MIDI host".into())
+    }
     /// Read the app's data source again, after it woke. Whether any resource asked.
     fn reread(&mut self) -> bool;
     /// Read `persist` state from `store` at the first open, as a relaunched app does.
@@ -249,6 +256,10 @@ pub trait Carries: Engine {
     /// Deliver what the partition's writer answered since the last wake; nothing for an
     /// engine with no origin collection.
     fn collected(&mut self) {}
+    /// Whether the partition's writer still has to answer posted work.
+    fn collection_waits(&self) -> bool {
+        false
+    }
     /// A verification fork has no session loop to pump its private writer.
     fn settle_collection(&mut self) -> Result<(), String> {
         Ok(())
@@ -302,6 +313,18 @@ impl Carries for CoreEngine {
 
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         CoreEngine::test_preference(self, name, value)
+    }
+    fn test_midi(&mut self, action: &api::TestMidi) -> Result<bool, String> {
+        match action {
+            api::TestMidi::Prefer {
+                state,
+                inputs,
+                outputs,
+            } => self.prefer_midi(state.as_deref(), inputs.as_deref(), outputs.as_deref())?,
+            api::TestMidi::Receive { input, packets } => self.deliver_midi(input, packets)?,
+            api::TestMidi::Sent { output, data, at } => return self.sent_midi(output, data, *at),
+        }
+        Ok(true)
     }
 
     fn reread(&mut self) -> bool {
@@ -719,6 +742,10 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
             }
         }
         !self.state.waiting_for_calls()
+            && !self
+                .carried
+                .as_ref()
+                .is_some_and(carried::Carried::library_busy)
     }
     fn close_board(&mut self) {
         drop(self.state.board.take());

@@ -3,13 +3,13 @@ check = """cargo test -p exact-apple-tool --test button_metrics --test clipboard
     -- --ignored --exact --test-threads=1 \
     button_metrics_match_independent_controls_before_mount a_contract_control_writes_the_last_committed_text \
     a_chart_is_copied_from_a_fullscreen_route_and_while_a_dialog_opens \
-    frame_health_runs_without_a_visible_card live_frame_span_requires_complete_intervals \
+    frame_health_runs_without_a_visible_card frame_counts_in_a_release_app live_frame_span_requires_complete_intervals \
     date_picker_limits_selection_to_enabled_options a_color_well_previews_while_open_and_saves_once \
     empty_day_is_unselected_until_chosen read_only_pickers_keep_their_values \
     show_picker_only_opens_a_live_enabled_control multiple_dates_keep_selection_across_months \
     file_picker_reports_a_swipe_and_an_empty_album wheel_select_tracks_the_bound_value_through_an_insertion \
     a_reminder_past_midnight_stays_in_its_limits a_time_wheel_offers_only_its_steps \
-    reuse::image_loader_confines_app_files_and_reads_replacements \
+    reuse::image_loader_confines_app_files_and_reads_replacements reuse::image_arrival_belongs_to_the_requested_row \
     ios_simulator_motion_host_runtime_probe ios_pull_to_refresh_runtime_probe \
     ios_scroll_edge_host_runtime_probe_on_simulator ios_scroll_edge_p9_linked_binary_symbol_gate \
     only_the_range_product_links_a_slider slider_delivers_snapped_input_then_one_change \
@@ -26,4 +26,4 @@ package = "exact-apple-tool"
 paths = ["apple", "scene", "engine", "apps/hello", "apps/apple-images"]
 requires = ["xcrun --find simctl"]
 
-reason = "Use one simulator at a time for button metrics, clipboard writes, live frame spans, dates, image file access, motion, refresh, scroll edges, sliders and steppers."
+reason = "Use one simulator at a time for button metrics, clipboard writes, frame counts and live frame spans, dates, image file access and arrival, motion, refresh, scroll edges, sliders and steppers."

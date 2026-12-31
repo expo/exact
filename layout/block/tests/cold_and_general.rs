@@ -39,6 +39,10 @@ mod grid_heights;
 mod grid_placement;
 #[path = "cold_and_general/grids_in_rows.rs"]
 mod grids_in_rows;
+#[path = "cold_and_general/growing_items.rs"]
+mod growing_items;
+#[path = "cold_and_general/handed_up.rs"]
+mod handed_up;
 #[path = "cold_and_general/image_cells.rs"]
 mod image_cells;
 #[path = "cold_and_general/image_widths.rs"]
@@ -59,18 +63,30 @@ mod lane_items;
 mod lanes;
 #[path = "cold_and_general/nests.rs"]
 mod nests;
+#[path = "cold_and_general/own_alignment.rs"]
+mod own_alignment;
 #[path = "cold_and_general/photo_grids.rs"]
 mod photo_grids;
 #[path = "cold_and_general/positioned.rs"]
 mod positioned;
 #[path = "cold_and_general/ratios.rs"]
 mod ratios;
+#[path = "cold_and_general/relative.rs"]
+mod relative;
+#[path = "cold_and_general/resized_lines.rs"]
+mod resized_lines;
 #[path = "cold_and_general/scroll.rs"]
 mod scroll;
 #[path = "cold_and_general/sheets.rs"]
 mod sheets;
+#[path = "cold_and_general/shown_lines.rs"]
+mod shown_lines;
 #[path = "cold_and_general/sidebars.rs"]
 mod sidebars;
+#[path = "cold_and_general/sticky.rs"]
+mod sticky;
+#[path = "cold_and_general/tables.rs"]
+mod tables;
 #[path = "cold_and_general/tracks.rs"]
 mod tracks;
 #[path = "cold_and_general/unread_ratios.rs"]
@@ -187,6 +203,10 @@ enum Source {
     Unloaded,
     /// An SVG without a `viewBox`, 300 by 150: neither is a natural size, and it has no ratio.
     Drawing,
+    /// An SVG with a `viewBox` so many times as wide as high, which gives it that ratio and no size.
+    ViewBox(u8),
+    /// A text of three words, which the solver of lines breaks.
+    Lines,
 }
 struct Node(BoxStyle, Source, Vec<Node>);
 
@@ -216,19 +236,26 @@ fn node(s: BoxStyle, children: Vec<Node>) -> Node {
 
 fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKey {
     let key = tree.insert(parent, node.0.clone());
-    if node.1 != Source::None {
+    if node.1 == Source::Lines {
+        tree.set_text(key, "ab cde f".into());
+    } else if node.1 != Source::None {
         let epoch = tree.epoch(key);
         let source: Rc<dyn MeasureLeaf> = match node.0.leaf_sizing {
             LeafSizing::Replaced { ratio_from_host } => {
                 let is_loaded = node.1 == Source::Loaded;
                 let size = match node.1 {
                     Source::Loaded => [40, 20],
-                    Source::Drawing => [300, 150],
+                    Source::Drawing | Source::ViewBox(_) => [300, 150],
                     _ => [0; 2],
                 };
                 let mut image = LeafMetrics::fixed(size.map(units));
                 image.has_natural_size = is_loaded;
-                image.ratio = (is_loaded && ratio_from_host).then_some(2.);
+                let ratio = match node.1 {
+                    Source::Loaded => Some(2.),
+                    Source::ViewBox(ratio) => Some(f64::from(ratio)),
+                    _ => None,
+                };
+                image.ratio = ratio.filter(|_| ratio_from_host);
                 Rc::new(image)
             }
             LeafSizing::Intrinsic => Rc::new(ShrinkingLine),

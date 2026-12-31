@@ -26,7 +26,7 @@ canvas surface=meter(level=level) message=heard error=failed width=320 height=48
 
 Build on Windows x64 with Cargo, the Windows SDK and the C++ build tools. For shaders put
 `spirv-val` from SPIRV-Tools 2025.1 or later on the path or set `EXACT_SPIRV_VAL` to its location.
-Ship `surface.dll` with the program and `app.exact`. Each canvas draws on a Vulkan device,
+Ship `surface.dll` with the program and `app.exact`, or use `--release --out Meter.exe` to embed both files. Each canvas draws on a Vulkan device,
 including when the window uses software painting. Use `error=` to show the reason if the
 device cannot open. A press puts the keyboard on that canvas. Wheel turns go to it unless
 its `touch-action` leaves that direction to the page.
@@ -360,6 +360,33 @@ in the same verified module. Use `array.at(index)` to read a
 computed index. To reorder a slice, use `splice` with the reordered
 elements. The compiler rejects writes through dynamic property keys.
 
+## Use compiled app code
+
+Place `app.rs` or `app.c` beside `app.contract`, alone or alongside
+`app.ts`, and run `exact check windows`, `exact dev windows` and
+`exact build windows` (LLP 1279). The build compiles the app's code
+with Cargo and the MSVC toolchain (`cl.exe`, `lib.exe`, `link.exe`)
+into `exact_app_code.dll`, pinned by SHA-256 in `app.exact` and loaded
+beside the executable.
+
+Standalone `app.rs` and `app.c` use `exact-windows-app-code` (or
+`exact-windows-app-code-http` when `app.json` grants `net.fetch`),
+which needs no `clang-cl` and links no JavaScript engine. An app with
+both `app.rs` and `app.ts` uses `exact-windows-script-app-code` (or
+`exact-windows-script-app-code-http`) and supports synchronous direct
+functions (`exact:app`, `exact:table`). Outbound HTTP uses Windows'
+asynchronous WinHTTP client (HTTP/2 and HTTP/3, system certificates and
+Windows proxy settings), linked only when `net.fetch` is granted.
+Single-file portable `--release --out Foo.exe` builds embed
+`exact_app_code.dll` alongside `app.exact` and unpack it through the
+locked cache on launch; apps combining compiled code with portable
+packaging, `iframe`, `event_streams` (SSE or WebSocket), native modules,
+`copyText`, `surfaces` or the uniform renderer compile a tailored
+`exact-windows-provider` with pure MSVC and no JavaScript engine when
+`app.ts` is absent. Signed updates, collections, `dataActor`,
+`rust.module.package`, `app.swift` and `app.kt` are refused naming the
+compiled file.
+
 ## Play local audio and video
 
 Build [Player](../../apps/player/app.contract) on Windows.
@@ -595,9 +622,20 @@ pixels on either axis and 8,388,608 pixels in total. If the page draws
 over the video, the painter takes over until the video is clear again.
 It also handles video in `warp` and `quads` builds and when the hardware
 swap chain is unavailable. The painter copies up to 960 by 540 pixels
-while playing and fits a paused frame to its box. The video presenter
-reserves the window's picture provider. Use a separate window for
-`PicturePreview`.
+while playing and fits a paused frame to its box. A packaged app can show a bundled
+`image` or an `svg` beside the video. The player supplies frames for the
+video while the window continues to decode still pictures. With
+`Sources::MEDIA_TIME`, a video sends `play`, then `playing` with the
+position in seconds when a frame arrives, and `pause` when it stops.
+Enable `Sources::MEDIA_SEEK` to hear `seeked` after a seek.
+
+Use `startTime` and `endTime` in seconds to [play part of a file](../../docs/site/pages/platforms/windows.md#play-part-of-a-video). Check the images at the join and during a loop without opening a window. The packaged check uses a private desktop and waits for the app to report both ends.
+
+```sh
+cargo test -p exact-windows-app --features video --test artwork packaged_video_refreshes_beside_a_picture_and_an_icon
+cargo test -p exact-windows --features player --lib seeded_touching_parts -- --ignored
+cargo test -p exact-windows-app --features video --test desktop seeded_ended_starts_the_next_part_in_the_packaged_program -- --ignored --exact
+```
 
 These checks use the same silent 1080p clip. The first checks the painter.
 Run the second from a signed-in Windows session with hardware acceleration.
@@ -764,12 +802,13 @@ received your message. Only review and send again if you want another request.
 
 Enable `reads` to run the declared `GET` sources in a plan, including
 those that load as the window opens. The Contract URL is the grant.
-Use HTTPS, or HTTP to `127.0.0.1` or `[::1]`. A request body, custom
-headers and a path relative to the serving origin are refused before
-the window opens. The [shared workers](../linux/src/reads.rs) follow
-no redirects, use no proxy, stop after 15 seconds and accept up to
-8 MiB. A display whose `Sources` supplies `LocalGet` keeps the
-stricter rules below.
+Use HTTPS, or HTTP to `127.0.0.1` or `[::1]`. For a page read, pass
+a token as a source argument and use it in the `Authorization` header.
+The window supplies `Accept`. It refuses a request body, a header with
+`{secret:…}` and a path relative to the serving origin before launch.
+The [shared workers](../linux/src/reads.rs) follow no redirects, use no
+proxy, stop after 15 seconds and accept up to 8 MiB. A display whose
+`Sources` supplies `LocalGet` keeps the stricter rules below.
 
 ```powershell
 cargo run -p exact-windows --features reads,fields -- target/feed.plan
@@ -778,8 +817,9 @@ cargo run -p exact-windows --features reads,fields -- target/feed.plan
 Enable `web-pictures` to show images named by URL as well. It includes
 `reads` and follows the same address rule. Pictures use
 [their own workers](src/web_pictures.rs), so they cannot delay a
-source. A picture is requested once while it is on screen. The window
-keeps up to 32 MiB of decoded pictures for rows that scroll back. A
+source. A picture is requested once while it is mounted, and decoded when
+it is less than a view away. The window keeps up to 64 MiB of files and
+32 MiB of decoded pictures for rows that scroll near or back. A
 failed picture is tried again after ten seconds at the earliest. A
 display whose `Sources` supplies `preview` keeps that provider.
 
@@ -1046,10 +1086,12 @@ with Notes. The suggested name keeps the message number from the
 original conversation. This preview cannot send messages or contact
 a service.
 
-The list keeps stable message numbers across filters. Enable
-`list-seek` and call `scrollIntoView("timeline", key, block="nearest")`
-to bring an offscreen row into view. Use a fixed row height for exact
-placement. The host uses estimates until it measures other rows.
+The list keeps stable message numbers across filters. Call
+`scrollIntoView("timeline", key, block="nearest")` to bring an
+offscreen row into view. A packaged app can do so as it is. An
+executable built for one app needs the feature `list-seek`. Use a
+fixed row height for exact placement. The host uses estimates until
+it measures other rows.
 
 To move keyboard focus to a virtualized row, give its button a
 unique id that matches the string key. Reveal the row first.
@@ -1080,16 +1122,26 @@ for the number 0.25. Without the equals sign, `25%` is a label.
 Formulas use floating-point numbers and show up to 12 significant digits.
 
 Use the [pinned TypeScript tools](../../llp/1252-native-macos-appkit-host.rfc.md)
-for this build. In PowerShell on Windows x64, prepare a local tools
-directory with the following commands.
+for this build. Use Node.js for the same processor as Rust (x64 or Arm64).
+In PowerShell, prepare the tools from the root of the clone.
 
 ```powershell
+$arch = node -p process.arch
 $env:EXACT_TS_TOOLS_DIR = Join-Path $PWD "target/ts-tools"
 $tools = $env:EXACT_TS_TOOLS_DIR
-npm.cmd install --prefix $tools --ignore-scripts --no-audit --no-fund --save-exact "@esbuild/win32-x64@0.28.2" "@typescript/typescript-win32-x64@7.0.2"
+npm.cmd install --prefix $tools --ignore-scripts --no-audit --no-fund --save-exact "@esbuild/win32-$arch@0.28.2" "@typescript/typescript-win32-$arch@7.0.2"
 New-Item -ItemType Directory -Force "$tools/bin" | Out-Null
-Copy-Item "$tools/node_modules/@esbuild/win32-x64/esbuild.exe" "$tools/bin/"
-$env:CC_x86_64_pc_windows_msvc = "clang-cl"
+Copy-Item "$tools/node_modules/@esbuild/win32-$arch/esbuild.exe" "$tools/bin/"
+if ($arch -eq "arm64") {
+    $env:CC_aarch64_pc_windows_msvc = "clang-cl"
+} else {
+    $env:CC_x86_64_pc_windows_msvc = "clang-cl"
+}
+```
+
+Build and run Sheet in the same terminal.
+
+```powershell
 cargo build --release -p exact-windows --features sheet --bin exact-sheet
 .\target\release\exact-sheet.exe
 ```
@@ -3256,6 +3308,21 @@ checks TSF read locks, deferred write locks and callback order.
 cargo test -p exact-windows-editor
 ```
 
+The editor library accepts disjoint `Decoration` runs with the `decorations`
+feature. Give `Store::decorate` the string the offsets refer to. For example,
+the comment in `"let x = 1;\n// note"` occupies UTF-16 units `11..18`.
+The [example and pixel test](editor/tests/decorations.rs) applies italic
+green text, types at three positions and undoes each edit. Set `source`
+to `Some(SourceStyle::default())` and leave `rgba` at zero to inherit the
+field colour. Undo restores even a fully deleted run. Run the test alone
+in a signed-in Windows session. It creates a private desktop.
+
+```powershell
+cargo test -p exact-windows-editor --features decorations --test decorations -- --ignored
+```
+
+The packaged Windows app still refuses `decorations` in Contract.
+
 On Windows, compare word movement with a native Rich Edit control. The
 test and the apps use the same Windows compatibility and DPI manifest.
 Insert each sample into an empty control and check the full text. On
@@ -3396,7 +3463,7 @@ every permitted restart against every reachable grapheme state.
 ```powershell
 cargo test --release -p exact-windows-editor --test document single_character_replacement_cost -- --ignored --nocapture
 cargo test --release -p exact-windows-editor --test document long_paragraph_navigation_cost -- --ignored --nocapture
-cargo test --release -p exact-text --test unicode_conformance all_grapheme_restarts -- --ignored --nocapture
+cargo test --release -p exact-text --test all unicode_conformance::all_grapheme_restarts -- --ignored --nocapture
 ```
 
 On Windows, measure single-character replacement through local paint.

@@ -2,12 +2,9 @@
 //! Check 9 is the compile-fail doctest in `src/lib.rs`; checks 10–12 live in
 //! `tests/director_copies.rs`, and edge, rest, limit and work-law checks live in `tests/fixes.rs`.
 
-#[macro_use]
-mod common;
-
-use common::script::{self, hero_of, Aim, Focus, Stage, StageArgs, Trauma, Wall};
-use common::Shared as Cell;
-use common::*;
+use crate::common::script::{self, hero_of, Aim, Focus, Stage, StageArgs, Trauma, Wall};
+use crate::common::Shared as Cell;
+use crate::common::*;
 use exact_game_camera::*;
 use exact_game_core::math::{acos, atan2, sqrt, Lerp, Pose, Quat, Vec2, Vec3};
 use exact_game_core::*;

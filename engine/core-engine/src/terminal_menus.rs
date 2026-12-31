@@ -68,21 +68,42 @@ fn ancestors(scene: &Snapshot, node: u32) -> impl Iterator<Item = u32> + '_ {
 
 impl TerminalCompanion {
     pub fn authored_inert(&self, scene: &Snapshot, node: u32) -> bool {
-        scene.authored_inert_with(node, |id| {
-            !self.open_modals.is_empty()
-                && self.node(id).is_some_and(|m| {
-                    m.semantic_tag.as_deref() == Some("dialog")
-                        && m.id
-                            .as_ref()
-                            .is_some_and(|name| self.open_modals.contains(name))
-                })
+        scene.authored_inert_with(node, |id| self.open_dialog(id))
+    }
+
+    fn open_dialog(&self, node: u32) -> bool {
+        !self.open_modals.is_empty()
+            && self.node(node).is_some_and(|m| {
+                m.semantic_tag.as_deref() == Some("dialog")
+                    && m.id
+                        .as_ref()
+                        .is_some_and(|name| self.open_modals.contains(name))
+            })
+    }
+
+    /// The elements around this node that can hide it by their `visibility`, from the inside out.
+    /// An open modal dialog shows also in a hidden box.
+    pub fn hiders<'a>(&'a self, scene: &'a Snapshot, node: u32) -> impl Iterator<Item = u32> + 'a {
+        let mut next = Some(node);
+        std::iter::from_fn(move || {
+            let id = next?;
+            next = scene.parent(id).filter(|_| !self.open_dialog(id));
+            Some(id)
         })
     }
 
-    /// Whether the styles hide this node. A transition can still show it.
+    /// Whether the nearest `visibility` around this node hides it. A transition can still show it.
     pub fn unseen(&self, scene: &Snapshot, node: u32) -> bool {
         let own = |id| self.node(id)?.motion.as_ref()?.visible;
-        ancestors(scene, node).any(|id| own(id) == Some(false))
+        self.hiders(scene, node).find_map(own) == Some(false)
+    }
+
+    /// Whether an animation or a transition around this node can hide it while its styles show it.
+    pub fn can_play_away(&self, scene: &Snapshot, node: u32) -> bool {
+        self.hiders(scene, node).any(|id| {
+            let motion = self.node(id).and_then(|meta| meta.motion.as_ref());
+            motion.is_some_and(|m| m.animation.is_some() || m.transition.is_some())
+        })
     }
 
     /// The box that the `position-anchor` of this menu names.
@@ -90,11 +111,29 @@ impl TerminalCompanion {
         self.nodes.get(&menu)?.popover.as_ref()?.anchor
     }
 
+    /// Whether this element opens as a popover. A `dialog` with `popover` is a modal dialog, and
+    /// no popover, while `showModal` or `show-modal` has it open.
     pub fn menu_root(&self, node: u32) -> bool {
+        self.popover_root(node) && !self.open_dialog(node)
+    }
+
+    fn popover_root(&self, node: u32) -> bool {
         self.nodes
             .get(&node)
             .and_then(|m| m.popover.as_ref())
             .is_some_and(|p| p.target.is_none())
+    }
+
+    /// Whether this element is a `dialog`, and not one that opens as a popover now.
+    pub fn modal_box(&self, node: u32) -> bool {
+        self.node(node)
+            .is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"))
+            && !self.menu_root(node)
+    }
+
+    /// Whether this element is a modal dialog that is closed.
+    pub fn closed_dialog(&self, node: u32) -> bool {
+        self.modal_box(node) && !self.open_dialog(node)
     }
 
     pub fn mounted(&self, scene: &Snapshot, node: u32) -> Option<Occurrence> {
@@ -106,11 +145,7 @@ impl TerminalCompanion {
                 .find(|(e, _)| e.node == id)
                 .map(|(e, _)| e.visit)
         });
-        let surface = ancestors(scene, node).find(|id| {
-            self.nodes
-                .get(id)
-                .is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"))
-        });
+        let surface = ancestors(scene, node).find(|&id| self.modal_box(id));
         let modal = surface.and_then(|id| self.nodes.get(&id)?.id.as_ref());
         if modal != self.open_modals.last()
             || (surface.is_some() && modal.is_none())
@@ -228,7 +263,7 @@ impl TerminalCompanion {
             .map_or(&[][..], |own| &open[..=own]);
         let reaches = |to| self.window_menu(to) || chain.iter().any(|b| b.root == to);
         let root = self.resolve_id(scene, opener, name, reaches, &covered)?;
-        if !self.menu_root(root.node) {
+        if !self.popover_root(root.node) {
             return None;
         }
         let menu = self.nodes[&root.node].popover.as_ref()?;
@@ -237,7 +272,8 @@ impl TerminalCompanion {
             root,
             area: menu.area,
             rtl: self.rtl(scene, root.node),
-            hide: p.hide,
+            // A popover command does not change an open modal dialog.
+            hide: p.hide || !self.menu_root(root.node),
             anchor: None,
             name: name.clone(),
             site: p.site,
@@ -377,16 +413,18 @@ impl Menus {
         }
     }
 
-    pub fn activate(&mut self, binding: Binding) {
+    /// Apply a button's command and report whether the menu stack changed.
+    pub fn activate(&mut self, binding: Binding) -> bool {
         let depth = match binding.parent {
             None => 0,
             Some(parent) => {
                 let Some(i) = self.stack.iter().position(|b| b.root.node == parent) else {
-                    return;
+                    return false;
                 };
                 i + 1
             }
         };
+        let serial = self.serial;
         let open = self.stack.iter().position(|b| b.root == binding.root);
         if binding.hide {
             if let Some(i) = open.filter(|i| *i < depth) {
@@ -399,6 +437,7 @@ impl Menus {
             self.stack.push(binding);
             self.serial += 1;
         }
+        self.serial != serial
     }
 }
 
@@ -430,6 +469,14 @@ impl Binding {
     pub fn side(&self) -> u32 {
         let first = self.area.name().split_ascii_whitespace().next();
         first.map_or(0, |word| self.resolve(word))
+    }
+
+    /// The side of the box, 1 to 4 for top, bottom, left and right or 0, and what lies along the
+    /// box: 0 for its middle, the side toward which the menu extends from the opposite edge, or
+    /// that side plus 4 in a corner.
+    pub fn sides(&self) -> [u32; 2] {
+        let area = crate::anchors::area(self.area.name(), self.rtl);
+        [area & 7, area >> 3]
     }
 
     /// Try the opposite side before shifting the menu inside the window.

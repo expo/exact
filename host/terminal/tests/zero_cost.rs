@@ -1,7 +1,8 @@
 //! Zero-cost isolation and W1 seeded verification for `host/terminal` (LLP 1211 D2–D3, P9).
 
 use exact_core_plan::StyleColumn;
-use exact_terminal::{Host, Key, Mode, Vt};
+use exact_terminal::{Host, Key, Mode, MouseEvent, MouseKind, Vt};
+use std::time::{Duration, Instant};
 
 #[test]
 fn non_terminal_links_refuse_terminal_surface_and_surface_sample() {
@@ -106,6 +107,183 @@ component App
         "armed shortcut fires after flush:\n{}",
         vt.text(false)
     );
+}
+
+const QUESTION: &str = r#"component App:
+  state draft = ""
+  state asking = false
+  state answer = "none"
+  action write(value: string):
+    draft = value
+  action onKey(key: string):
+    if key == "Enter":
+      asking = true
+  action pick(choice: string):
+    answer = choice
+    asking = false
+  view:
+    column width="100%" height="100%":
+      button "First" id="first" press=pick("first")
+      input id="prompt" value=draft input=write keydown=onKey disabled=asking aria-label="Prompt"
+      if asking:
+        button "Yes" id="yes" press=pick("yes") aria-keyshortcuts="1 t"
+        button "No" id="no" press=pick("no") aria-keyshortcuts="Escape 3"
+      button "Last" id="last" press=pick("last")
+      text answer id="answer"
+"#;
+
+/// An app whose question replaces the field in which a person has just pressed Enter.
+struct Question {
+    host: Host,
+    sent: Instant,
+}
+
+impl Question {
+    /// The app disables the field, or removes it.
+    fn both() -> [Self; 2] {
+        let field = "      input id=\"prompt\"";
+        let removed = format!("      if !asking:\n  {field}");
+        [QUESTION.to_owned(), QUESTION.replace(field, &removed)].map(|source| {
+            let plan = contract::compile_terminal(&source).unwrap();
+            let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 40, 10).unwrap();
+            host.frame();
+            let mut app = Self {
+                host,
+                sent: Instant::now(),
+            };
+            app.typed("ls\n");
+            app
+        })
+    }
+
+    fn key(&mut self, key: Key, at: Instant) {
+        self.host.handle_key_at(key, at).unwrap();
+        self.host.frame();
+    }
+
+    fn keys(&mut self, text: &str, at: Instant) {
+        for c in text.chars() {
+            let key = match c {
+                '\n' => Key::Named("Enter"),
+                '\t' => Key::Named("Tab"),
+                '\x1b' => Key::Named("Escape"),
+                c => Key::Char(c),
+            };
+            self.key(key, at);
+        }
+    }
+
+    /// Keys that come as fast as the Enter that sent the prompt.
+    fn typed(&mut self, text: &str) {
+        self.keys(text, self.sent);
+    }
+
+    fn after_a_pause(&mut self, text: &str) {
+        self.keys(text, Instant::now() + Duration::from_secs(1));
+    }
+
+    fn answer(&self) -> &str {
+        let node = self.host.find_by_id("answer").unwrap();
+        let text = self.host.snapshot().row::<exact_scene::Text>(node);
+        text.unwrap().1.trim_end()
+    }
+
+    fn focused(&self) -> Option<&str> {
+        let node = self.host.companion().node(self.host.focused()?)?;
+        node.id.as_deref()
+    }
+}
+
+/// Keys that a person who has not seen the question may type.
+const TYPED: [&str; 4] = ["and then", "\n", "1", "\t \n"];
+
+#[test]
+fn typing_presses_no_control_that_replaced_the_field() {
+    for keys in TYPED {
+        for mut app in Question::both() {
+            app.typed(keys);
+            assert_eq!(app.answer(), "none", "{keys:?}");
+            // The person stops, reads the question and answers it.
+            app.after_a_pause("1");
+            assert_eq!(app.answer(), "yes", "{keys:?}");
+        }
+    }
+    for mut app in Question::both() {
+        app.typed("\x1b");
+        assert_eq!(app.answer(), "no", "Escape answers at once");
+    }
+}
+
+#[test]
+fn a_click_into_the_field_and_a_reload_keep_the_pause() {
+    let [mut app, _] = Question::both();
+    app.after_a_pause("1");
+    // The click and Enter come before the next frame.
+    let (kind, col, row) = (MouseKind::Down, 0, 1);
+    let click = MouseEvent { kind, col, row };
+    app.host.handle_mouse(click).unwrap();
+    assert_eq!(app.focused(), Some("prompt"));
+    app.typed("\n");
+    app.typed("3");
+    assert_eq!(app.answer(), "yes");
+
+    app.after_a_pause("1");
+    app.typed("x");
+    let asking = QUESTION.replace("asking = false\n  state", "asking = true\n  state");
+    let plan = contract::compile_terminal(&asking).unwrap();
+    app.host.reload_plan(plan, "/").unwrap();
+    app.host.frame();
+    assert_eq!(app.focused(), Some("first"));
+    app.typed("\n");
+    assert_eq!(app.answer(), "none");
+}
+
+#[test]
+fn seeded_a_host_that_skips_the_pause_is_refused() {
+    for keys in TYPED {
+        let answers = Question::both().map(|mut app| {
+            app.after_a_pause(keys);
+            app.answer().to_owned()
+        });
+        // Enter alone has nothing to press, because the focus did not move.
+        assert_eq!(
+            answers.contains(&"none".to_owned()),
+            keys == "\n",
+            "{keys:?}"
+        );
+    }
+}
+
+#[test]
+fn seeded_a_host_that_moves_the_focus_to_a_control_is_refused() {
+    for mut app in Question::both() {
+        app.typed("\t");
+        app.after_a_pause("\n");
+        assert_eq!(app.answer(), "yes");
+    }
+}
+
+#[test]
+fn tab_goes_on_from_the_place_of_a_lost_field() {
+    for (tab, next) in [(Key::Named("Tab"), "yes"), (Key::BackTab, "no")] {
+        for mut app in Question::both() {
+            assert_eq!(app.focused(), None);
+            app.key(tab.clone(), app.sent);
+            assert_eq!(app.focused(), Some(next));
+        }
+    }
+}
+
+#[test]
+fn a_field_that_works_again_takes_the_focus_back() {
+    for by in ["1", "\t\n"] {
+        let [mut app, _] = Question::both();
+        app.after_a_pause(by);
+        assert_eq!((app.answer(), app.focused()), ("yes", Some("prompt")));
+        // Enter works there at once.
+        app.typed("x\n");
+        assert!(app.host.find_by_id("yes").is_some());
+    }
 }
 
 #[test]

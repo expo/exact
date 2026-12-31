@@ -86,7 +86,7 @@ pub(crate) fn compile_in(
         }
         Err(errors) => Err(errors),
     };
-    let (root, file, sources) = match loaded {
+    let (root, file, mut sources) = match loaded {
         Ok(loaded) => loaded,
         Err(errors) => {
             let errors = refused.join::<()>(Err(errors)).unwrap_err();
@@ -123,6 +123,7 @@ pub(crate) fn compile_in(
             ..sources.resolve(e)
         }));
     }
+    sources.allow_web_options = publication.flatten() == Some("web");
     let mut declaration = None;
     let compiled = crate::lowered::compile_loaded_lowered(
         cx,

@@ -16,7 +16,7 @@ pub enum InteractiveHost {
 }
 
 /// Whether `exact dev ios` can link an app whole. An installed toolchain has no sources to link.
-fn links_whole_apps() -> bool {
+pub fn links_whole_apps() -> bool {
     cfg!(target_os = "macos") && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
 }
 
@@ -29,6 +29,17 @@ pub struct InteractivePreview {
 
 pub struct Resident;
 impl Resident {
+    /// Previews and Canvas hosts read their plan from the stamped bundle.
+    pub fn live_server(preview: bool, draws: bool) -> Option<String> {
+        if preview || draws {
+            return None;
+        }
+        std::env::var("EXACT_IOS_LIVE_SERVER")
+            .ok()
+            .map(|url| url.trim().to_owned())
+            .filter(|url| !url.is_empty())
+    }
+
     pub(crate) fn accepts_edits(plan: &exact_plan::Plan, bundle: &Path) -> bool {
         !super::has_shader(plan)
             && !publication::supports_multiple_scenes(plan)
@@ -42,6 +53,7 @@ impl Resident {
     pub fn check(session: &str, app: &Path) -> Result<()> {
         Self::validate(session, app)?;
         let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?, None)?;
+        app_code::check_ios(app, &plan, &manifest, false, false).map_err(Failure::check)?;
         check_swift(app, &manifest, &plan, &map, true)
     }
     pub(super) fn validate(session: &str, app: &Path) -> Result<()> {
@@ -56,6 +68,7 @@ impl Resident {
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
         Self::validate(session, app)?;
         let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?, None)?;
+        app_code::check_ios(app, &plan, &manifest, false, false).map_err(Failure::check)?;
         check_swift(app, &manifest, &plan, &map, true)?;
         let (_, mut admission) = Self::admission(app, &manifest, &plan, &map, false)?;
         let names = exact_core_plan::app_sources(&plan);
@@ -90,8 +103,7 @@ impl Resident {
             super::check_secret_owner(&manifest).map_err(Failure::check)?;
         }
         let (manifest, plan, map) = Self::source_plan(app, manifest, name)?;
-        let uses_app_code = name.is_none() || exact_core_plan::has_app_sources(&plan);
-        let host = match Self::prebuilt_host(app, &manifest, &plan, &map, uses_app_code) {
+        let host = match Self::prebuilt_host(app, &manifest, &plan, &map, name) {
             Err(error)
                 if name.is_none() && links_whole_apps() && runs_standalone(&plan, &map, app) =>
             {
@@ -112,11 +124,12 @@ impl Resident {
         manifest: &contract::Manifest,
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
-        uses_app_code: bool,
+        preview: Option<&str>,
     ) -> Result<InteractiveHost> {
+        let uses_app_code = preview.is_none() || exact_core_plan::has_app_sources(plan);
         check_manifest(manifest)?;
         if uses_app_code {
-            app_code::check_ios(app, manifest, false, false).map_err(Failure::check)?;
+            app_code::check_ios(app, plan, manifest, false, false).map_err(Failure::check)?;
         }
         reject_if!(links_whole_apps() && manifest.watch()?.is_some_and(|entry| entry.syncs()) =>
             Failure::check("watch.sync needs the phone app’s WatchConnectivity delegate. Run exact dev ios from an Exact checkout on a Mac."));
@@ -128,14 +141,18 @@ impl Resident {
                 admission.finish()?;
                 if draws {
                     if uses_app_code {
-                        app_code::check_ios(app, manifest, false, true).map_err(Failure::check)?;
+                        app_code::check_ios(app, plan, manifest, false, true)
+                            .map_err(Failure::check)?;
                     }
                     check_canvas(plan)?;
                 }
                 InteractiveHost::Resident
             }
             Err(error @ Failure::ResidentSwift { .. }) => {
-                let modules = cfg!(target_os = "macos") && simulator_plan(app)?.module_link;
+                reject_if!(preview.is_some() && map.preview_setup().is_none() =>
+                    Failure::check("A Swift provider needs a preview with setup on the Simulator. Add setup=\"module/function\" or run exact dev ios without --preview to open the app."));
+                let modules =
+                    cfg!(target_os = "macos") && simulator_plan(app, preview)?.module_link;
                 reject_if!(!modules => error);
                 InteractiveHost::Modules
             }
@@ -428,6 +445,8 @@ pub(super) const DRAWS_IN_RUST: &str = "The resident iOS host cannot mount the `
 /// What a host that is linked before it has seen the app cannot take from its manifest.
 pub(super) fn check_manifest(manifest: &contract::Manifest) -> Result<()> {
     reject_if!(manifest.draws_in_rust() => Failure::check(DRAWS_IN_RUST));
+    reject_if!(manifest.json.pointer("/host/ios/extensions").is_some() =>
+        Failure::check("The resident host cannot embed host.ios.extensions. Run `exact build ios --sdk simulator` for a standalone app."));
     reject_if!(manifest.json.pointer("/host/ios/widgetBundle").is_some() =>
         Failure::check("The resident host cannot embed host.ios.widgetBundle. Run `exact build ios --sdk simulator` for a standalone app."));
     reject_if!(manifest.json.get("controls").is_some() =>
@@ -447,22 +466,25 @@ pub fn simulator_environment() -> classify::HostEnvironment {
     }
 }
 
-fn simulator_plan(app: &Path) -> Result<classify::PlanClassification> {
+fn simulator_plan(app: &Path, preview: Option<&str>) -> Result<classify::PlanClassification> {
     use exact_apple_stamp::{host_manifest::HostPackManifest, SdkTarget};
 
     let sdk = SdkTarget::Simulator;
-    classify::classify(&ClassifyRequest {
-        app_dir: app,
-        sdk,
-        overrides: Default::default(),
-        host_target: Target::MacArm64,
-        host_env: simulator_environment(),
-        development_host: Some(DevelopmentHost {
-            manifest: &HostPackManifest::default_for(sdk),
-            part_pin: None,
-        }),
-        keeps_secrets: false,
-    })
+    classify::classify_selection(
+        &ClassifyRequest {
+            app_dir: app,
+            sdk,
+            overrides: Default::default(),
+            host_target: Target::MacArm64,
+            host_env: simulator_environment(),
+            development_host: Some(DevelopmentHost {
+                manifest: &HostPackManifest::default_for(sdk),
+                part_pin: None,
+            }),
+            keeps_secrets: false,
+        },
+        preview,
+    )
     .map_err(|e| Failure::finding(e.message, &["exact", "check", "ios"]))
 }
 
@@ -495,6 +517,9 @@ pub(super) fn check_swift(
             });
         }
     }
+    if let Some(setup) = map.preview_setup() {
+        return Err(Failure::check(format!("Preview setup {setup} needs a Swift provider. Call the provider from this preview or omit setup.")));
+    }
     reject_if!(exact_module_schema::local::requests_remote_notification(&manifest.json) =>
         Failure::check("The resident host cannot provide remote-notification in host.ios.backgroundModes. Build a standalone app with notifications.push or remove the mode."));
     let unused = classify::unused_local_packages(app, manifest, &packages, map.used_elsewhere());
@@ -515,7 +540,7 @@ fn check_kept_secrets(app: &Path) -> Result<()> {
 fn check_link_fields(app: &Path, manifest: &contract::Manifest) -> Result<()> {
     let field = classify::simulator_link_fields(manifest).next();
     let_or_return!(Some((field, _)) = field => Ok(()));
-    let plan = simulator_plan(app)?;
+    let plan = simulator_plan(app, None)?;
     let command: &[&str] = if plan.module_link {
         &["exact", "build", "ios", "--sdk", "simulator"]
     } else {
@@ -554,6 +579,9 @@ fn reject_loose_swift(app: &Path, directory: &Path, unused: bool) -> Result<()> 
                 reject_loose_swift(app, &path, unused)?;
             }
         } else if path.extension().and_then(|s| s.to_str()) == Some("swift") {
+            if directory == app && name == app_code::Language::Swift.file_name() {
+                continue;
+            }
             return Err(format!("prebuilt iOS development host cannot load app-owned Swift `{}`; supply a native development extension or remove that input", path.strip_prefix(app).map_err(|e| e.to_string())?.display()).into());
         }
     }
@@ -647,7 +675,6 @@ fn inspect(
         sharing::command_refusal(plan, !canvas.drawers.is_empty(), false)
             .or_else(|| classify::unlinked_template(plan)),
         classify::unlinked_list_strip(plan),
-        classify::unlinked_list_placement(plan),
         classify::unlinked_list_pins(plan),
         classify::unlinked_list_selection(plan),
         classify::unlinked_geometry(plan),

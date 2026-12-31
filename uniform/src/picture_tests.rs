@@ -56,10 +56,16 @@ fn raster(photo: &Picture, start: [f32; 2], size: [f32; 2], fit: u32) -> Vec<[u8
         1.,
     )
     .unwrap();
-    let [Item::Image(image)] = page.items[..] else {
+    let [Item::Image(index)] = page.items[..] else {
         panic!("not one picture: {:?}", page.items)
     };
+    let image = page.images[index as usize];
     let pixels = image.key.resample(photo);
+    // A processor with other instructions gives the same.
+    let mut plain = vec![0; pixels.len()];
+    let pitch = image.key.size[0] as usize * 4;
+    image.key.mean_into(photo, &mut plain, pitch);
+    assert!(*pixels == plain);
     let pixels: Vec<[u8; 4]> = pixels.as_chunks().0.to_vec();
     assert_eq!(pixels.len() as u32, image.key.size[0] * image.key.size[1]);
     pixels
@@ -132,15 +138,17 @@ fn enlarge(own: &[[u8; 4]], [width, _]: [u32; 2], by: &Enlarged, x: u32, y: u32)
 #[test]
 fn the_shader_enlarges_a_picture_as_the_processor_does() {
     let noise = |at: u32| (at.wrapping_mul(2_654_435_761) >> 13).to_le_bytes();
-    let photo = photo([61, 83], (0..61 * 83).flat_map(noise).collect());
+    let photo = photo([131, 151], (0..131 * 151).flat_map(noise).collect());
     let known = having(&photo);
     let mut checked = 0;
-    // The last box is of the picture's own shape.
+    // The third box is of the picture's own shape, and the last two are little larger than the picture.
     for ([left, top], [width, height], fit) in [
         ([0., 0.], [301., 299.], 1),
         ([0.25, 7.5], [200.5, 170.25], 3),
+        ([5., 5.], [262., 302.], 2),
         ([3.75, 0.5], [122.4, 333.3], 3),
-        ([5., 5.], [122., 166.], 2),
+        ([5., 5.], [134.2, 154.7], 3),
+        ([0.3, 0.6], [132.5, 152.2], 1),
     ] {
         let page = lower(
             &[image((left, top, width, height), fit)],
@@ -150,13 +158,15 @@ fn the_shader_enlarges_a_picture_as_the_processor_does() {
             Scheme::Light,
             1.,
         );
-        let [Item::Image(image)] = page.unwrap().items[..] else {
+        let page = page.unwrap();
+        let [Item::Image(index)] = page.items[..] else {
             panic!("not one picture")
         };
+        let image = page.images[index as usize];
         let by = image.enlarged.expect("a large box");
         assert_eq!(image.key.size, photo.size);
         let own = image.key.resample(&photo);
-        let (_, natural) = known.find("photo").unwrap();
+        let natural = known.size("photo").unwrap();
         let fit = [Fit::Fill, Fit::Fill, Fit::Contain, Fit::Cover][fit as usize];
         let key = RasterKey::new(0, natural, fit, &image.shape, 1.);
         let raster = key.resample(&photo);
@@ -172,28 +182,32 @@ fn the_shader_enlarges_a_picture_as_the_processor_does() {
 }
 
 #[test]
-fn only_a_picture_that_fills_a_much_larger_box_is_enlarged() {
-    let photo = halves(100, 100);
-    let shown = |size: f32, fit: u32| {
+fn only_a_picture_that_fills_a_larger_box_is_enlarged() {
+    let shown = |photo: &Picture, size: f32, fit: u32| {
         let page = lower(
             &[image((0., 0., size, size * 1.1), fit)],
             &[],
-            &having(&photo),
+            &having(photo),
             &Vectors::default(),
             Scheme::Light,
             1.,
         );
-        let [Item::Image(image)] = page.unwrap().items[..] else {
+        let page = page.unwrap();
+        let [Item::Image(index)] = page.items[..] else {
             panic!("not one picture")
         };
+        let image = page.images[index as usize];
         (image.enlarged.is_some(), image.key.size)
     };
-    assert_eq!(shown(200., 3), (true, [100, 100]));
+    let photo = halves(100, 100);
+    assert_eq!(shown(&photo, 130., 3), (true, [100, 100]));
     // As large as two of it, but with room beside it.
-    assert_eq!(shown(200., 2), (false, [200, 220]));
-    // Too little to gain, and its own size.
-    assert_eq!(shown(120., 3), (false, [120, 132]));
-    assert_eq!(shown(200., 4), (false, [200, 220]));
+    assert_eq!(shown(&photo, 200., 2), (false, [200, 220]));
+    // Too little to gain.
+    assert_eq!(shown(&photo, 120., 3), (false, [120, 132]));
+    assert_eq!(shown(&photo, 200., 4), (false, [200, 220]));
+    // As large as the box.
+    assert_eq!(shown(&halves(200, 220), 200., 3), (false, [200, 220]));
 }
 
 #[test]
@@ -334,6 +348,26 @@ pub fn made(frame: &Frame) -> [usize; 2] {
         count(frame, |c| matches!(c, Command::CreateTexture(..))),
         count(frame, |c| matches!(c, Command::Destroy(Kind::Texture, _))),
     ]
+}
+
+#[test]
+fn pictures_can_be_written_before_the_first_draw() {
+    let mut host = Host::new();
+    let photo = halves(16, 16);
+    let boxes = [image((0., 0., 16., 16.), 1)];
+    let vectors = Vectors::default();
+    let page = lower(&boxes, &[], &having(&photo), &vectors, Scheme::Light, 1.).unwrap();
+    host.renderer.show(&page).unwrap();
+    let size = Size {
+        width: 64,
+        height: 64,
+    };
+    let key = host.renderer.wanted(size, |_| [0; 2])[0];
+    host.renderer.give(key, key.resample(&photo));
+    let fed = host.renderer.feed().unwrap();
+    let valid = validate_native(&fed, &host.table, |_, _| Ok(())).unwrap();
+    host.table.commit(valid);
+    assert_eq!(drawn(&host.draw(0)), [(0, 1)]);
 }
 
 #[test]
@@ -487,6 +521,39 @@ fn a_picture_is_inside_the_borders_of_its_box() {
     let [Item::Quad(border), Item::Image(image)] = page.items[..] else {
         panic!("{:?}", page.items)
     };
+    let (border, image) = (page.quads[border as usize], page.images[image as usize]);
     assert_eq!(image.shape, border.hole);
     assert_eq!(image.shape.edges, [14., 24., 106., 56.]);
+}
+
+#[cfg(feature = "reduced-pictures")]
+#[test]
+fn enlarged_reduced_provider_raster() {
+    let photo = halves(50, 25);
+    let mut pictures = Pictures::default();
+    pictures.insert("photo", [100, 50]);
+    pictures.reduced("photo", photo.size);
+    let page = lower(
+        &[
+            image((0., 0., 200., 100.), 1),
+            image((0., 0., 200., 100.), 4),
+        ],
+        &[],
+        &pictures,
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap();
+    let drawn = page.images[0];
+    assert!(drawn.enlarged.is_some());
+    assert_eq!(drawn.key.size, photo.size);
+    assert_eq!(drawn.key.resample(&photo), photo.pixels);
+    // With object-fit none the original takes the centre 100 by 50 pixels.
+    let original = page.images[1].key.resample(&photo);
+    let at = |x: usize| original.as_chunks::<4>().0[50 * 200 + x];
+    assert_eq!(
+        [at(49), at(50), at(149), at(150)],
+        [CLEAR, RED, BLUE, CLEAR]
+    );
 }

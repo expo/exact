@@ -92,7 +92,7 @@ pub(crate) struct Page {
     /// The page holds a script that needs nothing from the app (`run_fixed`).
     pub(crate) fixed_script: bool,
     pub(crate) press_haptic: bool,
-    pub(crate) file_symbol: bool,
+    pub(crate) file_symbol: Option<props::artwork::Retry>,
     pub(crate) command_key: bool,
     pub(crate) window_baked: bool,
     /// At least one published component or list row still needs its instance key.
@@ -160,9 +160,11 @@ impl Page {
             });
     }
 
-    pub(crate) fn retry_masks(&self) -> bool {
-        (self.inline_press || !self.activation.is_empty())
-            && (self.file_symbol || self.boot.rows.file_mask)
+    pub(crate) fn retry_masks(&self) -> Option<props::artwork::Retry> {
+        if !self.inline_press && self.activation.is_empty() {
+            return None;
+        }
+        self.file_symbol.max(self.boot.rows.file_mask)
     }
 
     pub(crate) fn shift_activation_view(&mut self, prefix: usize) {
@@ -195,6 +197,8 @@ struct Context<'a> {
     split: bool,
     split_root: Option<String>,
     outlet: ColdOutlet<'a>,
+    /// The key of the one page that a document without a session draws.
+    top: Option<&'a str>,
     ids: props::MountedIds,
 }
 
@@ -369,6 +373,7 @@ pub(crate) fn project_plan<'p>(
     if split {
         page.covered = true;
     }
+    let draws_top = !split && (!live || crate::static_pages::draws_top(plan));
     let row_markup = census.row_markup.clone();
     let mut context = Context {
         resource_keys: live && crate::resource::adopts_by_key(plan, census.development),
@@ -383,6 +388,7 @@ pub(crate) fn project_plan<'p>(
         split,
         split_root: split.then(|| split::cold_root(plan, runner)).flatten(),
         outlet: ColdOutlet::Absent,
+        top: None,
         ids: props::MountedIds::default(),
     };
     for (index, root) in runner.roots().iter().enumerate() {
@@ -402,6 +408,11 @@ pub(crate) fn project_plan<'p>(
             Some(key) => ColdOutlet::Known(key),
             None => ColdOutlet::Absent,
         };
+        context.top = key.filter(|_| {
+            draws_top
+                && node.props.str(PropId::NavigationBack).is_some()
+                && crate::static_pages::finds_top(plan, runner)
+        });
         let collect_links = context.census.split_regions;
         emit(
             node,

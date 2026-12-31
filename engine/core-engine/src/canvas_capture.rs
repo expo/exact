@@ -1,6 +1,7 @@
 //! `captureScreenshot` on its way to the host's canvas, and the answer (LLP 1020.002 D7).
 use super::*;
 use exact_core_plan::vocab::NodeType;
+#[cfg(any(exact_canvas_capture, exact_engine_development))]
 use exact_plan::Value;
 
 /// What to write of a canvas.
@@ -14,6 +15,7 @@ pub struct CanvasCapture {
     pub surface: bool,
 }
 
+#[cfg(any(exact_canvas_capture, exact_engine_development))]
 impl CanvasCapture {
     pub(super) fn new(args: &[Value]) -> Option<Self> {
         let [path, clip] = args else {
@@ -48,7 +50,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         (node.node_type == NodeType::Canvas as u8).then_some(node.surface.is_some())
     }
 
-    #[cfg(exact_native)]
+    #[cfg(all(exact_native, exact_canvas_capture))]
     pub(super) fn finish_capture(
         &mut self,
         target: Target,
@@ -67,17 +69,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
 /// A `FrameCapture` from five lines: the width and the height of the picture in pixels, the
 /// error, its message and the path, which can hold line breaks.
-#[cfg(exact_native)]
+#[cfg(all(exact_native, exact_canvas_capture))]
 fn answer(value: &str) -> Option<Value> {
     let mut lines = value.splitn(5, '\n');
     let mut line = || lines.next();
     let [width, height] = [line()?.parse::<u32>().ok()?, line()?.parse::<u32>().ok()?];
     let [error, message, path] = [line()?, line()?, line()?];
-    Some(Value::record(vec![
+    Some(frame_capture(path, width, height, error, message))
+}
+
+#[cfg(any(all(exact_native, exact_canvas_capture), exact_engine_development))]
+pub(super) fn frame_capture(
+    path: &str,
+    width: u32,
+    height: u32,
+    error: &str,
+    message: &str,
+) -> Value {
+    Value::record(vec![
         Value::str(path),
         Value::Number(width.into()),
         Value::Number(height.into()),
         Value::str(error),
         Value::str(message),
-    ]))
+    ])
 }

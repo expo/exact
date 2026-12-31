@@ -7,9 +7,10 @@
 
 use crate::{
     cst::{CstChild, CstNode, SyntaxKind},
+    lexer::SourceToken as Token,
     parser::parse_tokens,
     spans::VisitSpans,
-    Attr, File, Lexer, Node, Span, SyntaxError, Token, TokenKind, TypeExpr,
+    Attr, File, Lexer, Node, Span, SyntaxError, TokenKind, TypeExpr,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -81,7 +82,7 @@ pub(crate) fn format_checked_in<E: From<SyntaxError>>(
     }
     // Spacing must never turn subtraction into a hyphenated name, join
     // punctuation, or alter a literal. Reparse the newly introduced breaks.
-    let after = Lexer::tokenize(&out, 1).map_err(SyntaxError::from)?;
+    let after = Lexer::source_tokens(&out, 1).map_err(SyntaxError::from)?;
     let after_lines: Vec<&str> = out.lines().collect();
     let original = tokens
         .iter()
@@ -262,7 +263,7 @@ fn prefix_operators(tokens: &[Token]) -> BTreeSet<Span> {
                     | TokenKind::Template(_) => true,
                     TokenKind::Punct(p) => matches!(*p, ")" | "]" | "}"),
                     TokenKind::Ident(w) => !matches!(
-                        w.as_str(),
+                        w.as_ref(),
                         "and"
                             | "or"
                             | "not"
@@ -309,7 +310,7 @@ fn line_content(line: usize, raw: &str) -> &str {
 }
 
 struct Layout<'a> {
-    tokens: &'a [Token],
+    tokens: &'a [Token<'a>],
     lines: &'a [&'a str],
     by_line: Vec<Vec<usize>>,
     indents: Vec<usize>,
@@ -332,7 +333,7 @@ struct Layout<'a> {
 }
 
 impl<'a> Layout<'a> {
-    fn new(tokens: &'a [Token], lines: &'a [&'a str], cst: &CstNode) -> Self {
+    fn new(tokens: &'a [Token<'a>], lines: &'a [&'a str], cst: &CstNode) -> Self {
         let mut by_line = vec![Vec::new(); lines.len()];
         let mut indents = vec![0; lines.len()];
         let mut levels = vec![0; lines.len()];
@@ -635,13 +636,15 @@ impl<'a> Layout<'a> {
         for step in file
             .launch
             .iter()
-            .chain(file.tests.iter().flat_map(|t| &t.steps).flat_map(|s| {
+            .chain(file.tests.iter().flat_map(|t| &t.steps))
+            .flat_map(crate::Step::flat)
+            .flat_map(|s| {
                 let inner: &[crate::Step] = match s {
                     crate::Step::Perf { steps, .. } => steps,
                     _ => &[],
                 };
                 std::iter::once(s).chain(inner)
-            }))
+            })
         {
             let Some(start) = self.position(step.span()) else {
                 continue;
@@ -663,7 +666,12 @@ impl<'a> Layout<'a> {
                 if t.kind == TokenKind::Punct("-") && !subtracts {
                     self.prefixes.insert(t.span);
                 }
-                if matches!(step, crate::Step::Size { .. } | crate::Step::Resize { .. })
+                if matches!(
+                    step,
+                    crate::Step::Size { .. }
+                        | crate::Step::Resize { .. }
+                        | crate::Step::Capture { .. }
+                ) && matches!(&next.kind, TokenKind::Ident(word) if word.starts_with('x'))
                     && matches!(t.kind, TokenKind::Number(_))
                 {
                     self.attached.insert(next.span);

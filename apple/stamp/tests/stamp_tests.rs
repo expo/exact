@@ -172,9 +172,12 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             clipboard_writer: false,
             clipboard_pictures: false,
             show_picker: false,
+            date_metrics: false,
             url_results: false,
             scroll_phase_and_flash: false,
+            list_placement: false,
             vertical_text: false,
+            vertical_selection: false,
             gesture_bridge: false,
             svg_vectors: false,
             images: false,
@@ -385,36 +388,6 @@ fn seeded_native_blockers_and_raw_entitlements_refused() {
 }
 
 #[test]
-fn only_a_date_button_needs_a_date_snapshot() {
-    let app = TempDir::new().unwrap();
-    write_hello_app(
-        app.path(),
-        serde_json::json!({"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}),
-    );
-    let host = HostPackManifest::default_for(SdkTarget::Device);
-    for (attributes, needs_metrics) in [
-        (r#"type="date""#, true),
-        (r#"type="date" multiple=true"#, false),
-        (r#"type="time""#, false),
-    ] {
-        fs::write(
-            app.path().join("app.contract"),
-            format!("component App:\n  view:\n    input {attributes} aria-label=\"When\"\n"),
-        )
-        .unwrap();
-        let report = classify_template(app.path(), SdkTarget::Device, &host);
-        assert_eq!(
-            report
-                .native_reasons
-                .iter()
-                .any(|r| r.kind == "date_metrics_required"),
-            needs_metrics,
-            "{attributes}"
-        );
-    }
-}
-
-#[test]
 fn settings_need_the_typescript_runtime_only_beside_app_ts() {
     let app = TempDir::new().unwrap();
     write_hello_app(
@@ -590,7 +563,7 @@ component Deck:
         }
         for (start, extra, refusal) in [
             ("start", "", None),
-            ("end", "", Some("list_placement_unlinked")),
+            ("end", "", None),
             (
                 "start",
                 r#"orientationlock="current""#,
@@ -658,6 +631,16 @@ component Deck:
                 "paused = true",
                 "enterpictureinpicture=back",
                 Some("video_picture_unlinked"),
+            ),
+            (
+                "paused = true",
+                "canStartPictureInPictureAutomaticallyFromInline=true",
+                Some("video_picture_unlinked"),
+            ),
+            (
+                "paused = false",
+                "canStartPictureInPictureAutomaticallyFromInline=false",
+                None,
             ),
             ("paused = false", "", None),
         ] {

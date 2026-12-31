@@ -190,7 +190,7 @@ impl LayoutJob {
                 }
                 FrameStep::Shape(inputs) => {
                     let mut w = self.state.current.take().unwrap();
-                    if self.shape_sync(&mut w, inputs) {
+                    if self.state.shape_sync(&mut w, inputs) {
                         self.state.current = Some(w);
                     } else {
                         self.state.retire(w);
@@ -257,45 +257,133 @@ impl LayoutJob {
         }
         let mut placed = self.state.placed.borrow_mut();
         let (mut path, mut at) = (alloc::vec![], node);
-        while !placed.contains_key(&at) {
+        let mut found = loop {
+            if let Some(hit) = placed.get(&at) {
+                break hit.map(|p| p.fragment);
+            }
             if let Some(root) = self.state.accepted_roots.get(&at) {
-                placed.insert(at, Some(root.2));
-                break;
+                placed.insert(at, Some(Located::new(root.2)));
+                break Some(root.2);
             }
             path.push(at);
             at = self.tree.parent(at)?;
-        }
+        };
         for &next in path.iter().rev() {
-            let found = self.placed_above(next, &placed);
-            placed.insert(next, found);
+            found = self.placed_above(next, &mut placed);
+            placed.insert(next, found.map(Located::new));
         }
-        placed[&node]
+        found
+    }
+
+    /// The layout of `node` that the host has. The one on record, `recorded`, can have another
+    /// baseline that nobody reads, where a turn laid the box out twice and one answer was of before.
+    pub(super) async fn held_by_host(
+        &self,
+        node: NodeKey,
+        recorded: FragmentId,
+        slices: &LayoutCheckpoints,
+    ) -> FragmentId {
+        if !self.tree.has_any_old_baselines() || self.tree.has_measured_leaf(node) {
+            return recorded;
+        }
+        // Each box was placed by the one that asked it, whatever its style says since.
+        let (mut path, mut at) = (alloc::vec![], node);
+        let mut held = loop {
+            let live = self.state.patched_live.get(&at).map(|p| p.0);
+            let root = || self.state.accepted_roots.get(&at).map(|root| root.2);
+            if let Some(held) = live.or_else(root) {
+                break held;
+            }
+            path.push(at);
+            if path.len() % LEVELS == 0 {
+                slices.charge().await;
+            }
+            let above = self.state.caches.observation(&at).and_then(|o| o.parent());
+            let Some(above) = above else {
+                debug_assert!(false, "no box placed {at:?}, around {node:?}");
+                return recorded;
+            };
+            at = above;
+        };
+        while let Some(next) = path.pop() {
+            if path.len() % LEVELS == LEVELS - 1 {
+                slices.charge().await;
+            }
+            let Some(found) = self.placed_in(held, next, self.tree.child_index(next)) else {
+                debug_assert!(
+                    false,
+                    "{next:?}, around {node:?}, is not where it was asked"
+                );
+                return recorded;
+            };
+            held = found;
+        }
+        held
+    }
+
+    /// The layout of `node` that the layout `above` places, looked for at `index` in its list first.
+    fn placed_in(
+        &self,
+        above: FragmentId,
+        node: NodeKey,
+        index: Option<usize>,
+    ) -> Option<FragmentId> {
+        let arena = self.arena();
+        arena.with(above, |f| {
+            let is = |placed: &PlacedChild| {
+                let child = self.published_child(placed.fragment);
+                arena.with(child, |c| c.node == node).then_some(child)
+            };
+            // Hidden boxes before it are not in the list.
+            let before = |i| (0..=i).rev().filter_map(|i| f.children.get(i));
+            let near = index.and_then(|i| before(i).find_map(is));
+            near.or_else(|| f.children.iter().find_map(is))
+        })
     }
 
     /// Finds `node` in the layout of the nearest box above it that has one, or, if it is
     /// positioned, of any box above it: its containing block places it.
-    pub(super) fn placed_above(
-        &self,
-        node: NodeKey,
-        placed: &crate::no_std_collections::HashMap<NodeKey, Option<FragmentId>>,
-    ) -> Option<FragmentId> {
+    fn placed_above(&self, node: NodeKey, placed: &mut Placements) -> Option<FragmentId> {
         let arena = self.arena();
-        let position = self.tree.style(node).position;
         let mut index = self.tree.child_index(node);
         let mut above = self.tree.parent(node);
         while let Some(at) = above {
-            if let Some(&Some(fragment)) = placed.get(&at) {
-                let found = arena.with(fragment, |f| {
-                    let is = |placed: &PlacedChild| {
-                        let child = self.published_child(placed.fragment);
-                        arena.with(child, |c| c.node == node).then_some(child)
-                    };
-                    // Hidden boxes before it are not in the list.
-                    let before = |i| (0..=i).rev().filter_map(|i| f.children.get(i));
-                    let near = index.and_then(|i| before(i).find_map(is));
-                    near.or_else(|| f.children.iter().find_map(is))
+            if let Some(&Some(parent)) = placed.get(&at) {
+                let found = arena.with(parent.fragment, |f| {
+                    let children = &f.children;
+                    if index.is_some() {
+                        let skipped = parent.skipped?;
+                        // Indexing a placement costs several probes. Let a reader of a
+                        // small window stop before it pays for the rest of the list.
+                        if usize::from(skipped) / 16 >= children.len() || skipped == u16::MAX {
+                            placed.get_mut(&at)?.as_mut()?.skipped = None;
+                            self.index_children(at, children, placed);
+                            return Some(placed.get(&node)?.as_ref()?.fragment);
+                        }
+                    }
+                    // Hidden boxes before it are absent from the layout.
+                    let end = index.map_or(0, |i| (i + 1).min(children.len()));
+                    let mut skipped = 0u16;
+                    let found = (0..end).rev().chain(end..children.len()).find_map(|i| {
+                        let id = self.published_child(children.get(i)?.fragment);
+                        if arena.with(id, |c| c.node == node) {
+                            return Some(id);
+                        }
+                        skipped = skipped.saturating_add(1);
+                        None
+                    });
+                    if index.is_some() && skipped != 0 {
+                        let count = placed.get_mut(&at)?.as_mut()?.skipped.as_mut()?;
+                        *count = count.saturating_add(skipped);
+                    }
+                    found
                 });
-                if found.is_some() || !matches!(position, Position::Absolute | Position::Fixed) {
+                if found.is_some()
+                    || !matches!(
+                        self.tree.style(node).position,
+                        Position::Absolute | Position::Fixed
+                    )
+                {
                     return found;
                 }
             }
@@ -303,5 +391,91 @@ impl LayoutJob {
             above = self.tree.parent(at);
         }
         None
+    }
+
+    /// Keep the direct children in the same table once a reader has searched far enough.
+    /// Another parent can still place a positioned descendant.
+    fn index_children(&self, parent: NodeKey, children: &ChildList, placed: &mut Placements) {
+        for (i, item) in children.iter().enumerate() {
+            let id = self.published_child(item.fragment);
+            let key = self.arena().with(id, |c| c.node);
+            if !self.tree.contains(key)
+                || self.tree.parent(key) != Some(parent)
+                || self.state.accepted_roots.contains_key(&key)
+            {
+                continue;
+            }
+            // Prefer the last piece up to the source position, then the first after it.
+            let found = placed.entry(key).or_insert(Some(Located::new(id)));
+            if self.tree.child_index(key).is_some_and(|at| i <= at) {
+                if let Some(hit) = found {
+                    hit.fragment = id;
+                }
+            }
+        }
+    }
+}
+
+impl Located {
+    fn new(fragment: FragmentId) -> Self {
+        Self {
+            fragment,
+            skipped: Some(0),
+        }
+    }
+}
+
+#[test]
+fn searching_past_hidden_children_indexes_siblings_and_keeps_the_same_piece() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, BoxStyle::default());
+    let rows: Vec<_> = (0..20)
+        .map(|_| tree.insert(Some(root), BoxStyle::default()))
+        .collect();
+    let mut job = LayoutReleases::default().into_job(
+        1,
+        1,
+        tree,
+        SolverRegistry::new(|_, _| unreachable!("reading a published layout")),
+    );
+    // The two outer rows are in reverse order, each in two pieces.
+    let pieces = [(19, 0), (19, 1), (0, 0), (0, 1), (18, 0)].map(|(row, index)| {
+        job.arena().insert(Fragment {
+            node: rows[row],
+            index,
+            ..Default::default()
+        })
+    });
+    let layout = job.arena().insert(Fragment {
+        node: root,
+        children: pieces
+            .into_iter()
+            .map(|fragment| PlacedChild {
+                fragment,
+                offset: Default::default(),
+            })
+            .collect(),
+        ..Default::default()
+    });
+    job.state
+        .accepted_roots
+        .insert(root, (Default::default(), Solver::Block, layout));
+    // A layout accepted for a row itself takes precedence over the parent's placement.
+    let own = job.arena().insert(Fragment {
+        node: rows[18],
+        ..Default::default()
+    });
+    job.state
+        .accepted_roots
+        .insert(rows[18], (Default::default(), Solver::Block, own));
+    for &row in &rows[1..=16] {
+        assert_eq!(job.accepted_fragment(row), None);
+    }
+    assert!(!job.state.placed.borrow().contains_key(&rows[19]));
+    assert_eq!(job.accepted_fragment(rows[17]), None);
+    assert!(job.state.placed.borrow().contains_key(&rows[19]));
+    assert_eq!(job.accepted_fragment(rows[18]), Some(own));
+    for (row, piece) in [(19, 1), (0, 2)] {
+        assert_eq!(job.accepted_fragment(rows[row]), Some(pieces[piece]));
     }
 }

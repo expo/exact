@@ -29,6 +29,29 @@ fn field_range_in_an_action() {
 }
 
 #[test]
+fn a_range_replacement_in_an_action() {
+    for (tag, arguments) in [
+        ("textarea", ""),
+        ("input", ", 1, 2"),
+        ("input type=\"password\"", ", 1, 2, \"end\""),
+    ] {
+        let source = format!(
+            r#"component App:
+  state draft = "a🦊b"
+  action insert:
+    setRangeText("draft", "🙂"{arguments})
+  view:
+    column:
+      {tag} id="draft" bind=draft aria-label="Draft"
+      button "Insert" press=insert
+"#
+        );
+        let runner = admit(&plan(&source), &App::default());
+        assert_eq!(runner.unwrap(), Runner::Standard, "{source}");
+    }
+}
+
+#[test]
 fn a_password_cannot_start_a_composition() {
     let field = plan(
         r#"component App:
@@ -48,17 +71,137 @@ fn a_password_cannot_start_a_composition() {
 
 #[test]
 fn a_range_needs_a_field() {
-    let page = plan(
-        r#"component App:
+    for (name, arguments) in [("setSelectionRange", "2, 3"), ("setRangeText", "\"x\"")] {
+        let page = plan(&format!(
+            r#"component App:
   action choose:
-    setSelectionRange("draft", 2, 3)
+    {name}("draft", {arguments})
   view:
-    button "Select word" press=choose
-"#,
+    button "Change" press=choose
+"#
+        ));
+        let message = refused(&page);
+        assert!(
+            message.contains(name) && message.contains("input"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn the_file_button_takes_filters_several_files_and_folders() {
+    let input = |folder: bool| {
+        view(&format!(
+            r#"input type="file" accept=".csv" multiple webkitdirectory={folder} aria-label="Import""#
+        ))
+    };
+    for folder in [false, true] {
+        assert_eq!(
+            admit(&input(folder), &App::default()).unwrap(),
+            Runner::Standard
+        );
+    }
+}
+
+#[test]
+fn a_colour_input_is_a_button_of_the_standard_program() {
+    let app = App::default();
+    let page = |attributes: &str| {
+        plan(&format!(
+            "component App:\n  state old = \"\"\n  action down:\n    preventDefault()\n  action start(value: string):\n    old = value\n  view:\n    column scale=0.5:\n      input type=\"color\" value=\"#123456\" {attributes} aria-label=\"Accent\"\n"
+        ))
+    };
+    for accepted in ["pointerdown=down", "autofocus=true"] {
+        assert_eq!(admit(&page(accepted), &app).unwrap(), Runner::Standard);
+    }
+    let message = refused(&page("alpha=true"));
+    assert!(message.contains("Alpha"), "{message}");
+    for event in ["submit=down", "compositionstart=start"] {
+        let message = refused(&page(event));
+        assert!(message.contains("Handle `change`"), "{message}");
+    }
+}
+
+#[test]
+fn a_type_that_changes_cannot_become_a_colour() {
+    let page = |other: &str| {
+        plan(&format!(
+            "component App:\n  state on = false\n  view:\n    input type=(on ? \"{other}\" : \"text\") aria-label=\"Value\"\n"
+        ))
+    };
+    let runner = admit(&page("password"), &App::default());
+    assert_eq!(runner.unwrap(), Runner::Standard);
+    let message = refused(&page("color"));
+    assert!(message.contains("`color`"), "{message}");
+}
+
+const SOURCE: &str = r##"decoration comment color="#15803d" font-style="italic"
+component Example:
+  state draft = "let x = 1;\n// note"
+  derive start = draft.indexOf("//")
+  derive marks = TextDecorations(value=draft, spans=start < 0 ? [] : [TextDecorationSpan(name="comment", start=start, end=draft.length)])
+  action edit(value: string)
+    draft = value
+  view:
+    textarea value=draft input=edit decorations=marks font-family="monospace" aria-label="Source"
+"##;
+
+#[test]
+fn decorations_belong_to_plain_fields() {
+    let source = SOURCE;
+    assert_eq!(
+        admit(&plan(source), &App::default()).unwrap(),
+        Runner::Standard
     );
-    let message = refused(&page);
-    assert!(
-        message.contains("setSelectionRange") && message.contains("input"),
-        "{message}"
+    let color = source.replace(" font-style=\"italic\"", "");
+    for tag in [
+        "input",
+        "input type=\"search\"",
+        "input type=\"tel\"",
+        "input type=\"email\"",
+        "input type=\"url\"",
+    ] {
+        admit(&plan(&color.replace("textarea", tag)), &App::default()).unwrap();
+    }
+    for kind in ["password", "number", "color"] {
+        let mut field = plan(&color.replace("textarea", "input type=\"search\""));
+        let at = field.strings.iter().position(|s| s == "search").unwrap();
+        field.strings.set(at, kind);
+        assert!(refused(&field).contains("decorations"), "{kind}");
+    }
+    let label = color.replace("textarea value=draft input=edit", "text draft");
+    assert!(refused(&plan(&label)).contains("only on fields"));
+}
+
+#[test]
+fn a_decorated_package_needs_a_runner_that_knows_ranges() {
+    let source = SOURCE;
+    let bare = source.replace(" decorations=marks", "");
+    let package = |source: &str| encode(&App::default(), &plan(source), &Art::default()).unwrap();
+    let mut decorated = package(source);
+    let plain = package(&bare);
+    let header = |bytes: &[u8]| {
+        let end = bytes[32..].iter().position(|&b| b == b'\n').unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes[32..32 + end]).unwrap();
+        value["protocol"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(
+        header(&decorated),
+        exact_windows_api::protocol(Runner::Standard)
     );
+    assert_ne!(header(&decorated), header(&plain));
+    for bytes in [&plain, &decorated] {
+        decode(bytes, Runner::Standard).unwrap();
+    }
+    let protocol = header(&decorated);
+    let at = decorated
+        .windows(protocol.len())
+        .position(|s| s == protocol.as_bytes())
+        .unwrap();
+    decorated[at..at + protocol.len()].copy_from_slice(header(&plain).as_bytes());
+    let digest = Sha256::digest(&decorated[32..]);
+    decorated[..32].copy_from_slice(&digest);
+    assert!(decode(&decorated, Runner::Standard)
+        .unwrap_err()
+        .contains("protocol"));
 }

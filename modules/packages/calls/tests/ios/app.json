@@ -1,0 +1,8 @@
+{
+  "app": {"id":"org.example.calls", "name":"Calls"},
+  "host":{"ios":{"minimumOS":"17.0"}},
+  "intents":{"tools":{"markPage":{"title":"Mark Page","apple":{},"doors":["apple"]}}},
+  "packages":["@exact/calls", "local/transport"],
+  "grants":["media.microphone", "device.calls", "app.launch", "device.calls-push"],
+  "apple":{"permissions":{"NSMicrophoneUsageDescription":"Talk during calls."}}
+}

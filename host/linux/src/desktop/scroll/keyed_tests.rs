@@ -63,7 +63,7 @@ const PAGE: &str = r#"component App
 "#;
 
 /// Wait until a row rests at a distance below the top edge of its list.
-async fn rests(hand: &Hand, port: &ScrolledWindow, row: &str, place: i32) {
+pub(in crate::desktop) async fn rests(hand: &Hand, port: &ScrolledWindow, row: &str, place: i32) {
     let at = || {
         let label = labelled(port.upcast_ref(), row)?;
         Some(bounds(&label, &hand.0)?[1] - bounds(port.upcast_ref(), &hand.0)?[1])
@@ -83,18 +83,23 @@ async fn rests(hand: &Hand, port: &ScrolledWindow, row: &str, place: i32) {
     );
 }
 
+pub(in crate::desktop) fn press(hand: &Hand, text: &str) {
+    let label = labelled(hand.0.upcast_ref(), text).unwrap();
+    let button = label.ancestor(gtk4::Button::static_type()).unwrap();
+    button.downcast::<gtk4::Button>().unwrap().emit_clicked();
+}
+
+/// The scroller around the element that says `text`.
+pub(in crate::desktop) fn port_of(hand: &Hand, text: &str) -> ScrolledWindow {
+    let row = labelled(hand.0.upcast_ref(), text).unwrap();
+    let port = row.ancestor(ScrolledWindow::static_type()).unwrap();
+    port.downcast::<ScrolledWindow>().unwrap()
+}
+
 async fn scroll_to_keys(hears: bool) {
     let hand = Hand::opened("Entry 1").await;
-    let press = |text: &str| {
-        let label = labelled(hand.0.upcast_ref(), text).unwrap();
-        let button = label.ancestor(gtk4::Button::static_type()).unwrap();
-        button.downcast::<gtk4::Button>().unwrap().emit_clicked();
-    };
-    let port = |text: &str| {
-        let row = labelled(hand.0.upcast_ref(), text).unwrap();
-        let port = row.ancestor(ScrolledWindow::static_type()).unwrap();
-        port.downcast::<ScrolledWindow>().unwrap()
-    };
+    let press = |text: &str| press(&hand, text);
+    let port = |text: &str| port_of(&hand, text);
     let list = port("Entry 1");
     press("Start");
     rests(&hand, &list, "Entry 30", 0).await;
@@ -184,11 +189,137 @@ fn seeded_a_window_opens_at_a_row_with_the_focus() {
         async {
             let hand = Hand::opened("Top").await;
             hand.shows("Entry 30").await;
-            let row = labelled(hand.0.upcast_ref(), "Entry 30").unwrap();
-            let port = row.ancestor(ScrolledWindow::static_type()).unwrap();
-            let port = port.downcast::<ScrolledWindow>().unwrap();
+            let port = port_of(&hand, "Entry 30");
             rests(&hand, &port, "Entry 30", 25).await;
             hand.focused("Field").await;
+            hand.0.close();
+        },
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_an_element_reveal_follows_its_options() {
+    let page = r#"component App
+  action start
+    scrollIntoView("target")
+  action end
+    scrollIntoView("target", block="end", inline="end")
+  action center
+    scrollIntoView("target", block="center", inline="center")
+  action glide
+    scrollIntoView("target", block="start", behavior="smooth")
+  action turn
+    scrollIntoView("target", block="end", behavior="smooth")
+  view
+    column width=300
+      row
+        button "Start" press=start
+        button "End" press=end
+        button "Center" press=center
+        button "Glide" press=glide
+        button "Turn" press=turn
+      scroll height=200 width=300
+        column width=900
+          column height=600
+          text "Target" id="target" height=40 width=100 margin-left=400
+          column height=600
+"#;
+    in_window(
+        "scroll::keyed_tests::seeded_an_element_reveal_follows_its_options",
+        contract::compile(page).unwrap(),
+        async {
+            let hand = Hand::opened("Target").await;
+            let port = port_of(&hand, "Target");
+            let (down, across) = (port.vadjustment(), port.hadjustment());
+            press(&hand, "Start");
+            rests(&hand, &port, "Target", 0).await;
+            assert_eq!(across.value(), 200., "the nearest edge");
+            press(&hand, "End");
+            rests(&hand, &port, "Target", 160).await;
+            assert_eq!(across.value(), 200.);
+            press(&hand, "Center");
+            rests(&hand, &port, "Target", 80).await;
+            assert_eq!(across.value(), 300.);
+            let steps = Rc::new(Cell::new(0));
+            let seen = steps.clone();
+            down.connect_value_changed(move |_| seen.set(seen.get() + 1));
+            down.set_value(0.);
+            steps.set(0);
+            press(&hand, "Glide");
+            rests(&hand, &port, "Target", 0).await;
+            assert!(steps.get() > 2, "{} steps", steps.get());
+            // A second glide takes over from the first one on the way.
+            down.set_value(0.);
+            steps.set(0);
+            press(&hand, "Glide");
+            while steps.get() < 3 {
+                glib::timeout_future(std::time::Duration::from_millis(5)).await;
+            }
+            press(&hand, "Turn");
+            rests(&hand, &port, "Target", 160).await;
+            // Without system animations a smooth reveal is one move.
+            port.settings().set_gtk_enable_animations(false);
+            down.set_value(0.);
+            steps.set(0);
+            press(&hand, "Glide");
+            rests(&hand, &port, "Target", 0).await;
+            assert_eq!(steps.get(), 1);
+            hand.0.close();
+        },
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_reveal_in_a_right_to_left_scroller_starts_at_the_right() {
+    let page = r#"component App
+  action start
+    scrollIntoView("target", inline="start")
+  action end
+    scrollIntoView("target", inline="end")
+  action near
+    scrollIntoView("target")
+  view
+    column width=300
+      row
+        button "Start" press=start
+        button "End" press=end
+        button "Near" press=near
+      scroll height=100 width=200
+        column width=1200
+          scroll height=60 width=300 margin-left=250 direction="rtl"
+            column width=900
+              text "Target" id="target" height=40 width=100 margin-right=250
+"#;
+    in_window(
+        "scroll::keyed_tests::seeded_a_reveal_in_a_right_to_left_scroller_starts_at_the_right",
+        contract::compile(page).unwrap(),
+        async {
+            let hand = Hand::opened("Target").await;
+            let inner = port_of(&hand, "Target");
+            let outer = inner.parent().unwrap();
+            let outer = outer.ancestor(ScrolledWindow::static_type());
+            let outer = outer.and_downcast::<ScrolledWindow>().unwrap();
+            let across = [inner.hadjustment(), outer.hadjustment()];
+            let place = || [across[0].value(), across[1].value()];
+            // The target is 550 from the left of 900, and the inner scroller 250 from the left.
+            assert_eq!(place(), [600., 0.], "opens at the right end");
+            for (command, rests) in [
+                ("Near", [550., 150.]),
+                ("Start", [350., 450.]),
+                ("Near", [350., 450.]),
+                ("End", [550., 150.]),
+            ] {
+                press(&hand, command);
+                for _ in 0..50 {
+                    glib::timeout_future(std::time::Duration::from_millis(20)).await;
+                    if place() == rests {
+                        break;
+                    }
+                }
+                assert_eq!(place(), rests, "{command}");
+            }
             hand.0.close();
         },
     );

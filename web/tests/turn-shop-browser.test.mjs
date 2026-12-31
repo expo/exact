@@ -38,7 +38,7 @@ describe('routed source turn costs',()=>{
   s=once(s,',focus;for(const row of rows){',',focus;for(const row of rows){$work.patchRows++;');
   s=once(s,'function kept(id,key,inputs,compute,site){','function kept(id,key,inputs,compute,site){$work.cacheVisits++;');
   s=once(s,'const scopeNew=()=>({','const scopeNew=()=>($work.scopeOps++,{');
-  s=once(s,'function scopeUse(kind,identity){','function scopeUse(kind,identity){$work.scopeOps++;');
+  s=once(s,'function scopeUse(identity){','function scopeUse(identity){$work.scopeOps++;');
   s=once(s,'function scopeKeep(identity,scope){','function scopeKeep(identity,scope){$work.scopeOps++;');
   s=once(s,'function walk(a,b){','function walk(a,b){$work.scopeOps++;');
   s=once(s,'function scopeCapture(identity,compute,site,key,inputs){','function scopeCapture(identity,compute,site,key,inputs){$work.scopes++;');
@@ -116,7 +116,7 @@ describe('routed source turn costs',()=>{
   await expect(run(64,'other',{hide:true,seed:s=>once(s,'[resources[0].value,routeTop()?.[4]?.[0]]','[resources[0].value]')})).rejects.toThrow();
  });
  test('re-expanding a mapped argument per group fails the same card-call bound',async()=>{
-  const row=await run(64,'append',{seed:s=>once(s,'(l0,(a1*4)',`(${countedRows},(a1*4)`)});
+  const row=await run(64,'append',{seed:s=>once(s,'($step,l0,(a1*4)',`($step,${countedRows},(a1*4)`)});
   expect(shopFailures([row],[64],['append']).some(f=>f.law==='pure')).toBe(true);
  });
  test('re-parsing retained decimal fields fails the same append bound',async()=>{

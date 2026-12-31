@@ -244,7 +244,7 @@ impl Display {
         index
     }
 
-    fn create(&mut self, frame: &mut Frame, shader: ShaderKey) {
+    pub fn create(&mut self, frame: &mut Frame, shader: ShaderKey) {
         if std::mem::replace(&mut self.made, true) {
             return;
         }

@@ -170,13 +170,20 @@ pub fn missing_session_helpers(
     module_source: &str,
     required: &[&str],
 ) -> Result<Vec<String>, String> {
+    missing_bindings(module_source, |name| required.contains(&name))
+}
+
+pub(crate) fn missing_bindings(
+    module_source: &str,
+    required: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, String> {
     module(module_source, |semantic| missing(semantic, required))
 }
 
-fn missing(semantic: &oxc_semantic::Semantic, required: &[&str]) -> Vec<String> {
+fn missing(semantic: &oxc_semantic::Semantic, required: impl Fn(&str) -> bool) -> Vec<String> {
     let mut missing = Vec::new();
     for (name, _) in semantic.scoping().root_unresolved_references() {
-        if required.contains(&name.as_str()) {
+        if required(name.as_str()) {
             missing.push(name.as_str().to_owned());
         }
     }
@@ -189,15 +196,16 @@ fn missing(semantic: &oxc_semantic::Semantic, required: &[&str]) -> Vec<String> 
 pub(crate) fn action_call(
     body: &str,
     required: &[&str],
+    large: bool,
 ) -> Result<(String, String, String), String> {
     use oxc_ast::ast::Argument;
     module(body, |semantic| {
-        let mut params = missing(semantic, required);
+        let mut params = missing(semantic, |name| required.contains(&name));
         let unchanged = || {
             let params = params.join(",");
             (params.clone(), params, body.to_owned())
         };
-        if body.len() < super::HOIST_THRESHOLD_BYTES {
+        if !large {
             return unchanged();
         }
         let scope = semantic.scoping();

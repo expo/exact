@@ -13,6 +13,9 @@ pub(super) struct Header<A = App> {
     pub(super) field_groups: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) keydown: bool,
+    /// An older presenter would send neither `keycapture` nor `keyup`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) key_routes: bool,
     /// An older presenter would name no other element of a focus move.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) focus_pairs: bool,
@@ -47,6 +50,7 @@ fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
             protocol: package_protocol(app, plan),
             field_groups: field_groups(plan),
             keydown: keydown(plan),
+            key_routes: key_routes(plan),
             focus_pairs: plan.reads_focus_pairs(),
             event_facts: plan.reads_event_facts(),
             settings,
@@ -69,12 +73,16 @@ fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
     app.images.photos.append(&mut body);
     match &app.payload {
         #[cfg(feature = "providers")]
-        Some(Payload::Providers(data)) => data.encode(&mut body, plan),
+        Some(Payload::Providers(data)) => data.encode(&mut body, plan)?,
         #[cfg(feature = "activities")]
         Some(Payload::Activities(entry)) => activity::encode(&mut body, entry, plan)?,
         #[cfg(feature = "activity-queries")]
         Some(Payload::ActivityQueries(entry, r)) => {
-            r.write(&mut body)?;
+            #[cfg(feature = "app-code")]
+            let allow_unbound = app.app_code.is_some();
+            #[cfg(not(feature = "app-code"))]
+            let allow_unbound = false;
+            r.write(&mut body, allow_unbound)?;
             activity::encode(&mut body, entry, plan)?;
         }
         #[cfg(feature = "signed-live")]
@@ -99,11 +107,14 @@ fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
         Some(Payload::Account(account)) => account.encode(&mut body)?,
         #[cfg(feature = "script")]
         Some(Payload::Script(module)) => script::encode(&mut body, plan, module),
-        #[cfg(feature = "script")]
+        #[cfg(feature = "documents")]
         Some(Payload::Documents(binding, module)) => {
             serde_json::to_writer(&mut body, binding).map_err(|e| e.to_string())?;
             body.push(b'\n');
-            script::encode(&mut body, plan, module);
+            let plan_bytes = plan.encode();
+            body.extend_from_slice(&(plan_bytes.len() as u64).to_le_bytes());
+            body.extend_from_slice(&plan_bytes);
+            body.extend_from_slice(module);
         }
         None => body.extend_from_slice(&plan.encode()),
     }
@@ -164,6 +175,7 @@ pub(super) fn validate_header<const MOTION: bool, const DATA: bool>(
     if header.protocol != package_protocol(&header.app, p)
         || header.field_groups != field_groups(p)
         || header.keydown != keydown(p)
+        || header.key_routes != key_routes(p)
         || header.focus_pairs != p.reads_focus_pairs()
         || header.event_facts != p.reads_event_facts()
         || (header.settings && !p.root_settings_required())

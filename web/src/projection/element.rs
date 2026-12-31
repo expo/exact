@@ -35,6 +35,7 @@ pub(super) fn open(
         split,
         split_root,
         outlet,
+        top,
         ids,
     } = context;
     let site = runner.view_site(node.id).ok_or_else(|| {
@@ -59,12 +60,18 @@ pub(super) fn open(
         return Ok(None);
     }
     let authored = plan.node(site);
+    if top.is_some()
+        && node.props.str(PropId::NavigationKey) != *top
+        && split::visit_page(plan, &authored)
+    {
+        return Ok(None);
+    }
     let at = site.0 as usize;
     if !*live && (node.props.contains(PropId::Popover) || styles::dialog(plan, at)) {
         page.note_popover(plan, at);
     }
     if census.native {
-        for key in crate::census::sites(&authored) {
+        for key in crate::census::sites(site, &authored) {
             if !census.drops(&key) {
                 census.record(key, "markup");
             }
@@ -91,8 +98,15 @@ pub(super) fn open(
         String::new()
     };
     let live_key = |prefix: char| {
-        live.then(|| format!(" data-k=\"{prefix}{}{suffix}\"", site.0))
-            .unwrap_or_default()
+        live.then(|| {
+            let mut key = format!(" data-k=\"{prefix}{}{suffix}\"", site.0);
+            key.push_if(
+                prefix == 'n' && plan.marked_scroller(site.0 as usize),
+                " data-exact-scroll",
+            );
+            key
+        })
+        .unwrap_or_default()
     };
     // The outlet adopts visits as direct children. A window rail would be
     // adopted as the first visit and leave its old row inside the new one.
@@ -142,7 +156,7 @@ pub(super) fn open(
         if !*live {
             for id in authored.bindings.iter() {
                 if !page.active.bound(site, plan.binding(id).id) {
-                    census.record(format!("binding {}", id.0), "markup");
+                    census.record(crate::census::binding_key(site, id), "markup");
                 }
             }
         }
@@ -438,6 +452,14 @@ pub(super) fn open(
             }
         }
     }
+    // The empty panel of another tab would lie over the page.
+    if top.is_some()
+        && node.props.bool(PropId::Inert) != Some(true)
+        && crate::resource::navigation_shell(plan, site)
+        && !(node.child_nodes()).any(|page| page.props.str(PropId::NavigationKey) == *top)
+    {
+        attrs.push_str(" inert");
+    }
     let implicit_role = match (node.node_type, tag) {
         (NodeType::TextInput, _) => Some("textbox"),
         (NodeType::Pressable, _) => Some(if pressable { "button" } else { "link" }),
@@ -491,7 +513,7 @@ pub(super) fn open(
                     let art =
                         props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
-                    page.file_symbol |= art.mask.is_some();
+                    art.note_retry(&mut page.file_symbol);
                     symbol = Some(art);
                 }
                 PropId::Min if stepped_range => {}
@@ -530,9 +552,10 @@ pub(super) fn open(
                             census.embed.is_some(),
                             covered,
                             list,
-                            &split::cold_collapsed(runner, &node),
+                            &split::cold_collapsed(plan, runner, &node),
                             split::cold_empty(runner, &node),
                             modal,
+                            list.is_some() && covered && split::cold_over(plan, &node, runner),
                             attrs,
                         );
                     split::append_cold_modal_attrs(plan, runner, site.0 as usize, &node, id, attrs);
@@ -717,7 +740,7 @@ pub(super) fn open(
                 && !*live
                 && !crate::active::reads_state(plan, b.expr)
             {
-                census.record(format!("binding {}", binding.0), "markup");
+                census.record(crate::census::binding_key(site, binding), "markup");
             }
         }
         census.record(key, "markup");

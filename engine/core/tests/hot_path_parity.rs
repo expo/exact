@@ -175,7 +175,9 @@ fn keyed_siblings_write_prefix_search_matches_linear_semantics() {
     let items: Vec<u32> = (0..paths.len() as u32).collect();
 
     let mut sib = Box::new(Siblings::<u32>::default());
-    sib.occurrences(&paths, &items, |a, b| a == b);
+    let (_, count, _, _) = allocations::measure(|| sib.occurrences(&paths, &items, u32::eq));
+    // One allocation per path and one for the parts vector.
+    assert!(count <= paths.len() + 1, "{count} allocations");
     let mut reads = BTreeSet::new();
     for (i, path) in paths.iter().enumerate() {
         assert!(sib
@@ -351,6 +353,9 @@ fn scene_names_walk_rename_and_navigation_preserve_exact_semantics() {
                 )?;
                 t.set_string_property(page, StringProperty::NavigationKey, &format!("{}", i + 10))?;
                 t.set_string_property(page, StringProperty::NavigationBar, "transparent")?;
+                if i == 0 {
+                    t.set_string_property(page, StringProperty::NavigationBack, "inner")?;
+                }
                 t.set_string_property(page, StringProperty::NavigationScroll, &format!("sc-{i}"))?;
                 let scroller = t.layout_node(
                     "body",
@@ -388,7 +393,12 @@ fn scene_names_walk_rename_and_navigation_preserve_exact_semantics() {
         assert_eq!(session.counters().reader_row_reads - reads, 1);
     }
     for host in &rows[1..] {
-        assert_eq!(host.outlet, Some(root_num));
+        let outlet = if host.row.id == routes[0].1 {
+            rows[1].node
+        } else {
+            root_num
+        };
+        assert_eq!(host.outlet, Some(outlet));
     }
     nav.resolve_incremental().unwrap();
     let inc_scrolls: Vec<(u32, Option<u64>, u32, u32)> = nav
@@ -426,6 +436,25 @@ fn scene_names_walk_rename_and_navigation_preserve_exact_semantics() {
 }
 
 #[test]
+fn only_the_resolved_symbol_needs_an_owned_string() {
+    let mut session = CoreSession::new(1);
+    let token = "icon|star|0 0 24 24|M0,0 L1,1|star.svg";
+    let id = session
+        .turn(|turn| {
+            let id = turn.create_text("")?;
+            turn.set_string_property(id, StringProperty::ImageSource, &format!("symbol:{token}"))?;
+            Ok(id)
+        })
+        .unwrap();
+    let row = session.reader().get(id).unwrap();
+    let (image, count, _, _) = allocations::measure(|| row.image(exact_schema::apple_symbol_name));
+    let image = image.unwrap().unwrap();
+    assert_eq!((image.kind, image.source.as_str()), (2, "star"));
+    assert_eq!(count, 1);
+    assert_eq!(row.image(|s| s).unwrap().unwrap().source, token);
+}
+
+#[test]
 fn revisiting_nested_siblings_only_allocates_the_retained_children() {
     let mut parts = Box::new(Siblings::<u32>::default());
     let mut reads = BTreeSet::new();
@@ -458,4 +487,38 @@ fn revisiting_nested_siblings_only_allocates_the_retained_children() {
             assert!(count <= 1, "{count} allocations after the first parent");
         }
     }
+}
+
+#[test]
+fn a_row_can_keep_one_cell_without_copying_its_read_set() {
+    let mut parts = Box::new(Siblings::<u32>::default());
+    let mut reads = BTreeSet::new();
+    for (i, cell) in [0, 65534, 65535, usize::MAX].into_iter().enumerate() {
+        let path = format!("/{i}");
+        assert!(parts
+            .begin(i, &path, &mut reads, (i, i, 0), 1, false, |_| true)
+            .is_none());
+        reads.insert(cell);
+        let (_, allocations, _, _) = allocations::measure(|| {
+            parts.finish(i, &mut reads, (i + 1, i + 1, 0), false);
+        });
+        if cell < 65535 {
+            assert_eq!(allocations, 0);
+        }
+    }
+    assert_eq!(reads, BTreeSet::from([0, 65534, 65535, usize::MAX]));
+    let subs = Subscriptions::new(reads, Some(parts));
+    let mut next = subs.candidate(&BTreeSet::from([0, 65535]), &BTreeMap::new());
+    assert!(!next.stand());
+    let mut reads = BTreeSet::new();
+    for i in 0..4 {
+        let hit = next.begin(i, &format!("/{i}"), &mut reads, (i, i, 0), 1, false, |_| {
+            true
+        });
+        assert_eq!(hit, (i % 2 == 1).then_some(1));
+        if hit.is_none() {
+            next.finish(i, &mut reads, (i + 1, i + 1, 0), false);
+        }
+    }
+    assert_eq!(reads, BTreeSet::from([65534, usize::MAX]));
 }

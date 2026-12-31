@@ -101,6 +101,44 @@ fn check_fifo_order(actual: &[SurfaceMessage], expected: &[(&str, &str)]) -> Res
 }
 
 #[test]
+fn surface_readers_commit_together_and_can_retry_a_refused_record() {
+    let plan = contract::compile(
+        r#"type Shelf = { label: string }
+type Item = { count: number }
+component App:
+  resource shelf = exactSurface("shelf") as shape Shelf
+  resource name = exactSurface("item") as shape Shelf
+  resource item = exactSurface("item") as shape Item
+  derive share = 10 / (item.count - 5)
+  view:
+    text `${shelf.label}/${name.label}/${share}` testId="selected"
+"#,
+    )
+    .unwrap();
+    let mut ui = boot_plan(Plan::decode(&plan.encode()).unwrap());
+    let mut report = |key: &str, json: Option<&str>, verdict: Verdict, shown: &str| {
+        assert_eq!(ui.set_surface_record(key, json), verdict);
+        present(&mut ui);
+        let node = node(&mut ui, "selected");
+        let Ok(Answered::Texts(text)) = ui.sync(Question::Text { node }) else {
+            panic!("missing selection")
+        };
+        assert_eq!(text, [shown]);
+    };
+    let shelf = Some(r#"{"label":"A"}"#);
+    let valid = Some(r#"{"label":"Book","count":7}"#);
+    let refused = Some(r#"{"label":"Map","count":5}"#);
+    let invalid = Some(r#"{"label":42,"count":6}"#);
+    report("shelf", shelf, Verdict::Accepted, "A//-2");
+    report("item", valid, Verdict::Accepted, "A/Book/5");
+    report("item", refused, Verdict::CommitRefused, "A/Book/5");
+    report("item", refused, Verdict::CommitRefused, "A/Book/5");
+    report("item", invalid, Verdict::AppRefused, "A/Book/5");
+    report("item", valid, Verdict::Accepted, "A/Book/5");
+    report("item", None, Verdict::Accepted, "A//-2");
+}
+
+#[test]
 fn a_timer_posts_to_the_world_without_another_input() {
     for edit in ["", "    label = \"sent\"\n"] {
         let source = format!(
@@ -551,7 +589,7 @@ fn apple_canvas_reads_the_current_scheme_and_accent_only_for_colours() {
     let meter = node(&mut engine, "meter");
     let generation = engine.node_generation(meter).unwrap();
     assert_eq!(
-        engine.apple_surface_args(meter, generation, |_| panic!(
+        engine.placed_surface_args(meter, generation, |_| panic!(
             "plain argument read a colour"
         )),
         engine.surface_args(meter, generation)
@@ -560,7 +598,7 @@ fn apple_canvas_reads_the_current_scheme_and_accent_only_for_colours() {
     for (dark, background) in [false, true].into_iter().zip(pair) {
         for (accent, dot) in [(u64::MAX, 0x010203ffu32), (0x445566ff, 0x445566ff)] {
             let actual = engine
-                .apple_surface_args(board, generation, |role| match role {
+                .placed_surface_args(board, generation, |role| match role {
                     0 => dark.into(),
                     u32::MAX => accent,
                     id => {
@@ -572,9 +610,9 @@ fn apple_canvas_reads_the_current_scheme_and_accent_only_for_colours() {
                     }
                 })
                 .unwrap();
-            let expected = engine.shown_surfaces_with(|_, name| {
+            let expected = engine.shown_surfaces_with(|_, colour| {
                 Some(
-                    if name == "AccentColor" {
+                    if colour.value == "AccentColor" {
                         dot
                     } else {
                         background
@@ -587,5 +625,166 @@ fn apple_canvas_reads_the_current_scheme_and_accent_only_for_colours() {
                 expected.iter().find(|row| row.0 == board).unwrap().3
             );
         }
+    }
+}
+
+/// Every box and the canvas beside it have the same colour, whatever changed it. A canvas alone
+/// changes too, though the page around it does not.
+#[test]
+fn a_canvas_has_the_colour_of_its_box_in_each_mode_and_at_each_dial() {
+    let design = "forma board
+
+axes
+  palette = calm | vivid
+  brand = blue | green
+
+dials
+  hue: number = 295 in 0..360 step=1 runtime
+
+theme
+  board = light-dark(#fafafa, oklch(0.3 0.04 250))
+    when palette=vivid: light-dark(oklch(0.9 0.1 120), #000000)
+    when brand=green: #00802080
+    when palette=vivid brand=green: oklch(0.6 0.15 30 / 0.5)
+  ink = light-dark(oklch(0.54 0.11 hue), color-mix(in oklch, #336699, oklch(0.6 0.1 hue) 15%))
+    when palette=vivid: Canvas
+  Canvas = light-dark(#fefefe, #010203)
+  AccentColor = light-dark(oklch(0.5 0.1 hue), #66aaff)
+";
+    let source = r##"component App:
+  action more:
+    setMode("palette", "vivid")
+  action green:
+    setMode("brand", "green")
+  action turn:
+    setDial("hue", 40)
+  action both:
+    setMode("palette", "calm")
+    setDial("hue", 200)
+  view:
+    column:
+      button "More" press=more testId="more"
+      button "Green" press=green testId="green"
+      button "Turn" press=turn testId="turn"
+      button "Both" press=both testId="both"
+      Pairs()
+      column -exact-mode="palette=vivid":
+        Pairs()
+      canvas surface=alone(a=color("ink")) width=20 height=20
+
+component Pairs:
+  view:
+    column:
+      box background-color="board" width=20 height=20
+      box background-color="ink" width=20 height=20
+      box background-color="AccentColor" width=20 height=20
+      canvas surface=board(a=color("board"), b=color("ink"), c=color("AccentColor")) width=20 height=20
+"##;
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    std::fs::write(&app, source).unwrap();
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let plan = contract::compile_path(&app).unwrap();
+    let links = exact_core_plan::Links {
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..exact_core_link::apple_development(false, true)
+    };
+    let mut engine: CoreEngine = CoreEngine::product(plan, 1, inputs(), links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = exact_scene::Snapshot::default();
+    let mut seen = std::collections::BTreeSet::new();
+    for press in ["", "turn", "more", "green", "both"] {
+        if !press.is_empty() {
+            let question = Question::Find {
+                test_id: press.into(),
+            };
+            let Ok(Answered::Node(Some(node))) = engine.sync(question) else {
+                panic!("no {press}");
+            };
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        if let Some(revision) = engine.take_revision().unwrap() {
+            let h = &revision.header;
+            scene.apply(&revision).unwrap();
+            let shown = Acknowledgement::new(h.session, h.revision, h.generation);
+            assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+        }
+        for dark in [false, true] {
+            let place = |key| if key == 0 { dark.into() } else { u64::MAX };
+            let shown = engine.shown_surfaces_with(|_, _| Some([0; 4]));
+            assert_eq!(shown.len(), 3);
+            let drawn: Vec<_> = shown
+                .iter()
+                .map(|(node, generation, ..)| {
+                    let args = engine.placed_surface_args(*node, *generation, place);
+                    colours(&args.expect("each colour has a value"))
+                })
+                .collect();
+            let boxes = scene.all_reading_order().into_iter().filter_map(|node| {
+                let paint = scene.row::<exact_scene::Paint>(node)?.0;
+                let pair = [paint.background_light, paint.background_dark];
+                (pair != [0; 2]).then_some(pair[usize::from(dark)])
+            });
+            let boxes: Vec<_> = boxes.collect();
+            assert_eq!(drawn[..2].concat(), boxes, "{press} dark={dark}");
+            assert_eq!(drawn[2], [boxes[1]], "{press} dark={dark}");
+            seen.insert(boxes);
+        }
+    }
+    assert_eq!(seen.len(), 10, "each step changes a colour");
+}
+
+/// The colours among the arguments of one canvas.
+fn colours(args: &[u8]) -> Vec<u32> {
+    let kind = [&5u32.to_le_bytes()[..], b"color", &4u32.to_le_bytes()].concat();
+    let rows = args.windows(kind.len() + 4);
+    rows.filter(|w| w.starts_with(&kind))
+        .map(|w| u32::from_be_bytes(*w.last_chunk().unwrap()))
+        .collect()
+}
+
+#[test]
+fn motion_answers_only_the_canvas_that_asked() {
+    use exact_engine_api::Calls;
+    let source = r#"component App:
+  state shown = true
+  mutation answer as shape string
+  action ask:
+    send answer = requestPermission("accelerometer", "world")
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      if shown:
+        canvas surface=world() width=80 height=48 testId="game"
+      button "Shake" press=ask testId="ask"
+      button "Toggle" press=toggle testId="toggle"
+      text (failed(answer) ? "failed" : answer ?? "waiting") testId="answer"
+"#;
+    for (sensor, replace, expected) in [
+        (Some(true), false, "granted"),
+        (Some(false), false, "unavailable"),
+        (None, false, "failed"),
+        (Some(true), true, "failed"),
+    ] {
+        let mut engine = boot_plan(contract::compile(source).unwrap());
+        let game = node(&mut engine, "game");
+        tap(&mut engine, "ask");
+        assert!(engine.take_calls().is_empty());
+        assert_eq!(engine.motion_target(), Some(Some(game)));
+        if replace {
+            tap(&mut engine, "toggle");
+            tap(&mut engine, "toggle");
+            assert_eq!(engine.motion_target(), Some(None));
+        }
+        assert!(engine.answer_motion(sensor));
+        assert!(!engine.answer_motion(sensor));
+        present(&mut engine);
+        let node = node(&mut engine, "answer");
+        let Ok(Answered::Texts(texts)) = engine.sync(Question::Text { node }) else {
+            panic!("missing answer");
+        };
+        assert_eq!(texts.join(""), expected);
     }
 }

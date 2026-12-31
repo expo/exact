@@ -47,10 +47,12 @@ pub(super) fn select(
         return Err(refusal);
     }
     let [mut select_text, mut replace_text, mut format, mut range] = [captured; 4];
+    let mut clear_selection = captured;
     let mut directed = false;
     let mut query = false;
     let mut reply = false;
     exact_core_plan::any_command(plan, |name, n| {
+        clear_selection |= name == "removeAllRanges";
         select_text |= name == "selectText";
         replace_text |= name == "setRangeText";
         format |= name == "format";
@@ -127,6 +129,7 @@ pub(super) fn select(
             )
         };
     }
+    reject_if!(limited && clear_selection => captured_only!("removeAllRanges"));
     for (used, refusal) in [
         (select_text, captured_only!("selectText")),
         (replace_text, captured_only!("setRangeText")),
@@ -144,9 +147,9 @@ pub(super) fn select(
     reject_if!(limited && open_url => captured_only!("openURL"));
     reject_if!(limited && flash => captured_only!("flashScrollIndicators"));
     reject_if!(limited && show_picker => captured_only!("showPicker"));
-    reject_if!(limited && exact_core_link::plan_uses_page_scroll(plan) => (
+    reject_if!(canvas && exact_core_link::plan_uses_page_scroll(plan) => (
         "command.scrollBy.page",
-        "The iOS collection and Canvas hosts cannot deliver scrollBy(x, y). Use a standalone UIKit app without a collection or Canvas, or let the user scroll.",
+        "Canvas on iOS cannot deliver scrollBy(x, y). Use UIKit or let the user scroll.",
     ));
     reject_if!(limited && reveal_results => (
         "command.scrollIntoView.then",
@@ -162,6 +165,10 @@ pub(super) fn select(
         editor_sources.push("apple/selection/TextReplacement.swift");
     }
     editor_sources.extend((replace_text || format).then_some("apple/swift/ReplaceText.swift"));
+    if captured || crate::selection::markdown_format(plan) {
+        editor_sources.push("apple/selection/WaitingFormats.swift");
+        editor_sources.push("apple/swift/FormatMarkdown.swift");
+    }
     editor_sources.extend(select_text.then_some("apple/swift/SelectEditorText.swift"));
     editor_sources.extend(range.then_some("apple/swift/FieldRangeUIKit.swift"));
     if selection_results {
@@ -175,6 +182,7 @@ pub(super) fn select(
     Ok(Commands {
         field,
         field_drain,
+        clear_selection,
         modal_blur: !limited && field_drain && (reloadable || modal_blur(plan)),
         editor_sources,
         share,
@@ -201,7 +209,9 @@ pub(super) fn select(
         documents: exact_core_link::reader::selected(plan)
             && exact_core_plan::document_commands_required(plan),
         key_surface: exact_core_link::plan_uses_field_commands(plan)
-            && (crate::selection::key_box(plan) || crate::selection::key_canvas(plan)),
+            && (crate::selection::key_box(plan)
+                || crate::selection::key_canvas(plan)
+                || crate::selection::keyboard_controls(plan, true)),
         ..Default::default()
     })
 }
@@ -266,6 +276,7 @@ pub(super) struct Commands {
     pub origin: Option<&'static str>,
     pub companion: bool,
     pub field_drain: bool,
+    pub clear_selection: bool,
     pub modal_blur: bool,
     pub field: bool,
     pub editor_sources: Vec<&'static str>,
@@ -301,7 +312,7 @@ impl Commands {
         config.copy_image = self.copy_image;
         config.share_results = self.share_results;
         config.uikit.show_file = self.show_file;
-        config.uikit.url_results = self.url_results;
+        config.url_results = self.url_results;
         config.share_html = self.share_html;
         config.share_files = self.share_files;
         config.share_preview = self.share_preview;
@@ -318,6 +329,7 @@ impl Commands {
         self.share
             || self.show_file
             || self.open_url
+            || self.clear_selection
             || self.flash
             || self.show_picker
             || self.restart
@@ -354,6 +366,7 @@ pub(super) fn emit(
             || commands.canvas_capture
             || commands.scheme
             || commands.open_url
+            || commands.clear_selection
             || commands.flash
             || commands.show_picker
             || commands.player
@@ -376,8 +389,10 @@ pub(super) fn emit(
 "#,
         );
     }
+    sources.swift(commands.clear_selection, "selection/ClearSelection");
     sources.swift(commands.canvas_capture, "surface/swift/CanvasCapture");
     sources.swift(commands.open_url, "swift/OpenURL");
+    sources.swift(commands.open_url, "url-result/URLPolicy");
     sources.swift(commands.url_results, "url-result/URLResult");
     sources.swift(commands.flash, "scroll/IndicatorFlash");
     sources.swift(commands.show_picker, "controls/ShowPicker");

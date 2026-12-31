@@ -18,6 +18,7 @@
 //! component-owned resource reads start with the root's instead
 //! ([`early_states`]).
 
+use super::use_node::with_lets;
 use super::*;
 use crate::ast::{BinOp, ResourceEach};
 
@@ -33,7 +34,7 @@ pub(super) fn inline_each(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let Node::Each {
         var,
         index,
@@ -90,8 +91,8 @@ pub(super) fn inline_each(
         ctx.row = Some(Box::new(Row {
             each: ResourceEach {
                 item: var.clone(),
-                list: list.clone(),
-                key: Some(key.clone()),
+                list: with_lets(list.clone(), &ctx.lets),
+                key: Some(with_lets(key.clone(), &ctx.lets)),
                 span: *span,
             },
             index: index.clone(),
@@ -106,7 +107,7 @@ pub(super) fn inline_each(
     } else {
         Gate::Row
     };
-    let body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
+    let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
     if receiver {
         ctx.slot_keys.pop();
     }
@@ -114,7 +115,6 @@ pub(super) fn inline_each(
         index = ctx.row.take().and_then(|row| row.index);
     }
     ctx.tabs = tabs;
-    let mut body = body?;
     local_ids::bind_key(&mut body, capture);
     let mut each = Node::Each {
         tag,
@@ -127,7 +127,6 @@ pub(super) fn inline_each(
     };
     local_ids::bind_source(&mut each, source);
     out.push(each);
-    Ok(())
 }
 
 impl Ctx<'_> {
@@ -444,12 +443,14 @@ pub(super) fn framed_row(ctx: &Ctx<'_>) -> bool {
             .any(|g| matches!(g, Gate::Local | Gate::Panel))
 }
 
+/// What shows the current site, read at the root.
 /// A fixed panel needs no gate. Other arms need a root expression.
 fn placement(ctx: &Ctx<'_>, span: crate::Span) -> Option<Option<Expr>> {
     if ctx.fixed_panel() {
         return Some(None);
     }
-    ctx.gates
+    let shown = ctx
+        .gates
         .iter()
         .try_fold(None, |shown: Option<Expr>, gate| {
             let Gate::Shown(gate) = gate else {
@@ -460,7 +461,13 @@ fn placement(ctx: &Ctx<'_>, span: crate::Span) -> Option<Option<Expr>> {
                 None => gate,
                 Some(outer) => Expr::Binary(BinOp::And, Box::new(outer), Box::new(gate), span),
             }))
-        })
+        })?;
+    Some(shown.map(|gate| with_lets(gate, &ctx.lets)))
+}
+
+fn hold_lets(expr: &mut Expr, lets: &[(String, Expr)]) {
+    let span = expr.span();
+    *expr = with_lets(std::mem::replace(expr, absent(span)), lets);
 }
 
 fn gated(shown: &Option<Expr>, own: Option<Expr>, span: crate::Span) -> Option<Expr> {
@@ -483,7 +490,8 @@ pub(super) fn lift(
     value_names: &BTreeSet<String>,
     span: crate::Span,
     routed: bool,
-    state_owner: Owner,
+    // A task keeps the state at the root, but not the mutations.
+    (state_owner, request_owner): (Owner, Owner),
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let name = &c.name;
@@ -534,14 +542,23 @@ pub(super) fn lift(
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
     }
     framed.extend(arm_mutations(&ctx.extra_mutations, &ctx.requests).cloned());
-    if matches!(state_owner, Owner::Arm { .. }) {
+    if matches!(request_owner, Owner::Arm { .. }) {
         framed.extend(c.mutations.iter().map(|m| owned[&m.name].clone()));
     }
     let mut renamed = Subst::new(subst, ctx.records).with_value_only(value_names);
     let mut resources = Vec::new();
     for r in c.resources.iter().filter(|r| owned.contains_key(&r.name)) {
-        let (args, pages) = super::subst::subst_request(r, &mut renamed);
-        let own = r.gate.as_ref().map(|g| subst_expr(g, &mut renamed));
+        let (mut args, mut pages) = super::subst::subst_request(r, &mut renamed);
+        for arg in &mut args {
+            hold_lets(arg, &ctx.lets);
+        }
+        if let Some(pages) = &mut pages {
+            hold_lets(&mut pages.next, &ctx.lets);
+        }
+        let own = r
+            .gate
+            .as_ref()
+            .map(|g| with_lets(subst_expr(g, &mut renamed), &ctx.lets));
         let gate = gated(&shown, own, span);
         let mut lifted = ResourceDecl {
             name: owned[&r.name].clone(),
@@ -600,7 +617,7 @@ pub(super) fn lift(
     let mut wrappers = Vec::new();
     for m in &c.mutations {
         if routed
-            || (matches!(state_owner, Owner::Arm { .. })
+            || (matches!(request_owner, Owner::Arm { .. })
                 && ctx.gates.iter().any(|g| !matches!(g, Gate::Shown(_))))
         {
             ctx.instance_mutations.insert(owned[&m.name].clone());
@@ -626,7 +643,10 @@ pub(super) fn lift(
                 .iter()
                 .find(|action| action.name == *a)
                 .map_or(&[][..], |action| action.params.as_slice());
-            (callback(a, *at, subst, wrapper, params, &mut wrappers), *at)
+            (
+                callback(a, *at, subst, &ctx.lets, wrapper, params, &mut wrappers),
+                *at,
+            )
         };
         ctx.extra_mutations.push(MutationDecl {
             name: owned[&m.name].clone(),
@@ -676,11 +696,13 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
 }
 
 /// A lifted action takes its captured props before any argument from the
-/// scheduler. Only actions with captures need a wrapper to supply them.
+/// scheduler. Only actions with captures need a wrapper to supply them. The
+/// wrapper stands outside the view, so it takes the `lets` that the props read.
 pub(super) fn callback(
     action: &str,
     at: crate::Span,
     subst: &BTreeMap<String, Expr>,
+    lets: &[(String, Expr)],
     wrapper: impl FnOnce() -> String,
     params: &[Param],
     wrappers: &mut Vec<Action>,
@@ -692,7 +714,7 @@ pub(super) fn callback(
         return f.clone();
     }
     let name = wrapper();
-    let mut args = held.clone();
+    let mut args: Vec<_> = held.iter().map(|e| with_lets(e.clone(), lets)).collect();
     let mut params = params.to_vec();
     for (p, name) in params.iter_mut().zip(["@outcome", "@key"]) {
         p.name = name.into();
@@ -727,6 +749,20 @@ impl Component {
                 .iter()
                 .all(|t| t.options.is_empty() && (kept || t.kind != crate::TaskKind::Change))
     }
+}
+
+/// Both the root timer and the checks on a framed task read its inputs outside the view.
+pub(super) fn task_inputs(
+    task: &crate::ast::Task,
+    child: &mut Subst<'_, Expr>,
+    lets: &[(String, Expr)],
+) -> (Option<Expr>, Option<Expr>, Expr) {
+    let mut bind = |e: &Expr| with_lets(subst_expr(e, child), lets);
+    (
+        task.gate.as_ref().map(&mut bind),
+        task.key.as_ref().map(&mut bind),
+        bind(&task.timer.0),
+    )
 }
 
 pub(super) fn lift_tasks(
@@ -779,17 +815,13 @@ pub(super) fn lift_tasks(
     };
     let mut wrappers = Vec::new();
     for t in &c.tasks {
-        let (delay, action, at) = &t.timer;
-        let own = t.gate.as_ref().map(|g| subst_expr(g, child));
+        let (_, action, at) = &t.timer;
+        let (own, key, delay) = task_inputs(t, child, &ctx.lets);
         let gate = gated(&shown, own, t.span);
-        let key = t.key.as_ref().map(|k| subst_expr(k, child));
-        let delay = subst_expr(delay, child);
         // The action's substitution is a call with its captured props.
-        let exprs = gate
-            .iter()
-            .chain(&key)
-            .chain([&delay])
-            .chain(child.map().get(action));
+        let call = child.map().get(action);
+        let call = call.map(|call| with_lets(call.clone(), &ctx.lets));
+        let exprs = gate.iter().chain(&key).chain([&delay]).chain(&call);
         if let Some(read) = framed_read(ctx, exprs) {
             let name = c.declared_name();
             ctx.refuse(
@@ -803,7 +835,15 @@ pub(super) fn lift_tasks(
             continue;
         }
         let wrapper = || lifted(&format!("@task:{}", t.name), n);
-        let action = callback(action, *at, child.map(), wrapper, &[], &mut wrappers);
+        let action = callback(
+            action,
+            *at,
+            child.map(),
+            &ctx.lets,
+            wrapper,
+            &[],
+            &mut wrappers,
+        );
         ctx.extra_tasks.push(crate::ast::Task {
             name: lifted(&t.name, n),
             kind: t.kind,

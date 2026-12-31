@@ -136,6 +136,7 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     use exact_core_plan::{node_bindings, BindingKey};
     let follows_box = exact_core_plan::follows_box_test(plan);
     let gaps_lines = exact_core_plan::gaps_lines(plan);
+    let scales_font = exact_core_plan::scales_font(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
@@ -160,6 +161,9 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             }
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
+            }
+            if !matches!(target, "ios" | "macos") && scales_font(b) {
+                return Some((b, crate::terminal::no_scaled_font(target)));
             }
             if corners && follows_box(&b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
@@ -519,9 +523,9 @@ fn check_sidebar(
         if prop(&node, PropId::ListStyle).and_then(|b| b.direct_text(plan)) != Some("sidebar") {
             continue;
         }
-        let message = if target != "ios" {
+        let message = if !matches!(target, "ios" | "macos") {
             format!(
-                r#"`listStyle="sidebar"` needs an iOS split. Use `listStyle="inset-grouped"` on {target}."#
+                r#"`listStyle="sidebar"` needs an iOS or macOS split. Use `listStyle="inset-grouped"` on {target}."#
             )
         } else {
             let id = prop(&node, PropId::Id);
@@ -531,7 +535,7 @@ fn check_sidebar(
             .find(|n| prop(n, PropId::NavigationKey).is_some())
             .and_then(|n| prop(&n, PropId::NavigationScroll));
             if let (Some(id), Some(scroll)) = (id, scroll) {
-                // UIKit compares computed names after evaluating the visit.
+                // A computed name is compared as the page runs.
                 if id
                     .direct_text(plan)
                     .zip(scroll.direct_text(plan))
@@ -589,7 +593,7 @@ fn check_templates(
     map: Option<&SourceMap>,
     errors: &mut Vec<CompileError>,
 ) {
-    if target != "ios" {
+    if !matches!(target, "ios" | "macos") {
         for (index, node) in plan.nodes.iter().enumerate() {
             if exact_core_plan::presentation::template_scale(plan, &node).is_none() {
                 continue;
@@ -598,7 +602,7 @@ fn check_templates(
             let mut error = CompileError::from(contract_lower::LowerError {
                 id: "lower-attr-tag",
                 span: site.map_or_else(Span::default, |(_, (span, _))| span),
-                message: format!("A share `template` needs standalone iOS. On `{target}`, use a visible `column` and share text where pictures are unavailable."),
+                message: format!("A share `template` needs a standalone iOS or macOS app. On `{target}`, use a visible `column` and share text where pictures are unavailable."),
             });
             error.file = site.map(|(file, _)| file.into());
             errors.push(error);
@@ -677,6 +681,7 @@ pub(crate) fn check_saved_host_support(
     check_layout_and_press(plan, target, None, &mut errors);
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(crate::share::refusals(plan, target, None));
+    errors.extend(crate::game_sends::refusals(plan, target, None));
     errors.extend(crate::frames::refusals(plan, target, None));
     errors.extend(crate::pictures::refusals(plan, target, None));
     errors.extend(crate::surface_colors::refusals(plan, target, None));
@@ -707,12 +712,7 @@ pub(crate) fn check_saved_host_support(
     }
     let animated = rules.iter().any(|rule| rule.transforms().next().is_some());
     if let Some(name) = saved_transform(plan, &rules, animated) {
-        errors.extend(transform_list_error(
-            animated,
-            target,
-            name,
-            Span::default(),
-        ));
+        errors.extend(transform_list_error(target, name, Span::default()));
     }
     for (span, message) in backdrops::refusals(target, plan, &backdrops::saved(plan)) {
         errors.push(
@@ -831,34 +831,22 @@ fn saved_transform(
     Some(lists.flatten().next())
 }
 
-fn transform_list_error(
-    animated: bool,
-    target: &str,
-    function: Option<&str>,
-    span: Span,
-) -> Option<CompileError> {
+fn transform_list_error(target: &str, function: Option<&str>, span: Span) -> Option<CompileError> {
     let drawn = match function {
         Some(name) => format!("`{name}()` in `transform`"),
         None => "this `transform` list".into(),
     };
-    if target == "android" {
-        return animated.then(|| contract_lower::LowerError {
-            id: "lower-keyframes",
-            message: format!("Android draws {drawn} only at rest. Animate the individual `translate`, `rotate` and `scale` properties."),
-            span,
-        }.into());
-    }
-    (!matches!(target, "web" | "linux" | "ios" | "macos")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "linux" | "ios" | "macos" | "android" | "windows")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
-        message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
+        message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS, Android, Linux and Windows. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
         span,
     }.into())
 }
 
 fn scale_pair_error(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "web" | "android" | "ios" | "macos" | "linux")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "android" | "ios" | "macos" | "linux" | "windows")).then(|| contract_lower::LowerError {
         id: "lower-keyframes",
-        message: format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android or Linux."),
+        message: format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android, Linux or Windows."),
         span,
     }.into())
 }

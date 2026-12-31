@@ -26,8 +26,9 @@ fn index_of_and_split_are_javascripts() {
         (",a,", ",", vec!["", "a", ""]),
         ("a😀b😀", "😀", vec!["a", "b", ""]),
     ] {
-        assert_eq!(split(s, sep), want, "{s:?}.split({sep:?})");
-        assert_eq!(pieces(s, sep), want.len(), "{s:?}.split({sep:?}).length");
+        let count = pieces(s, sep);
+        assert_eq!(split::<&str>(s, sep, count), want, "{s:?}.split({sep:?})");
+        assert_eq!(count, want.len(), "{s:?}.split({sep:?}).length");
     }
 }
 
@@ -66,6 +67,8 @@ fn transfer_html_checks_the_escaped_utf8_length() {
 
 #[test]
 fn replace_all_is_javascripts_with_get_substitution() {
+    assert_eq!(replace_all_opt("🌲", "🌳", "$&!", 4), Ok(None));
+    assert_eq!(replace_all_opt("🌲", "🌳", "$&!", 3), Err(TooLong));
     for (s, find, with, want) in [
         ("aXbXc", "X", "-", "a-b-c"),
         ("aaa", "aa", "b", "ba"),

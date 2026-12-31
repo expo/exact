@@ -4,6 +4,7 @@
 //! No checked-in file is formatted: source snapshots use their original
 //! path for import and asset resolution.
 
+use crate::folder::Folder;
 use contract_syntax::fmt::{format, format_canonical};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -167,16 +168,7 @@ fn round_trip(path: &Path, ahead: &super::ahead::Ahead) -> String {
         // An app with an origin collection compiles through the ported entry, to the same
         // envelope after formatting.
         Err(e) if e.id == "lower-collection-port" && name.starts_with("apps/") => {
-            let copy = std::env::temp_dir().join(format!(
-                "exact-fmt-ported-{}-{}",
-                std::process::id(),
-                path.parent()
-                    .unwrap()
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-            ));
-            std::fs::create_dir_all(&copy).unwrap();
+            let copy = Folder::new();
             for entry in std::fs::read_dir(path.parent().unwrap()).unwrap() {
                 let from = entry.unwrap().path();
                 if from.is_file() {
@@ -185,7 +177,6 @@ fn round_trip(path: &Path, ahead: &super::ahead::Ahead) -> String {
             }
             std::fs::write(copy.join("app.contract"), &formatted).unwrap();
             let (before, after) = (envelope(path), envelope(&copy.join("app.contract")));
-            std::fs::remove_dir_all(&copy).unwrap();
             assert_eq!(before, after, "{name}: the envelope changed");
             format!("{name}: byte-identical ported envelope; {over} line(s) over 100 columns")
         }
@@ -209,8 +200,7 @@ fn envelope(path: &Path) -> Vec<u8> {
 
 #[test]
 fn fmt_check_diffs_and_exits_non_zero_only_on_a_difference() {
-    let dir = std::env::temp_dir().join(format!("exact-fmt-check-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let file = dir.join("a.contract");
     std::fs::write(
         &file,
@@ -258,13 +248,11 @@ fn fmt_check_diffs_and_exits_non_zero_only_on_a_difference() {
         .unwrap();
     assert!(out.status.success());
     assert!(out.stdout.is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn fmt_check_accepts_typed_states_in_components_and_members() {
-    let dir = std::env::temp_dir().join(format!("exact-fmt-typed-states-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let file = dir.join("a.contract");
     let expected = r#"component App
   state picked: option<string> = none
@@ -299,13 +287,11 @@ members App
     );
     assert!(out.stdout.is_empty());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn fmt_check_keeps_distant_edits_local_without_rewriting_source() {
-    let dir = std::env::temp_dir().join(format!("exact-fmt-hunks-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let file = dir.join("a.contract");
     let before = format!(
         "component A\n  view\n{}",
@@ -344,13 +330,11 @@ fn fmt_check_keeps_distant_edits_local_without_rewriting_source() {
     );
     assert!(!diff.contains("row 500"));
     assert!(diff.lines().count() < 25);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn formatter_refuses_unknown_flags_extra_paths_and_invalid_source_without_writing() {
-    let dir = std::env::temp_dir().join(format!("exact-fmt-refusal-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let file = dir.join("a.contract");
     let original = "component A\n  view\n    text   \"a\"";
     std::fs::write(&file, original).unwrap();
@@ -389,7 +373,6 @@ fn formatter_refuses_unknown_flags_extra_paths_and_invalid_source_without_writin
         .unwrap()
         .contains("syntax-duplicate-attr"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), invalid);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// wrapping a long head put the bare `autofocus` on a line of its
@@ -398,8 +381,7 @@ fn formatter_refuses_unknown_flags_extra_paths_and_invalid_source_without_writin
 /// plan, and a break that would change the tree is refused.
 #[test]
 fn a_bare_flag_a_prefix_minus_and_a_conditional_keep_their_meaning() {
-    let dir = std::env::temp_dir().join(format!("exact-fmt-flag-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let file = dir.join("app.contract");
     let src = r#"component App
   state name = ""
@@ -435,15 +417,18 @@ fn a_bare_flag_a_prefix_minus_and_a_conditional_keep_their_meaning() {
     let plan = contract::compile_path(&file).unwrap();
     let after = contract::compile_path_source(&file, &formatted).unwrap();
     assert_eq!(plan.encode(), after.encode());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A test file's steps keep the driver's spellings: `size 1200x800` is one
 /// word and a drag's offsets are signed numbers, not a subtraction.
 #[test]
 fn test_steps_keep_their_viewport_and_signed_offsets() {
-    let src = "epoch \"2026-09-21T12:00:00Z\"\nsize 1200x800\nbefore data\n\ntest \"a\"\n  epoch now\n  time-zone \"America/New_York\"\n  size 420x900\n  tap \"c\" drag 10 -4\n  tap \"c\" drag -4 -10 over 5\n  resize 800x600\n";
+    let src = "epoch \"2026-09-21T12:00:00Z\"\nbefore data\non ios, macos\n  size 390x844\non web\n  size 1200x800\n\ntest \"a\"\n  epoch now\n  time-zone \"America/New_York\"\n  size 420x900\n  tap \"c\" drag 10 -4\n  tap \"c\" drag -4 -10 over 5\n  resize 800x600\n  on macos\n    tap \"c\" drag 10 -4\n    perf\n      tap \"c\" drag -4 -10\n";
     assert_eq!(format(src).unwrap(), src);
+    // The canonical form ends the line of a block with a colon.
+    let block = "test \"a\":\n  on macos, ios\n    tap \"c\" drag 10 -4\n";
+    let canonical = block.replace("ios\n", "ios:\n");
+    assert_eq!(format_canonical(block).unwrap(), canonical);
 }
 
 /// LLP 1104 D3: a part's block (`::placeholder`) is not on its element's

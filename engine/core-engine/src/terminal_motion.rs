@@ -166,7 +166,7 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
     let list = None;
     #[cfg(not(exact_core_product))]
     let list = paint
-        .and_then(|p| p.transform_list)
+        .and_then(|p| p.transform_list.map(|list| list.text.as_ref()))
         .or_else(|| transform.then_some("none"))
         .map(Into::into);
     let style = MotionStyle {
@@ -203,28 +203,71 @@ pub(super) fn pose<const DATA: bool, const SELECT: u32>(
     let size = [node.width, node.height];
     let reader = session.style_reader();
     let paint = reader.paint(site.declaration, row, size)?;
+    resting_pose(&paint, size)
+}
+
+/// Map the box's local coordinates through its resting CSS transform.
+#[cfg(any(feature = "painted-motion", not(any(exact_native, exact_core_product))))]
+pub fn resting_pose(paint: &PaintInputs<'_>, size: [f32; 2]) -> Option<[f64; 6]> {
     let part = |pixels: f32, percent: f32, side: f32| f64::from(pixels + percent / 100. * side);
     let [x, y] = paint.translate.unwrap_or_default();
     let [across, down] = paint.translate_percent.unwrap_or_default();
     let turn = paint.rotation.map(|r| r.transform());
     let turn = turn.and_then(presentation::planar_degrees).unwrap_or(0.);
     let [wide, high] = paint.scale.unwrap_or([1.; 2]).map(f64::from);
+    #[cfg(any(not(exact_core_product), exact_box_transforms))]
+    let list = paint.matrix();
+    #[cfg(all(exact_core_product, not(exact_box_transforms)))]
+    let list = None;
+    let pose = compose_pose(
+        [part(x, across, size[0]), part(y, down, size[1])],
+        turn.into(),
+        [wide, high],
+        pose_origin(paint, size),
+        list,
+    );
+    (pose != [1., 0., 0., 1., 0., 0.] && pose.iter().all(|n| n.is_finite())).then_some(pose)
+}
+
+/// The `transform-origin` from the corner of a box of this size.
+#[cfg(any(feature = "painted-motion", not(any(exact_native, exact_core_product))))]
+pub fn pose_origin(paint: &PaintInputs<'_>, size: [f32; 2]) -> [f64; 2] {
     let origin = paint.scale_origin.unwrap_or_default();
-    let [ox, oy] = [0, 1].map(|i| part(origin.length[i], 50. + origin.percent[i], size[i]));
-    let list = paint.transform_list.and_then(presentation::list_matrix);
+    [0, 1].map(|i| {
+        let percent = 50. + origin.percent[i];
+        f64::from(origin.length[i] + percent / 100. * size[i])
+    })
+}
+
+/// Compose the individual properties and then the list about the given local origin.
+#[cfg(any(feature = "painted-motion", not(any(exact_native, exact_core_product))))]
+pub fn compose_pose(
+    [dx, dy]: [f64; 2],
+    turn: f64,
+    [wide, high]: [f64; 2],
+    [ox, oy]: [f64; 2],
+    list: Option<[f32; 6]>,
+) -> [f64; 6] {
     let [a, b, c, d, e, f] = list.unwrap_or([1., 0., 0., 1., 0., 0.]).map(f64::from);
-    let (sin, cos) = f64::from(turn).to_radians().sin_cos();
-    // `translate`, `rotate`, `scale` and then the list, about the origin.
+    let (sin, cos) = match turn.rem_euclid(360.) {
+        0. => (0., 1.),
+        90. => (1., 0.),
+        180. => (0., -1.),
+        270. => (-1., 0.),
+        turn => turn.to_radians().sin_cos(),
+    };
     let along = |x: f64, y: f64| {
         let (x, y) = (wide * x, high * y);
         [cos * x - sin * y, sin * x + cos * y]
     };
     let ([a, b], [c, d]) = (along(a, b), along(c, d));
     let [e, f] = along(e, f);
-    let corner = [
-        part(x, across, size[0]) + ox + e - a * ox - c * oy,
-        part(y, down, size[1]) + oy + f - b * ox - d * oy,
-    ];
-    let pose = [a, b, c, d, corner[0], corner[1]];
-    (pose != [1., 0., 0., 1., 0., 0.] && pose.iter().all(|n| n.is_finite())).then_some(pose)
+    [
+        a,
+        b,
+        c,
+        d,
+        dx + ox + e - a * ox - c * oy,
+        dy + oy + f - b * ox - d * oy,
+    ]
 }

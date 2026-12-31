@@ -106,12 +106,18 @@ impl Seen<'_> {
                 .collect()
         };
         match item {
-            Item::Quad(quad) => part(
-                quad.group,
-                quad.outer.edges.map(f64::from),
-                &|moved, x, y| covered(&quad.outer, moved, x, y) - covered(&quad.hole, moved, x, y),
-            ),
-            Item::Shadow(shadow) if shadow.inset => {
+            Item::Quad(index) => {
+                let quad = &self.page.quads[*index as usize];
+                part(
+                    quad.group,
+                    quad.outer.edges.map(f64::from),
+                    &|moved, x, y| {
+                        covered(&quad.outer, moved, x, y) - covered(&quad.hole, moved, x, y)
+                    },
+                )
+            }
+            Item::Shadow(index) if self.page.shadows[*index as usize].inset => {
+                let shadow = &self.page.shadows[*index as usize];
                 let mask = shadow.mask.mask();
                 let edges = shadow.of.edges.map(f64::from);
                 part(shadow.group, edges, &|moved, column, row| {
@@ -125,7 +131,8 @@ impl Seen<'_> {
                     (1. - f64::from(held) / 255.) * covered(&shadow.of, moved, column, row)
                 })
             }
-            Item::Shadow(shadow) => {
+            Item::Shadow(index) => {
+                let shadow = &self.page.shadows[*index as usize];
                 let mask = shadow.mask.mask();
                 let [x, y] = shadow.origin;
                 let side = |axis: usize| {
@@ -140,16 +147,22 @@ impl Seen<'_> {
                     f64::from(held) / 255. * (1. - covered(&shadow.of, moved, column, row))
                 })
             }
-            Item::Gradient(gradient) => part(
-                gradient.group,
-                gradient.shape.edges.map(f64::from),
-                &|moved, x, y| covered(&gradient.shape, moved, x, y),
-            ),
-            Item::Image(image) => part(
-                image.group,
-                image.shape.edges.map(f64::from),
-                &|moved, x, y| covered(&image.shape, moved, x, y),
-            ),
+            Item::Gradient(index) => {
+                let gradient = &self.page.gradients[*index as usize];
+                part(
+                    gradient.group,
+                    gradient.shape.edges.map(f64::from),
+                    &|moved, x, y| covered(&gradient.shape, moved, x, y),
+                )
+            }
+            Item::Image(index) => {
+                let image = &self.page.images[*index as usize];
+                part(
+                    image.group,
+                    image.shape.edges.map(f64::from),
+                    &|moved, x, y| covered(&image.shape, moved, x, y),
+                )
+            }
             Item::Glyph(Glyph { origin, group, .. })
             | Item::Outlined(Outlined { origin, group, .. }) => {
                 let mask = match item {
@@ -177,22 +190,25 @@ impl Seen<'_> {
     /// The colour that an item adds to each pixel it reaches, multiplied by how much it covers.
     fn inks(&self, item: &Item, size: [u32; 2]) -> Vec<((u32, u32), [f64; 4])> {
         let colour = match item {
-            Item::Quad(quad) => quad.colour,
+            Item::Quad(index) => self.page.quads[*index as usize].colour,
             Item::Glyph(glyph) => glyph.colour,
             Item::Outlined(outlined) => outlined.colour,
-            Item::Shadow(shadow) => shadow.colour,
+            Item::Shadow(index) => self.page.shadows[*index as usize].colour,
             Item::Image(_) | Item::Gradient(_) => [0; 4],
         };
         let alpha = f64::from(colour[3]);
         let [red, green, blue, _] = colour.map(|channel| f64::from(channel) * alpha / 255.);
         let raster = match item {
-            Item::Image(image) => image
-                .key
-                .resample(&self.pictures[image.key.picture as usize]),
+            Item::Image(index) => {
+                let image = &self.page.images[*index as usize];
+                image
+                    .key
+                    .resample(&self.pictures[image.key.picture as usize])
+            }
             _ => vec![].into(),
         };
         let ramp = match item {
-            Item::Gradient(gradient) => gradient.ramp.mask().coverage,
+            Item::Gradient(index) => self.page.gradients[*index as usize].ramp.mask().coverage,
             _ => vec![],
         };
         let start = |group: u32, shape: &Shape| {
@@ -200,14 +216,21 @@ impl Seen<'_> {
             [0, 1].map(|axis| (f64::from(shape.edges[axis]) + moved[axis]).floor() as i32)
         };
         let start = match item {
-            Item::Image(image) => start(image.group, &image.shape),
-            Item::Gradient(gradient) => start(gradient.group, &gradient.shape),
+            Item::Image(index) => {
+                let image = &self.page.images[*index as usize];
+                start(image.group, &image.shape)
+            }
+            Item::Gradient(index) => {
+                let gradient = &self.page.gradients[*index as usize];
+                start(gradient.group, &gradient.shape)
+            }
             _ => [0; 2],
         };
         let ink = |x: u32, y: u32| {
             let [x, y] = [x as i32 - start[0], y as i32 - start[1]];
             match item {
-                Item::Image(image) => {
+                Item::Image(index) => {
+                    let image = &self.page.images[*index as usize];
                     let texel = |x: u32, y: u32| {
                         let at = (y * image.key.size[0] + x) as usize * 4;
                         std::array::from_fn(|channel| f64::from(raster[at + channel]))
@@ -224,7 +247,8 @@ impl Seen<'_> {
                     let row = |y| mix(texel(columns[0], y), texel(columns[1], y), right);
                     mix(row(rows[0]), row(rows[1]), down)
                 }
-                Item::Gradient(gradient) => {
+                Item::Gradient(index) => {
+                    let gradient = &self.page.gradients[*index as usize];
                     let entry = |row| row * gradient.ramp.length + gradient.entry(x, y);
                     [0, 1, 2, 3].map(|row| f64::from(ramp[entry(row) as usize]))
                 }

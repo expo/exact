@@ -166,13 +166,23 @@ fn only_a_plan_that_cuts_a_line_in_its_middle_links_the_cut() {
 
 #[test]
 fn only_a_style_that_reads_the_display_corner_links_the_probe() {
-    for (style, linked) in [
-        (r#"border-radius=9"#, false),
+    for (style, linked, window) in [
+        (r#"border-radius=9"#, false, false),
+        (
+            r#"border-radius="max(24px, -exact-concentric)""#,
+            false,
+            true,
+        ),
         (
             r#"border-radius="env(-exact-display-corner-radius, 0px)""#,
             true,
+            false,
         ),
-        (r#"width="env(-exact-display-corner-radius, 9px)""#, true),
+        (
+            r#"width="env(-exact-display-corner-radius, 9px)""#,
+            true,
+            false,
+        ),
     ] {
         let plan = plan(&format!("column {style}"));
         assert!(!crate::selection::fold_env(&plan), "{style}");
@@ -187,12 +197,30 @@ fn only_a_style_that_reads_the_display_corner_links_the_probe() {
             linked,
             "{style}"
         );
+        assert_eq!(
+            files.iter().any(|p| p.ends_with("WindowCorners.swift")),
+            window,
+            "{style}"
+        );
         if linked {
             assert!(refusals(host_without("viewport"), &plan)
                 .iter()
                 .any(|(method, _)| method == "viewport"));
         }
     }
+}
+
+#[test]
+fn concentric_card_needs_no_viewport_reader() {
+    let card = plan(
+        r#"column border-radius=24 padding=8:
+      view height=80 border-radius="-exact-concentric""#,
+    );
+    let bindings = host_without("viewport").emit(&card).unwrap();
+    assert!(!bindings
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("WindowCorners.swift")));
 }
 
 #[path = "native_session_text_tests.rs"]
@@ -368,6 +396,37 @@ fn seeded_host_commands_work_with_a_plan_that_has_no_commands_yet() {
         let file = crate::root().join("apple/swift/FieldCommands.swift");
         assert_eq!(bindings.required_sources.contains(&file), command_drain);
     }
+}
+
+#[test]
+fn clearing_a_reader_needs_the_command_drain_without_a_field() {
+    let plan = contract::compile(
+        r#"component App:
+  action clear:
+    removeAllRanges()
+  view:
+    column:
+      text "Read" user-select="text"
+      button "Clear" press=clear
+"#,
+    )
+    .unwrap();
+    let host = || {
+        Host::default()
+            .appearance()
+            .button()
+            .heading()
+            .native_hints()
+            .text_styles()
+    };
+    let missing = refusals(host(), &plan);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].0, "command_drain");
+    let bindings = host().command_drain().emit(&plan).unwrap();
+    assert!(bindings
+        .required_sources
+        .iter()
+        .any(|path| path.ends_with("ClearSelection.swift")));
 }
 
 #[test]
@@ -884,6 +943,7 @@ component App:
           text "Second"
 "#;
     let choices = [
+        plan("row:\n      if open:\n        scroll height=120\n      if open:\n        scroll height=120"),
         plan(looped),
         plan("row:\n      if open:\n        scroll width=80 height=120\n        scroll width=240 height=120"),
         plan("row:\n      if open:\n        for i in range(2) key=i:\n          scroll height=120"),
@@ -904,7 +964,7 @@ component App:
     });
     assert_eq!(
         selected,
-        [true, true, true, true, true, true, true, false, false, false]
+        [true, true, true, true, true, true, true, true, false, false, false]
     );
 }
 
@@ -993,18 +1053,39 @@ fn only_a_plan_with_a_text_size_limit_links_it_and_captures_its_categories() {
 #[test]
 fn embedding_adapters_link_independently() {
     let plan = plan(r#"text "Notes""#);
-    for (host, title, visits) in [
-        (Host::default(), false, false),
-        (Host::default().title_sizing(), true, false),
-        (Host::default().host_visits(), false, true),
+    for (host, title, visits, scene) in [
+        (Host::default(), false, false, false),
+        (Host::default().title_sizing(), true, false, false),
+        (Host::default().host_visits(), false, true, false),
+        (Host::default().scene_sizing(), false, false, true),
     ] {
-        let files = host.emit(&plan).unwrap().required_sources;
+        let bindings = host.emit(&plan).unwrap();
+        let files = bindings.required_sources;
         let linked =
             |name: &str| files.contains(&crate::root().join(format!("apple/{name}.swift")));
         assert_eq!(linked("embedding/TitleSurface"), title);
         assert_eq!(linked("embedding/TitleFit"), title);
         assert_eq!(linked("swift/FittingWidth"), title);
         assert_eq!(linked("embedding/HostVisits"), visits);
+        assert_eq!(linked("embedding/SceneSurface"), scene);
+        assert_eq!(
+            bindings.swift.contains("let exact_session_fonts_changed ="),
+            scene
+        );
+        assert_eq!(
+            bindings
+                .header
+                .contains("bool exact_clock_shown_fonts_changed("),
+            scene
+        );
+        assert_eq!(
+            bindings.swift.contains("let exact_session_measure ="),
+            scene
+        );
+        assert_eq!(
+            bindings.header.contains("float exact_clock_shown_measure("),
+            scene
+        );
     }
 }
 
@@ -1092,12 +1173,28 @@ fn embedded_list_rotors_link_both_sides_of_the_reader() {
         contract::compile(include_str!("../../../../apps/apple-list/a-rotor.contract")).unwrap();
     let bindings = host_without("").emit(&plan).unwrap();
     assert!(bindings.required_cfgs.contains(&"exact_list_rotors"));
+    assert!(!bindings.required_cfgs.contains(&"exact_window_rotors"));
     assert!(bindings.header.contains("exact_snapshot_list_rotor"));
     assert!(bindings.swift.contains("func listRotorName("));
     assert!(bindings
         .required_sources
         .iter()
         .any(|path| path.ends_with("accessibility/ListRotors.swift")));
+    let plan = contract::compile(include_str!(
+        "../../tests/accessibility/a-rotor-quiet.contract"
+    ))
+    .unwrap();
+    let bindings = host_without("").emit(&plan).unwrap();
+    assert!(bindings.required_cfgs.contains(&"exact_window_rotors"));
+    assert!(bindings
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("accessibility/WindowRotors.swift")));
+    for method in ["reports", "row_recycle"] {
+        assert!(refusals(host_without(method), &plan)
+            .iter()
+            .any(|(name, _)| name == method));
+    }
 }
 
 #[test]
@@ -1242,7 +1339,7 @@ fn only_section_disclosures_link_the_list_accessory() {
     for (view, linked) in [(button, false), (section.as_str(), true)] {
         let bindings = host_without("").emit(&plan(view)).unwrap();
         if linked {
-            assert!(crate::selection::uikit_native_hints(&plan(view), false));
+            assert!(crate::selection::native_hints(&plan(view)));
         }
         let path = crate::root().join("apple/panes/SectionDisclosure.swift");
         assert_eq!(bindings.required_sources.contains(&path), linked, "{view}");
@@ -1276,4 +1373,92 @@ fn embedded_hosts_refuse_a_checkbox_without_a_presenter() {
         .err()
         .expect("missing checkbox");
     assert!(error.to_string().contains("checkbox"), "{error}");
+}
+
+#[test]
+fn embedded_host_refuses_inline_search_cancel() {
+    let app = plan(r#"input type="search" bind=text cancel=go aria-label="Search""#);
+    let dir = tempfile::tempdir().unwrap();
+    crate::build::EmbeddedSwift::check_inputs(dir.path(), &app).unwrap();
+    let error = host_without("").emit(&app).err().expect("embedded Cancel");
+    assert!(error.to_string().contains("Remove `cancel`"));
+}
+
+#[test]
+fn keyboard_focus_links_only_for_controls_and_grid_keys_only_for_grids() {
+    for (view, controls, custom, grid) in [
+        ("text \"Hello\"", false, false, false),
+        (r#"button "Mode" role=(text != "" ? "radio" : "button") press=go"#, true, false, false),
+        ("column role=(open ? \"group\" : \"grid\"):\n      button \"Day\" press=go", true, false, true),
+        ("button \"Bold\" press=go", true, false, false),
+        ("row role=\"button\" press=go:\n      text \"Bold\"", true, true, false),
+        ("text \"Bold\" role=\"button\" press=go", true, true, false),
+        ("column role=\"grid\":\n      row role=\"row\":\n        button \"Day\" role=\"gridcell\" press=go", true, true, true),
+    ] {
+        let bindings = host_without("").emit(&plan(view)).unwrap();
+        let linked = |file: &str| bindings.required_sources.iter().any(|source| source.ends_with(file));
+        assert_eq!(linked("ControlFocus.swift"), controls, "{view}");
+        assert_eq!(linked("GridKeys.swift"), grid, "{view}");
+        assert_eq!(bindings.header.contains("recovery_order"), controls, "{view}");
+        assert_eq!(bindings.swift.contains("extension SceneControlBase { override var canBecomeFocused:"), custom, "{view}");
+        assert_eq!(bindings.required_cfgs.contains(&"exact_control_focus"), controls, "{view}");
+    }
+}
+
+#[test]
+fn keyboard_paint_links_without_pointer_tracking() {
+    for (state, focus, hover) in [
+        ("", false, false),
+        (":hover:\n        opacity=0.5", false, true),
+        (":focus-visible:\n        scale=1.02", true, false),
+        (":focus-visible:\n        outline=\"none\"", true, false),
+        (
+            ":focus-visible:\n        outline-style=\"none\"",
+            true,
+            false,
+        ),
+        (
+            ":focus-visible:\n        outline=\"2px solid AccentColor\"",
+            true,
+            false,
+        ),
+        (
+            ":focus-visible:\n        opacity=0.5\n      :hover:\n        scale=1.02",
+            true,
+            true,
+        ),
+    ] {
+        let page = plan(&format!(
+            "button appearance=\"none\" press=go:\n      {state}\n      text \"Open card\""
+        ));
+        let bindings = host_without(if hover { "" } else { "hover" })
+            .emit(&page)
+            .unwrap();
+        let linked = |file: &str| bindings.required_sources.iter().any(|p| p.ends_with(file));
+        assert_eq!(linked("FocusLook.swift"), focus, "{state}");
+        assert_eq!(bindings.required_cfgs.contains(&"exact_focus_look"), focus);
+        assert_eq!(bindings.required_cfgs.contains(&"exact_hover_look"), hover);
+        assert_eq!(bindings.header.contains("_snapshot_hover_look"), hover);
+        assert_eq!(
+            bindings.swift.matches("func paintHover(").count(),
+            usize::from(focus || hover)
+        );
+    }
+}
+
+#[test]
+fn suppressing_a_keyboard_outline_needs_the_appearance_presenter() {
+    for prop in ["outline", "outline-style"] {
+        let page = plan(&format!(
+            "row role=\"button\" press=go:\n      :focus-visible:\n        {prop}=\"none\"\n      text \"Open card\""
+        ));
+        assert!(crate::selection::focus_look(&page));
+        let missing = refusals(Host::default(), &page);
+        for method in ["native_hints", "appearance"] {
+            assert!(
+                missing.iter().any(|(name, _)| name == method),
+                "{prop}: {missing:?}"
+            );
+        }
+    }
 }

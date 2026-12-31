@@ -1,5 +1,7 @@
 import UIKit
 
+typealias GeometryScene = SceneDelegate
+
 private final class TurnGeometry: UIWindowScene.Geometry {
   var position = UIInterfaceOrientation.unknown
   override var interfaceOrientation: UIInterfaceOrientation { position }
@@ -57,9 +59,13 @@ struct ScreenTurnProbe {
     window.shown = scene
     let pad = UIDevice.current.userInterfaceIdiom == .pad
     func matches(_ sample: ExactViewportSample, _ position: UIInterfaceOrientation) -> Bool {
-      sample.preferences & (15 << 21) == screenBits(position, pad: pad)
+      var expected = screenBits(position, pad: pad)
+      if #available(iOS 26, *) { expected |= 1 << 28 }
+      return sample.preferences & ((15 << 21) | (1 << 28)) == expected
     }
     scene.reading.position = .landscapeLeft
+    probe_contain()
+    precondition(view.samplesBeforeOpen, "orientation reader opened before the sample")
     if let error = view.prepareOpeningViewport() { preconditionFailure(error) }
     let first = probe_last_sample()
     precondition(matches(first, .landscapeLeft), "missing opening landscape")

@@ -3,9 +3,7 @@
 //! their declared form, numbers at their widths' edges, and words checked where
 //! they are used (LLP 1183.004 K2, K3).
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use exact_game_core::data::{encode, Seq, Str};
 use exact_game_core::math::{Quat, Vec3};
 #[cfg(debug_assertions)]

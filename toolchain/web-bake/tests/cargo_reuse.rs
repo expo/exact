@@ -1,7 +1,5 @@
 #![cfg(unix)]
 
-use exact_plan::Value;
-use exact_web_bake::{Module, Work};
 use std::{
     fs,
     io::Write,
@@ -9,6 +7,40 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
+
+const APP_JSON: &str = r#"{
+  "name": "Letter count",
+  "app": { "id": "org.exact.fixture.data", "name": "Letter count" },
+  "rust": { "module": { "package": "web-fixture-rust-data" } }
+}
+"#;
+const LETTERS_RS: &str = r#"use exact_data_seam::{DataError, DataSource, Value};
+
+struct Letters;
+
+impl DataSource for Letters {
+    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
+        match source {
+            "countLetters" => count(args, 97),
+            "countOtherLetters" => count(args, 98),
+            other => Err(DataError::UnknownSource(other.into())),
+        }
+    }
+}
+
+fn count(args: &[Value], unit: u16) -> Result<Value, DataError> {
+    let text = match args {
+        [text] => text.as_str(),
+        _ => None,
+    }
+    .ok_or_else(|| DataError::BadArguments("expected one string".into()))?;
+    Ok(Value::Number(
+        text.encode_utf16().filter(|&value| value == unit).count() as f64,
+    ))
+}
+
+exact_logic_abi::export!(Letters, Letters, stateless);
+"#;
 
 const PACKAGE: &str = "web-fixture-rust-data";
 const NO_DATA: &str = "component App\n  view\n    main\n      text \"No data\"\n";
@@ -104,8 +136,7 @@ exec "$@"
     .unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-fixture/data");
-    fs::copy(fixture.join("app.rust.json"), app.join("app.json")).unwrap();
+    fs::write(app.join("app.json"), APP_JSON).unwrap();
     let contract_file = app.join("app.contract");
     fs::write(&contract_file, NO_DATA).unwrap();
     let build = || {
@@ -134,7 +165,7 @@ crate-type = ["cdylib"]
 "#,
     )
     .unwrap();
-    fs::copy(fixture.join("rust/src/lib.rs"), app.join("rust/src/lib.rs")).unwrap();
+    fs::write(app.join("rust/src/lib.rs"), LETTERS_RS).unwrap();
     fs::write(&contract_file, DATA).unwrap();
     assert!(build().is_empty(), "build must not publish a plan");
     let build_compilations = compilations(app);
@@ -184,119 +215,84 @@ crate-type = ["cdylib"]
 }
 
 #[test]
-fn caltrain_builds_schedule_and_widget_queries_in_one_portable_module() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/caltrain");
-    let target = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    accepted(
-        Command::new(env!("CARGO_BIN_EXE_exact-web-bake"))
-            .env("CARGO_TARGET_DIR", target.path())
+fn code_in_another_file_is_refused_by_module_name() {
+    let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let app = temp.path().join("app");
+    fs::create_dir_all(app.join("rust/src")).unwrap();
+    fs::write(
+        app.join("rust/Cargo.toml"),
+        r#"[workspace]
+[package]
+name = "split-data"
+version = "0.0.0"
+edition = "2021"
+[lib]
+crate-type = ["cdylib"]
+"#,
+    )
+    .unwrap();
+    let build = |items: &str, answer: &str, quiet: &str| {
+        let source = format!(
+            r#"use exact_data_seam::{{DataError, DataSource, Value}};
+{items}
+struct Data;
+impl DataSource for Data {{
+    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {{
+        match source {{
+            "answer" => Ok(Value::Number({answer})),
+            other => Err(DataError::UnknownSource(other.into())),
+        }}
+    }}
+}}
+exact_logic_abi::export!(Data, Data, stateless);
+"#
+        );
+        fs::write(app.join("rust/src/lib.rs"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_exact-web-bake"))
+            .env("CARGO_TARGET_DIR", temp.path().join("target"))
+            .env("CARGO_TERM_COLOR", "always")
+            .env("CARGO_TERM_QUIET", quiet)
             .arg("build")
-            .arg(app)
-            .arg("caltrain-logic")
-            .args([
-                "defaultLocation",
-                "station",
-                "board",
-                "nearest",
-                "stations",
-                "search",
-                "nextTrains",
-            ])
+            .arg(&app)
+            .args(["split-data", "answer"])
             .output()
-            .unwrap(),
-    );
-    let release = target.path().join("wasm32-unknown-unknown/release");
-    let modules: Vec<_> = fs::read_dir(release)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "wasm"))
-        .collect();
-    assert_eq!(modules.len(), 1);
-    let work = Work::default();
-    let module = Module::compile(&fs::read(&modules[0]).unwrap(), &work).unwrap();
-    let call = |source: &str, args| {
-        let request = Value::record(vec![Value::str(source), Value::list(args)]).to_bytes();
-        let mut batch = module.batch(&work);
-        let answer = batch.evaluate(&request).unwrap();
-        batch.finish().unwrap();
-        Value::from_bytes(&answer).unwrap()
+            .unwrap();
+        (!output.status.success())
+            .then(|| serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap())
     };
-    let location = call("defaultLocation", vec![]);
-    assert_eq!(
-        location,
-        Value::record(vec![Value::Number(37.3947), Value::Number(-122.0763)])
-    );
-    let mv = Value::str("mv");
-    let station = call("station", vec![mv.clone(), location.clone()]);
-    assert_eq!(
-        station,
-        Value::record(vec![
-            mv.clone(),
-            Value::str("Mountain View"),
-            Value::Number(4.),
-            Value::Number(0.)
-        ])
-    );
-    assert_eq!(
-        call("nearest", vec![location.clone(), Value::Number(1.)]),
-        Value::list(vec![station.clone()])
-    );
-    assert_eq!(
-        call("search", vec![Value::str("VIEW"), location.clone()]),
-        Value::list(vec![station])
-    );
-    assert!(matches!(call("stations", vec![location]), Value::List(rows) if rows.len() == 9));
 
-    let first = 1_787_890_080_000.;
-    let north = Value::str("north");
-    let Value::List(board) = call(
-        "board",
-        vec![mv.clone(), north.clone(), Value::Number(first)],
-    ) else {
-        panic!("expected departures")
-    };
-    assert_eq!(
-        board[0],
-        Value::record(vec![
-            Value::str("mv-north-101"),
-            Value::Number(101.),
-            Value::str("Local"),
-            Value::str("San Francisco"),
-            Value::Number(first)
-        ])
-    );
-    assert_eq!(
-        call("board", vec![mv, north, Value::Number(first + 1.)]),
-        Value::list(board[1..].to_vec())
-    );
-    let Value::List(timeline) = call("nextTrains", vec![Value::Number(first)]) else {
-        panic!("expected timeline")
-    };
-    assert_eq!(timeline.len(), 20);
-    assert_eq!(
-        timeline[0],
-        Value::record(vec![
-            Value::Number(first),
-            Value::record(vec![
-                Value::str("Mountain View"),
-                Value::list(board[..2].to_vec())
-            ])
-        ])
-    );
-}
+    assert_eq!(build("mod unused;", "1.0", "false"), None);
+    for (items, answer, quiet) in [
+        ("mod schedule;", "schedule::first()", "false"),
+        // Quiet Cargo starts its output with the compiler's error.
+        ("mod schedule;", "schedule::first()", "true"),
+        ("mod schedule; use schedule::first;", "first()", "false"),
+        ("mod schedule; use self::schedule::*;", "first()", "false"),
+        (
+            "mod schedule; mod board { pub fn first() -> f64 { super::schedule::first() } }",
+            "board::first()",
+            "false",
+        ),
+        (
+            "mod board { mod schedule; pub fn first() -> f64 { schedule::first() } }",
+            "board::first()",
+            "false",
+        ),
+    ] {
+        let error = build(items, answer, quiet).expect("a missing module was built");
+        assert_eq!(error["id"], "web.rust-bake-dispatch", "{items}: {error}");
+        let detail = error["detail"].as_str().unwrap();
+        assert!(
+            detail.contains("module `schedule`") && detail.contains("into rust/src/lib.rs"),
+            "{items}: {detail}"
+        );
+    }
 
-#[test]
-fn duo_lab_prepares_fixed_answers_without_a_linux_view() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/duo-lab");
-    let output = Command::new(env!("CARGO_BIN_EXE_exact-web-bake"))
-        .arg("snapshot")
-        .arg(&app)
-        .output()
-        .unwrap();
-    let prepared: serde_json::Value = serde_json::from_slice(&accepted(output)).unwrap();
-    let saved: serde_json::Value =
-        serde_json::from_slice(&fs::read(app.join("rust/answers.json")).unwrap()).unwrap();
-    for field in ["inputs", "calls"] {
-        assert_eq!(prepared[1][field], saved[1][field], "{field}");
+    // A path that does not lead to the declared module keeps the compiler's own error.
+    for path in ["absent", "std::collections::unused"] {
+        let error = build("mod unused;", &format!("{path}::first()"), "false").unwrap();
+        assert_eq!(error["id"], "web.rust-bake-build", "{path}: {error}");
+        let name = path.rsplit("::").next().unwrap();
+        assert!(error["detail"].as_str().unwrap().contains(name));
     }
 }

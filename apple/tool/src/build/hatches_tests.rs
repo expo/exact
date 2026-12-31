@@ -159,28 +159,27 @@ fn hatch_with_select_uses_production_selector_and_non_standalone_products_agree_
         r#"component App:
   view:
     column hatch="marker":
-      select aria-label="Mood":
+      select appearance="-exact-wheel" aria-label="Mood":
         option "Calm" value="c"
 "#,
     )
     .unwrap();
     let plan = contract::compile_path(&entry).unwrap();
 
-    // 1. Without provider: production selector picks SessionArchive and base native schema.
+    // A pop-up would select a dedicated archive for title measurements even without a hatch.
     let mut unprovided = Selected::of(&BuildAction::Link);
     unprovided
         .select_plan_providers(&plan, &serde_json::Value::Null, app, (false, false, false))
         .unwrap();
     let (plain_dedicated, plain_session) =
         unprovided.select_session_archive(Some(&plan), false, false, None);
-    assert!(!plain_dedicated && plain_session.is_some());
+    assert!(!plain_dedicated && plain_session.is_some_and(|archive| archive.select_control));
     let (_, plain_swift) = unprovided.scene_headers(false, false, true, true, false);
     let plain_version = swift_schema_version(plain_swift);
     let plain_children = swift_enum_value(plain_swift, "children");
     assert!(crate::admit_ios_plan(&plan, app, true).is_ok());
 
-    // 2. With legacy modules/apple/Hatch.swift: production selector promotes to Own::Core
-    // before SessionArchive, sets exact_hatches, shifts Children by +1, and sets schema bit 17.
+    // Adding the provider must select a dedicated archive with the hatch table.
     std::fs::create_dir_all(app.join("modules/apple")).unwrap();
     std::fs::write(
         app.join("modules/apple/Hatch.swift"),
@@ -205,7 +204,7 @@ fn hatch_with_select_uses_production_selector_and_non_standalone_products_agree_
     assert_eq!(swift_schema_version(swift), plain_version | (1 << 17));
     assert_eq!(swift_enum_value(swift, "children"), plain_children + 1);
 
-    // 3. Origin, resident, Canvas, and world products refuse provided hatches consistently.
+    // Origin, resident, Canvas and world products all refuse provided hatches.
     assert!(crate::admit_ios_plan(&plan, app, true).is_err());
     for (flags, worlds) in [
         ((true, false, false), false), // canvas
@@ -214,12 +213,14 @@ fn hatch_with_select_uses_production_selector_and_non_standalone_products_agree_
         ((false, false, false), true), // world
     ] {
         let mut blocked = Selected::of(&BuildAction::Link);
+        let mut manifest = serde_json::Value::Null;
         if worlds {
             blocked.set_worlds(true);
+            manifest = serde_json::json!({"worlds": {"world": "exact-game-vector-swarm"}});
         }
         assert!(
             blocked
-                .select_plan_providers(&plan, &serde_json::Value::Null, app, flags)
+                .select_plan_providers(&plan, &manifest, app, flags)
                 .is_err(),
             "non-standalone flags {flags:?} worlds={worlds} must refuse provided hatches"
         );

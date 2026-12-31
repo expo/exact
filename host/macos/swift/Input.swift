@@ -12,7 +12,8 @@ extension SessionView {
 
   func keyView(_ id: UInt32, in snapshot: Snapshot, owner: NSWindow) -> NSView? {
     guard let node = snapshot.node(id), node.flags & SceneFlag.disabled == 0,
-      let view = sequentialKeyView(id, kind: node.kind), view.acceptsFirstResponder,
+      !sidebarLists.holds(id), let view = sequentialKeyView(id, kind: node.kind),
+      view.acceptsFirstResponder,
       view.window === owner, !view.isHiddenOrHasHiddenAncestor,
       node.width > 0 && node.height > 0 || (view as? SceneLinkTextView)?.inlineBox != nil
     else { return nil }
@@ -24,15 +25,21 @@ extension SessionView {
   func traverseContent(from view: NSView, forward: Bool) -> Bool {
     rebuildKeyViewLoopIfNeeded()
     guard let owner = macInputWindow(self) else { return false }
-    let first = forward ? firstContentStop : lastContentStop
-    let last = forward ? lastContentStop : firstContentStop
+    func select(_ target: NSView) -> Bool {
+      guard owner.makeFirstResponder(target) else { return false }
+      macKeyboardLook(self, target)
+      return true
+    }
+    let end = lastContentStop.map(macModuleExit)
+    let first = forward ? firstContentStop : end
+    let last = forward ? end : firstContentStop
     let wrap = view === self || view === routeSheets.front?.contentView || view === last
     let stop = view is SceneControlView || isMacRouteDivider(view) || macListKeyView(view) != nil
     if wrap || (stop && view.nextKeyView != nil) {
       let neighbor = forward ? view.nextKeyView : view.previousKeyView
       guard let target = wrap ? first : neighbor, target.window === owner, target.canBecomeKeyView
       else { return false }
-      return owner.makeFirstResponder(target)
+      return select(target)
     }
     // A selection and an explicitly focused negative rank are outside the cycle.
     guard let snapshot else { return false }
@@ -53,7 +60,7 @@ extension SessionView {
     }
     guard let target = contentStop(beside: id, in: snapshot, owner, forward: forward)
     else { return false }
-    return owner.makeFirstResponder(target)
+    return select(target)
   }
 
   /// The next stop in reading order from a node that is outside the cycle.
@@ -68,7 +75,7 @@ extension SessionView {
         (keyGroups.rank(other, snapshot) ?? macTabRank(snapshot, other) ?? 0) >= 0,
         target.canBecomeKeyView
       else { continue }
-      return target
+      return forward ? target : macModuleExit(target)
     }
     return nil
   }
@@ -96,8 +103,8 @@ extension SessionView {
         ranked.append((rank, view))
       } else if rank == 0 {
         focusables.append(view)
-      } else if let next = view.nextKeyView, !macModuleHolds(view, next) {
-        view.nextKeyView = nil
+      } else {
+        macModuleExit(view).nextKeyView = nil
       }
     }
     if !ranked.isEmpty {
@@ -112,8 +119,9 @@ extension SessionView {
     let root = owner === window ? self : owner.contentView
     root?.nextKeyView = firstContentStop
     for (index, view) in focusables.enumerated() {
-      view.nextKeyView = focusables[(index + 1) % focusables.count]
+      linkMacKeyView(view, to: focusables[(index + 1) % focusables.count])
     }
+    nativeKeyViews.recordLinks()
     restoreRootResponder()
   }
 
@@ -285,7 +293,7 @@ extension SessionView {
   }
 
   override func keyDown(with event: NSEvent) {
-    if dispatchMacKeyEvent(event) { return }
+    if dispatchMacKeyEvent(event) || openPageMenuOnDown(self, event) { return }
     super.keyDown(with: event)
   }
 
@@ -378,6 +386,27 @@ extension SessionView {
     return toWorld && forwardMacWorldKey(self, event: event, down: true)
   }
 
+  /// A key of a script or the control socket. The field with the focus takes a character as it takes
+  /// a press. AppKit types nothing into a hidden window, so the text goes to the editor here.
+  func pressScriptKey(_ characters: String, _ code: UInt16) -> Bool {
+    let input = macInputWindow(self)
+    guard
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: (input ?? window)?.windowNumber ?? 0, context: nil, characters: characters,
+        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+    else { return false }
+    guard let input, let editor = input.firstResponder as? NSTextView, editor.isEditable,
+      characters.count == 1, event.specialKey == nil,
+      characters.rangeOfCharacter(from: .controlCharacters) == nil
+    else { return dispatchMacKeyEvent(event) }
+    if !routeAppEditorKey(self, input, event) {
+      editor.insertText(characters, replacementRange: editor.selectedRange())
+    }
+    return true
+  }
+
   // Hidden commands have no layout. AppKit sizes native toolbar items separately, and a menu item
   // can take the place of its button.
   func hasCommandLayout(_ node: ExactSceneNode, in snapshot: Snapshot) -> Bool {
@@ -410,10 +439,13 @@ extension SessionView {
     guard let node = pressTarget() else { return queuedGeneration != nil }
     if let queuedGeneration, queuedGeneration != node.generation { return true }
     // The edit can remove or disable the command before the press is posted.
-    let ready = prepareAppFieldPress(self, action: id) {
-      self.session == session && self.snapshot === snapshot
-        && pressTarget()?.generation == node.generation
-    }
+    let keepsMark = mouse != nil && macRetainsFocus(snapshot, id) && macWorkspaceComposing(self)
+    let ready =
+      keepsMark
+      || prepareAppFieldPress(self, action: id) {
+        self.session == session && self.snapshot === snapshot
+          && pressTarget()?.generation == node.generation
+      }
     guard ready else { return shortcut }
     guard stillEligible() else { return false }
     // A checkbox or a switch has a new value to send, and no press.
@@ -529,7 +561,8 @@ private let macKeyCodeTable: [(String?, String)] = {
     (48, "Tab", "Tab"), (49, " ", "Space"), (50, nil, "Backquote"), (51, "Backspace", "Backspace"),
     (53, "Escape", "Escape"), (76, "Enter", "NumpadEnter"), (96, "F5", "F5"), (97, "F6", "F6"),
     (98, "F7", "F7"), (99, "F3", "F3"), (100, "F8", "F8"), (101, "F9", "F9"), (103, "F11", "F11"),
-    (105, "F13", "F13"), (109, "F10", "F10"), (111, "F12", "F12"), (115, "Home", "Home"),
+    (105, "F13", "F13"), (109, "F10", "F10"), (111, "F12", "F12"),
+    (114, "Insert", "Insert"), (115, "Home", "Home"),
     (116, "PageUp", "PageUp"), (117, "Delete", "Delete"), (118, "F4", "F4"), (119, "End", "End"),
     (120, "F2", "F2"), (121, "PageDown", "PageDown"), (122, "F1", "F1"),
     (123, "ArrowLeft", "ArrowLeft"), (124, "ArrowRight", "ArrowRight"),
@@ -645,6 +678,7 @@ final class ExactWindow: NSWindow {
     if macVideoBlocksFocus(responder) { return false }
     let accepted = super.makeFirstResponder(responder)
     if accepted && macFocusEvents { sessionView?.responderChanged(in: self) }
+    if accepted { syncMacSidebarFocus(self) }
     syncAppEditorKeys(self)
     return accepted
   }
@@ -698,3 +732,46 @@ final class ExactWindow: NSWindow {
 // An app whose tabs can be a sidebar links the concrete overloads.
 @inline(__always) private func appendMacSidebar<T>(_: T, _: inout [NSView], in _: NSWindow) {}
 @inline(__always) private func macSidebarTab<T>(_: T, _: UInt32) -> Bool { false }
+
+@MainActor private func macKeyboardLook<T>(_: T, _: NSView) {}
+
+extension SessionView {
+  /// The mounted element with this testId. The page of another tab and the page under the top one
+  /// stay mounted, so the element that is easiest to reach comes first.
+  func nodeByTestId(_ tid: String) -> UInt32? {
+    guard macosHasTestIdentifiers, let snapshot else { return nil }
+    // A box that only lays out has no view. It gives way to a control with the same testId.
+    let ranks = testIds.filter { $0.value == tid }.keys.map {
+      ($0, (reach($0), views[$0] == nil ? 1 : 0, snapshot.place($0) ?? .max))
+    }
+    return ranks.min { $0.1 < $1.1 }?.0
+  }
+
+  /// 0 for an element in the open, 1 behind an open dialog or in a closed one, and 2 in another
+  /// tab, under another page or not displayed.
+  func reach(_ id: UInt32) -> Int {
+    guard let snapshot, let node = snapshot.node(id) else { return 2 }
+    var reach = snapshot.inert(id) ? 1 : 0
+    var at = Int64(id)
+    while let key = UInt32(exactly: at) {
+      if routeRoots.hides(key) { return 2 }
+      // A native bar or menu can show a command that the page does not.
+      if snapshot.displayNone(key), !hasCommandLayout(node, in: snapshot) { return 2 }
+      if macosHasDialogs, isClosedAppDialog(self, key, snapshot) { reach = 1 }
+      at = snapshot.parent(key)
+    }
+    return reach
+  }
+
+  /// The element that a step of a script takes, or why there is none.
+  func stepTarget(_ tid: String) -> (id: UInt32?, refusal: String) {
+    guard let id = nodeByTestId(tid) else {
+      return (nil, "No element with this testId is mounted.")
+    }
+    guard reach(id) < 2 else {
+      let places = "in another tab, under another page or not displayed"
+      return (nil, "The element with this testId is out of sight: \(places).")
+    }
+    return (id, "")
+  }
+}

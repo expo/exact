@@ -107,9 +107,10 @@ fn reads_content(s: &BoxStyle) -> bool {
 
 /// The border-box height that the content of a column or block gives it, from its layout `id` at
 /// a given height, below its minimum too, though not below its padding and border. `None` where
-/// items may have shrunk, or where margins collapse through the last box of a block. The box
-/// [`adds_up`]. The second answer is whether it added up the content of an item that grew, which
-/// [`records_heights_inside`] then looks for.
+/// items may have shrunk, where margins collapse through the last box of a block, or where a box
+/// of the block has floats, which can end below it. The box [`adds_up`]. The second answer is
+/// whether it added up the content of an item that grew, which [`records_heights_inside`] then
+/// looks for.
 fn content_height(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
@@ -124,9 +125,11 @@ fn content_height(
         if s.display == Display::Block {
             // The end of the last box in flow, with the margin below it.
             let mut end = Some(f.padding.top + f.border.top);
+            let mut floats = false;
             for child in f.children.iter() {
                 arena.with(child.fragment, |c| {
                     let cs = tree.style(c.node);
+                    floats |= c.exclusions_out.is_some();
                     if cs.display != Display::None && in_flow(cs) {
                         let margin = resolve_length(cs.margin[2], Some(width), calc);
                         let own = margin.ok().filter(|_| !c.self_collapsing);
@@ -138,7 +141,8 @@ fn content_height(
                     }
                 });
             }
-            let height = (end? + f.padding.bottom + f.border.bottom).max(vertical(f));
+            let end = end.filter(|_| !floats)?;
+            let height = (end + f.padding.bottom + f.border.bottom).max(vertical(f));
             return Some((height, false));
         }
         let inner = f.size.height - vertical(f);
@@ -301,12 +305,8 @@ pub(super) fn lay_out_grower(
             budget,
             depth,
         )?;
-        let settled = it.read_layout(arena, id, cs);
-        guard.set(idx, id);
+        it.take_layout(guard, idx, id, cs);
         ran = it.obs_serial != 0;
-        if !settled {
-            return None;
-        }
         if let Some((height, reads)) = content_height(tree, arena, id) {
             content = Some(height);
             line.reads_inside = reads;
@@ -336,9 +336,8 @@ pub(super) fn lay_out_grower(
         if ran && it.obs_serial == 0 {
             cold.truncate_obs(mark);
         }
-        let laid_out = it.read_layout(arena, id, cs);
-        guard.set(idx, id);
-        if !laid_out || it.prebuilt_proof == HeightProof::Unproved {
+        it.take_layout(guard, idx, id, cs);
+        if it.prebuilt_proof == HeightProof::Unproved {
             return None;
         }
         let height = it.prebuilt_size[1];

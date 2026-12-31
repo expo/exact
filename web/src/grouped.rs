@@ -44,6 +44,26 @@ pub(crate) struct Part {
     auto_top: bool,
 }
 
+// A header row names its card from the title alone. A column of labels
+// keeps the whole header as its name.
+fn header_label(plan: &Plan, header: usize) -> usize {
+    let children = |i: usize| {
+        plan.children(Some(NodesId(i as u32)), plan.node(NodesId(i as u32)).arm)
+            .0
+    };
+    if let [row] = children(header) {
+        if let [title, spacer, _] = children(*row) {
+            if props::has_prop(plan, *title, PropId::AccessibilityRole)
+                && children(*spacer).is_empty()
+                && plan.node(NodesId(*spacer as u32)).node_type == NodeType::View as u8
+            {
+                return *title;
+            }
+        }
+    }
+    header
+}
+
 // The sheet puts the rows in one column between an optional header and footer.
 // A transparent section has the same structure but no separator marks.
 fn classify(plan: &Plan) -> BTreeMap<usize, Part> {
@@ -89,13 +109,14 @@ fn classify(plan: &Plan) -> BTreeMap<usize, Part> {
             .get(&p)
             .filter(|_| references && direct(plan, i, PropId::SemanticTag) == Some("header"))
         {
+            let label = header_label(plan, i);
             if node.parent.is_none() {
-                parts.entry(p).or_default().optional_header = Some(i);
+                parts.entry(p).or_default().optional_header = Some(label);
             } else {
-                parts.entry(card).or_default().label = Some(("aria-labelledby", i));
+                parts.entry(card).or_default().label = Some(("aria-labelledby", label));
             }
-            if !props::has_prop(plan, i, PropId::Id) {
-                parts.entry(i).or_default().label = Some(("id", i));
+            if !props::has_prop(plan, label, PropId::Id) {
+                parts.entry(label).or_default().label = Some(("id", label));
             }
         }
         if parts.get(&p).and_then(|part| part.role) != Some("list") {
@@ -229,7 +250,13 @@ impl Part {
                 let header = if id == site {
                     node
                 } else {
-                    parent(node).child_nodes().next().unwrap()
+                    let header = parent(node).child_nodes().next().unwrap();
+                    if direct(plan, id, PropId::SemanticTag) == Some("header") {
+                        header
+                    } else {
+                        let row = header.child_nodes().next().unwrap();
+                        row.child_nodes().next().unwrap()
+                    }
                 };
                 write!(name, "@{:?}", header.id).unwrap();
             }
@@ -287,10 +314,10 @@ impl Part {
             }}");
             let body = body.lines().map(str::trim).collect::<String>();
             format!("({body})({row})")
-        } else if self.optional_header.is_some() {
-            let label = "s=>{const a=s.children,i=a[0].tag==='header'?1:0,c=a[i];\
-                a[i]={...c,attrs:{...c.attrs,'aria-labelledby':i?a[0].attrs.id:null}};return s}";
-            format!("({label})({row})")
+        } else if let Some(id) = self.optional_header {
+            let name = idref::instance_id(plan, site, id, &header_id(plan, id));
+            format!("(s=>{{const a=s.children,i=a[0].tag==='header'?1:0,c=a[i];\
+                a[i]={{...c,attrs:{{...c.attrs,'aria-labelledby':i?{name}:null}}}};return s}})({row})")
         } else if self.role == Some("list") && may_be_empty(plan, site) {
             let excluded = format!("({})(i.attrs)", live_exclusion(plan));
             let test = through_ranges(plan, "i.children.every(visit)", &excluded);
@@ -772,6 +799,24 @@ fn stylesheet(plan: &Plan, leaves_copies: bool, fold_borders: bool) -> String {
         write!(
             css,
             ":where([{LIST}] section>header>strong){{font-weight:inherit}}"
+        )
+        .unwrap();
+    }
+    // The browser gives each heading its own size and weight. Keep the section font
+    // on the title and let authored styles override it.
+    if included(plan).any(|(i, node)| {
+        props::has_prop(plan, i, PropId::AccessibilityRole)
+            && node
+                .parent
+                .and_then(|row| plan.node(row).parent)
+                .is_some_and(|header| {
+                    exact_core_plan::Site::section_header(plan, header)
+                        && header_label(plan, header.0 as usize) == i
+                })
+    }) {
+        write!(
+            css,
+            ":where([{LIST}] section>header>div>:is(h1,h2,h3,h4,h5,h6):first-child){{font:inherit}}"
         )
         .unwrap();
     }

@@ -3,12 +3,89 @@
 extern crate alloc;
 
 #[cfg(exact_core_no_std)]
-use alloc::collections::BTreeMap as HashMap;
+use alloc::collections::BTreeMap as FastMap;
 use alloc::rc::Rc;
 use alloc::{boxed::Box, vec, vec::Vec};
 use core::ops::Range;
 #[cfg(not(exact_core_no_std))]
 use std::collections::HashMap;
+
+#[cfg(not(exact_core_no_std))]
+#[derive(Debug, Clone, Copy)]
+struct FastBuildHasher(u64);
+
+#[cfg(not(exact_core_no_std))]
+impl Default for FastBuildHasher {
+    fn default() -> Self {
+        use core::hash::BuildHasher;
+        let seed = std::collections::hash_map::RandomState::new().hash_one(0u64);
+        Self(seed | 1)
+    }
+}
+
+#[cfg(not(exact_core_no_std))]
+struct FastHasher(u64);
+
+#[cfg(not(exact_core_no_std))]
+impl core::hash::BuildHasher for FastBuildHasher {
+    type Hasher = FastHasher;
+    #[inline]
+    fn build_hasher(&self) -> FastHasher {
+        FastHasher(self.0)
+    }
+}
+
+#[cfg(not(exact_core_no_std))]
+impl core::hash::Hasher for FastHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let mut h = self.0;
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^= h >> 33;
+        h
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let mut h = self.0 ^ (bytes.len() as u64).wrapping_mul(K);
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let word = u64::from_ne_bytes(chunk.try_into().unwrap());
+            h = (h.rotate_left(5) ^ word).wrapping_mul(K);
+        }
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            let mut tail = 0u64;
+            for &b in rem {
+                tail = (tail << 8) | u64::from(b);
+            }
+            h = (h.rotate_left(5) ^ tail).wrapping_mul(K);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+#[cfg(not(exact_core_no_std))]
+type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
+
+#[cfg(not(exact_core_no_std))]
+fn fast_map_with_capacity<K, V>(cap: usize) -> FastMap<K, V> {
+    HashMap::with_capacity_and_hasher(cap, FastBuildHasher::default())
+}
+
+#[cfg(exact_core_no_std)]
+fn fast_map_with_capacity<K, V>(_cap: usize) -> FastMap<K, V> {
+    FastMap::new()
+}
 
 #[cfg(test)]
 pub(crate) mod work {
@@ -17,7 +94,7 @@ pub(crate) mod work {
 #[cfg(test)]
 use work::{Entries, Positions};
 #[cfg(not(test))]
-type Positions = HashMap<Rc<str>, usize>;
+type Positions = FastMap<Rc<str>, usize>;
 #[cfg(not(test))]
 type Entries<T> = Vec<T>;
 
@@ -229,16 +306,16 @@ impl SizeIndex {
                 start_paged: false,
             });
         }
-        #[cfg(not(exact_core_no_std))]
-        let mut positions = HashMap::with_capacity(new_len);
-        #[cfg(exact_core_no_std)]
-        let mut positions = HashMap::new();
+        let mut positions = fast_map_with_capacity(new_len);
         let mut rows = Vec::with_capacity(new_len);
         let mut tree = SumTree::empty(new_len, self.tree.epoch_base)?;
         tree.head = (tree.base - new_len) / 2;
         tree.len = new_len;
         let mut generation = self.next_generation;
         let mut survived = 0;
+        // Prefer the next surviving key in the old order, then the last one.
+        let reader = anchor.as_ref().and_then(|a| a.row).unwrap_or(0);
+        let (mut next, mut last) = (old_len, 0);
         let mut survived_measured = Vec::new();
         // Track the first two surviving positions in the new list so `List::replace`
         // can detect a prepended page in O(1) instead of scanning all old rows.
@@ -250,6 +327,10 @@ impl SizeIndex {
             let old = (old_len > 0).then(|| self.position(key)).flatten();
             let (row, size) = if let Some(at) = old {
                 survived += 1;
+                if at >= reader {
+                    next = next.min(at);
+                }
+                last = last.max(at);
                 let _ = first_survivor.get_or_insert(i);
                 if survived == 2 {
                     second_survivor = Some(i);
@@ -294,11 +375,110 @@ impl SizeIndex {
                 _ => first_survivor == Some(first),
             });
         if let Some(anchor) = anchor.filter(|_| survived > 0) {
-            self.retarget_anchor(anchor, |old| {
-                (old..old_len)
-                    .chain((0..old).rev())
-                    .find(|&i| self.key(i).is_some_and(|key| positions.contains_key(key)))
+            let replacement = if next < old_len { next } else { last };
+            self.retarget_anchor(anchor, |_| Some(replacement));
+        }
+        let old = core::mem::replace(&mut self.members, Membership::new(rows, positions.into()));
+        let old_tree = core::mem::replace(&mut self.tree, tree);
+        if let Some(journal) = active_journal(&mut self.journal) {
+            journal
+                .undo
+                .push(Undo::Membership(Box::new((old, old_tree))));
+        }
+        self.next_generation = generation;
+        Ok(ReplaceSummary {
+            survived,
+            survived_measured,
+            start_paged,
+        })
+    }
+
+    /// Rebuild membership from `Rc<str>` keys, reusing the caller's `Rc<str>` allocations directly
+    /// without duplicating key strings.
+    pub fn replace_unique_rc_keys(
+        &mut self,
+        keys: impl ExactSizeIterator<Item = Rc<str>> + Clone,
+        anchor: Option<&mut Anchor>,
+    ) -> Result<ReplaceSummary, IndexError> {
+        let old_len = self.len();
+        let new_len = keys.len();
+        if old_len == new_len
+            && keys
+                .clone()
+                .enumerate()
+                .all(|(i, k)| self.key(i) == Some(&*k))
+        {
+            return Ok(ReplaceSummary {
+                survived: new_len,
+                survived_measured: (0..new_len)
+                    .filter(|&i| self.tree.leaf(i).epoch > RETAINED)
+                    .map(|i| (i, i))
+                    .collect(),
+                start_paged: false,
             });
+        }
+        let mut positions = fast_map_with_capacity(new_len);
+        let mut rows = Vec::with_capacity(new_len);
+        let mut tree = SumTree::empty(new_len, self.tree.epoch_base)?;
+        tree.head = (tree.base - new_len) / 2;
+        tree.len = new_len;
+        let mut generation = self.next_generation;
+        let mut survived = 0;
+        let reader = anchor.as_ref().and_then(|a| a.row).unwrap_or(0);
+        let (mut next, mut last) = (old_len, 0);
+        let mut survived_measured = Vec::new();
+        let (mut first_survivor, mut second_survivor) = (None, None);
+        let (mut old0_pos, mut old1_pos) = (None, None);
+        #[cfg(test)]
+        work::count(new_len);
+        for (i, key) in keys.enumerate() {
+            let old = (old_len > 0).then(|| self.position(&key)).flatten();
+            let (row, size) = if let Some(at) = old {
+                survived += 1;
+                if at >= reader {
+                    next = next.min(at);
+                }
+                last = last.max(at);
+                let _ = first_survivor.get_or_insert(i);
+                if survived == 2 {
+                    second_survivor = Some(i);
+                }
+                match at {
+                    0 => old0_pos = Some(i),
+                    1 => old1_pos = Some(i),
+                    _ => {}
+                }
+                let size = self.tree.leaf(at);
+                if size.epoch > RETAINED {
+                    survived_measured.push((at, i));
+                }
+                (self.members.get(at).unwrap().clone(), size)
+            } else {
+                generation = next_generation(generation)?;
+                (Row { key, generation }, self.estimate())
+            };
+            if positions.insert(row.key.clone(), i).is_some() {
+                return Err(IndexError::DuplicateKey);
+            }
+            rows.push(row);
+            let slot = tree.base + tree.head + i;
+            tree.sums[slot] = size.height;
+            tree.measured[slot] = size.epoch;
+            tree.zeros += usize::from(size.height == 0.);
+        }
+        tree.rebuild();
+        if !tree.total().is_finite() {
+            return Err(IndexError::ExtentOverflow);
+        }
+        let start_paged = survived > 0
+            && old0_pos.is_some_and(|first| match first {
+                0 if old_len == 1 => new_len > 1,
+                0 => old1_pos.is_some_and(|s| s > 1 && second_survivor == Some(s)),
+                _ => first_survivor == Some(first),
+            });
+        if let Some(anchor) = anchor.filter(|_| survived > 0) {
+            let replacement = if next < old_len { next } else { last };
+            self.retarget_anchor(anchor, |_| Some(replacement));
         }
         let old = core::mem::replace(&mut self.members, Membership::new(rows, positions.into()));
         let old_tree = core::mem::replace(&mut self.tree, tree);

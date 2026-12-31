@@ -10,12 +10,17 @@ struct Textures<'a> {
     next: &'a mut u32,
     aside: &'a mut HashSet<u32>,
     takes: bool,
+    keeps: i64,
     made: Vec<Command>,
     /// Each new one, and its height.
     sides: Vec<(u32, u32)>,
 }
 
 impl Memory for Textures<'_> {
+    fn keeps(&self) -> i64 {
+        self.keeps
+    }
+
     fn target(&mut self, [width, height]: [u32; 2]) -> Handle<TextureView> {
         *self.next += 1;
         let handle = Handle::new(*self.next, 1);
@@ -57,6 +62,8 @@ struct Window {
     /// Those that the system may take, and whether it does.
     aside: HashSet<u32>,
     takes: bool,
+    /// How many pixels of them are kept.
+    keeps: i64,
     layers: Vec<Layer>,
     parts: Vec<Place>,
     wanted: Vec<RasterKey>,
@@ -78,6 +85,7 @@ impl Window {
             textures: 0,
             aside: HashSet::new(),
             takes: false,
+            keeps: 12 << 20,
             layers: vec![],
             parts: vec![],
             wanted: vec![],
@@ -92,6 +100,7 @@ impl Window {
             next: &mut self.next,
             aside: &mut self.aside,
             takes: self.takes,
+            keeps: self.keeps,
             made: vec![],
             sides: vec![],
         });
@@ -106,6 +115,7 @@ impl Window {
             next: &mut self.next,
             aside: &mut self.aside,
             takes: self.takes,
+            keeps: self.keeps,
             made: vec![],
             sides: vec![],
         };
@@ -217,6 +227,10 @@ fn clipper(node: u32, clip: (f32, f32, f32, f32), content: f32) -> Clipper {
 /// Boxes 40 high with 10 between them, in node 5, which scrolls and is as large as the screen,
 /// and `over` it.
 fn rows(count: usize, over: &[Drawing]) -> Page {
+    rows_in(640., count, over)
+}
+
+fn rows_in(height: f32, count: usize, over: &[Drawing]) -> Page {
     let row = |at| Drawing {
         rectangle: (8., at as f32 * 50., 200., 40.),
         within: Some(5),
@@ -224,7 +238,7 @@ fn rows(count: usize, over: &[Drawing]) -> Page {
     };
     let mut drawings: Vec<_> = (0..count).map(row).collect();
     drawings.extend_from_slice(over);
-    let list = clipper(5, (0., 0., 256., 640.), count as f32 * 50.);
+    let list = clipper(5, (0., 0., 256., height), count as f32 * 50.);
     lower(
         &drawings,
         &[list],
@@ -319,6 +333,35 @@ fn a_scroller_with_edges_between_two_pixels_is_a_layer() {
     assert_eq!(still.tiles.iter().find(off), None);
 }
 
+/// The layout rounds to a 64th of a point, here to 256.014 pixels on a screen of 256.
+#[test]
+fn a_row_a_hair_wider_than_the_screen_is_in_one_column_of_tiles() {
+    let (scale, width) = (2.4375, 105.03125);
+    let row = |at| Drawing {
+        rectangle: (0., at as f32 * 50., width, 40.),
+        within: Some(5),
+        ..boxed(filled())
+    };
+    let page = lower(
+        &(0..40).map(row).collect::<Vec<_>>(),
+        &[clipper(5, (0., 0., width, 640. / scale), 2000.)],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        scale,
+    );
+    let mut window = Window::new(&page.unwrap());
+    assert_eq!(window.plan(0).0, [TILE as u32; 4]);
+    window.done();
+    window.rest(-10);
+    let tiles = &window.layers[0].tiles;
+    assert!(
+        tiles
+            .iter()
+            .all(|tile| (tile.edges[0], tile.edges[2]) == (0, 256))
+    );
+}
+
 #[test]
 fn a_host_is_told_which_layers_show_a_scroller() {
     let row = |at: f32, within| Drawing {
@@ -387,17 +430,40 @@ fn a_steady_scroll_draws_one_tile_at_a_time_before_it_shows() {
 }
 
 #[test]
+fn a_packed_renderer_writes_the_places_of_all_tiles_before_the_first_pass() {
+    let page = rows(100, &[]);
+    let mut window = Window::new(&page);
+    let renderer = Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1);
+    window.tiles = Tiles::new(renderer.packed());
+    window.tiles.show(&page).unwrap();
+    let (drawn, frame) = window.plan(0);
+    let commands = frame.expect("a frame").commands;
+    let is_pass = |command: &Command| matches!(command, Command::BeginRenderPass(_));
+    let passes = commands
+        .split_at(commands.iter().position(is_pass).unwrap())
+        .1;
+    let writes = |command: &Command| matches!(command, Command::WriteBuffer { .. });
+    assert!(!passes.iter().any(writes));
+    let places = passes.iter().filter_map(|command| match command {
+        Command::SetBindGroupOffsets(0, _, from) => Some(from[0]),
+        _ => None,
+    });
+    assert!(drawn.len() > 2);
+    assert_eq!(places.collect::<HashSet<_>>().len(), drawn.len());
+}
+
+#[test]
 fn a_page_shown_again_draws_the_tiles_that_differ() {
     let mut page = rows(100, &[]);
     let mut window = Window::new(&page);
     window.rest(0);
     window.tiles.show(&page).unwrap();
     assert_eq!(window.rest(0), 0);
-    let Item::Quad(quad) = &mut page.items[4] else {
+    let Item::Quad(index) = page.items[4] else {
         panic!("{:?}", page.items[4])
     };
     // From 200 to 240, in the second tile.
-    quad.colour = [1, 2, 3, 255];
+    page.quads[index as usize].colour = [1, 2, 3, 255];
     window.tiles.show(&page).unwrap();
     let before = window.layers.clone();
     assert_eq!(window.plan(0).0.len(), 1);
@@ -412,6 +478,30 @@ fn a_page_shown_again_draws_the_tiles_that_differ() {
         (0..before[0].tiles.len()).map(changed).collect::<Vec<_>>(),
         [false, true, false, false, false]
     );
+}
+
+#[test]
+fn a_list_that_the_keyboard_shortens_keeps_its_tiles() {
+    let mut window = Window::new(&rows(100, &[]));
+    window.rest(0);
+    let drawn = |window: &mut Window, height| {
+        window.tiles.show(&rows_in(height, 100, &[])).unwrap();
+        window.rest(0)
+    };
+    for step in 1..=30 {
+        assert_eq!(drawn(&mut window, 640. - step as f32 * 10.), 0, "{step}");
+    }
+    for step in 1..=30 {
+        drawn(&mut window, 340. + step as f32 * 10.);
+    }
+    let long = |window: &Window| {
+        let [_, top, _, bottom] = window.layers[0].tiles[0].edges;
+        bottom - top
+    };
+    assert_eq!(long(&window), TILE);
+    // Less than half as long as a tile.
+    drawn(&mut window, 70.);
+    assert_eq!(long(&window), 70);
 }
 
 #[test]
@@ -502,10 +592,10 @@ fn a_place_that_keeps_changing_keeps_a_screen_of_what_it_showed() {
     window.rest(0);
     let before = window.textures;
     let mut change = |window: &mut Window, colour| {
-        let Item::Quad(quad) = &mut page.items[4] else {
+        let Item::Quad(index) = page.items[4] else {
             panic!("{:?}", page.items[4])
         };
-        quad.colour = [colour, 2, 3, 255];
+        page.quads[index as usize].colour = [colour, 2, 3, 255];
         window.tiles.show(&page).unwrap();
         window.rest(0)
     };
@@ -745,6 +835,30 @@ fn a_page_that_is_cleared_lets_go_of_its_pictures() {
     assert_eq!(pictures::made(&frame), [0, window.pictures]);
 }
 
+#[test]
+fn a_picture_that_ends_frees_its_textures_of_every_size() {
+    let mut window = Window::new(&album(40));
+    window.plan(0);
+    let wanted = window.wanted.clone();
+    for has_textures in [false, true] {
+        for key in &wanted {
+            window.tiles.give(*key, key.resample(&halves(4, 2)));
+        }
+        if has_textures {
+            window.plan(0);
+        }
+        let mut frame = Frame::default();
+        window.tiles.end_picture(wanted[0].picture + 1, &mut frame);
+        assert_eq!(pictures::made(&frame), [0, 0], "another picture");
+        let held = wanted.iter().filter(|key| window.tiles.has(key)).count();
+        assert!(held > 1);
+        window.tiles.end_picture(wanted[0].picture, &mut frame);
+        assert!(!wanted.iter().any(|key| window.tiles.has(key)));
+        let ended = if has_textures { held } else { 0 };
+        assert_eq!(pictures::made(&frame), [0, ended]);
+    }
+}
+
 /// Such a host keeps no tile that is scrolled away, and a scroll back draws it without making its
 /// pictures again.
 #[test]
@@ -808,10 +922,10 @@ fn a_page_is_lowered_again_only_for_a_late_picture_near_the_screen() {
     let having = pictures::having(&halves(4, 2));
     assert!(!lacks(&window, &none, 0, 0));
     assert!(lacks(&window, &having, 0, 0));
-    // The list ends 3200 down, and two screens are 1280.
-    assert!(lacks(&window, &having, 0, -3200 - 1200));
-    assert!(!lacks(&window, &having, 0, -3200 - 1400));
-    assert!(!lacks(&window, &having, 640 + 1400, 0));
+    // The list ends 3200 down, and a screen is 640.
+    assert!(lacks(&window, &having, 0, -3200 - 600));
+    assert!(!lacks(&window, &having, 0, -3200 - 700));
+    assert!(!lacks(&window, &having, 640 + 700, 0));
     window.tiles.show(&album_of(20, &having)).unwrap();
     assert!(!lacks(&window, &having, 0, 0));
 }
@@ -822,10 +936,10 @@ fn a_changed_tile_waits_a_little_for_its_picture() {
     window.rest(0);
     let before = window.layers.clone();
     let mut page = album(5);
-    let Item::Image(image) = &mut page.items[0] else {
+    let Item::Image(index) = page.items[0] else {
         panic!("{:?}", page.items[0])
     };
-    image.key.size[0] += 100;
+    page.images[index as usize].key.size[0] += 100;
     window.tiles.show(&page).unwrap();
     for _ in 0..12 {
         assert_eq!(window.plan(0).0.len(), 0);
@@ -893,8 +1007,8 @@ fn textures_come_free_when_a_page_goes() {
 #[test]
 fn a_scroll_back_draws_only_what_is_no_longer_kept() {
     let mut window = Window::new(&rows(1200, &[]));
-    // Four tiles show, two are ahead and one is behind. A screen this small keeps 12 Mi pixels.
-    let most = 4 + 1 + 2 + 1 + (12 << 20) / (256 * TILE as usize);
+    // Four tiles show, two are ahead and one is behind. The system has room for more than 12 screens.
+    let most = 4 + 1 + 2 + 1 + window.keeps as usize / (256 * TILE as usize);
     window.rest(0);
     let mut go = |to: i32| {
         let mut drawn = 0;

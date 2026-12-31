@@ -534,6 +534,7 @@ func suppressLayerActions(_ layer: CALayer) {}
         }
         let out = swiftc
             .arg(root.join("apple/scene/SceneReads.swift"))
+            .arg(root.join("apple/panes/SidebarSelection.swift"))
             .arg(root.join("apple/panes/SidebarList.swift"))
             .arg(root.join("apple/image-pipeline/SymbolVariantStub.swift"))
             .arg(root.join("apple/list-placement/GroupedTitle.swift"))
@@ -1058,8 +1059,10 @@ fn split_sidebar_links_without_an_inspector() {
         let plan = contract::compile(&source.replace("sidebar", style)).unwrap();
         let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
         let path = std::path::Path::new("app.contract");
-        contract::check_plan_target(&plan, "ios", None, path).unwrap();
-        for host in ["macos", "android", "web", "linux", "windows"] {
+        for host in ["ios", "macos"] {
+            contract::check_plan_target(&plan, host, None, path).unwrap();
+        }
+        for host in ["android", "web", "linux", "windows"] {
             let result = contract::check_plan_target(&plan, host, None, path);
             if expected {
                 let message = &result.unwrap_err()[0].message;
@@ -1091,10 +1094,13 @@ fn split_sidebar_links_without_an_inspector() {
         hooks.select_list_paint(&plan, false, &mut sources);
         assert!(!hooks.owner.inspector);
         assert_eq!(hooks.owner.enabled, expected);
-        assert_eq!(
-            sources.iter().any(|p| p.ends_with("SidebarList.swift")),
-            expected
-        );
+        for name in ["SidebarList.swift", "SidebarSelection.swift"] {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with(name)),
+                expected,
+                "{name}"
+            );
+        }
         if expected {
             assert!(sources.iter().any(|p| p.ends_with("Inspector.swift")));
         }

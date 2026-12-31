@@ -1,15 +1,17 @@
 // Runs one plain WebAssembly app library for one session, in turns (LLP 1279 D1, D2; LLP 1279.000 D3).
 
-const VERSION = 1;
-const LIBRARY_SIZE = 40;
+const LIBRARY_SIZE = 44;
 const VIEW_SIZE = 16;
 const BATCH_SIZE = 16;
 const HOST_SIZE = 16;
-
-const LIMIT_RECORDS = 4096;
-const LIMIT_BYTES = 16 << 20;
-const LIMIT_KEPT = 256 << 20;
 const DEEPEST = 64;
+
+// BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15)
+const VERSION = 1;
+const SESSION = 0;
+const LIMIT_RECORDS = 4096;
+export const LIMIT_BYTES = 16777216;
+const LIMIT_KEPT = 268435456;
 
 const EXPORT_SOURCE = 1;
 const EXPORT_FUNCTION = 2;
@@ -28,6 +30,8 @@ const WORK_KEEP = 4;
 const WORK_RELEASE = 5;
 const WORK_AGAIN = 6;
 const WORK_REOPEN = 7;
+const WORK_ANSWER_VIEW = 8;
+const WORK_ANSWER_HANDLE = 9;
 
 const TAG_NUMBER = 0;
 const TAG_BOOL = 1;
@@ -37,6 +41,7 @@ const TAG_NONE = 4;
 const TAG_SOME = 5;
 const TAG_LIST = 6;
 const TAG_RECORD = 7;
+// END GENERATED
 
 const REQUIRED_EXPORTS = [
   ['memory', 'memory'],
@@ -62,7 +67,7 @@ export class LibraryFailure extends Error {
   }
 }
 
-const align8 = (n) => Math.ceil(n / 8) * 8;
+export const align8 = (n) => Math.ceil(n / 8) * 8;
 
 function asBytes(input) {
   if (input instanceof Uint8Array) return input;
@@ -329,7 +334,7 @@ function decodeWork(records, views) {
   const reader = new Reader(records);
   if (reader.u8() !== TAG_LIST) throw new Error('the work is not a list');
   const count = reader.u32();
-  if (count > LIMIT_RECORDS) throw new Error('too many records');
+  if (count > LIMIT_RECORDS) throw new Error('WebAssembly memory limit: batch exceeds 4,096 records');
   if (count > reader.left()) throw new Error('truncated work');
   const out = new Array(count);
   const expectWhole = () => {
@@ -352,12 +357,24 @@ function decodeWork(records, views) {
         if (fields !== 3) throw new Error('wrong answer record');
         out[i] = { kind, call: expectWhole(), value: reader.sliceValue(2) };
         break;
+      case WORK_ANSWER_VIEW: {
+        if (fields !== 3) throw new Error('wrong answer view record');
+        const call = expectWhole();
+        const place = expectWhole();
+        if (place >= views.length) throw new Error('view index out of range');
+        out[i] = { kind, call, value: views[place] };
+        break;
+      }
+      case WORK_ANSWER_HANDLE:
+        if (fields !== 3) throw new Error('wrong answer handle record');
+        out[i] = { kind, call: expectWhole(), handle: BigInt(expectWhole()) };
+        break;
       case WORK_FAIL:
         if (fields !== 4) throw new Error('wrong fail record');
         out[i] = { kind, call: expectWhole(), code: expectText(), message: expectText() };
         break;
       case WORK_SEND: {
-        if (fields !== 7) throw new Error('wrong send record');
+        if (fields !== 8) throw new Error('wrong send record');
         const call = expectWhole();
         const request = expectWhole();
         const method = expectText();
@@ -381,7 +398,14 @@ function decodeWork(records, views) {
         } else if (optTag !== TAG_NONE) {
           throw new Error('wrong body option');
         }
-        out[i] = { kind, call, request, requestObj: { method, url, headers, body } };
+        const timeoutTag = reader.u8();
+        let timeout = null;
+        if (timeoutTag === TAG_SOME) {
+          timeout = expectWhole();
+        } else if (timeoutTag !== TAG_NONE) {
+          throw new Error('wrong timeout option');
+        }
+        out[i] = { kind, call, request, requestObj: { method, url, headers, body, timeout } };
         break;
       }
       case WORK_KEEP:
@@ -409,7 +433,7 @@ function decodeWork(records, views) {
 }
 
 /** Reserves `length` bytes aligned to 8 in `instance` memory; returns 0 if refused. */
-function reserve(instance, length) {
+export function reserve(instance, length) {
   if (length < 0 || length > 0x7fffffff) return 0;
   const ptr = instance.exports.exact_reserve(length) >>> 0;
   const buf = instance.exports.memory.buffer;
@@ -465,7 +489,7 @@ function instantiateModule(module, imports) {
     : new WebAssembly.Instance(module, imports);
 }
 
-function inspectModule(module) {
+export function inspectModule(module) {
   const inert = { exact: { wake() {}, read() { return 1; } } };
   let exportKinds;
   let instance;
@@ -523,7 +547,7 @@ function copyWorkOut(memory, workPtr) {
   const viewCount = dv.getUint32(workPtr + 12, true);
 
   let room = LIMIT_BYTES;
-  if (recLen > room) return { error: 'too many bytes' };
+  if (recLen > room) return { error: 'WebAssembly memory limit: batch exceeds 16 MiB' };
   room -= recLen;
   let records;
   if (recLen === 0) {
@@ -534,7 +558,9 @@ function copyWorkOut(memory, workPtr) {
     }
     records = new Uint8Array(buf, recData, recLen).slice();
   }
-  if (viewCount > LIMIT_RECORDS) return { error: 'too many views' };
+  if (viewCount > LIMIT_RECORDS) {
+    return { error: 'WebAssembly memory limit: too many views in batch' };
+  }
   const views = new Array(viewCount);
   if (viewCount > 0) {
     const viewsBytes = viewCount * VIEW_SIZE;
@@ -547,7 +573,7 @@ function copyWorkOut(memory, workPtr) {
       if (handle !== 0n) return { error: 'a view in work with a handle' };
       const vData = dv.getUint32(off + 8, true);
       const vLen = dv.getUint32(off + 12, true);
-      if (vLen > room) return { error: 'too many bytes' };
+      if (vLen > room) return { error: 'WebAssembly memory limit: batch exceeds 16 MiB' };
       room -= vLen;
       if (vLen === 0) {
         views[i] = new Uint8Array(0);
@@ -798,12 +824,20 @@ export function start(module, services) {
       const waits = (id) => state.calls.has(id) && !answered.has(id);
       switch (item.kind) {
         case WORK_ANSWER:
+        case WORK_ANSWER_VIEW:
         case WORK_FAIL:
           if (!waits(item.call)) return 'an answer to a call that does not wait';
           answered.add(item.call);
           break;
+        case WORK_ANSWER_HANDLE:
+          if (!waits(item.call)) return 'an answer to a call that does not wait';
+          if (events.viewed(item.handle) === undefined && !kept.has(item.handle)) {
+            return 'it answers with a handle that it does not hold';
+          }
+          answered.add(item.call);
+          break;
         case WORK_SEND:
-          if (!waits(item.call)) return 'a request for a call that does not wait';
+          if (item.call !== SESSION && !waits(item.call)) return 'a request for a call that does not wait';
           if (item.request <= lastRequest) return 'the number of a request is used twice';
           lastRequest = item.request;
           break;
@@ -823,11 +857,20 @@ export function start(module, services) {
 
   function startWorkItem(state, item, events) {
     switch (item.kind) {
-      case WORK_ANSWER: {
+      case WORK_ANSWER:
+      case WORK_ANSWER_VIEW: {
         state.answered = true;
         const call = state.calls.get(item.call);
         state.calls.delete(item.call);
         call?.resolve?.(item.value);
+        break;
+      }
+      case WORK_ANSWER_HANDLE: {
+        state.answered = true;
+        const call = state.calls.get(item.call);
+        state.calls.delete(item.call);
+        const bytes = state.kept.get(item.handle) ?? events.viewed(item.handle);
+        call?.resolve?.(bytes);
         break;
       }
       case WORK_FAIL: {
@@ -839,14 +882,16 @@ export function start(module, services) {
       }
       case WORK_SEND: {
         state.lastRequest = item.request;
-        const call = state.calls.get(item.call);
-        if (call.resolve === null) {
-          state.events.reply(item.request, { ok: false, reason: 'nobody waits for this call any more' }, 0n);
-          return;
-        }
         const req = item.requestObj;
-        const method = req.method.toUpperCase();
-        if (method !== 'GET' && method !== 'HEAD') call.wrote = true;
+        if (item.call !== SESSION) {
+          const call = state.calls.get(item.call);
+          if (call.resolve === null) {
+            state.events.reply(item.request, { ok: false, reason: 'nobody waits for this call any more' }, 0n);
+            return;
+          }
+          const method = req.method.toUpperCase();
+          if (method !== 'GET' && method !== 'HEAD') call.wrote = true;
+        }
         state.requests.set(item.request, item.call);
         hostServices.send({ opening: state.number, request: item.request }, req);
         break;
@@ -970,7 +1015,13 @@ export function start(module, services) {
     const reopen = work.some((item) => item.kind === WORK_REOPEN);
     for (const item of work) {
       if (closed) break;
-      if (!reopen || item.kind === WORK_ANSWER || item.kind === WORK_FAIL) {
+      if (
+        !reopen
+        || item.kind === WORK_ANSWER
+        || item.kind === WORK_ANSWER_VIEW
+        || item.kind === WORK_ANSWER_HANDLE
+        || item.kind === WORK_FAIL
+      ) {
         startWorkItem(state, item, events);
       }
     }

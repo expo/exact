@@ -21,20 +21,12 @@ use std::{
     sync::{mpsc, Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
-use windows::{
-    core::Error,
-    Win32::{Graphics::Direct3D11::*, System::WinRT::*},
-};
+use windows::{core::Error, Win32::System::WinRT::*};
 use windows_sys::{core::w, Win32::UI::WindowsAndMessaging::*};
 
 fn sample(surface: &Surface) -> Result<(i32, u32)> {
-    // SAFETY: read only our own unpresented buffer on its device.
-    let back: ID3D11Texture2D = unsafe { surface.chain.GetBuffer(0)? };
-    let context = unsafe { back.GetDevice()?.GetImmediateContext()? };
     assert_eq!(surface.size, (1920, 1080));
-    let mut reader = super::super::Readback::open(context, surface.size)?;
-    reader.target = back;
-    let picture = reader.pixels()?;
+    let picture = surface.picture(0)?;
     Ok((contrast(&picture), number(&picture)))
 }
 
@@ -61,14 +53,14 @@ fn seeded_video_retains_one_pixel_lines_and_seeks_while_paused() -> Result<()> {
             std::ptr::null(),
         );
         assert!(!hwnd.is_null());
-        let result = play(hwnd as usize);
+        let result = play(hwnd as usize, false).and_then(|_| play(hwnd as usize, true));
         DestroyWindow(hwnd);
         RoUninitialize();
         result
     }
 }
 
-fn play(handle: usize) -> Result<()> {
+fn play(handle: usize, bounded: bool) -> Result<()> {
     let file = AudioFile {
         mime: "video/mp4",
         bytes: include_bytes!("lines.mp4")[..].into(),
@@ -110,11 +102,32 @@ fn play(handle: usize) -> Result<()> {
         mailbox.lock().unwrap().stop(load, event);
         let _ = end.upgrade().unwrap().try_send(());
     });
+    let mut parts = None;
+    let part = display::VideoPart {
+        start: Some(2.),
+        ..Default::default()
+    };
     let mut active = Player::open(load, source, stop, |p| {
+        if bounded {
+            state.lock().unwrap().part = Some(part);
+            parts = Some(crate::win32::playback::parts::Parts::attach(
+                p,
+                part,
+                signal.clone(),
+            )?);
+        }
         listen(p, load, &state, &wake, true)?;
-        reader = Some(attach(p, load, state.clone(), signal, handle)?);
+        reader = Some(attach(
+            p,
+            load,
+            state.clone(),
+            signal,
+            handle,
+            wake.clone(),
+        )?);
         Ok(())
     })?;
+    active.parts = parts;
     let mut output = reader.unwrap();
     let lines = Rc::new(Cell::new((0, 0)));
     let measured = lines.clone();
@@ -136,6 +149,29 @@ fn play(handle: usize) -> Result<()> {
             }
         }
     };
+    if bounded {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !state.lock().unwrap().resting {
+            rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("part end");
+            state.lock().unwrap().validated(load);
+            turn(&mut active)?;
+        }
+        area.rect = Rect::snap(8., 4., 480., 270.);
+        state.lock().unwrap().place(Target::Visual(area, Grid::ONE));
+        turn(&mut active)?;
+        assert_eq!(surface(&active).shown, Some((area, Grid::ONE)));
+        state.lock().unwrap().place(Target::Hidden);
+        turn(&mut active)?;
+        assert!(active.reader.as_ref().unwrap().surface.is_none());
+        state.lock().unwrap().place(Target::Painter);
+        turn(&mut active)?;
+        assert_eq!(
+            number(&state.lock().unwrap().take_frame("film").unwrap()),
+            29
+        );
+        return Ok(());
+    }
     turn(&mut active)?;
     next(&mut active)?;
     let first = lines.get();

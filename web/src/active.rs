@@ -75,10 +75,6 @@ impl Handler {
             slots.extend(&guards[*id].reads);
         }
     }
-
-    fn input(&self) -> bool {
-        self.event == EventKind::Input
-    }
 }
 
 #[derive(Default)]
@@ -141,36 +137,48 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an action calls another. Only a turn keeps the writes of both together.
+fn calls(plan: &Plan) -> bool {
+    crate::regions::emitted_handlers(plan).any(|id| {
+        let code = plan.code(plan.action(plan.handler(id).action).body);
+        exact_plan::bytecode::instructions(code)
+            .flatten()
+            .any(|op| plan.direct_call(&op).is_some())
+    })
+}
+
 /// Whether an action writes a slot after another write. The resource script takes both only
 /// in a turn.
 pub(crate) fn writes_again(plan: &Plan) -> bool {
-    crate::regions::emitted_handlers(plan).any(|id| {
-        let code = plan.code(plan.action(plan.handler(id).action).body);
-        let writes = exact_plan::bytecode::instructions(code)
-            .flatten()
-            .filter(|op| op.op == Opcode::StoreSlot);
-        (writes.skip(1)).any(|op| plan.router.is_none_or(|r| op.args[0] != u64::from(r.0)))
-    })
+    calls(plan)
+        || crate::regions::emitted_handlers(plan).any(|id| {
+            let code = plan.code(plan.action(plan.handler(id).action).body);
+            let writes = exact_plan::bytecode::instructions(code)
+                .flatten()
+                .filter(|op| op.op == Opcode::StoreSlot);
+            (writes.skip(1)).any(|op| plan.router.is_none_or(|r| op.args[0] != u64::from(r.0)))
+        })
 }
 
 /// Whether an action refreshes after a write or another refresh. The resource script takes one
 /// of them, so the page needs turns.
 pub(crate) fn refreshes_after(plan: &Plan) -> bool {
-    crate::regions::emitted_handlers(plan).any(|id| {
-        let code = plan.code(plan.action(plan.handler(id).action).body);
-        exact_plan::bytecode::instructions(code)
-            .flatten()
-            .filter(|op| matches!(op.op, Opcode::StoreSlot | Opcode::Refresh))
-            .skip(1)
-            .any(|op| op.op == Opcode::Refresh)
-    })
+    calls(plan)
+        || crate::regions::emitted_handlers(plan).any(|id| {
+            let code = plan.code(plan.action(plan.handler(id).action).body);
+            exact_plan::bytecode::instructions(code)
+                .flatten()
+                .filter(|op| matches!(op.op, Opcode::StoreSlot | Opcode::Refresh))
+                .skip(1)
+                .any(|op| op.op == Opcode::Refresh)
+        })
 }
 
 fn record_binding(plan: &Plan, node: u32, prop: PropId, census: &mut crate::census::Census) {
     for id in plan.node(NodesId(node)).bindings.iter() {
         let binding = plan.binding(id);
         if binding.kind == BindingKind::Prop && binding.id == prop as u16 {
-            census.record(format!("binding {}", id.0), "script");
+            census.record(crate::census::binding_key(NodesId(node), id), "script");
         }
     }
 }
@@ -193,7 +201,7 @@ impl Active {
             if crate::projection::props::fixed_markup(plan, &node, &binding)
                 || plan.facts.local_actions && !depends_on_route(plan, binding.expr)
             {
-                census.record(format!("binding {}", id.0), "markup");
+                census.record(crate::census::binding_key(site, id), "markup");
                 continue;
             }
             match self.binding(plan, &node, &binding) {
@@ -555,13 +563,14 @@ impl Active {
                 !plan.disabled_fieldsets().is_empty(),
                 plan.popover_toggles(),
                 cold.inert,
-                plan.facts.route_options.hosted,
+                crate::projection::props::idref::field::mount(plan),
             ));
         }
+        const TEXT_WRITER: &str = "function text(n,v){if(n.data!==v)n.data=v}";
         let mut attribute_writer = "";
         let mut text_writer = "";
         for ((node, id), handler) in &self.handlers {
-            let input = handler.input();
+            let input = handler.event == EventKind::Input;
             let writes = &handler.writes;
             let control_node = written_control(node, handler.event);
             let extended = !control_node && events::extended(handler.event);
@@ -790,8 +799,9 @@ impl Active {
                     } else {
                         js.push_str(&format!("attr(n{node},'{name}',{value});"));
                     }
-                } else if compact_form {
-                    text_writer = "function text(n,v){if(n.data!==v)n.data=v}";
+                } else if compact_form || input && value.len() >= TEXT_WRITER.len() {
+                    // One omitted copy of the expression pays for the writer.
+                    text_writer = TEXT_WRITER;
                     js.push_str(&format!("text(n{node}.firstChild,{value});"));
                 } else {
                     if input {
@@ -921,6 +931,7 @@ fn visit_bodies(
                 if i.op == Opcode::LoadDerive {
                     inputs.push(plan.derives[i.args[0] as usize].body);
                 }
+                inputs.extend(plan.direct_call(i).map(|id| plan.action(id).body));
                 if uses_resource(i.op) {
                     inputs.extend(resource_inputs(plan, &plan.resources[i.args[0] as usize]));
                 }

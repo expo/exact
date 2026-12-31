@@ -1,5 +1,8 @@
-use super::super::layers::tests::{in_window, labelled, Hand};
+use super::super::layers::tests::{in_app, in_window, labelled, Hand};
 use super::*;
+
+#[path = "contacts_tests/areas.rs"]
+mod areas;
 
 const PAGE: &str = r#"component App:
   state log = ""
@@ -72,6 +75,7 @@ const PAGE: &str = r#"component App:
 "#;
 
 const GRIP: f32 = 0.;
+const INNER: f32 = 40.;
 const INSIDE: f32 = 110.;
 const TALK: f32 = 180.;
 const HOLD: f32 = 210.;
@@ -146,7 +150,7 @@ async fn use_page() {
     logs(&hand, "inside:down 0 1 mouse true 5,5 0.5 false; ").await;
     cleared(&hand).await;
     // A button keeps its press, and the box around it hears the pointer.
-    hand.click("1", "Inner").await;
+    at(&hand, INNER, [50., 15.], &["click", "1"]).await;
     hand.shows(&status(0, 1)).await;
     logs(
         &hand,
@@ -211,6 +215,8 @@ async fn use_page() {
     hand.shows("Back").await;
     hand.click("1", "Back").await;
     hand.click("1", "Close").await;
+    hand.eventually(|w| labelled(w.upcast_ref(), "Close").is_none())
+        .await;
     at(&hand, HOLD, [20., 10.], &["click", "1"]).await;
     logs(
         &hand,
@@ -222,19 +228,35 @@ async fn use_page() {
 
 /// Wait for the log to be `text`.
 async fn logs(hand: &Hand, text: &str) {
+    logs_as(hand, text, str::to_owned).await;
+}
+
+/// Wait for the log of a finger. The worker joins the moves that wait together, so any number of
+/// moves over one element counts as one.
+async fn swiped(hand: &Hand, text: &str) {
+    logs_as(hand, text, |log| {
+        let mut steps: Vec<_> = log.split_inclusive("; ").collect();
+        steps.dedup_by(|step, last| step == last && step.starts_with("move:"));
+        steps.concat()
+    })
+    .await;
+}
+
+async fn logs_as(hand: &Hand, text: &str, read: impl Fn(&str) -> String) {
     fn log(widget: &Widget) -> Option<String> {
         let label = widget.downcast_ref::<Label>().map(|l| l.text());
         let children = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
         let said = label.and_then(|l| Some(l.strip_prefix("Log ")?.strip_suffix('.')?.to_owned()));
         said.or_else(|| children.into_iter().find_map(|child| log(&child)))
     }
+    let seen = || log(hand.0.upcast_ref()).map(|log| read(&log));
     for _ in 0..250 {
-        if log(hand.0.upcast_ref()).as_deref() == Some(text) {
+        if seen().as_deref() == Some(text) {
             return;
         }
         glib::timeout_future(std::time::Duration::from_millis(20)).await;
     }
-    assert_eq!(log(hand.0.upcast_ref()).as_deref(), Some(text));
+    assert_eq!(seen().as_deref(), Some(text));
 }
 
 #[test]
@@ -354,10 +376,10 @@ const FORM: f32 = 150.;
 const KEPT: f32 = 190.;
 const OVER: f32 = 250.;
 
-/// Drag a finger up from a place in the page. No X11 tool sends a touch, so this fills in the event
-/// of GDK's backends (`_GdkTouchEvent` in GTK's gdkeventsprivate.h) and hands it to the surface.
-async fn swipes(hand: &Hand, [x, y]: [f32; 2]) {
-    use gdk::EventType::{TouchBegin, TouchEnd, TouchUpdate};
+/// Send an event of the finger `sequence` at a place in the page. No X11 tool sends a touch, so this
+/// fills in the event of GDK's backends (`_GdkTouchEvent` in GTK's gdkeventsprivate.h) and hands it
+/// to the surface. The first finger also acts as the pointer.
+async fn touch(hand: &Hand, kind: gdk::EventType, sequence: usize, place: [f32; 2]) {
     use glib::{gobject_ffi, translate::*};
     #[repr(C)]
     struct Touch {
@@ -378,32 +400,48 @@ async fn swipes(hand: &Hand, [x, y]: [f32; 2]) {
     let surface = hand.0.surface().unwrap();
     let device = surface.display().default_seat().unwrap().pointer();
     let device = device.unwrap();
-    let ways = [0., 3., 6., 9., 15., 30., 45.];
-    let moves = ways.map(|way| (if way == 0. { TouchBegin } else { TouchUpdate }, way));
-    for (kind, way) in moves.into_iter().chain([(TouchEnd, 45.)]) {
-        // SAFETY: GObject fills in the class of a zeroed instance, whose size is checked. The shared
-        // count (`grefcount`, below zero) never ends, so nothing frees what the event points to.
-        unsafe {
-            let class = gdk::ffi::gdk_touch_event_get_type();
-            let mut query = std::mem::zeroed();
-            gobject_ffi::g_type_query(class, &mut query);
-            assert_eq!(query.instance_size as usize, size_of::<Touch>());
-            let event = gobject_ffi::g_type_create_instance(class).cast::<Touch>();
-            (*event).count = -1000;
-            (*event).kind = kind.into_glib();
-            (*event).surface = surface.to_glib_none().0;
-            (*event).device = device.to_glib_none().0;
-            (*event).time = (glib::monotonic_time() / 1000) as u32;
-            (*event).at = on_surface(hand, [x, y - way]);
-            (*event).sequence = 7;
-            (*event).touch_emulating = 1;
-            let mut handled = 0;
-            let from = (*event).surface.cast();
-            let handled: *mut i32 = &mut handled;
-            gobject_ffi::g_signal_emit_by_name(from, c"event".as_ptr(), event, handled);
-        }
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    // SAFETY: GObject fills in the class of a zeroed instance, whose size is checked. The shared
+    // count (`grefcount`, below zero) never ends, so nothing frees what the event points to.
+    unsafe {
+        let class = gdk::ffi::gdk_touch_event_get_type();
+        let mut query = std::mem::zeroed();
+        gobject_ffi::g_type_query(class, &mut query);
+        assert_eq!(query.instance_size as usize, size_of::<Touch>());
+        let event = gobject_ffi::g_type_create_instance(class).cast::<Touch>();
+        (*event).count = -1000;
+        (*event).kind = kind.into_glib();
+        (*event).surface = surface.to_glib_none().0;
+        (*event).device = device.to_glib_none().0;
+        (*event).time = (glib::monotonic_time() / 1000) as u32;
+        (*event).at = on_surface(hand, place);
+        (*event).sequence = sequence;
+        (*event).touch_emulating = (sequence == FINGER).into();
+        let mut handled = 0;
+        let from = (*event).surface.cast();
+        let handled: *mut i32 = &mut handled;
+        gobject_ffi::g_signal_emit_by_name(from, c"event".as_ptr(), event, handled);
     }
+    glib::timeout_future(std::time::Duration::from_millis(20)).await;
+}
+
+/// The sequence of the first finger.
+const FINGER: usize = 7;
+
+/// Drag a finger from a place in the page along `ways` from it, and lift it.
+async fn drags(hand: &Hand, [x, y]: [f32; 2], ways: &[[f32; 2]]) {
+    use gdk::EventType::{TouchBegin, TouchEnd, TouchUpdate};
+    let place = |[across, down]: [f32; 2]| [x + across, y + down];
+    touch(hand, TouchBegin, FINGER, [x, y]).await;
+    for way in ways {
+        touch(hand, TouchUpdate, FINGER, place(*way)).await;
+    }
+    touch(hand, TouchEnd, FINGER, place(*ways.last().unwrap())).await;
+}
+
+/// Drag a finger up from a place in the page.
+async fn swipes(hand: &Hand, from: [f32; 2]) {
+    let ways = [3., 6., 9., 15., 30., 45.].map(|way| [0., -way]);
+    drags(hand, from, &ways).await;
 }
 
 /// How far the scroller at a place in the page has scrolled.
@@ -630,11 +668,7 @@ async fn use_places() {
     }
     // A finger keeps the target of its press until the rail takes the drag.
     swipes(&hand, [20., RAIL + 50.]).await;
-    logs(
-        &hand,
-        "down:thumb; move:thumb; move:thumb; move:rail; move:rail; move:rail; move:rail; up:rail; ",
-    )
-    .await;
+    swiped(&hand, "down:thumb; move:thumb; move:rail; up:rail; ").await;
     cleared(&hand).await;
     hand.click("1", "Ask").await;
     hand.shows("Grip").await;
@@ -702,16 +736,13 @@ async fn use_holds() {
         // The child is outside the box around it.
         ([100., 40.], "down:wide; up:wide; "),
         // Without an end the rail captures nothing.
-        (
-            [20., 120.],
-            "down:thumb; move:thumb; move:thumb; move:thumb; move:thumb; move:thumb; move:thumb; ",
-        ),
+        ([20., 120.], "down:thumb; move:thumb; "),
         // The row captures the finger before the scroller takes it.
-        ([20., 180.], "down:cell; move:cell; move:cell; cancel:row; "),
+        ([20., 180.], "down:cell; move:cell; cancel:row; "),
         ([20., 240.], "take:egg; up:nest; "),
     ] {
         swipes(&hand, from).await;
-        logs(&hand, log).await;
+        swiped(&hand, log).await;
         cleared(&hand).await;
     }
     hand.click("1", "More").await;
@@ -723,6 +754,8 @@ async fn use_holds() {
     at(&hand, 0., [x, y], press).await;
     logs(&hand, "move:knob; down:knob; ").await;
     at(&hand, 0., [x + 20., y], &[]).await;
+    // GTK joins the moves of one frame.
+    logs(&hand, "move:knob; down:knob; move:knob; ").await;
     at(&hand, 0., [x + 25., y], &[]).await;
     at(&hand, 0., [x + 25., y], lift).await;
     logs(
@@ -809,8 +842,8 @@ async fn use_lifted() {
         hand.click("3", "Inside").await;
         log += "card:menu; ";
         logs(&hand, &log).await;
-        hand.click("1", "Close").await;
-        log += "card:down 31,57 card; card:up; out; ";
+        hand.key("Escape").await;
+        log += "out; ";
         logs(&hand, &log).await;
     }
     // One dialog that replaces another ends the press.
@@ -831,6 +864,95 @@ fn seeded_a_dialog_and_a_fixed_child_tell_of_a_press_in_a_real_window() {
     let name =
         "contacts::tests::seeded_a_dialog_and_a_fixed_child_tell_of_a_press_in_a_real_window";
     in_window(name, contract::compile(LIFTED).unwrap(), use_lifted());
+}
+
+const CROSSED: &str = r#"component App:
+  state log = ""
+  action over(id: string, inside: bool, e: PointerEvent):
+    log = `${log}${id}:${inside ? "in" : "out"} ${e.target} ${round(e.offsetX)},${round(e.offsetY)} ${round(e.clientX)},${round(e.clientY)} ${e.button} ${e.buttons} ${e.pressure} ${e.shiftKey} ${e.movementX},${e.movementY}; `
+  action pointer(inside: bool, e: PointerEvent):
+    log = `${log}${inside ? "in" : "out"} pointer ${e.width}; `
+  action measure(inside: bool, e: HoverEvent):
+    log = `${log}${inside ? "in" : "out"} box ${e.width}; `
+  action flag(inside: bool):
+    log = `${log}${inside ? "in" : "out"}; `
+  action down(e: PointerEvent):
+    log = `${log}down ${round(e.offsetX)},${round(e.offsetY)}; `
+  action word(inside: bool, e: PointerEvent):
+    log = `${log}${inside ? "in" : "out"} ${e.target} ${round(e.clientX)}; `
+  view:
+    column width=400 height=400:
+      box id="pad" width=200 height=60 box-sizing="border-box" border-width=4 border-style="solid" border-color="black" hover=over("pad") pointerdown=down:
+        box width=100 height=20 hover=over("child"):
+          text "Pad"
+      Pad(hear=pointer)
+      Pad(hear=measure)
+      Pad(hear=flag)
+      text height=30:
+        text "Read "
+        text "carefully" id="word" hover=word
+      text `Log ${log}.`
+
+component Pad(hear: action):
+  state size = 120
+  view:
+    box width=size height=30 hover=hear
+"#;
+
+async fn use_crossed() {
+    let hand = Hand::opened("Pad").await;
+    let mut log = String::new();
+    at(&hand, 0., [300., 50.], &["keydown", "shift"]).await;
+    // The box without an ID names the one around it. The offsets start inside the border.
+    at(&hand, 0., [50., 15.], &[]).await;
+    log += "pad:in pad 46,11 50,15 -1 0 0 true 0,0; child:in pad 46,11 50,15 -1 0 0 true 0,0; ";
+    logs(&hand, &log).await;
+    hand.run(&["keyup", "shift"]).await;
+    at(&hand, 0., [150., 50.], &[]).await;
+    log += "child:out pad 146,46 150,50 -1 0 0 false 0,0; ";
+    logs(&hand, &log).await;
+    at(&hand, 0., [150., 50.], &["mousedown", "1"]).await;
+    log += "down 146,46; ";
+    logs(&hand, &log).await;
+    // GTK tells of a crossing only once the button is up.
+    at(&hand, 0., [300., 50.], &["mouseup", "1"]).await;
+    log += "pad:out pad 296,46 300,50 -1 0 0 false 0,0; ";
+    logs(&hand, &log).await;
+    // Each action of one component gets the record that it takes.
+    for (top, inside, outside) in [
+        (60., "in pointer 1; ", "out pointer 1; "),
+        (90., "in box 120; ", "out box 0; "),
+        (120., "in; ", "out; "),
+    ] {
+        at(&hand, top, [50., 15.], &[]).await;
+        log += inside;
+        logs(&hand, &log).await;
+        at(&hand, top, [300., 15.], &[]).await;
+        log += outside;
+        logs(&hand, &log).await;
+    }
+    // A part of a paragraph.
+    at(&hand, 150., [60., 15.], &[]).await;
+    log += "in word 60; ";
+    logs(&hand, &log).await;
+    at(&hand, 150., [300., 15.], &[]).await;
+    log += "out word 300; ";
+    logs(&hand, &log).await;
+    // A mouse outside the window has no place there, so it has its last one in the box.
+    at(&hand, 0., [10., 50.], &[]).await;
+    log += "pad:in pad 6,46 10,50 -1 0 0 false 0,0; ";
+    logs(&hand, &log).await;
+    hand.run(&["mousemove", "999", "799"]).await;
+    log += "pad:out pad 6,46 10,50 -1 0 0 false 0,0; ";
+    logs(&hand, &log).await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_hover_action_reads_the_pointer_in_a_real_window() {
+    let name = "contacts::tests::seeded_a_hover_action_reads_the_pointer_in_a_real_window";
+    in_window(name, contract::compile(CROSSED).unwrap(), use_crossed());
 }
 
 const DATE: f32 = 240.;

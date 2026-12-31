@@ -73,6 +73,8 @@ impl core::fmt::Debug for Value {
 
 /// Structural equality; text by its bytes, whichever variant holds it.
 impl PartialEq for Value {
+    // Isolate recursion so list searches can inline the scalar comparisons.
+    #[inline]
     fn eq(&self, other: &Value) -> bool {
         match (self, other) {
             // Inline bytes are canonical (unused space is zeroed). Comparing
@@ -82,6 +84,14 @@ impl PartialEq for Value {
             (Value::Number(a), Value::Number(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Unit, Value::Unit) => true,
+            _ => self.eq_nested_or_mixed(other),
+        }
+    }
+}
+
+impl Value {
+    fn eq_nested_or_mixed(&self, other: &Value) -> bool {
+        match (self, other) {
             (Value::Option(a), Value::Option(b)) => a == b,
             (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b)) => a == b,
             (a, b) => matches!((a.str_bytes(), b.str_bytes()), (Some(x), Some(y)) if x == y),
@@ -300,6 +310,9 @@ impl Value {
                     return false;
                 }
                 let elem_row = plan.type_(e);
+                if items.is_empty() {
+                    return true;
+                }
                 match elem_row.kind {
                     TypeKind::Number => items
                         .iter()
@@ -308,85 +321,8 @@ impl Value {
                     TypeKind::String if elem_row.fields.is_empty() => {
                         items.iter().all(Value::is_str)
                     }
-                    TypeKind::Record if elem_row.fields.len <= 16 => {
-                        #[derive(Clone, Copy)]
-                        enum Spec {
-                            Num,
-                            Bool,
-                            Str,
-                            EnumStr(FieldsRange),
-                            OptStr,
-                            OptNum,
-                            OptBool,
-                            StrList(TypesId),
-                            Other(TypesId),
-                        }
-                        let start = elem_row.fields.start as usize;
-                        let count = elem_row.fields.len as usize;
-                        let mut specs = [Spec::Bool; 16];
-                        for (dst, f) in specs[..count]
-                            .iter_mut()
-                            .zip(&plan.fields[start..start + count])
-                        {
-                            let fr = plan.type_(f.ty);
-                            *dst = match fr.kind {
-                                TypeKind::Number => Spec::Num,
-                                TypeKind::Bool => Spec::Bool,
-                                TypeKind::String if fr.fields.is_empty() => Spec::Str,
-                                TypeKind::String => Spec::EnumStr(fr.fields),
-                                TypeKind::Option => match fr.elem.map(|oe| plan.type_(oe)) {
-                                    Some(o)
-                                        if o.kind == TypeKind::String && o.fields.is_empty() =>
-                                    {
-                                        Spec::OptStr
-                                    }
-                                    Some(o) if o.kind == TypeKind::Number => Spec::OptNum,
-                                    Some(o) if o.kind == TypeKind::Bool => Spec::OptBool,
-                                    _ => Spec::Other(f.ty),
-                                },
-                                TypeKind::List
-                                    if fr.elem.is_some_and(|le| {
-                                        let l = plan.type_(le);
-                                        l.kind == TypeKind::String && l.fields.is_empty()
-                                    }) =>
-                                {
-                                    Spec::StrList(f.ty)
-                                }
-                                _ => Spec::Other(f.ty),
-                            };
-                        }
-                        let specs = &specs[..count];
-                        items.iter().all(|item| {
-                            let Value::Record(values) = item else {
-                                return false;
-                            };
-                            values.len() == count
-                                && specs.iter().zip(values.iter()).all(|(&s, v)| match (s, v) {
-                                    (Spec::Num, Value::Number(n)) => !finite || n.is_finite(),
-                                    (Spec::Bool, Value::Bool(_)) => true,
-                                    (Spec::Str, Value::HeapStr(_) | Value::InlineStr(_)) => true,
-                                    (Spec::EnumStr(r), Value::HeapStr(_) | Value::InlineStr(_)) => {
-                                        v.conforms_string(plan, r)
-                                    }
-                                    (
-                                        Spec::OptStr | Spec::OptNum | Spec::OptBool,
-                                        Value::Option(None),
-                                    ) => true,
-                                    (Spec::OptStr, Value::Option(Some(x))) => x.is_str(),
-                                    (Spec::OptNum, Value::Option(Some(x))) => {
-                                        matches!(&**x, Value::Number(n) if !finite || n.is_finite())
-                                    }
-                                    (Spec::OptBool, Value::Option(Some(x))) => {
-                                        matches!(&**x, Value::Bool(_))
-                                    }
-                                    (Spec::StrList(lty), Value::List(xs)) => {
-                                        plan.list_length_violation(lty, xs.len()).is_none()
-                                            && xs.iter().all(Value::is_str)
-                                    }
-                                    (Spec::Other(fty), _) => v.conforms_finite(plan, fty, finite),
-                                    _ => false,
-                                })
-                        })
+                    TypeKind::Record if items.len() >= 2 => {
+                        Self::record_list(plan, elem_row.fields, finite, items)
                     }
                     _ => items.iter().all(|v| v.conforms_finite(plan, e, finite)),
                 }
@@ -508,12 +444,12 @@ impl Value {
     /// Decode one value from `r`, bounded in depth so a hostile payload cannot
     /// exhaust the stack.
     pub fn decode(r: &mut Reader<'_>) -> Result<Value, PlanError> {
-        Self::decode_depth(r, 0, &mut Pool::default(), &mut Self::unbounded)
+        Self::decode_depth(r, 0, &mut Pool::<false>::default(), &mut Self::unbounded)
     }
 
     /// Decode exactly one value from `bytes`. Trailing bytes are a refusal.
     pub fn from_bytes(bytes: &[u8]) -> Result<Value, PlanError> {
-        Self::decode_one(bytes, Self::unbounded)
+        Self::decode_one::<false, _>(bytes, Self::unbounded, None)
     }
 
     /// Decode within the remaining node and UTF-8 byte budgets. Exhaustion
@@ -527,7 +463,7 @@ impl Value {
             text = text.checked_sub(len).ok_or(None)?;
             Ok(())
         };
-        match Self::decode_one(bytes, charge) {
+        match Self::decode_one::<false, _>(bytes, charge, None) {
             Ok(value) => Ok(Some(value)),
             Err(reason) => reason.map_or(Ok(None), Err),
         }
@@ -537,15 +473,23 @@ impl Value {
         Ok(())
     }
 
-    fn decode_one<E: From<PlanError>>(
+    fn decode_one<const REUSE: bool, E: From<PlanError>>(
         bytes: &[u8],
         mut charge: impl FnMut(u64, usize) -> Result<(), E>,
+        reply: Option<&mut ReplyDecoder>,
     ) -> Result<Value, E> {
         let mut r = Reader::new(bytes);
         // Each container reserves its immediate children before allocation.
         // A present option uses the node already reserved for its payload.
         charge(1, 0)?;
-        let v = Self::decode_depth(&mut r, 0, &mut Pool::default(), &mut charge)?;
+        let mut pool = Pool {
+            reply,
+            ..Pool::<REUSE>::default()
+        };
+        let v = Self::decode_depth(&mut r, 0, &mut pool, &mut charge)?;
+        if let Some(decoder) = pool.reply {
+            *decoder = ReplyDecoder::default();
+        }
         if !r.is_empty() {
             return Err(PlanError::TrailingBytes(r.remaining()).into());
         }
@@ -554,10 +498,10 @@ impl Value {
 
     // Keep scalar decoding in the container loop as well as at the root.
     #[inline(always)]
-    fn decode_depth<E: From<PlanError>>(
+    fn decode_depth<const REUSE: bool, E: From<PlanError>>(
         r: &mut Reader<'_>,
         depth: u32,
-        pool: &mut Pool,
+        pool: &mut Pool<'_, REUSE>,
         charge: &mut impl FnMut(u64, usize) -> Result<(), E>,
     ) -> Result<Value, E> {
         if depth > 64 {
@@ -591,14 +535,17 @@ impl Value {
         Ok(value)
     }
 
-    fn decode_container<E: From<PlanError>>(
+    fn decode_container<const REUSE: bool, E: From<PlanError>>(
         tag: u8,
         r: &mut Reader<'_>,
         depth: u32,
-        pool: &mut Pool,
+        pool: &mut Pool<'_, REUSE>,
         charge: &mut impl FnMut(u64, usize) -> Result<(), E>,
     ) -> Result<Value, E> {
         if tag == 5 {
+            if REUSE {
+                pool.children += 1;
+            }
             let inner = Self::decode_depth(r, depth + 1, pool, charge)?;
             let inner = pool.options.get(inner, pool.unique, r.remaining());
             pool.unique = true;
@@ -606,6 +553,9 @@ impl Value {
         }
         let n = r.count()?;
         charge(n as u64, 0)?;
+        if REUSE {
+            pool.children += n as u64;
+        }
         let record = tag == 7;
         if n == 0 {
             let items = pool.objects.get_empty(record);
@@ -615,6 +565,12 @@ impl Value {
             } else {
                 Value::List(items)
             });
+        }
+        // Try at most one list, even if it contains other lists.
+        if REUSE && !record && (256..=16384).contains(&n) {
+            if let Some(reply) = pool.reply.take() {
+                return reply.list(r, n, depth, pool, charge);
+            }
         }
         // Gather children on the pool's stack to avoid a temporary vector per object.
         let start = pool.stack.len();
@@ -639,9 +595,16 @@ impl Value {
     }
 }
 
+mod records;
+mod replies;
+pub use replies::ReplyDecoder;
+
 /// One decode shares short strings, small objects and present options.
+/// Only unpaged app replies link the group reader and count retained children.
 #[derive(Default)]
-struct Pool {
+struct Pool<'a, const REUSE: bool> {
+    reply: Option<&'a mut ReplyDecoder>,
+    children: u64,
     strings: Strings,
     objects: Objects,
     options: Options,
@@ -985,7 +948,7 @@ mod decode_tests {
         let mut bytes = vec![6];
         bytes.extend_from_slice(&(count as u32).to_le_bytes());
         bytes.resize(5 + count, 255);
-        let mut pool = super::Pool::default();
+        let mut pool = super::Pool::<false>::default();
         let result = Value::decode_depth(
             &mut Reader::new(&bytes),
             0,

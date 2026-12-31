@@ -41,6 +41,7 @@ globalThis.empty = (view, calls) => {
     impl Services for Offline {
         fn send(&mut self, _: Token, _: Request) {}
         fn stop(&mut self, _: Token) {}
+        fn close_opening(&mut self, _: u64) {}
     }
 
     /// The median and the 95th percentile of `samples` runs, in microseconds.

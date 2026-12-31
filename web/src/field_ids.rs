@@ -172,16 +172,28 @@ pub(crate) fn names(plan: &Plan) -> Option<String> {
     (!names.is_empty()).then(|| Vec::from_iter(names.into_iter().copied()).join("|"))
 }
 
-/// A method call that turns the published id of a field into the authored one. The ids of an
-/// embedded page have a prefix.
+/// A method call that turns the published id of a field into the authored one. A mount without a
+/// shadow root gives each id a prefix.
 pub(crate) fn authored_field(plan: &Plan) -> Option<String> {
-    let names = names(plan)?;
-    Some(format!(".replace(/^(ex\\d+-)?({names}){SUFFIX}$/,'$1$2')"))
+    let mount = plan
+        .facts
+        .route_options
+        .embedded
+        .then(|| ".replace(__own,'')".to_owned());
+    let field = names(plan).map(|names| format!(".replace(/^({names}){SUFFIX}$/,'$1')"));
+    let calls = Vec::from_iter([mount, field].into_iter().flatten());
+    (!calls.is_empty()).then(|| calls.concat())
 }
 
 /// The same for any id. A fixed id in a repeated region is published with its site and keys.
 pub(crate) fn authored(plan: &Plan) -> Option<String> {
-    let rows = (0..plan.nodes.len()).any(|site| super::repeated_id(plan, site).is_some());
+    // Dialogs can copy an id outside a list. Every declared id in a list
+    // is already among the dynamic sites, including literal ids.
+    let rows = !plan.facts.dialog_row_ids.borrow().is_empty()
+        || super::declarations(plan)
+            .dynamic
+            .iter()
+            .any(|&site| super::repeated_id(plan, site).is_some());
     let rows = rows.then(|| r".replace(/@\d+:%5B\S*%5D$/,'')".to_owned());
     let calls = Vec::from_iter([authored_field(plan), rows].into_iter().flatten());
     (!calls.is_empty()).then(|| calls.concat())
@@ -191,11 +203,27 @@ pub(crate) fn authored(plan: &Plan) -> Option<String> {
 pub(crate) fn read_authored(authored: Option<String>, script: &str) -> String {
     let mut script = script.to_owned();
     if let Some(authored) = authored {
-        for id in ["node.id", "button.id", "e.target.id", "e.relatedTarget?.id"] {
+        for id in [
+            "node.id",
+            "button.id",
+            "e.target.id",
+            "e.relatedTarget?.id",
+            ".closest?.('[id]')?.id",
+        ] {
             script = script.replace(id, &format!("{id}?{authored}"));
         }
     }
     script
+}
+
+pub(crate) fn mount(plan: &Plan) -> crate::events::Mount {
+    let options = &plan.facts.route_options;
+    let fields = crate::events::optional_fields(plan, "PointerEvent");
+    crate::events::Mount {
+        hosted: options.hosted,
+        embedded: options.embedded,
+        pointer_fields: read_authored(authored(plan), &fields),
+    }
 }
 
 #[cfg(test)]

@@ -107,7 +107,7 @@ impl BoxStyle {
             && self.grid_item == other.grid_item
             && self.block == other.block
             && self.absolute_clearance == other.absolute_clearance
-            && self.inset_credit == other.inset_credit
+            && self.positioned_flags == other.positioned_flags
             && self.resolved_deps == other.resolved_deps
     }
 
@@ -333,7 +333,7 @@ impl SimpleTree {
                 Display::Block | Display::Flex | Display::Grid | Display::GridLanes
             )
             && match old_s.position {
-                Position::Relative => true,
+                Position::Relative | Position::Sticky => true,
                 Position::Absolute => {
                     ps.position != Position::Static
                         && old_s.aspect_ratio.is_none()
@@ -367,7 +367,7 @@ impl SimpleTree {
         new: SubtreeDeps,
         old_h: SubtreeHints,
         new_h: SubtreeHints,
-        on_crossed: &mut impl FnMut(NodeKey),
+        on_crossed: &mut dyn FnMut(NodeKey),
     ) {
         let mask = |d: &SubtreeDeps, h: &SubtreeHints| -> u16 {
             u16::from(d.percentage[0] != 0)
@@ -591,7 +591,7 @@ impl SimpleTree {
     pub(super) fn detach_parent(
         &mut self,
         k: NodeKey,
-        mut crossed: Option<&mut impl FnMut(NodeKey)>,
+        mut crossed: Option<&mut (dyn FnMut(NodeKey) + '_)>,
     ) {
         let Some(p) = self.parent(k) else {
             return;
@@ -609,7 +609,7 @@ impl SimpleTree {
             SubtreeDeps::default(),
             self.node(k).hints,
             SubtreeHints::default(),
-            crossed,
+            crossed.map(|crossed| move |above| crossed(above)).as_mut(),
         );
         self.touch_mode(p, local);
         self.set_parent(k, None);
@@ -619,8 +619,7 @@ impl SimpleTree {
         self.shared_deps.clear();
     }
 
-    // Only a scan that succeeded with an empty table can populate this cache.
-    // Every calculated length reads its entry, so adding entries cannot change a hit.
+    // Only styles independent of the calculation table can populate this cache.
     fn known_meta(&self, style: &alloc::rc::Rc<BoxStyle>) -> Option<&SharedStyleMeta> {
         let ptr = alloc::rc::Rc::as_ptr(style);
         self.shared_deps
@@ -633,17 +632,19 @@ impl SimpleTree {
         &mut self,
         style: &Rc<BoxStyle>,
     ) -> (SubtreeDeps, SubtreeHints, Option<LayoutRefusal>) {
-        let cacheable = Rc::strong_count(style) > 1 && self.calc.expressions.is_empty();
-        if cacheable {
+        let shared = Rc::strong_count(style) > 1;
+        if shared {
             if let Some(meta) = self.known_meta(style) {
                 return (meta.deps, meta.hints, meta.refusal);
             }
         }
-        let deps = style.dependencies(&self.calc);
+        let zero = style.zero_side_flags();
+        let (deps, calculated) = style.scan_dependencies(&self.calc, zero);
         let mut hints = Self::style_hints(style, &self.calc, &deps);
-        hints.node_flags = Self::compute_node_flags(style, &self.plain_text, &self.calc, &deps);
+        hints.node_flags =
+            zero | Self::compute_node_flags(style, &self.plain_text, &self.calc, &deps);
         let refusal = style.admission(&self.plain_text, None);
-        if cacheable {
+        if shared && !calculated {
             if self.shared_deps.len() == 8 {
                 self.shared_deps.remove(0);
             }
@@ -690,6 +691,7 @@ impl SimpleTree {
             deps,
             hints,
             has_leaf: false,
+            has_old_baselines: Default::default(),
         };
         let index = self.free.pop().unwrap_or_else(|| {
             let i = self.slots.len().try_into().expect("node table exhausted");
@@ -741,7 +743,8 @@ impl SimpleTree {
         let summary = |s: &BoxStyle| {
             let deps = s.dependencies(&self.calc);
             let mut hints = Self::style_hints(s, &self.calc, &deps);
-            hints.node_flags = Self::compute_node_flags(s, &node.text_style, &self.calc, &deps);
+            hints.node_flags = s.zero_side_flags()
+                | Self::compute_node_flags(s, &node.text_style, &self.calc, &deps);
             let refusal = s.admission(&node.text_style, node.text_class());
             (deps, hints, refusal, excuses(s), s.has_flex_item_keywords())
         };
@@ -802,9 +805,7 @@ impl SimpleTree {
             && is_flex_column(self.style(k)) != is_flex_column(&style)
             && self.direction_decides_readers(k);
         let old = self.previous_box_deps(k);
-        let cached_meta = (alloc::rc::Rc::strong_count(&style) > 1
-            && self.calc.expressions.is_empty())
-        .then(|| self.style_meta(&style));
+        let cached_meta = (Rc::strong_count(&style) > 1).then(|| self.style_meta(&style));
         let new = cached_meta.map_or_else(|| style.dependencies(&self.calc), |m| m.0);
         if old == new && !moved && self.place_only(k, &style, local) {
             return StyleChangeKind::PlacementOnly;
@@ -999,7 +1000,7 @@ impl SimpleTree {
             return;
         }
         let given_heights = self.given_heights(k);
-        self.detach_parent(k, crossed.as_deref_mut());
+        self.detach_parent(k, crossed.as_deref_mut().map(|crossed| crossed as _));
         self.set_parent(k, Some(p));
         self.insert_at(p, index, k, None);
         self.adjust_unsupported(Some(p), 0, self.unsupported_boxes(k));
@@ -1270,7 +1271,8 @@ impl SimpleTree {
             let deps = known.unwrap_or_else(|| n.style.dependencies(&self.calc));
             Self::compute_node_flags(&n.style, &n.text_style, &self.calc, &deps)
         };
-        self.node_mut(k).hints.node_flags = flags;
+        let zero = n.style.zero_side_flags();
+        self.node_mut(k).hints.node_flags = flags | zero;
     }
 
     pub(crate) fn style_hints(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDeps) -> SubtreeHints {

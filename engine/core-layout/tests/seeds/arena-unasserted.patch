@@ -1,12 +1,12 @@
-# test: exact-layout publication misuse::a_child_placed_in_an_arena_that_does_not_hold_its_list
+# test: exact-layout all publication::misuse::a_child_placed_in_an_arena_that_does_not_hold_its_list
 # expect: nothing refused the call
 --- a/layout/api/src/child_list.rs
 +++ b/layout/api/src/child_list.rs
-@@ -209,7 +209,6 @@ impl ChildList {
-             self.held || self.is_empty(),
+@@ -566,7 +566,6 @@
+             self.is_retained() || self.is_empty(),
              "a child placed in a list that is not being written"
          );
 -        self.written_in(arena);
-         self.held = true;
-         let last = self.len() / CHUNK_SIZE;
-         if self.len() % CHUNK_SIZE == 0 {
+         if let Chunks::Inline { len, hint, buf, .. } = &self.0 {
+             let len = *len as usize;
+             let hint = *hint;

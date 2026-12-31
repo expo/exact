@@ -324,6 +324,41 @@ fn install_metro_map_with_a_live_route_only_on_web() {
 }
 
 #[test]
+fn install_fit_actions_on_apple_and_offer_plain_buttons_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.actions","name":"Actions"}}"#,
+    )
+    .unwrap();
+    let install = ["module", "install", "fit-actions"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../modules/schema/src/local/install/fit-actions/row.contract"),
+    )
+    .unwrap();
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        if matches!(host, "ios" | "macos") {
+            assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+        } else {
+            assert_ne!(out.exit_code, 0);
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|d| d.message.contains("local/fit-actions")
+                        && d.message.contains("ordinary buttons")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
 fn install_readings_and_name_the_plain_text_on_unsupported_hosts() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
@@ -765,7 +800,7 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
     let check = |module: &str| {
         for host in ["ios", "android", "web", "macos", "windows", "linux"] {
             let out = exact_cli::run(&["check".into(), host.into()], app);
-            if matches!(host, "ios" | "android" | "web") || (module == "audio" && host == "macos") {
+            if matches!(host, "ios" | "android" | "web" | "macos") {
                 assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
             } else {
                 assert!(
@@ -784,11 +819,57 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
         include_str!("../../../modules/schema/src/local/install/audio/practice.contract"),
     );
     check("audio");
+    fs::create_dir(app.join("assets")).unwrap();
+    fs::write(
+        app.join("assets/tick.wav"),
+        include_bytes!("../../../semantics/corpus/actions/assets/tick.wav"),
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../modules/schema/src/local/install/audio/drill.contract"),
+    )
+    .unwrap();
+    for host in ["ios", "android", "web", "macos"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+    }
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "the declared note falls one second into the next bar":
+  answer call "loopSounds" with 1
+  tap "Start"
+  clock +250
+  answer call "transportTime" with {"take": 1, "timeMs": 220, "startClockMs": 9300, "clockMs": 9500}
+  defer call "transportTime"
+  tap "Add note"
+  clock +9
+  release call "transportTime"
+  expect sound missing "assets/tick.wav"
+  answer call "transportTime" with {"take": 1, "timeMs": 235, "startClockMs": 9300, "clockMs": 9513}
+  defer call "transportTime"
+  tap "Add note"
+  clock +8
+  release call "transportTime"
+  expect sound has "assets/tick.wav" at 3050
+  expect no failures
+"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(&["test".into()], app);
+    assert_eq!(
+        out.verdict,
+        Verdict::Pass,
+        "{:?} {}",
+        out.findings,
+        out.result
+    );
+
     install(
         "midi",
         include_str!("../../../modules/schema/src/local/install/midi/play-along.contract"),
     );
-    for host in ["ios", "android", "web"] {
+    for host in ["ios", "android", "web", "macos"] {
         let out = exact_cli::run(&["check".into(), host.into()], app);
         assert_ne!(out.verdict, Verdict::Pass, "{host}: no grant");
         assert!(
@@ -810,16 +891,17 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
         r#"test "an early note gets its place in the take":
   answer call "openMidi" with "granted"
   answer call "scheduleSounds" with 1
-  answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null}
-  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": true}], "notes": [{"input": "p", "channel": 1, "note": 60, "velocity": 64, "down": true, "clockMs": 9812.25}], "missed": 0}
+  answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null, "clockMs": 9300}
+  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": true}], "notes": [{"input": "p", "channel": 1, "note": 60, "velocity": 64, "down": true, "clockMs": 9812.25}], "controls": [{"input": "p", "channel": 1, "controller": 64, "value": 127, "clockMs": 9812.25, "notesBefore": 0}], "missed": 0}
   tap "Play"
   tap "Open MIDI"
   clock +50
-  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": false}], "notes": [], "missed": 0}
+  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": false}], "notes": [], "controls": [], "missed": 0}
   expect tree missing "note-0"
-  answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300}
+  answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300, "clockMs": 9360}
   clock +50
   expect text "note-0" == "Note 60 at 512 ms"
+  expect text "pedal-0" == "Sustain down at 512 ms"
   expect tree missing "note-1"
   answer call "connectInput" with false
   tap "Connect Piano"
@@ -911,14 +993,14 @@ fn an_installed_microphone_checks_on_apple_android_and_web() {
         r#"test "a clap gets its place in the take":
   answer call "openMicrophone" with "granted"
   answer call "scheduleSounds" with 1
-  answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null}
+  answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null, "clockMs": 9300}
   answer call "readMicrophone" with {"samples": "AAAAAM3MTD8AAAAA", "sampleRate": 8000, "clockMs": 9812.25, "repeated": 0, "missed": 0, "state": "listening"}
   tap "Play"
   tap "Listen"
   clock +50
   expect text "status" == "listening"
   expect tree missing "clap-0"
-  answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300}
+  answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300, "clockMs": 9360}
   answer call "readMicrophone" with {"samples": "", "sampleRate": 8000, "clockMs": null, "repeated": 0, "missed": 5, "state": "paused"}
   clock +50
   expect text "clap-0" == "Clap at 512 ms"
@@ -1337,4 +1419,67 @@ fn live_watch_pulse() {
             .any(|f| f.message.contains("watch.sync") && f.message.contains("WatchConnectivity")),
         "{conflict:?}"
     );
+}
+
+#[test]
+fn only_ios_accepts_a_speech_audio_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.cards","name":"Cards"}}"#,
+    )
+    .unwrap();
+    let install = ["module", "install", "speech-synthesis"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let check = |host: &str, refusal: Option<&str>| {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        let said = format!("{:?}", out.findings);
+        match refusal {
+            None => assert_eq!(out.verdict, Verdict::Pass, "{host}: {said}"),
+            Some(why) => assert!(
+                out.verdict != Verdict::Pass && said.contains(why),
+                "{host}: {said}"
+            ),
+        }
+    };
+    let guide = include_str!("../../../modules/AUTHORING.md");
+    let (_, section) = guide
+        .split_once(r#"pass `audioSession="ambient"`"#)
+        .unwrap();
+    let (_, example) = section.split_once("```contract\n").unwrap();
+    let (page, _) = example.split_once("```").unwrap();
+    let entry = app.join("app.contract");
+    fs::write(&entry, page).unwrap();
+    check("ios", None);
+    for host in ["macos", "android", "web"] {
+        check(host, Some("Omit `audioSession`"));
+    }
+    let (_, status) = section
+        .split_once("subscribe to `speechSynthesisAudioStatus()`")
+        .unwrap();
+    let (_, example) = status.split_once("```contract\n").unwrap();
+    let (card, _) = example.split_once("```").unwrap();
+    fs::write(&entry, card).unwrap();
+    check("ios", None);
+    for host in ["macos", "android", "web"] {
+        check(
+            host,
+            Some("Remove `speechSynthesisAudioStatus` from `local/speech-synthesis`"),
+        );
+    }
+    fs::write(&entry, page.replace("ambient", "recording")).unwrap();
+    check("ios", Some("recording"));
+    fs::write(&entry, "component Cards:\n  view:\n    text \"Tea\"\n").unwrap();
+    let ts = app.join("app.ts");
+    let call = r#"import { speak as say } from "local/speech-synthesis"
+async function listen() {
+  return say({ text: "tea", lang: "en-US", rate: null, queue: null, voice: null, audioSession: "voicePrompt" })
+}"#;
+    fs::write(&ts, call).unwrap();
+    check("ios", None);
+    check("web", Some("Omit `audioSession` in Contract or TypeScript"));
+    fs::write(&ts, call.replace(r#""voicePrompt""#, "null")).unwrap();
+    check("web", None);
 }

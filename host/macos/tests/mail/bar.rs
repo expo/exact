@@ -12,6 +12,48 @@ fn a_hidden_bar_removes_back_from_the_toolbar() {
     );
 }
 
+#[test]
+#[ignore = "pushes a fullscreen review in one of two AppKit windows"]
+fn fullscreen_review_releases_the_empty_toolbar() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Review",
+            include_str!("review.contract"),
+            include_str!("ReviewWindow.swift"),
+        );
+    }
+}
+
+#[test]
+fn only_a_fullscreen_page_can_release_the_reserved_toolbar() {
+    let review = include_str!("review.contract");
+    let pushed = review.replace(" fullscreen", "");
+    let mut config = exact_macos::MacosAppConfig::defaults_for("Review");
+    for (source, linked) in [
+        (review.to_owned(), true),
+        (review.replace(r#" navigationBar="none""#, ""), false),
+        (pushed.clone(), false),
+        (
+            pushed.replace("inset=0", r#"inset=0 navigationPresentation="fullscreen""#),
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        for (hidden, buttons) in [(false, true), (true, true), (true, false)] {
+            config.window.hidden_title = hidden;
+            config.window.traffic_lights = buttons;
+            let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+            let (_, swift) = exact_macos::build::emit_links(&selected);
+            assert_eq!(
+                swift.contains("restoreWindowToolbar"),
+                hidden && buttons && linked,
+                "{source}"
+            );
+        }
+    }
+}
+
 fn follow(case: &str, contract: &str, steps: &str) {
     let window = include_str!("BarSteps.swift");
     exercise_list_fixture(
@@ -221,5 +263,116 @@ component App:
             "{source}"
         );
         assert!(!swift.contains("MacSavedToolbar"));
+    }
+}
+
+#[test]
+#[ignore = "scrolls a reading page and presents a sheet in one of two AppKit windows"]
+fn clear_toolbar_follows_the_reading_page() {
+    exercise_list_fixture(
+        false,
+        "Paper",
+        include_str!("paper.contract"),
+        include_str!("PaperWindow.swift"),
+    );
+}
+
+#[test]
+fn only_a_possible_clear_bar_links_the_window_appearance() {
+    let config = exact_macos::MacosAppConfig::defaults_for("Paper");
+    for (bar, linked) in [
+        (r#""clear""#, true),
+        (r#"(saved ? "auto" : "clear")"#, true),
+        (r#"(saved ? "opaque" : "transparent")"#, false),
+        (r#""auto""#, false),
+    ] {
+        let source = include_str!("paper.contract").replace(r#""clear""#, bar);
+        let plan = contract::compile(&source).unwrap();
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let (_, swift) = exact_macos::build::emit_links(&selected);
+        assert_eq!(swift.contains("applyClearToolbar"), linked, "{bar}");
+    }
+}
+
+#[test]
+#[ignore = "edits a search and toggles an inspector in an offscreen AppKit window"]
+fn window_commands_follow_the_inspector_and_keep_search_editing() {
+    let guide = include_str!("../../../../docs/site/pages/platforms/macos.md");
+    let (_, section) = guide
+        .split_once("### Let people arrange the window's toolbar")
+        .unwrap();
+    let (_, app) = section.split_once("```contract app.contract\n").unwrap();
+    let (source, _) = app.split_once("```").unwrap();
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "ToolbarInspector",
+            source,
+            include_str!("ToolbarInspectorWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "opens Customize Toolbar on two pages of an offscreen AppKit window"]
+fn the_default_set_is_the_toolbar_that_a_reset_leaves() {
+    exercise_list_fixture(
+        false,
+        "ToolbarDefaults",
+        include_str!("toolbar-defaults.contract"),
+        include_str!("ToolbarDefaultsWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "changes the toolbar display mode and reopens the AppKit window"]
+fn toolbar_labels_follow_the_saved_choice() {
+    let source = r#"routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state mode = "pending"
+  state paused = false
+  state visible = false
+  action reveal:
+    visible = true
+  action toggle:
+    paused = !paused
+  action report(value: string):
+    mode = value
+  action next:
+    nav = push(nav, "/detail")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      row role="toolbar" toolbarPlacement="window" id="study" value="both" change=report inert=paused:
+        button id="archive" press=next display=(visible ? "flex" : "none"):
+          image "symbol:sf/archivebox" width=18 height=18
+          text "Archive"
+        button "Review" id="review" press=next display=(visible ? "flex" : "none")
+      button "Reveal" press=reveal testId="reveal"
+      button "Open" commandfor="cover" command="show-modal" testId="open"
+      dialog id="cover" aria-label="Cover" width=280 height=180:
+        button "Done" commandfor="cover" command="close" testId="done"
+      list virtualized=true estimated-item-height=20 width=200 height=40:
+        for item in ["One", "Two"] key=item:
+          text item height=20
+      text mode testId="mode"
+      button "Toggle" press=toggle testId="toggle"
+      text (paused ? "paused" : "active") testId="status"
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 e.name
+          button "Detail" press=next testId="next"
+"#;
+    let steps = include_str!("ToolbarLabelsWindow.swift");
+    let usual = source.replace(r#" value="both""#, "");
+    for (worker, app) in [(true, source), (false, usual.as_str())] {
+        let home = exercise_list_fixture(worker, "ToolbarLabels", app, steps);
+        super::run_window(
+            &home,
+            "ListToolbarLabels",
+            ["--exact-background", "--restored"],
+        );
     }
 }

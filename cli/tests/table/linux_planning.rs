@@ -1,4 +1,115 @@
-use super::{run, Files};
+use super::{live_files, live_rust::LIVE_APP, run, Files};
+
+#[test]
+fn linux_runs_live_rust_queries_beside_local_modules_and_the_clipboard() {
+    let manifest = br#"{"app":{"id":"org.example.live","name":"Live"},"packages":["local/meter"],"grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
+    let module = r#"use read from "local/meter"
+component App:
+  resource count = articles(1) as shape number
+  mutation reading as shape string
+  action measure:
+    send reading = read()
+  view:
+    button count.toString() press=measure
+"#;
+    let copy = r#"component App:
+  resource count = articles(1) as shape number
+  action copy:
+    copyText(count.toString())
+  view:
+    button "Copy" press=copy
+"#;
+    let check = |source: &str, more: &[(&'static str, &'static [u8])]| {
+        let mut files = live_files(source.as_bytes(), manifest);
+        files.push((
+            "modules/meter/module.contract",
+            b"module:\n  async read() -> string\n",
+        ));
+        files.push(("modules/meter/linux/lib.rs", b""));
+        files.extend(more);
+        let (out, _) = run("exact check linux", &files);
+        let messages: Vec<_> = out.findings.iter().map(|d| d.message.clone()).collect();
+        (out.exit_code, messages.join("\n"))
+    };
+    let both = copy.replace(
+        "    copyText(",
+        "    openURL(\"https://help.example/\")\n    copyText(",
+    );
+    let opens = copy.replace(
+        "copyText(count.toString())",
+        "openURL(\"https://help.example/\")",
+    );
+    let sends = module
+        .replace("  action", "  mutation more as shape number\n  action")
+        .replace("  view:", "    send more = articles(2)\n  view:");
+    for source in [module, copy, &*both, &*opens, &*sends] {
+        assert_eq!(check(source, &[]), (0, String::new()), "{source}");
+    }
+    let grants = br#"fn grants(&self) -> &str { "secret.keep token\nfs.write app:/data" }"#;
+    for source in [module, copy] {
+        let kept = check(source, &[("data/src/lib.rs", &grants[..])]);
+        assert_eq!(kept, (0, String::new()), "{source}");
+    }
+    let windows = module
+        .replace("component App:", "routes nav:\n  home \"/\"\ncomponent App:")
+        .replace(
+            "    send reading",
+            "    openURL(\"https://help.example/\")\n    openWindow(path(\"home\"))\n    send reading",
+        );
+    let uniform = br#"{"app":{"id":"org.example.live","name":"Live"},"renderer":"uniform","grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
+    for (source, more, reason) in [
+        // Without `openWindow` the app can open its address.
+        (&*windows, &[][..], "Linux commands require"),
+        (
+            copy,
+            &[("rust/answers.json", &b"{}"[..])],
+            "in place of rust/answers.json",
+        ),
+        (copy, &[("app.json", uniform)], "uniform renderer draws no"),
+        (
+            module,
+            &[("app.ts", &b"export const twice = (n: number) => n * 2;"[..])],
+            "alongside a script",
+        ),
+    ] {
+        let (code, message) = check(source, more);
+        assert_ne!(code, 0, "{reason}");
+        assert!(message.contains(reason), "{reason}: {message}");
+    }
+}
+
+#[test]
+fn linux_runs_requests_and_motion_beside_live_rust_queries() {
+    let source = r#"source people() -> string:
+  url "https://team.example/people"
+source greet(name: string) -> string:
+  method "POST"
+  url "https://team.example/greet"
+  body json
+component App:
+  state away = false
+  resource count = articles(1) as shape number
+  resource names = people() as shape string else empty()
+  mutation greeted as shape string
+  action leave:
+    away = true
+    send greeted = greet("Ada")
+  action come:
+    away = false
+  view:
+    column:
+      button count.toString() press=leave
+      text names opacity=(away ? 0 : 1) transition="opacity 1s linear"
+      image "https://team.example/ada.png" width=32 height=32 alt="Ada"
+      column width=240 height=60 gesture="swipe(both, knee=64)" swipeleft=leave swiperight=come:
+        text "Swipe"
+"#;
+    let (out, _) = run(
+        "exact check linux",
+        &live_files(source.as_bytes(), LIVE_APP),
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
 
 #[test]
 fn seeded_linux_service_planning_reads_declarations_without_running_rust() {
@@ -516,61 +627,42 @@ fn seeded_linux_document_builds_require_a_linked_store() {
 }
 
 #[test]
-fn seeded_linux_rust_answers_require_the_current_inputs() {
-    let contract = include_str!("../../../apps/web-fixture/data/app.contract");
-    let manifest = include_bytes!("../../../apps/web-fixture/data/app.rust.json");
-    let entry = include_bytes!("../../../apps/web-fixture/data/rust/src/lib.rs");
-    let cargo = include_bytes!("../../../apps/web-fixture/data/rust/Cargo.toml");
+fn linux_takes_app_rs_whether_or_not_the_build_can_fix_its_answers() {
+    let contract = include_str!("../../../apps/web-fixture/data-rust/app.contract");
+    let manifest = include_bytes!("../../../apps/web-fixture/data-rust/app.json");
+    let entry = include_bytes!("../../../apps/web-fixture/data-rust/app.rs");
     let mut files: Vec<(&str, &[u8])> = vec![
         ("app.contract", contract.as_bytes()),
         ("app.json", manifest),
-        ("rust/Cargo.toml", cargo),
-        ("rust/src/lib.rs", entry),
+        ("app.rs", entry),
     ];
-    let refuse = |files: Files| {
-        for verb in ["check linux", "build linux --plan", "dev linux --once"] {
-            if !cfg!(all(target_os = "linux", target_arch = "x86_64")) && !verb.starts_with("check")
-            {
-                continue;
-            }
-            let (answer, dir) = run(&format!("exact {verb}"), files);
-            assert_ne!(answer.exit_code, 0);
-            assert!(
-                answer
-                    .findings
-                    .iter()
-                    .any(|f| f.message.contains("snapshot")),
-                "{verb} {:?}",
-                answer.findings
-            );
-            assert!(!dir.0.join("target/exact-linux").exists());
-        }
-    };
-    refuse(&files);
-    let raw = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../apps/web-fixture/data/rust/answers.json"),
-    )
-    .unwrap();
-    files.push(("rust/answers.json", &raw));
-    let (android, _) = run("exact check android", &files);
-    assert!(
-        super::finding(&android, "rust.module.package").is_none(),
-        "{:?}",
-        android.findings
-    );
     let (answer, dir) = run("exact check linux", &files);
     assert_eq!(answer.exit_code, 0, "{:?}", answer.findings);
     assert!(!dir.0.join("target").exists());
-    files.push(("app.ts", b""));
-    refuse(&files);
+    files.push((
+        "app.ts",
+        b"export function countLetters(_: string) { return 0; }",
+    ));
+    let (overlap, _) = run("exact check linux", &files);
+    assert_ne!(overlap.exit_code, 0);
     files.pop();
-    let changed = contract.replace("aaaaaabc", "new");
-    files[0].1 = changed.as_bytes();
-    refuse(&files);
-    files[0].1 = contract.as_bytes();
-    files[3].1 = br#"compile_error!("must not compile");"#;
-    refuse(&files);
+    files[2].1 = br#"use exact_app::Error;
+exact_app::export!(Letters: countLetters);
+#[derive(Default)]
+struct Letters {
+    n: std::cell::Cell<u32>,
+}
+impl Letters {
+    async fn count_letters(&self, _text: String) -> Result<f64, Error> {
+        let v = self.n.get();
+        self.n.set(v + 1);
+        Ok(f64::from(v))
+    }
+}
+"#;
+    // The build cannot fix this answer, so the app asks its library as it runs.
+    let (stateful, _) = run("exact check linux", &files);
+    assert_eq!(stateful.exit_code, 0, "{:?}", stateful.findings);
 }
 
 #[test]
@@ -628,26 +720,49 @@ component Notes:
 }
 
 #[test]
-fn linux_names_a_link_for_an_open_url_without_an_iframe() {
-    let source = r#"component App:
+fn linux_opens_an_address_except_in_an_app_with_a_collection_or_reminders() {
+    let source = r#"COLLECTION
+component App:
   action help:
     openURL("https://help.example/")
   view:
-    button "Help" press=help
+    column:
+      button "Help" press=help
+      LIST
 "#;
-    let app = br#"{"app":{"id":"org.example.help","name":"Help"}}"#;
-    let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
-    let (out, _) = run("exact check linux", files);
-    let [found] = &out.findings[..] else {
-        panic!("{:?}", out.findings)
+    let check = |head: &str, last: &str| {
+        let mut source = source.replace("COLLECTION", head).replace("LIST", last);
+        let mut app = br#"{"app":{"id":"org.example.help","name":"Help"}}"#.as_slice();
+        if last.contains("press=clear") {
+            let clear = "  action clear:\n    cancelLocal(id=\"one\")\n  view:";
+            source = source.replace("  view:", clear);
+            app = br#"{"app":{"id":"org.example.help","name":"Help"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
+        }
+        let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+        let (out, _) = run("exact check linux", files);
+        (source, out)
     };
-    let range = found.range.as_ref().expect("a place in the source");
-    assert!(
-        source[range.start..range.end].contains("openURL"),
-        "{range:?}"
-    );
-    let repair = found.expected.as_deref().unwrap_or_default();
-    assert!(repair.contains("in `href`"), "{repair}");
+    let (_, plain) = check("", r#"text "Ask""#);
+    assert_eq!(plain.exit_code, 0, "{:?}", plain.findings);
+    let notes = "type Note = { id: string, title: string }\ncollection notes: Note key id origin";
+    let list = r#"list virtualized=true height=96 estimated-item-height=48:
+        for n in notes:
+          text n.title"#;
+    let reminder = "use cancelLocal from \"@exact/notifications\"";
+    let cancel = "button \"Clear\" press=clear";
+    for (head, last) in [(notes, list), (reminder, cancel)] {
+        let (source, out) = check(head, last);
+        let [found] = &out.findings[..] else {
+            panic!("{:?}", out.findings)
+        };
+        let range = found.range.as_ref().expect("a place in the source");
+        assert!(
+            source[range.start..range.end].contains("openURL"),
+            "{range:?}"
+        );
+        let repair = found.expected.as_deref().unwrap_or_default();
+        assert!(repair.contains("in `href`"), "{repair}");
+    }
 }
 
 #[test]

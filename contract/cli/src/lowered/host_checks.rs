@@ -616,6 +616,10 @@ fn window_toolbar(file: &File, host: Option<&str>) -> Result<(), contract_lower:
             || word(attrs, "id").is_none_or(|s| s.trim().is_empty())
         {
             "needs one row with role=\"toolbar\" and a literal id directly under the window root."
+        } else if attrs.iter().any(|a| a.name == "value")
+            && !matches!(word(attrs, "value"), Some("icons" | "labels" | "both"))
+        {
+            r#"takes a literal value of "icons", "labels" or "both". Use change to read the saved choice."#
         } else if children.is_empty()
             || !children.iter().all(|child| {
                 matches!(child, Node::Element {tag, attrs, ..} if tag == "button"
@@ -637,10 +641,15 @@ fn window_toolbar(file: &File, host: Option<&str>) -> Result<(), contract_lower:
     Ok(())
 }
 
-fn sidebar_sections_only(nodes: &[contract_syntax::Node]) -> bool {
+fn sidebar_children(nodes: &[contract_syntax::Node]) -> bool {
     nodes.iter().all(|node| match node {
-        contract_syntax::Node::Element { tag, .. } => tag == "section",
-        _ => node.child_lists().all(sidebar_sections_only),
+        contract_syntax::Node::Element { tag, attrs, .. } => {
+            matches!(tag.as_str(), "section" | "header" | "footer")
+                || (tag == "row"
+                    && word(attrs, "role") == Some("toolbar")
+                    && word(attrs, "toolbarPlacement") == Some("bottom"))
+        }
+        _ => node.child_lists().all(sidebar_children),
     })
 }
 
@@ -710,14 +719,14 @@ pub(super) fn sidebar_tabs(
             "sidebar" | "sidebar-collapsed" | "sidebar-adaptable"
         ) {
             continue;
+        } else if tag == "aside" && placement == "sidebar" {
+            continue;
         } else if placement != "sidebar-adaptable" {
             if !matches!(host, None | Some("ios" | "macos")) {
                 "requires iOS 18 or later or macOS. Remove the placement and show ordinary links on this host."
-            } else if host == Some("macos")
-                && placement == "sidebar"
-                && !sidebar_sections_only(children)
+            } else if host == Some("macos") && placement == "sidebar" && !sidebar_children(children)
             {
-                "on macOS supports sections only. Move the header, footer or bottom toolbar into the page."
+                "on macOS takes sections, a header, a footer and a bottom toolbar. Write row role=\"toolbar\" toolbarPlacement=\"bottom\" for the toolbar."
             } else if !matches!(
                 (tag.as_str(), placement),
                 ("column", "sidebar") | ("section", "sidebar-collapsed")

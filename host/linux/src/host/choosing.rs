@@ -1,6 +1,96 @@
-//! Radio groups and the list a select opens (LLP 1271.002 D5).
+//! Radio groups, selects, file inputs and colour inputs (LLP 1271.002 D5).
 use super::*;
-pub use exact_core_engine::forms::{Choice, Choices, MenuRow, OptionGroup};
+pub use exact_core_engine::forms::{
+    Choice, Choices, FileInput, MenuRow, OptionGroup, Picker, TOO_MANY_FILES,
+};
+
+/// The colour that a `#rrggbb` value names in either case, as RGBA. Any other value is black.
+pub fn colour(value: &str) -> u32 {
+    let hex = value
+        .strip_prefix('#')
+        .filter(|hex| hex.len() == 6 && hex.bytes().all(|digit| digit.is_ascii_hexdigit()));
+    let rgb = hex.and_then(|hex| u32::from_str_radix(hex, 16).ok());
+    rgb.unwrap_or(0) << 8 | 0xff
+}
+
+impl<C: Calls, H: Http> Host<C, H> {
+    /// Take a file press without consuming a select's request.
+    pub fn take_file(&mut self) -> Option<(u32, Picker, FileInput)> {
+        let node = self.opened?;
+        if self.kind(node) != Some(Kind::File) {
+            return None;
+        }
+        self.opened = None;
+        Some((node, self.file_picker(node)?, self.engine.file_input(node)?))
+    }
+
+    pub fn file_picker(&self, node: u32) -> Option<Picker> {
+        // `showPicker` opens an input with `display: none` too.
+        self.live_picker(node, Kind::File)
+    }
+
+    /// Take a colour press, with the text of the colour to start from, without consuming a
+    /// select's request.
+    pub fn take_colour(&mut self) -> Option<(u32, String)> {
+        let node = self.opened.filter(|&n| self.kind(n) == Some(Kind::Color))?;
+        self.opened = None;
+        self.colour_picker(node)?;
+        Some((node, self.field_text(node).to_owned()))
+    }
+
+    /// Deliver a chosen colour. One that equals the control's text runs no action.
+    pub fn pick_colour(&mut self, node: u32, value: String) -> Result<(), String> {
+        if self.colour_picker(node).is_some() && self.field_text(node) != value {
+            // An action that keeps the old colour publishes nothing that would remove a draft.
+            if self.companion.node(node).is_none_or(|m| m.value.is_none()) {
+                self.show_draft(node, &value);
+            }
+            self.posted = true;
+            self.engine.post(Event::Text { node, text: value });
+        }
+        self.settle_from(true)
+    }
+
+    fn colour_picker(&self, node: u32) -> Option<Picker> {
+        self.live_picker(node, Kind::Color)
+            .filter(|_| self.displayed(node))
+    }
+
+    fn live_picker(&self, node: u32, kind: Kind) -> Option<Picker> {
+        let picker = self.engine.picker(node)?;
+        (picker.kind == kind && !picker.read_only && self.enabled(node) && !self.inert(node))
+            .then_some(picker)
+    }
+
+    #[cfg(feature = "app-http")]
+    pub fn register_file(
+        &self,
+        name: &str,
+        file: &Arc<std::fs::File>,
+        bytes: std::ops::Range<u64>,
+    ) {
+        self.calls.picked(name, file, bytes);
+    }
+
+    /// Deliver a result without a press, or None for Cancel.
+    pub fn pick_files(&mut self, node: u32, value: Option<&str>) -> Result<bool, String> {
+        self.pick_files_from(node, value, false)
+    }
+
+    /// A dialog failure and an expired choice can still report a result without a press.
+    pub fn pick_files_from(
+        &mut self,
+        node: u32,
+        value: Option<&str>,
+        press: bool,
+    ) -> Result<bool, String> {
+        let heard = self.engine.pick_files(node, value)?;
+        if heard {
+            self.settle_from(press && value.is_some())?;
+        }
+        Ok(heard)
+    }
+}
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>

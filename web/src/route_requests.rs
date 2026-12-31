@@ -282,7 +282,7 @@ pub(crate) fn document(
     let name = quote(name);
     let top = optional(reads_route, || {
         format!(
-            "const top=[,{name},entry.url,,paramNames.map(n=>entry.params[n])],routeTop=()=>top;"
+            "const top=[,{name},entry.url,,paramNames.map(n=>entry.params[n]||'')],routeTop=()=>top;"
         )
     });
     let helpers = if needs_request_helpers {
@@ -548,6 +548,10 @@ pub(crate) struct Transport<'a> {
     pub shares: bool,
     /// Whether a mutation checks or replaces a range of a field.
     pub ranges: bool,
+    /// Whether a mutation takes the answer to a `requestPermission`.
+    pub permissions: bool,
+    /// Whether a mutation takes the end of a `loadModel` or an `unloadModel`.
+    pub models: bool,
     pub timeouts: bool,
     /// Whether a source answers an `Image`.
     pub pictures: bool,
@@ -1047,6 +1051,32 @@ pub(crate) fn wire_transport(
     } else {
         factory
     };
+    let permission_factory;
+    let factory = if transport.permissions {
+        let source = exact_plan::PERMISSION_SEND;
+        let request = if transport.account {
+            "accountSend({permission:args,gen:accountGen})"
+        } else {
+            "{permission:args}"
+        };
+        permission_factory = format!("source==='{source}'?{request}:{factory}");
+        &permission_factory
+    } else {
+        factory
+    };
+    let model_factory;
+    let factory = if transport.models {
+        let [load, unload] = [exact_plan::LOAD_MODEL_SEND, exact_plan::UNLOAD_MODEL_SEND];
+        let request = if transport.account {
+            "accountSend({model:source,args,gen:accountGen})"
+        } else {
+            "{model:source,args}"
+        };
+        model_factory = format!("source==='{load}'||source==='{unload}'?{request}:{factory}");
+        &model_factory
+    } else {
+        factory
+    };
     let prepare = if launch {
         format!("const requestFor=(source,args)=>{{const request={factory};if(launch)request[requestArgs]=args;return request;}};")
     } else if transport.direct {
@@ -1153,6 +1183,18 @@ pub(crate) fn wire_transport(
     let (send, decode) = if transport.ranges {
         (format!("if(entry.request.range){{rangeStart(entry);continue;}}{send}"),
          format!("if(entry.request.range)return reply.kind?{{failure:['refused','commitTextRange: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
+    } else {
+        (send, decode)
+    };
+    let (send, decode) = if transport.permissions {
+        (format!("if(entry.request.permission){{permissionStart(entry);continue;}}{send}"),
+         format!("if(entry.request.permission)return reply.kind?{{failure:['refused','requestPermission: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
+    } else {
+        (send, decode)
+    };
+    let (send, decode) = if transport.models {
+        (format!("if(entry.request.model){{modelStart(entry);continue;}}{send}"),
+         format!("if(entry.request.model)return reply.kind?{{failure:['refused',reply.message,'']}}:{{value:reply.value}};{decode}"))
     } else {
         (send, decode)
     };

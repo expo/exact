@@ -46,6 +46,24 @@ fn a_test_block_parses_to_the_eight_operations_and_expects() {
 }
 
 #[test]
+fn a_capture_reply_keeps_its_request_and_result_in_json() {
+    let tests = contract::tests(
+        "test \"export\"\n  answer capture \"ink\" \"app:/a.png\" with 64x32\n  fail capture \"ink\" \"app:/a.png\" clip 1 2 20 10 with \"UnknownError\" \"full\"\n",
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    assert_eq!(
+        json[0]["steps"],
+        serde_json::json!([
+            {"op": "answer-capture", "line": 2, "id": "ink", "path": "app:/a.png", "clip": null,
+             "width": 64, "height": 32, "error": "", "message": ""},
+            {"op": "fail-capture", "line": 3, "id": "ink", "path": "app:/a.png", "clip": [1.0, 2.0, 20.0, 10.0],
+             "width": 0, "height": 0, "error": "UnknownError", "message": "full"},
+        ])
+    );
+}
+
+#[test]
 fn a_test_traverses_browser_history() {
     let tests =
         contract::tests("test \"history\"\n  tap \"root\" history -1\n  tap \"root\" history 2\n")
@@ -554,6 +572,7 @@ fn fail_fetch_leads_as_a_launch_line_or_is_a_step_and_inherits_by_prefix() {
 fn authored_fetch_responses_preserve_http_fields_and_json_numbers() {
     let source = r#"answer fetch "/items" method GET with 200 header "X-Hint" "one" header "x-hint" "two" {"id":9007199254740993}
 answer fetch "/items" with 204
+answer fetch "/items" body {"part":9007199254740993} with 200 "part"
 test "read":
   tap "retry"
   answer fetch "/items" with 422 header "Content-Type" "text/custom" "try again"
@@ -571,8 +590,9 @@ test "read":
     );
     assert_eq!(steps[1]["response"]["body"], "");
     assert!(steps[1].get("method").is_none());
+    assert_eq!(steps[2]["request"], r#"{"part":9007199254740993}"#);
     assert_eq!(
-        steps[3]["response"],
+        steps[4]["response"],
         serde_json::json!({
             "status": 422, "body": "try again", "headers": [["content-type", "text/custom"]]
         })
@@ -586,6 +606,7 @@ test "read":
         r#"answer fetch "/items" with 204 "body""#,
         r#"answer fetch "/items" with 200 header "bad name" "v""#,
         r#"answer fetch "/items" with 200 [null,]"#,
+        r#"answer fetch "/items" body with 200"#,
     ] {
         assert!(
             contract::tests(&format!("{line}\ntest \"read\":\n  tap \"retry\"\n")).is_err(),
@@ -1330,4 +1351,5 @@ fn state_literals_preserve_option_and_list_structure() {
 }
 
 mod clock;
+mod on_block;
 mod pointer;

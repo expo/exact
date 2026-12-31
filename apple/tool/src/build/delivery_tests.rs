@@ -372,6 +372,53 @@ fn bootstrap(root_text: &str) -> serde_json::Value {
 }
 
 #[test]
+fn a_scroll_release_can_credit_the_first_safe_area_padding_in_an_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("delivery.json"),
+        bootstrap(&signed_root()).to_string(),
+    )
+    .unwrap();
+    let source = app.join("app.contract");
+    let cover = "component App:\n  view:\n    scroll height=400 viewport-fit=\"cover\":\n      text \"Today\"\n";
+    let editor =
+        "component App:\n  view:\n    scroll height=400:\n      textarea aria-label=\"Notes\"\n";
+    for (view, any, credit) in [
+        (cover, false, false),
+        (cover, true, true),
+        (editor, true, false),
+    ] {
+        fs::write(&source, view).unwrap();
+        let mut manifest = serde_json::json!({"app":{"id":"org.example.scroll","name":"Scroll"}});
+        if any {
+            manifest["host"] = serde_json::json!({"ios":{"updates":{"expressions":"any"}}});
+        }
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let build = BuildAction::LinkOwn(core_product::Own::Core);
+        let selected = prebuilt_reader_tests::Linked::of(
+            build,
+            Options::release(false),
+            &source,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let links = fs::read_to_string(selected.out.path().join("Links.swift")).unwrap();
+        for hook in [
+            "usesScrollPadding",
+            "scrollPaddingHook",
+            "refreshUnpublishedPadding",
+        ] {
+            assert_eq!(
+                links.contains(&format!("func {hook}(")),
+                credit,
+                "{hook} for {view}"
+            );
+        }
+    }
+}
+
+#[test]
 fn mac_builds_record_their_host_features_and_authors_cannot() {
     use exact_delivery::{DeliveryBootstrap, MAC_HOST, MAC_PLAN};
     let bundle = tempfile::tempdir().unwrap();
@@ -986,6 +1033,21 @@ fn stage(installed: &Names, after: &exact_plan::Plan, listed: Names) -> String {
 }
 
 #[test]
+fn an_ios_update_needs_the_departure_prompt_in_the_binary() {
+    let source = include_str!("../../tests/navigation/departure/app.contract");
+    let (before, installed) =
+        drawing(&source.replace(r#" -exact-confirm-leave=(draft != "")"#, ""));
+    let (after, update) = drawing(source);
+    let needs = &update.linked_capabilities;
+    let refused = stage(&installed.linked_capabilities, &after, needs.clone());
+    assert!(refused.contains("host.ios.v1.confirm_leave"), "{refused}");
+    let error = check_ios_update(Some(&before), &after, &installed).unwrap_err();
+    assert!(error.contains("-exact-confirm-leave"), "{error}");
+    check_ios_update(Some(&before), &after, &update).unwrap();
+    assert_eq!(stage(needs, &after, needs.clone()), "staged");
+}
+
+#[test]
 fn an_ios_update_needs_the_refusal_reader_in_the_binary() {
     let after = contract::compile(
         r#"type Release = { refusedSeq: number }
@@ -1171,12 +1233,16 @@ fn an_ios_update_keeps_the_canvas_worlds_of_the_installed_app() {
 /// Names that a host reads from the app's bundle, and why an update cannot make one wrong. Add
 /// a file here only if no number of a plan picks a row in it. Otherwise a release has to bring
 /// it (`record`) or the list has to name its digest (`record_ios_needs`).
-const BUNDLED: [(&str, &str); 8] = [
+const BUNDLED: [(&str, &str); 12] = [
     ("delivery.json", "describes the installed app"),
     ("delivery-assets.json", "describes the installed app"),
     ("hello.sites", "a development build only"),
+    ("app.sites", "the Mac development control server only"),
+    ("ExactPhone.json", "pairs a development phone with the Mac"),
     ("fixtures.json", "a development build only"),
     ("share.ibc", "Info.plist names its one function"),
+    ("kind.refresh", "Mac widget extensions take no updates"),
+    ("widget.ibc", "Mac widget extensions take no updates"),
     ("ExactImages/\\(name)\\(suffix)", "an asset, by name"),
     ("name", "an asset, by name"),
     (

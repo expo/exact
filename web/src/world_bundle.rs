@@ -14,6 +14,10 @@ pub(super) struct Delivery {
     pub(super) worker: bool,
     /// Whether it lists `mixer.wasm`, which a built game with sound compiles on the page itself.
     pub(super) mixer: bool,
+    /// Whether the game reads the motion of the device, to take a shake.
+    pub(super) shake: bool,
+    /// Whether the game reserves places for models.
+    pub(super) models: bool,
 }
 
 pub(super) struct Selected {
@@ -129,6 +133,10 @@ pub(super) fn publish(
         files: Vec<String>,
         #[serde(default, rename = "messagesIn")]
         messages: BTreeMap<String, serde_json::Value>,
+        #[serde(default)]
+        shake: bool,
+        #[serde(default)]
+        models: bool,
     }
     let bridge: Bridge =
         serde_json::from_slice(&manifest).map_err(|e| format!("{dir}/bridge.json: {e}"))?;
@@ -182,6 +190,8 @@ pub(super) fn publish(
         messages: bridge.messages,
         worker,
         mixer,
+        shake: bridge.shake,
+        models: bridge.models,
     })
 }
 

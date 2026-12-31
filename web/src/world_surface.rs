@@ -2,10 +2,10 @@
 //! One module holds every surface of the app, and a canvas's options say which one it is.
 use super::{bundle::Delivery, shader};
 use crate::diagnostic::{input_error, refusal, INPUT, STATIC};
-use crate::projection::styles::{self, Printer, Sides};
-use crate::{plan::Plan, ResolveInput};
-use exact_kernel_style::StyleId;
-use exact_plan::{BindingKind, BindingsRow, Code, Value as PlanValue};
+use crate::projection::{props, styles::Sides};
+use crate::{plan::Plan, routes::select_template, ResolveInput};
+use exact_kernel_style::{PropId, StyleId};
+use exact_plan::{BindingKind, BindingsRow, Code, NodesId, SurfacesId, Value as PlanValue};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -38,8 +38,9 @@ pub(crate) struct Compiler {
     module: Option<Rc<Module>>,
 }
 
-const RUNTIME: [(&str, &str); 3] = [
-    ("embed.mjs", include_str!("../../gpu/surface/web/embed.mjs")),
+/// Its `colors` parts are only for an app that passes a surface a colour.
+const EMBED: &str = include_str!("../../gpu/surface/web/embed.mjs");
+const RUNTIME: [(&str, &str); 2] = [
     (
         "worker.mjs",
         include_str!("../../gpu/surface/web/worker.mjs"),
@@ -49,6 +50,12 @@ const RUNTIME: [(&str, &str); 3] = [
         include_str!("../../gpu/surface/web/glyphs.mjs"),
     ),
 ];
+
+/// Only an app whose canvas can have `inputmode="text"` publishes it.
+const TYPING: (&str, &str) = (
+    "typing.mjs",
+    include_str!("../../gpu/surface/web/typing.mjs"),
+);
 
 impl super::Worlds {
     /// Compiles and publishes the surfaces that the plan's canvases name.
@@ -64,14 +71,10 @@ impl super::Worlds {
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
         let input = |why: String| input_error("Correct \"surfaces\" in app.json")(why);
         let declared = &manifest["surfaces"];
-        let coloured = |id: exact_plan::SurfacesId| {
-            let mut args = plan.surface(id).args.iter();
-            args.any(|arg| plan.is_surface_color(arg))
-        };
         let mut surfaces = plan.nodes.iter().filter_map(|node| node.surface);
-        if let Some(id) = surfaces
-            .find(|&id| coloured(id) && declared.get(plan.str(plan.surface(id).name)).is_none())
-        {
+        if let Some(id) = surfaces.find(|&id| {
+            coloured(plan, id) && declared.get(plan.str(plan.surface(id).name)).is_none()
+        }) {
             let name = plan.str(plan.surface(id).name);
             return Err(input(contract::surfaces::takes_no_colour(name)));
         }
@@ -101,6 +104,12 @@ impl super::Worlds {
                 sites.push((site, id, name.to_owned(), row));
                 if crate::mode::style(plan, &node, StyleId::TouchAction).is_some() {
                     worlds.touch.insert(site);
+                }
+                let mode = props::constant(plan, site, PropId::InputMode, true);
+                if props::has_prop(plan, site, PropId::InputMode)
+                    && mode.is_none_or(|mode| mode.eq_ignore_ascii_case("text"))
+                {
+                    worlds.typed.insert(site);
                 }
             } else if !worlds.contains(name) && manifest["web_drawers"].get(name).is_none() {
                 return Err(input(contract::surfaces::undrawn(name)));
@@ -139,8 +148,12 @@ impl super::Worlds {
             let fix = "Correct the surface's crate or its canvas, then run exact build web";
             files = (module.files.clone()).map_err(|why| refusal(INPUT, why, fix))?;
         }
-        let runtime = RUNTIME.iter().chain(&shader::RING);
+        let typing = (!worlds.typed.is_empty()).then_some(&TYPING);
+        let runtime = RUNTIME.iter().chain(typing).chain(&shader::RING);
         files.extend(runtime.map(|(name, text)| ((*name).to_owned(), text.as_bytes().to_vec())));
+        let colors = sites.iter().any(|(_, id, ..)| coloured(plan, *id));
+        let embed = select_template(EMBED, "colors", colors);
+        files.insert("embed.mjs".into(), embed.into_bytes());
         let url = shader::publish("embed.mjs", files, assets);
         let fonts = fonts(plan);
         for (site, id, name, row) in sites {
@@ -156,7 +169,7 @@ impl super::Worlds {
                 args.push(json!([name, types.get(index).map_or("", |ty| ty.word())]));
                 match colour_text {
                     Some(text) => {
-                        let (css, of) = colour(plan, text).map_err(input)?;
+                        let (css, of) = colour(plan, site, text, census).map_err(input)?;
                         sides |= of;
                         colours.push((index, css));
                     }
@@ -166,7 +179,10 @@ impl super::Worlds {
             if !colours.is_empty() {
                 worlds.colours.insert(site, (declarations(&colours), sides));
             }
-            let options = json!({ "row": row, "args": args, "fonts": fonts });
+            let mut options = json!({ "row": row, "args": args, "fonts": fonts });
+            if worlds.types(site) {
+                options["typed"] = true.into();
+            }
             worlds.options.insert(site, options.to_string());
             if !live.is_empty() {
                 worlds.live.insert(id.0, live);
@@ -179,6 +195,8 @@ impl super::Worlds {
                     messages: BTreeMap::new(),
                     worker: true,
                     mixer: false,
+                    shake: false,
+                    models: false,
                 });
             worlds.names.insert(name);
         }
@@ -216,8 +234,19 @@ impl Compiler {
     }
 }
 
-/// A colour of the canvas's place as CSS, in sRGB, and what it says about the page's scheme.
-fn colour(plan: &Plan, text: &str) -> Result<(String, Sides), String> {
+fn coloured(plan: &Plan, id: SurfacesId) -> bool {
+    let mut args = plan.surface(id).args.iter();
+    args.any(|arg| plan.is_surface_color(arg))
+}
+
+/// A colour of the canvas's place as CSS, in sRGB, and what it says about the page's scheme. A token
+/// that follows a mode or a dial is the variable that a box reads, whose rules go into `census`.
+fn colour(
+    plan: &Plan,
+    site: usize,
+    text: &str,
+    census: &mut crate::census::Census,
+) -> Result<(String, Sides), String> {
     // The page's own CSS has the design's colour of a role.
     let text = text.split_once('=').map_or(text, |(role, _)| role);
     let binding = BindingsRow {
@@ -226,10 +255,14 @@ fn colour(plan: &Plan, text: &str) -> Result<(String, Sides), String> {
         expr: Code { offset: 0, len: 0 },
         written: true,
     };
-    let (style, _) = crate::mode::read(plan, &binding, &PlanValue::str(text), 0)?;
-    let css = styles::value(&style, StyleId::BackgroundColor, Printer::Color, plan)?;
-    let sides = styles::sides(style.get(StyleId::BackgroundColor));
-    Ok((format!("color(from {css} srgb r g b / alpha)"), sides))
+    let site = NodesId(site as u32);
+    let scope = crate::expr::Scope::at_arm(plan, plan.node(site).arm);
+    let (_, tuples) = crate::mode::view_mode(plan, site, &scope)?;
+    let (row, _) = crate::mode::leaf(plan, &binding, &PlanValue::str(text), &tuples, census)?;
+    let css = row.text.strip_prefix("background-color:");
+    let css = css.and_then(|css| css.strip_suffix(';'));
+    let css = css.ok_or("expected a colour declaration")?;
+    Ok((format!("color(from {css} srgb r g b / alpha)"), row.sides))
 }
 
 /// Custom properties that the browser resolves for the canvas, by the index of the argument. Their

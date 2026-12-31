@@ -3,7 +3,7 @@
 //! Keystore holds and never exports. A file restored to another device, or after the app's data
 //! was cleared, therefore cannot be opened. A write takes the store's lease first, so a write
 //! that names what its call saw changes nothing after another writer, in this process or
-//! another. Only an app whose bytecode keeps a secret links this store (P9). An app can show a
+//! another. Only an app that keeps a secret links this store (P9). An app can show a
 //! failure, so no message holds a name or a value. Each starts with the code that
 //! `exact-secrets` gives its cause (D1).
 
@@ -151,7 +151,9 @@ impl<C: Cipher> KeptFiles<C> {
 #[cfg(exact_app_secrets)]
 mod installed {
     use super::{Cipher, KeptFiles};
+    #[cfg(feature = "ibex-carrier")]
     use exact_core_engine::ibex_carrier::capsec_secrets::SecretStore;
+    #[cfg(feature = "ibex-carrier")]
     use exact_core_engine::ibex_carrier::IbexAppCarrier;
     use std::path::PathBuf;
     use std::sync::{Arc, OnceLock};
@@ -179,6 +181,7 @@ mod installed {
         let _ = INSTALL.set((directory, seal));
     }
 
+    #[cfg(feature = "ibex-carrier")]
     impl SecretStore for KeptFiles<Keystore> {
         fn read(&self, name: &str) -> Result<Option<String>, String> {
             KeptFiles::read(self, name)
@@ -194,18 +197,75 @@ mod installed {
         }
     }
 
+    #[cfg(feature = "ibex-carrier")]
     /// Back `carrier`'s `exact:secrets` with the installed store.
     pub(crate) fn keep(carrier: IbexAppCarrier) -> Result<IbexAppCarrier, String> {
+        carrier.with_secret_store(Arc::new(files()?))
+    }
+
+    fn files() -> Result<KeptFiles<Keystore>, String> {
         let (directory, seal) = INSTALL.get().ok_or_else(|| {
             "secret EUNAVAILABLE: the Keystore store was not installed".to_owned()
         })?;
-        let files = KeptFiles::new(Keystore(seal.clone()), directory.clone());
-        carrier.with_secret_store(Arc::new(files))
+        Ok(KeptFiles::new(Keystore(seal.clone()), directory.clone()))
+    }
+
+    #[cfg(exact_rust_sources)]
+    pub fn query_secrets(grants: &'static str) -> impl exact_engine_carrier::SourceHost + Send {
+        super::live::Queries {
+            grants,
+            files: files(),
+        }
     }
 }
 
 #[cfg(exact_app_secrets)]
-pub(crate) use installed::{install, keep};
+pub(crate) use installed::install;
+#[cfg(all(exact_app_secrets, feature = "ibex-carrier"))]
+pub(crate) use installed::keep;
+#[cfg(all(exact_app_secrets, exact_rust_sources))]
+pub use installed::query_secrets;
+
+#[cfg(any(test, exact_rust_sources))]
+mod live {
+    use super::{Cipher, KeptFiles};
+    use exact_engine_carrier::{Given, Need, Nothing, SourceHost};
+
+    pub(super) struct Queries<C> {
+        pub grants: &'static str,
+        pub files: Result<KeptFiles<C>, String>,
+    }
+
+    impl<C: Cipher> Queries<C> {
+        fn serve(&self, need: Need) -> Result<Given, String> {
+            need.within(self.grants)?;
+            let files = self.files.as_ref().map_err(String::clone)?;
+            Ok(match need {
+                Need::Read(names) => {
+                    let mut values = std::collections::BTreeMap::new();
+                    for name in names {
+                        if let Some(value) = files.read(&name)? {
+                            values.insert(name, value);
+                        }
+                    }
+                    Given::Secrets(values)
+                }
+                Need::Keep(writes) => {
+                    for (name, value) in writes {
+                        files.write(&name, None, value.as_deref())?;
+                    }
+                    Given::Kept
+                }
+                Need::Storage(_) => Nothing.give(need),
+            })
+        }
+    }
+    impl<C: Cipher> SourceHost for Queries<C> {
+        fn give(&mut self, need: Need) -> Given {
+            self.serve(need).unwrap_or_else(Given::Refused)
+        }
+    }
+}
 
 #[cfg(test)]
 #[path = "kept_secrets_tests.rs"]

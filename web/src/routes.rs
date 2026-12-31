@@ -148,7 +148,7 @@ pub(crate) fn has_navigate_handler(plan: &Plan) -> bool {
     })
 }
 
-fn has_href(plan: &Plan) -> bool {
+pub(crate) fn has_href(plan: &Plan) -> bool {
     *plan.facts.view.has_href.get_or_init(|| {
         plan.bindings.iter().any(|b| {
             #[cfg(test)]
@@ -319,7 +319,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 }
 
 // Each `_unkeyed` form leaves out `keyed_stack`, which asks them and makes every answer true.
-fn enabled_unkeyed(plan: &Plan) -> bool {
+pub(crate) fn enabled_unkeyed(plan: &Plan) -> bool {
     plan.router.is_some()
         && (has_navigate_handler(plan)
             || retained(plan) && client(plan)
@@ -572,7 +572,7 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
     keyed_stack(plan) || stateful_unkeyed(plan)
 }
 
-fn stateful_unkeyed(plan: &Plan) -> bool {
+pub(crate) fn stateful_unkeyed(plan: &Plan) -> bool {
     session_unkeyed(plan)
         || !plan.route_guards.is_empty()
         || crate::page_scroll::offset(plan)
@@ -783,6 +783,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         js.push_str(&href_helper(plan)?);
     }
     js.push_str(&crate::route_window::runtime(plan, census, false));
+    plan.facts.append_actions(&mut js);
     js.push_str(&census.view_functions.take());
     js.push_str("const view=()=>");
     js.push_str(&view);
@@ -790,7 +791,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     js.push_str(&follow);
     js.push_str("})();</script>");
     page.activation =
-        crate::expr::script(plan, js, false, prelude_encodes(plan), census, &[])?.into();
+        crate::expr::script(plan, js, false, prelude_encodes(plan), census, None)?.into();
     Ok(())
 }
 // Match exact_location::search_param_url, including form encoding and first match.
@@ -839,18 +840,17 @@ pub(crate) fn layered(plan: &Plan) -> bool {
 }
 
 // A page that runs a session draws its whole stack: the pages below a direct address, and those
-// that a link covers. A static document draws its top page alone.
+// that a link covers. Any other page draws its top page alone (`static_pages::draws_top`).
 fn keyed_stack(plan: &Plan) -> bool {
     *plan.facts.keyed_stack.get_or_init(|| {
         crate::resource::outlet_key(plan).is_some()
             && (reached(plan).stack || reached(plan).tabs)
             && (reached(plan).can_stack
                 || plan.routes.iter().filter(|r| !r.notfound).nth(1).is_some())
-            && plan.nodes.iter().any(|n| visit_row(plan, &n).is_some())
-            && (!(plan.handlers.is_empty() && plan.timers.is_empty())
-                || split::declared_sheets(plan) && has_href(plan)
-                || crate::static_pages::runs(plan)
-                || stateful_unkeyed(plan))
+            && crate::static_pages::runs(plan)
+            && (plan.nodes.iter().any(|n| visit_row(plan, &n).is_some())
+                || plan.nodes.iter().any(|n| split::visit_page(plan, &n))
+                    && crate::static_pages::keys_match(plan))
     })
 }
 
@@ -1009,12 +1009,11 @@ pub(crate) fn tab_contexts(plan: &Plan) -> bool {
 }
 
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
-    let (root, _) = plan
-        .nodes_at(None, None)
-        .next()
-        .ok_or("route landing needs a root node")?;
+    let first = plan.nodes_at(None, None).next();
+    let (root, _) = first.ok_or("route landing needs a root node")?;
     let root = format!("r.querySelector('[data-k=n{root}]')");
     let adaptive = !plan.route_splits.is_empty();
+    let split = plan.facts.split_navigation;
     let frames = plan
         .nodes
         .iter()
@@ -1025,7 +1024,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let query = |selector: &str| format!("r.querySelector(`{selector}`)||{root}");
     let key = r#"[data-k$=',"${visit[0]}:0"]]']"#;
     let pane = match frames.as_slice() {
-        _ if adaptive => query(r#"[data-exact-visit="${visit[0]}"]"#),
+        _ if split && adaptive => query(r#"[data-exact-visit="${visit[0]}"]"#),
         [] => root,
         [frame] => query(&format!("{key}{frame}")),
         _ => query(&format!("{key}:is({})", frames.join(","))),
@@ -1061,9 +1060,10 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     source = select_template(&source, "overlay-scroll", overlay);
     let framed = plan.nodes.iter().any(|node| entry_frame(plan, &node));
     // A list beside its detail is not on top.
-    let hidden = pick(split::selected(plan), ":not([data-route-top=false] *)");
+    let hidden = pick(split, ":not([data-route-top=false] *)");
     let headings = format!("' :is(h1,h2,h3,h4,h5,h6,[role=heading]){hidden}'");
     source = source.replace("/*headings*/", &headings);
+    source = select_template(&source, "arrival-header", split || !adaptive);
     let pane_frames = pane_frames(plan);
     let frame = choose(pane_frames, "data-route-pane", "data-route-frame");
     source = source.replace("/*frame*/", frame);
@@ -1097,6 +1097,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "editor-only", !shell);
     let source = select_template(&source, "arrival-autofocus", autofocus);
     let source = select_template(&source, "field-blur", !blur.is_empty());
+    let source = select_template(&source, "blur-handler", embed || !blur.is_empty());
     let source = select_template(&source, "tx-split", plan.facts.tx_split);
     let source = select_template(&source, "cold-continuation", crate::regions::eligible(plan));
     let source = select_template(&source, "continuation", options.has_continuation);
@@ -1139,8 +1140,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let drop = plan.facts.route_options.restored.as_deref();
     let restored = drop.is_some();
     let source = select_template(&source, "stays", asks || restored);
-    let asked = options.data_module && plan.facts.route_options.client_shell;
-    let source = select_template(&source, "asked", asked);
+    let source = select_template(&source, "asked", options.data_module && shell);
     let fresh = plan.facts.route_options.fresh.is_some();
     let source = select_template(&source, "fresh", fresh);
     let source = select_template(&source, "restored", restored);
@@ -1149,6 +1149,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "local-fence", (guarded || fresh) && ops.reset);
     let source = select_template(&source, "auth-fence", guarded || fresh);
     let source = select_template(&source, "modal", split::has_presentation(plan));
+    let source = select_template(&source, "stacked", split::stacked_sheets(plan));
     let source = select_template(&source, "sheets", split::declared_sheets(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));
     let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
@@ -1174,6 +1175,21 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "redo", redo);
     let source = select_template(&source, "saved-router", redo && ops.saved);
     let source = select_template(&source, "stamp-skip", !slots.is_empty());
+    let mut index = Default::default();
+    let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(plan, &mut index);
+    let dialogs = framed
+        && plan.nodes.iter().enumerate().any(|(site, node)| {
+            props::dialog(plan, &node)
+                && mounts.can_mount_through(exact_plan::NodesId(site as u32), |id| {
+                    !entry_frame(plan, &plan.node(id))
+                })
+        });
+    // With blur handlers the old panes are still mounted. Otherwise the list can already be
+    // the top pane when Back decides whether to leave its control focused.
+    let source = select_template(&source, "split-return", native && split);
+    let source = select_template(&source, "page-dialog", dialogs);
+    // A pending request has no state for the next Back. Look up its new destination only
+    // if it is still on screen at the end of the task.
     let source = select_template(&source, "native-pop", native);
     // Boot opens an empty stack. Later live writes on a single stack preserve its root.
     let source = select_template(&source, "empty-stack", expanded || native);
@@ -1182,15 +1198,26 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let visits = crate::active::visit_loop(plan);
     let source = crate::tx_opt::tab_index(plan, source);
     let pages = plan.nodes.iter().filter(|node| entry_frame(plan, node));
-    let mut rows = pages
+    let rows = pages
         .filter_map(|node| plan.repeat_regions(node.arm).next())
-        .chain(visits);
-    let text = rows.any(|row| !crate::route_scroll::item_key(plan, plan.region(row).key));
+        .chain(visits)
+        .collect::<std::collections::BTreeSet<_>>();
+    // When every frame belongs to one loop, its index is known before publication.
+    let owner = rows.first().copied().filter(|_| rows.len() == 1);
+    let source = select_template(&source, "one-frame", owner.is_some());
+    let text = rows
+        .into_iter()
+        .any(|row| !crate::route_scroll::item_key(plan, plan.region(row).key));
     let source = select_template(&source, "text-visit", text);
-    let visits = visits.map(|row| row.0.to_string());
+    let visits = owner.or(visits).map(|row| row.0.to_string());
     let source = source.replace("/*visit-loop*/", visits.as_deref().unwrap_or("null"));
     let source = select_template(&source, "frame-walk", framed);
-    let source = select_template(&source, "headings", crate::resource_heading::possible(plan));
+    let headed = crate::resource_heading::possible(plan);
+    let source = select_template(&source, "headings", headed);
+    // `routeLanded` is the heading that the latest arrival focused, until the person leaves it. A
+    // blurred window keeps its active element. When a turn removes the heading, it is false, and an
+    // autofocus field gets one chance to take the focus.
+    let source = select_template(&source, "late-field", headed && shell && autofocus);
     let framed = framed || visits.is_some();
     let source = select_template(&source, "frame-record", plan.facts.development || framed);
     let source = select_template(&source, "visit-frame", framed);
@@ -1204,7 +1231,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let width = pick(split::bound(plan), ":not([data-route-width])");
     let exclude = choose(adaptive, ":not([data-route-list])", width);
     let covered = format!("[data-route-top=false]{exclude}");
-    let cover = pick(split::selected(plan), format!(",{covered},{covered} *"));
+    let cover = pick(split, format!(",{covered},{covered} *"));
     crate::bindings::hooks(
         &source,
         &[

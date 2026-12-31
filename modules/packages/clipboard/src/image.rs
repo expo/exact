@@ -14,11 +14,7 @@ pub(super) fn write() -> OperationDecl {
             doc: "The address of a picture of the app.".into(),
         }],
         result: TypeRef::Unit,
-        errors: vec![
-            "UNREADABLE_SOURCE".into(),
-            "INVALID_IMAGE".into(),
-            "PAYLOAD_TOO_LARGE".into(),
-        ],
+        errors: WRITE_IMAGE_ERRORS.map(String::from).into(),
         resources: vec![ResourceKey::new(PACKAGE_ID, "pasteboard")],
         coordinators: vec![],
         contention: ContentionPolicy::Queue,
@@ -73,6 +69,7 @@ pub(super) fn read() -> OperationDecl {
         },
         errors: vec![
             "PermissionDenied".into(),
+            "UNAVAILABLE".into(),
             "INVALID_IMAGE".into(),
             "PAYLOAD_TOO_LARGE".into(),
             "SAVE_FAILED".into(),

@@ -126,12 +126,14 @@ component Dot(size: string, open: bool):
         "\"tiny\"",
         "\"small\"",
         "derived(",
-        "kept(\"binding:",
         "never",
         "10px",
         "?true:",
     ] {
         assert!(!script.contains(absent), "{absent}: {script}");
+    }
+    for call in script.split("kept(").skip(1) {
+        assert!(!call.starts_with(|c: char| c.is_ascii_digit()), "{script}");
     }
     assert_eq!(script.matches("s0===\"W\"").count(), 1, "{script}");
 }
@@ -184,6 +186,24 @@ component App:
     let (plan, after) = settled(source);
     changed += compare(&plan, &after, source);
     assert!(changed > 10, "{changed}");
+}
+
+#[test]
+fn choices_above_earlier_operands_still_fold_the_known_value() {
+    for (n, list) in [(1, r#"["a", "b"]"#), (0, "[]")] {
+        let source = format!(
+            r#"component App:
+  state s = "x"
+  state n = {n}
+  state list: string[] = {list}
+  derive known = "x"
+  view:
+    text [known, s, n > 0 ? "first" : "last", match list.at(n) {{ case some(v) => v, case none => known }}].join(",")
+"#
+        );
+        let (plan, after) = settled(&source);
+        assert_eq!(compare(&plan, &after, &source), 1, "{source}");
+    }
 }
 
 /// The number of expressions that changed and that both plans could evaluate from their first state.

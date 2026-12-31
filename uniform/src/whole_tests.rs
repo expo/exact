@@ -2,14 +2,14 @@ use super::*;
 
 const SCROLLER: u32 = 7;
 
-fn quad(group: u32, top: f32) -> Item {
+fn quad(group: u32, top: f32) -> Quad {
     let (edges, corners) = ([0., top, 64., top + 8.], Corners::default());
-    Item::Quad(Quad {
+    Quad {
         outer: Shape { edges, corners },
         hole: Shape::default(),
         group,
         colour: [0, 0, 128, 255],
-    })
+    }
 }
 
 /// A page of boxes, each by its group, where 1 scrolls and 2 is in 1. The parts are in a group and over so
@@ -22,21 +22,22 @@ fn page_of(boxes: &[u32], parts: &[(usize, usize)]) -> Page {
         corners: Corners::default(),
         scrolls,
     };
-    let items = boxes.iter().zip(0..);
+    let quads: Vec<Quad> = boxes
+        .iter()
+        .zip(0..)
+        .map(|(group, at)| quad(*group, at as f32 * 8.))
+        .collect();
     let part = |(node, &(group, over)): (u32, &(usize, usize))| Apart { node, group, over };
     Page {
-        items: items
-            .map(|(group, at)| quad(*group, at as f32 * 8.))
-            .collect(),
+        items: (0..quads.len() as u32).map(Item::Quad).collect(),
+        quads,
         groups: vec![
             group(0, 0, false),
             group(SCROLLER, 0, true),
             group(8, 1, false),
         ],
-        fades: vec![],
         apart: (100..).zip(parts).map(part).collect(),
-        lacks: vec![],
-        changes: vec![],
+        ..Page::default()
     }
 }
 

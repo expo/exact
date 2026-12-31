@@ -258,9 +258,9 @@ component App
     main width="100%" height="100%"
       for e in stack(nav) key=e.id
         column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner"
+          column position="relative" top="var(--exact-safe-area-inset-top)" height=20 testId="moving"
           scroll width="100%" height=200 testId="port" padding-left="var(--exact-safe-area-inset-left, 0px)"
             column height=900
-          column position="absolute" top="var(--exact-safe-area-inset-top)" height=20 testId="moving"
 "#,
     );
     let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
@@ -306,6 +306,110 @@ component App
     sync_snapshot(&mut engine, &mut scene);
     assert_eq!(node_frame(&mut engine, &scene, "moving").1, 0.);
     assert_eq!(node_frame(&mut engine, &scene, "owner").1, 62.);
+}
+
+/// A side inset is known only once the resized page is laid out, so the padding that reads it is
+/// a second layout of the same turn. The boxes are what a page opened at that size has.
+#[test]
+fn a_side_inset_is_applied_in_the_turn_of_a_resize_after_a_refused_one() {
+    let plan = compile(
+        r#"
+component App
+  view
+    main viewport-fit="cover" width="100%"
+      row testId="row"
+        view display="grid" testId="grid"
+          view
+            view aspect-ratio="1" testId="square"
+        view padding-left="var(--exact-safe-area-inset-left, 0px)" testId="padded"
+          text "wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww" testId="words"
+      view position="absolute" top="var(--exact-safe-area-inset-top, 0px)"
+"#,
+    );
+    let sample = |width, left, top| {
+        let mut sample = sample_at(width, 874.);
+        (sample.safe_area.left, sample.safe_area.top) = (left, top);
+        sample
+    };
+    let open = |sample: ViewportSample| {
+        let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+        engine.open("/").unwrap();
+        engine.resize_with_sample(sample);
+        (engine, Snapshot::default())
+    };
+    let frames = |(engine, scene): &mut (CoreEngine, Snapshot)| {
+        sync_snapshot(engine, scene);
+        ["row", "grid", "square", "padded", "words"].map(|id| node_frame(engine, scene, id))
+    };
+    let mut page = open(sample(320., 0., 0.));
+    frames(&mut page);
+    let wide = sample(874., 0., 0.);
+    assert_eq!(page.0.resize_with_sample(wide), Verdict::Accepted);
+    frames(&mut page);
+    // The last box moves away from the top inset it reads, so this size never settles.
+    let refused = sample(402., 0., 62.);
+    assert_eq!(page.0.resize_with_sample(refused), Verdict::CommitRefused);
+    let last = sample(437., 62., 0.);
+    assert_eq!(page.0.resize_with_sample(last), Verdict::Accepted);
+    let shown = frames(&mut page);
+    assert_eq!(shown[4].2, 437. - 62., "the text keeps clear of the side");
+    assert_eq!(shown, frames(&mut open(last)));
+}
+
+/// A refused resize takes back what its turn recorded of the resize before it, of which a text's
+/// edit had recorded a part. The rows that are as wide in the next windows keep their layouts.
+#[test]
+fn a_resize_after_an_edit_and_a_refused_one_keeps_the_rows_that_stay_as_wide() {
+    let plan = compile(
+        r#"
+component App
+  state words = "wwww"
+  action change:
+    words = (words == "w" ? "wwww" : "w")
+  view
+    main viewport-fit="cover" width="100%"
+      view width="50%" max-width=120
+        row flex-wrap="wrap-reverse"
+          text "wwww"
+      for n in [1, 2, 3, 4, 5] key=n
+        view width="50%" max-width=120
+          view
+            text "wwww"
+            text "wwww"
+          text "wwww"
+          text "wwww"
+        view
+          view
+            text `${n == 3 ? words : "wwww"}`
+            text "wwww"
+          text "wwww"
+          text "wwww"
+      view padding-left="var(--exact-safe-area-inset-left, 0px)" testId="padded"
+        text "wwww wwww wwww wwww"
+      view position="absolute" top="var(--exact-safe-area-inset-top, 0px)"
+      button "Change" testId="change" position="absolute" press=change
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(100., 300.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let resize = |engine: &mut CoreEngine, scene: &mut Snapshot, width| {
+        let verdict = engine.resize_with_sample(sample_at(width, 300.));
+        assert_eq!(verdict, Verdict::Accepted);
+        sync_snapshot(engine, scene);
+    };
+    resize(&mut engine, &mut scene, 250.);
+    resize(&mut engine, &mut scene, 261.);
+    super::inspector::press(&mut engine, &mut scene, "change");
+    // The last box moves away from the top inset it reads, so this size never settles.
+    let mut refused = sample_at(200., 300.);
+    (refused.safe_area.left, refused.safe_area.top) = (20., 62.);
+    assert_eq!(engine.resize_with_sample(refused), Verdict::CommitRefused);
+    resize(&mut engine, &mut scene, 270.);
+    resize(&mut engine, &mut scene, 290.);
+    super::inspector::press(&mut engine, &mut scene, "change");
+    assert_eq!(node_frame(&mut engine, &scene, "padded").2, 290.);
 }
 
 #[test]
@@ -1320,4 +1424,73 @@ component App
             );
         }
     }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn unreported_dialog_and_popover_ports_use_their_presentation_coordinates() {
+    let plan = compile(
+        r#"component App:
+  view:
+    main width="100%" height="100%" interactive-widget="resizes-visual":
+      scroll testId="page" height=400:
+        button "Sheet" commandfor="sheet" command="show-modal"
+        button "More" popovertarget="more"
+        button "List" popovertarget="list"
+        button "Banner" popovertarget="banner"
+        button "Cover" commandfor="cover" command="show-modal"
+      dialog id="sheet" width="100%" testId="sheet" aria-label="Numbers":
+        column -exact-safe-area-padding="12px 0 0":
+          scroll testId="sheet-port" margin-top=-12 height=874:
+            text "One"
+      scroll id="list" popover="auto" testId="list" height=300:
+        text "One"
+      dialog id="cover" position="absolute" inset=0 background-color="white" aria-label="Cover":
+        scroll testId="cover-port" height=874:
+          text "One"
+      column id="banner" popover="manual" position="absolute" top=0 width=240 background-color="white":
+        scroll testId="banner-port" height=300:
+          text "One"
+      column id="more" popover="auto" width=240:
+        scroll testId="popover-port" height=300:
+          text "One"
+"#,
+    );
+    let mut sample = sample_at(402., 874.);
+    sample.safe_area.top = 86.;
+    sample.keyboard_height = 280.;
+    let mut engine = grouped::uikit(&plan, host(sample.viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    engine.resize_with_sample(sample);
+    sync_snapshot(&mut engine, &mut scene);
+    let terms = |engine: &mut CoreEngine, scene: &Snapshot, name| {
+        let id = node_id(engine, name);
+        let terms = engine.scroll_terms(scene.header.revision, id).unwrap();
+        (terms.overlap.top, terms.keyboard.bottom)
+    };
+    assert_eq!(terms(&mut engine, &scene, "page"), (86., 0.));
+    assert_eq!(terms(&mut engine, &scene, "cover-port"), (86., 280.));
+    assert_eq!(terms(&mut engine, &scene, "banner-port"), (86., 0.));
+    assert_eq!(terms(&mut engine, &scene, "popover-port"), (0., 0.));
+    assert_eq!(terms(&mut engine, &scene, "list"), (0., 0.));
+    // The negative margin puts the port inside the entire local reservation.
+    assert_eq!(terms(&mut engine, &scene, "sheet-port"), (12., 0.));
+
+    let sheet = mounted(&mut engine, &scene, "sheet");
+    let report = OwnerSample {
+        width: 402.,
+        height: 874.,
+        safe_area: SafeAreaInsets {
+            top: 24.,
+            ..Default::default()
+        },
+        cover: 1,
+    };
+    assert!(matches!(
+        engine.update_owner_with_keyboard(sheet, Some(report), 120.),
+        Verdict::Accepted | Verdict::Idle
+    ));
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(terms(&mut engine, &scene, "sheet-port"), (36., 120.));
 }

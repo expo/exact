@@ -55,6 +55,8 @@ mod direction;
 #[path = "contract/line_inks.rs"]
 mod line_inks;
 mod modes;
+#[path = "contract/reload.rs"]
+mod reload;
 mod sizing_titles;
 mod text;
 
@@ -1252,6 +1254,9 @@ fn native_button_sizing_follows_the_label_from_open() {
         }
     }
 }
+
+#[path = "contract/transformed_captions.rs"]
+mod transformed_captions;
 
 #[path = "contract/positioned.rs"]
 mod positioned;

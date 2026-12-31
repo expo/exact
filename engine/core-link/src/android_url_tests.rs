@@ -2,8 +2,10 @@ use super::android_open_url;
 use std::path::Path;
 
 #[test]
-fn origins_and_canvas_elements_cannot_request_the_hybrid_url_bridge() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello");
+fn standalone_android_surfaces_can_request_the_url_bridge() {
+    let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+    let app = apps.join("surface-meter");
+    let game = apps.join("plant-life");
     for (command, key) in [
         ("openURL(\"app-settings:\")", "command.openURL"),
         ("share(text=\"Hi\")", "command.share"),
@@ -21,12 +23,14 @@ fn origins_and_canvas_elements_cannot_request_the_hybrid_url_bridge() {
         );
         let plan = contract::compile(&source).unwrap();
         let canvas = contract::compile(&format!(
-            "{source}      canvas surface=rectangle(20) width=40 height=32\n"
+            "{source}      canvas surface=meter(level=20) width=40 height=32\n"
         ))
         .unwrap();
-        assert_eq!(android_open_url(&plan, &app, false).unwrap(), Some(vec![]));
-        assert_eq!(android_open_url(&plan, &app, true).unwrap_err().0, key);
-        assert_eq!(android_open_url(&canvas, &app, false).unwrap_err().0, key);
+        for page in [&plan, &canvas] {
+            assert_eq!(android_open_url(page, &app, false).unwrap(), Some(vec![]));
+            assert_eq!(android_open_url(page, &app, true).unwrap_err().0, key);
+            assert_eq!(android_open_url(page, &game, false).unwrap_err().0, key);
+        }
     }
 }
 
@@ -81,7 +85,7 @@ fn android_canvas_links_select_commands_and_refuse_open_url_and_share_without_th
 }
 
 #[test]
-fn android_canvas_links_the_faces_of_a_text_and_of_a_plain_field() {
+fn android_canvas_links_the_faces_of_text_and_fields() {
     let canvas = Some(super::NativeTarget {
         host: exact_core_plan::AdmissionHost::AndroidCanvas,
         scene_admission: None,
@@ -100,11 +104,14 @@ fn android_canvas_links_the_faces_of_a_text_and_of_a_plain_field() {
     let nested = emit(inner, false).unwrap();
     assert!(nested.contains("atoms: "), "{nested}");
     let field = "textarea value=\"@sam\" aria-label=\"To\"";
-    let links = emit(field, false).unwrap();
-    assert!(links.contains("atoms: "), "{links}");
-    for more in ["markup=\"markdown\"", "atompress=pressed"] {
-        let refused = emit(&format!("{field} {more}"), false).unwrap_err();
-        assert!(refused.contains("a plain `textarea`"), "{refused}");
+    for more in [
+        "",
+        "markup=\"markdown\"",
+        "atompress=pressed",
+        "markup=\"markdown\" atompress=pressed",
+    ] {
+        let links = emit(&format!("{field} {more}"), false).unwrap();
+        assert!(links.contains("atoms: "), "{more}: {links}");
     }
     let tier2 = emit(
         "text \"Ask [Sam](who:1)\" text-align=\"justify\" markup=\"markdown\"",

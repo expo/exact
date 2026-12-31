@@ -297,6 +297,24 @@ export const messageDrivers = {
       return { tick: rewound.tick, hash: rewound.hash };
     },
   },
+  loadModel: {
+    fields: ['id', 'place', 'bytes'],
+    async run(ctx) {
+      const load = place => ctx.page.evaluate(async ([place, bytes]) => (await window.game).loadModel(place, Uint8Array.from(bytes)), [place, [...ctx.model]]);
+      assert.equal(await load('stage'), undefined, 'a load settles once its model is drawn');
+      await assert.rejects(load('attic'), /the game reserves no place of this name/, 'the place is read by its name');
+      await assert.rejects(call(ctx.page, 'loadModel', 'stage', 'text'), /invalid upload/, 'the page refuses what is not bytes');
+      return { bytes: ctx.model.length };
+    },
+  },
+  unloadModel: {
+    fields: ['id', 'place'],
+    async run(ctx) {
+      assert.equal(await call(ctx.page, 'unloadModel', 'stage'), undefined, 'the place is empty');
+      await assert.rejects(call(ctx.page, 'unloadModel', 'attic'), /the game reserves no place of this name/);
+      return { ok: true };
+    },
+  },
   barrier: {
     fields: ['id'],
     async run(ctx) {
@@ -436,7 +454,7 @@ export async function ownedCases(ctx, table, capability, order = []) {
 }
 
 /** The capabilities whose page is a game's, and the check that runs their messages there: `game/web/check.mjs` runs the rest. */
-export const RUN_BY_A_GAME = { devices: 'game/fixtures/greybox/web/check.mjs', pointerLock: 'game/fixtures/greybox/web/check.mjs' };
+export const RUN_BY_A_GAME = { devices: 'game/fixtures/greybox/web/check.mjs', models: 'game/web/tests/late-models-browser.test.mjs', pointerLock: 'game/fixtures/greybox/web/check.mjs' };
 
 /** Refuses a message of messages.json that no page ran: each runs on the page of the capability that owns it. `elsewhere` is the capabilities another check runs. */
 export function assertMessagesRun(table, ran, elsewhere = []) {

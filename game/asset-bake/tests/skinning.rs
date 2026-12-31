@@ -53,9 +53,8 @@ fn seeded_composed_interpolation_is_refused_by_the_length_judge() {
     assert!(judge(palette(&baked.record, 32768).0[1].point(Vec3::ZERO)));
 }
 
-mod models;
-#[path = "models/skin.rs"]
-mod skin;
+use crate::models;
+use crate::skin;
 
 #[test]
 fn root_motion_and_markers_are_simulation_content_and_the_record_holds_rest() {

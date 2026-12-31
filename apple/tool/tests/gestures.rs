@@ -145,6 +145,12 @@ fn a_choice_starts_a_presenting_call_and_a_drag_does_not() -> Result<()> {
 }
 
 #[test]
+#[ignore = "drags a row far past its own place with real touches on an owned iOS simulator"]
+fn a_drag_outlives_the_row_it_started_from() -> Result<()> {
+    drag_test("gestures/long-order", "long-order", "testLongOrder")
+}
+
+#[test]
 #[ignore = "drags sheets, drawers and photos by their buttons with real touches on an owned iOS simulator"]
 fn a_drag_takes_the_press_under_it() -> Result<()> {
     drag_test("gestures/drag-press", "drag-press", "testDragTakesThePress")
@@ -274,6 +280,12 @@ fn touch_action_keeps_the_initial_direction() -> Result<()> {
 #[ignore = "drives two fingers, a scroll and a sheet on an owned iOS simulator"]
 fn a_pointer_hold_has_one_end() -> Result<()> {
     drag_test("gestures/pointer", "pointer", "testPointer")
+}
+
+#[test]
+#[ignore = "drags a card and holds a label on an owned iOS simulator"]
+fn a_touch_reports_its_target_size_and_travel() -> Result<()> {
+    drag_test("gestures/touch-facts", "touch-facts", "testTouchFacts")
 }
 
 #[test]

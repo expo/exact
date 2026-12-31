@@ -214,7 +214,7 @@ fn solve_lanes_child(
         (cid, run, ctx.arena.read_child(cid, cs)?)
     } else {
         let solved = solve_childless_item(tree, ch, cs, &mut item_geom, is_leaf, cold.leaf_memos)?;
-        publish_childless(ctx.arena, cold, (ch, &cinfo), &item_geom.space, solved)
+        publish_childless(ctx, cold, (ch, &cinfo), &item_geom.space, solved)
     };
     let axis = p.grid_axis;
     let extent = [child.size.width, child.size.height];
@@ -757,7 +757,7 @@ pub(crate) fn try_answer_cold_grid_lanes(
         || s.is_scroll_container()
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
-        || intrinsic_row_bounds(s, kind) != [false; 2]
+        || intrinsic_row_bounds(s, kind, tree.calc_table()) != [false; 2]
         || info.has_text
         || info.has_leaf
         || tree.text_style(node).properties.is_some()

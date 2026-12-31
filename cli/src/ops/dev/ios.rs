@@ -4,7 +4,7 @@ use crate::ops::release;
 use exact_apple_stamp::{
     host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH},
     plist::declared_bundle_id,
-    stamp::{assemble, StampRequest, StampedProduct, Tools},
+    stamp::{assemble_selection, StampRequest, StampResult, Tools},
     SdkTarget,
 };
 use exact_apple_tool::{
@@ -22,6 +22,7 @@ pub(super) fn observe(inputs: &mut InputWatch, ios: &IosRunner) {
             None => session.compile_path_ported_for_target(&entry, "ios"),
         });
     paths.extend_from_slice(&ios.code_files);
+    paths.extend(app_code::c_headers_ios(&ios.app));
     if let Ok(product) = &built {
         let plan = match product {
             contract::PortCompiled::Ordinary(plan, _) => plan,
@@ -62,6 +63,20 @@ pub(super) struct Modules {
     pub(super) installed: Option<InstalledPack>,
     checkout_pack: Option<PathBuf>,
     executable: module_pack::SimulatorLink,
+    preview_id: Option<String>,
+    staged: Option<Box<StagedPreview>>,
+}
+
+// Simulator entitlements bind the executable to the identifier it was linked for.
+struct StagedPreview {
+    id: String,
+    executable: module_pack::SimulatorLink,
+}
+
+pub(super) struct Linked {
+    pub bundle: PathBuf,
+    pub identifier: String,
+    pub setup: Option<(String, String)>,
 }
 
 impl Modules {
@@ -90,17 +105,76 @@ impl Modules {
         host: &InteractiveHost,
         app: &Path,
         out: &Path,
-    ) -> Result<(PathBuf, String)> {
-        let id = bundle_id(app, host).ok_or("Set app.id in app.json for the simulator build.")?;
+        preview: Option<&str>,
+        stage: bool,
+    ) -> Result<Linked> {
         if matches!(host, InteractiveHost::Standalone(_)) {
             let product = actor::link_interactive(app, &standalone(app))?;
-            return Ok((product.bundle, product.identifier));
+            return Ok(Linked {
+                bundle: product.bundle,
+                identifier: product.identifier,
+                setup: None,
+            });
         }
-        let product = self.stamp(app, &id, out)?;
-        Ok((product.bundle, product.identifier))
+        let new_id = || format!("org.exact.preview.{}", super::run_id());
+        let id = if stage {
+            let staged = self.staged.get_or_insert_with(|| {
+                Box::new(StagedPreview {
+                    id: new_id(),
+                    executable: module_pack::SimulatorLink::default(),
+                })
+            });
+            staged.id.clone()
+        } else if preview.is_some() {
+            self.preview_id.clone().unwrap_or_else(new_id)
+        } else {
+            bundle_id(app, host).ok_or("Set app.id in app.json for the simulator build.")?
+        };
+        let result = self.stamp(app, &id, out, preview)?;
+        Ok(Linked {
+            bundle: result.product.bundle,
+            identifier: result.product.identifier,
+            setup: result.preview_setup,
+        })
     }
 
-    fn stamp(&mut self, app: &Path, id: &str, out: &Path) -> Result<StampedProduct> {
+    pub(super) fn installed_preview(&mut self, sim: &str, id: &str, success: bool) {
+        if self.preview_id.as_deref() == Some(id) {
+            return;
+        }
+        if success {
+            if let Some(old) = self.preview_id.replace(id.into()) {
+                Self::uninstall(sim, &old);
+                if let Some(staged) = &mut self.staged {
+                    staged.id = old;
+                    std::mem::swap(&mut self.executable, &mut staged.executable);
+                }
+            }
+        } else {
+            Self::uninstall(sim, id);
+        }
+    }
+
+    pub(super) fn close_preview(&mut self, sim: &str) {
+        self.staged = None;
+        if let Some(id) = self.preview_id.take() {
+            Self::uninstall(sim, &id);
+        }
+    }
+
+    fn uninstall(sim: &str, id: &str) {
+        if let Err(why) = exact_apple_tool::simulator::simctl(&["uninstall", sim, id]) {
+            eprintln!("exact dev (iOS): could not uninstall preview {id}: {why}");
+        }
+    }
+
+    fn stamp(
+        &mut self,
+        app: &Path,
+        id: &str,
+        out: &Path,
+        preview: Option<&str>,
+    ) -> Result<StampResult> {
         let sdk = SdkTarget::Simulator;
         let (pack, commit, pin) = if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
             self.installed_pack(app)?
@@ -109,8 +183,8 @@ impl Modules {
             let kept = self.checkout_pack.take().filter(|pack| pack.is_dir());
             let pack = kept.map_or_else(
                 || {
-                    dev_host::checkout_pack(app, || {
-                        module_pack::check_sources(app)?;
+                    dev_host::checkout_selection(app, preview.is_some(), || {
+                        module_pack::check_selection(app, preview)?;
                         eprintln!(
                             "exact dev (iOS): preparing the simulator module SDK from source..."
                         );
@@ -122,7 +196,12 @@ impl Modules {
             self.checkout_pack = Some(pack.clone());
             (pack, None, None)
         };
-        let result = assemble(
+        let executable = self
+            .staged
+            .as_ref()
+            .filter(|staged| staged.id == id)
+            .map_or(&self.executable, |staged| &staged.executable);
+        assemble_selection(
             &StampRequest {
                 app_dir: app,
                 host_pack_dir: &pack,
@@ -137,34 +216,51 @@ impl Modules {
                 build_number_override: None,
                 part_pin: pin.as_ref(),
             },
-            |_| {},
             Tools {
-                link: Some(&|input| self.executable.link(input)),
+                link: Some(&|input| executable.link(input)),
                 icons: Some(module_pack::stamp_icons),
                 prepare_signer: Some(&|_| sign::simulator(true)),
                 archive: false,
             },
+            preview,
         )
-        .map_err(|e| e.to_string())?;
-        Ok(result.product)
+        .map_err(|e| e.to_string().into())
     }
 }
 
 /// The executable is signed again for every plan. Compare the host build key
 /// and every resource outside the publication and its signature.
-fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
+pub(super) fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
+    resource_files(bundle, Path::new("Hello"), false)
+}
+
+// The cohort records the unsigned executable and plan. Signing changes the executable
+// even when only preview.json and the source positions changed.
+pub(super) fn setup_digest(bundle: &Path) -> Option<String> {
+    let resources = resource_files(bundle, Path::new(bundle.file_stem()?), true).ok()?;
+    Some(exact_toolchain::digest(format!("{resources:?}").as_bytes()))
+}
+
+fn resource_files(
+    bundle: &Path,
+    executable: &Path,
+    include_cohort: bool,
+) -> std::io::Result<Vec<(PathBuf, String)>> {
     let mut files = Vec::new();
     for path in exact_engine_carrier::contents(bundle) {
         let name = path.strip_prefix(bundle).unwrap();
         if path.is_file()
+            && name != executable
+            && (include_cohort || name != Path::new("exact-cohort.json"))
             && !matches!(
                 name.to_str(),
                 Some(
-                    "Hello"
-                        | "hello.plan"
+                    "hello.plan"
                         | "hello.sites"
                         | "hello.selections"
+                        | "preview.json"
                         | "_CodeSignature/CodeResources"
+                        | "embedded.mobileprovision"
                 )
             )
         {
@@ -293,31 +389,46 @@ pub(super) fn publish(
         return Err("The host or its resources changed.".into());
     }
     // The running app reads source positions and styles from the tables of its own plan.
-    let mut save = Vec::new();
-    for name in ["hello.plan", "hello.sites", "hello.selections"] {
-        let part = std::fs::read(next.path.join(name))?;
-        if name == "hello.plan" && part.len() > 2_097_152 {
-            return Err("The plan exceeds the 2 MiB live edit limit.".into());
-        }
-        save.extend((part.len() as u32).to_be_bytes());
-        save.extend(part);
-    }
+    let save = edit(next.path, true)?;
     send_edit(dir, &save)?;
+    if next.path.join("preview.json").is_file() {
+        publish_display(dir, &std::fs::read(next.path.join("preview.json"))?)?;
+    }
     *running = built;
     Ok(())
 }
 
+pub(super) fn publish_display(dir: &Path, display: &[u8]) -> Result<()> {
+    preview(dir, &serde_json::from_slice(display)?)?;
+    Ok(())
+}
+
+pub(super) fn edit(bundle: &Path, selections: bool) -> Result<Vec<u8>> {
+    let mut save = Vec::new();
+    for name in ["hello.plan", "hello.sites"]
+        .into_iter()
+        .chain(selections.then_some("hello.selections"))
+    {
+        let part = std::fs::read(bundle.join(name))?;
+        if name == "hello.plan" && part.len() > 2_097_152 {
+            return Err("The plan exceeds the 2 MiB live edit limit.".into());
+        }
+        if save.len() + part.len() + 4 >= 1 << 24 {
+            return Err("The plan and its tables exceed the 16 MiB live edit limit.".into());
+        }
+        save.extend((part.len() as u32).to_be_bytes());
+        save.extend(part);
+    }
+    Ok(save)
+}
+
 #[cfg(unix)]
-fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn exchange(dir: &Path, bytes: &[u8], binary: bool) -> Result<Vec<u8>> {
     use std::{
         io::{BufRead, BufReader, Write},
         os::unix::net::UnixStream,
         time::Duration,
     };
-    // The app tells a save from a command by its first byte, which is zero below this size.
-    if bytes.len() >= 1 << 24 {
-        return Err("The plan and its tables exceed the 16 MiB live edit limit.".into());
-    }
     // simctl returns a PID before UIKit has opened the first scene.
     let until = std::time::Instant::now() + Duration::from_secs(10);
     let mut socket = loop {
@@ -335,14 +446,35 @@ fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
     let timeout = Some(Duration::from_secs(10));
     socket.set_read_timeout(timeout)?;
     socket.set_write_timeout(timeout)?;
-    socket.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    if binary {
+        socket.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    }
     socket.write_all(bytes)?;
     let mut reply = String::new();
     BufReader::new(socket).read_line(&mut reply)?;
     if !reply.ends_with('\n') {
-        return Err("The simulator closed the connection before completing its reply.".into());
+        return Err(
+            "The development host closed the connection before completing its reply.".into(),
+        );
     }
-    let result: serde_json::Value = serde_json::from_str(&reply)?;
+    Ok(reply.into_bytes())
+}
+
+fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
+    applied(&exchange(dir, bytes, true)?)
+}
+
+/// Both development hosts accept a display record on the launcher's private socket.
+pub(super) fn preview(dir: &Path, display: &serde_json::Value) -> Result<serde_json::Value> {
+    let mut message = serde_json::to_vec(&serde_json::json!({"preview": display}))?;
+    message.push(b'\n');
+    let reply = exchange(dir, &message, false)?;
+    applied(&reply)?;
+    Ok(serde_json::from_slice(&reply)?)
+}
+
+pub(super) fn applied(reply: &[u8]) -> Result<()> {
+    let result: serde_json::Value = serde_json::from_slice(reply)?;
     if result["applied"] != true {
         let reason = result["reason"]
             .as_str()
@@ -354,7 +486,7 @@ fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn send_edit(_: &Path, _: &[u8]) -> Result<()> {
+fn exchange(_: &Path, _: &[u8], _: bool) -> Result<Vec<u8>> {
     Err("Simulator edits require macOS.".into())
 }
 
@@ -506,6 +638,16 @@ fn ios_app_code_restart_reads_the_running_url_over_the_edit_socket() {
         fs::read(base.join(app_code::IOS_BUNDLED)).unwrap(),
         b"new-bytes"
     );
+}
+
+#[test]
+fn ios_preview_reopens_when_only_the_date_changes() {
+    let bundle = tempfile::tempdir().unwrap();
+    let date = bundle.path().join("preview.now");
+    std::fs::write(&date, "1799999999999").unwrap();
+    let before = resources(bundle.path()).unwrap();
+    std::fs::write(date, "1800000000000").unwrap();
+    assert_ne!(before, resources(bundle.path()).unwrap());
 }
 
 #[test]

@@ -108,6 +108,22 @@ fn page(shape: &str, display: Display, make: impl Fn(&mut BoxStyle)) -> Node {
             let inside = tall.then(|| sized(Some(30.), 15.));
             vec![button(&ratio, inside.into_iter().collect()), low()]
         }
+        "stretch" | "stretch from the parent" => {
+            let stretch = GridAlignment::Standard(AlignSelf::Stretch);
+            let mut own = GridAlignment::default();
+            if shape == "stretch" {
+                own = stretch;
+            } else {
+                s.grid_container.justify_items = stretch;
+            }
+            let fills = |s: &mut BoxStyle| s.grid_item.justify_self = own;
+            let wide = |s: &mut BoxStyle| {
+                fills(s);
+                s.max_size[0] = px(100.);
+                s.margin[3] = px(5.);
+            };
+            vec![button(&fills, two()), button(&wide, two()), low()]
+        }
         "whole" => {
             s.size[1] = px(80.);
             let mut whole = style(Display::Block);
@@ -198,7 +214,16 @@ fn a_page_with_a_button_takes_the_work_of_one_without() {
 }
 
 #[rustfmt::skip]
-const PAGES: [(&str, [&str; 3]); 20] = [
+const STRETCHED: [&str; 3] = [
+    "0 0 320 86 | 0 0 320 38 | 10 4 60 20 | 10 24 30 10 | 5 38 120 38 | 15 42 60 20 | 15 62 30 10 | 0 76 320 10",
+    "0 0 320 66 | 0 0 320 28 | 10 4 60 20 | 70 4 30 10 | 5 28 120 28 | 15 32 60 20 | 75 32 30 10 | 0 56 320 10",
+    "0 0 320 86 | 0 0 320 38 | 10 4 60 20 | 10 24 30 10 | 5 38 120 38 | 15 42 60 20 | 15 62 30 10 | 0 76 320 10",
+];
+#[rustfmt::skip]
+const PAGES: [(&str, [&str; 3]); 22] = [
+    // Chromium's. Firefox does not align blocks.
+    ("stretch", STRETCHED),
+    ("stretch from the parent", STRETCHED),
     // The content is the least width that a ratio gives, and an empty grid's columns are content.
     ("ratio", [
         "0 0 320 30 | 0 0 10 20 | 0 20 320 10",

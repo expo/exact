@@ -228,6 +228,9 @@ impl LayoutRegions {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LayoutEnv {
+    /// AppKit spacing inside the left and right safe edges, in layout units.
+    #[cfg(exact_mac_margins)]
+    pub mac_margins: Option<[i32; 2]>,
     /// `[top, right, bottom, left]` safe-area insets in CSS points.
     pub safe_area: [f32; 4],
     /// `[width, height]` layout viewport in CSS points.

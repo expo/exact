@@ -1152,26 +1152,26 @@ fn fixed_select_refuses_an_update_that_mounts_options() {
 const RED: [u8; 3] = [255, 0, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 
-/// The red and blue areas down the middle of the drawings, from the top of the screen.
-fn drawn(device: &Simulator) -> Vec<[u8; 3]> {
-    let path = device.screenshot("delivery-drawings.png").unwrap();
+/// The first pixel row of each red or blue band, from the top of the screen.
+fn drawn(device: &Simulator, name: &str) -> Vec<(usize, [u8; 3])> {
+    let path = device.screenshot(name).unwrap();
     let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()));
     let mut reader = decoder.read_info().unwrap();
     let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut pixels).unwrap();
     let step = info.color_type.samples();
-    // The drawings are 100 points wide and start at the leading edge.
+    // The marks are 100 points wide and start at the leading edge.
     let middle = 150 * step;
-    let mut areas: Vec<[u8; 3]> = Vec::new();
-    for row in pixels.chunks(info.line_size) {
+    let mut areas = Vec::new();
+    for (y, row) in pixels.chunks(info.line_size).enumerate() {
         let [r, g, b] = row[middle..middle + 3].try_into().unwrap();
         let pure = match (r, g, b) {
             (200.., ..=80, ..=80) => RED,
             (..=80, ..=80, 200..) => BLUE,
             _ => continue,
         };
-        if areas.last() != Some(&pure) {
-            areas.push(pure);
+        if areas.last().map(|&(_, color)| color) != Some(pure) {
+            areas.push((y, pure));
         }
     }
     areas
@@ -1180,8 +1180,8 @@ fn drawn(device: &Simulator) -> Vec<[u8; 3]> {
 fn shows(journey: &Journey, expected: &[[u8; 3]]) {
     let until = Instant::now() + Duration::from_secs(20);
     loop {
-        let areas = drawn(&journey.device);
-        if areas == expected {
+        let areas = drawn(&journey.device, "delivery-drawings.png");
+        if areas.iter().map(|(_, color)| color).eq(expected) {
             return;
         }
         assert!(Instant::now() < until, "drew {areas:?}, not {expected:?}");

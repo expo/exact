@@ -19,10 +19,9 @@ const LAYERS: usize = 12;
 /// How many tiles are kept behind a scroll.
 const BEHIND: i32 = 1;
 /// Tiles away from what shows are kept too, and those of a page that is gone, the ones shown last:
-/// as many screens' worth, or this many pixels where that is more. A scroll or a page back to one
+/// as many screens' worth, or [`Memory::keeps`] where that is more. A scroll or a page back to one
 /// draws nothing, and makes none of its pictures again. The system can take their memory.
 const LENT: i64 = 12;
-const LENT_PIXELS: i64 = 12 << 20;
 /// Where the system cannot, one screen's worth is kept of a page that is gone. Of what is scrolled
 /// away only its pictures are kept, as many screens' worth. They take less memory than its tiles, and
 /// the GPU draws a tile fast once they are made.
@@ -32,8 +31,8 @@ const SHORTEST: i32 = 128;
 /// How far ahead of a scroll, in parts of the view, pictures are wanted once it has begun.
 const WANTED: f32 = 1.;
 /// How far from the screen, in parts of it, a picture that comes later is worth lowering the page
-/// for. That is before a tile there is drawn.
-const LATE: f32 = 2.;
+/// for. It is wanted no sooner. A host that decodes further ahead has others by then, which come with it.
+const LATE: f32 = WANTED;
 /// How many plans a tile on the screen shows what it did before while a picture is not there.
 const PATIENCE: u8 = 12;
 
@@ -103,6 +102,11 @@ pub trait Memory {
     /// take less memory beyond the view, and a layer has more of them.
     const TILES: i32 = 4;
     const AHEAD: i32 = 2;
+
+    /// For how many pixels of textures that no layer shows there is room, where the system can take them.
+    fn keeps(&self) -> i64 {
+        0
+    }
 
     /// A texture of a size in device pixels to draw into, of the renderer's format.
     fn target(&mut self, size: [u32; 2]) -> Handle<TextureView>;
@@ -241,6 +245,8 @@ struct Moved {
     /// On each axis, whether what shows last moved forward in it, and whether it moved at all.
     forward: [bool; 2],
     ever: [bool; 2],
+    /// How long its tiles are on each axis that is divided.
+    sides: [Option<i32>; 2],
 }
 
 /// How far a scroller can move what it holds before a plan has other tiles.
@@ -390,9 +396,7 @@ impl Tiles {
         pictures: &Pictures,
         scrolled: impl Fn(u32) -> [i32; 2],
     ) -> bool {
-        let is_here = |lack: &&Lack| pictures.size(&lack.source).is_some();
-        let mut here = self.lacks.iter().filter(is_here).peekable();
-        if here.peek().is_none() {
+        if self.lacks.is_empty() {
             return false;
         }
         let page = Placed {
@@ -404,13 +408,25 @@ impl Tiles {
         };
         let placed = placed_in(&self.renderer.groups, page, scrolled);
         let screen = [size.width as f32, size.height as f32];
-        here.any(|lack| placed[lack.group].away(lack.edges, screen) <= LATE)
+        let is_near = |lack: &&Lack| placed[lack.group].away(lack.edges, screen) <= LATE;
+        let mut near = self.lacks.iter().filter(is_near);
+        near.any(|lack| pictures.size(&lack.source).is_some())
     }
 
     /// The pixels of a picture, as [`RasterKey::resample`] makes them.
     pub fn give(&mut self, key: RasterKey, pixels: Bytes) {
         self.rests = false;
         self.renderer.give(key, pixels);
+    }
+
+    /// Whether it has a picture.
+    pub fn has(&self, key: &RasterKey) -> bool {
+        self.renderer.has(key)
+    }
+
+    /// Adds to a frame what frees the textures of a picture that no page shows again.
+    pub fn end_picture(&mut self, number: u32, frame: &mut Frame) {
+        self.renderer.end_picture(number, frame);
     }
 
     /// Takes a picture in memory of the host's, as [`Renderer::lend`] does.
@@ -628,10 +644,7 @@ impl Tiles {
         if !passes.is_empty() {
             self.renderer.prepare(frame);
             self.renderer.upload(frame);
-        }
-        for (view, sides, within, pass) in passes {
-            let sides = sides.map(|side| side as f32);
-            self.renderer.encode(frame, view, sides, &within, pass);
+            self.renderer.encode_all(frame, passes);
         }
         // A picture is in the tiles that show it from here on.
         self.renderer.forget(frame, &needs, spare);
@@ -977,6 +990,7 @@ impl Tiles {
             offset,
             forward: [true; 2],
             ever: [false; 2],
+            sides: [None; 2],
         });
         for axis in 0..2 {
             if offset[axis] != moved.offset[axis] {
@@ -996,23 +1010,38 @@ impl Tiles {
         let mut axis = |axis: usize| {
             let view = [clip[axis] - offset[axis], clip[axis + 2] - offset[axis]];
             let long = view[1] - view[0];
+            let [mut start, mut end] = [bounds[axis], bounds[axis + 2]];
+            // The layout rounds to a 64th of a CSS pixel, so what is as wide as the screen can end a hair
+            // past it.
+            if start >= view[0] - 1 && end <= view[1] + 1 {
+                (start, end) = (start.max(view[0]), end.min(view[1]));
+            }
             // A tile is as wide as the view, and as tall when its content does not scroll down.
             let divided = match plane.scroller {
-                Some(_) => bounds[axis] < view[0] || bounds[axis + 2] > view[1],
+                Some(_) => start < view[0] || end > view[1],
                 None => axis == 1,
             };
-            let side = match divided {
+            let fits = match divided {
                 true => (long + M::TILES - 1) / M::TILES,
                 false => long,
             }
             .max(SHORTEST.min(long));
+            // A view that the keyboard makes shorter or longer at each refresh keeps the length of its
+            // tiles, so that they are not all drawn again.
+            let before = moved.sides[axis].filter(|_| divided);
+            let side = before
+                .filter(|&side| side <= 2 * fits && fits <= 2 * side)
+                .unwrap_or(fits);
+            moved.sides[axis] = divided.then_some(side);
+            // As much is drawn ahead as with tiles that fit.
+            let tiles_ahead = (M::AHEAD * fits + side - 1) / side;
             let tile = |at: i32| (at - from[axis]).div_euclid(side);
-            let content = tile(bounds[axis])..tile(bounds[axis + 2] - 1) + 1;
+            let content = tile(start)..tile(end - 1) + 1;
             let seen = tile(view[0])..tile(view[1] - 1) + 1;
             // Content that fits in the view is divided only while it is pulled out of it.
             if let Some(steady) = &mut steady
                 && ever[axis]
-                && bounds[axis + 2] - bounds[axis] > long
+                && end - start > long
             {
                 // Its first and its last pixel stay in their tiles.
                 let ends = [(clip[axis], seen.start), (clip[axis + 2] - 1, seen.end - 1)];
@@ -1025,12 +1054,12 @@ impl Tiles {
                 false => 0,
             };
             let [before, after] = match forward[axis] {
-                true => [BEHIND, ahead.max(M::AHEAD)],
-                false => [ahead.max(M::AHEAD), BEHIND],
+                true => [BEHIND, ahead.max(tiles_ahead)],
+                false => [ahead.max(tiles_ahead), BEHIND],
             };
             let near = match forward[axis] {
-                true => seen.start - BEHIND..seen.end + M::AHEAD,
-                false => seen.start - M::AHEAD..seen.end + BEHIND,
+                true => seen.start - BEHIND..seen.end + tiles_ahead,
+                false => seen.start - tiles_ahead..seen.end + BEHIND,
             };
             let held = match (M::TAKEN, forward[axis]) {
                 (false, _) => near.clone(),
@@ -1125,7 +1154,7 @@ impl Tiles {
         let screen = self.pixels();
         // The second is for tiles whose place shows something else.
         let mut room = match M::TAKEN {
-            true => [(LENT * screen).max(LENT_PIXELS), screen],
+            true => [(LENT * screen).max(memory.keeps()), screen],
             false => [screen, 0],
         };
         let mut away = vec![];
@@ -1142,17 +1171,29 @@ impl Tiles {
             let pixels = pixels(left.look.edges);
             away.push((left.near, [x, y], Err(*hash), pixels, left.changed));
         }
-        away.sort_unstable_by_key(|(near, at, ..)| (std::cmp::Reverse(*near), *at));
+        let mut needs = [0; 2];
+        for (.., pixels, changed) in &away {
+            needs[usize::from(*changed)] += pixels;
+        }
+        // In most frames of a scroll there is room for all.
+        let fits = needs[0] <= room[0] && needs[1] <= room[1];
         let mut spare = QuickSet::default();
-        for (.., which, pixels, changed) in away {
-            let room = &mut room[usize::from(changed)];
-            *room -= pixels;
-            if *room >= 0 {
-                spare.insert(which);
+        if !fits {
+            away.sort_unstable_by_key(|(near, at, ..)| (std::cmp::Reverse(*near), *at));
+            for (.., which, pixels, changed) in away {
+                let room = &mut room[usize::from(changed)];
+                *room -= pixels;
+                if *room >= 0 {
+                    spare.insert(which);
+                }
             }
         }
         self.kept.retain(|key, kept| {
-            let stays = kept.near == near || spare.contains(&Ok(*key));
+            let is_spare = match fits {
+                true => M::TAKEN && kept.settled().is_some(),
+                false => spare.contains(&Ok(*key)),
+            };
+            let stays = kept.near == near || is_spare;
             if !stays {
                 if let Some((_, Shows::Drawn(view))) = kept.shown {
                     self.free.push(view);
@@ -1170,7 +1211,7 @@ impl Tiles {
             stays
         });
         self.left.retain(|hash, left| {
-            let stays = spare.contains(&Err(*hash));
+            let stays = fits || spare.contains(&Err(*hash));
             if !stays {
                 self.free.push(left.view);
             } else if self.aside.insert(left.view.index) {
@@ -1189,16 +1230,22 @@ impl Tiles {
         }
     }
 
+    /// The indices of the chunks in the blocks that reach a tile.
+    fn near(&self, cell: &Cell) -> impl Iterator<Item = usize> {
+        let plane = &self.planes[cell.plane];
+        let [left, top, right, bottom] = floats(cell.edges);
+        let end = plane.chunks.end;
+        let blocks = plane.chunks.clone().step_by(BLOCK).zip(&plane.blocks);
+        blocks
+            .filter(move |(_, b)| b[0] < right && b[1] < bottom && b[2] > left && b[3] > top)
+            .flat_map(move |(from, _)| from..end.min(from + BLOCK))
+    }
+
     /// The chunks that show in a tile.
     fn chunks(&self, cell: &Cell) -> impl Iterator<Item = &Chunk> {
-        let plane = &self.planes[cell.plane];
         let tile = floats(cell.edges);
-        let [left, top, right, bottom] = tile;
-        self.renderer.chunks[plane.chunks.clone()]
-            .chunks(BLOCK)
-            .zip(&plane.blocks)
-            .filter(move |(_, b)| b[0] < right && b[1] < bottom && b[2] > left && b[3] > top)
-            .flat_map(|(chunks, _)| chunks)
+        self.near(cell)
+            .map(|nth| &self.renderer.chunks[nth])
             .filter(move |chunk| !is_empty(shown(chunk.bounds, self.placed[chunk.group], tile)))
     }
 
@@ -1261,6 +1308,7 @@ impl Tiles {
             sides.map(|side| side as f32),
             &within,
             plane.instances.clone(),
+            self.near(cell),
             behind,
         );
         (sides, within, pass)

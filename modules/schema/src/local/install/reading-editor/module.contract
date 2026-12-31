@@ -1,3 +1,5 @@
+enum ReadingReturnKey = "newline" | "next"
+
 type Reading = {
   start: number,
   end: number,
@@ -10,7 +12,24 @@ type ReadingDocument = {
   revision: number,
 }
 
+type ReadingSelection = {
+  revision: number,
+  start: number,
+  end: number,
+  reading: string,
+}
+
 module:
   view reading-editor:
     prop document: ReadingDocument
+    prop lang: option<string> = null
+    prop fontFamily: option<string> = null
+    prop fontSize: option<string> = null
+    prop returnKey: ReadingReturnKey = "newline"
+    prop editReadingTitle: string = ""
+    event editReading(selection: ReadingSelection)
+    command addReading(revision: number, start: number, end: number, reading: string) once
+    command correctReading(revision: number, start: number, end: number, reading: string) once
+    command removeReading(revision: number, start: number, end: number) once
     event changed(document: ReadingDocument)
+    event submitted(document: ReadingDocument)

@@ -126,10 +126,11 @@ fn sanitize_embed_body(
         ("r.addEventListener('", "__on(r,'"),
         ("routeSplitMedia.addEventListener('", "__on(routeSplitMedia,'"),
         ("r.querySelector('#'+CSS.escape(id))", "r.querySelector('#'+CSS.escape(instPrefix(id)))"),
+        ("const ownId=id", "const ownId=id.replace(__own,'')"),
+        ("const name=CSS.escape(id)", "const name=CSS.escape(instPrefix(id))"),
         ("r.getRootNode().getElementById(id)", "__byId(id)"),
         ("target.id!==id&&!root.getElementById(id)", "target.id!==instPrefix(id)&&!__byId(id)"),
         ("target.id=id", "target.id=instPrefix(id)"),
-        ("const domId=node.id", "const domId=__ownId(node.id)"),
         ("new ResizeObserver(", "new __RO("),
         ("new MutationObserver(", "new __MO("),
         ("new IntersectionObserver(", "__io("),
@@ -152,10 +153,8 @@ fn sanitize_embed_body(
             ("place(window,", "__noop("),
             ("window).scrollTo(", "{scrollTo:__noop}).scrollTo("),
             // The host page never returns to a saved position, so do not wait for it.
-            ("scrollX!==left||scrollY!==top", "false"),
-            ("scrollX!==left||Math.abs(scrollY-top)>=1", "false"),
             (
-                "scrollX!==saved.window[0]||scrollY!==saved.window[1]",
+                "Math.abs(scrollX-left)>=1||Math.abs(scrollY-top)>=1",
                 "false",
             ),
             ("location.replace(", "__noop("),
@@ -311,8 +310,10 @@ pub(crate) fn bundle_module(
     let app_hash_json = serde_json::to_string(&app_hash).unwrap_or_else(|_| "\"app\"".into());
 
     let mut raw_body = std::borrow::Cow::Borrowed(unwrap_script(&page.activation));
-    if page.retry_masks() {
-        raw_body.to_mut().push_str(include_str!("retry-masks.js"));
+    if let Some(retry) = page.retry_masks() {
+        raw_body
+            .to_mut()
+            .push_str(&crate::projection::props::artwork::mask_retry(retry));
     }
     let [page_port, page_bar] = crate::page_scroll::embed_scripts(plan);
     raw_body.to_mut().push_str(&page_bar);
@@ -419,10 +420,10 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     } else {
         "appendChild"
     };
-    // The id that the app wrote. `instPrefix` puts the instance before it.
-    let own_id = crate::control_emission::pick(
-        sanitized_body.contains("__ownId("),
-        "const __ownId=id=>!shadow&&id.startsWith(instId+'-')?id.slice(instId.length+1):id;\n  ",
+    // What `instPrefix` puts before an id that the app wrote (`field_ids::authored_field`).
+    let own = crate::control_emission::pick(
+        sanitized_body.contains("__own"),
+        "const __own=shadow?/(?!)/:new RegExp('^'+instId+'-');\n  ",
     );
     // An observer that starts after `destroy` ends at its first report.
     let intersections = crate::control_emission::pick(
@@ -448,7 +449,7 @@ const __SHADOW_CSS={shadow_css_json};\n\
 const __LIGHT_CSS={light_css_json};\n\
 const __INITIAL_HTML={initial_html_json};\n\
 const __APP_HASH={app_hash_json};\n\
-const __IDREF_ATTRS=new Set(['aria-actions','aria-details','aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for'{form_ref}]);\n\
+const __IDREF_ATTRS=new Set(['aria-actions','aria-details','aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for','data-transformdragfor'{form_ref}]);\n\
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
   if(signal?.aborted)return {{url:{unopened},navigate(){{}},destroy(){{}}}};\n\
@@ -456,7 +457,7 @@ export function mount(host,opts={{}}){{\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\
   const instPrefix=id=>shadow?id:(id?instId+'-'+id:id);\n\
-  {own_id}let container;\n\
+  {own}let container;\n\
   if(shadow){{\n\
     const sr=host.shadowRoot||host.attachShadow({{mode:'open'}});\n\
     sr.textContent='';\n\

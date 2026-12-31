@@ -81,7 +81,8 @@ pub(super) struct Contact {
     down: (f32, f32),
     last: (f32, f32),
     /// The control under the finger as it came down.
-    target: Option<u32>,
+    pub(super) target: Option<u32>,
+    pub(super) canceled: bool,
     /// Once the finger has left the slop: the scroller it moves, and where it last was.
     pan: Option<(Option<u32>, f32)>,
 }
@@ -153,7 +154,10 @@ impl<
             return Ok(());
         }
         #[cfg(feature = "toggles")]
-        if self.kind(node) == Some(exact_scene::Kind::Select) {
+        if matches!(
+            self.kind(node),
+            Some(exact_scene::Kind::Select | exact_scene::Kind::File | exact_scene::Kind::Color)
+        ) {
             self.opened = Some(node);
             return Ok(());
         }
@@ -171,9 +175,10 @@ impl<
                 };
                 binding = next;
             }
-            self.menus.activate(binding);
-            self.project_panes();
-            self.stale = true;
+            if self.menus.activate(binding) {
+                self.project_panes();
+                self.stale = true;
+            }
             return Ok(());
         }
         self.run(node, event)
@@ -387,6 +392,7 @@ impl<
             down: (x, y),
             last: (x, y),
             target,
+            canceled: false,
             pan: None,
         });
     }
@@ -407,6 +413,7 @@ impl<
                     return Ok(());
                 }
                 let target = self.scroll_target(contact.down, -dy).map(|(node, _)| node);
+                contact.target = None;
                 contact.pan = Some((target, y));
             }
             Some((scroller, last)) => {
@@ -427,7 +434,13 @@ impl<
             return Ok(());
         };
         self.contact = None;
-        if contact.pan.is_some() {
+        // A finger may drift within the slop. Check where it came down
+        // in case the page moved under it before the lift.
+        if contact.pan.is_some()
+            || contact.canceled
+            || contact.target.is_some()
+                && self.hit(contact.down.0, contact.down.1) != contact.target
+        {
             return Ok(());
         }
         self.aim(contact.target);
@@ -460,7 +473,7 @@ impl<
         let frame = self.presented()?;
         let mut controls = frame.controls.iter().enumerate();
         let hit = controls
-            .rfind(|(at, c)| c.covers(x, y) && frame.shows(Target::Control(*at), x, y))
+            .rfind(|(at, _)| frame.control_covers(*at, x, y))
             .map(|(at, c)| (at, c.node));
         #[cfg(feature = "toggles")]
         let hit = hit.filter(|&(_, node)| !self.container(node)).or_else(|| {
@@ -471,9 +484,11 @@ impl<
                     label == node || self.inside(label, node) || self.inside(node, label)
                 })
             };
-            let mut labels = frame.labels.iter();
-            let label = labels.rfind(|c| c.covers(x, y) && near(c.node));
-            let labelled = label.and_then(|label| {
+            let mut labels = frame.labels.iter().enumerate();
+            let label = labels.rfind(|(at, c)| {
+                c.covers(x, y) && frame.shows(Target::Label(*at), x, y) && near(c.node)
+            });
+            let labelled = label.and_then(|(_, label)| {
                 let mut controls = frame.controls.iter();
                 let at = controls.position(|c| {
                     !c.pointer_ignored && !self.container(c.node) && self.inside(c.node, label.node)
@@ -485,8 +500,13 @@ impl<
         #[cfg(feature = "pointer-events")]
         let hit = hit.filter(|&(at, node)| {
             // An element that takes the pointer and lies over the control.
-            let mut over = frame.pointers.iter().filter(|(_, before)| *before > at);
-            !over.any(|(p, _)| p.covers(x, y) && !self.inside(p.node, node))
+            !frame.pointers.iter().enumerate().any(|(i, (p, before))| {
+                *before > at
+                    && p.covers(x, y)
+                    && frame.shows(Target::Pointer(i), x, y)
+                    && !self.inside(p.node, node)
+                    && self.handlers(p.node).takes_pointer()
+            })
         });
         hit.map(|(at, _)| frame.controls[at].node)
     }
@@ -526,6 +546,8 @@ impl<
     /// focus, and from everything for a press on none. A disabled control leaves the
     /// focus where it is. A focus a pointer placed is not shown, but on a field.
     fn aim(&mut self, target: Option<u32>) {
+        #[cfg(feature = "focus-groups")]
+        self.leave_stop();
         let flags = |node: u32| self.snapshot.item(node).map_or(0, |item| item.node.flags);
         let takes = flag::FOCUSABLE | flag::EDITABLE;
         let before = self.painted_focus();
@@ -536,6 +558,8 @@ impl<
             Some(node) if flags(node) & takes != 0 || self.text_action(node) => Some(node),
             _ => None,
         };
+        #[cfg(feature = "dialogs")]
+        self.start_tab_at(None);
         self.ring = false;
         self.stale |= before != self.painted_focus();
     }
@@ -565,12 +589,11 @@ impl<
                     let parts = frame.controls.iter().enumerate();
                     let mut parts = parts.filter(|(_, c)| c.node == node);
                     let first = parts.next()?;
-                    let covers =
-                        |c: &crate::paint::Control| c.covers(x.floor() as i32, y.floor() as i32);
+                    let covers = |at| frame.control_covers(at, x.floor() as i32, y.floor() as i32);
                     let mut shown = first;
-                    if cfg!(feature = "text-links") && !covers(first.1) {
+                    if cfg!(feature = "text-links") && !covers(first.0) {
                         // A tap can drift just outside the link without becoming a pan.
-                        shown = parts.find(|(_, c)| covers(c)).unwrap_or(first);
+                        shown = parts.find(|(at, _)| covers(*at)).unwrap_or(first);
                     }
                     Some(frame.corner(Target::Control(shown.0), shown.1.rect))
                 })

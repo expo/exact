@@ -38,6 +38,9 @@ pub(crate) const CANVAS_KEYBOARD: Id = warning(
     "web.canvas-keyboard",
     "A browser opens its keyboard only for a field",
 );
+pub(crate) const BUTTON_STYLE: Id = warning("web.button-style-ignored", "Button styles look alike");
+pub(crate) const SHAKE_OFF: Id =
+    warning("web.shake-off", "The app does not let its game read motion");
 pub(crate) const MOTION_IGNORED: Id =
     warning("web.motion-ignored", "Web motion playback is unavailable");
 pub(crate) const KEPT_OFF: Id = warning("web.kept-values-disabled", "Kept values are off");
@@ -218,11 +221,20 @@ pub(crate) fn compiler_refusal(
             diagnostic.id = error.id;
             diagnostic
         }
-        "lower-collection-port" if exact_library_build::file(app).is_some() => refusal(
-            STATIC,
-            "An app with app.rs cannot use collections yet; remove the collection from app.contract or remove app.rs.",
-            "Remove the collection declaration or remove app.rs",
-        ),
+        "lower-collection-port" if exact_library_build::file(app).is_some() => {
+            let file = exact_library_build::detect_all(app)
+                .ok()
+                .and_then(|v| v.into_iter().next())
+                .map(|(lang, _)| lang.file_name())
+                .unwrap_or(exact_library_build::FILE);
+            refusal(
+                STATIC,
+                format!(
+                    "An app with {file} cannot use collections yet; remove the collection from app.contract or remove {file}."
+                ),
+                format!("Remove the collection declaration or remove {file}"),
+            )
+        }
         id => {
             // These messages end with the sentence that says what to write.
             let split =

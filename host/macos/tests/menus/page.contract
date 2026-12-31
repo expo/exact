@@ -1,0 +1,74 @@
+component App:
+  state sort = "Name"
+  state locked = false
+  state heard = ""
+  action by(value: string):
+    sort = value
+  action lock:
+    locked = true
+  action toggled(e: ToggleEvent):
+    heard = `${heard}${e.oldState}>${e.newState} `
+  state listening = false
+  state key = ""
+  action listen:
+    listening = true
+  action hear(value: string):
+    key = value
+  view:
+    column padding=24 align-items="flex-start":
+      button `Sort by ${sort}` popovertarget="sort" testId="sort-button"
+      column id="sort" popover="auto" role="menu" toggle=toggled:
+        for s in ["Name", "Date", "Size"] key=s:
+          button s role="menuitemradio" aria-checked=(sort == s) press=by(s)
+      button "Card Options" popovertarget="cards" testId="cards"
+      column id="cards" popover="auto" role="menu":
+        button role="menuitemcheckbox" aria-checked=true press=by("Name"):
+          image "symbol:sf/play"
+          text "Autoplay"
+          if sort == "Date":
+            image "symbol:sf/checkmark"
+      button "Options" popovertarget="options" disabled=locked testId="options"
+      column id="options" popover="auto" role="menu":
+        column role="group" aria-label="Actions":
+          button "Reset" disabled=true press=by("Name")
+          button "More" popovertarget="more"
+      column id="more" popover="auto" role="menu":
+        button "Size" press=by("Size")
+      button "Details" popovertarget="details" testId="details"
+      column id="details" popover="auto" role="menu":
+        text "Keep this explanation"
+        button "Reset" press=by("Name")
+      button "Styled" appearance="none" padding=6 popovertarget="styled" testId="styled"
+      column id="styled" popover="auto" role="menu":
+        button "Inside" popovertarget="inside"
+        column id="inside" popover="auto" role="menu":
+          button "Date" press=by("Date")
+      button popovertarget="boxed" testId="boxed":
+        row gap=8:
+          text "Boxed" testId="boxed-title"
+          text "2 rows"
+      column id="boxed" popover="auto" role="menu":
+        button "Name" press=by("Name")
+      button "Blocked" popovertarget="blocked" testId="blocked"
+      column id="blocked" popover="auto" role="menu":
+        button "Closed" popovertarget="closed"
+      column id="closed" popover="auto" role="menu" inert=true:
+        button "Name" press=by("Name")
+      button "Lock" press=lock testId="lock"
+      text sort testId="sorted"
+      text heard testId="heard"
+      column role="toolbar" aria-label="Side" aria-orientation="vertical":
+        button "First" popovertarget="boxed" testId="first"
+        button "Next" press=listen testId="next"
+      if listening:
+        column keydown=hear:
+          button "Listen" popovertarget="boxed" testId="listen"
+          text key testId="key"
+      button "Manual" popovertarget="manual" testId="manual"
+      column id="manual" popover="manual" closedby="any" role="menu":
+        button "Name" press=by("Name")
+      button "Sheet" commandfor="sheet" command="show-modal" testId="sheet"
+      dialog id="sheet" aria-label="Sort" width=240 height=120:
+        button "In sheet" popovertarget="sheet-menu" testId="in-sheet"
+        column id="sheet-menu" popover="auto" role="menu":
+          button "Date" press=by("Date")

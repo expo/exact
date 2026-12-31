@@ -7,6 +7,8 @@ use std::ffi::{OsStr, OsString};
 
 #[path = "listed_assets.rs"]
 mod listed_assets;
+#[path = "platform_files.rs"]
+mod platform_files;
 
 const HOSTS: [&str; 4] = ["android", "ios", "macos", "web"];
 
@@ -276,79 +278,35 @@ fn a_check_gives_the_warnings_that_only_its_host_has() {
 }
 
 #[test]
-fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
-    let id = "[lower-role-keys]";
+fn every_host_supplies_the_keys_of_toolbars_and_grids() {
     let names = "  state heard = \"\"\n  action hear(key: string):\n    heard = key\n";
     let toolbar = "row role=ROLE:\n  button \"Bold\"\n  button \"Italic\"\ntext heard";
     let grid =
         "column role=ROLE:\n  row role=\"row\":\n    button \"1\" role=\"gridcell\"\ntext heard";
+    let interactive = grid
+        .replace("ROLE", r#""grid""#)
+        .replace("row role", "row press=hear(\"row\") role");
+    let out = run_app("exact check ios", &app(names, &interactive));
+    assert!(
+        finding(&out, "host.ios.unpresented-role.row").is_some(),
+        "{:?}",
+        out.findings
+    );
+    let toolbar = toolbar.replace("ROLE", r#""toolbar" aria-orientation="vertical""#);
+    let grid = grid.replace("ROLE", r#""grid""#);
     for (role, body) in [("toolbar", toolbar), ("grid", grid)] {
-        let source = |value: &str| app(names, &body.replace("ROLE", value));
-        let written = format!("\"{role}\"");
-        for host in HOSTS {
-            let out = run_app(&format!("exact check {host}"), &source(&written));
-            let warned = finding(&out, id);
-            match host {
-                "web" | "macos" => {
-                    assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
-                    assert!(warned.is_none(), "{host} {role}: {warned:?}");
-                }
-                // UIKit refuses the role itself.
-                "ios" => assert_eq!(out.exit_code, 1, "{role}: {:?}", out.findings),
-                _ => {
-                    // An app that built with a warning before still builds.
-                    assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
-                    let message = &warned.expect(host).message;
-                    let named =
-                        format!("Only the web and macOS give `role={written}` one Tab stop");
-                    assert!(message.contains(&named), "{message}");
-                }
-            }
-            // The two remedies of the warning.
-            let platform = format!("(page.platform == \"{host}\" ? \"group\" : {written})");
-            let out = run_app(&format!("exact check {host}"), &source(&platform));
-            assert!(
-                finding(&out, id).is_none(),
-                "{host} {role}: {:?}",
-                out.findings
-            );
-            let keyed = source(&format!("{written} keydown=hear"));
-            let out = run_app(&format!("exact check {host}"), &keyed);
-            assert!(
-                finding(&out, id).is_none(),
-                "{host} {role}: {:?}",
-                out.findings
-            );
-            // The keys of a text field in the group are its own.
-            let typed = body.replace("text heard", "").replace("ROLE", &written);
-            let typed = typed.trim_end().to_owned() + "\n  input aria-label=\"Find\" keydown=hear";
-            let out = run_app(&format!("exact check {host}"), &app(names, &typed));
+        for host in HOSTS.into_iter().chain(["linux", "windows"]) {
+            let out = run_app(&format!("exact check {host}"), &app(names, &body));
+            // UIKit presents a toolbar only in a native bar.
+            let refused = (host, role) == ("ios", "toolbar");
             assert_eq!(
-                finding(&out, id).is_some(),
-                !matches!(host, "web" | "macos" | "ios"),
+                out.exit_code,
+                i32::from(refused),
                 "{host} {role}: {:?}",
                 out.findings
             );
-            // Only a toolbar can be a native bar.
-            let placed = source(&format!("{written} toolbarPlacement=\"bottom\""));
-            let out = run_app(&format!("exact check {host}"), &placed);
-            assert_eq!(
-                finding(&out, id).is_some(),
-                role == "grid" && !matches!(host, "web" | "macos" | "ios"),
-                "{host} {role}: {:?}",
-                out.findings
-            );
-            // An arm of another host is not this one's.
-            let arm = format!(
-                "if page.platform == \"web\":\n  {}",
-                body.replace("ROLE", &written).replace('\n', "\n  ")
-            );
-            let out = run_app(&format!("exact check {host}"), &app(names, &arm));
-            assert!(
-                finding(&out, id).is_none(),
-                "{host} {role}: {:?}",
-                out.findings
-            );
+            let warned = finding(&out, "[lower-role-keys]");
+            assert!(warned.is_none(), "{host} {role}: {warned:?}");
         }
     }
 }
@@ -568,7 +526,7 @@ component App:
     nav = go(nav, url)
   action all:
     if page.platform != \"android\":
-      setRangeText(\"field\", \"Hello\")
+      flashScrollIndicators(\"body\")
   view:
     main navigationKey=top(nav).id.toString() navigate=follow:
       for screen in stack(nav) key=screen.id:
@@ -957,22 +915,22 @@ fn an_apple_host_names_the_property_it_cannot_transition() {
             )
             .0
         };
-        for (transition, named, instead) in [
-            ("transform 200ms linear", "transition `transform`. ", true),
+        for (transition, named) in [
             (
                 "opacity 1s, color 1s, box-shadow 1s",
                 "transition `box-shadow`, `color`. ",
-                false,
             ),
-            ("opacity 200ms steps(3)", "Use a literal transition", false),
+            ("opacity 200ms steps(3)", "Use a literal transition"),
         ] {
             let out = check(transition, "");
             let message = &finding(&out, "value.style.transition").unwrap().message;
             assert!(message.contains(named), "{host}: {message}");
-            let alternative = message.contains("transition `translate`, `scale` or `rotate`.");
-            assert_eq!(alternative, instead, "{host}: {message}");
         }
         for (transition, style) in [
+            (
+                "transform 300ms",
+                r#"transform=(open ? "skewX(8deg)" : "none")"#,
+            ),
             ("translate 200ms linear", moved),
             ("scale 200ms linear", "scale=(open ? 1.2 : 1)"),
             ("rotate 200ms linear", r#"rotate=(open ? "20deg" : "0deg")"#),
@@ -1019,213 +977,6 @@ fn an_ios_menu_reads_the_image_alternative() {
 }
 
 #[test]
-fn show_file_checks_hosts_and_read_grants() {
-    let source = r#"component App:
-  action show:
-    showFile(PATH)
-  view:
-    button "Show" press=show
-"#;
-    let check = |host: &str, path: &str, grants: &str| {
-        let app = r#"{"app":{"id":"org.example.plan","name":"Plan"},"modules":["app-sources"],"grants":[GRANTS]}"#;
-        let app = app.replace("GRANTS", grants);
-        let source = source.replace("PATH", path);
-        // This form of the app's web module needs no TypeScript tools.
-        let module = "export const implementation = () => ({shareFiles: paths => paths.map(path => new File([], path))});";
-        let files: Files = &[
-            ("app.contract", source.as_bytes()),
-            ("app.json", app.as_bytes()),
-            ("modules/web/index.mjs", module.as_bytes()),
-        ];
-        run(&format!("exact check {host}"), files).0
-    };
-    let granted = r#""fs.read app:/data""#;
-    let plan = r#""app:/data/plan.pdf", title="Plan.pdf""#;
-    for host in ["android", "web", "ios", "macos", "windows"] {
-        let out = check(host, plan, granted);
-        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-    }
-    for host in ["android", "macos", "ios", "windows"] {
-        for (path, grants) in [
-            (r#""app:/cache/plan.pdf""#, granted),
-            (r#""app:/data/../plan.pdf""#, granted),
-            (plan, ""),
-        ] {
-            let out = check(host, path, grants);
-            assert_eq!(
-                finding_sites(
-                    &out,
-                    if matches!(host, "ios" | "windows") {
-                        "[command.showFile]"
-                    } else {
-                        "command.showFile"
-                    }
-                ),
-                [("app.contract", 3)],
-                "{host}: {:?}",
-                out.findings
-            );
-        }
-    }
-    let collection = r#"type Note = { id: string, title: string }
-collection notes: Note key id origin:
-  order (id)
-component App:
-  action show:
-    showFile("app:/data/plan.pdf", title="Plan.pdf")
-  view:
-    column:
-      button "Show" press=show
-      list virtualized=true height=384 estimated-item-height=48:
-        for note in notes:
-          text note.title
-"#;
-    let files: Files = &[
-        ("app.contract", collection.as_bytes()),
-        (
-            "app.json",
-            br#"{"app":{"id":"org.example.plan","name":"Plan"},"grants":["fs.read app:/data"]}"#,
-        ),
-    ];
-    for host in ["ios", "macos"] {
-        let out = run(&format!("exact check {host}"), files).0;
-        assert_ne!(out.exit_code, 0, "{host}");
-        assert_eq!(
-            finding_sites(&out, "command.showFile"),
-            [("app.contract", 6)],
-            "{host}: {:?}",
-            out.findings
-        );
-        assert!(out
-            .findings
-            .iter()
-            .any(|f| f.message.contains("standalone") && f.message.contains("web link")));
-    }
-    let world = source.replace("PATH", plan).replace(
-        "    button",
-        "    column:\n      canvas surface=world() width=40 height=20\n      button",
-    );
-    let files: Files = &[
-        ("app.contract", world.as_bytes()),
-        ("app.json", br#"{"app":{"id":"org.example.plan","name":"Plan"},"worlds":{"world":"chronobounce"},"grants":["fs.read app:/data"]}"#),
-    ];
-    for host in ["ios", "macos"] {
-        let out = run(&format!("exact check {host}"), files).0;
-        assert_eq!(
-            finding_sites(&out, "command.showFile"),
-            [("app.contract", 3)],
-            "{host}: {:?}",
-            out.findings
-        );
-    }
-    let out = check("linux", plan, granted);
-    let said = format!("{:?}", out.findings);
-    assert_ne!(out.exit_code, 0);
-    assert!(
-        said.contains("showFile") && said.contains("show a `link` to the web address"),
-        "{said}"
-    );
-}
-
-#[test]
-fn a_picture_of_a_canvas_needs_a_drawer_and_a_grant_on_apple_hosts() {
-    let source = r#"component App:
-  state shot = ""
-  action save:
-    captureScreenshot("ink", "app:/tmp/picture.png")
-  action saved(e: FrameCapture):
-    shot = e.path
-  view:
-    column:
-      canvas id="ink" capture=saved width=200 height=100
-      button "Save" press=save
-      text shot
-"#;
-    let check = |host: &str, grants: &str| {
-        let app = r#"{"app":{"id":"org.example.ink","name":"Ink"},"grants":[GRANTS]}"#;
-        let app = app.replace("GRANTS", grants);
-        let files: Files = &[
-            ("app.contract", source.as_bytes()),
-            ("app.json", app.as_bytes()),
-        ];
-        run(&format!("exact check {host}"), files).0
-    };
-    let granted = r#""fs.write app:/tmp""#;
-    let out = check("android", granted);
-    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-    let out = check("android", "");
-    let key = "command.captureScreenshot";
-    assert_eq!(finding_sites(&out, key), [("app.contract", 4)]);
-    for host in ["ios", "macos"] {
-        let drawn = source.replace("canvas id", "canvas surface=board(marks=1) id");
-        let app = r#"{"app":{"id":"org.example.ink","name":"Ink"},"surfaces":{"board":"ink::Board"},"grants":["fs.write app:/tmp"]}"#;
-        let apple = |source: &str| {
-            run(
-                &format!("exact check {host}"),
-                &[
-                    ("app.contract", source.as_bytes()),
-                    ("app.json", app.as_bytes()),
-                ],
-            )
-            .0
-        };
-        let out = apple(&drawn);
-        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-        let collection = format!(
-            r#"type Clip = {{ id: string, sort: number }}
-collection clips: Clip key id origin:
-  order (sort desc)
-
-{drawn}      list virtualized=true height=160 estimated-item-height=40:
-        for c in clips:
-          row height=40:
-            text c.id
-"#
-        );
-        let out = apple(&collection);
-        assert_eq!(finding_sites(&out, key), [("app.contract", 8)], "{host}");
-        assert!(out
-            .findings
-            .iter()
-            .any(|f| f.message.contains("standalone")));
-        let outside = drawn.replace("app:/tmp/", "app:/data/");
-        let out = apple(&outside);
-        assert_eq!(finding_sites(&out, key), [("app.contract", 4)]);
-        assert!(out
-            .findings
-            .iter()
-            .any(|f| f.message.contains("fs.write app:/data")));
-        let out = check(host, granted);
-        assert!(
-            out.findings
-                .iter()
-                .any(|f| f.message.contains("captureScreenshot") && f.message.contains("surfaces")),
-            "{host}: {:?}",
-            out.findings
-        );
-    }
-    for (host, says) in [
-        (
-            "web",
-            "the web does not run captureScreenshot. Call `toBlob`",
-        ),
-        (
-            "linux",
-            "Keep `captureScreenshot` and `capture` in an entry for Android",
-        ),
-        (
-            "windows",
-            "Windows does not run the command `captureScreenshot`",
-        ),
-    ] {
-        let out = check(host, granted);
-        assert_eq!(out.exit_code, 1, "{host}");
-        let said = out.findings.iter().any(|f| f.message.contains(says));
-        assert!(said, "{host}: {:?}", out.findings);
-    }
-}
-
-#[test]
 fn a_refused_command_shows_how_to_leave_it_out_for_the_host() {
     let app = |edit: &str| {
         let source = format!(
@@ -1243,8 +994,8 @@ component App:
         );
         run_app("exact check android", &source)
     };
-    let out = app(r#"    setRangeText("note", "Hello")"#);
-    let hint = finding(&out, "command.setRangeText").unwrap();
+    let out = app(r#"    flashScrollIndicators("note")"#);
+    let hint = finding(&out, "command.flashScrollIndicators").unwrap();
     let hint = hint.expected.as_deref().unwrap();
     let condition = r#"if page.platform != "android":"#;
     for part in [
@@ -1254,8 +1005,10 @@ component App:
     ] {
         assert!(hint.contains(&format!("`{part}`")), "{hint}");
     }
-    let edit = format!("    {condition}\n      setRangeText(\"note\", \"Hello\")");
+    let edit = format!("    {condition}\n      flashScrollIndicators(\"note\")");
     let out = app(&edit);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = app(r#"    setRangeText("note", "Hello")"#);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     let out = app(r#"    selectText("note")"#);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
@@ -1283,23 +1036,13 @@ fn graphical_hosts_say_how_the_screen_is_turned() {
             };
             assert_eq!(check(&sized).exit_code, 0, "{host}");
             let out = check(&turned);
-            if ["web", "android", "ios", "macos"].contains(&host) {
-                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-                continue;
-            }
-            assert_eq!(out.findings.len(), 1, "{host}: {:?}", out.findings);
-            let message = &out.findings[0].message;
-            assert!(
-                message.contains("The web, Android, iOS and macOS answer `orientationType` and `orientationAngle` so far.")
-                    && message.contains("`width > height`"),
-                "{host}: {message}"
-            );
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
     }
 }
 
 #[test]
-fn apple_collections_refuse_screen_turns_by_name() {
+fn apple_collections_admit_screen_readers() {
     let plain = br#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
     let account = include_bytes!("../../../contract/tests/fixtures/account/app.json");
     for (manifest, partition, resource) in [
@@ -1313,6 +1056,7 @@ fn apple_collections_refuse_screen_turns_by_name() {
         for (field, ty) in [
             ("width", "number"),
             ("orientationType", "string"),
+            ("liquidGlassAvailable", "bool"),
             ("orientationAngle", "number"),
         ] {
             let source = format!(
@@ -1335,24 +1079,18 @@ collection notes: Note key id origin:
             for host in ["ios", "macos"] {
                 let files: Files = &[("app.contract", source.as_bytes()), ("app.json", manifest)];
                 let out = run(&format!("exact check {host}"), files).0;
-                if field == "width" {
-                    assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-                } else {
-                    assert!(
-                        out.exit_code != 0
-                            && out.findings.iter().any(|f| f.message.contains(field)
-                                && f.message.contains("width > height")),
-                        "{host} {partition} {field}: {:?}",
-                        out.findings
-                    );
-                }
+                assert_eq!(
+                    out.exit_code, 0,
+                    "{host} {partition} {field}: {:?}",
+                    out.findings
+                );
             }
         }
     }
 }
 
 #[test]
-fn seeded_reminder_destination_needs_a_host_that_delivers_it() {
+fn every_host_takes_a_reminder_that_opens_a_page() {
     let source = br#"use scheduleLocal as post from "@exact/notifications"
 component Notes:
   action remind:
@@ -1366,21 +1104,12 @@ component Notes:
         "permissions":{"android.permission.POST_NOTIFICATIONS":"Show reminders"}
     })
     .to_string();
-    for host in HOSTS {
+    for host in ["android", "ios", "linux", "macos", "web", "windows"] {
         let (out, _) = run(
             &format!("exact check {host}"),
             &[("app.contract", source), ("app.json", manifest.as_bytes())],
         );
-        if matches!(host, "android" | "ios" | "macos") {
-            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-            continue;
-        }
-        assert_ne!(out.exit_code, 0, "{host}");
-        assert!(
-            out.findings.iter().any(|e| e.message.contains("tapUrl")),
-            "{host} {:?}",
-            out.findings
-        );
+        assert_eq!(out.exit_code, 0, "{host} {:?}", out.findings);
     }
 }
 

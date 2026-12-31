@@ -436,11 +436,11 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
         fs::write(dir.join("app.json"), json.to_string()).unwrap();
         let manifest = contract::Manifest::read(dir).unwrap();
 
-        let action = BuildAction::LinkOwn(core_product::Own::Core);
+        let mut action = BuildAction::LinkOwn(core_product::Own::Core);
         let recipe = prebuilt::Recipe::new(prebuilt::ResidentKind::Core);
         let admitted = admission::admit(
             &mut core_product::Selected::of(&action),
-            &action,
+            &mut action,
             admission::Request {
                 source: &dir.join("app.contract"),
                 app_dir: dir,
@@ -712,10 +712,50 @@ fn resident_writing_mode_uses_the_column_presenter() {
         Resident::preflight("preview", app.path())
     };
     check("").unwrap();
-    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
-        let error = check(&format!(r#"{name}="{value}""#))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains(name) && error.contains("Remove"), "{error}");
-    }
+    check(r#"user-select="text""#).unwrap();
+    let error = check(r#"text-decoration="underline""#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("text-decoration") && error.contains("Remove"),
+        "{error}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "stamps the Simulator preview host"]
+fn ios_preview_stamps_its_display_outside_the_plan() {
+    let app = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.rows","name":"Rows"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  view:
+    text "App"
+
+preview "Long title"(now=1799999999999, width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
+  text "Sample"
+"#,
+    )
+    .unwrap();
+    let launch =
+        Resident::launch_selection("rows", out.path(), app.path(), Some("Long title")).unwrap();
+    assert_eq!(
+        fs::read_to_string(launch.bundle.join("preview.now")).unwrap(),
+        "1799999999999"
+    );
+    let display: serde_json::Value =
+        serde_json::from_slice(&fs::read(launch.bundle.join("preview.json")).unwrap()).unwrap();
+    assert_eq!(
+        display,
+        serde_json::json!({
+            "width": 320.0, "height": 400.0, "scheme": "dark", "text-scale": 1.5, "reduced-motion": true
+        })
+    );
 }

@@ -5,7 +5,7 @@
 //! state is refused with its fix in a development build. Each with the seed it refuses: a ledger that
 //! charges the picture once, and a shelf that admits a keeper unstated.
 
-mod support;
+use crate::support;
 
 #[cfg(debug_assertions)]
 use exact_game_asset::record::ReadSeed;

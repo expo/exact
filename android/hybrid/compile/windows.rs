@@ -19,6 +19,7 @@ pub(crate) struct Features {
     stub_inputs: bool,
     field_length: bool,
     field_decorations: bool,
+    field_commands: bool,
     markdown_field: bool,
     field_scheme: bool,
     field_sizing: bool,
@@ -34,6 +35,7 @@ pub(crate) struct Features {
     pinch: bool,
     pointer_events: bool,
     key_routes: bool,
+    focus_groups: bool,
     focus_stops: bool,
     key_shortcuts: bool,
     tap_positions: bool,
@@ -149,6 +151,7 @@ impl Features {
                 .then_some("--cfg=exact_event_facts"),
         );
         flags.extend(link::plan_uses_resize(plan).then_some("--cfg=exact_geometry_observers"));
+        flags.extend(link::plan_uses_set_range_text(plan).then_some("--cfg=exact_set_range_text"));
         let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
         flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
@@ -185,12 +188,16 @@ impl Features {
         flags.extend(context.then_some("--cfg=exact_context_events"));
         let sizing_titles = exact_core_plan::sizing_titles(plan);
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
+        flags.extend(link::canvas_visibility(plan).then_some("--cfg=exact_canvas_visibility"));
         let keyframes = link::plan_uses_entry_keyframes(plan);
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
         let drags = link::plan_uses_drag_timelines(plan);
         flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
         let box_lists = link::plan_uses_box_lists(plan);
         flags.extend(box_lists.then_some("--cfg=exact_box_transforms"));
+        if box_lists && exact_core_plan::presentation::uses_list_transition(plan) {
+            flags.push("--cfg=exact_list_transitions");
+        }
         let transforms = link::plan_uses_android_transforms(plan);
         flags.extend(transforms.then_some("--cfg=exact_transforms"));
         // A sound has a time on the session's clock.
@@ -212,9 +219,11 @@ impl Features {
         flags.extend(snap_changes.then_some("--cfg=exact_snap_changes"));
         let pinch = exact_core_plan::pinches(plan);
         flags.extend(pinch.then_some("--cfg=exact_pinch"));
-        let pointer_events = exact_core_plan::pointer_events(plan);
+        let pointer_events = link::android_pointer_events(plan);
         flags.extend(pointer_events.then_some("--cfg=exact_pointer_events"));
-        let key_routes = exact_core_plan::routes_keys(plan);
+        let focus_groups = link::plan_uses_focus_groups(plan);
+        flags.extend(focus_groups.then_some("--cfg=exact_focus_groups"));
+        let key_routes = link::android_key_routes(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         let field_sizing = link::plan_uses_growing_textarea(plan);
         flags.extend(field_sizing.then_some("--cfg=exact_field_sizing"));
@@ -226,6 +235,7 @@ impl Features {
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             field_decorations: exact_core_plan::field_decorations(plan),
+            field_commands: link::plan_uses_field_commands(plan),
             markdown_field: link::plan_uses_markdown_field(plan),
             keyboard,
             keyboard_dismissal,
@@ -235,6 +245,7 @@ impl Features {
             snap_changes,
             pinch,
             pointer_events,
+            focus_groups,
             key_routes,
             focus_stops: exact_core_plan::has_focus_stops(plan),
             key_shortcuts: exact_core_plan::key_shortcuts(plan),
@@ -371,6 +382,9 @@ impl Features {
         if self.set_scheme {
             map.push_str(" Java_exact_android_SchemeNative_take;");
         }
+        if self.focus_groups {
+            map.push_str(" Java_exact_android_FocusNative_order;");
+        }
         if self.key_routes {
             map.push_str(" Java_exact_android_KeyNative_send;");
         }
@@ -385,6 +399,9 @@ impl Features {
         }
         if self.image_sizes {
             map.push_str(" Java_exact_android_images_ImageNative_report;");
+        }
+        if self.link_flags.contains(&"--cfg=exact_list_transitions") {
+            map.push_str(" Java_exact_android_ListNative_*;");
         }
         if self.keyframes {
             map.push_str(" Java_exact_android_KeyframesNative_*;");
@@ -493,6 +510,11 @@ impl Features {
             (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),
             (self.hit_test, "geometry", "VirtualHitTest"),
+            (
+                self.link_flags.contains(&"--cfg=exact_list_transitions"),
+                "transforms",
+                "ListTransitions",
+            ),
             (self.box_lists, "transforms", "BoxLists"),
             (self.transforms, "transforms", "ExactTransforms"),
             (self.dials, "text", "DialPaints"),
@@ -506,6 +528,7 @@ impl Features {
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),
+            (self.focus_groups, "keyboard", "FocusGroups"),
             (self.focus_stops, "keyboard", "FocusStops"),
             (self.key_shortcuts, "keyboard", "Shortcuts"),
             (
@@ -516,6 +539,12 @@ impl Features {
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_decorations, "fields", "FieldDecorations"),
+            (self.field_commands, "fields", "FieldCommands"),
+            (
+                self.markdown_field || self.link_flags.contains(&"--cfg=exact_set_range_text"),
+                "fields",
+                "FieldToolbar",
+            ),
             (self.markdown_field, "fields", "MarkdownField"),
             (self.field_scheme, "fields", "FieldScheme"),
             (self.field_sizing, "fields", "GrowingField"),
@@ -779,6 +808,7 @@ pub(crate) fn compile_rust(
         "generate Android core links",
     )?;
     for (selected, flag) in [
+        (features.field_commands, "--cfg=exact_field_commands"),
         (features.field_length, "--cfg=exact_field_length"),
         (features.field_decorations, "--cfg=exact_field_decorations"),
         (features.markdown_field, "--cfg=exact_markdown_field"),

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ScreenCaptureKit
 
 /// A development listener accepts either session records or window exercises. An attached
 /// session cannot run exercise commands such as opening a URL or closing the app.
@@ -117,10 +118,18 @@ final class MacControlServer {
       let raw = try? JSONSerialization.jsonObject(
         with: requestBytes[..<end], options: .fragmentsAllowed)
       let parsed = raw as? Message ?? (raw as? String).map { [$0: true] }
-      DispatchQueue.main.async { [weak self] in
-        let reply = self?.handleRequest(parsed) ?? Self.failure("host closed")
-        DispatchQueue.global(qos: .userInitiated).async {
-          Self.writeReplyAndClose(clientFd, reply: reply)
+      guard let self else {
+        return Self.writeReplyAndClose(clientFd, reply: Self.failure("host closed"))
+      }
+      DispatchQueue.main.async {
+        self.enqueue {
+          let reply = await self.handleRequest(parsed)
+          await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+              Self.writeReplyAndClose(clientFd, reply: reply)
+              done.resume()
+            }
+          }
         }
       }
     }
@@ -217,9 +226,75 @@ final class MacControlServer {
     }
   }
 
+  @MainActor private var lastRequest: Task<Void, Never>?
+
   @MainActor
-  private func handleRequest(_ request: Message?) -> Message {
+  private func enqueue(_ request: @escaping @MainActor () async -> Void) {
+    lastRequest = Task { [lastRequest] in
+      await lastRequest?.value
+      await request()
+    }
+  }
+
+  @MainActor
+  private func windowSnapshot(_ host: SessionView, to url: URL) async -> Message {
+    guard let window = host.window, window.isVisible, !window.isMiniaturized,
+      let id = CGWindowID(exactly: window.windowNumber), id != 0
+    else { return Self.failure("show the window before taking a window snapshot") }
+
+    window.layoutIfNeeded()
+    window.displayIfNeeded()
+    CATransaction.flush()
+    let frame = window.frame
+    let image: CGImage
+    do {
+      let content: SCShareableContent
+      if #available(macOS 14.4, *) {
+        content = try await SCShareableContent.currentProcess
+      } else {
+        content = try await SCShareableContent.excludingDesktopWindows(
+          true, onScreenWindowsOnly: true)
+      }
+      guard let target = content.windows.first(where: { $0.windowID == id }) else {
+        return Self.failure("bring the window onscreen and retry the window snapshot")
+      }
+      let filter = SCContentFilter(desktopIndependentWindow: target)
+      let config = SCStreamConfiguration()
+      let scale = CGFloat(filter.pointPixelScale)
+      config.width = max(1, Int((filter.contentRect.width * scale).rounded()))
+      config.height = max(1, Int((filter.contentRect.height * scale).rounded()))
+      config.showsCursor = false
+      config.ignoreShadowsSingleWindow = true
+      if #available(macOS 14.2, *) { config.includeChildWindows = false }
+      image = try await SCScreenshotManager.captureImage(
+        contentFilter: filter, configuration: config)
+    } catch {
+      return Self.failure(
+        "cannot capture the window: \(error.localizedDescription). Show the window on an unlocked display and retry."
+      )
+    }
+    guard host.window === window, window.windowNumber == id, window.isVisible,
+      !window.isMiniaturized, window.frame == frame
+    else {
+      return Self.failure("the window changed during capture, retry the window snapshot")
+    }
+    do {
+      guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+      else { return Self.failure("cannot encode the window as PNG") }
+      try data.write(to: url, options: .atomic)
+    } catch {
+      return Self.failure("cannot write a picture to \(url.path)")
+    }
+    return ["ok": true, "path": url.path, "images_pending": macImagesPending(host)]
+  }
+
+  @MainActor
+  private func handleRequest(_ request: Message?) async -> Message {
     guard let cmd = request else { return Self.failure("invalid request") }
+    if let host, let answer = previewRequest(host, cmd) {
+      inspected = nil
+      return answer
+    }
     if attached { return sessionRecord(cmd) }
     guard let host else { return Self.failure("host closed") }
     func currentURL() -> String { host.session.map { queryAppSessionURL($0) } ?? "/" }
@@ -287,9 +362,11 @@ final class MacControlServer {
       let key = keys.first ?? "offset"
       guard let value = cmd[key] == nil ? 0 : number(key)
       else { return Self.failure("\(key) must be a number") }
+      guard cmd["settle"] == nil || cmd["settle"] is Bool
+      else { return Self.failure("settle must be true or false") }
       let commits = trace?.commits
       let ok = scriptAppScroll(host, id, value, relative: key == "deltaY")
-      if ok { _ = scriptAppScrollSettle(host, id) }
+      if ok, cmd["settle"] as? Bool != false { _ = scriptAppScrollSettle(host, id) }
       // A scroll that mounts no rows commits nothing, but the window shows another picture.
       if ok, trace?.commits == commits { trace?.record(host) }
       return show(ok)
@@ -319,8 +396,15 @@ final class MacControlServer {
     case "snapshot":
       guard let path = cmd["path"] as? String, path.hasPrefix("/")
       else { return Self.failure("path must be absolute") }
+      if let scope = cmd["scope"] {
+        switch scope as? String {
+        case "window": return await windowSnapshot(host, to: URL(fileURLWithPath: path))
+        case "page": break
+        default: return Self.failure("scope must be page or window")
+        }
+      }
       do {
-        _ = try host.captureSnapshotPNG(to: URL(fileURLWithPath: path), complete: true)
+        try await host.captureControlPage(to: URL(fileURLWithPath: path))
       } catch is SessionView.MissingWorldFrame {
         return Self.failure("a Metal world has not drawn a frame at this size yet")
       } catch {
@@ -337,14 +421,8 @@ final class MacControlServer {
     case "key":
       let chars = (cmd["key"] as? String) ?? (cmd["chars"] as? String) ?? ""
       let code = UInt16((cmd["keyCode"] as? NSNumber)?.intValue ?? 0)
-      guard !chars.isEmpty || code != 0,
-        let ev = NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: host.window?.windowNumber ?? 0, context: nil, characters: chars,
-          charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
-      else { return Self.failure("invalid key") }
-      return show(host.dispatchMacKeyEvent(ev))
+      guard !chars.isEmpty || code != 0 else { return Self.failure("invalid key") }
+      return show(host.pressScriptKey(chars, code))
     case "submit":
       guard let id = target() else { return missing("field") }
       return show(deliverAppFieldSubmit(host, id))
@@ -375,6 +453,11 @@ final class MacControlServer {
       return Self.failure("unknown op \(op)")
     }
   }
+}
+
+@inline(__always) private func previewSites(_: some NSView) -> URL? { nil }
+@inline(__always) private func previewRequest(_: some NSView, _: [String: Any]) -> [String: Any]? {
+  nil
 }
 
 extension MacControlServer {
@@ -425,7 +508,9 @@ extension MacControlServer {
         return Self.failure("No mounted node named \(name)")
       }
       if inspected !== view {
-        guard let url = Bundle.main.url(forResource: "app", withExtension: "sites"),
+        guard
+          let url = previewSites(view)
+            ?? Bundle.main.url(forResource: "app", withExtension: "sites"),
           let data = try? Data(contentsOf: url), installMacSites(session, data)
         else { return Self.failure("This build has no development source table.") }
         inspected = view

@@ -5,8 +5,8 @@ use super::{
     accepted, assert_both_refused, boot, compare, compile_both_source, explore, find_by_test_id,
     pressable_views, Event,
 };
+use crate::folder::Folder;
 use exact_kernel_style::PropId;
-use std::path::PathBuf;
 
 /// From eight calls on, the type pass leaves a plain component unexpanded.
 const USES: [usize; 4] = [1, 7, 8, 60];
@@ -25,15 +25,14 @@ fn page(args: &[&str], props: &str, body: &str) -> String {
     src
 }
 
-struct App(PathBuf);
+struct App(Folder);
 
 impl App {
-    fn new(name: &str) -> App {
-        let dir =
-            std::env::temp_dir().join(format!("exact-contract-{name}-{}", std::process::id()));
+    fn new() -> App {
+        let dir = Folder::new();
         std::fs::create_dir_all(dir.join("assets")).unwrap();
         std::fs::write(dir.join("assets/broken.svg"), "<svg><path").unwrap();
-        App(dir.canonicalize().unwrap())
+        App(dir)
     }
 
     /// The ids of a page's refusals and warnings, each once.
@@ -49,15 +48,9 @@ impl App {
     }
 }
 
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn a_page_is_told_the_same_however_often_it_calls_a_component() {
-    let app = App::new("uses");
+    let app = App::new();
     for (id, body) in [
         ("lower-asset-path", r#"image "missing.png" alt="x""#),
         ("lower-image-svg", r#"image "assets/broken.svg" alt="x""#),
@@ -114,7 +107,7 @@ fn a_body_and_its_fill_are_read_where_they_stand() {
     const WIDE: &str = "column width=\"100%\" padding=8";
     const BUTTON: &str = "button \"in\" press=go";
     const BARE: &str = "button appearance=\"none\" press=tap";
-    let app = App::new("fills");
+    let app = App::new();
     let [text, width, button] = [
         "lower-text-px-width",
         "lower-width-padding",
@@ -261,9 +254,7 @@ fn a_body_and_its_fill_are_read_where_they_stand() {
                 Body(line) => vec![above + line],
                 Nowhere => Vec::new(),
             };
-            // One compile says at most twenty warnings.
-            let shown = expected.len().min(20);
-            assert_eq!(lines, expected[..shown], "{id}, {uses} calls\n{src}");
+            assert_eq!(lines, expected, "{id}, {uses} calls\n{src}");
         }
     }
 }

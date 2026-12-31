@@ -1,14 +1,15 @@
 //! Plan-level capability predicates shared across build tools and `exact-core-link` (`P9`).
 
 use crate::paint::{field, PaintField};
-use crate::style::paint_values::{active_text, has_style_value, literal_none, TRANSLATIONS};
-use exact_core_plan::{binding_literal_value, enclosing_row, node_bindings, BindingKey};
+use crate::style::paint_values::{
+    active_text, has_scroll_container, has_style_value, literal_none, TRANSLATIONS,
+};
+use exact_core_plan::{any_word, binding_literal_value, enclosing_row, node_bindings, BindingKey};
 use exact_kernel_style::{
     generated::{NodeType, PropId},
     StyleId,
 };
 use exact_plan::{BindingsRow, NodesId, NodesRow, Opcode, Plan, Value};
-use std::collections::BTreeMap;
 
 /// The vector catalogue owns the transforms of SVG shapes.
 pub(crate) fn box_lists(p: &Plan) -> impl Iterator<Item = usize> + '_ {
@@ -66,8 +67,35 @@ pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
     uses_placement(p, "sidebar-adaptable") || exact_core_plan::customizable_tabs(p)
 }
 
+fn sidebar_column(p: &Plan, node: &NodesRow) -> bool {
+    node_bindings(p, node)
+        .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar"))
+        && exact_core_plan::literal_text(p, node, PropId::SemanticTag) != Some("aside")
+}
+
 pub fn plan_uses_sidebar_sections(p: &Plan) -> bool {
-    uses_placement(p, "sidebar")
+    p.nodes.iter().any(|node| sidebar_column(p, &node))
+}
+
+/// Whether `p` declares an `aside` with `toolbarPlacement="sidebar"` (without `appearance="none"`)
+/// that projects custom Contract views into a native window sidebar pane.
+pub fn plan_uses_custom_sidebar(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        let mut aside = false;
+        let mut sidebar = false;
+        let mut plain = false;
+        for b in node_bindings(p, &n) {
+            if b.is_prop(PropId::SemanticTag) && b.direct_text(p) == Some("aside") {
+                aside = true;
+            } else if b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar") {
+                sidebar = true;
+            } else if b.style_id() == Some(StyleId::Appearance) && b.direct_text(p) == Some("none")
+            {
+                plain = true;
+            }
+        }
+        aside && sidebar && !plain
+    })
 }
 
 pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
@@ -83,10 +111,50 @@ pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
                                     .any(|w| w.eq_ignore_ascii_case("toolbar"))
                             })
                     })
-        }) && enclosing_row(p, &n).is_some_and(|id| {
-            node_bindings(p, &p.node(id))
-                .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar"))
-        })
+        }) && enclosing_row(p, &n).is_some_and(|id| sidebar_column(p, &p.node(id)))
+    })
+}
+
+fn focus_group(p: &Plan, node: &NodesRow) -> bool {
+    node_bindings(p, node).any(|b| {
+        b.is_prop(PropId::AccessibilityRole)
+            && any_word(p, &b, |words| {
+                words.split_ascii_whitespace().any(|role| {
+                    role.eq_ignore_ascii_case("toolbar")
+                        || role.eq_ignore_ascii_case("grid")
+                        || role.eq_ignore_ascii_case("tablist")
+                })
+            })
+    })
+}
+
+/// Only pages with a keyboard group need to remember a former row of controls.
+pub fn plan_uses_focus_groups(p: &Plan) -> bool {
+    exact_core_plan::has_focus_stops(p) && p.nodes.iter().any(|n| focus_group(p, &n))
+}
+
+/// A listener can be on a member, the group itself or a surrounding element.
+pub fn android_key_routes(p: &Plan) -> bool {
+    use exact_plan::EventKind::{Key, Keycapture, Keyup};
+    if exact_core_plan::routes_keys(p) {
+        return true;
+    }
+    let key = |event| matches!(event, Key | Keycapture | Keyup);
+    if !p.handlers.iter().any(|h| key(h.event)) || !plan_uses_focus_groups(p) {
+        return false;
+    }
+    let listens = |n: &NodesRow| n.handlers.iter().any(|id| key(p.handler(id).event));
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(p, &mut index);
+    p.nodes.iter().any(|n| {
+        let group = focus_group(p, &n);
+        let listener = listens(&n);
+        group && listener
+            || (group || listener)
+                && mounts.ancestors(&n).into_iter().any(|id| {
+                    let parent = p.node(id);
+                    group && listens(&parent) || listener && focus_group(p, &parent)
+                })
     })
 }
 
@@ -115,68 +183,16 @@ pub fn native_tabs(p: &Plan, photos: bool) -> NativeTabs {
 
 /// Follows the engine's projection. A bound value counts for every word it can take.
 pub fn select_tab_bars(p: &Plan, photos: bool, include: impl Fn(NodesId) -> bool) -> NativeTabs {
-    use exact_core_plan::native_tables::{bundled_tab_icon, remote_tab_icon};
     let mut found = NativeTabs::default();
-    if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
-        return found;
-    }
-    let role = |n: &NodesRow, word: &str| {
-        node_bindings(p, n).any(|b| {
-            // The compiler admits tabPlacement only on a search tab, including fallback roles.
-            word == "tab" && b.is_prop(PropId::TabPlacement)
-                || b.is_prop(PropId::AccessibilityRole)
-                    && b.direct_text(p).is_none_or(|r| r == word)
-        })
-    };
-    let drawn = |n: &NodesRow| {
-        node_bindings(p, n).any(|b| {
-            b.direct_text(p).is_some_and(|word| {
-                b.is_style(StyleId::Appearance) && word == "none"
-                    || b.is_prop(PropId::AccessibilityOrientation)
-                        && word.eq_ignore_ascii_case("vertical")
-            })
-        })
-    };
-    let mut bars = BTreeMap::new();
-    let images = NodeType::Image as u8;
-    for image in p.nodes.iter().filter(|n| n.node_type == images) {
-        // A for inside an if has no direct node parent until the enclosing arm.
-        let row = |n: &NodesRow| enclosing_row(p, n).map(|id| (id, p.node(id)));
-        let Some((id, tab)) = row(&image).filter(|(_, tab)| role(tab, "tab")) else {
-            continue;
-        };
-        let Some((bar, _)) =
-            row(&tab).filter(|(id, bar)| include(*id) && role(bar, "tablist") && !drawn(bar))
-        else {
-            continue;
-        };
-        for b in node_bindings(p, &image).filter(|b| b.is_prop(PropId::ImageSource)) {
-            let local = any_word(p, &b, |s| s.starts_with("symbol:") || bundled_tab_icon(s));
-            let remote = photos && any_word(p, &b, remote_tab_icon);
-            if !local && !remote {
-                continue;
-            }
-            let (first, many, photo) = bars.entry(bar).or_insert((id, false, false));
-            *many |= id != *first || tab.parent.is_none() && tab.arm.is_some();
-            *photo |= remote;
-            found.bar |= *many;
-            found.remote_icons |= *many && *photo;
-        }
-    }
+    exact_core_plan::visit_native_tab_bars(p, photos, include, |_, remote| {
+        found.bar = true;
+        found.remote_icons |= remote;
+    });
     found
 }
 
 fn word_binding_active(p: &Plan, b: &BindingsRow, pred: fn(&str) -> bool) -> bool {
     !literal_none(p, b) && any_word(p, b, pred)
-}
-
-fn any_word(p: &Plan, b: &BindingsRow, pred: impl Fn(&str) -> bool) -> bool {
-    if let Some(val) = exact_core_plan::literal_value(p, b) {
-        return val.as_str().is_some_and(pred);
-    }
-    let mut active = false;
-    let closed = exact_core_plan::closed_words(p, b, |w| active |= pred(w));
-    !closed || active
 }
 
 /// Whether `p` declares any active `backgroundMaterial`, `glassGroup`, `glassInteractive`,
@@ -276,17 +292,15 @@ pub fn plan_uses_android_progress(p: &Plan) -> bool {
     })
 }
 
-/// Whether a canvas passes its surface a colour that is a role, not a fixed one.
+/// Whether a canvas passes its surface a colour that is a role in some mode, not a fixed one.
 fn passes_colour_role(p: &Plan) -> bool {
-    let mut args = p.surfaces.iter().flat_map(|surface| surface.args.iter());
+    use exact_core_plan::{surface_colour, surface_colours, surface_role};
+    let args = p.surfaces.iter().flat_map(|surface| surface.args.iter());
+    let mut texts = args.filter_map(|arg| surface_colour(p, arg));
     p.has_surface_colors()
-        && args.any(|arg| {
-            exact_core_plan::surface_colour(p, arg)
-                .and_then(|text| exact_core_plan::surface_colour_value(p, text))
-                .is_some_and(|colour| {
-                    let text = colour.own.unwrap_or(colour.value);
-                    exact_core_plan::scheme_colour(text, false).is_none()
-                })
+        && texts.any(|text| {
+            surface_colours(p, text)
+                .any(|colour| surface_role(&colour.own.unwrap_or(colour.value)).is_some())
         })
 }
 
@@ -357,12 +371,7 @@ pub fn plan_uses_element_scroll(p: &Plan) -> bool {
 
 /// A swipe can expose children outside an unclipped row even without a reveal command.
 pub fn plan_uses_android_overflow(p: &Plan) -> bool {
-    p.nodes.iter().any(|node| {
-        matches!(
-            NodeType::from_wire(node.node_type),
-            Some(NodeType::ScrollView | NodeType::List)
-        )
-    }) || plan_uses_element_scroll(p)
+    has_scroll_container(p) || plan_uses_element_scroll(p)
 }
 
 fn field_command(name: &str, n: u64) -> bool {
@@ -370,6 +379,10 @@ fn field_command(name: &str, n: u64) -> bool {
         name,
         "focus" | "blur" | "selectText" | "setRangeText" | "format"
     ) || (name == "setSelectionRange" && matches!(n, 3 | 4))
+}
+
+pub fn plan_uses_set_range_text(p: &Plan) -> bool {
+    exact_core_plan::any_command(p, |name, _| name == "setRangeText")
 }
 
 /// UIKit can install field commands independently of app appearance.
@@ -502,11 +515,12 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
     use crate::style::{ios_literal, metric_literal_colours};
     use exact_core_plan::paint::PaintValue::{Accent, AccentRole};
     use exact_core_plan::{guarded_forms, literal_value, Declaration, Declaration::Paint};
+    let _batch = crate::style::theme_batch::enter(p);
     let accent = |d: Declaration| {
         let tints = |d: &_| matches!(d, Paint(op) if matches!(op.value, Accent(_) | AccentRole(_)));
         d.in_modes().iter().any(tints)
     };
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         let field = b.style_id().and_then(|id| field(id.name()));
         if !matches!(field, Some(PaintField::Background | PaintField::Border(_))) {
             return false;
@@ -526,7 +540,7 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
 /// decides, these are the tokens of the design and the names in the expression. A role that the
 /// design replaces or that follows the tint is no system colour.
 pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
-    let bindings = p.bindings.iter().filter(|b| {
+    let bindings = p.bindings.unique_iter().filter(|b| {
         matches!(
             b.style_id(),
             Some(
@@ -544,7 +558,7 @@ pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
 
 /// The UIKit properties that a state-bound SVG fill or stroke can select.
 pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
-    let bindings = p.bindings.iter().filter(|b| {
+    let bindings = p.bindings.unique_iter().filter(|b| {
         matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke)) && b.direct_text(p).is_none()
     });
     system_colours(p, bindings, false)
@@ -875,6 +889,11 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
 /// `popovertarget`, or imperative `showModal`/`close` dialog commands (`P9`, `P11`).
 pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
+}
+
+/// The canvas uses the same coordinate conversion on contact and on hover.
+pub fn android_pointer_events(plan: &Plan) -> bool {
+    exact_core_plan::pointer_events(plan) || plan.handlers.iter().any(|h| plan.hover_pointer(h))
 }
 
 /// Whether a long press or a right click does something: an action, or a menu it opens.

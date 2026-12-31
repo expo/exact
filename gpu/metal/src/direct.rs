@@ -8,8 +8,8 @@ use super::*;
 use std::collections::HashSet;
 
 /// The most bytes that are written so into a texture. The driver reorders its pixels on this thread,
-/// and the GPU does that for larger ones.
-const TEXTURE: usize = 256 << 10;
+/// and the GPU does that for larger ones. A display's table of colours has 281 KiB.
+const TEXTURE: usize = 320 << 10;
 
 pub(super) struct Direct {
     shares: bool,
@@ -36,7 +36,11 @@ pub(super) fn is_shared(
         && levels == 1
         && matches!(
             d.format,
-            Format::R8Unorm | Format::Rgba8Unorm | Format::Bgra8Unorm | Format::Rgba8UnormSrgb
+            Format::R8Unorm
+                | Format::Rgba8Unorm
+                | Format::Bgra8Unorm
+                | Format::Rgba8UnormSrgb
+                | Format::Rgba16Float
         )
 }
 

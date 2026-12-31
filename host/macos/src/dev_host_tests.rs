@@ -416,10 +416,23 @@ fn only_lists_with_rotors_link_the_appkit_search_delegate() {
         r#" -exact-rotor=Rotor(name="Missed answers", keys=missedIds)"#,
         "",
     );
-    for (source, expected) in [(source, true), (plain.as_str(), false)] {
+    let large = include_str!("../../../apple/tool/tests/accessibility/a-rotor-window.contract");
+    let mixed = large.replace(
+        r#" -exact-rotor=Rotor(name="Missed answers", keys=missedIds)"#,
+        "",
+    );
+    for (source, expected, window) in [
+        (source, true, false),
+        (plain.as_str(), false, false),
+        (large, true, true),
+        (mixed.as_str(), true, false),
+    ] {
         let plan = contract::compile(source).unwrap();
         let app = select_for_plan(&plan, &MacosAppConfig::defaults_for("trial"), true);
         assert_eq!(app.archive_plan.list_rotors, expected);
+        let flags = app.archive_plan.product_rustflags();
+        assert_eq!(flags.contains(&"exact_window_rotors"), window);
+        assert_eq!(emit_links(&app).1.contains("struct RotorWindow"), window);
         assert_eq!(
             emit_links(&app)
                 .1
@@ -427,4 +440,64 @@ fn only_lists_with_rotors_link_the_appkit_search_delegate() {
             expected
         );
     }
+}
+
+#[test]
+fn a_view_timeline_waits_for_a_scroller_in_a_dedicated_host() {
+    let config = MacosAppConfig::defaults_for("Cards");
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    box height=100 animation="fade 1s linear both" animation-timeline="view()"
+"#;
+    let plan = contract::compile(source).unwrap();
+    for release in [true, false] {
+        let mut host = select_for_plan(&plan, &config, release);
+        if !release {
+            // Widening adds scroll views, but the plan still has no scroll clock.
+            assert!(host.widen(&config));
+        }
+        let swift = emit_links(&host).1;
+        assert!(!host.scroll_timelines);
+        assert!(!swift.contains("struct ViewTimeline {"));
+        assert!(!swift.contains("view = MotionViewSource("));
+    }
+}
+
+#[test]
+fn shared_host_restores_only_windows_of_plans_with_restore_state() {
+    let config = MacosAppConfig::defaults_for("library");
+    let (_, swift) = emit_links(&dynamic_dev_selection(&config.minimum_os));
+    for marker in ["", " restore"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state selection = 0{marker}\n  view:\n    text selection\n"
+        ))
+        .unwrap();
+        let plist = crate::plist::render_plan_plist(
+            &config,
+            false,
+            &plan,
+            &Default::default(),
+            None,
+            false,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            plist.contains("<key>ExactRestoreWindows</key>"),
+            !marker.is_empty()
+        );
+    }
+    assert!(swift.contains("object(forInfoDictionaryKey: \"ExactRestoreWindows\")"));
+    assert!(swift.contains(
+        "waitsForMacRestoration(_ app: ExactMacAppDelegate) -> Bool { macRestoreWindows }"
+    ));
+    let (_, enable) = swift.split_once("func enableMacRestoration(").unwrap();
+    assert!(enable
+        .lines()
+        .nth(1)
+        .unwrap()
+        .contains("guard macRestoreWindows"));
 }

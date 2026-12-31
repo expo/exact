@@ -51,6 +51,7 @@ final class Pad {
 
 @MainActor
 final class WorldView: UIView {
+  let isShader = false
   var handle: WorldView? { self }
   var sensors: [CMMotionManager] = []
   var binding: UInt32 = 0
@@ -125,6 +126,10 @@ final class WorldView: UIView {
     world.didMoveToWindow()
     world.drainWorldOutputs()
     precondition(world.queries == 1 && world.sensors.isEmpty, "unbound wake")
+    precondition(world.accelerometerAvailable)
+    world.sensors[0].isAccelerometerAvailable = false
+    precondition(!world.accelerometerAvailable && world.sensors[0].send == nil)
+    world.sensors[0].isAccelerometerAvailable = true
     world.binding = 1
     world.wakeFromWorld()
     func check(_ listening: Bool, _ event: String) {

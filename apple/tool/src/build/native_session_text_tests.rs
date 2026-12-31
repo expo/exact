@@ -100,14 +100,237 @@ fn embedded_writing_mode_links_the_column_presenter() {
 }
 
 #[test]
-fn embedded_writing_mode_refuses_unsupported_vertical_styles() {
-    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
-        let view = format!(r#"text "今日" writing-mode="vertical-rl" {name}="{value}""#);
-        let error = host_without("").emit(&plan(&view)).err().expect(&view);
-        let message = error.to_string();
-        assert!(
-            message.contains(name) && message.contains("Remove"),
-            "{message}"
+fn embedded_vertical_selection_links_the_reader_but_decoration_is_refused() {
+    let reader = plan(r#"text "今日" writing-mode="vertical-rl" user-select="text""#);
+    let files = host_without("").emit(&reader).unwrap().required_sources;
+    for name in [
+        "ColumnReader.swift",
+        "ColumnSelection.swift",
+        "SelectableParagraph.swift",
+    ] {
+        assert!(files.iter().any(|p| p.ends_with(name)), "{name}");
+    }
+    let decorated = plan(r#"text "今日" writing-mode="vertical-rl" text-decoration="underline""#);
+    let message = host_without("").emit(&decorated).err().unwrap().to_string();
+    assert!(
+        message.contains("text-decoration") && message.contains("Remove"),
+        "{message}"
+    );
+}
+
+#[test]
+fn embedded_vertical_menu() {
+    let source = include_str!("../../tests/fields/paragraph.contract")
+        .replace("text passage", r#"text passage writing-mode="vertical-rl""#);
+    let files = host_without("")
+        .emit(&contract::compile(&source).unwrap())
+        .unwrap()
+        .required_sources;
+    for name in ["ParagraphMenu.swift", "ActionButtons.swift"] {
+        assert_eq!(
+            files.iter().filter(|p| p.ends_with(name)).count(),
+            1,
+            "{name}"
         );
+    }
+}
+
+#[test]
+fn embedded_paragraph_presenters_match_the_app() {
+    use crate::build::swift_hooks::{window_hooks::attach_text_selection, SwiftHooks};
+    let runs = r#":
+      text "Read " font-size=14
+      text "the " font-size=18
+      text "terms" font-size=16 href="https://example.org/terms""#;
+    for (view, reader) in [
+        (r#"text "Hello""#.to_owned(), None),
+        (format!("text{runs}"), None),
+        (
+            format!(r#"text user-select="text"{runs}"#),
+            Some("TextSelection.swift"),
+        ),
+        (
+            r#"text "Read" user-select="text""#.to_owned(),
+            Some("SelectableParagraph.swift"),
+        ),
+    ] {
+        let plan = plan(&view);
+        let mut app = Vec::new();
+        let mut hooks = SwiftHooks::default();
+        let mixed = view.contains("href");
+        text_sources(&mut app, mixed, mixed, &plan, None);
+        if exact_core_plan::uses_text_selection(&plan) {
+            attach_text_selection(&mut hooks, &plan, false, &mut app);
+        }
+        let embedded = host_without("").emit(&plan).unwrap();
+        let files = embedded.required_sources;
+        for path in app {
+            // The embedder supplies styled measurement and the base label presenters.
+            if [
+                "TextStyle.swift",
+                "TextMeasurement.swift",
+                "FittingWidth.swift",
+                "TextMeasureTypography.swift",
+                "Typography.swift",
+            ]
+            .iter()
+            .any(|name| path.ends_with(name))
+            {
+                continue;
+            }
+            assert_eq!(
+                files.iter().filter(|p| **p == path).count(),
+                1,
+                "{view} {path:?}"
+            );
+        }
+        for name in [
+            "InlineParagraph.swift",
+            "InlineControls.swift",
+            "Href.swift",
+            "LinkFeedbackControl.swift",
+            "TextSelection.swift",
+            "SelectableParagraph.swift",
+        ] {
+            let expected = match name {
+                "TextSelection.swift" | "SelectableParagraph.swift" => reader == Some(name),
+                _ => mixed,
+            };
+            assert_eq!(
+                files.iter().filter(|p| p.ends_with(name)).count(),
+                usize::from(expected),
+                "{view} {name}"
+            );
+        }
+        assert_eq!(
+            embedded.required_flags.iter().any(|flag| flag == "HREFS"),
+            mixed
+        );
+    }
+}
+
+fn styled_host() -> super::Host {
+    super::Host::default()
+        .appearance()
+        .text_styles()
+        .typography()
+        .native_hints()
+        .accessibility()
+}
+
+#[test]
+fn embedded_links_supply_control_colour_and_navigation() {
+    for view in [
+        r#"text "Hello""#,
+        r#"text:
+      text "Read " font-size=14
+      text "the " font-size=18
+      text "terms" font-size=16 href="https://example.org/terms""#,
+        r#"text "Terms" href="https://example.org/terms""#,
+    ] {
+        let bindings = styled_host().emit(&plan(view)).unwrap();
+        let files = &bindings.required_sources;
+        for file in ["Href.swift", "NativeInput.swift", "Control.swift"] {
+            assert_eq!(
+                files.iter().filter(|p| p.ends_with(file)).count(),
+                usize::from(view.contains("href")),
+                "{view} {file} {files:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn embedded_language_links_both_readers_with_the_archive() {
+    for (view, linked) in [
+        (r#"text "Bonjour" lang="fr""#, true),
+        (r#"text "Hello""#, false),
+    ] {
+        let bindings = styled_host().emit(&plan(view)).unwrap();
+        for file in [
+            "TextLanguage.swift",
+            "LabelLanguage.swift",
+            "SpokenText.swift",
+            "SceneSpeech.swift",
+        ] {
+            assert_eq!(
+                bindings.required_sources.iter().any(|p| p.ends_with(file)),
+                linked
+            );
+        }
+        for name in [
+            "exact_revision_text_languages",
+            "exact_snapshot_text_language",
+        ] {
+            assert_eq!(bindings.header.contains(name), linked, "{name}");
+        }
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_text_language"),
+            linked
+        );
+    }
+}
+
+#[test]
+fn embedded_runs_require_their_host_services() {
+    let atoms = contract::compile(include_str!("../../tests/fields/atoms.contract")).unwrap();
+    let hover = plan(
+        r#"text:
+      text "Details" hover=over"#,
+    );
+    for (page, method) in [(&hover, "hover"), (&atoms, "images")] {
+        assert!(
+            refusals(host_without(method), page)
+                .iter()
+                .any(|(name, _)| name == method),
+            "{method}"
+        );
+        let _ = host_without("").emit(page).unwrap();
+    }
+}
+
+#[test]
+fn embedded_controls_already_supply_link_colour() {
+    let link = plan(r#"text "Terms" href="https://example.org/terms""#);
+    for host in [styled_host().button(), styled_host().field()] {
+        let files = host.emit(&link).unwrap().required_sources;
+        assert!(!files.iter().any(|p| p.ends_with("Control.swift")));
+    }
+}
+
+#[test]
+fn embedded_atom_rows_and_presses_match_the_archive() {
+    for pressed in [false, true] {
+        let handler = if pressed { "atompress=read" } else { "" };
+        let page = contract::compile(&format!(
+            r#"atom who link="who:"
+component App:
+  state name = ""
+  action read(e: AtomEvent):
+    name = e.source
+  view:
+    text "[Sam](who:1)" markup="markdown" atoms="who" atomFaces=[] {handler}
+"#
+        ))
+        .unwrap();
+        let bindings = styled_host().images().emit(&page).unwrap();
+        assert!(bindings.required_cfgs.contains(&"exact_apple_markdown"));
+        assert!(bindings.required_cfgs.contains(&"exact_inline_atoms"));
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_atom_press"),
+            pressed
+        );
+        for file in ["NativeInput.swift", "AtomControl.swift"] {
+            assert_eq!(
+                bindings.required_sources.iter().any(|p| p.ends_with(file)),
+                pressed,
+                "{file}"
+            );
+        }
+        if pressed {
+            assert!(refusals(super::Host::default(), &page)
+                .iter()
+                .any(|(name, _)| name == "accessibility"));
+        }
     }
 }

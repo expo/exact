@@ -288,6 +288,33 @@ fn loaded_activity(
     ))
 }
 
+pub(crate) fn compile_loaded_widgets(
+    root: &Path,
+    file: &File,
+    sources: &Sources,
+    manifest: &Manifest,
+) -> Result<Vec<(Widget, Entry)>, String> {
+    let widgets = manifest.widgets()?;
+    let mut out = Vec::with_capacity(widgets.len());
+    for widget in widgets {
+        let (_, entry, _) = loaded_widget(
+            widget.clone(),
+            file,
+            sources,
+            (root, manifest),
+            CaptureSites::None,
+        )
+        .map_err(|all| {
+            all.into_iter()
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
+        out.push((widget, entry));
+    }
+    Ok(out)
+}
+
 pub(crate) fn admitted_source_plan(
     root: &Path,
     file: &File,
@@ -540,7 +567,8 @@ fn viewport_shape(
             | "showBorders"
             | "prefersReducedResourceUsage"
             | "accessibilityTextSize"
-            | "arrangementAvailable" => "bool",
+            | "arrangementAvailable"
+            | "liquidGlassAvailable" => "bool",
             "devicePixelRatio" => "option<number>",
             "anyPointer" => "string[]",
             "visualViewport" => {
@@ -926,10 +954,12 @@ pub(super) fn compile_file(
         if routes.as_ref().is_some_and(|r| r.slot == slot_name) {
             return Err(vec![refusal("snapshot-props-name", format!("rename the `{slot_name}` router; the snapshot reader reserves that binding for entry data"), routes.as_ref().unwrap().span)]);
         }
-        // A URL shares the app's checked patterns, never its page data sources.
+        // A URL shares the app's checked patterns, never its page data sources. The app checks
+        // the guard when the link opens.
         file.routes = routes.map(|mut routes| {
             for row in &mut routes.rows {
                 row.fields.clear();
+                row.guard = None;
             }
             routes
         });

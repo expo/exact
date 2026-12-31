@@ -130,3 +130,19 @@ impl Drop for Window {
         }
     }
 }
+
+#[test]
+fn stopped_engine_refuses_the_next_app_pump() {
+    let window = Window::open("component App:\n  view:\n    text \"Note\"\n");
+    let mut failed = WorkerSession::start(|_| panic!("worker ended"), false, 200.);
+    let meta = failed.meta.0.lock().unwrap();
+    let (meta, _) = failed
+        .meta
+        .1
+        .wait_timeout_while(meta, LIMIT, |m| m.publish_seq == 0)
+        .unwrap();
+    assert!(meta.publish_seq > 0);
+    drop(meta);
+    failed.drain_mailbox();
+    assert!(!unsafe { exact_worker_mac_calls_pump(window.calls, (&raw mut failed).cast()) });
+}

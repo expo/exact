@@ -1,4 +1,6 @@
+use super::native_model::desk_app;
 use super::*;
+use exact_session_verify::{verify_with_native, NativeModel};
 
 /// `on failed` presents a failure when something on screen reads what it wrote (LLP 1172.025 A8).
 #[test]

@@ -287,6 +287,9 @@ pub type Moved = Arc<Mutex<Option<Motion>>>;
 #[derive(Default)]
 pub(super) struct Moves {
     slot: std::cell::RefCell<Moved>,
+    /// The flags of the last [`Input::Pointing`].
+    #[cfg(feature = "surfaces")]
+    pointing: std::cell::Cell<u8>,
     #[cfg(feature = "pointers")]
     press: std::cell::Cell<Press>,
 }
@@ -321,6 +324,17 @@ impl Moves {
         first.then(|| slot.clone())
     }
 
+    /// Whether these flags of [`Input::Pointing`] are new, so that the window queues them. A later
+    /// move then comes after them.
+    #[cfg(feature = "surfaces")]
+    pub(super) fn points(&self, flags: u8) -> bool {
+        let new = self.pointing.replace(flags) != flags;
+        if new {
+            self.part();
+        }
+        new
+    }
+
     /// Start a new slot, so that a later move cannot overtake the message queued next.
     fn part(&self) {
         self.slot.take();
@@ -346,12 +360,33 @@ pub(super) fn point(window: usize, targets: &Targets, cursor: Cursor) {
 }
 
 fn set_cursor(targets: &Targets) {
-    let shape = match targets.cursor.load(Ordering::Acquire) {
+    unsafe { SetCursor(cursor_handle(targets.cursor.load(Ordering::Acquire))) };
+}
+
+fn cursor_handle(cursor: u8) -> HCURSOR {
+    let shape = match cursor {
         n if n == Cursor::Link as u8 => IDC_HAND,
         n if n == Cursor::Text as u8 => IDC_IBEAM,
+        #[cfg(feature = "pointers")]
+        n if n == Cursor::Hidden as u8 => return std::ptr::null_mut(),
+        #[cfg(feature = "pointers")]
+        n => match n {
+            n if n == Cursor::Crosshair as u8 => IDC_CROSS,
+            n if n == Cursor::Move as u8 => IDC_SIZEALL,
+            n if n == Cursor::NsResize as u8 => IDC_SIZENS,
+            n if n == Cursor::EwResize as u8 => IDC_SIZEWE,
+            n if n == Cursor::NwseResize as u8 => IDC_SIZENWSE,
+            n if n == Cursor::NeswResize as u8 => IDC_SIZENESW,
+            n if n == Cursor::Help as u8 => IDC_HELP,
+            n if n == Cursor::Progress as u8 => IDC_APPSTARTING,
+            n if n == Cursor::Wait as u8 => IDC_WAIT,
+            n if n == Cursor::Forbidden as u8 => IDC_NO,
+            _ => IDC_ARROW,
+        },
+        #[cfg(not(feature = "pointers"))]
         _ => IDC_ARROW,
     };
-    unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), shape)) };
+    unsafe { LoadCursorW(std::ptr::null_mut(), shape) }
 }
 
 /// Whether the pointer is over this window's client area.
@@ -500,6 +535,53 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
 mod tests {
     use super::*;
 
+    #[cfg(feature = "pointers")]
+    #[test]
+    fn cursor_change_posts_without_mouse_input() {
+        let targets = Targets::default();
+        // A null window posts to this thread. No desktop window needs to take focus.
+        unsafe {
+            let mut message = MSG::default();
+            let receive = |message: &mut MSG| {
+                PeekMessageW(message, std::ptr::null_mut(), CURSOR, CURSOR, PM_REMOVE) != 0
+            };
+            assert!(!receive(&mut message));
+            point(0, &targets, Cursor::Crosshair);
+            assert!(receive(&mut message));
+            let previous = GetCursor();
+            set_cursor(&targets);
+            let shown = SetCursor(previous);
+            assert_eq!(shown, LoadCursorW(std::ptr::null_mut(), IDC_CROSS));
+            point(0, &targets, Cursor::Crosshair);
+            assert!(!receive(&mut message));
+        }
+    }
+
+    #[cfg(feature = "pointers")]
+    #[test]
+    fn overlay_cursors_use_the_system_shapes() {
+        assert!(cursor_handle(Cursor::Hidden as u8).is_null());
+        for (cursor, shape) in [
+            (Cursor::Crosshair, IDC_CROSS),
+            (Cursor::Move, IDC_SIZEALL),
+            (Cursor::Text, IDC_IBEAM),
+            (Cursor::NsResize, IDC_SIZENS),
+            (Cursor::EwResize, IDC_SIZEWE),
+            (Cursor::NwseResize, IDC_SIZENWSE),
+            (Cursor::NeswResize, IDC_SIZENESW),
+            (Cursor::Arrow, IDC_ARROW),
+            (Cursor::Link, IDC_HAND),
+            (Cursor::Help, IDC_HELP),
+            (Cursor::Progress, IDC_APPSTARTING),
+            (Cursor::Wait, IDC_WAIT),
+            (Cursor::Forbidden, IDC_NO),
+        ] {
+            let handle = cursor_handle(cursor as u8);
+            assert!(!handle.is_null(), "{cursor:?}");
+            assert_eq!(handle, unsafe { LoadCursorW(std::ptr::null_mut(), shape) });
+        }
+    }
+
     #[cfg(feature = "login-item")]
     #[test]
     fn restoring_a_maximized_window_at_login_keeps_it_hidden() {
@@ -561,6 +643,26 @@ mod tests {
         moves.part();
         let after = keep(3).expect("a move after the press takes its own turn");
         assert_eq!((read(&before), read(&after)), (Some(2), Some(3)));
+    }
+
+    #[cfg(feature = "surfaces")]
+    #[test]
+    fn a_move_of_another_device_stays_behind_its_kind() {
+        let moves = Moves::default();
+        let keep = |x| {
+            moves.keep(Motion {
+                at: (x, 0),
+                held: Default::default(),
+                button: crate::Button::Up,
+            })
+        };
+        let mouse = keep(1).unwrap();
+        assert!(!moves.points(0) && keep(2).is_none());
+        // The kind of a pen goes into the queue here.
+        assert!(moves.points(2 << 4));
+        let pen = keep(3).expect("the pen's first move takes its own turn");
+        let read = |slot: &Moved| slot.lock().unwrap().take().map(|motion| motion.at.0);
+        assert_eq!((read(&mouse), read(&pen)), (Some(2), Some(3)));
     }
 
     #[cfg(feature = "pointers")]

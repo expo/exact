@@ -1298,18 +1298,15 @@ fn seeded_embed_keeps_quoted_document_apis() {
 }
 
 #[test]
-fn seeded_css_slots_in_manifest_text_preserve_shared_styles() {
-    let source = format!(
-        "component App:\n  view:\n    column:\n{}",
-        "      text \"Card\" padding=12 font-size=16 color=\"#1c1917\"\n".repeat(8)
-    );
-    let (_dir, mut build) = crate::regressions_tests::fixture(&source);
+fn seeded_css_slots_in_a_title_preserve_shared_styles() {
+    let (_dir, mut build) = crate::regressions_tests::fixture("");
     build.development = false;
     let publish = |title: &str| {
-        let manifest = serde_json::json!({
-            "name": title, "app": {"id": "test.cards", "name": "Cards"}
-        });
-        std::fs::write(build.app.join("app.json"), manifest.to_string()).unwrap();
+        let source = format!(
+            "component App:\n  view:\n    column:\n      head title=\"{title}\"\n{}",
+            "      text \"Card\" padding=12 font-size=16 color=\"#1c1917\"\n".repeat(8)
+        );
+        std::fs::write(build.app.join("app.contract"), source).unwrap();
         let mut site = crate::prepare(&build).unwrap();
         String::from_utf8(site.files.remove("index.html").unwrap()).unwrap()
     };

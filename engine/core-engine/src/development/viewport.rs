@@ -1,7 +1,7 @@
 //! The presentation work owed by an authored test without a native view.
 use super::*;
 use core::cmp::Ordering;
-use exact_core::style_ir::{literal::scroll_snap_type_axes, StylePropId};
+use exact_core::style_ir::literal::scroll_snap_type_axes;
 use exact_core_plan::{
     native_tables::scroll_edges, presentation::may_drag_along, range_input, BindingKey,
 };
@@ -227,6 +227,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 && !self.settle_popovers(writes)?
                 && !self.settle_focus(writes)?
             {
+                self.hold_captures();
                 return Ok(());
             }
             self.reveal_elements(commands, &mut followed, writes)?;
@@ -236,6 +237,68 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             refusal::Reason::Named("resize, scroll, focus and close handlers did not settle"),
         ));
         Err(Verdict::AppRefused)
+    }
+
+    fn hold_captures(&mut self) {
+        let commands = self
+            .session
+            .as_mut()
+            .unwrap()
+            .drain_named_commands("captureScreenshot");
+        for args in commands {
+            let Some((id, args)) = args.split_first() else {
+                continue;
+            };
+            let (Some(id), Some(capture)) = (id.as_str(), CanvasCapture::new(args)) else {
+                continue;
+            };
+            let Some(target) = self.command_targets().remove(id) else {
+                continue;
+            };
+            let Some(generation) = self.slot_generation(target.slot) else {
+                continue;
+            };
+            self.inspect.dev.as_mut().unwrap().captures.push((
+                (target.slot, generation),
+                id.into(),
+                capture,
+            ));
+        }
+    }
+
+    pub(crate) fn authored_capture(
+        &mut self,
+        reply: &exact_engine_api::CaptureReply,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        if !self.authored_test() {
+            return Verdict::AppRefused;
+        }
+        let session = self.session.as_ref().unwrap();
+        // Compared as numbers, because an app's arithmetic can give -0.
+        let clip = reply.clip.map(|rect| rect.map(|side| side as f32));
+        let captures = &self.inspect.dev.as_ref().unwrap().captures;
+        let Some(index) = captures
+            .iter()
+            .position(|((slot, generation), id, capture)| {
+                *id == reply.id
+                    && capture.path == reply.path
+                    && capture.clip.map(|rect| rect.map(f32::from_bits)) == clip
+                    && self.slot_generation(*slot) == Some(*generation)
+                    && session.handler(*slot, EventKind::Capture).is_some()
+            })
+        else {
+            return Verdict::Dropped;
+        };
+        let ((slot, _), _, capture) = self.inspect.dev.as_mut().unwrap().captures.remove(index);
+        let record = crate::canvas_capture::frame_capture(
+            &capture.path,
+            reply.width,
+            reply.height,
+            &reply.error,
+            &reply.message,
+        );
+        self.deliver_action(slot, EventKind::Capture, Some(record), writes)
     }
 
     fn resize_listeners(
@@ -354,45 +417,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn test_scroll_horizontal(&self, node: u32) -> Option<bool> {
         let (session, id) = self.mounted_node(node).filter(|_| self.authored_test())?;
         let style = session.core().computed_style(id)?;
+        let horizontal = Self::scroll_axis_x(session, id, || true);
         // Any other box scrolls by its `overflow`, once its content is larger.
         if !session.core().is_scroller(id) {
             let port = session.core().scroll_port(id)?;
             // Layout places a row from the right edge of such a box, which its offsets do not count from.
-            let right = style.horizontal_scroll() && style.scrolls_left();
+            let right = horizontal && style.scrolls_left();
             if right || port.horizontal_maximum.max(port.maximum) <= 0. {
                 return None;
             }
         }
-        // A vertical windowed list takes vertical input even when its rows scroll horizontally.
-        let windowed = SELECT & exact_core_plan::WINDOWS != 0
-            && session.observed_window_position(id).is_some();
-        let horizontal = style.horizontal_scroll() && (!windowed || session.lists_across(id));
-        let [x, y] = Self::overflow(session, id, &style);
-        let (along, across) = if horizontal { (x, y) } else { (y, x) };
-        Self::finger_scrolls(along, across).then_some(horizontal)
-    }
-
-    /// Unless written, `overflow-y` of a scroll box is auto (3).
-    fn overflow(
-        session: &Session<DATA, SELECT>,
-        id: SlotId,
-        style: &exact_core::style_ir::ComputedStyle,
-    ) -> [u16; 2] {
-        let [x, y] = style.overflow;
-        let auto = session.core().is_scroller(id) && !style.written(StylePropId::OVERFLOW_Y);
-        [x, if auto { 3 } else { y }]
+        style.scrollable_axes(session.core().is_scroller(id))[usize::from(!horizontal)]
+            .then_some(horizontal)
     }
 
     /// Whether a test's drag scrolls this node: a `scroll`, a `list` or a box whose `overflow`
     /// scrolls.
     pub(crate) fn test_scrolls(&self, node: u32) -> bool {
         self.test_scroll_horizontal(node).is_some()
-    }
-
-    /// A finger scrolls auto and scroll (2). Visible (0) computes to auto unless the other
-    /// axis is visible or clip (4).
-    fn finger_scrolls(along: u16, across: u16) -> bool {
-        matches!(along, 2 | 3) || along == 0 && matches!(across, 1..=3)
     }
 
     /// How far a finger that moves this far drags the content, or `None` if it leaves it in place
@@ -426,12 +468,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if session.observed_window_position(id).is_some() {
             return false;
         }
-        let [x, y] = Self::overflow(session, id, &style);
-        let (along, across, range) = match horizontal {
-            true => (x, y, port.maximum),
-            false => (y, x, port.horizontal_maximum),
+        let range = if horizontal {
+            port.maximum
+        } else {
+            port.horizontal_maximum
         };
-        Self::finger_scrolls(across, along) && range > 0.
+        range > 0. && style.scrollable_axes(core.is_scroller(id))[usize::from(horizontal)]
     }
 
     /// Whether a finger on this node touches it, and not what lies behind.
@@ -632,9 +674,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if scroller {
                 let port = layout.scroll_port(core.layout_extended(id));
                 let [pt, pr, pb, pl] = scroll_edges(core, id, false).map(|v| f64::from(v) / 64.);
-                let horizontal = core
-                    .computed_style(id)
-                    .is_some_and(|s| s.horizontal_scroll());
+                let Some(node) = reader.number(id) else {
+                    break;
+                };
+                let horizontal = Self::scroll_axis_x(session, id, || true);
                 let [left, top] = Self::travel(session, &self.view.numbers, id);
                 let offset = if horizontal {
                     let low = x - f64::from(port.left);
@@ -642,9 +685,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 } else {
                     let low = y - f64::from(port.top);
                     aligned(top, port.height, [low - mt, low + h + mb], [pt, pb], block)
-                };
-                let Some(node) = reader.number(id) else {
-                    break;
                 };
                 let Some(pos) = self.scroll_event(node, ScrollMotion::Offset(offset), writes)?
                 else {

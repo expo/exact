@@ -175,7 +175,7 @@ fn a_check_that_names_nothing_is_refused() {
     assert!(refusal.contains("`trial::comparison`"), "{refusal}");
     for good in [
         "cargo test -p exact-location trial::comparison -- --exact",
-        "cargo test -p exact-core-layout --test fresh everything_published_is_a_fresh_layout_after_every_generated_turn",
+        "cargo test -p exact-core-layout --test all fresh::everything_published_is_a_fresh_layout_after_every_generated_turn",
         "cargo test -p exact-model tests_fix::retirement_survives_ancestor_lifecycle -- --exact",
         "cargo test -p exact-location -- --exact trial::comparison",
         "env RUSTFLAGS='--cfg exact_native' cargo test -p exact-location trial::comparison",

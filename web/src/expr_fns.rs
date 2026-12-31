@@ -4,13 +4,14 @@
 //! begins and ends, so equal bodies are found again here, printed once and called.
 //!
 //! A long constant list that several `map`s or `filter`s read is printed once too, and named.
-use super::printer::{list_work, ListWork};
+use super::printer::list_work;
 use super::{entry, lower_ops, Checked, Entry, Helpers, Scope};
 use crate::plan::Plan;
 use exact_plan::asm::Expansion;
 use exact_plan::bytecode::Instruction;
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId};
-use std::collections::{BTreeMap, HashMap};
+use std::cell::LazyCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A body in the place where a call left it.
 #[derive(Clone)]
@@ -30,6 +31,7 @@ struct Body {
     ops: Vec<Instruction>,
     params: Vec<TypeKind>,
     result: TypeKind,
+    push_work: bool,
     /// The calls inside it, in order of their starts, an outer one before those inside it.
     calls: Vec<Call>,
 }
@@ -59,7 +61,7 @@ pub(crate) fn target(op: Opcode) -> bool {
 }
 
 /// Whether an operation reads nothing but its operands.
-fn closed(i: &Instruction) -> bool {
+fn closed(i: &Instruction, push: bool) -> bool {
     use Opcode::*;
     match i.op {
         Number | Bool | Str | None | Some | Unit | Field | Record | List | Add | Concat | Sub
@@ -69,14 +71,11 @@ fn closed(i: &Instruction) -> bool {
         }
         Call => Stdlib::from_wire(i.args[0] as u8).is_some_and(|f| {
             f == Stdlib::EncodeRouteSegment
+                || push && matches!(f, Stdlib::Stack | Stdlib::Top | Stdlib::Push)
                 || matches!(super::function(f), super::Disposition::Lowered(_))
         }),
         _ => false,
     }
-}
-
-fn same(a: &Instruction, b: &Instruction) -> bool {
-    (a.pc, a.op, a.args) == (b.pc, b.op, b.args) && a.number.to_bits() == b.number.to_bits()
 }
 
 fn calls_stdlib(ops: &[Instruction], f: Stdlib) -> bool {
@@ -86,7 +85,7 @@ fn calls_stdlib(ops: &[Instruction], f: Stdlib) -> bool {
 
 impl Body {
     /// `ops` as a body of its own. `None` if it reads anything but its parameters.
-    fn new(ops: &[Instruction], note: &Expansion, inner: &[Call]) -> Option<Self> {
+    fn new(ops: &[Instruction], note: &Expansion, inner: &[Call], push: bool) -> Option<Self> {
         let arity = note.params.len() as u64;
         let param = |op, id| (note.params.iter()).position(|p| (p.0, u64::from(p.1)) == (op, id));
         let base = u64::from(note.locals);
@@ -106,7 +105,7 @@ impl Body {
                     i.args[0] -= start as u64;
                 }
                 i.pc -= start;
-                closed(&i).then_some(i)
+                closed(&i, push).then_some(i)
             })
             .collect::<Option<_>>()?;
         body.push(Instruction {
@@ -131,14 +130,24 @@ impl Body {
             ops: body,
             params: note.params.iter().map(|p| p.2).collect(),
             result: note.result,
+            push_work: false,
             calls: outer_first(calls),
         })
     }
 
-    fn equals(&self, other: &Self) -> bool {
-        (&self.params, self.result) == (&other.params, other.result)
-            && self.ops.len() == other.ops.len()
-            && self.ops.iter().zip(&other.ops).all(|(a, b)| same(a, b))
+    fn compare(&self, other: &Self) -> std::cmp::Ordering {
+        // Compare the end first. Many functions start by reading the same parameters.
+        let key = |i: &Instruction| (i.op as u8, i.args, i.number.to_bits(), i.pc);
+        let left = self.ops.iter().rev().map(key);
+        let right = other.ops.iter().rev().map(key);
+        (self.ops.len(), self.result, &self.params, self.push_work)
+            .cmp(&(
+                other.ops.len(),
+                other.result,
+                &other.params,
+                other.push_work,
+            ))
+            .then_with(|| left.cmp(right))
     }
 
     /// A declared number or bool can come from an unchecked record field. Conversely,
@@ -159,11 +168,22 @@ fn outer_first(mut calls: Vec<Call>) -> Vec<Call> {
 }
 
 impl Bodies {
-    fn read(notes: &contract_lower::Expansions) -> Self {
+    fn read(plan: &Plan, notes: &contract_lower::Expansions) -> Self {
         let mut bodies = Self::default();
+        let actions = LazyCell::new(|| {
+            plan.actions
+                .iter()
+                .map(|a| plan.code(a.body))
+                .collect::<HashSet<_>>()
+        });
+        // Compare by body but assign numbers in discovery order. A caller needs the
+        // numbers of its callees before the page decides which functions to share.
+        let mut index = Vec::new();
         for (code, notes) in notes {
             let ops: Result<Vec<_>, _> = exact_plan::bytecode::instructions(code).collect();
             let Ok(ops) = ops else { continue };
+            let action = LazyCell::new(|| actions.contains(code.as_slice()));
+            let counted = LazyCell::new(|| ops.iter().any(super::printer::joins_lists));
             // A body is noted when it ends, so those inside it are the last ones found.
             let mut calls: Vec<Call> = Vec::new();
             for note in notes {
@@ -174,14 +194,28 @@ impl Bodies {
                 let last = ops.partition_point(|i| i.pc < end);
                 let slice = &ops[first..last];
                 let encodes_segment = calls_stdlib(slice, Stdlib::EncodeRouteSegment);
+                // Only count pushes in actions. A view can preview the same
+                // move but must print it inline outside the action's checks.
+                // Leave a wrapper around another call inline. If its arguments
+                // require the caller, it must not hide uses of the inner builder.
+                let push = encodes_segment
+                    && note.result == TypeKind::Record
+                    && inner == calls.len()
+                    && calls_stdlib(slice, Stdlib::Push)
+                    && *action;
                 // A function can compare a path and return an unchecked field.
                 // Sharing it would let typed() certify the field from its declared type.
-                if encodes_segment && note.result != TypeKind::String {
+                if encodes_segment && note.result != TypeKind::String && !push {
                     continue;
                 }
-                let Some(body) = Body::new(slice, note, &calls[inner..]) else {
+                let Some(mut body) = Body::new(slice, note, &calls[inner..], push) else {
                     continue;
                 };
+                // A push that spends list steps takes the action's counter.
+                // Count calls with and without that parameter separately.
+                if push && *counted {
+                    body.push_work = list_work(slice);
+                }
                 calls[inner..]
                     .iter_mut()
                     .for_each(|call| call.outer = false);
@@ -191,7 +225,7 @@ impl Bodies {
                     start,
                     end,
                     args: note.params.iter().map(|p| (p.0, u64::from(p.1))).collect(),
-                    body: bodies.intern(body),
+                    body: bodies.intern(body, &mut index),
                 });
             }
             bodies
@@ -201,12 +235,16 @@ impl Bodies {
         bodies
     }
 
-    fn intern(&mut self, body: Body) -> usize {
-        let known = self.all.iter().position(|known| known.equals(&body));
-        known.unwrap_or_else(|| {
-            self.all.push(body);
-            self.all.len() - 1
-        })
+    fn intern(&mut self, body: Body, index: &mut Vec<usize>) -> usize {
+        match index.binary_search_by(|&id| self.all[id].compare(&body)) {
+            Ok(at) => index[at],
+            Err(at) => {
+                let id = self.all.len();
+                index.insert(at, id);
+                self.all.push(body);
+                id
+            }
+        }
     }
 }
 
@@ -216,7 +254,8 @@ fn bodies<'a>(plan: &'a Plan) -> Option<&'a Bodies> {
         return None;
     }
     let notes = plan.expansions.filter(|notes| !notes.is_empty())?;
-    Some(plan.facts.view.fns.get_or_init(|| Bodies::read(notes)))
+    let fns = &plan.facts.view.fns;
+    Some(fns.get_or_init(|| Bodies::read(plan, notes)))
 }
 
 /// Whether a page prints `code` as script: an expression over constants is only in its markup.
@@ -236,9 +275,14 @@ fn count_calls(plan: &Plan, probe: &Plan, code: Code, calls: &[Call], prints: &m
     let mut uses = HashMap::new();
     let mut interpolates = false;
     let mut depth = 0;
-    if outer.clone().any(|call| call.encodes_segment) {
+    if let Some(last) = outer.clone().rfind(|call| call.encodes_segment) {
+        // Text made after the last route builder cannot reach it. Visit each derive in full.
+        let mut end = Some(last.end);
         crate::active::visit(plan, vec![code], |ops, _| {
-            interpolates |= calls_stdlib(ops, Stdlib::ToString);
+            let prefix = end
+                .take()
+                .map_or(ops, |end| &ops[..ops.partition_point(|i| i.pc < end)]);
+            interpolates |= calls_stdlib(prefix, Stdlib::ToString);
             for i in ops {
                 if matches!(
                     i.op,
@@ -285,7 +329,8 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
         let mut prints = vec![0usize; bodies.all.len()];
         // Measure each body with every call inside it printed as a call. The lengths and the
         // helpers that measuring selects stay out of the page.
-        let probe = plan.selection();
+        let mut probe = plan.selection();
+        probe.facts.mounted_refs = plan.facts.mounted_refs;
         let _ = probe
             .facts
             .shared_fns
@@ -308,12 +353,11 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
             let uses = prints[id];
             // A call without arguments is always printed in place.
             if uses > 1 && !body.params.is_empty() {
-                let length = function(&probe, bodies, id, ordered, ListWork::None)
-                    .map_or(0, |(name, _)| {
-                        probe.facts.printed_fns.borrow()[&name].definition.len()
-                    });
-                let call = "f00(),".len() + 2 * body.params.len();
-                let wrapper = "const f00=()=>;".len() + 2 * body.params.len();
+                let length = function(&probe, bodies, id, ordered, body.push_work)
+                    .map_or(0, |(_, f)| f.definition.len());
+                let args = 2 * body.params.len() + counter(body.push_work).len();
+                let call = "f00(),".len() + args;
+                let wrapper = "const f00=()=>;".len() + args;
                 if (uses - 1) * length.saturating_sub(wrapper) > wrapper + uses * call {
                     selected[id] = Some(count);
                     count += 1;
@@ -328,13 +372,11 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
     })
 }
 
-impl ListWork {
-    fn parameters(self) -> &'static str {
-        match self {
-            Self::None => "",
-            Self::Steps => "$step,",
-            Self::Callbacks => "$step,$each,",
-        }
+fn counter(counted: bool) -> &'static str {
+    if counted {
+        "$step,"
+    } else {
+        ""
     }
 }
 
@@ -344,11 +386,10 @@ fn function(
     bodies: &Bodies,
     id: usize,
     ordered: bool,
-    work: ListWork,
+    counted: bool,
 ) -> Option<(String, Function)> {
     let place = selected(plan).get(id).copied().flatten()?;
     let body = &bodies.all[id];
-    let counted = work != ListWork::None;
     let refuses = counted
         || ordered
             && body
@@ -408,7 +449,7 @@ fn function(
         .strip_prefix("(()=>")
         .and_then(|js| js.strip_suffix(")()"));
     let js = statements.filter(|_| refuses).unwrap_or(&js);
-    let counters = work.parameters();
+    let counters = counter(counted);
     let function = Function {
         definition: format!("const {name}=({counters}{params})=>{js};"),
         helpers: used,
@@ -430,9 +471,9 @@ fn typed(js: String, kind: TypeKind) -> Entry {
     }
 }
 
-/// Whether `scope` prints script that can read the page's shared functions and lists.
-fn shares(scope: &Scope) -> bool {
-    let analysis = scope.page
+/// Whether `scope` is running an analysis/probe pass rather than emitting page script.
+pub(super) fn is_analysis(scope: &Scope) -> bool {
+    scope.page
         || scope.alternatives
         || scope.string_choices
         || scope.finite_items
@@ -444,8 +485,12 @@ fn shares(scope: &Scope) -> bool {
         || scope.swatch.is_some()
         || scope.credential_alternatives.is_some()
         || scope.budget.is_some()
-        || scope.authored_data.enabled();
-    scope.shares_fns && !analysis
+        || scope.authored_data.enabled()
+}
+
+/// Whether `scope` prints script that can read the page's shared functions and lists.
+pub(super) fn shares(scope: &Scope) -> bool {
+    scope.shares_fns && !is_analysis(scope)
 }
 
 /// The calls that `code` holds, where `scope` prints them as calls.
@@ -480,12 +525,15 @@ impl Call {
         locals: &[Entry],
         ordered: bool,
         counted: bool,
-        each: &mut bool,
         traps: &mut bool,
     ) -> Checked<Option<(Entry, bool)>> {
         use std::fmt::Write;
         let bodies = bodies(plan).expect("a noted call");
         let body = &bodies.all[self.body];
+        // A router move must stay in the order of the caller's checks.
+        if self.encodes_segment && body.result == TypeKind::Record && !ordered {
+            return Ok(None);
+        }
         let mut args = String::new();
         let mut known = true;
         let mut projected = false;
@@ -512,20 +560,15 @@ impl Call {
             return Ok(None);
         }
         // The expanded body includes nested calls and all their list operations.
-        let work = if counted {
-            list_work(&body.ops)
-        } else {
-            ListWork::None
-        };
-        let Some((name, function)) = function(plan, bodies, self.body, ordered, work) else {
+        let counted = counted && list_work(&body.ops);
+        let Some((name, function)) = function(plan, bodies, self.body, ordered, counted) else {
             return Ok(None);
         };
-        *each |= work == ListWork::Callbacks;
         *traps |= function.traps;
         let helpers = &plan.facts.expr_helpers;
         helpers.set(helpers.get().union(function.helpers));
         Ok(Some((
-            typed(format!("{name}({}{args})", work.parameters()), body.result),
+            typed(format!("{name}({}{args})", counter(counted)), body.result),
             function.refuses,
         )))
     }
@@ -671,32 +714,773 @@ fn shared_calls(script: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The functions that `scripts` call, those that they call in turn, and the lists that these read.
-pub(crate) fn definitions(plan: &Plan, scripts: &[&str]) -> String {
-    let printed = plan.facts.printed_fns.borrow();
-    let mut definitions = BTreeMap::new();
-    let mut pending = scripts.to_vec();
-    while let Some(script) = pending.pop() {
-        if definitions.len() == printed.len() {
-            break;
+/// Return `true` iff `ident` is a valid interned const-table binding (`$ct_<hex>` or
+/// `$ct_<hex>_<digits>`).
+fn is_const_table_ident(ident: &str) -> bool {
+    let Some(rest) = ident.strip_prefix("$ct_") else {
+        return false;
+    };
+    let mut parts = rest.split('_');
+    let Some(hex) = parts.next() else {
+        return false;
+    };
+    if hex.len() != 12 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    match (parts.next(), parts.next()) {
+        (None, _) => true,
+        (Some(suffix), None) => !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()),
+        _ => false,
+    }
+}
+
+/// Visit every non-string, non-comment JS code span `(start, end)` in `script`, skipping
+/// single/double-quoted strings, regex literals, line/block comments, and template literal text
+/// while descending into `${...}` interpolations with balanced brace tracking.
+pub(crate) fn scan_js_code(script: &str, mut on_span: impl FnMut(usize, usize)) {
+    let bytes = script.as_bytes();
+    let mut i = 0usize;
+    let mut span_start = 0usize;
+    let mut tmpl_braces: Vec<usize> = Vec::new();
+    let flush = |start: usize, end: usize, cb: &mut dyn FnMut(usize, usize)| {
+        if end > start {
+            cb(start, end);
         }
-        for name in shared_calls(script).chain(list_names(script)) {
-            let Some(function) = printed.get(name) else {
+    };
+    let skip_template_text = |i: &mut usize, tmpl_braces: &mut Vec<usize>| {
+        while *i < bytes.len() {
+            if bytes[*i] == b'\\' {
+                *i = (*i + 2).min(bytes.len());
+            } else if bytes[*i] == b'`' {
+                *i += 1;
+                break;
+            } else if bytes[*i] == b'$' && *i + 1 < bytes.len() && bytes[*i + 1] == b'{' {
+                tmpl_braces.push(0);
+                *i += 2;
+                break;
+            } else {
+                *i += 1;
+            }
+        }
+    };
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' => {
+                flush(span_start, i, &mut on_span);
+                let quote = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i = (i + 2).min(bytes.len());
+                    } else if bytes[i] == quote {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+                span_start = i;
                 continue;
-            };
-            if definitions
-                .insert(name, function.definition.as_str())
-                .is_none()
-            {
-                pending.push(&function.definition);
+            }
+            b'`' => {
+                flush(span_start, i, &mut on_span);
+                i += 1;
+                skip_template_text(&mut i, &mut tmpl_braces);
+                span_start = i;
+                continue;
+            }
+            b'{' if !tmpl_braces.is_empty() => {
+                *tmpl_braces.last_mut().unwrap() += 1;
+                i += 1;
+                continue;
+            }
+            b'}' if !tmpl_braces.is_empty() => {
+                let depth = tmpl_braces.last_mut().unwrap();
+                if *depth > 0 {
+                    *depth -= 1;
+                    i += 1;
+                    continue;
+                }
+                flush(span_start, i, &mut on_span);
+                tmpl_braces.pop();
+                i += 1;
+                skip_template_text(&mut i, &mut tmpl_braces);
+                span_start = i;
+                continue;
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
+                flush(span_start, i, &mut on_span);
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                span_start = i;
+                continue;
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
+                flush(span_start, i, &mut on_span);
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+                span_start = i;
+                continue;
+            }
+            b'/' => {
+                // Skip JS regex literals (e.g. `/[!'()*]/g`) so quotes inside regex classes
+                // never desync string-literal scanning across the rest of the script.
+                let mut p = i;
+                while p > 0 && bytes[p - 1].is_ascii_whitespace() {
+                    p -= 1;
+                }
+                let regex_prev = p == 0 || {
+                    let prev = bytes[p - 1];
+                    if matches!(
+                        prev,
+                        b'(' | b','
+                            | b'='
+                            | b':'
+                            | b'['
+                            | b'!'
+                            | b'&'
+                            | b'|'
+                            | b'?'
+                            | b'{'
+                            | b'}'
+                            | b';'
+                            | b'~'
+                            | b'^'
+                            | b'+'
+                            | b'-'
+                            | b'*'
+                            | b'%'
+                            | b'<'
+                            | b'>'
+                    ) {
+                        true
+                    } else if prev.is_ascii_alphabetic() {
+                        let mut w = p;
+                        while w > 0
+                            && (bytes[w - 1].is_ascii_alphanumeric()
+                                || matches!(bytes[w - 1], b'_' | b'$'))
+                        {
+                            w -= 1;
+                        }
+                        matches!(
+                            &script[w..p],
+                            "return"
+                                | "case"
+                                | "throw"
+                                | "in"
+                                | "of"
+                                | "typeof"
+                                | "void"
+                                | "delete"
+                                | "new"
+                                | "else"
+                                | "do"
+                        )
+                    } else {
+                        false
+                    }
+                };
+                if regex_prev {
+                    let mut j = i + 1;
+                    let mut in_class = false;
+                    let mut closed = false;
+                    while j < bytes.len() && bytes[j] != b'\n' {
+                        match bytes[j] {
+                            b'\\' => j = (j + 2).min(bytes.len()),
+                            b'[' => {
+                                in_class = true;
+                                j += 1;
+                            }
+                            b']' => {
+                                in_class = false;
+                                j += 1;
+                            }
+                            b'/' if !in_class => {
+                                j += 1;
+                                closed = true;
+                                break;
+                            }
+                            _ => j += 1,
+                        }
+                    }
+                    if closed {
+                        flush(span_start, i, &mut on_span);
+                        while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                            j += 1;
+                        }
+                        i = j;
+                        span_start = i;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    flush(span_start, bytes.len(), &mut on_span);
+}
+
+/// Verify that `raw_js` is a closed JS literal whose only identifiers outside string literals
+/// are `null`, `true`, `false`, or `$ct_<hex>`. Prevents hoisted top-level `const $ct_*`
+/// declarations from ever capturing a function-local variable (e.g. `l0`, `l10`, `$v1`).
+pub(super) fn is_closed_const_literal(raw_js: &str) -> bool {
+    if raw_js.is_empty() {
+        return false;
+    }
+    let bytes = raw_js.as_bytes();
+    let mut ok = true;
+    scan_js_code(raw_js, |start, end| {
+        if !ok {
+            return;
+        }
+        let mut i = start;
+        while i < end {
+            let b = bytes[i];
+            if b.is_ascii_digit() {
+                i += 1;
+                while i < end && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                    i += 1;
+                }
+                if i < end && matches!(bytes[i], b'e' | b'E') {
+                    let mut j = i + 1;
+                    if j < end && matches!(bytes[j], b'+' | b'-') {
+                        j += 1;
+                    }
+                    if j < end && bytes[j].is_ascii_digit() {
+                        i = j + 1;
+                        while i < end && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    }
+                }
+                continue;
+            }
+            if b.is_ascii_alphabetic() || matches!(b, b'_' | b'$') || !b.is_ascii() {
+                let mut j = i;
+                while j < end {
+                    let ch = raw_js[j..end].chars().next().unwrap();
+                    if ch.is_alphanumeric() || matches!(ch, '_' | '$') {
+                        j += ch.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                let ident = &raw_js[i..j];
+                if !matches!(ident, "null" | "true" | "false") && !is_const_table_ident(ident) {
+                    ok = false;
+                    return;
+                }
+                i = j;
+                continue;
+            }
+            i += 1;
+        }
+    });
+    ok
+}
+
+/// Intern a closed JS string/list/record literal under a deterministic `$ct_<12hex>` binding
+/// stored in `plan.facts.printed_fns`, probing `_1`, `_2`, ... on hash collision.
+pub(super) fn intern_const_table(plan: &Plan, literal_js: &str) -> String {
+    #[cfg(test)]
+    if super::shared_fn_tests::IN_PLACE.get() {
+        return literal_js.to_owned();
+    }
+    if !is_closed_const_literal(literal_js) {
+        return literal_js.to_owned();
+    }
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(literal_js.as_bytes());
+    let base = format!(
+        "$ct_{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5]
+    );
+    let mut printed = plan.facts.printed_fns.borrow_mut();
+    for suffix in 0usize.. {
+        let name = if suffix == 0 {
+            base.clone()
+        } else {
+            format!("{base}_{suffix}")
+        };
+        let def = format!("const {name}={literal_js};");
+        match printed.get(&name) {
+            Some(existing) if !existing.definition.is_empty() && existing.definition == def => {
+                return name;
+            }
+            Some(_) => continue,
+            None => {
+                printed.insert(
+                    name.clone(),
+                    Function {
+                        definition: def,
+                        helpers: Helpers::default(),
+                        traps: false,
+                        refuses: false,
+                    },
+                );
+                return name;
             }
         }
     }
-    definitions.into_values().collect()
+    unreachable!()
+}
+
+pub(crate) fn shared_string(plan: &Plan, name: &str) -> Option<String> {
+    if !name.starts_with("$ct_") {
+        return None;
+    }
+    let printed = plan.facts.printed_fns.borrow();
+    let (_, rhs) = printed.get(name)?.definition.split_once('=')?;
+    let literal = rhs.strip_suffix(';')?;
+    literal.starts_with('"').then(|| literal.to_owned())
+}
+
+/// `script` with every shared literal written in its place.
+pub(crate) fn unshared(plan: &Plan, script: &str) -> String {
+    fn written(printed: &BTreeMap<String, Function>, script: &str) -> String {
+        let mut literals = HashMap::new();
+        for_each_const_table_ident(script, |_, name| {
+            let Some((name, function)) = printed.get_key_value(name) else {
+                return;
+            };
+            let (_, value) = function.definition.split_once('=').unwrap();
+            literals.insert(name.as_str(), written(printed, value.trim_end_matches(';')));
+        });
+        expand(script, &literals, |_, _| {})
+    }
+    written(&plan.facts.printed_fns.borrow(), script)
+}
+
+/// The size of `script` where its literals are written in place. A name hides the size of its
+/// literal, so a choice to write code more than once cannot go by the names.
+pub(crate) fn written_len(plan: &Plan, script: &str) -> usize {
+    unshared(plan, script).len()
+}
+
+/// Visit every `$ct_...` identifier token outside JS strings/comments/regexes in `script`.
+fn for_each_const_table_ident<'a>(script: &'a str, mut on_hit: impl FnMut(usize, &'a str)) {
+    if !script.contains("$ct_") {
+        return;
+    }
+    let bytes = script.as_bytes();
+    scan_js_code(script, |start, end| {
+        let mut i = start;
+        while i + 4 <= end {
+            if &bytes[i..i + 4] == b"$ct_" {
+                let before_ok = i == 0
+                    || !script[..i]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '.'));
+                if before_ok {
+                    let mut j = i + 4;
+                    while j < end && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                        j += 1;
+                    }
+                    if is_const_table_ident(&script[i..j])
+                        && !script[j..]
+                            .starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$'))
+                    {
+                        on_hit(i, &script[i..j]);
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+            i += 1;
+        }
+    });
+}
+
+/// Rewrite in one pass so a page with many uses only copies its text once.
+fn expand(
+    script: &str,
+    literals: &HashMap<&str, String>,
+    mut record: impl FnMut(usize, usize),
+) -> String {
+    if literals.is_empty() || !script.contains("$ct_") {
+        return script.to_owned();
+    }
+    let mut out = String::with_capacity(script.len());
+    let mut start = 0;
+    for_each_const_table_ident(script, |at, name| {
+        if let Some(value) = literals.get(name) {
+            out.push_str(&script[start..at]);
+            out.push_str(value);
+            start = at + name.len();
+            record(start, out.len());
+        }
+    });
+    out.push_str(&script[start..]);
+    out
+}
+
+/// Positions point between tokens. Only substitutions ending before a
+/// position contribute to the change in its byte offset.
+pub(crate) struct LiteralExpansion<'a> {
+    ends: Vec<(usize, usize)>,
+    literals: HashMap<&'a str, String>,
+}
+
+impl LiteralExpansion<'_> {
+    pub fn position(&self, at: usize) -> usize {
+        let count = self.ends.partition_point(|&(end, _)| end <= at);
+        match self.ends[..count].last() {
+            Some(&(before, after)) => after + (at - before),
+            None => at,
+        }
+    }
+
+    pub fn rewrite(&self, script: &mut String) {
+        if script.contains("$ct_") {
+            *script = expand(script, &self.literals, |_, _| {});
+        }
+    }
+}
+
+/// The bytes that a shared constant has to save. Compression removes most of a repeated literal
+/// but not a declaration, so a smaller saving can make the compressed page larger.
+const GAIN: usize = 64;
+
+pub(crate) fn definitions(
+    plan: &Plan,
+    script: &mut String,
+    adjust: impl FnOnce(&LiteralExpansion),
+) -> String {
+    let printed = plan.facts.printed_fns.borrow();
+    if printed.is_empty() {
+        return String::new();
+    }
+    let mut pending = vec![script.as_str()];
+    let mut definitions = BTreeMap::new();
+    let mut counts = HashMap::new();
+    while let Some(script) = pending.pop() {
+        let mut visit = |name: &str| {
+            let Some((key, function)) = printed.get_key_value(name) else {
+                return;
+            };
+            let def = function.definition.as_str();
+            if def.is_empty() {
+                return;
+            }
+            let name = key.as_str();
+            if definitions.insert(name, def).is_none() {
+                // Count references in the initializer, excluding the declaration.
+                pending.push(if name.starts_with("$ct_") {
+                    def.split_once('=').unwrap().1
+                } else {
+                    def
+                });
+            }
+        };
+        for name in shared_calls(script).chain(list_names(script)) {
+            visit(name);
+        }
+        for_each_const_table_ident(script, |_, name| {
+            *counts.entry(name).or_insert(0usize) += 1;
+            visit(name);
+        });
+    }
+
+    // A table can only refer to earlier interned literals. Visit dependencies
+    // first so each cost includes any children folded into its initializer.
+    fn order<'a>(
+        name: &'a str,
+        defs: &BTreeMap<&'a str, &'a str>,
+        seen: &mut HashSet<&'a str>,
+        tables: &mut Vec<(&'a str, &'a str)>,
+    ) {
+        let Some(def) = defs.get(name) else { return };
+        if !seen.insert(name) {
+            return;
+        }
+        let literal = def.split_once('=').unwrap().1.strip_suffix(';').unwrap();
+        for_each_const_table_ident(literal, |_, child| order(child, defs, seen, tables));
+        tables.push((name, literal));
+    }
+    let mut seen = HashSet::new();
+    let mut tables = Vec::new();
+    for &name in definitions.keys().filter(|k| k.starts_with("$ct_")) {
+        order(name, &definitions, &mut seen, &mut tables);
+    }
+    let mut out = String::new();
+    let mut literals = HashMap::new();
+    // Each script declares its own constants, so a number is enough.
+    let mut shared = 0;
+    for (name, literal) in tables {
+        let value = expand(literal, &literals, |_, _| {});
+        let uses = counts[name];
+        let short = format!("$k{shared}");
+        if uses * value.len() <= GAIN + 8 + value.len() + (uses + 1) * short.len() {
+            literals.insert(name, value);
+        } else {
+            use std::fmt::Write;
+            write!(out, "const {short}={value};").unwrap();
+            literals.insert(name, short);
+            shared += 1;
+        }
+    }
+    for (name, def) in definitions {
+        if !name.starts_with("$ct_") {
+            out.push_str(&expand(def, &literals, |_, _| {}));
+        }
+    }
+    if !literals.is_empty() {
+        let mut ends = Vec::new();
+        *script = expand(script, &literals, |before, after| {
+            ends.push((before, after))
+        });
+        adjust(&LiteralExpansion { ends, literals });
+    }
+    out
 }
 
 #[test]
 fn shared_calls_are_separate_names() {
     let script = "f0(g12(x)) + x.f1(x) + _g2(x) + $f0(x) + λg0(x) + f4g2(x) + g(x) + g3 (x)";
     assert_eq!(shared_calls(script).collect::<Vec<_>>(), ["f0", "g12"]);
+}
+
+#[test]
+fn definitions_emits_topological_const_tables() {
+    let compiled =
+        contract::compile("component App:\n  state x = 0\n  view:\n    text `${x}`\n").unwrap();
+    let plan = Plan::new(&compiled);
+    let inner = intern_const_table(
+        &plan,
+        r#""a long repeated constant string literal for testing""#,
+    );
+    let outer = intern_const_table(&plan, &format!("[{}]", [inner.as_str(); 20].join(",")));
+    plan.facts.printed_fns.borrow_mut().insert(
+        "f7".into(),
+        Function {
+            definition: format!("function f7(l0){{return {outer}[l0]}}"),
+            helpers: Helpers::default(),
+            traps: false,
+            refuses: false,
+        },
+    );
+    let mut script = format!("const r = [f7(0), f7(1), {outer}, {outer}];");
+    let defs = definitions(&plan, &mut script, |_| {});
+    let pos_inner = defs.find("const $k0=\"a long").expect("inner emitted");
+    let pos_outer = defs.find("const $k1=[$k0,").expect("outer emitted");
+    let pos_fn = defs.find("function f7(").expect("f7 emitted");
+    assert!(
+        pos_inner < pos_outer,
+        "inner const table must precede outer: {defs}"
+    );
+    assert!(pos_outer < pos_fn, "const tables must precede fns: {defs}");
+}
+
+#[test]
+fn inline_singleton_const_tables_keeps_repeated_and_inlines_singleton_outside_strings() {
+    let compiled =
+        contract::compile("component App:\n  state x = 0\n  view:\n    text `${x}`\n").unwrap();
+    let plan = Plan::new(&compiled);
+    let single = intern_const_table(
+        &plan,
+        r#"["only","used","once","in","code","long","enough"]"#,
+    );
+    let multi = intern_const_table(
+        &plan,
+        r#"["repeated","constant","array","used","multiple","times","in","this","script"]"#,
+    );
+    let protected = format!(r#"const pattern=/['"]{single}/;/* {single} */const t=`{single}`;"#);
+    let mut script = format!(
+        r#"{protected}const msg = "{single}"; const a = {single}; const b = [{multi}, {multi}, {multi}];"#
+    );
+    definitions(&plan, &mut script, |_| {});
+    assert!(script.starts_with(&protected));
+    assert!(
+        script.contains(&format!(r#"const msg = "{single}";"#)),
+        "quoted string untouched: {script}"
+    );
+    assert!(
+        script.contains(r#"const a = ["only","used","once","in","code","long","enough"];"#),
+        "singleton inlined: {script}"
+    );
+    assert_eq!(
+        script.matches("$k0").count(),
+        3,
+        "repeated table kept interned: {script}"
+    );
+}
+
+#[test]
+fn small_update_stays_inline_and_repeated_const_records_are_shared() {
+    let compiled = contract::compile(
+        r#"type Wide = {
+  f0: string,
+  f1: string,
+  f2: string,
+  f3: string,
+  f4: string,
+  f5: string,
+  f6: string,
+  f7: string,
+}
+component App:
+  state w = Wide(f0="alpha-long-val", f1="beta-long-val", f2="gamma-long-val", f3="delta-long-val", f4="epsilon", f5="zeta", f6="eta", f7="theta")
+  derive a = w with { f2: "changed" }
+  derive b = [
+    Wide(f0="alpha-long-val", f1="beta-long-val", f2="gamma-long-val", f3="delta-long-val", f4="epsilon", f5="zeta", f6="eta", f7="theta"),
+    Wide(f0="alpha-long-val", f1="beta-long-val", f2="gamma-long-val", f3="delta-long-val", f4="epsilon", f5="zeta", f6="eta", f7="theta"),
+  ]
+  view:
+    text `${a.f2} ${b.length}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope {
+        shares_fns: true,
+        ..Scope::default()
+    };
+    let js_a = super::lower(&plan, plan.derives[0].body, &scope).unwrap();
+    assert!(
+        !js_a.contains("$ru("),
+        "a single small update must not pay for the helper: {js_a}"
+    );
+    assert!(!super::Helper::RecordUpdate.needed(&plan));
+
+    let js_b = super::lower(&plan, plan.derives[1].body, &scope).unwrap();
+    assert!(
+        js_b.contains("$ct_"),
+        "expected interned $ct_ for repeated const records: {js_b}"
+    );
+}
+
+#[test]
+fn is_closed_const_literal_accepts_closed_and_rejects_free_vars() {
+    assert!(is_closed_const_literal(
+        r#"["a",true,false,null,1,(-1),1e+21,1.5e-3,$ct_0123456789ab,$ct_0123456789ab_1]"#
+    ));
+    assert!(is_closed_const_literal(r#"["l10","m48","$v1","items"]"#));
+    assert!(is_closed_const_literal(
+        r#""string with l10 and \"escaped\" quotes and m48""#
+    ));
+    assert!(is_closed_const_literal(r#"['single quoted l10 and m48']"#));
+
+    for bad in [
+        "",
+        r#"["a",l10,0]"#,
+        r#"["a",l0,0]"#,
+        r#"["a",$v1,0]"#,
+        r#"["a",s1,0]"#,
+        r#"["a",items,0]"#,
+        r#"["a",k,0]"#,
+        r#"["a",$list0,0]"#,
+        r#"["a",$ct_nothex,0]"#,
+        r#"["a",undefined,0]"#,
+    ] {
+        assert!(!is_closed_const_literal(bad), "expected reject: {bad}");
+    }
+
+    let compiled =
+        contract::compile("component App:\n  state x = 0\n  view:\n    text `${x}`\n").unwrap();
+    let plan = Plan::new(&compiled);
+    let unclosed = r#"["","","Autocomplete","subcategory",l10,0,0,1,(-1)]"#;
+    assert_eq!(intern_const_table(&plan, unclosed), unclosed);
+    assert!(
+        plan.facts.printed_fns.borrow().is_empty(),
+        "unclosed literal must not be inserted into printed_fns"
+    );
+}
+
+#[test]
+fn materialized_const_local_is_not_hoisted_into_const_table() {
+    let compiled = contract::compile(
+        r#"component App:
+  state a: string[][] = []
+  state b: string[][] = []
+  action run():
+    let x = ["short-one", "short-two"]
+    let y = [["prefix-padding-item-one", "prefix-padding-item-two"], x, x]
+    a = y
+    b = y
+  view:
+    text `${a.length} ${b.length}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope {
+        shares_fns: true,
+        turns: true,
+        ordered: true,
+        ..Scope::default()
+    };
+    let body = plan.actions[0].body;
+    let mut js = super::lower(&plan, body, &scope).unwrap();
+    let defs = definitions(&plan, &mut js, |_| {});
+    assert!(
+        js.contains("var l0="),
+        "expected materialized local l0 in lowered action: {js}"
+    );
+    assert!(
+        !defs.contains("l0"),
+        "top-level const tables must never reference local l0: {defs}"
+    );
+    for (name, func) in plan.facts.printed_fns.borrow().iter() {
+        if name.starts_with("$ct_") && !func.definition.is_empty() {
+            let rhs = func
+                .definition
+                .strip_prefix(&format!("const {name}="))
+                .and_then(|s| s.strip_suffix(';'))
+                .expect("const table syntax");
+            assert!(
+                is_closed_const_literal(rhs),
+                "const table {name} captured non-closed expression: {}",
+                func.definition
+            );
+        }
+    }
+    let harness = format!(
+        "{defs}\nconst $checkedList=(v)=>v;\nconst written={{}};\nconst write=(slot,v)=>{{written[slot]=v;}};\nfunction run(){{{js}}}\nrun();\nif(written[0].length!==3||written[1][2][1]!==\"short-two\")throw new Error(\"bad result\");\n"
+    );
+    crate::tests::run_js(&harness);
+}
+
+#[test]
+fn nested_singletons_leave_no_declarations() {
+    let compiled = contract::compile("component App:\n  view:\n    text \"x\"\n").unwrap();
+    let plan = Plan::new(&compiled);
+    let mut script = intern_const_table(
+        &plan,
+        r#""a long repeated constant string literal for testing""#,
+    );
+    for _ in 0..6 {
+        script = intern_const_table(
+            &plan,
+            &format!("[{script},0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]"),
+        );
+    }
+    definitions(&plan, &mut script, |_| {});
+    assert!(!script.contains("$ct_"), "{script}");
+}
+
+#[test]
+fn shared_strings_in_view_and_action_are_counted_together() {
+    let compiled = contract::compile("component App\n  view\n    text \"x\"\n").unwrap();
+    let plan = Plan::new(&compiled);
+    let once = intern_const_table(&plan, r#""a long string only used once in an action""#);
+    let both = intern_const_table(
+        &plan,
+        r#""a long string shared by the action and the view that pays for a binding""#,
+    );
+    let mut script =
+        format!("const view=()=>render({both});function action(){{write({once},{both},{both})}}");
+    let defs = definitions(&plan, &mut script, |_| {});
+    assert!(
+        defs.starts_with("const $k0=\"a long string shared"),
+        "{defs}"
+    );
+    assert!(!defs.contains("only used once"), "{defs}");
+    assert!(script.contains("only used once"));
 }

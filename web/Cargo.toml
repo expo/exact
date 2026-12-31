@@ -10,6 +10,9 @@ description = "Static Contract routes as documents and scoped fragments"
 worker-counts = []
 packed-toolchain = ["dep:exact-toolchain"]
 
+[build-dependencies]
+jobserver = "0.1.36"
+
 [dependencies]
 exact-color = { path = "../color" }
 exact-stdlib = { path = "../engine/stdlib" }
@@ -42,8 +45,11 @@ exact-engine-api = { path = "../engine/api" }
 exact-kernel-style = { path = "../kernel/style" }
 exact-motion = { path = "../motion" }
 exact-module-schema = { path = "../modules/schema" }
+exact-js-api = { path = "../js/api" }
 exact-js-ts-build = { path = "../js/ts-build" }
 exact-library-build = { path = "../app-library/build" }
+exact-library-session = { path = "../app-library/session", features = ["host-load"] }
+exact-slab = { path = "../app-library/slab", features = ["plan"] }
 exact-pkg-clipboard = { path = "../modules/packages/clipboard" }
 exact-plan = { path = "../plan" }
 exact-plan-analysis = { path = "../plan/analysis" }
@@ -81,6 +87,8 @@ name = "events"
 path = "tests/events.rs"
 
 [dev-dependencies]
+caltrain-schedule = { path = "../apps/caltrain/schedule" }
+exact-slab = { path = "../app-library/slab", features = ["plan", "test-golden"] }
 brotli = "9"
 contract-difftest = { path = "../semantics/difftest" }
 exact-canvas = { path = "../canvas" }

@@ -93,6 +93,21 @@ impl From<String> for AppleAccessError {
 pub(super) const CALLS: &str = "device.calls";
 use calls::PUSH;
 const LIVE_ACTIVITIES: &str = "device.live-activities";
+pub const ALARMS: &str = "device.alarms";
+pub const ALARM_PROVIDER: &str = "local/alarms";
+
+pub fn alarm_countdown(app: &Path, plan: &exact_plan::Plan) -> Result<bool, String> {
+    if !provider_ids(plan).any(|id| id == ALARM_PROVIDER) {
+        return Ok(false);
+    }
+    let schema = interface(app, ALARM_PROVIDER)?;
+    let grants = &schema.slices[0].grants;
+    if !capabilities(grants).any(|name| name == ALARMS) {
+        return Ok(false);
+    }
+    apple_access(app, ALARM_PROVIDER, Target::Ios, grants).map_err(|e| e.message)?;
+    Ok(true)
+}
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push from the local provider. Use callEvents from @exact/calls. \
     Keep device.calls on the iOS transport.";
@@ -433,12 +448,47 @@ fn background_modes(manifest: &Value) -> &[Value] {
 pub const REMOTE_NOTIFICATION: &str = "remote-notification";
 
 pub fn ios_remote_notification(manifest: &Value, plan: &exact_plan::Plan) -> Result<bool, String> {
-    let event = super::push_messages(plan);
-    if event && !approves(manifest, "notifications.push") {
+    let Some(event) = super::notification_event(plan, PUSH_MESSAGE) else {
+        return Ok(
+            requests_remote_notification(manifest) && approves(manifest, "notifications.push")
+        );
+    };
+    if !approves(manifest, "notifications.push") {
         return Err("Add notifications.push to app.json grants or remove pushmessage.".into());
     }
-    Ok(event
-        || (requests_remote_notification(manifest) && approves(manifest, "notifications.push")))
+    if !requests_remote_notification(manifest) {
+        return Err("Add remote-notification to host.ios.backgroundModes in app.json or remove pushmessage.".into());
+    }
+    // Contract inlines helpers that send. Reply handlers run in a later turn,
+    // outside the range of sends the delegate can wait for.
+    let sends = |action| {
+        exact_plan::bytecode::instructions_of(plan.code_at(plan.action(action).body))
+            .flatten()
+            .filter(|step| step.op == exact_plan::Opcode::Send)
+            .map(|step| {
+                (
+                    step.args[0] as usize,
+                    plan.str(exact_plan::StrId(step.args[1] as u32)),
+                )
+            })
+    };
+    for (index, name) in sends(event.action) {
+        if plan.fetch_named(name).is_none()
+            && plan.module_named(name).is_none()
+            && !exact_plan::host_owned_source(name)
+        {
+            return Err(format!("pushmessage cannot send to `{name}` before a window opens. Use a declared HTTP source or move this send to a window action."));
+        }
+        for (when, action) in [
+            ("then", plan.mutations[index].then),
+            ("on failed", plan.failure_action(index)),
+        ] {
+            if let Some((_, next)) = action.and_then(|id| sends(id).next()) {
+                return Err(format!("pushmessage cannot wait for `{next}` in the `{when}` handler after `{name}`. Send it in the push action or move it to a window action."));
+            }
+        }
+    }
+    Ok(true)
 }
 
 pub fn requests_remote_notification(manifest: &Value) -> bool {
@@ -597,14 +647,21 @@ pub fn apple_access(
         let name = approved_capability(&manifest, id, grant)?;
         if let Some(group) = install::group_id(name) {
             let host = target.as_str();
-            if !manifest["host"][host]["appGroups"]
-                .as_array()
-                .is_some_and(|ids| ids.iter().any(|id| id == group))
-            {
+            let entries = manifest["host"][host]["appGroups"].as_array();
+            let named = entries
+                .into_iter()
+                .flatten()
+                .find(|entry| *entry == group || target == Target::Ios && entry["id"] == group);
+            let Some(entry) = named else {
                 return Err(format!(
                     "{id} needs {name}. Add \"{group}\" to host.{host}.appGroups in app.json, for example \"appGroups\": [\"{group}\"]."
                 )
                 .into());
+            };
+            if let Some(owner) = entry["module"].as_str().filter(|owner| *owner != id) {
+                return Err(format!(
+                    "host.ios.appGroups assigns {group} to {owner}, but {id} requires {name}. Set module to {id} or remove the requirement."
+                ).into());
             }
         }
 
@@ -870,13 +927,7 @@ pub fn apple_provider(
                 include_bytes!("../../../registry/declarations/calls.json"),
             ),
             login_item::PACKAGE_ID => login_item::provider(plan, id),
-            vision::PACKAGE_ID => linked_slice(
-                plan,
-                id,
-                vision::schema(),
-                vision::CALLS,
-                include_bytes!("../../../registry/declarations/vision.json"),
-            ),
+            vision::PACKAGE_ID => vision::linked(plan, id),
             dictionary::PACKAGE_ID => dictionary_provider(plan, id),
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
             local_network::PACKAGE_ID => local_network_provider(plan, id, local_network_schema()),
@@ -934,10 +985,12 @@ pub fn apple_provider(
         let mut allowed: Vec<(&str, &[&str])> =
             vec![("local", &[SCHEDULE]), ("dismiss", &[CANCEL]), BADGE];
         if target == Target::Ios {
-            allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE]));
+            allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE, PUSH_SUBSCRIPTION]));
         }
         allowed.push(("settings", &[NOTIFICATION_SETTINGS]));
-        let schema = linked_slice(
+        allowed.push(("status", &[STATUS]));
+        allowed.push(("permission", &[REQUEST_PERMISSION]));
+        let mut schema = linked_slice(
             plan,
             id,
             notification_schema(),
@@ -945,17 +998,33 @@ pub fn apple_provider(
             include_bytes!("../../../registry/declarations/notifications.json"),
         )?;
         let folder = root.join("modules/packages/notifications/swift");
+        let actions = reminds_with(plan, REMINDER_ACTIONS);
+        if !actions {
+            omit_reminder_actions(&mut schema);
+        }
         let calls = |name| schema.operations.iter().any(|op| op.name == name);
         let mut sources = if calls(SCHEDULE) {
             vec![folder.join("ExactNotifications.swift")]
         } else {
             vec![folder.join("PushOnly.swift")]
         };
+        if actions {
+            sources.push(folder.join("NotificationActions.swift"));
+        }
         if hears_reminders(plan).is_some() {
             sources.push(folder.join("ReminderShows.swift"));
         }
         if calls(SCHEDULE) || calls(SUBSCRIBE) {
             sources.push(folder.join("NotificationPath.swift"));
+        }
+        if calls(STATUS) || calls(REQUEST_PERMISSION) {
+            sources.push(folder.join("Permission.swift"));
+        }
+        if calls(STATUS) {
+            sources.push(folder.join("NotificationStatus.swift"));
+        }
+        if calls(REQUEST_PERMISSION) {
+            sources.push(folder.join("RequestPermission.swift"));
         }
         if calls(NOTIFICATION_SETTINGS) {
             sources.push(folder.join("SettingsProvider.swift"));
@@ -1068,21 +1137,8 @@ pub fn apple_provider(
     }
     let mut access = apple_access(app, &schema.package_id, target, &grants)?;
     if schema.package_id == vision::PACKAGE_ID {
-        use exact_grants::{Grant, GrantSet};
-        let manifest = release::read_manifest(app)?;
-        for line in grant_lines(&manifest).filter(|line| !line.contains(['\r', '\n'])) {
-            let Ok(set) = GrantSet::parse(line) else {
-                continue;
-            };
-            for grant in set.iter() {
-                let Grant::FsRead(prefix) = grant else {
-                    continue;
-                };
-                let parts = prefix.components();
-                if parts[0] == "app:" {
-                    access.names.push(format!("fs.read {}", parts.join("/")));
-                }
-            }
+        for folder in vision::folders(app)? {
+            access.names.push(format!("fs.read {folder}"));
         }
         access.names.sort_unstable();
         access.names.dedup();

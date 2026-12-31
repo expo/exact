@@ -96,7 +96,14 @@ pub enum TermInput {
     Key(Key),
     Mouse(MouseEvent),
     Paste(String),
-    CursorPos { row: usize, col: usize },
+    CursorPos {
+        row: usize,
+        col: usize,
+    },
+    /// The terminal's answer about its background color (`OSC 11`).
+    Background {
+        dark: bool,
+    },
 }
 
 /// Maximum buffered bytes for one bracketed paste payload.
@@ -265,6 +272,20 @@ fn format_modified(base: &str, mods: u16) -> Key {
     }
     parts.push(base);
     Key::Chord(parts.join("+"))
+}
+
+/// Whether an `rgb:RRRR/GGGG/BBBB` color, with 1 to 4 digits for each channel, is dark.
+fn is_dark(color: &[u8]) -> Option<bool> {
+    let color = std::str::from_utf8(color).ok()?.strip_prefix("rgb:")?;
+    let mut channels = color.split('/').map(|digits| {
+        let value = u16::from_str_radix(digits, 16).ok()?;
+        Some(f32::from(value) / ((1u32 << (digits.len().min(4) * 4)) - 1) as f32)
+    });
+    let mut luma = 0.0;
+    for weight in [0.2126, 0.7152, 0.0722] {
+        luma += weight * channels.next()??;
+    }
+    channels.next().is_none().then_some(luma < 0.5)
 }
 
 // SS3 and CSI share these final bytes. R also ends a CSI cursor position report.
@@ -461,7 +482,12 @@ impl vte::Perform for State {
         }
     }
 
-    fn osc_dispatch(&mut self, _params: &[&[u8]], bell_terminated: bool) {
+    fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
+        if let ([b"11", color], false) = (params, self.pasting) {
+            if let Some(dark) = is_dark(color) {
+                self.out.push(TermInput::Background { dark });
+            }
+        }
         // vte ends the OSC on ESC and dispatches the trailing backslash separately.
         self.prefix = (!bell_terminated).then_some(Prefix::OscTerminator);
     }

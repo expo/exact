@@ -1127,6 +1127,17 @@ component App:
 }
 
 #[test]
+#[ignore = "validates a window command, shortcut and submenu in two offscreen AppKit windows"]
+fn toolbar_commands_follow_the_key_window_and_its_dialogs() {
+    dialog_keys_window(
+        "ToolbarCommands",
+        false,
+        include_str!("toolbar-inspector.contract"),
+        include_str!("ToolbarInspectorMenu.swift"),
+    );
+}
+
+#[test]
 #[ignore = "exercises the Message submenu in the AppKit menu bar offscreen"]
 fn message_submenu() {
     dialog_keys_window(
@@ -1184,6 +1195,31 @@ fn message_submenu_links_require_a_placed_menu_opener() {
             "{change}"
         );
     }
+    let page = include_str!("page.contract");
+    assert!(links_for(page).contains("func beginPageMenu("));
+    assert!(!links_for(&page.replace("role=\"menu\"", "")).contains("func beginPageMenu("));
+    // A styled button and one with children are boxes, not the platform's own button.
+    for button in [
+        r#"button "Sort" popovertarget="sort" appearance="none""#,
+        "button popovertarget=\"sort\":\n        row:\n          text \"Sort\"",
+    ] {
+        for (panel, selected) in [
+            (r#"popover="auto""#, true),
+            (r#"popover="hint""#, true),
+            (r#"popover="manual""#, false),
+            (r#"popover="manual" closedby="any""#, true),
+            (r#"popover="auto" closedby="none""#, false),
+        ] {
+            let source = format!(
+                "component App:\n  state picked = false\n  action pick:\n    picked = true\n  view:\n    column:\n      {button}\n      column id=\"sort\" {panel} role=\"menu\":\n        button \"Name\" press=pick\n"
+            );
+            assert_eq!(
+                links_for(&source).contains("func beginPageMenu("),
+                selected,
+                "{source}"
+            );
+        }
+    }
     let both = source.replace(
         r#"popovertarget="folders""#,
         r#"popovertarget="folders" commandfor="message-menu" command="hide-popover""#,
@@ -1225,4 +1261,44 @@ fn popover_source_rect() {
         run_window(&home, "WordPopover", ["--exact-background"]);
         run_window(&home, "WordPopover", []);
     }
+}
+
+#[test]
+#[ignore = "tracks a page menu in an AppKit window"]
+fn page_menu() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("page.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"name":"PageMenu","app":{"id":"com.example.repro","name":"PageMenu"}}"#,
+    )
+    .unwrap();
+    let home = build_window_fixture(
+        app.path(),
+        &workspace_root().join("target/macos-page-menu"),
+        "PageMenu",
+        include_str!("PageMenuWindow.swift"),
+        WindowMode::Visible,
+    );
+    run_window(&home, "PageMenu", ["--exact-background"]);
+    let result = super::launch_window(home.path(), "PageMenu", []);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{stderr}");
+    let warnings: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("exact-macos: using a popover because "))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            r#"Card Options → Autoplay has multiple images. Use role="menuitemcheckbox" and aria-checked for the checkmark."#,
+            "Blocked → Closed cannot open its menu.",
+            "Details → Keep this explanation is custom content. Use a button for a menu item.",
+        ],
+        "{stderr}"
+    );
 }

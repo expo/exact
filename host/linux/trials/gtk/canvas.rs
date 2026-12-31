@@ -9,6 +9,7 @@ use crate::{
 };
 use backend::{Backend, Surface};
 use exact_core_engine::{
+    terminal_menus::{Binding, Menus},
     CanvasBinding, CoreDrawing, CoreEngine, DrawingCapability, HostInputs, TerminalCompanion,
 };
 use exact_engine_api::{
@@ -76,7 +77,7 @@ impl Http for Pages {
 #[path = "activation.rs"]
 mod activation;
 
-struct Session<P> {
+struct Session<P, C = crate::live::Queries> {
     #[cfg(all(
         feature = "signed-live",
         feature = "signed-network",
@@ -94,7 +95,7 @@ struct Session<P> {
     size: (u32, u32),
     #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
     probe: Option<crate::live::Probe>,
-    queries: crate::live::Queries,
+    queries: C,
     pending: HashMap<u64, DrawingCapability>,
     mail: Arc<Mailbox>,
     worker: DrawCarrier<DrawingCapability>,
@@ -106,6 +107,9 @@ struct Session<P> {
     display: TerminalCompanion,
     media: Option<Box<crate::host::Media>>,
     nav: Navigation,
+    menus: Menus,
+    /// The menu to open or close once the scene that its button's action leaves is applied.
+    asked: Option<Binding>,
     fields: FieldEvents,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -271,6 +275,7 @@ fn launch<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         dev: false,
         name,
         plan,
+        hint_delays: Default::default(),
         file,
         drawers: roster,
         providers,
@@ -291,6 +296,8 @@ fn launch<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         installed: None,
         #[cfg(feature = "drawing-activities")]
         commands: None,
+        #[cfg(feature = "app-code")]
+        app_code: None,
     };
     present(
         ready,
@@ -310,6 +317,7 @@ struct Ready {
     dev: bool,
     name: String,
     plan: exact_plan::Plan,
+    hint_delays: [Option<u16>; 2],
     file: PathBuf,
     drawers: Vec<(String, usize)>,
     providers: BTreeSet<String>,
@@ -328,6 +336,8 @@ struct Ready {
     active: Option<updates::live::drawing::Active>,
     #[cfg(feature = "drawing-activities")]
     commands: Option<commands::Policy>,
+    #[cfg(feature = "app-code")]
+    app_code: Option<(PathBuf, [u8; 32], bool)>,
 }
 
 #[cfg(feature = "drawing-activities")]
@@ -477,6 +487,114 @@ pub fn installed_vulkan_page_with_hosts<
     )
 }
 
+#[cfg(all(feature = "vulkan-canvas", feature = "app-code"))]
+pub fn installed_vulkan_app_code<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
+    checksum: &[u8; 32],
+    scale: impl Into<BackingScale>,
+    make: impl Fn() -> (D, Option<Box<dyn Projector<P>>>),
+) -> Result<(), String> {
+    installed_vulkan_app_code_with_hosts(checksum, scale, buttons(make))
+}
+
+#[cfg(all(feature = "vulkan-canvas", feature = "app-code"))]
+pub fn installed_vulkan_app_code_with_hosts<
+    D: DrawingSource + Send + 'static,
+    P: Into<Motion> + 'static,
+>(
+    checksum: &[u8; 32],
+    scale: impl Into<BackingScale>,
+    make: impl Fn() -> (D, Hosts<P>),
+) -> Result<(), String> {
+    vulkan::verify()?;
+    installed_with_app_code(
+        checksum,
+        scale.into(),
+        make,
+        api::activity::Drawing::decode_app_code,
+        vulkan::factory,
+    )
+}
+
+#[cfg(all(feature = "page-activities", feature = "app-code"))]
+pub fn installed_vulkan_page_app_code<
+    D: DrawingSource + Send + 'static,
+    P: Into<Motion> + 'static,
+>(
+    checksum: &[u8; 32],
+    scale: impl Into<BackingScale>,
+    make: impl Fn() -> (D, Option<Box<dyn Projector<P>>>),
+) -> Result<(), String> {
+    installed_vulkan_page_app_code_with_hosts(checksum, scale, buttons(make))
+}
+
+#[cfg(all(feature = "page-activities", feature = "app-code"))]
+pub fn installed_vulkan_page_app_code_with_hosts<
+    D: DrawingSource + Send + 'static,
+    P: Into<Motion> + 'static,
+>(
+    checksum: &[u8; 32],
+    scale: impl Into<BackingScale>,
+    make: impl Fn() -> (D, Hosts<P>),
+) -> Result<(), String> {
+    vulkan::verify()?;
+    installed_with_app_code(
+        checksum,
+        scale.into(),
+        make,
+        api::activity::Drawing::decode_page_app_code,
+        vulkan::factory,
+    )
+}
+
+#[cfg(all(feature = "drawing-activities", feature = "app-code"))]
+fn installed_with_app_code<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
+    checksum: &[u8; 32],
+    scale: BackingScale,
+    make: impl Fn() -> (D, Hosts<P>),
+    decode: fn(&api::activity::Drawing, &[u8], &[u8; 32]) -> Result<api::activity::Local, String>,
+    painter: impl Fn() -> Result<Factory, String> + Send + Copy + 'static,
+) -> Result<(), String> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let (entry, args) = LaunchUrl::split(&args)?;
+    let (verify, dev) = match args {
+        [] => (false, false),
+        [arg] if arg == "--verify" => (true, false),
+        [arg] if arg == "--dev" && cfg!(debug_assertions) => (false, true),
+        [arg] if arg == "--protocol" => {
+            println!("{}", api::Provider::DrawingActivities.protocol());
+            return Ok(());
+        }
+        _ => return Err("expected --protocol, --verify or no arguments".into()),
+    };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(exe.with_file_name("app.exact")).map_err(|e| e.to_string())?;
+    let lib_path = exe.with_file_name(api::app_code::FILE);
+    loop {
+        let (data, hosts) = make();
+        let drawing = roster(&data, &hosts);
+        let local = decode(&drawing, &bytes, checksum)?;
+        if local.plan.app_id != data.app_id() {
+            return Err("the drawing source belongs to another app".into());
+        }
+        let code = local
+            .app_code
+            .as_ref()
+            .ok_or("missing compiled app code metadata")?;
+        code.check(&lib_path)?;
+        let digest = code.digest_bytes()?;
+        let http = cfg!(feature = "app-code-http") && code.http;
+        if verify {
+            return Ok(());
+        }
+        entry.admit(&local.plan)?;
+        let mut ready = installed_ready(local, drawing, PathBuf::new(), entry.clone(), dev)?;
+        ready.app_code = Some((lib_path.clone(), digest, http));
+        if present(ready, data, scale, painter, hosts)? == Exit::Closed {
+            return Ok(());
+        }
+    }
+}
+
 #[cfg(feature = "drawing-activities")]
 fn installed_with<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
     checksum: &[u8; 32],
@@ -566,6 +684,7 @@ fn installed_ready(
         commands: Some(commands::Policy::read(&local.plan)),
         name: local.name,
         plan: local.plan,
+        hint_delays: local.hint_delays,
         file,
         drawers: drawing.drawers,
         providers: drawing
@@ -585,6 +704,8 @@ fn installed_ready(
             feature = "vulkan-canvas"
         ))]
         active: None,
+        #[cfg(feature = "app-code")]
+        app_code: None,
     })
 }
 
@@ -716,7 +837,7 @@ fn run_turns(engine: &mut CoreDrawing) -> Result<(), String> {
     Ok(())
 }
 
-impl<P: Into<Motion> + 'static> Session<P> {
+impl<P: Into<Motion> + 'static, C: Calls> Session<P, C> {
     fn resize(&mut self, w: i32, h: i32) -> Result<(), String> {
         let size = worker::dimensions(w, h)?;
         if size != self.size {
@@ -736,6 +857,8 @@ impl<P: Into<Motion> + 'static> Session<P> {
     }
 
     fn pump(&mut self) -> Result<(), String> {
+        #[cfg(feature = "app-code")]
+        self.queries.poll();
         run_turns(&mut self.engine)?;
         for entry in self.mail.take(true) {
             if let Mail::Called(key, value) = entry {
@@ -805,6 +928,10 @@ impl<P: Into<Motion> + 'static> Session<P> {
             if let Some(attempt) = &mut self.attempt {
                 attempt.issued(key, &call.source);
             }
+            #[cfg(feature = "app-code")]
+            let Some(answer) = self.queries.call_bytes(&call.source, &call.args, answer) else {
+                continue;
+            };
             self.queries.call(&call.source, &args, answer);
         }
         self.retire.extend(self.engine.take_draw_retirements());
@@ -841,6 +968,9 @@ impl<P: Into<Motion> + 'static> Session<P> {
         };
         let Some(frame) = frame else {
             self.dirty |= crate::host::Media::follow(&mut self.media, &self.engine)?;
+            if !self.engine.image_scene_pending() {
+                self.show_asked();
+            }
             return Ok(());
         };
         self.scene.apply(&frame.scene)?;
@@ -879,10 +1009,60 @@ impl<P: Into<Motion> + 'static> Session<P> {
         if let Some(attempt) = &mut self.attempt {
             attempt.drawn |= !frame.drawings.is_empty();
         }
-        self.nav = Navigation::read(&self.scene, &self.display, Default::default());
+        let nav = Navigation::read(&self.scene, &self.display, Default::default());
+        if (nav.visit, &nav.panels) != (self.nav.visit, &self.nav.panels) {
+            self.menus.dismiss(0);
+            self.menus.hint = None;
+        }
+        self.nav = nav;
+        self.menus.refresh(&self.scene, &self.display, |n| {
+            self.nav.covered(&self.scene, n)
+        });
+        self.show_asked();
         self.ack = Some(frame.acknowledgement);
         self.dirty = true;
         Ok(())
+    }
+
+    /// Press a button. A menu that it names waits for the scene that the button's action leaves.
+    fn press(&mut self, t: Target, event: Event) {
+        let meta = self.display.nodes.get(&t.node);
+        let Some(meta) = meta.filter(|m| m.popover.is_some()) else {
+            return self.post(t, event);
+        };
+        let acts = meta.has_press;
+        let open = &self.menus.stack;
+        let menu = self.display.menu_binding(&self.scene, t.node, open, |n| {
+            self.nav.covered(&self.scene, n)
+        });
+        let Some(menu) = menu else {
+            return;
+        };
+        if !acts {
+            self.menus.activate(menu);
+            self.dirty = true;
+            return;
+        }
+        let _ = self.engine.take_prevented();
+        self.post(t, event);
+        if self.engine.run() == Verdict::Accepted && !self.engine.take_prevented() {
+            self.asked = Some(menu);
+        }
+    }
+
+    /// Open or close the menu asked for, if its button still names it.
+    fn show_asked(&mut self) {
+        let Some(asked) = self.asked.take() else {
+            return;
+        };
+        let open = &self.menus.stack;
+        let next = self.display.rebind(&self.scene, &asked, open, |n| {
+            self.nav.covered(&self.scene, n)
+        });
+        if let Some(menu) = next.filter(|next| next.same_menu(&asked)) {
+            self.menus.activate(menu);
+            self.dirty = true;
+        }
     }
 }
 
@@ -900,20 +1080,22 @@ fn projection_canvas<'a>(
     Ok((!nav.covered(scene, binding.node)).then_some(canvas))
 }
 
-impl<P: Into<Motion> + 'static> Backend for Session<P> {
+impl<P: Into<Motion> + 'static, C: Calls> Backend for Session<P, C> {
     fn surface(&self) -> Surface<'_> {
         Surface {
             view: View {
                 plan: self.engine.plan(),
                 snapshot: &self.scene,
                 companion: &self.display,
-                menus: None,
+                menus: Some(&self.menus),
                 scroll: &self.scroll,
                 focus: None,
                 caret: None,
                 typed: &self.typed,
                 pictures: &self.pictures,
                 size: self.size,
+                #[cfg(feature = "custom-sidebar")]
+                sidebar_host: None,
             },
             sampling: Default::default(),
             joins_press: false,
@@ -1102,8 +1284,24 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
             }
             #[cfg(feature = "guest-trial")]
             Action::Message(value) => value.apply(&mut self.engine)?,
-            Action::Click(t, release) => self.post(t, release.press(t.node)),
-            Action::Press(t) => self.post(t, Event::Press { node: t.node }),
+            Action::Click(t, release) | Action::Menu(t, _, Some(release)) => {
+                self.press(t, release.press(t.node));
+            }
+            Action::Press(t) | Action::Menu(t, _, None) => {
+                self.press(t, Event::Press { node: t.node });
+            }
+            Action::Dismiss(_, _, depth) => {
+                self.menus.dismiss(depth);
+                self.dirty = true;
+            }
+            Action::Hint(opener) => {
+                let hint = opener.and_then(|t| {
+                    self.display
+                        .hint_binding(&self.scene, t.node, |n| self.nav.covered(&self.scene, n))
+                });
+                self.menus.hint = hint.map(Box::new);
+                self.dirty = true;
+            }
             Action::Scroll(t, position) => {
                 self.engine.post(Event::Scroll {
                     node: t.node,
@@ -1232,14 +1430,14 @@ impl FieldEvents {
             {
                 engine.dispatch_display_key(Some(t.node), None, &key, None, locks)?;
             }
-            Action::Hover(t, over)
+            Action::Hover(t, over, mouse)
                 if current(t)
                     && display
                         .nodes
                         .get(&t.node)
                         .is_some_and(|m| m.has_hover && !m.pointer_ignored) =>
             {
-                engine.terminal_hover(t.node, over)?;
+                engine.terminal_hover(t.node, over, mouse.as_deref())?;
             }
             Action::Intersect(t, seen) if current(t) => {
                 engine.terminal_intersect(t.node, seen.inside, seen.ratio)?;
@@ -1265,7 +1463,7 @@ impl Display {
             if let Some(name) = field_key(key, mods) {
                 let locks = keys
                     .current_event()
-                    .map_or(0, |event| native::aim::locks(&event));
+                    .map_or(0, |event| native::aim::locks(event.seat()));
                 let _ = tx.send(Action::FieldKey(target, name, locks));
             }
             glib::Propagation::Proceed

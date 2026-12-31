@@ -212,6 +212,10 @@ pub(crate) fn runtime(
         ("settings", settings),
         ("source-host", host),
         ("module-login", plan.facts.modules.account_sources),
+        (
+            "shown",
+            crate::modules::shows_picked(plan) || crate::modules::plays_clips(plan),
+        ),
         ("partition", settings || host),
         ("development", plan.facts.development),
         ("views", views),
@@ -268,7 +272,7 @@ pub(crate) fn runtime(
     // The action can copy a private reply before it asks to change the login.
     // Discard that turn's buffered writes while keeping later navigation live.
     if plan.fetch_named("exactSignIn").is_some() || plan.fetch_named("exactSignOut").is_some() {
-        template.before("for(const [i,v]of edits)", "if(!accountLeaving(true))")?;
+        template.before("if(edits.length)", "if(!accountLeaving(true))")?;
     }
     template.patch("credentials:'omit'", "credentials:'same-origin'")?;
     if !plan.resources.is_empty() {

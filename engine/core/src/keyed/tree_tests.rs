@@ -533,6 +533,7 @@ fn nearby_collections_share_a_page_but_keep_their_generations() {
 
 #[test]
 fn prepared_width_can_be_cleared_on_one_sibling() {
+    use crate::scene_delta::StringProperty::ImageSource;
     use crate::style_ir::{StyleOperand, StylePropId as P, StyleValue};
     let mut s = CoreSession::new(1);
     s.set_layout_driver(Some(Box::new(
@@ -563,18 +564,39 @@ fn prepared_width_can_be_cleared_on_one_sibling() {
         children: vec![],
     };
     let writes = core::cell::Cell::new(0);
-    let roles = core::cell::Cell::new(0);
+    let metadata = core::cell::Cell::new(0);
     let mut item = node("child", Some(8));
+    item.kind = LayoutKind::Image;
+    item.fields.insert(0, (Field::String(ImageSource), Some(3)));
     item.fields.extend([
         (Field::Role, Some(2)),
+        (Field::HostStyle(3), Some(9)),
         (Field::Style(P::HEIGHT, true), Some(7)),
     ]);
+    let mut other = item.clone();
+    other.row.key = "other".into();
+    other.fields[0].1 = Some(4);
     let mut original = item.fields.clone();
     let publish = |field: Field, t: &mut Turn<'_>, id, value: Option<&i32>| {
+        if field == Field::String(ImageSource) {
+            let source = match value {
+                Some(3) => "photo",
+                Some(4) => "portrait",
+                _ => unreachable!(),
+            };
+            return t.set_string_property(id, ImageSource, source);
+        }
         if field == Field::Role {
             assert_eq!(value, Some(&2));
-            roles.set(roles.get() + 1);
+            assert_eq!(metadata.get() % 2, 0);
+            metadata.set(metadata.get() + 1);
             return t.set_role(id, value.map(|v| *v as u32));
+        }
+        if let Field::HostStyle(ordinal) = field {
+            assert_eq!(metadata.get() % 2, 1);
+            metadata.set(metadata.get() + 1);
+            assert_eq!(value, Some(&9));
+            return t.set_style_choice(id, ordinal, 9);
         }
         let Field::Style(property, _) = field else {
             unreachable!()
@@ -589,6 +611,14 @@ fn prepared_width_can_be_cleared_on_one_sibling() {
     let mut live = Instances::default();
     let ids = s
         .turn(|t| {
+            let mut named = node("named", None);
+            named.fields = vec![
+                (Field::String(ImageSource), Some(3)),
+                (Field::Role, Some(2)),
+            ];
+            let (inline, skip) = prepare(t, &named, |_, _, _| unreachable!(), true)?;
+            assert!(inline.is_empty());
+            assert_eq!(skip, 0);
             place_prepared(
                 t,
                 p,
@@ -596,7 +626,7 @@ fn prepared_width_can_be_cleared_on_one_sibling() {
                     Placed::Insert {
                         at: 0,
                         node: Node {
-                            children: vec![item],
+                            children: vec![item, other],
                             ..node("a", Some(12))
                         },
                     },
@@ -621,11 +651,17 @@ fn prepared_width_can_be_cleared_on_one_sibling() {
         s.computed_style(child).unwrap().width,
         StyleValue::Length(512)
     );
-    assert_eq!(roles.get(), 1);
+    assert_eq!(metadata.get(), 4);
     assert_eq!(
         s.computed_style(child).unwrap().height,
         StyleValue::Length(448)
     );
+    let row = s.reader().get(child).unwrap();
+    assert_eq!(row.properties.string(ImageSource).unwrap(), "photo");
+    let other = s.collection(ids[0]).unwrap().iter().nth(1).unwrap();
+    let portrait = s.reader().get(other).unwrap();
+    assert_eq!(portrait.properties.string(ImageSource).unwrap(), "portrait");
+    assert_eq!(live.fields(other)[0].1, Some(4));
     assert_eq!(live.fields(child), original);
     assert_eq!(live.fields(ids[0]), node("a", Some(12)).fields);
     let third = s
@@ -653,7 +689,7 @@ fn prepared_width_can_be_cleared_on_one_sibling() {
         StyleValue::Length(1152)
     );
     // An update compares against all the original fields, including the role.
-    original[2].1 = Some(5);
+    original[4].1 = Some(5);
     s.turn(|t| {
         publish_fields(
             t,
@@ -666,7 +702,7 @@ fn prepared_width_can_be_cleared_on_one_sibling() {
         )
     })
     .unwrap();
-    assert_eq!(roles.get(), 1);
+    assert_eq!(metadata.get(), 4);
     assert_eq!(writes.replace(0), 1);
     assert_eq!(
         s.computed_style(child).unwrap().height,

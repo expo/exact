@@ -46,7 +46,7 @@ fn build(app: &App, source: &str, target: &str) -> std::process::Output {
 
 #[test]
 fn a_native_request_needs_an_absolute_address() {
-    let dir = App::new("request-address");
+    let dir = App::new();
     let full = "url \"https://example.test/items\"";
     let gated = RESOURCE.replace("ask()", "ask() when open || web");
     for (name, declarations, view) in [
@@ -75,7 +75,7 @@ fn a_native_request_needs_an_absolute_address() {
 
 #[test]
 fn a_request_that_only_the_web_makes_keeps_its_path() {
-    let dir = App::new("request-web-arm");
+    let dir = App::new();
     let gated = RESOURCE.replace("ask()", "ask() when web && open");
     let inside = SEND.replace("    send", "    if web:\n      send");
     for (name, declarations, view) in [
@@ -99,7 +99,7 @@ fn a_request_that_only_the_web_makes_keeps_its_path() {
 
 #[test]
 fn a_routed_screen_needs_an_absolute_address() {
-    let dir = App::new("request-route");
+    let dir = App::new();
     let routed = |route: &str| {
         let routes = format!("routes nav:\n  home \"/\"\n  items \"/items\" {route}\n");
         let view = "      if top(nav).name == \"items\":\n        text \"Open\"";
@@ -115,7 +115,7 @@ fn a_routed_screen_needs_an_absolute_address() {
 /// The program compares no platform, so a native build compiles it once.
 #[test]
 fn an_error_of_every_host_comes_before_the_missing_address() {
-    let dir = App::new("request-other-error");
+    let dir = App::new();
     let source = |origin: &str, text: &str| {
         format!(
             r#"source ask() -> string:
@@ -143,7 +143,7 @@ component App:
 /// request of that arm still never runs there.
 #[test]
 fn a_build_that_keeps_every_arm_still_judges_its_own_requests() {
-    let dir = App::new("request-whole-program");
+    let dir = App::new();
     let source = r#"routes nav:
   home "/"
 type Page = { platform: string }
@@ -172,7 +172,7 @@ component App:
 /// A collection asks its source on every host that opens it.
 #[test]
 fn a_served_collection_needs_an_absolute_address() {
-    let dir = App::new("request-collection");
+    let dir = App::new();
     let source = r#"type Item = { id: number, title: string }
 source items() -> Item[]:
   origin serving

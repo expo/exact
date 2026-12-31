@@ -12,6 +12,8 @@ mod android_pointer;
 mod android_streams;
 #[path = "table/authored.rs"]
 mod authored;
+#[path = "table/capture.rs"]
+mod capture;
 #[path = "table/clipboard.rs"]
 mod clipboard;
 #[path = "../../contract/cli/tests/it/docs/examples.rs"]
@@ -326,6 +328,33 @@ fn macos_accepts_directional_touch_action_on_pans_and_canvases() {
     assert_eq!(out.result["errors"], 1, "{:?}", out.findings);
     let (out, _) = run("exact check android", &[("app.contract", app)]);
     assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+}
+
+/// These hosts read `touch-action` only as a literal, in a shared body too.
+#[test]
+fn a_shared_body_names_a_computed_touch_action() {
+    let view = r#"column touch-action=(on ? "none" : "auto"):
+      text "Pad"
+"#;
+    let app = "component App:\n  state on = true\n  action flip:\n    on = !on\n  view:\n    column:\n      button \"Flip\" press=flip\n";
+    let inline = format!("{app}      {}", view.replace("\n      ", "\n        "));
+    let shared = format!(
+        "{app}      Pad(on=on)\n      Pad(on=false)\n\ncomponent Pad(on: bool):\n  view:\n    {view}"
+    );
+    for host in ["macos", "android", "linux"] {
+        for (source, line) in [(&inline, 8), (&shared, 13)] {
+            let (out, _) = run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            );
+            assert_eq!(
+                finding_sites(&out, "style-binding.computed"),
+                [("app.contract", line)],
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
 }
 
 #[test]
@@ -912,13 +941,10 @@ fn a_host_that_cannot_skip_transitions_names_the_command_and_what_works_there() 
         let out = check(host);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    for (host, works) in [
-        ("linux", "bind `transition` to a state"),
-        ("windows", "each change already shows at once"),
-    ] {
+    for host in ["linux", "windows"] {
         let findings = format!("{:?}", check(host).findings);
         assert!(
-            findings.contains("motion") && findings.contains(works),
+            findings.contains("motion") && findings.contains("bind `transition` to a state"),
             "{host}: {findings}"
         );
     }
@@ -939,26 +965,25 @@ fn a_host_that_cannot_report_the_end_of_a_motion_names_what_works_there() {
       button "Next" id="next" press=grade
       box id="card" width=48 height=48 opacity=(away ? 0 : 1) transition="opacity 200ms ease"
 "#;
-    let app = br#"{"app":{"id":"com.example.deck","name":"Deck"}}"#;
-    for (host, works) in [
-        ("web", None),
-        ("ios", None),
-        ("macos", None),
-        ("android", None),
-        ("linux", None),
-        ("windows", Some("do what `next` does in this action")),
-    ] {
-        let files: [(&str, &[u8]); 2] = [("app.contract", source.as_bytes()), ("app.json", app)];
-        let out = run(&format!("exact check {host} app.contract"), &files).0;
-        let findings = format!("{:?}", out.findings);
-        assert_eq!(out.exit_code == 0, works.is_none(), "{host}: {findings}");
-        if let Some(works) = works {
-            assert!(
-                findings.contains("motion") && findings.contains(works),
-                "{host}: {findings}"
-            );
-        }
+    let check = |host: &str, renderer: &str| {
+        let app = format!(
+            r#"{{"app":{{"id":"com.example.deck","name":"Deck"}},"renderer":"{renderer}"}}"#
+        );
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", app.as_bytes()),
+        ];
+        run(&format!("exact check {host} app.contract"), &files).0
+    };
+    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
+        let out = check(host, "platform");
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
+    let findings = format!("{:?}", check("windows", "uniform").findings);
+    assert!(
+        findings.contains("do what `next` does in this action"),
+        "{findings}"
+    );
 }
 
 #[test]

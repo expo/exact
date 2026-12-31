@@ -233,10 +233,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // by number. Charge the extra comparison and paint checks to updates.
         let based = allowed
             && self.view.last.as_ref().is_some_and(|last| {
+                let edits = core.pending_edit_count() as usize;
+                // A large page swap can cost more to stage and copy than to
+                // project from the live tree. Keep size-stable list splices.
+                if EDITS && sites.navigation && edits > last.tables.items.len() / 2 {
+                    let old = last.tables.items.len();
+                    let live = core.reader().len() as usize;
+                    if live * 2 < old || old * 2 < live {
+                        return false;
+                    }
+                }
                 if !sites.snap {
                     return true;
                 }
-                let edits = core.pending_edit_count() as usize;
                 let compared = if sites.stacking {
                     edits
                 } else {
@@ -310,7 +319,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         // Number a staged copy on fallback walks: a refused publication leaves host numbers intact.
         let mut restack = None;
-        let (mut projection, numbers) = match (change, &self.view.last, stacking) {
+        let (projection, numbers) = match (change, &self.view.last, stacking) {
             (Some(change), Some(last), mut fresh_stacking) if structural => {
                 let pushed = &entries.pushed;
                 let plan = &sites.plan;
@@ -326,7 +335,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 && sites.keeps_scene_wide(core, &self.view.numbers, last, &built)
                                 && (const { SELECT & exact_core_plan::NATIVE_BAR == 0 }
                                     || !sites.navigation
-                                    || built.stage_nav(last, pushed, scene))
+                                    || built.stage_nav(last, pushed, scene, |n| {
+                                        self.view
+                                            .numbers
+                                            .id(n)
+                                            .is_some_and(|id| !core.pending_property_change(id))
+                                    }))
                                 && (!sites.has_dialogs() || built.stage_menus(last, scene))
                         }) {
                             #[cfg(not(target_os = "android"))]
@@ -407,7 +421,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let mut numbers = self.view.numbers.clone();
                 let kept =
                     sites.check_stacking_updates(core, Some(&numbers), last, &change.updated);
-                let mut next = sites.update(core, &mut numbers, last, change.updated, entries)?;
+                let mut next = last.clone();
+                core.table_work()
+                    .count(|c| c.bytes_copied += last.tables.extent().1);
+                sites.update(core, &mut numbers, &mut next, change.updated, entries)?;
                 if publication::Sites::<SELECT>::MOVES {
                     next.tables.sides.merge(moves);
                 }
@@ -420,6 +437,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             _ => self.view.project::<EDITS>(core)?,
         };
+        self.resolve_navigation(allowed, retry, projection, numbers, restack)
+    }
+
+    #[cfg(exact_native)]
+    fn resolve_navigation(
+        &mut self,
+        allowed: bool,
+        retry: bool,
+        mut projection: Projection,
+        mut numbers: exact_core::scene_names::NodeNumbers,
+        restack: Option<Option<Vec<SlotId>>>,
+    ) -> Result<Option<Revision>, String> {
+        let session = self.session.as_ref().expect("a booted session");
+        let core = &session.style_reader();
+        let sites = &self.view.sites;
+        #[cfg(exact_host_appkit)]
+        let history = sites.history_policy || self.view.entries.history.is_some();
         let coverage = (SELECT & exact_core_plan::NATIVE_BAR != 0 && sites.navigation).then(|| {
             let reader = core.reader();
             projection
@@ -431,7 +465,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .collect::<alloc::collections::BTreeSet<_>>()
         });
         if let Some(removed) = restack {
-            // A coverage change requires a new layout and projection. Validate the staged
+            // A coverage change requires a new layout. Validate the staged
             // rows before changing the session, but rank only the scene we can publish.
             let discard = coverage
                 .as_ref()
@@ -461,6 +495,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let session = self.session.as_mut().expect("a booted session");
         if let Some(next_covered) = coverage {
+            use exact_core::{CoreFault, CoreVerdict, RefusalCause};
             let reader = session.reader();
             let sides = &projection.tables.sides;
             // The projection has already resolved each scroll selector within its visit.
@@ -479,16 +514,45 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     next_covered.difference(prior).copied().collect(),
                 )
             };
-            if session
-                .set_navigation_coverage(&leaving, &entering, bars)
-                .map_err(|error| format!("navigation coverage: {error:?}"))?
-            {
+            let (changed, resized) = session
+                .set_navigation_coverage_with_resize(&leaving, &entering, bars)
+                .map_err(|error| match error {
+                    CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) => {
+                        session.layout_refusal(key)
+                    }
+                    error => format!("navigation coverage: {error:?}"),
+                })?;
+            if changed {
                 self.view.covered_headers = next_covered;
                 if retry {
                     return Err("navigation coverage did not settle".into());
                 }
-                drop(projection);
-                return self.walk_navigation(allowed, true);
+
+                // Covering a header only changes layout. A controller resize can also
+                // restyle the pane, so rebuild from the pending edits in that case.
+                let Some(mut updates) = (allowed && self.view.last.is_some() && !resized)
+                    .then(|| session.reader().layout_updates_since(&reader))
+                    .flatten()
+                else {
+                    drop(projection);
+                    return self.walk_navigation(allowed, true);
+                };
+                let settled = &session.style_reader();
+                if SELECT & exact_core_plan::MOUNTED_STYLE != 0 {
+                    sites.add_concentric(settled, &numbers, Some((&projection, &mut updates)));
+                    #[cfg(exact_accent_roles)]
+                    sites.add_accented(settled, &numbers, &projection, &mut updates);
+                }
+                sites.update(
+                    settled,
+                    &mut numbers,
+                    &mut projection,
+                    updates,
+                    &self.view.entries,
+                )?;
+                let restack =
+                    (SELECT & exact_core_plan::PAINT_ORDER != 0 && sites.stacking).then_some(None);
+                return self.resolve_navigation(allowed, true, projection, numbers, restack);
             }
         }
         let core = session.core();
@@ -575,6 +639,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session
             .taken(&mut self.view.status, next.map(|r| r.header.revision))
             .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+        #[cfg(all(exact_native, exact_window_rotors))]
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            if let Some(last) = &self.view.last {
+                for id in publication::rotors::windows(&self.view.numbers, last) {
+                    session.published_rotor(id);
+                }
+            }
+        }
         if ROUTES || cfg!(exact_native) {
             self.view.covered.forget();
         }
@@ -784,7 +856,6 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
         removed: Option<&[SlotId]>,
         discard: bool,
     ) -> Result<(), String> {
-        let reader = core.reader();
         let mut order =
             stacking::Stacking::with_capacity(if discard { 0 } else { next.tables.items.len() });
         let mut fresh = Vec::new();
@@ -801,16 +872,18 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
                 }
                 continue;
             }
-            let row = reader.get(id).ok_or("missing stacking row")?;
-            let (kind, site) = self.site(core, id).ok_or("missing mounted site")?;
-            if discard {
-                continue;
-            }
-            let inputs = self.stacking_inputs(core, &row, kind, site);
-            if stacking::can_change(&self.plan, site) {
-                fresh.push((id, inputs));
-            }
-            order.visit(inputs);
+            core.with_row(id, |row| {
+                let (kind, site) = self.site(core, id).ok_or("missing mounted site")?;
+                if !discard {
+                    let inputs = self.stacking_inputs(core, row, kind, site);
+                    if site.dynamic_stacking {
+                        fresh.push((id, inputs));
+                    }
+                    order.visit(inputs);
+                }
+                Ok(())
+            })
+            .unwrap_or(Err("missing stacking row"))?;
         }
         if discard {
             return Ok(());

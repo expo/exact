@@ -422,7 +422,7 @@ fn known_arguments_that_decide_nothing_leave_a_function_shared() {
 component App:
   state text = ""
   derive one = label("north", text.length)
-  derive two = label("south", text.length + 1)
+  derive two = label("south", text.length + 1) + label("west", text.length + 2)
   derive three = label("east", text.length * 2)
   view:
     column:
@@ -504,7 +504,23 @@ fn a_shared_route_builder_checks_each_segment() {
     let html = build(ROUTE_BUILDER).unwrap();
     assert_eq!(shared(&html).len(), 1);
     assert!(html.contains("PathParameter:"));
-    assert!(html.contains("$step(a.length+b.length)"));
+    assert!(html.contains("$cc($step,"));
+}
+
+#[test]
+fn a_mounted_dialog_keeps_the_route_builder_shared() {
+    let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},"web_mounted_references":true}"#;
+    let source = ROUTE_BUILDER
+        .replace("seen.concat([", "seen.concat([`count ${seen.length}`, ")
+        .replace("nav = push(nav, address(photo, id))", "showModal(id)")
+        .replace(
+            "text top(nav).url testId=\"url\"",
+            "dialog id=\"1\" aria-label=\"Details\":\n        text id",
+        );
+    let (dir, result) = crate::tests::build_app(manifest, &source, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+    assert_eq!(html.matches("PathParameter:").count(), 2);
 }
 
 const ITEM_ROUTES: &str = r#"routes nav:
@@ -689,6 +705,7 @@ component App:
     )
     .unwrap();
     assert_eq!(html.matches("7919").count(), 1);
+    assert_eq!(html.matches("function $map(").count(), 1);
     let press = |index| {
         format!("{html}<script>document.currentScript.parentElement.children[0].children[{index}].onclick({{stopPropagation(){{}}}})</script>")
     };
@@ -810,4 +827,511 @@ component Rows(kind: string, n: number):
     for (id, text) in engine(source, &ids) {
         assert_eq!(shown[&id], text);
     }
+}
+
+#[test]
+fn repeated_pushes_share_the_checked_move_and_leave_the_stack_live() {
+    let source = format!(
+        r#"{ITEM_ROUTES}
+fn next(history: Router, ids: string[]) -> Router =
+  match ids.at(stack(history).length-1) {{
+    case some(id) => push(history, path("item", id)),
+    case none => history
+  }}
+
+component App:
+  state ids = ["red", "blue"]
+  action forward:
+    let first = next(nav, ids)
+    nav = next(first, ids)
+  action more:
+    ids = ids.concat(["green"])
+  view:
+    column:
+      button "Forward" press=forward
+      button "More" press=more
+      text top(nav).url
+"#
+    );
+    let html = build(&source).unwrap();
+    let inline = in_place(&source).unwrap();
+    assert_eq!(printed(&inline, "PathParameter:"), 2);
+    assert_eq!(printed(&html, "PathParameter:"), 1);
+    assert!(html.len() < inline.len());
+}
+
+#[test]
+fn a_view_preview_does_not_count_as_a_second_push() {
+    let source = format!(
+        r#"{ITEM_ROUTES}
+fn next(h: Router, id: string) -> Router = push(h, path("item", id))
+
+component App:
+  state id = "red"
+  action open:
+    nav = next(nav, id)
+  view:
+    column:
+      button "Open" press=open
+      text top(next(nav, id)).url
+"#
+    );
+    let html = build(&source).unwrap();
+    assert!(html == in_place(&source).unwrap());
+}
+
+#[test]
+fn an_inline_push_leaves_the_inner_address_shared() {
+    let source = format!(
+        r#"{ITEM_ROUTES}
+type Boxed = {{ n: number }}
+fn address(id: string) -> string = path("item", id)
+fn advance(history: Router, id: string, n: number) -> Router =
+  push(history, n < 50 ? address(id) : address(`${{n}}`))
+
+component App:
+  state first = "one"
+  state second = "two"
+  state boxed = Boxed(n=12)
+  action open:
+    nav = advance(nav, first, boxed.n)
+  action next:
+    nav = advance(nav, second, boxed.n)
+  action more:
+    nav = advance(nav, first, 17)
+  view:
+    column:
+      text top(nav).url testId="url"
+      button "Open" press=open
+      button "Next" press=next
+      button "More" press=more
+"#
+    );
+    let html = build(&source).unwrap();
+    assert_eq!(printed(&html, "PathParameter:"), 1);
+    assert!(html.len() < in_place(&source).unwrap().len());
+}
+
+#[test]
+fn pushes_share_only_calls_with_the_same_list_budget() {
+    let source = format!(
+        r#"{ITEM_ROUTES}
+fn next(h: Router, parts: string[]) -> Router = push(h, path("item", parts.join("-")))
+
+component App:
+  state parts = ["red", "blue"]
+  action open:
+    nav = next(nav, parts)
+  action extend:
+    let longer = parts.concat(["green"])
+    nav = next(nav, longer)
+    parts = longer
+  view:
+    column:
+      button "Open" press=open
+      button "Extend" press=extend
+      text top(nav).url
+"#
+    );
+    let html = build(&source).unwrap();
+    let inline = in_place(&source).unwrap();
+    assert!(html == inline);
+
+    let twice = source.replace("next(nav, longer)", "next(next(nav, parts), longer)");
+    let html = build(&twice).unwrap();
+    assert_eq!(shared(&html).len(), 1);
+    assert_eq!(printed(&html, "PathParameter:"), 2);
+    assert!(html.len() < in_place(&twice).unwrap().len());
+}
+
+#[test]
+fn long_initial_state_preserves_lazy_boot() {
+    let mut source = String::from(
+        r#"component App
+  state label = "abcdefghijklmnopqrstuvwxyz12"
+  state open = false
+  action change
+    label = "changed"
+    open = !open
+  view
+    column
+      button press=change
+        text label
+"#,
+    );
+    for i in 0..220 {
+        source.push_str(&format!(
+            "      if open\n        text `Visible row {i} displays the current label ${{label}}`\n"
+        ));
+    }
+    let reference = in_place(&source).unwrap();
+    assert!(
+        reference.contains("function _boot("),
+        "unshared page, {} bytes",
+        reference.len()
+    );
+    let shared = build(&source).unwrap();
+    assert!(
+        shared.contains("function _boot("),
+        "shared page, {} bytes",
+        shared.len()
+    );
+    assert!(!shared.contains("$ct_"));
+}
+
+#[test]
+fn shared_strings_fold_before_emission() {
+    let compiled = contract::compile(
+        r#"component App
+  derive same = "abcdefghijklmnopqrstuvwxyz12" == "abcdefghijklmnopqrstuvwxyz12"
+  derive different = "abcdefghijklmnopqrstuvwxyz12" != "abcdefghijklmnopqrstuvwxyz123"
+  view
+    text `${same} ${different}`
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    for derive in &plan.derives {
+        let js = super::lower(
+            &plan,
+            derive.body,
+            &super::Scope {
+                shares_fns: true,
+                ..super::Scope::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(js, "true");
+    }
+}
+
+#[test]
+fn shared_strings_store_directly() {
+    let compiled = contract::compile(
+        r#"routes nav
+  home "/"
+  notfound
+component App
+  state label = ""
+  state count = 0
+  action step
+    label = "abcdefghijklmnopqrstuvwxyz12"
+    nav = push(nav, path("home"))
+    count = count + 1
+  view
+    button press=step
+      text `${label} ${count}`
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let js = super::lower(
+        &plan,
+        plan.actions[0].body,
+        &super::Scope {
+            shares_fns: true,
+            turns: true,
+            ordered: true,
+            ..super::Scope::default()
+        },
+    )
+    .unwrap();
+    assert!(js.contains("write(0,$ct_"), "{js}");
+}
+
+/// A check or a count around a constant runs with the reads, before the first write.
+#[test]
+fn wrapped_constants_run_before_deferred_writes() {
+    let compiled = contract::compile(
+        r#"routes nav
+  home "/"
+  notfound
+component App
+  state limit = 0
+  state label = ""
+  state count = 0
+  derive top = 42
+  derive title = "a constant title of more than 28 bytes"
+  action step
+    nav = push(nav, path("home"))
+    limit = top
+    label = title
+    count = count + 1
+  view
+    button press=step
+      text `${label} ${limit} ${count}`
+"#,
+    )
+    .unwrap();
+    for (development, wrappers) in [
+        (false, &["finite(42,"][..]),
+        (true, &["finite(42,", "$wd(0)", "$wd(1)"]),
+    ] {
+        let mut plan = crate::plan::Plan::new(&compiled);
+        plan.facts.development = development;
+        let scope = super::Scope {
+            shares_fns: true,
+            turns: true,
+            ordered: true,
+            ..super::Scope::default()
+        };
+        let js = super::lower(&plan, plan.actions[0].body, &scope).unwrap();
+        let write = js.find("write(").unwrap();
+        for wrapper in wrappers {
+            let at = js.find(wrapper).expect(&js);
+            assert!(at < write, "{development} {wrapper}: {js}");
+        }
+    }
+}
+
+/// A page without routes shares the literals of its component calls under names of two bytes.
+#[test]
+fn component_props_share_medium_literals_under_short_names() {
+    let texts = [
+        "abcdefghijklmnopqrstuvwxyz12",
+        "abcdefghijklmnopqrstuvwxyz1234567890123456789012345678",
+    ];
+    let props = texts.map(|text| ("string", format!("{text:?}")));
+    let list = (
+        "string[]",
+        format!("[{:?}, {:?}]", texts[0], "a second path"),
+    );
+    for (kind, value) in props.into_iter().chain([list]) {
+        for uses in [2, 3] {
+            let calls = format!("      Badge(value={value})\n").repeat(uses);
+            let shown = if kind == "string" {
+                "value"
+            } else {
+                "`${value.length}`"
+            };
+            let source = format!(
+                "component App:\n  view:\n    column:\n{calls}
+component Badge(value: {kind}):
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    button {shown} press=toggle
+      if open:
+        text \"open\"
+"
+            );
+            let html = build(&source).unwrap();
+            assert_eq!(html, in_place(&source).unwrap(), "{uses} uses of {value}");
+            let script = html.rsplit("<script").next().unwrap();
+            assert_eq!(script.matches("abcdefghijklmnopqrstuvwxyz12").count(), 1);
+        }
+    }
+}
+
+/// A literal with one use is written in place, so every file of a routed page is the one that a
+/// build without shared literals makes. A lazy start or a split at a wrong place changes a file.
+#[test]
+fn single_use_literals_keep_routed_starts() {
+    let page = |other: &str, button: &str| {
+        let rows = |name: &str| -> String {
+            let row = |i| {
+                format!("          text \"Row {i} of the {name} takes this page over the size of an inline script\"\n")
+            };
+            (0..180).map(row).collect()
+        };
+        format!(
+            r#"routes nav
+  home "/" render=build
+  about "/about" render=build
+  notfound render=build
+component App
+  state before = "the first label, longer than 28 bytes"
+  state open = true
+  state after = "the last label, longer than 28 bytes"
+  action change
+    open = !open
+    before = "the changed label, longer than 28 bytes"
+  action follow(url: string)
+    nav = go(nav, url)
+  {other}
+  view
+    column navigationKey=`${{top(nav).id}}` navigate=follow
+      link "About" href="/about"
+      if top(nav).name == "home"
+        column
+          button before press=change
+          {button}
+          if open
+            text after
+{}      if top(nav).name == "about"
+        column
+          text after
+{}"#,
+            rows("first page"),
+            rows("second page"),
+        )
+    };
+    let away = "action away\n    nav = go(nav, \"/about\")";
+    let sources = [
+        (
+            "function _boot(_s",
+            page(away, "button \"Away\" press=away"),
+        ),
+        ("verifiedRegion(", page("", "")),
+    ];
+    let files = |source: &str, place: bool| {
+        let (_dir, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        IN_PLACE.set(place);
+        let site = crate::prepare(&request);
+        IN_PLACE.set(false);
+        site.unwrap().files
+    };
+    for (start, source) in sources {
+        let shared = files(&source, false);
+        let holds = |bytes: &Vec<u8>| String::from_utf8_lossy(bytes).contains(start);
+        assert!(shared.values().any(holds), "{start}");
+        assert!(shared == files(&source, true), "{start}");
+    }
+}
+
+/// The name of a text is shorter than the text. An action that several buttons share still
+/// becomes one function, so its text has one use.
+#[test]
+fn long_texts_count_where_actions_are_shared() {
+    let buttons = "      button \"Mark\" press=mark\n".repeat(8);
+    let source = format!(
+        r#"component App
+  state marks = 0
+  state note = ""
+  action mark
+    marks = marks + 1
+    note = "the changed note, longer than 28 bytes"
+  view
+    column
+      text `${{note}} ${{marks}}`
+      if marks > 2
+        text "more"
+      for n in [1, 2, 3] key=n
+        text `${{n}}`
+{buttons}"#
+    );
+    assert_eq!(build(&source).unwrap(), in_place(&source).unwrap());
+}
+
+/// Every place that a page's start records moves with the literals written before it.
+#[test]
+fn boot_places_move_with_written_literals() {
+    use crate::region_tx::{Writer, TX_BOOT_MARK};
+    let compiled = contract::compile("component App\n  view\n    text \"x\"\n").unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let tail = "})();</script>";
+    let parts = |text: &dyn Fn(usize) -> String| {
+        let gap = Cell::new(0);
+        let gap = || {
+            gap.set(gap.get() + 1);
+            format!("f({});", text(gap.get()))
+        };
+        let mut js = String::from(super::SCRIPT_START);
+        let root = js.len();
+        let mut boot = crate::tx_lazy::Boot::default();
+        js += &gap();
+        boot.remove = Some(js.len() - root);
+        js += &gap();
+        let session = js.len();
+        boot.session = session - root;
+        js += &gap();
+        boot.nav = Some(js.len() - session);
+        js += &gap();
+        boot.session_len = js.len() - session;
+        js += &format!("{}{}{}{}", gap(), Writer::MAKE, gap(), Writer::PAINT);
+        js += &format!("{}{}{}", gap(), Writer::REUSE, gap());
+        boot.writer = Writer::record(&mut js);
+        boot.writer.relative_to(js.len());
+        js += TX_BOOT_MARK;
+        let split = js.len();
+        js += &gap();
+        let removal = js.len();
+        js += &gap();
+        let startup = js.len();
+        js += &gap();
+        let end = js.len();
+        boot.split = Some(end - split);
+        boot.tail_remove = Some(end - removal);
+        boot.startup = Some(end - startup);
+        (js + tail, boot, end)
+    };
+    let places = |mut boot: crate::tx_lazy::Boot| {
+        let writer = std::cell::RefCell::new(Vec::new());
+        boot.writer.map_offsets(|at| {
+            writer.borrow_mut().push(at);
+            at
+        });
+        let session = [boot.session, boot.session_len];
+        let tail = [boot.split, boot.tail_remove, boot.startup];
+        (writer.take(), session, [boot.remove, boot.nav], tail)
+    };
+    let text = |gap: usize| format!("\"{}\"", "x".repeat(30 + gap));
+    let (mut script, mut boot, end) =
+        parts(&|gap| super::fns::intern_const_table(&plan, &text(gap)));
+    assert!(script.contains("$ct_"));
+    super::fns::definitions(&plan, &mut script, |expansion| boot.expand(expansion, end));
+    let (written, expected, _) = parts(&text);
+    assert_eq!(script, written);
+    assert_eq!(places(boot), places(expected));
+}
+
+#[test]
+fn list_calls_share_their_code_and_charge_the_callers_counter() {
+    let source = r#"component App:
+  state tags: string[] = []
+  state total = 0
+  action north:
+    total = total + tags.concat(tags).length
+    tags = tags.includes("north") ? tags.slice(0, 1) : tags
+  action south:
+    total = total + tags.concat(tags).length
+    tags = tags.includes("south") ? tags : tags.slice(0, 1)
+  view:
+    column:
+      button "North" press=north
+      button "South" press=south
+      text `${tags.length}:${total}`
+"#;
+    let html = build(source).unwrap();
+    for name in ["$ci", "$cs", "$cc"] {
+        assert_eq!(html.matches(&format!("function {name}(")).count(), 1);
+        let calls = html.replace(&format!("function {name}("), "");
+        assert_eq!(calls.matches(&format!("{name}($step,")).count(), 2);
+    }
+
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let scope = crate::expr::Scope {
+        turns: true,
+        ..Default::default()
+    };
+    let [north, south] =
+        [0, 1].map(|i| crate::expr::lower(&plan, plan.actions[i].body, &scope).unwrap());
+    let helpers = plan
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&plan, false, true)
+        .unwrap();
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+const assert = require('node:assert/strict');
+const north = () => {{ {north} }}, south = () => {{ {south} }};
+const writes = [], write = (i, v) => writes.push([i, v]);
+// Concatenation leaves two steps. The first match costs one, the slice one more.
+const s0 = Array(32767).fill('east'), s1 = 0, finite = x => x;
+s0[0] = 'north';
+north();
+assert.deepEqual(writes, [[1, 65534], [0, ['north']]]);
+writes.length = 0;
+s0[0] = 'east';
+s0[1] = 'north';
+s0[2] = 'south';
+assert.throws(north, /IterationLimit/);
+assert.deepEqual(writes, []);
+assert.throws(south, /IterationLimit/);
+assert.deepEqual(writes, []);"#
+    ));
 }

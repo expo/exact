@@ -4,7 +4,7 @@ use alloc::rc::Rc;
 use core::any::Any;
 #[cfg(exact_tier2_text)]
 use exact_core::layout_seam::{LayoutDriver, ShaperAttachHook};
-use exact_core::layout_seam::{LayoutEnv, MeasurePoints, TextRequest};
+use exact_core::layout_seam::{LayoutEnv, MeasurePoints, RefreshFonts, RootMargins, TextRequest};
 use exact_core::CoreFault;
 use exact_core_plan::{viewport_data::Sample, ActionError, NativeBand, NativeReport, ViewSample};
 use exact_engine_api::{
@@ -14,7 +14,7 @@ use exact_scene::{flag, text::StyledPlatform, ClipRect, ScrollExtent, Sides};
 
 mod keyboard;
 mod measure;
-mod owner;
+pub(crate) mod owner;
 mod window;
 
 pub(crate) use measure::*;
@@ -148,6 +148,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         if self.session.is_some() {
             self.drain();
+        }
+        if let Some(session) = &mut self.session {
+            session.settle_layout();
         }
         let previous = self.host.text_scale.replace(scale);
         if let Some(session) = &mut self.session {
@@ -306,7 +309,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             env.safe_area,
             true,
         )?;
-        let (mut overlap, reach, gap, local) = session.port_observation(slot, Some(document))?;
+        #[cfg(not(exact_native))]
+        let awaits_owner = |_| false;
+        #[cfg(exact_native)]
+        let awaits_owner = |root| {
+            if !self.admitted.links().uikit_scene() {
+                return false;
+            }
+            let Some(node) = self.view.numbers.held(root) else {
+                return false;
+            };
+            let scene = self.view.scene.snapshot();
+            let Some((dialog, _)) = scene.row::<exact_scene::Dialog>(node) else {
+                return false;
+            };
+            // LLP 1123 D7. Match UIKit's document placement for painted
+            // dialogs and banners. Only sheets and anchored popovers report.
+            let painted = dialog.has_detents == 0
+                && dialog.grabber == 0
+                && scene
+                    .row::<exact_scene::Paint>(node)
+                    .is_some_and(|(paint, _)| {
+                        (paint.background_light | paint.background_dark) & 255 != 0
+                    });
+            match dialog.kind {
+                1 => !painted,
+                3 => !painted || dialog.closedby != 0,
+                _ => false,
+            }
+        };
+        let (mut overlap, reach, gap, local) =
+            session.port_observation(slot, document, awaits_owner)?;
         // System clearance must not create travel on a clipped axis. Under
         // `always` UIKit adjusts every edge, so keep the full overlap.
         let [clip_x, clip_y] = session
@@ -398,6 +431,46 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Verdict::Idle => Verdict::Accepted,
             verdict => verdict,
         }
+    }
+
+    /// A host font became available. Publish the resulting layout at the placed width.
+    pub fn fonts_changed(&mut self, refresh: RefreshFonts) -> bool {
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        if session.refresh_fonts(refresh).is_err() {
+            return false;
+        }
+        self.view.status.changed(true);
+        true
+    }
+
+    /// The size of the current content for a host that places the view in a layout of its own.
+    /// It runs no turn of the plan and changes neither the layout nor the revision. A positive
+    /// width answers the height at that width, in points. Zero answers the least width at which
+    /// the content fits, and infinity the width at which it does not wrap.
+    ///
+    /// `None` before the session is open and for a width that no window can have.
+    pub fn measure_view(&mut self, width: f32, margins: RootMargins) -> Option<f32> {
+        let mut points = self.window.layout_env().viewport;
+        let fit = [0., f32::INFINITY].iter().position(|&end| end == width);
+        if fit.is_none() {
+            points[0] = width;
+        }
+        let space = Constraints::from_points(points[0], points[1])?;
+        let linked = self.admitted.links().styles;
+        let linked = linked.is_some_and(|style| style.insets.is_some());
+        let env = (linked && self.window.env.is_some()).then(|| LayoutEnv {
+            viewport: points,
+            ..self.window.layout_env()
+        });
+        let roots = &self.view.sites.roots;
+        let session = self.session.as_mut().filter(|_| !roots.is_empty())?;
+        let fit = fit.map(|at| at == 0);
+        let size = session
+            .measure_roots(roots, space, points, env, fit, margins)
+            .ok()?;
+        Some(size[usize::from(fit.is_none())] as f32 / 64.)
     }
 
     fn resize_inputs(&mut self, viewport: Viewport) -> Option<(Constraints, BodyFont)> {
@@ -568,7 +641,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_engine_development)]
             if DRAIN && !WITH_INSETS {
                 // The viewport sample itself is replayed between recorded turns.
-                let verdict = self.present_authored(Verdict::Accepted, &mut Vec::new());
+                let mut writes = Vec::new();
+                let verdict = self.present_authored(Verdict::Accepted, &mut writes);
+                let verdict = self.record_sequence(verdict, &mut writes);
                 if verdict != Verdict::Accepted {
                     return (verdict, arrival);
                 }
@@ -594,17 +669,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.resize_placed(sample_in, gap)
     }
 
+    /// A pane changes the page constraints without changing the window that
+    /// exactViewport observes. Otherwise a breakpoint can close its own pane.
+    #[cfg(not(exact_core_no_std))]
+    pub fn resize_beside_sidebar(&mut self, page: Viewport, window_width: f32) -> Verdict {
+        let mut next = self.viewport_sample();
+        next.width = page.width;
+        next.height = page.height;
+        next.font = page.font;
+        let gap = self.window.layout_env().keyboard_gap;
+        self.resize_placed_at::<true>(next, gap, None, None, false, window_width)
+    }
+
     /// Change the preferences alone. The host has not measured a keyboard by reporting them.
     pub fn resize_preferences(&mut self, preferences: u32) -> Verdict {
         let mut next = self.viewport_sample();
         next.preferences = preferences;
         let gap = self.window.layout_env().keyboard_gap;
-        self.resize_placed_at::<true>(next, gap, None, None, false)
+        let width = self.window.points.map_or(next.width, |points| points[0]);
+        self.resize_placed_at::<true>(next, gap, None, None, false, width)
     }
 
     /// Commit the host measurement and the clearance already supplied by placement together.
     pub fn resize_placed(&mut self, sample_in: ViewportSample, gap: f32) -> Verdict {
-        self.resize_placed_at::<true>(sample_in, gap, None, None, true)
+        self.resize_placed_at::<true>(sample_in, gap, None, None, true, sample_in.width)
     }
 
     /// Install the document's native targets and viewport as a single sample.
@@ -626,7 +714,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !bands.valid() {
             return Verdict::AppRefused;
         }
-        self.resize_placed_at::<true>(sample, gap, None, Some(bands), true)
+        self.resize_placed_at::<true>(sample, gap, None, Some(bands), true, sample.width)
     }
 
     fn resize_placed_at<const DRAIN: bool>(
@@ -636,6 +724,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         window: Option<exact_engine_api::WindowInsets>,
         document: Option<NativeReport<'_>>,
         reports_keyboard: bool,
+        window_width: f32,
     ) -> Verdict {
         self.log.resize_refused = None;
         if !gap.is_finite() || gap < 0. || sample_in.validate().is_err() {
@@ -652,6 +741,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let prev_env = self.window.layout_env();
         core_env.display_corner = prev_env.display_corner;
+        #[cfg(exact_mac_margins)]
+        {
+            core_env.mac_margins = if let Some(window) = window {
+                let [Ok(l), Ok(r)] = window.margins.map(exact_core::layout_seam::point_units)
+                else {
+                    return Verdict::AppRefused;
+                };
+                Some([l, r])
+            } else {
+                prev_env.mac_margins
+            };
+        }
         #[cfg(exact_host_appkit)]
         {
             let hidden = window
@@ -701,7 +802,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             previous.cloned()
         };
-        let points = [sample_in.width, sample_in.height];
+        let points = [window_width, sample_in.height];
         let viewport_changed = next != self.window.viewport
             || body != self.window.body
             || self.window.points.is_some_and(|old| points != old);
@@ -758,6 +859,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let epoch = session.reader().epoch();
             let vp_sample = Sample {
+                points,
                 preferences: sample_in.preferences,
                 ..Sample::from_env(&core_env)
             };
@@ -786,7 +888,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         self.finish_resize(
-            viewport,
+            Viewport {
+                width: window_width,
+                ..viewport
+            },
             next,
             body,
             viewport_changed || published,
@@ -794,12 +899,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         );
         self.window.insets = next_insets;
         let default_fold = exact_core::layout_seam::ViewportFold::continuous();
-        if chain.is_some()
+        if window_width != viewport.width
+            || chain.is_some()
             || keyboard_reported
             || core_env.titlebar_area.is_some()
             || core_env.window_content.is_some()
             || core_env.screen.is_some()
             || core_env.regions.present
+            || (cfg!(exact_mac_margins) && window.is_some())
             || (self.window.points.is_some() && sample_in.safe_area != inset_points(next_insets))
             || core_env.fold != default_fold
             || core_env.keyboard_height != 0.0
@@ -1103,17 +1210,18 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     } else {
         0
     };
+    let port = row.layout.map(|layout| layout.scroll_port(extended));
     // A native offset is scalar. Send the same axis that will interpret it,
     // even when all travel comes from insets and the layout has no overflow.
     let report_axis = if SELECT & exact_core_plan::WINDOWS != 0 && core.list_across(row.id) {
         1
-    } else if SELECT & exact_core_plan::SCROLL_ACTIONS == 0
+    } else if SELECT & (exact_core_plan::SCROLL_ACTIONS | exact_core_plan::WINDOWS) == 0
         || item.flags & (flag::SCROLLCHANGES | flag::SCROLLCOMPLETION) == 0
     {
         0
-    } else if extended.is_some_and(|e| e.horizontal_scroll())
-        && (SELECT & exact_core_plan::WINDOWS == 0 || core.list_total_count(row.id).is_none())
-    {
+    } else if SELECT & exact_core_plan::WINDOWS != 0 && core.list_total_count(row.id).is_some() {
+        2
+    } else if extended.is_some_and(|e| e.horizontal_scroll()) {
         1
     } else {
         2
@@ -1142,10 +1250,7 @@ pub(super) fn publish_overflow<const SELECT: u32>(
         publish(sides, 0., 0.);
         return Ok(());
     }
-    let p = row
-        .layout
-        .ok_or("missing scrollport layout")?
-        .scroll_port(extended);
+    let p = port.ok_or("missing scrollport layout")?;
     side(sides, ClipRect::new(node, p.left, p.top, p.width, p.height));
     #[cfg(any(
         exact_scroll_clip,

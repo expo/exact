@@ -15,6 +15,13 @@ mod drags;
 mod atoms;
 #[path = "select/motion.rs"]
 mod motion;
+#[path = "select/paragraphs.rs"]
+mod paragraphs;
+#[cfg(target_os = "macos")]
+#[path = "select/switch_width.rs"]
+mod switch_width;
+#[path = "select/worlds.rs"]
+mod worlds;
 
 #[test]
 fn single_archive_links_paint_order_and_its_matching_session_constructor() {
@@ -381,7 +388,31 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
 "#,
     )
     .unwrap();
+    let report = contract::compile(
+        "component App:\n  view:\n    template id=\"report\" width=360:\n      text \"Today\"\n",
+    )
+    .unwrap();
+    admit_plan(&report, app.path(), false).unwrap();
+    assert!(admit_plan(&report, app.path(), true)
+        .unwrap_err()
+        .iter()
+        .any(|error| error.key.as_deref() == Some("node.template")));
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Report","id":"org.example.report"},"renderer":"uniform"}"#,
+    )
+    .unwrap();
+    assert!(admit_plan(&report, app.path(), false)
+        .unwrap_err()
+        .iter()
+        .any(|error| error.message.contains("template") && error.message.contains("AppKit")));
     let chosen = contract::compile(include_str!("mail/share.contract")).unwrap();
+    let policies = exact_core_plan::presentation::resolve_for(
+        &chosen,
+        None,
+        exact_core_plan::AdmissionHost::AppKit,
+    );
+    assert!(policies.iter().any(|(_, row)| row.grouped_edges == 2 << 14));
     let toolbar = contract::compile(include_str!("mail/share-toolbar.contract")).unwrap();
     let config = MacosAppConfig::defaults_for("Share");
     for release in [false, true] {
@@ -399,6 +430,10 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
             assert_eq!(selected.archive_plan.share_preview, preview);
             let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("NSSharingServicePicker"), expected);
+            assert_eq!(
+                swift.contains("func macTemplatePixels("),
+                std::ptr::eq(plan, &chosen)
+            );
             assert_eq!(selected.archive_plan.share_files, files);
             assert_eq!(swift.contains("class ShareCopies"), files);
             assert_eq!(swift.contains("didFailToShareItems"), answers || files);
@@ -511,6 +546,17 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
             true,
             true,
         ),
+        (
+            "row user-select=\"text\":\n      text \"First\"\n      text \"Last\"",
+            true,
+            false,
+        ),
+        (
+            r#"row user-select="text":
+      text "[Read](https://example.org)" markup="markdown" data-markdown-links="true""#,
+            true,
+            true,
+        ),
         (r#"text "Read" user-select="none""#, false, false),
         (r#"text "Read" user-select="text""#, true, false),
         (r#"text "Read" tabindex=0 user-select="none""#, false, false),
@@ -537,6 +583,11 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
             assert_eq!(
                 links.contains("func accessibilitySharedTextUIElements("),
                 view.starts_with("article "),
+                "{view}"
+            );
+            assert_eq!(
+                links.contains("class MacSelectionGroup"),
+                view.starts_with("row "),
                 "{view}"
             );
             assert_eq!(links.contains("struct ParagraphLinks:"), on, "{view}");
@@ -1339,6 +1390,7 @@ fn macos_field_decorations_select_the_scene_rows_and_reader_together() {
         for release in [false, true] {
             let selected = select_for_plan(&plan, &config, release);
             assert_eq!(selected.archive_plan.field_decorations, decorated);
+            assert!(!selected.text_decorations);
             let (_, links) = emit_links(&selected);
             assert!(!decorated || links.contains("func sideText("));
             for name in [
@@ -1350,6 +1402,12 @@ fn macos_field_decorations_select_the_scene_rows_and_reader_together() {
             }
         }
     }
+    let plan = contract::compile(include_str!("mail/highlights.contract")).unwrap();
+    let selected = select_for_plan(&plan, &config, true);
+    assert!(selected.text_decorations && selected.archive_plan.field_decorations);
+    let (_, links) = emit_links(&selected);
+    assert!(links.contains("ExactSceneFieldSpan"));
+    assert!(!links.contains("paintMacLine(line)"));
 }
 
 #[test]
@@ -1409,36 +1467,5 @@ fn only_named_surfaces_and_drawings_link_system_colours() {
             (selection.system_backgrounds, selection.vector_colours),
             (panel, drawing)
         );
-    }
-}
-
-#[test]
-fn article_readers_skip_unsupported_paragraphs() {
-    use exact_core_plan::{selectable_text, AdmissionHost};
-    for (body, expected) in [
-        ("text \"Read\"", true),
-        ("scroll height=30:\n        text \"Read\"", true),
-        ("text:\n        text \"Read\" font-weight=700", true),
-        (
-            "text:\n        time datetime=0 format=\"date-medium\":\n          text \"Unknown\"",
-            false,
-        ),
-        ("text:\n        text \"Read\" user-select=\"none\"", false),
-        ("text \"Read\" overflow-wrap=\"anywhere\"", false),
-        ("text \"Read\" user-select=\"none\"", false),
-    ] {
-        let source =
-            format!("component App:\n  view:\n    article user-select=\"text\":\n      {body}\n");
-        let plan = contract::compile(&source).unwrap();
-        let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
-        let selected = (0..plan.nodes.len()).any(|i| {
-            selectable_text::<{ u32::MAX }>(
-                &plan,
-                exact_plan::NodesId(i as u32),
-                AdmissionHost::AppKit,
-            )
-        });
-        assert!(report.missing.is_empty(), "{body} {:?}", report.missing);
-        assert_eq!(selected, expected, "{body}");
     }
 }

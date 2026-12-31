@@ -1,20 +1,6 @@
 import UIKit
 
 extension SessionView {
-  /// `line` holds a command, a newline and its argument. Nil leaves the focus where it is.
-  func markdownFormat(_ field: any TextInputView, _ line: String) -> (() -> Void)? {
-    let words = line.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-    guard let area = field as? MarkdownTextArea, area.markdownMode != 0, words.count == 2
-    else { return nil }
-    let (command, argument) = (String(words[0]), String(words[1]))
-    // A block moves only in the editor that already has the focus.
-    if argument.isEmpty, let move = area.moveBlock(command) {
-      return area.isFirstResponder ? move : nil
-    }
-    guard area.change(command, argument) != nil else { return nil }
-    return { _ = area.applyMarkdown(command, argument) }
-  }
-
   func markdownMenus(_ view: UITextView, _ ranges: [NSRange]) -> [UIMenuElement] {
     guard let area = view as? MarkdownTextArea, let id = UInt32(exactly: area.tag),
       area.textInputHost === self, area.markdownMode != 0,
@@ -476,7 +462,7 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   }
 
   // BlockMoves.swift takes this over for a plan that moves blocks.
-  @inline(__always) fileprivate func moveBlock<T>(_: T) -> (() -> Void)? { nil }
+  @inline(__always) func moveBlock<T>(_: T) -> (() -> Bool)? { nil }
 
   private var fieldHints: ExactSceneFieldHints? {
     UInt32(exactly: tag).flatMap { textInputHost?.snapshot?.row($0, .fieldhints) }
@@ -497,7 +483,7 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     }
   }
 
-  fileprivate var markdownMode: UInt32 {
+  var markdownMode: UInt32 {
     guard isEditable, markedTextRange == nil, let host = textInputHost,
       host.textInputPermitsEdit(self), let row = fieldHints
     else { return 0 }
@@ -541,12 +527,12 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   }
 
   // UIKit owns plain newlines.
-  fileprivate func applyMarkdown(_ command: String, _ argument: String? = nil) -> Bool {
+  func applyMarkdown(_ command: String, _ argument: String? = nil) -> Bool {
     change(command, argument).map(apply) ?? false
   }
 
   /// Nil if the command changes nothing here.
-  fileprivate func change(_ command: String, _ argument: String?) -> MarkdownEdit? {
+  func change(_ command: String, _ argument: String?) -> MarkdownEdit? {
     markdownEdit(textStorage, ranges, command, argument).flatMap { fits($0) ? $0 : nil }
   }
 

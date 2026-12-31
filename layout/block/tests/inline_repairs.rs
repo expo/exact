@@ -1,9 +1,7 @@
 #![forbid(unsafe_code)]
 //! Inline layout repairs, each reproduced here before it was made.
-mod common;
-#[path = "common/policies.rs"]
-mod policies;
-use common::*;
+use crate::common::*;
+use crate::policies;
 use exact_layout::*;
 
 fn all_solvers() -> SolverRegistry {
@@ -29,6 +27,26 @@ fn bounded(job: &mut LayoutJob, budget: u32, steps: u32) -> Result<AcceptedLayou
         }
     }
     panic!("the layout did not finish in {steps} slices")
+}
+
+/// The fast path of blocks, which a large budget takes, leaves the text to its lines.
+#[test]
+fn a_text_that_holds_a_box_keeps_its_line() {
+    let height = |budget| {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, block());
+        let text = tree.insert(Some(root), block());
+        tree.set_text(text, "A".into());
+        let mut inner = block();
+        inner.size[1] = LengthValue::Px(10.);
+        tree.insert(Some(text), inner);
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+        job.start(root, space(100), Solver::Block).unwrap();
+        let root = bounded(&mut job, budget, 10_000).unwrap().root;
+        job.arena().get(root).size.height
+    };
+    assert_eq!(height(u32::MAX), height(1));
+    assert!(height(1) > px(10));
 }
 
 #[test]

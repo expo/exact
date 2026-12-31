@@ -1,0 +1,9 @@
+[package]
+name = "caltrain-schedule"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "caltrain_schedule"
+crate-type = ["rlib"]

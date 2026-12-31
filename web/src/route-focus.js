@@ -1,42 +1,50 @@
+/*late-field{*/let routeLanded;
+r.addEventListener('focusout',({target})=>queueMicrotask(()=>{
+  if(target===routeLanded&&target.isConnected&&document.activeElement!==target)routeLanded=null;
+}));
+/*}else{*//*}late-field*/
 function routeArrive(visit/*split-editor{*/,field/*}else{*//*}split-editor*/){
   /*native-pop{*/entry/*}else{*/const entry/*}native-pop*/=historyEntry();
   /*split-editor{*/const editor=field?.matches('[data-route-list] :is(input,textarea)[autofocus]')&&routeVisible(field);
   (editor?queueMicrotask:/*}else{*//*}split-editor*/requestAnimationFrame/*split-editor{*/)/*}else{*//*}split-editor*/(()=>{
-    const active=/*embed{*/r.getRootNode()/*}else{*/document/*}embed*/.activeElement;
-    if(routeTop()!==visit||historyEntry()!==/*native-pop{*/entry/*}else{*/entry/*}native-pop*/||active?.isConnected&&!active.matches('body,[inert],[inert] */*arrival.cover*/')/*arrival.overlay*/)return;
+    /*arrival-autofocus{*/function claimed(){
+    /*}else{*//*}arrival-autofocus*/const active=/*embed{*/r.getRootNode()/*}else{*/document/*}embed*/.activeElement;
+    if(routeTop()!==visit||historyEntry()!==/*native-pop{*/entry/*}else{*/entry/*}native-pop*/||active?.isConnected&&!active.matches('body,[inert],[inert] */*arrival.cover*/')/*arrival.overlay*/)return/*arrival-autofocus{*/ true;
+    }
+    if(claimed())return/*}else{*//*}arrival-autofocus*/;
     const pane=/*arrival.pane*/;
-    /*arrival-autofocus{*//*editor-only{*/if(editor)/*}else{*//*}editor-only*/for(const el of pane?.querySelectorAll('[autofocus]:not(:disabled)')??[]){
-      if(!routeVisible(el))continue;
+    /*arrival-autofocus{*//*editor-only{*/if(editor)/*}else{*//*}editor-only*/for(const el of [...pane?.querySelectorAll('[autofocus]:not(:disabled)')??[]/*split-editor{*/,...editor?[field]:[]/*}else{*//*}split-editor*/]){
+      if(/*split-editor{*/!el.autofocus||/*}else{*//*}split-editor*/!routeVisible(el))continue;
       el.focus({preventScroll:true});
-      if(el.matches(':focus'))return;
+      if(el.matches(':focus')||claimed())return;
     }
-    /*}else{*//*}arrival-autofocus*//*split-editor{*/if(editor&&field.autofocus&&r.contains(field)&&routeVisible(field)){
-      field.focus({preventScroll:true});
-      if(field.matches(':focus'))return;
-    }
-    /*}else{*//*}split-editor*//*headings{*/const heading=pane?.querySelector(':scope>header :is(h1,h2,h3,h4,h5,h6,[role=heading])');
+    /*}else{*//*}arrival-autofocus*//*headings{*/const heading=pane?.querySelector('/*arrival-header{*/:scope>header /*}else{*//*}arrival-header*/:is(h1,h2,h3,h4,h5,h6,[role=heading])');
     /*}else{*//*}headings*/const node=/*headings{*/routeVisible(heading)?heading:/*}else{*//*}headings*/pane;
-    if(routeVisible(node)){
+    if(/*late-field{*/routeLanded!==false&&/*}else{*//*}late-field*/routeVisible(node)){
       if(!node.hasAttribute('tabindex'))node.tabIndex=-1;
       node.focus({preventScroll:true});
+      /*late-field{*/if(node===heading)routeLanded=node;/*}else{*//*}late-field*/
     }
   });
 }
 /*stack-hash{*//* A deep link can arrive before its target. Check after accepted turns until
 the target mounts. User input and Back take priority over a pending jump. */
-let routeAnchor,anchorFrame,anchorNode;
+let routeAnchor,anchorFrame,anchorNode/*page-parts{*/,anchorKept=['reload','back_forward'].includes(performance.getEntriesByType('navigation')[0]?.type)/*}else{*//*}page-parts*/;
 for(const type of ['pointerdown','keydown','wheel'])
   r.addEventListener(type,()=>routeAnchor=anchorNode=null,{capture:true,passive:true});
 function routeJump(changed,hash){
   if(changed){
     routeAnchor=anchorNode=null;
+    /*page-parts{*/if(published)anchorKept=false;/*}else{*//*}page-parts*/
     if(hash)try{routeAnchor=decodeURIComponent(hash)}catch{routeAnchor=hash}
   }
   if(!routeAnchor||anchorFrame||anchorNode?.isConnected)return;
   anchorFrame=requestAnimationFrame(()=>{
     anchorFrame=0;
     if(!routeAnchor||!r.isConnected)return;
-    const node=r.getRootNode().getElementById(routeAnchor);
+    /*page-parts{*//* In a page of an outlet, a fixed `id` has its site and visit after it. The open page comes last. *//*}else{*//*}page-parts*/
+    const node=/*page-parts{*/[...r.querySelectorAll('[id]')].findLast(n=>n.id.split('@')[0]===routeAnchor&&routeVisible(n))/*}else{*/r.getRootNode().getElementById(routeAnchor)/*}page-parts*/;
+    /*page-parts{*/if(anchorKept){anchorKept=false;if(node){routeAnchor=null;return}}/* A document that the browser opens again keeps the reader's place. *//*}else{*//*}page-parts*/
     if(!r.contains(node)||!routeVisible(node)||node.closest('[aria-busy=true]'))return;
     /* Follow remounts only while no other control has claimed focus. */
     if(anchorNode&&document.activeElement!==document.body){routeAnchor=anchorNode=null;return}

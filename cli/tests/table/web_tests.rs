@@ -168,6 +168,11 @@ test "import"
   pick "go" error
 test "draw"
   tap "pad" drag 0 10 release 20 30
+test "blocks"
+  on ios, macos
+    clock +5 real
+  on web
+    rotate landscapeLeft
 "#;
     let (out, _) = run(
         "exact test web screen.test.contract",
@@ -185,6 +190,7 @@ test "draw"
         (21, "needs a finger"),
         (23, "has no `error` action on the web"),
         (25, "without a host"),
+        (30, "rotate landscapeLeft"),
     ];
     assert_eq!(out.findings.len(), refused.len());
     for (i, (line, reason)) in refused.into_iter().enumerate() {
@@ -975,6 +981,8 @@ prefer visibility-state hidden
 stored secret "auth.token" "fixture-canary"
 expect stored secret "auth.token" none
 fail secret "auth.token" as unavailable
+answer capture "ink" "app:/tmp/a.png" with 64x32
+fail capture "ink" "app:/tmp/a.png" with "UnknownError"
 emit "id" done with 1
 release emit first
 answer socket "wss://a.test/" with [at 0 "a"]
@@ -1059,6 +1067,7 @@ tap "id" mediasession "play" expect refusal
         "Clipboard",
         "Pick",
         "Burst",
+        "On",
     ]);
     kinds.extend(tests.iter().flat_map(|t| t.steps.iter().map(Step::kind)));
     assert_eq!(kinds, Step::KINDS.iter().copied().collect());
@@ -1081,6 +1090,7 @@ tap "id" mediasession "play" expect refusal
             "release emit first",
             "answer socket \"wss://a.test/\"",
             "expect sent \"wss://a.test/\"",
+            "expect sound",
         ];
         if matches!(
             case.steps[0],
@@ -1088,6 +1098,7 @@ tap "id" mediasession "play" expect refusal
                 | Step::ReleaseEmit { .. }
                 | Step::AnswerSocket { .. }
                 | Step::ExpectSocket { .. }
+                | Step::ExpectSound { .. }
         ) {
             assert!(hostless.iter().any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));
@@ -1231,14 +1242,27 @@ test "read":
     assert_eq!(out.findings[0].range.as_ref().unwrap().line, 5);
     assert_eq!(check("exact check web", source).exit_code, 0);
     let app = Scratch::new(&[("app.contract", source.as_bytes()), ("app.json", manifest)]);
-    for host in ["ios", "windows"] {
-        let errors = contract::compile_path_ported_for_target(&app.0.join("app.contract"), host)
-            .err()
-            .expect("native publication must agree with admission");
-        assert_eq!(errors[0].id, "screenshot-target");
-    }
+    let build =
+        |host| contract::compile_path_ported_for_target(&app.0.join("app.contract"), host).err();
+    let errors = build("ios").expect("native publication must agree with admission");
+    assert_eq!(errors[0].id, "screenshot-target");
+    // `exact test windows` compares them.
+    assert_eq!(check("exact check windows", source).exit_code, 0);
+    assert!(build("windows").is_none());
     let web = source.replace("\"read\":", "\"read\" on web:");
     assert_eq!(check("exact check ios", &web).exit_code, 0);
+    // A block keeps its steps from the hosts that it does not name.
+    let block = source
+        .replace("  remember", "  on web\n    remember")
+        .replace("  expect", "    expect");
+    assert_eq!(check("exact check ios", &block).exit_code, 0);
+    let burst = |on| {
+        source.split("test ").next().unwrap().to_owned()
+            + &format!("test \"b\" on ios, web:\n  on {on}\n    burst\n      tap \"stage\"\n")
+    };
+    assert_eq!(check("exact check ios", &burst("web")).exit_code, 0);
+    let refused = check("exact check ios", &burst("ios"));
+    assert_eq!(refused.findings[0].range.as_ref().unwrap().line, 6);
 }
 
 #[test]

@@ -33,12 +33,19 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
     }
     let pulse = include_str!("install/watch-pulse/Pulse.swift");
     Ok(match name {
+        "alarms" => {
+            let mut files = apple!("alarms", "ios");
+            files.push(("ios/AlarmAttributes.swift".into(), include_str!("install/alarms/AlarmAttributes.swift").into()));
+            files
+        }
         "audio" => vec![
             ("module.contract".into(), include_str!("install/audio/module.contract").into()),
             ("apple/Provider.swift".into(), include_str!("install/audio/Provider.swift").into()),
             ("android/Audio.kt".into(), include_str!("install/audio/Audio.kt").into()),
             ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
         ],
+        "face-tracking" => apple!("face-tracking", "ios"),
+        "fit-actions" => apple!("fit-actions"),
         "gallery" => vec![
             ("module.contract".into(), include_str!("install/gallery/module.contract").into()),
             ("ios/Provider.swift".into(), include_str!("install/gallery/Provider.swift").into()),
@@ -69,7 +76,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         }
         "midi" => vec![
             ("module.contract".into(), include_str!("install/midi/module.contract").into()),
-            ("ios/Provider.swift".into(), include_str!("install/midi/Provider.swift").into()),
+            ("apple/Provider.swift".into(), include_str!("install/midi/Provider.swift").into()),
             ("android/Midi.kt".into(), include_str!("install/midi/Midi.kt").into()),
             ("web/index.mjs".into(), include_str!("install/midi/index.mjs").into()),
         ],
@@ -178,19 +185,35 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         "reading-editor" => vec![
             (
+                "apple/ReadingFont.swift".into(),
+                include_str!("install/ReadingFont.swift").into(),
+            ),
+            (
                 "module.contract".into(),
                 include_str!("install/reading-editor/module.contract").into(),
             ),
             (
-                "ios/ReadingDocument.swift".into(),
-                include_str!("install/reading-editor/ios/ReadingDocument.swift").into(),
+                "apple/ReadingDocument.swift".into(),
+                include_str!("install/reading-editor/ReadingDocument.swift").into(),
             ),
             (
-                "ios/ReadingEditor.swift".into(),
-                include_str!("install/reading-editor/ios/ReadingEditor.swift").into(),
+                "apple/ReadingEditor.swift".into(),
+                include_str!("install/reading-editor/ReadingEditor.swift").into(),
+            ),
+            (
+                "ios/ReadingView.swift".into(),
+                include_str!("install/reading-editor/ios/ReadingView.swift").into(),
+            ),
+            (
+                "macos/ReadingView.swift".into(),
+                include_str!("install/reading-editor/macos/ReadingView.swift").into(),
             ),
         ],
         "reading-text" => vec![
+            (
+                "apple/ReadingFont.swift".into(),
+                include_str!("install/ReadingFont.swift").into(),
+            ),
             (
                 "apple/Reading.swift".into(),
                 include_str!("install/reading-text/Reading.swift").into(),
@@ -218,7 +241,14 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         "screenshots" => windows!("screenshots"),
         "shortcut-holds" => apple!("shortcut-holds", "macos"),
         "system-audio" => apple!("system-audio", "macos"),
-        "speech" => apple!("speech"),
+        "speech" => {
+            let mut files = apple!("speech");
+            files.extend([
+                ("android/Recognition.kt".into(), include_str!("install/speech/Recognition.kt").into()),
+                ("android/AndroidManifest.xml".into(), include_str!("install/speech/AndroidManifest.xml").into()),
+            ]);
+            files
+        }
         "speech-synthesis" => {
             let mut files = apple!("speech-synthesis");
             files.extend([
@@ -272,7 +302,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-pointer, global-shortcuts, group-storage, kv-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, screenshots, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
+                "Choose alarms, audio, camera, contacts, desktop-accessibility, desktop-window, documents, face-tracking, fit-actions, gallery, gamepad, global-pointer, global-shortcuts, group-storage, kv-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, screenshots, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
                     .into(),
             )
         }
@@ -376,6 +406,9 @@ pub fn group_files(manifest: &serde_json::Value) -> Result<Vec<(String, String)>
     .collect())
 }
 
+const SPEECH: &str = "local/speech-synthesis";
+const AUDIO_STATUS: &str = "speechSynthesisAudioStatus";
+
 const TEXT_DOCUMENTS: &str = "apple/TextDocuments.swift";
 const TEXT_CALLS: [&str; 3] = ["openDocuments", "readText", "writeText"];
 
@@ -388,7 +421,10 @@ fn text_only(schema: &crate::ModuleSchema, target: crate::Target) -> bool {
 }
 
 /// The adapter and the release record must agree on which calls the provider implements.
-pub(super) fn document_provider(schema: &mut crate::ModuleSchema, target: crate::Target) {
+pub(super) fn select_provider(schema: &mut crate::ModuleSchema, target: crate::Target) {
+    if schema.package_id == SPEECH && target != crate::Target::Ios {
+        schema.streams.retain(|s| s.name != AUDIO_STATUS);
+    }
     if text_only(schema, target) {
         schema
             .operations
@@ -397,9 +433,38 @@ pub(super) fn document_provider(schema: &mut crate::ModuleSchema, target: crate:
     }
 }
 
-/// Keep the full interface for Contract so an app can use folders on Android.
-pub(super) fn document_declaration(schema: &mut crate::ModuleSchema) {
-    use crate::{SupportPredicate, Target, SLICE_PREDICATE};
+fn restrict_to_core(row: &mut crate::TargetSupport, reason: String) {
+    row.predicates.push(crate::SupportPredicate {
+        field: crate::SLICE_PREDICATE.into(),
+        allowed_values: vec!["core".into()],
+    });
+    row.refusal_reason = Some(reason);
+}
+
+fn add_slice(schema: &mut crate::ModuleSchema, name: &str) {
+    let mut extra = schema.slices[0].clone();
+    extra.name = name.into();
+    extra.link_unit.push_str(&format!("_{name}"));
+    extra.contributions.clear();
+    schema.slices.push(extra);
+}
+
+/// Keep the full interface for Contract and refuse only the unsupported slice.
+pub(super) fn restrict_declaration(schema: &mut crate::ModuleSchema) {
+    use crate::Target;
+    if schema.package_id == SPEECH {
+        let Some(status) = schema.streams.iter_mut().find(|s| s.name == AUDIO_STATUS) else {
+            return;
+        };
+        status.slice = "ios".into();
+        add_slice(schema, "ios");
+        for row in &mut schema.providers[0].targets {
+            if row.target != Target::Ios && row.supported {
+                restrict_to_core(row, "Offer manual playback instead.".into());
+            }
+        }
+        return;
+    }
     if schema.package_id != "local/documents" {
         return;
     }
@@ -413,29 +478,24 @@ pub(super) fn document_declaration(schema: &mut crate::ModuleSchema) {
             .iter_mut()
             .find(|t| t.target == host)
             .unwrap();
-        row.predicates.push(SupportPredicate {
-            field: SLICE_PREDICATE.into(),
-            allowed_values: vec!["core".into()],
-        });
-        row.refusal_reason = Some(format!(
-            "Use {} for text files. The other document calls require Android.",
-            TEXT_CALLS.join(", ")
-        ));
+        restrict_to_core(
+            row,
+            format!(
+                "Use {} for text files. The other document calls require Android.",
+                TEXT_CALLS.join(", ")
+            ),
+        );
         restricted = true;
     }
     if restricted {
-        let mut extra = schema.slices[0].clone();
-        extra.name = "android".into();
-        extra.link_unit.push_str("_android");
-        extra.contributions.clear();
+        add_slice(schema, "android");
         for op in &mut schema.operations {
             if !TEXT_CALLS.contains(&op.name.as_str()) {
-                op.slice.clone_from(&extra.name);
+                op.slice = "android".into();
             }
         }
         for stream in &mut schema.streams {
-            stream.slice.clone_from(&extra.name);
+            stream.slice = "android".into();
         }
-        schema.slices.push(extra);
     }
 }

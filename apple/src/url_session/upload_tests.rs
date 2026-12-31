@@ -3,8 +3,9 @@ use super::*;
 use crate::url_session::tests::{accept, request};
 use crate::url_session::{HttpCalls, Sender};
 use exact_grants::AppFilePart;
-use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier, HttpTransport};
-use exact_js_ibex::upload::{RequestBody, Upload as Named};
+use exact_service_authority::CapSecSession;
+use exact_service_http::upload::{RequestBody, Upload as Named};
+use exact_service_http::{CarrierError, ExactHttpCarrier, HttpTransport};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
@@ -88,7 +89,7 @@ impl App<'_> {
             ..exact_grants::policy::AppGrantPolicy::empty()
         };
         let policy = Arc::new(policy.resolve(&Default::default()).unwrap());
-        let session = exact_js_ibex::CapSecSession::new(policy);
+        let session = CapSecSession::new(policy);
         let carrier = ExactHttpCarrier::new(session, Arc::new(self.sender.clone()));
         let named = Named::new(part).unwrap();
         let progress = named.progress.clone();

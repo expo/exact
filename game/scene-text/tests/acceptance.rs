@@ -1,9 +1,7 @@
 //! LLP 1183.004 §8, lane 1: the acceptance cases 1, 3 to 7, each with the seeds
 //! it refuses. Case 2 is `refusals.rs`.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use exact_game_core::authoring::{describe, Description};
 use exact_game_core::data::{encode, fnv1a, Data, Hasher, Seq, Str};
 use exact_game_core::math::{Pose, Quat, Vec2, Vec3};

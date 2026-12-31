@@ -92,7 +92,7 @@ pub fn out_of_flow_binding(b: &BindingsRow) -> bool {
 
 /// The registry writer inspects plans even when its own host cannot draw fixed boxes.
 pub fn uses_fixed(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| fixed_position(p, &b))
+    p.bindings.unique_iter().any(|b| fixed_position(p, &b))
 }
 
 /// Whether an alignment can be `safe` or `unsafe`. `justify-items` is CSS text: any case, and a
@@ -106,7 +106,7 @@ pub fn uses_safe_alignment(p: &Plan) -> bool {
         AlignSelf,
         JustifyItems,
     ];
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         ALIGNMENTS.into_iter().any(|id| b.is_style(id))
             && may_supply(p, &b, |s| {
                 s.contains('\\') || s.to_ascii_lowercase().contains("safe")
@@ -118,7 +118,7 @@ pub fn uses_safe_alignment(p: &Plan) -> bool {
 pub fn plan_uses_hrefs(p: &Plan) -> bool {
     let external = |s: &str| !s.is_empty() && (!s.starts_with('/') || s.starts_with("//"));
     p.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.is_prop(PropId::Href) && may_supply(p, &b, external))
 }
 

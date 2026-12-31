@@ -174,7 +174,11 @@ impl Session {
     // consume the other carrier's replies in apps using both Kotlin and TypeScript.
     pub(crate) fn pump_with_local_calls(&mut self, now_ms: u64) {
         for _ in 0..16 {
-            self.engine.sync_auth_fence();
+            let fenced = self.engine.sync_auth_fence();
+            #[cfg(exact_app_library)]
+            self.sync_app_libraries_account(fenced);
+            #[cfg(not(exact_app_library))]
+            let _ = fenced;
             #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
             let mut progressed = self.drain_app_http();
             #[cfg(not(all(exact_app_http, feature = "ibex-carrier")))]
@@ -344,6 +348,13 @@ impl Session {
             .find(|&(node, generation)| self.engine.node_generation(node) == Some(generation))
     }
 
+    /// A refused refresh signs out without an exactSignOut mutation to settle.
+    pub fn account_signed_out(&mut self, now_ms: u64) {
+        self.engine.enable_accounts();
+        let _ = self.engine.refresh_terminal_sources(&["exactAccount"]);
+        self.pump_loader(now_ms);
+    }
+
     /// Pending local work, omitting calls whose owner retired before dispatch.
     pub fn take_local_calls(&mut self) -> Vec<u8> {
         self.engine.sync_auth_fence();
@@ -478,6 +489,10 @@ impl Session {
         let verdict = self.engine.deliver(&cap, reply);
         if changed {
             let _ = self.engine.refresh_terminal_sources(&["exactAccount"]);
+            #[cfg(exact_app_library)]
+            if matches!(verdict, Verdict::Queued | Verdict::Accepted) {
+                self.sync_app_libraries_account(true);
+            }
         }
         self.pump_loader(now_ms);
         matches!(verdict, Verdict::Queued | Verdict::Accepted)

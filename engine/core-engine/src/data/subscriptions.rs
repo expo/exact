@@ -321,6 +321,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.module_delivery(package, name, true, decode)
     }
 
+    /// A queued send gets its sequence number at acceptance and its ticket only when it starts.
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub fn send_count(&self) -> u64 {
+        self.session.as_ref().map_or(0, |s| s.send_count())
+    }
+
+    /// Whether any send accepted between two readings of send_count is still outstanding.
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub fn sends_pending(&self, after: u64, through: u64) -> bool {
+        after < through
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.sends_pending(after, through))
+    }
+
+    /// A host wake may run while hidden. It never grants user activation.
+    pub fn module_wake(
+        &mut self,
+        package: &str,
+        name: &str,
+        decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<Value>,
+    ) -> Verdict {
+        self.dispatch_module_event(package, name, "wake", decode)
+    }
+
     /// A foreground delivery carries no user activation.
     pub fn module_delivery(
         &mut self,
@@ -329,14 +355,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         activation: bool,
         decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<exact_plan::Value>,
     ) -> Verdict {
-        if !activation && self.window_page().hidden {
+        let raised = if activation { "activation" } else { "emit" };
+        self.dispatch_module_event(package, name, raised, decode)
+    }
+
+    fn dispatch_module_event(
+        &mut self,
+        package: &str,
+        name: &str,
+        raised: &str,
+        decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<Value>,
+    ) -> Verdict {
+        if raised == "emit" && self.window_page().hidden {
             return Verdict::Dropped;
         }
         let plan = &self.plan;
         let Some(event) = plan.module_events.iter().find(|e| {
             plan.str(e.package) == package
                 && plan.str(e.declared) == name
-                && plan.str(e.raised) == if activation { "activation" } else { "emit" }
+                && plan.str(e.raised) == raised
         }) else {
             return Verdict::Dropped;
         };
@@ -361,7 +398,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let before = self.dev_snapshot_slots();
         let mut windows = WindowCommit::default();
         let (verdict, writes) = self.fire_action(Some(action), &mut windows, |s| {
-            if activation {
+            if raised == "activation" {
                 s.root_activation(action, arg.as_slice(), now)
             } else {
                 s.module_event_at(action, arg.as_slice(), now)
@@ -419,6 +456,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some(verdict)
     }
 
+    /// The host can collect several turns at once. A ticket from before the last reset
+    /// has no live realm. Tickets issued by the reset turn itself use the new realm.
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    pub fn actor_epoch(&self, cap: &Capability) -> Option<u64> {
+        self.session
+            .as_ref()?
+            .keeps(cap.record)
+            .then(|| self.navigation_epoch())
+    }
+
     /// A reset can overtake the first call, before the host knows it opens a stream.
     /// Only retry an outstanding resource. A send may already have reached the server.
     pub fn retry_actor_read(&mut self, cap: &Capability) -> bool {
@@ -428,7 +475,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(session) = self.session.as_mut() else {
             return false;
         };
-        let Some(WorkTarget::Resource(index)) = session.work_target(cap.record) else {
+        let Some(WorkTarget::Resource(index) | WorkTarget::Member { family: index, .. }) =
+            session.work_target(cap.record)
+        else {
             return false;
         };
         if session.call_page_budget(cap.record).is_some() || !session.retry_actor_read(index) {
@@ -492,14 +541,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let Some(session) = self.session.as_ref() else {
                 return Verdict::OwnerGone;
             };
-            let Some(WorkTarget::Resource(index)) = session.work_target(cap.record) else {
-                return Verdict::AppRefused;
+            let resource = match session.work_target(cap.record) {
+                Some(WorkTarget::Resource(index)) => Some(index),
+                Some(WorkTarget::Member { .. }) => None,
+                _ => return Verdict::AppRefused,
             };
-            (
-                session.next_module_sequence(index),
-                vec![cap.clone()],
-                Some(index),
-            )
+            (session.next_sample(cap.record), vec![cap.clone()], resource)
         };
         if next != Some(sequence) {
             return Verdict::Dropped;

@@ -126,6 +126,34 @@ published('focus on a kept last row ends with the row in the port', 'kept-end', 
   });
 });
 
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`a pinned reveal keeps DOM and Tab order across a gap in ${engine}`, 'pin-order', `component App:
+  action reveal:
+    scrollIntoView("strip", 200, inline="start", behavior="smooth")
+  view:
+    column width=390:
+      button "Reveal" press=reveal
+      list virtualized=true id="strip" display="flex" listStyle="none" height=96 estimated-item-width=96 keep-mounted=[999]:
+        for n in range(1000) key=n:
+          view width=96 height=96:
+            input id=\`field-\${n}\` aria-label=\`Field \${n}\`
+      input id="after" aria-label="After"
+`, '/', async page => {
+    const order = await page.locator('#field-999').evaluate(async last => {
+      last.focus({preventScroll:true});
+      // Move the band and pin the reveal target before the browser delivers the scroll.
+      document.getElementById('strip').scrollLeft = 9600;
+      document.querySelector('button').click();
+      await Promise.resolve();
+      return [...document.querySelectorAll('#strip input')].map(node => node.id);
+    });
+    expect(await page.evaluate(() => document.activeElement.id)).toBe('field-999');
+    await page.keyboard.press('Tab');
+    expect([order.slice(-2), await page.evaluate(() => document.activeElement.id)])
+      .toEqual([['field-200', 'field-999'], 'after']);
+  }, [], {}, engine);
+}
+
 published('an app whose only command moves the page keeps the move beside a new page', 'scroll-by', `routes nav:
   feed "/" render=build
   about "/about" render=build
@@ -443,3 +471,34 @@ component App:
     }
   }
 }, 120000);
+
+published('a geometry reading follows its condition', 'geometry-condition', `type Size = { width: number, height: number }
+type Box = { size: Size? }
+type Edges = { top: number }
+type Controller = { insets: Edges? }
+type Chain = { entries: Controller[]? }
+type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  state open = false
+  resource box = exactGeometry("card") as shape Box when open
+  resource chain = exactNativeChain("card") as shape Chain when open
+  resource seen = exactGeometry("rows", threshold=0.5) as shape Seen when open
+  action toggle:
+    open = !open
+  view:
+    column id="card":
+      text \`\${current(box)} \${current(chain)} \${current(seen)}\` testId="current"
+      button "Toggle" press=toggle
+      list id="rows" virtualized=true height=80 estimated-item-height=40:
+        for i in range(9) key=i:
+          row height=40:
+            text i.toString()
+`, '/', async page => {
+  const shows = text => page.getByTestId('current').getByText(text, {exact: true}).waitFor();
+  await shows('false false false');
+  for (const text of ['true true true', 'false false false', 'true true true']) {
+    await press(page, 'Toggle');
+    await shows(text);
+  }
+});

@@ -1,4 +1,5 @@
 //! `color(…)` as an argument of a surface (LLP 1009 D3).
+use crate::folder::Folder;
 use contract_lower::SurfaceType;
 use exact_plan::{Plan, SurfacesId};
 use std::path::PathBuf;
@@ -11,14 +12,10 @@ theme
   space.gap = 8px
 ";
 
-struct App(PathBuf);
+struct App(Folder);
 impl App {
     fn new(design: &str, source: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let name = format!("exact-surface-colour-{}-{next}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new();
         std::fs::write(dir.join("app.forma"), design).unwrap();
         std::fs::write(dir.join("app.contract"), source).unwrap();
         Self(dir)
@@ -37,12 +34,6 @@ impl App {
         contract::compile_path(&self.entry())
             .unwrap_err()
             .to_string()
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -166,7 +157,10 @@ fn each_host_without_it_refuses_the_colour_by_its_name() {
             contract::check_plan_target(&plan, target, None, &app.entry()),
         ];
         for checked in checks {
-            if matches!(target, "web" | "android" | "ios" | "macos") {
+            if matches!(
+                target,
+                "web" | "android" | "ios" | "macos" | "linux" | "windows"
+            ) {
                 checked.unwrap();
                 continue;
             }
@@ -181,24 +175,51 @@ fn each_host_without_it_refuses_the_colour_by_its_name() {
 }
 
 #[test]
-fn a_token_that_follows_a_mode_is_refused_on_every_host() {
+fn a_token_that_follows_a_mode_or_a_dial_passes_where_a_colour_does() {
     let design = "forma t
 
 axes
   density = cozy | compact
 
+dials
+  hue: number = 295 in 0..360 step=1 runtime
+
 theme
   board.dot = #336699
-    when density=compact: #112233
+    when density=compact: LinkText
+  board.ink = oklch(0.8 0.15 hue)
+  AccentColor = oklch(0.7 0.15 hue)
 ";
-    let source =
-        "component App:\n  view:\n    canvas surface=board(a=color(\"board.dot\")) height=8\n";
+    let source = "component App:\n  view:\n    canvas surface=board(a=color(\"board.dot\"), b=color(\"board.ink\"), c=color(\"AccentColor\")) height=8\n";
     let app = App::new(design, source);
     let (plan, map) = app.compile();
-    for target in ["web", "android", "ios", "macos"] {
-        let checked = contract::check_plan_target(&plan, target, Some(&map), &app.entry());
-        let why = format!("{:?}", checked.unwrap_err());
-        assert!(why.contains("follows a mode or a dial"), "{why}");
+    for target in ["web", "android", "ios", "macos", "linux", "windows"] {
+        contract::check_plan_target(&plan, target, Some(&map), &app.entry()).unwrap();
+    }
+}
+
+#[test]
+fn a_colour_that_the_platform_looks_up_is_refused_outside_the_web() {
+    for value in [
+        "-exact-platform-color(ios systemRedColor, #ff0000)",
+        "#336699\n    when density=compact: -exact-platform-color(ios systemRedColor, #ff0000)",
+    ] {
+        let design = format!(
+            "forma t\n\naxes\n  density = cozy | compact\n\ntheme\n  board.dot = {value}\n"
+        );
+        let source =
+            "component App:\n  view:\n    canvas surface=board(a=color(\"board.dot\")) height=8\n";
+        let app = App::new(&design, source);
+        let (plan, map) = app.compile();
+        for target in ["android", "ios", "macos", "linux", "windows"] {
+            let checked = contract::check_plan_target(&plan, target, Some(&map), &app.entry());
+            let why = format!("{:?}", checked.unwrap_err());
+            assert!(
+                why.contains("names a token with a `-exact-platform-color()`"),
+                "{why}"
+            );
+        }
+        contract::check_plan_target(&plan, "web", Some(&map), &app.entry()).unwrap();
     }
 }
 
@@ -210,7 +231,7 @@ fn a_refusal_names_the_file_of_the_canvas() {
         "component Board:\n  view:\n    canvas surface=board(a=color(\"board.dot\")) height=8\n";
     std::fs::write(app.0.join("board.contract"), board).unwrap();
     let (plan, map) = app.compile();
-    let errors = contract::check_plan_target(&plan, "linux", Some(&map), &app.entry()).unwrap_err();
+    let errors = contract::check_plan_target(&plan, "tvos", Some(&map), &app.entry()).unwrap_err();
     let error = errors
         .iter()
         .find(|e| e.message.contains("`a=color(…)`"))

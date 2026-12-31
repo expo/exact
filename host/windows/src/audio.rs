@@ -141,7 +141,7 @@ pub enum Sample {
     Duration(i64),
 }
 
-const SECOND: i64 = 10_000_000;
+pub const SECOND: i64 = 10_000_000;
 
 #[derive(Default)]
 struct Seeks {
@@ -188,10 +188,20 @@ pub struct State {
     pub track: Option<AudioTrack>,
     pub load: u64,
     event: Option<AudioEvent>,
+    transitions: VecDeque<AudioEvent>,
+    running: bool,
+    first_frame: Option<i64>,
+    pub seekable: bool,
+    pub awaiting_frame: bool,
+    pub timed: bool,
     latest: Clock,
     sent: Clock,
     seeks: Seeks,
     pub video: bool,
+    pub part: Option<display::VideoPart>,
+    pub joined: bool,
+    pub resting: bool,
+    pub boundaries: usize,
     validated: bool,
     volume: Option<f64>,
     rate: Option<f64>,
@@ -280,11 +290,19 @@ impl State {
             self.settled = false;
             self.finished = false;
             self.event = None;
+            self.transitions.clear();
+            self.first_frame = None;
+            self.running = false;
+            self.awaiting_frame = false;
             self.latest = Clock::default();
             self.sent = Clock::default();
             self.seeks = Seeks::default();
             self.picture = None;
             self.frames = 0;
+            self.part = None;
+            self.joined = false;
+            self.resting = false;
+            self.boundaries = 0;
             // The window keeps the last picture until the new decoder has one.
             self.clear_picture = false;
             self.stopped = None;
@@ -308,7 +326,7 @@ impl State {
         self.target = target;
         self.still = None;
         // The decoder has no other frame for a finished clip.
-        if !self.finished {
+        if !self.finished && !self.resting {
             self.picture = None;
         }
         true
@@ -354,8 +372,96 @@ impl State {
             && self.load == load
             && !self.finished
             && !self.minimized
-            && self.track.as_ref().is_some_and(|t| t.paused == paused)
+            && self
+                .track
+                .as_ref()
+                .is_some_and(|t| (t.paused || self.resting) == paused)
             && self.seeks.started.is_none()
+    }
+
+    /// Report the accepted transport state. A clock replacement for a loop
+    /// or a jump between parts leaves the transport running.
+    pub fn running(&mut self, load: u64, running: bool) -> bool {
+        if !self.timed
+            || !self.video
+            || self.load != load
+            || self.finished
+            || self.running == running
+        {
+            return false;
+        }
+        self.running = running;
+        self.awaiting_frame = running;
+        if self.minimized {
+            self.transitions
+                .retain(|event| matches!(event, AudioEvent::Seeked));
+        }
+        self.transitions.push_back(if running {
+            AudioEvent::Play
+        } else {
+            AudioEvent::Pause
+        });
+        true
+    }
+
+    /// A decoder can deliver its first frame inside Play or Resume.
+    /// Publish the frame only if the call succeeds. None skips a stale
+    /// or unvalidated load. Otherwise the result says whether to wake.
+    pub fn start<E>(
+        shared: &std::sync::Mutex<Self>,
+        load: u64,
+        resume: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Option<bool>, E> {
+        let armed = {
+            let mut state = shared.lock().unwrap();
+            if state.load != load || state.finished || state.video && !state.validated {
+                return Ok(None);
+            }
+            let armed = state.timed && state.video && !state.running;
+            if armed {
+                state.awaiting_frame = true;
+            }
+            armed
+        };
+        let result = resume();
+        let mut state = shared.lock().unwrap();
+        if state.load != load || state.finished {
+            return result.map(|_| None);
+        }
+        if armed {
+            state.awaiting_frame = false;
+            let frame = state.first_frame.take();
+            result?;
+            state.running(load, true);
+            if let Some(ticks) = frame {
+                state.playing(load, ticks);
+            }
+            return Ok(Some(!state.minimized));
+        }
+        result.map(|_| Some(false))
+    }
+
+    pub fn seeked(&mut self) {
+        if self.timed && self.video && self.seekable {
+            if self.minimized {
+                self.transitions
+                    .retain(|event| !matches!(event, AudioEvent::Seeked));
+            }
+            self.transitions.push_back(AudioEvent::Seeked);
+        }
+    }
+
+    pub fn playing(&mut self, load: u64, ticks: i64) -> bool {
+        if self.load != load || !std::mem::take(&mut self.awaiting_frame) {
+            return false;
+        }
+        if !self.running {
+            self.first_frame = Some(ticks);
+            return false;
+        }
+        self.transitions
+            .push_back(AudioEvent::Playing(ticks.max(0) as f64 / SECOND as f64));
+        !self.minimized
     }
 
     /// The decoder has another frame. Returns whether the worker needs a paused copy.
@@ -414,14 +520,14 @@ impl State {
     pub fn session(&mut self, active: bool) -> Option<bool> {
         let track = self.track.as_ref()?;
         self.live = active || (self.live && track.paused && !self.finished);
-        self.live.then_some(track.paused)
+        self.live.then_some(track.paused || self.resting)
     }
 
     pub fn seek(&mut self, track: &AudioTrack, seconds: f64) {
         if self.track.as_ref() != Some(track)
             || self.finished
             || !seconds.is_finite()
-            || self.latest.duration == 0
+            || (self.latest.duration == 0 && self.part.is_none())
         {
             return;
         }
@@ -430,9 +536,45 @@ impl State {
             return;
         }
         let ticks = (seconds * SECOND as f64) as i64;
-        self.seeks
-            .targets
-            .push_back(ticks.clamp(0, self.latest.duration));
+        if self.part.is_some() {
+            self.seeks.targets.push_back(ticks);
+        } else {
+            self.seeks
+                .targets
+                .push_back(ticks.clamp(0, self.latest.duration));
+        }
+    }
+
+    /// The initial currentTime places the first frame. A queued fastSeek
+    /// is an explicit request even when it names that same frame.
+    pub fn part_seek(&mut self, first: bool, changed: Option<i64>) -> (Option<i64>, bool) {
+        let queued = self.seeks.targets.pop_front();
+        (
+            queued.or(changed),
+            queued.is_some() || !first && changed.is_some(),
+        )
+    }
+
+    pub fn attached(&mut self, load: u64, start: i64) {
+        if self.load == load {
+            self.settled = false;
+            self.seeks.started = None;
+            self.seeks.epoch += 1;
+            self.latest.position = start / SECOND;
+        }
+    }
+
+    pub fn part_jump(&mut self, ticks: i64, stop: bool, seek: bool) {
+        if seek {
+            self.seeked();
+        }
+        self.seeks.epoch += 1;
+        self.frames = 0;
+        self.picture = None;
+        self.still = None;
+        self.latest.position = ticks / SECOND;
+        self.seeks.landed = !stop;
+        self.resting = stop;
     }
 
     pub fn ready(&self) -> bool {
@@ -467,6 +609,7 @@ impl State {
         }
         self.latest.position = ticks.max(0) / SECOND;
         self.seeks.landed = true;
+        self.seeked();
         true
     }
 
@@ -491,19 +634,28 @@ impl State {
         if self.finished || self.minimized {
             return self.finished && self.event.is_some();
         }
-        self.event.is_some()
+        !self.transitions.is_empty()
+            || self.event.is_some()
+            || self.boundaries != 0
             || self.sent.duration != self.latest.duration
-            || self.seeks.started.is_none()
+            || !self.resting
+                && self.seeks.started.is_none()
                 && self.seeks.targets.is_empty()
                 && (self.seeks.landed || self.sent.position != self.latest.position)
     }
 
     pub fn take_event(&mut self, idle: bool) -> Option<AudioEvent> {
         if self.finished {
-            return self.event.take();
+            if !idle && !self.transitions.is_empty() {
+                return None;
+            }
+            return self.transitions.pop_front().or_else(|| self.event.take());
         }
         if !idle || !self.due() {
             return None;
+        }
+        if let Some(event) = self.transitions.pop_front() {
+            return Some(event);
         }
         if self.event.is_some() {
             return self.event.take();
@@ -514,6 +666,10 @@ impl State {
                 self.sent.duration as f64 / SECOND as f64,
             ));
         }
+        if self.boundaries != 0 {
+            self.boundaries -= 1;
+            return Some(AudioEvent::Ended);
+        }
         // A paused seek can finish on the same second without another position sample.
         self.seeks.landed = false;
         self.sent.position = self.latest.position;
@@ -523,6 +679,11 @@ impl State {
     /// The clip has ended or failed. Returns whether the worker has to finish it.
     pub fn stop(&mut self, load: u64, event: AudioEvent) -> bool {
         if self.load != load || self.finished {
+            return false;
+        }
+        // Bounds can arrive after MediaOpened. The timeline owns the end
+        // from then on, even if the file ends at the same time.
+        if self.part.is_some() && matches!(event, AudioEvent::Ended) {
             return false;
         }
         self.stopped = Some(event);
@@ -553,6 +714,13 @@ impl State {
             return false;
         }
         self.readers = None;
+        if matches!(event, AudioEvent::Ended) {
+            self.running(load, false);
+        } else if matches!(event, AudioEvent::Error) {
+            self.transitions.clear();
+            self.first_frame = None;
+        }
+        self.awaiting_frame = false;
         self.finished = true;
         self.seeks = Seeks::default();
         self.event = Some(event);

@@ -551,12 +551,24 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
     let fonts = dir.path().join("assets/fonts");
     std::fs::create_dir_all(&fonts).unwrap();
     std::fs::write(fonts.join("Unnamed.ttf"), "").unwrap();
-    for (style, named) in [
-        (r#"font-style="italic""#, false),
-        (r#"font-family="ui-serif""#, false),
-        (r#"font-family="Georgia, serif""#, true),
+    let area = r#"textarea aria-label="Note" field-sizing="content" font-family="Poppins""#;
+    let reader = r#"text "Title" font-family="Poppins" user-select="text""#;
+    let both = format!("column:\n      {area}\n      {reader}");
+    let generic = r#"text "Title" font-family="ui-serif""#;
+    let generic_reader = format!(r#"{generic} user-select="text""#);
+    let generic_area = area.replace("Poppins", "ui-serif");
+    let named_label = r#"text "Title" font-family="Georgia, serif""#;
+    for (view, named, editor, selection) in [
+        (area, true, true, false),
+        (reader, true, false, true),
+        (both.as_str(), true, true, true),
+        (named_label, true, false, false),
+        (generic, false, false, false),
+        (generic_reader.as_str(), false, false, false),
+        (generic_area.as_str(), false, false, false),
+        (r#"text "Title" font-style="italic""#, false, false, false),
     ] {
-        let source = format!("component App:\n  view:\n    text \"Title\" {style}\n");
+        let source = format!("component App:\n  view:\n    {view}\n");
         let app = contract::compile(&source).unwrap();
         for reload in [false, true] {
             let mut sources = Vec::new();
@@ -570,16 +582,24 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
                 &Selected::of(&BuildAction::Link),
             )
             .unwrap();
-            let links = |name: &str| sources.iter().any(|s| s.ends_with(name));
-            assert!(links("fonts/FontsHost.swift"));
-            for rule in ["fonts/NormalBox.swift", "fonts/NormalLine.swift"] {
-                assert_eq!(links(rule), reload || named, "{style}");
+            hooks.growing_textarea = reload || crate::selection::growing_textarea(&app);
+            hooks.select_editors(false, false, &mut sources);
+            for (file, expected) in [
+                ("fonts/FontsHost.swift", true),
+                ("fonts/NormalBox.swift", named),
+                ("fonts/NormalLine.swift", named),
+                ("fonts/EditorLines.swift", editor),
+                ("fonts/ReaderLayout.swift", selection),
+                ("fonts/LayoutLines.swift", editor || selection),
+            ] {
+                let linked = sources.iter().any(|path| path.ends_with(file));
+                assert_eq!(linked, reload || expected, "{view} {file}");
             }
             (hooks.worker_engine, hooks.typography) = (true, true);
             let mut swift = String::new();
             hooks.emit(&mut swift);
             let worker = swift.contains("func workerNormalLine");
-            assert_eq!(worker, reload || named, "{style}");
+            assert_eq!(worker, reload || named, "{view}");
         }
     }
 }
@@ -1101,6 +1121,7 @@ fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
             package: "sample-data".into(),
             constructor: "sample_data::Queries".into(),
             stateful: false,
+            queries: true,
             drawing: false,
             supply: exact_engine_carrier::Supply::Sdk,
             grants: String::new(),
@@ -1259,6 +1280,11 @@ fn popovers_link_text_layout_and_modal_state_independently() {
         (r#"text "More""#, false, false),
         (r#"text "More" id="tip" popover="auto""#, true, false),
         (r#"column id="tip" popover="auto""#, false, false),
+        (
+            r#"column id="tip" popover=("x" == "y" ? "auto" : "manual")"#,
+            true,
+            false,
+        ),
         (r#"dialog id="tip""#, false, false),
         (r#"dialog id="tip" popover="manual""#, false, true),
     ] {
@@ -1306,62 +1332,97 @@ fn the_subtitle_reader_and_layout_link_together_in_each_ios_archive() {
     assert!(resident.rust_flags(true, None).contains(flag));
 }
 
+#[path = "viewport_recipe_tests.rs"]
+mod viewport;
+
 #[test]
-fn resource_usage_links_for_its_field_or_reload() {
-    for (field, ty) in [
-        ("prefersReducedResourceUsage", "bool"),
-        ("prefersReducedMotion", "bool"),
-        ("orientationAngle", "number"),
-        ("orientationType", "string"),
-        ("width", "number"),
-    ] {
-        let plan = contract::compile(&format!(
-            "type Media = {{ {field}: {ty} }}\ncomponent App:\n  resource m = exactViewport() as shape Media\n  view:\n    text `${{m.{field}}}`\n"
-        )).unwrap();
-        let turn = field.starts_with("orientation");
-        if turn || field == "width" {
-            let embedded = crate::build::native_session::Host::default()
-                .viewport()
-                .fold_env()
-                .native_hints();
-            match embedded.emit(&plan) {
-                Ok(_) => assert!(!turn, "{field}"),
-                Err(error) => assert!(turn && error.to_string().contains(field), "{error}"),
-            }
+fn resident_links_the_departure_reply() {
+    let resident = prebuilt::Recipe::new(ResidentKind::Core);
+    assert!(resident
+        .rust_flags(true, None)
+        .contains("exact_leave_reply"));
+}
+
+#[test]
+fn only_editors_that_ask_link_the_departure_reply() {
+    let source = include_str!("../../tests/navigation/departure/app.contract");
+    let plain = source.replace(r#" -exact-confirm-leave=(draft != "")"#, "");
+    for (app, expected) in [(source, true), (plain.as_str(), false)] {
+        let plan = contract::compile(app).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        if expected {
+            assert!(own.is_core());
         }
-        for resident in [false, true] {
-            let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-            own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, resident, false))
-                .unwrap();
-            let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_leave_reply")),
+            expected
+        );
+    }
+}
+
+#[test]
+fn a_world_refuses_the_departure_prompt_at_check_and_build() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.json"), r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
+    let source = include_str!("../../tests/navigation/departure/app.contract")
+        .replace("sidebar", "inset-grouped");
+    let plan = contract::compile(&source).unwrap();
+    let refusals = crate::admit::admit_ios_plan(&plan, app.path(), false).unwrap_err();
+    let refusal = refusals
+        .iter()
+        .find(|e| e.message.contains("-exact-confirm-leave"))
+        .unwrap();
+    for (canvas, world, origin) in [
+        (false, true, false),
+        (true, false, false),
+        (false, false, true),
+    ] {
+        let manifest = if world {
+            serde_json::json!({"worlds": {"world": "exact-game-vector-swarm"}})
+        } else {
+            serde_json::Value::Null
+        };
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected.set_worlds(world);
+        let error = selected
+            .configure_plan_providers(&plan, &manifest, (canvas, false, origin))
+            .unwrap_err();
+        let remedy = refusal.guidance.as_ref().unwrap();
+        assert_eq!(error.to_string(), format!("{} {remedy}", refusal.message));
+    }
+}
+
+#[test]
+fn only_paged_uikit_products_link_the_bundle_pointer() {
+    let mut plan = contract::compile("component App\n  state n = 0\n  view\n    text n\n").unwrap();
+    for (paged, updates) in [(false, false), (false, true), (true, false)] {
+        if paged {
+            let mut code = plan.code.to_vec();
+            code.resize(320 * 1024, 0);
+            plan.code = code.into();
+        }
+        for own in [Own::Core, Own::Tier2] {
+            let mut selected = Selected::of(&BuildAction::LinkOwn(own));
+            selected.config.uikit.delivery_check = updates;
+            let (_, mut swift) = register(&mut selected, &plan, false, false, false, ("", ""));
+            selected.select_plan_updates(updates, None, &mut swift);
+            let paged = paged || updates;
+            assert!(selected
+                .links
+                .as_ref()
+                .unwrap()
+                .starts_with(exact_plan::code_links::header(paged)));
+            let archive = selected.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
             let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
             assert_eq!(
-                args.iter().any(|arg| arg.contains("exact_screen_turn")),
-                resident || turn
+                args.iter().any(|arg| arg.contains("exact_bundled_plan")),
+                paged
             );
-            assert_eq!(crate::selection::fold_env(&plan), field != "width");
-            let mut sources = Vec::new();
-            let mut registry = String::new();
-            own.link_screen_requests(
-                "exact_session_",
-                &mut String::new(),
-                &mut registry,
-                &mut sources,
-            )
-            .unwrap();
-            assert_eq!(
-                registry.contains(
-                    "func resampleScreen(_ view: SessionView) {\n  view.scheduleViewportUpdate()"
-                ),
-                resident || turn
-            );
-            for file in ["SceneGeometry.swift", "ScreenOrientation.swift"] {
-                assert_eq!(sources.iter().any(|p| p.ends_with(file)), resident || turn);
-            }
-            assert_eq!(
-                args.iter().any(|arg| arg.contains("exact_resource_usage")),
-                resident || field == "prefersReducedResourceUsage"
-            );
+            assert_eq!(swift.contains("@_cdecl(\"exact_mac_bundled_plan\")"), paged);
         }
     }
 }

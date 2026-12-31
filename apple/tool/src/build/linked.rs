@@ -4,6 +4,7 @@
 use super::*;
 use crate::order_file::ORDER_FILE_ENV;
 use exact_apple_stamp::fs_confined::{join_confined, read_no_follow};
+use exact_module_schema::Target;
 use prebuilt::digest;
 use sha2::{Digest as _, Sha256};
 use swift_link::SwiftLinkInputs;
@@ -338,6 +339,9 @@ fn inputs(
             "{name} changed while copying the package");
     }
     named_files(app_dir, &manifest.json, &mut inputs)?;
+    for name in extensions::paths(manifest, options.simulator) {
+        tree(app_dir, Path::new(name), &|_, _| true, &mut inputs)?;
+    }
     widget_inputs(app_dir, manifest, &mut inputs)?;
     inputs.extend(tools(&[app_dir.canonicalize()?], sdk_name)?);
     Ok(inputs)
@@ -407,7 +411,24 @@ pub(super) fn checkout_key(app: &Path) -> Result<String> {
         skipped.push(entry?.path());
     }
     skipped.retain(|dir| !packed.iter().any(|packed| dir.starts_with(packed)));
-    let tools = tools(&skipped, catalogue::names(true).1)?;
+    pack_key(&skipped, catalogue::names(true).1)
+}
+
+// The standalone template supplies its own placeholder, so no sample is a build input.
+fn phone_inputs(root: &Path, app: &Path, simulator: bool) -> Result<([PathBuf; 2], &'static str)> {
+    Ok((
+        [root.join("apps"), app.canonicalize()?],
+        catalogue::names(simulator).1,
+    ))
+}
+
+pub(super) fn phone_key(app: &Path, simulator: bool) -> Result<String> {
+    let (skipped, sdk) = phone_inputs(&root(), app, simulator)?;
+    pack_key(&skipped, sdk)
+}
+
+fn pack_key(skipped: &[PathBuf], sdk: &str) -> Result<String> {
+    let tools = tools(skipped, sdk)?;
     Ok(digest(format!("{tools:?}").as_bytes()))
 }
 
@@ -420,14 +441,19 @@ fn files(bundle: &Path) -> Result<Digests> {
 
 /// Every file of the app that the link could read, which `app.json` names or one of these
 /// folders holds. An earlier step compiles the Contract and TypeScript files, and the receipt of
-/// the packages covers each resource of a module.
+/// the packages covers each resource of a module. `modules/<slug>/web` and its like are for the
+/// builds of other platforms.
 fn app_files(app: &Path, inputs: &mut Digests) -> Result<()> {
-    let read = |name: &str, dir: bool| {
+    let read = |path: &Path, dir: bool| {
+        let name = &*path.file_name().unwrap_or_default().to_string_lossy();
+        let provider = path.starts_with("modules") && path.components().count() == 3;
+        let other = |target: &Target| *target != Target::Ios && target.as_str() == name;
         let compiled =
             ["contract", "ts", "md", "log"].map(|end| name.ends_with(&format!(".{end}")));
         !name.starts_with('.')
             && if dir {
                 !matches!(name, "node_modules" | "target")
+                    && !(provider && Target::ALL.iter().any(other))
             } else {
                 !compiled.contains(&true)
             }
@@ -481,14 +507,14 @@ fn named_files(app: &Path, value: &serde_json::Value, inputs: &mut Digests) -> R
 fn tree(
     root: &Path,
     dir: &Path,
-    read: &impl Fn(&str, bool) -> bool,
+    read: &impl Fn(&Path, bool) -> bool,
     files: &mut Digests,
 ) -> Result<()> {
     for entry in fs::read_dir(root.join(dir))? {
         let entry = entry?;
         let (path, kind) = (dir.join(entry.file_name()), entry.file_type()?);
         let name = path.to_str().ok_or("a file name is not UTF-8")?;
-        if !read(&entry.file_name().to_string_lossy(), kind.is_dir()) {
+        if !read(&path, kind.is_dir()) {
             continue;
         }
         reject_if!(kind.is_symlink() => "{name} is a symbolic link");
@@ -536,7 +562,11 @@ fn toolchain(sdk_name: &str) -> Result<String> {
     let read = |name: &str| match name {
         "DEVELOPER_DIR" | "SDKROOT" | "TOOLCHAINS" => true,
         // These choose where the app opens.
-        "EXACT_SIM" | "EXACT_SHOW_SIMULATOR" | "EXACT_NON_INTERACTIVE" => false,
+        "EXACT_SIM"
+        | "EXACT_SHOW_SIMULATOR"
+        | "EXACT_NON_INTERACTIVE"
+        | "EXACT_IOS_DEV_ADDRESS"
+        | "EXACT_PHONE_SIMULATOR" => false,
         _ => name.starts_with("EXACT_"),
     };
     for (name, value) in env {

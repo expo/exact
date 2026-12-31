@@ -18,8 +18,8 @@ nothing.
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
 | [`exactFrames`](#count-late-screen-updates) | 0 | Yes (0 before iOS 18) | Yes (0 before Android 12) | 0 | 0 (not in a game) | 0 |
-| `canOpenURL` | No | Standalone only | No | No | No | No |
-| `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
+| `canOpenURL` | No | Standalone only | No | Standalone only | No | No |
+| `openURL` | Yes | Yes | Standalone only | Yes | [Not with every window](../docs/site/pages/platforms/linux.md#show-a-page-in-an-iframe) | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
@@ -33,7 +33,7 @@ nothing.
 | [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
 | [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | Yes | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
-| `video` element | Yes | Yes | Yes | Yes | No | No |
+| `video` element | Yes | Yes | Yes | Yes | [Files of the app and web addresses](../docs/site/pages/platforms/linux.md#play-a-video) | No |
 | `audio` element | Yes | Standalone only | Yes | Standalone only | No | No |
 | Live activities | No | [Built from source](#show-a-live-activity) | Accepted | [As a notification](#show-a-live-activity-on-android) | Yes | Accepted, but `exactActivities` is refused |
 | Account sign-in | Yes | Yes | Yes | Yes (unverified) | Yes | No |
@@ -88,11 +88,20 @@ component App:
   machine. [`exact test --target ios`](../docs/site/pages/testing.md#run-the-tests-as-another-platform)
   answers `"ios"`.
 
-`exact check` accepts every field below on iOS, Android, macOS, Linux and
-Windows, but a host returns a fixed value for a field it does not measure.
-The tables name the hosts that measure each field. The web refuses a field
-it does not provide. For browser behavior, see [Read the browser clock and
-color scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
+Unless a table says otherwise, `exact check` accepts every field below on iOS,
+Android, macOS, Linux and Windows, but a host returns a fixed value for a field
+it does not measure. The tables name the hosts that measure each field. The web
+refuses a field it does not provide.
+
+[`exactPage()`](#page-fields) has limits in some native apps. An iOS app with a
+[collection](../docs/site/pages/data.md#check-which-hosts-run-it) that works
+without sign-in can read only `platform`. `exact check linux` refuses
+`exactPage()` in an app with a collection, an account, `@exact/notifications`,
+`host.linux.drawing`, live activities, signed updates, server regions or a
+game.
+
+For browser behavior, see [Read the browser clock and color
+scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
 
 ### Clock fields
 
@@ -110,19 +119,19 @@ Every host accepts all nine fields of `exactTime()`.
 | `firstDayOfWeek` | `number` | First day of the week, from 1 for Monday to 7 for Sunday |
 | `seed` | `number` | Random whole number below 2^32, new at each launch |
 
-On iOS, macOS and Android, `formatLocale` includes `hc-h23` or `hc-h12`
+On iOS, macOS, Android and Linux, `formatLocale` includes `hc-h23` or `hc-h12`
 when the person chose 24- or 12-hour time and the locale has the other, as in
-`en-US-u-hc-h23`. Linux, Windows, the web and a macOS app with an account
-collection do not tell this choice.
+`en-US-u-hc-h23`. On Linux the locale is that of `LC_TIME`, and the choice is
+GNOME's time format setting. Windows and the web do not tell this choice.
 
 On iOS, macOS and Windows, `firstDayOfWeek` follows the region and the
 person's own choice in system settings. Android, Linux and the web follow
 `formatLocale`, which includes that choice on Android 14 and later. A
 browser that does not report week data gives 7.
 
-An iOS app with an account collection reads the local clock, time zone and
-calendar settings each time it mounts a view, including after a change of
-account. Changes to those settings take effect on the next mount.
+On iOS and macOS, each open account view follows midnight, clock corrections,
+time zone changes and regional settings. The locale and first weekday change
+together. See [how to keep a date selected when the week moves](../docs/site/pages/contract.md#the-date).
 
 ### Viewport fields
 
@@ -140,6 +149,7 @@ account. Changes to those settings take effect on the next mount.
 | `showBorders` | `bool` | iOS 26.1 and macOS 26.1 or later | `false` |
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
 | `accessibilityTextSize` | `bool` | iOS | `false` |
+| `liquidGlassAvailable` | `bool` | Standalone iOS and macOS apps on OS 26 or later | `false` on older systems and other platforms |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS 27.1 or later, Android | `"continuous"` |
 | `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS 27.1 or later, Android | 1 |
@@ -152,12 +162,29 @@ account. Changes to those settings take effect on the next mount.
 | `anyPointer` | `string[]` | Web, Android, Linux | `["coarse"]` on iOS, `["fine"]` elsewhere |
 | `anyHover` | `string` | Web, Android, Linux | `"none"` on iOS, `"hover"` elsewhere |
 | `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
-| `orientationType` | `string` | Web, Android, iOS, macOS | None. `exact check` refuses it |
-| `orientationAngle` | `number` | Web, Android, iOS, macOS | None. `exact check` refuses it |
+| `orientationType` | `string` | Web, Android, iOS, macOS, Linux, Windows | None. `exact check` refuses it |
+| `orientationAngle` | `number` | Web, Android, iOS, macOS, Linux, Windows | None. `exact check` refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
 | `gpuTier` | `string` | None | `"unknown"`. The web refuses it |
+
+Use `liquidGlassAvailable` to choose a symbol and its instructions before the
+first layout. It reports OS support even when Reduce Transparency is on.
+Embedded UIKit views refuse this field.
+
+```contract
+type Screen = { liquidGlassAvailable: bool }
+
+component App:
+  resource screen = exactViewport() as shape Screen
+  derive symbol = screen.liquidGlassAvailable ? "symbol:add" : "symbol:sf/plus.circle.fill"
+  view:
+    column:
+      image symbol alt="Add"
+      if screen.liquidGlassAvailable:
+        text "Use the plus button in the toolbar."
+```
 
 On iOS, `prefersReducedResourceUsage` changes while the view is open. Use it
 to skip optional work such as loading the next illustration. Keep the current
@@ -213,15 +240,20 @@ component App:
 does. They tell the two landscapes apart, which `width` and `height` cannot.
 In browsers without `screen.orientation`, the display's dimensions give
 `"landscape-primary"` or `"portrait-primary"` and the angle is 0.
-Android uses the rotation and natural shape of the display. macOS uses the
-display that contains the window. A tall window on a wide, unrotated display
+Android uses the rotation and natural shape of the display. macOS, Linux and
+Windows use the display that contains the window, and follow the window to
+another display. A tall window on a wide, unrotated display
 still reports `"landscape-primary"` and 0. On a naturally wide display, a
 rotation of 90° gives `"portrait-primary"` and 270° gives `"portrait-secondary"`.
 
-On iOS and macOS, these fields require a standalone app without collections.
-`exact check` refuses them in apps with local or account collections. The
-embedded UIKit view also refuses them. In those apps, compare `width` and
-`height` to tell whether the window is wide.
+On Linux, these fields need presenters with the
+[`orientation` feature](../docs/site/pages/platforms/linux.md#install-the-tools).
+Standalone iOS and macOS apps can read both fields, including apps with a
+local or account collection. In an embedded UIKit view, the app must call
+`view.scheduleViewportUpdate()` from its scene delegate's
+`windowScene(_:didUpdateEffectiveGeometry:)`, also when the size of the view stays the same.
+Linux embedded frames, live activities and apps with `host.linux.drawing` refuse these fields. There,
+compare `width` and `height` to tell whether the window is wide.
 
 An iOS update can use either field if the installed app already reads one
 of them. To add the first orientation read, ship a new binary.
@@ -250,7 +282,7 @@ type Screen = { orientationType: string, orientationAngle: number }
 component App:
   resource screen = exactViewport() as shape Screen
   view:
-    text screen.orientationType
+    text `${screen.orientationType} ${screen.orientationAngle}°`
 ```
 
 ### Page fields
@@ -258,17 +290,18 @@ component App:
 | Field | Type | Measured on | Value elsewhere |
 |---|---|---|---|
 | `platform` | `string` | All | |
-| `visibilityState` | `string` | Web, iOS, Android, macOS, Windows | `"visible"` |
+| `visibilityState` | `string` | Web, iOS, Android, macOS, Windows, Linux (with [an icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel)) | `"visible"` |
 | `hasFocus` | `bool` | Web, iOS, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canShareFiles` | `bool` | iOS, macOS, Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS, on macOS and in an Android app that links picture sharing. `false` elsewhere |
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS, macOS or Android app that can float a video, `false` elsewhere |
+| [`screenCaptured`](#keep-a-screen-out-of-screenshots) | `bool` | iOS 17 and later, in a standalone app | `false`. An iOS app that is not standalone refuses it |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
-| `name` | `string` | macOS (the window's name), Web (the tab's `window.name`) | `""` |
-| `persisted` | `bool` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | `false`. The web refuses it |
-| `restores` | `number` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | 0. The web refuses it |
+| `name` | `string` | macOS (the window's name), Web (the tab's `window.name`) | `""`. Refused in a multi-window macOS account collection |
+| `persisted` | `bool` | macOS, Linux (with [an icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel)), Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | `false`. The web refuses it |
+| `restores` | `number` | macOS, Linux (with [an icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel)), Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | 0. The web refuses it |
 | `frozen`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
 
 Because `onLine` is always `true` in a native app, handle a failed request
@@ -314,6 +347,11 @@ panel of the window is open, so an app that covers private content while
 `hasFocus` is `false` keeps its own alerts. In a Mac app that declares an
 origin collection, `visibilityState` stays `"visible"` and `hasFocus` stays
 `true`.
+
+On Linux, an app with [an icon in the
+panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel) updates
+`visibilityState`, `persisted` and `restores` as the window hides and returns.
+`hasFocus` is `false` while the window is hidden.
 
 On Windows, `visibilityState` is `"hidden"` and `hasFocus` is `false` while the
 window is minimized, or while the app [keeps running without
@@ -512,7 +550,7 @@ component App:
         button "Update" press=update
 ```
 
-On iOS, Android and Linux, read `refusedReason` and `refusedSeq` to say why
+On iOS, macOS, Android and Linux, read `refusedReason` and `refusedSeq` to say why
 the device did not take an update.
 
 ```contract
@@ -549,11 +587,26 @@ update is selected. A check that finds nothing new, or no metadata file
 (HTTP 404), leaves them unchanged. The path or address of a failure is
 only in the development log.
 
-On iOS and Android, an open window shows a refusal as soon as the check ends. On
-Linux, it does so with live updates. With `"nextLaunch"`, the app reads
+On iOS, macOS and Android, an open window shows a refusal as soon as the
+check ends. On Linux, it does so with live updates. With `"nextLaunch"`, the app reads
 the refusal the next time it starts. An app without installed updates
-reads `""` and 0. An installed iOS or Android app that does not read these
+reads `""` and 0. An installed iOS, macOS or Android app that does not read these
 fields refuses an update that does, because it does not contain them.
+
+For a Mac app distributed directly, build a new executable with
+`delivery.json` and include the fields in the resource shape. For example,
+if release 4 needs a native part the app lacks, this shows `Refused incompatible 4`
+even after a restart.
+
+```contract
+type Release = { refusedReason: string, refusedSeq: number }
+component App:
+  resource release = exactDelivery() as shape Release
+  view:
+    column:
+      if release.refusedReason != "":
+        text `Refused ${release.refusedReason} ${release.refusedSeq}`
+```
 
 See [stage a signed mobile update](../toolchain/guides/app.md) for how a
 release reaches the app.
@@ -567,10 +620,10 @@ release reaches the app.
 | `version`, `buildNumber` | `string` | The installed app or web publication | |
 | `production` | `bool` | Whether this is a release build | Android, macOS, Linux |
 | `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
-| `staged` | `bool` | Whether another release is ready, on iOS and Linux. `false` on Android and macOS | Web |
-| `seq` | `number` | Sequence of the running update on iOS, Android and Linux. 0 for the embedded app and on macOS | Web |
-| `refusedReason` | `string` | Why the device last refused an update, on iOS, Android and Linux | Web, macOS |
-| `refusedSeq` | `number` | Sequence of the refused update, on iOS, Android and Linux. 0 if unknown | Web, macOS |
+| `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS with the refusal reader. Otherwise `false` | Web |
+| `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS without the refusal reader | Web |
+| `refusedReason` | `string` | Why the device last refused an update | Web |
+| `refusedSeq` | `number` | Sequence of the refused update, or 0 if unknown | Web |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
 | `embeddedSeq` | `number` | Always 0 | Web |
 | `sunset` | `string` | Always `""` | Web |
@@ -589,20 +642,22 @@ closes it. On macOS, the default browser opens and the app gets
 `openURL(url)` asks the system to open a link. On the web, it opens
 only `http` and `https` links, from an action that a person starts.
 
-In a standalone iOS app, declare the companion’s scheme in `app.json`,
+In a standalone iOS or macOS app, declare the companion’s scheme in `app.json`,
 for example `"open_url": { "schemes": ["reader"] }`. Call
 `canOpenURL("reader://book/1", "link")` to ask about that URL without
 opening it. The element with `id="link"` receives `"available"` or
 `"unavailable"` in its `change` handler. An undeclared scheme always
 answers `"unavailable"`. To check again when the app returns, run the
 action in a task when `page.visibilityState == "visible"` (see
-[Page fields](#page-fields)).
+[Page fields](#page-fields)). If a Mac window stays visible behind another
+app, macOS checks the last URL again for each mounted receiver when
+your app becomes active.
 
 On a press, call `openURL("reader://book/1", "link")`. The same handler
-receives `"opened"` when iOS accepts the handoff or `"failed"` if it
+receives `"opened"` when the system accepts the handoff or `"failed"` if it
 refuses. Offer the web link on failure even after a positive check.
 The companion may have been removed. Keep the receiving element mounted
-until the reply arrives. Canvas and collection apps cannot use these forms.
+until the reply arrives. Collections and UIKit Canvas apps cannot use these forms.
 
 On Android, `openURL` and `share` need a standalone hybrid app.
 `exact check android` refuses both if the app declares an origin
@@ -652,8 +707,8 @@ picture or the preview even without a background. The report includes its
 so it stays out of the picture. The web and Android refuse `preview=` in
 a call that can run there.
 
-In a standalone iOS app, either ID can name a
-[`template`](../contract/cli/src/vocab/concepts.md#share-share-text-a-link-or-a-picture-of-an-element) outside the window.
+In a standalone iOS or macOS app, either ID can name a
+[`template`](../contract/cli/src/vocab/concepts.md#share-share-text-a-link-a-file-or-a-picture-of-an-element) outside the window.
 For example, `template id="report" width=360 scale=2:` around a report
 component produces a picture 720 pixels wide at the full height of its content.
 Other hosts require a visible element for a picture.
@@ -863,13 +918,15 @@ send `writeHtml` to a string mutation and check `failed` on that mutation.
 Clipboard reads are unavailable on account pages.
 
 iOS refuses `copyText` with
-`surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
+`worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
-`local/*` modules, reminders and `app.ts`. With `app.ts` it can have no HTTP
+`local/*` modules, [live Rust queries](https://exact.expo.dev/docs/learn/rust-data),
+reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
+`collection`. With `app.ts` it can have no HTTP
 requests or remote images. It can also have a `collection`, but then no HTTP
 requests of its own, remote images or `local/*` modules. `exact check linux`
-refuses `copyText` beside Rust queries, motion, `openWindow`, live activities,
+refuses `copyText` beside motion, `openWindow`, live activities,
 signed updates and games. Beside reminders it also refuses controls such as
 `select` or a checkbox, and beside reminders or a collection `exactPage()`.
 
@@ -902,7 +959,7 @@ On iOS and macOS, `copyImage("#chart")` copies the same picture as
 `share(files=["#chart"])` without opening the share sheet. Add
 `"grants": ["clipboard.write"]` to `app.json`. No package import is needed.
 iOS and macOS apps with a `collection` refuse it, as do iOS apps with
-`surfaces`, `worlds` or a `canvas` drawer.
+`worlds` or a `canvas` drawer.
 
 ```contract
 component App:
@@ -1056,9 +1113,9 @@ app has focus. Hiding, fully covering or minimizing the window withdraws
 its request.
 
 On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
-origin collection or has a nonempty `surfaces` or `worlds` object in
-`app.json`. On iOS, it also refuses `wakelock` if the app has both a `canvas`
-element and a `data/Cargo.toml` file.
+origin collection or has a nonempty `worlds` object in `app.json`. On macOS,
+it also refuses `wakelock` beside `surfaces`. On iOS, it refuses `wakelock` if
+the app has both a `canvas` element and a `data/Cargo.toml` file.
 
 ## Keep a screen out of screenshots
 
@@ -1250,14 +1307,15 @@ component App:
     video src="https://example.com/movie.mp4" controls=true
 ```
 
-`volume` goes from 0 to 1. `playbackRate` is the speed, and iOS, macOS
-and Android keep it between 0.25 and 4. `currentTime` is a position in
+`volume` goes from 0 to 1. `playbackRate` is the speed, and iOS, macOS,
+Android and Linux keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
-On the web, in a standalone iOS or Mac app and on Android, a `video`
-reports `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and
-`durationchange`. They also fire when the viewer uses the playback
-controls:
+On the web, in a standalone iOS or Mac app, on Android and in a Linux
+app, a `video` reports `play`, `playing`, `pause`, `ended`, `error`,
+`timeupdate` and `durationchange`. They also fire when the viewer uses
+the playback controls, which [Linux does not
+draw](../docs/site/pages/platforms/linux.md#play-a-video):
 
 ```contract
 component App:
@@ -1300,7 +1358,7 @@ component App:
 
 `ratechange` also fires when the app itself sets another speed. It works on
 the web and in a standalone iOS or Mac app. Android's playback controls have
-no speed menu, so `exact check android` refuses it.
+no speed menu and Linux draws none, so `exact check` refuses it there.
 
 Between your own changes, the player keeps what the viewer chose. A new
 `loop` leaves a video paused or muted, and at its speed and volume.
@@ -1308,9 +1366,48 @@ Between your own changes, the player keeps what the viewer chose. A new
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
-accept `disablepictureinpicture` and `poster`.
+accept `disablepictureinpicture` and `poster`, and Linux accepts `poster`.
 
-On Android and in standalone iOS and Mac apps, the poster uses the video's
+On Android and in standalone iOS apps, set
+`canStartPictureInPictureAutomaticallyFromInline=true` on the main video
+to let it float when the viewer goes Home or switches apps. The video must
+be visible and playing. Leave the attribute out to keep entry manual.
+`disablepictureinpicture=true` prevents both ways of entering.
+The same enter and leave events tell you when the window opens and closes.
+
+On iOS, include `"host": { "ios": { "backgroundModes": ["audio"] } }` in
+`app.json`. The viewer can turn off automatic entry in system settings.
+On macOS and the web, omit the attribute and
+[float the video from a press](../web/INTERACTIONS.md#float-a-video).
+
+```contract
+component App
+  state status = "Closed"
+  action start
+    requestPictureInPicture("clip")
+  action entered
+    status = "Started"
+  action left
+    status = "Stopped"
+  view
+    column
+      video "assets/film.mp4" id="clip" controls=true playsinline=true loop=true autoplay=true canStartPictureInPictureAutomaticallyFromInline=true width=320 height=180 enterpictureinpicture=entered leavepictureinpicture=left
+      button "Float" press=start
+      text status
+```
+
+Put the film in `assets/film.mp4`. On iOS, use the window's return button
+to keep watching on the page.
+
+On Android, a video behind a dialog stays on the page. If several visible
+videos opt in and are playing, the frontmost one floats. Only a request
+from your app sends `pictureinpictureerror` if Android refuses entry.
+The window has a Play or Pause button. Expand it to keep watching on the
+page. Close it to stop playback and save the position for your return.
+If you paused in the window, the video stays paused when you return or
+scroll it out of view and back, even without inline controls.
+
+On Android and Linux and in standalone iOS and Mac apps, the poster uses the video's
 `object-fit`. It stays until the video first plays or moves to another time
 and the player has a frame to show. Changing `src` restores the poster.
 If the picture fails to load, the video plays without it.
@@ -1321,8 +1418,9 @@ component App:
     video "assets/clip.mp4" poster="assets/cover.jpg" controls=true width=320 height=180
 ```
 
-`startTime` and `endTime` play one part of a video on the web and in a
-standalone iOS, Mac or Android app. Linux and Windows refuse both settings.
+`startTime` and `endTime` play one part of a video on the web, in a
+standalone iOS, Mac or Android app, and in a Linux or
+[Windows app](../docs/site/pages/platforms/windows.md#play-part-of-a-video).
 A character can keep all its moves in one file and go from one to the next.
 
 ```contract
@@ -1356,15 +1454,19 @@ show the whole file.
 Use finite times with `0 <= startTime < endTime`. The web reports
 `invalid-value` for a negative start or an end at or before the start.
 iOS and macOS keep the last valid selection (initially the whole file)
-without sending an error. Android plays the whole file for an invalid
-range, including a start at or beyond the end of the file. A development
-build logs a warning once per video. The native hosts treat a nonfinite
-time as an omitted bound.
+without sending an error. Android and Linux play the whole file for an
+invalid range, including a start at or beyond the end of the file. A
+development build for Android logs a warning once per video. The native
+hosts treat a nonfinite time as an omitted bound.
+Windows clips the end to the length of the file and plays the whole file
+if the start is negative or the resulting part is empty.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.
   Before any other part, the last frame can stay for a frame or two. On
   Android it stays until the player has found the new place, also in a loop.
+  Linux goes on without a cut, unless you set the part in the last quarter
+  second of a loop.
 - To start the new part at once, also call `fastSeek` with a time in it.
 - `loop=true` repeats the part until you set a new one.
 - `ended` fires each time a part ends and does not repeat. If no other
@@ -1483,6 +1585,7 @@ four times a second while the sound plays, and once after a move and at a
 pause. `durationchange` gives the length. Both are in seconds. On the
 web, on Android and in standalone iOS and macOS apps, `fastSeek` moves
 an `audio` or a `video` each time it runs and leaves a paused one paused.
+On Linux, `fastSeek` does the same for a `video`.
 
 ```contract
 component App:
@@ -1709,8 +1812,10 @@ component FastActivity:
 - An update of the app that changes the `state` type cannot draw an older
   activity. It shows the app's name until the next `updateActivity`.
 
-Build the iPhone app from source with `exact build ios --sdk simulator`, or
-with `--sdk device --unsigned` and sign it yourself. `exact dev` shows no
+Build the iPhone app from source with `exact build ios --sdk simulator`.
+For a device, [sign the development build](AUTHORING.md#sign-a-development-build-for-your-iphone)
+with profiles for the app and its `.widgets` extension, or use
+`--sdk device --unsigned` for external signing. `exact dev` shows no
 activity. An iOS app that declares an origin collection cannot start one yet.
 
 ### Put a button in an activity on iOS
@@ -2052,7 +2157,7 @@ game](../web/AUTHORING.md#mount-a-built-game).
 `exact check` refuses `exactMIDI()` and `exactTransport()` on every
 target. On standalone iOS, macOS, Android and the web, install
 [the audio module](AUTHORING.md#schedule-short-sounds) for short timed
-sequences and [the microphone module](AUTHORING.md#hear-the-microphone)
-for live samples. On standalone iOS, Android and the web,
-[the MIDI module](AUTHORING.md#read-notes-from-a-midi-keyboard) reads
-the notes of a keyboard.
+sequences, [the microphone module](AUTHORING.md#hear-the-microphone)
+for live samples and
+[the MIDI module](AUTHORING.md#read-notes-from-a-midi-keyboard) for
+the notes and control changes of a keyboard.
