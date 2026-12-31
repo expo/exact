@@ -82,6 +82,8 @@ extension ExactMacAppDelegate {
     }
     type("\u{1b}", 53)
     expect("pl", nil)
+    let stale = host.comboboxes.nodes.filter { host.snapshot!.node($0) == nil }
+    if !stale.isEmpty { fatalError("removed suggestions remain indexed: \(stale)") }
     type("\u{f701}", 125)
     expect("pl", "Plum")
     type("\r", 36)

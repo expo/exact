@@ -1174,22 +1174,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         );
         let role = authored.unwrap_or(default_role as u32);
         #[cfg(exact_mac_combobox)]
-        {
-            use exact_scene::Role;
-            let props = &row.properties;
-            let names = if role == Role::Combobox as u32 {
-                let name = |key| carried::owned_text(props, key).unwrap_or_default();
-                let list = name(PropId::AccessibilityControls);
-                let active = name(PropId::AccessibilityActiveDescendant);
-                Some(list + "\n" + &active)
-            } else if role == Role::Listbox as u32 || role == Role::Option as u32 {
-                props.owned(StringProperty::Id).map_err(fault)?
-            } else {
-                None
-            };
-            if let Some(names) = names {
-                insert(sides, exact_scene::ComboReference::new(node), names);
-            }
+        if let Some(names) = carried::combo_reference(kind, role, &row.properties).map_err(fault)? {
+            insert(sides, exact_scene::ComboReference::new(node), names);
         }
         #[cfg(exact_mac_meter)]
         let mut fields = fields;

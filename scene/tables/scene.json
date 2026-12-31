@@ -5796,7 +5796,7 @@
       "key": ["node"],
       "fields": [
         ["node", "u32"],
-        ["names", "str", "The id of a listbox or option. On a combobox, the controlled list id and active option id separated by a newline."]
+        ["names", "str", "The id of a listbox or option. On a combobox field, the controlled ids and active option id separated by a NUL."]
       ]
     }
   ],

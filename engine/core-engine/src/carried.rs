@@ -1166,6 +1166,25 @@ pub(crate) fn progress_valued_state(
     Ok(Some((f64::from(fraction * 1e6) + 0.5) as u32))
 }
 
+#[cfg(exact_mac_combobox)]
+pub(super) fn combo_reference(
+    kind: exact_scene::Kind,
+    role: u32,
+    props: &Properties,
+) -> Result<Option<String>, exact_core::CoreFault> {
+    use exact_scene::{Kind, Role};
+    if kind == Kind::Field && role == Role::Combobox as u32 {
+        let name = |key| owned_text(props, key).unwrap_or_default();
+        let controls = name(PropId::AccessibilityControls);
+        let active = name(PropId::AccessibilityActiveDescendant);
+        Ok(Some(controls + "\0" + &active))
+    } else if role == Role::Listbox as u32 || role == Role::Option as u32 {
+        props.owned(StringProperty::Id)
+    } else {
+        Ok(None)
+    }
+}
+
 /// The text of a meter: the text it already has, else a nonempty `aria-valuetext`.
 #[cfg(any(test, exact_mac_meter))]
 pub(super) fn meter_text(

@@ -480,7 +480,7 @@ pub(super) fn plan_refusals(
                         .is_none_or(|b| literal_string(plan, b.expr) != Some("textarea"))
                     && last_prop(plan, &node, PropId::Type)
                         .is_none_or(|b| literal_string(plan, b.expr) == Some("text")) => {}
-            Ok(Some(Role::Combobox)) => refuse(
+            Ok(Some(Role::Combobox)) if role != Some(Role::Combobox) => refuse(
                 "host.macos.unpresented-role.combobox".into(),
                 "AppKit needs a text field for a combobox.".into(),
                 "Put role=\"combobox\" on a single-line input with type=\"text\" or no type.",

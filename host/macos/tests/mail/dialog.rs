@@ -477,3 +477,40 @@ fn combobox_palette() {
         include_str!("ComboboxWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "checks mounted comboboxes across dialog presentation without editing the fields"]
+fn combobox_references() {
+    exercise_list_fixture(
+        false,
+        "ComboboxReferences",
+        r#"component App:
+  state label = "Save"
+  action rename:
+    label = "Save as"
+  view:
+    column:
+      select aria-label="Folder" testId="folder":
+        option "Inbox" value="in"
+        option "Sent" value="out"
+      input role="combobox" aria-label="Fruit" aria-expanded=true aria-controls="options" aria-activedescendant="apple" testId="fruit"
+      column role="listbox" id="options" testId="options":
+        button "Apple" role="option" id="apple" testId="apple"
+      button "Search" commandfor="search" command="show-modal"
+      dialog id="search" aria-label="Search":
+        input role="combobox" aria-label="Search" aria-expanded=false aria-controls="options" testId="hidden"
+      input role="combobox" aria-label="Colour" aria-expanded=true aria-controls="  status   colours " aria-activedescendant="blue" testId="colour"
+      text "Results" id="status"
+      column role="listbox" id="colours" testId="colours":
+        button "Blue" role="option" id="blue" testId="blue"
+      button "Open" commandfor="palette" command="show-modal" testId="open"
+      dialog id="palette" aria-label="Commands":
+        column:
+          input role="combobox" aria-label="Command" aria-expanded=true aria-controls="commands" aria-activedescendant="save" testId="command"
+          column role="listbox" id="commands" testId="commands":
+            button label role="option" id="save" testId="save" press=rename
+          button "Close" commandfor="palette" command="close" testId="close"
+"#,
+        include_str!("ComboboxReferences.swift"),
+    );
+}

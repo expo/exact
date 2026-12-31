@@ -569,3 +569,18 @@ fn combobox_needs_a_single_line_text_field() {
         }
     }
 }
+
+#[test]
+fn a_native_select_keeps_its_implicit_combobox_role_without_the_suggestion_reader() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    select aria-label="Folder":
+      option "Inbox" value="in"
+      option "Sent" value="out"
+"#,
+    )
+    .unwrap();
+    admit_plan(&plan, tempfile::tempdir().unwrap().path(), false).unwrap();
+    assert!(!crate::select::mac_combobox(&plan));
+}
