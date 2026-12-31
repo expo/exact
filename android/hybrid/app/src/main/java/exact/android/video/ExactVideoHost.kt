@@ -46,9 +46,8 @@ internal class ExactVideoHost(
         /** The second to seek to, or -1 without a `currentTime`. */
         val position: Float = -1f,
     ) {
-        val src get() = if (BACKGROUND_PLAYBACK && flags and 128 != 0 ||
-            VIDEO_CUTS && flags and FLAG_CUTS != 0
-        ) payload.substringBefore('\u0000') else payload
+        val cuts get() = VIDEO_CUTS && flags and FLAG_CUTS != 0
+        val src get() = if (BACKGROUND_PLAYBACK && flags and 128 != 0 || cuts) payload.substringBefore('\u0000') else payload
         val positionMs: Int? get() = if (position >= 0f) (position * 1000.0).roundToInt() else null
         val paused: Boolean get() = (flags and (1 shl 0)) != 0
         val loop: Boolean get() = (flags and (1 shl 1)) != 0
@@ -249,7 +248,7 @@ internal class ExactVideoHost(
 
     /** Where playback stops: at the end of the part or of the file. */
     private fun endOf(binding: VideoBinding, length: Int): Int =
-        if (VIDEO_CUTS && binding.spec.flags and FLAG_CUTS != 0) binding.player?.cutEnd(length) ?: length
+        if (VIDEO_CUTS && binding.spec.cuts) binding.player?.cutEnd(length) ?: length
         else if (VIDEO_PART) partOf(binding)?.end(length) ?: length else length
 
     private fun VideoBinding.shows(next: VideoSpec) = spec.src == next.src && spec.bundled == next.bundled
@@ -969,7 +968,7 @@ internal class ExactVideoHost(
         if (!b.started && !owns(mp)) return
         if (b.started && !owns(mp) && !claimStory(b, mp)) return
         try {
-            publish(context, mp, b.spec.payload, b.spec.rate, b.started)
+            publish(context, mp, if (b.spec.cuts) b.spec.src else b.spec.payload, b.spec.rate, b.started)
         } catch (error: RuntimeException) {
             releaseStory(mp)
             b.userPausedOverride = PlaybackOverride.PAUSE
@@ -1028,7 +1027,7 @@ internal class ExactVideoHost(
     private fun playhead(id: Int): Int? {
         val binding = bindings[id] ?: return savedPositions.at(id)?.positionMs
         val mp = binding.player?.takeIf { binding.prepared } ?: return null
-        if (VIDEO_CUTS && binding.spec.flags and FLAG_CUTS != 0) return mp.cutPosition()
+        if (VIDEO_CUTS && binding.spec.cuts) return mp.cutPosition()
         if (!VIDEO_PART) return mp.currentPosition
         val part = partOf(binding) ?: return mp.currentPosition
         val end = part.end(mp.duration)
@@ -1072,8 +1071,8 @@ internal class ExactVideoHost(
         val srcChanged = !forceRebuild && prev !== spec && !binding.shows(spec)
         val explicitResume = prev.paused && !spec.paused
         val seekToMs = spec.positionMs?.takeIf { prev.position != spec.position }
-        val edited = VIDEO_CUTS && !srcChanged && prev.payload != spec.payload &&
-            (prev.flags or spec.flags) and FLAG_CUTS != 0
+        val edited = VIDEO_CUTS && !srcChanged &&
+            (prev.cuts != spec.cuts || spec.cuts && prev.payload != spec.payload)
         val resize = edited || VIDEO_START && !srcChanged && needsNewMaster(binding, spec.fit)
         // Saving the previous spec lets the store apply a simultaneous Play or seek.
         if (resize) capturePlaybackPosition(binding)
@@ -1100,7 +1099,7 @@ internal class ExactVideoHost(
         if (forceRebuild || srcChanged || resize) {
             if (surfaceOf(binding) != null) {
                 rebuildPlayer(binding)
-            } else if ((BACKGROUND_PLAYBACK || VIDEO_PICTURE) && srcChanged) {
+            } else if ((BACKGROUND_PLAYBACK || VIDEO_PICTURE) && (srcChanged || edited)) {
                 releasePlayer(binding)
             }
             return
@@ -1231,7 +1230,7 @@ internal class ExactVideoHost(
         if (spec.src.isEmpty()) return
 
         val best = VIDEO_START && spec.flags and VIDEO_BEST != 0 && !spec.bundled && !spec.src.startsWith("app:/")
-        val preview = VIDEO_CUTS && spec.flags and FLAG_CUTS != 0
+        val preview = VIDEO_CUTS && spec.cuts
         val mp = when {
             VIDEO_CUTS && preview -> cutPlayer()
             VIDEO_START && best -> startPlayer(bindings)
@@ -1296,13 +1295,13 @@ internal class ExactVideoHost(
                         turned = part.changed && part.turns(plays = saved?.ended == false && !effectivePaused(binding))
                     }
                     val part = partOf(binding)
-                    val paused = held(binding) || effectivePaused(binding)
+                    val paused = effectivePaused(binding)
                     val length = if (VIDEO_CUTS && preview) endOf(binding, durationMs) else durationMs
                     if (VIDEO_CUTS && preview) saved?.preparePreview(length, paused)
                     val from = saved?.positionMs?.takeIf { !turned }
                     val past = VIDEO_CUTS && preview && saved?.completed == true
                     val plan = planPreparedPlayback(
-                        paused = paused,
+                        paused = held(binding) || paused,
                         loop = cur.loop,
                         savedPositionMs = if (!VIDEO_PART || part == null) from else from?.let { part.within(it, durationMs) } ?: part.start,
                         savedCompleted = past || saved?.ended == true && !turned,
@@ -1324,7 +1323,9 @@ internal class ExactVideoHost(
                         if (plan.seekToMs > 0) leavePoster(binding)
                     }
                     if (plan.shouldStart) start(binding, player)
-                    else if (VIDEO_CUTS && past && !paused && saved?.ended != true) finish(binding, player, length)
+                    else if (VIDEO_CUTS && past && !paused && !saved.ended) {
+                        player.finishAfterSeek { finish(binding, player, length) }
+                    }
                     binding.controls?.syncState()
                 } catch (_: Throwable) {
                 }

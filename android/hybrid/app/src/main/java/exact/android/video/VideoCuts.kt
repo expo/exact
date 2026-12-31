@@ -47,8 +47,12 @@ internal class CutClock(private val parts: List<Cut>, private val boundary: (Int
 
     fun source(ms: Int): Int {
         val t = ms * 1000L
-        val cut = parts.firstOrNull { t < it.limit } ?: return end
-        return ((cut.start + t - cut.offset) / 1000).toInt()
+        // A seek to a join can land a fraction of a frame early.
+        for (i in index..parts.lastIndex) {
+            val cut = parts[i]
+            if (t < cut.limit) return ((cut.start + (t - cut.offset).coerceAtLeast(0)) / 1000).toInt()
+        }
+        return end
     }
 
     fun seek(ms: Long): Long {
@@ -90,17 +94,19 @@ internal fun MediaExtractor.compose(output: FileOutputStream, parts: List<Cut>):
         var previous = -1L
         var heard = -1L
         for (cut in parts) {
-            seekTo(cut.start, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            // Decimal seconds and a track's time base can round a keyframe 1 µs apart.
+            seekTo(cut.start + 1, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             var first = true
             var silent = true
-            while (sampleTrackIndex >= 0 && sampleTime < cut.end) {
+            while (sampleTrackIndex >= 0 && sampleTime < cut.end - 1) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val videoSample = sampleTrackIndex == video
-                if (sampleTime >= cut.start) {
-                    val pts = cut.offset + sampleTime - cut.start
+                if (sampleTime >= cut.start - 1) {
+                    val time = if (sampleTime <= cut.start + 1) cut.start else sampleTime
+                    val pts = cut.offset + time - cut.start
                     val sync = sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
                     if (videoSample) {
-                        require(!first || sync && sampleTime == cut.start)
+                        require(!first || sync && time == cut.start)
                         require(pts > previous)
                         previous = pts
                         first = false
@@ -136,15 +142,22 @@ internal fun MediaPlayer.prepareCuts(
 
 internal fun MediaPlayer.cutEnd(length: Int) = (this as? Preview)?.end ?: length
 
-internal fun MediaPlayer.cutPosition() = (this as Preview).positionForReport()
+internal fun MediaPlayer.cutPosition() = (this as? Preview)?.positionForReport() ?: currentPosition
 
-internal fun MediaPlayer.finishCuts() = (this as Preview).finish()
+internal fun MediaPlayer.finishCuts() {
+    (this as? Preview)?.finish()
+}
+
+internal fun MediaPlayer.finishAfterSeek(done: () -> Unit) {
+    (this as Preview).afterSeek = done
+}
 
 private class Preview : MediaPlayer(), Runnable {
     private val main = Handler(Looper.getMainLooper())
     private var worker: Thread? = null
     private lateinit var clock: CutClock
     private var length = 0
+    var afterSeek: (() -> Unit)? = null
     val end get() = clock.end
 
     fun openCuts(context: Context, source: String, bundled: Boolean, list: String, report: (Int) -> Unit, failed: () -> Unit) {
@@ -203,12 +216,16 @@ private class Preview : MediaPlayer(), Runnable {
 
     override fun seekTo(ms: Long, mode: Int) {
         main.removeCallbacks(this)
+        afterSeek = null
         super.seekTo(clock.seek(ms), mode)
     }
 
     override fun setOnSeekCompleteListener(listener: OnSeekCompleteListener?) {
         super.setOnSeekCompleteListener { player ->
             listener?.onSeekComplete(player)
+            val done = afterSeek
+            afterSeek = null
+            done?.invoke()
             if (worker != null && isPlaying) schedule()
         }
     }
@@ -229,8 +246,19 @@ private class Preview : MediaPlayer(), Runnable {
     }
 
     override fun run() {
-        val left = clock.advance(super.getCurrentPosition()) ?: return
-        main.postDelayed(this, ceil(left / playbackParams.speed).toLong().coerceIn(8, 100))
+        if (worker == null) return
+        val position: Int
+        val rate: Float
+        try {
+            position = super.getCurrentPosition()
+            rate = playbackParams.speed
+        } catch (_: IllegalStateException) {
+            // The error callback releases the player.
+            return
+        }
+        if (rate <= 0f) return
+        val left = clock.advance(position) ?: return
+        main.postDelayed(this, ceil(left / rate).toLong().coerceIn(8, 100))
     }
 
     fun finish() {
@@ -245,6 +273,7 @@ private class Preview : MediaPlayer(), Runnable {
 
     override fun release() {
         main.removeCallbacks(this)
+        afterSeek = null
         worker?.interrupt()
         worker = null
         super.release()

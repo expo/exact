@@ -1,18 +1,21 @@
 package exact.android
 
+import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.os.Handler
+import android.view.TextureView
 import exact.android.VideoPlaybackTest.Clip
 import java.io.File
 import java.nio.file.Files
 
 internal object VideoCutPlaybackTest {
+    private const val FILE = "app:/data/clip.mp4"
     private const val SHORT = "0:2,5:6"
     private const val LONG = "0:2,5:8"
 
     private fun Clip.preview(list: String, paused: Boolean = false, position: Float = -1f, rate: Float = 1f) {
         val flags = (1 shl 14) or PLAYER_TICKS or (if (paused) 1 else 0)
-        row(flags, file = "app:/data/clip.mp4\u0000$list", position = position, rate = rate)
+        row(flags, file = "$FILE\u0000$list", position = position, rate = rate)
     }
 
     private fun movie(list: String, paused: Boolean = false, position: Float = -1f, test: Clip.() -> Unit) {
@@ -103,6 +106,7 @@ internal object VideoCutPlaybackTest {
         heard.expect("durationchange 10.0, play, timeupdate 2.0, ended", "playing at 7.5")
         preview(SHORT)
         val shorter = prepared()
+        heard.expect("", "still seeking to the new end")
         shorter.finishSeek(3000)
         val calls = shorter.take()
         check(calls == "volume 1.0,1.0 seek 3000 closest") { "shortened past the playhead: $calls" }
@@ -161,7 +165,118 @@ internal object VideoCutPlaybackTest {
         check(player.released)
     }
 
+    private fun Clip.background(list: String) {
+        row(64 or PLAYER_TICKS or ExactVideoHost.FLAG_CUTS, file = "$FILE\u0000$list")
+    }
+
+    private fun title() = movie(SHORT) {
+        background(SHORT)
+        player.prepare()
+        val service = PlaybackService()
+        service.onStartCommand(context.serviceIntent, 0, 1)
+        check(service.notification.title == "Reader") { "title: ${service.notification.title}" }
+        service.onDestroy()
+    }
+
+    private fun detached() = movie(SHORT) {
+        background(SHORT)
+        player.prepare()
+        player.position = 1500
+        val surfaces = (layout.getChildAt(0) as TextureView).surfaceTextureListener
+        surfaces.onSurfaceTextureDestroyed(SurfaceTexture())
+        check(!player.released)
+        background(LONG)
+        check(player.released) { "kept the shorter preview" }
+        surfaces.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
+        val longer = prepared()
+        longer.finishSeek(1500)
+        check(longer.source.length == 20 && longer.currentPosition == 1500)
+    }
+
+    private fun toggleDetached() = movie(SHORT) {
+        player.prepare()
+        row(64 or PLAYER_TICKS, file = FILE)
+        val whole = MediaPlayer.latest
+        whole.prepare()
+        whole.finishSeek(1500)
+        val surfaces = (layout.getChildAt(0) as TextureView).surfaceTextureListener
+        surfaces.onSurfaceTextureDestroyed(SurfaceTexture())
+        check(!whole.released)
+        background(SHORT)
+        if (heard.ticking) heard.strike(whole, 1501)
+        check(whole.released) { "kept the whole file" }
+    }
+
+    private fun replayAfterResume() = movie(SHORT) {
+        player.prepare()
+        player.complete()
+        preview(SHORT, paused = true)
+        preview("1:2,5:6")
+        host.onPause()
+        val next = prepared()
+        next.finishSeek(0)
+        host.onResume()
+        val calls = next.take()
+        check(calls == "volume 1.0,1.0 seek 0 closest start") { "replay on resume: $calls" }
+    }
+
+    private fun trimDuringPause() = movie(LONG) {
+        player.prepare()
+        player.position = 4500
+        preview(SHORT)
+        host.onPause()
+        val next = prepared()
+        next.finishSeek(3000)
+        host.onResume()
+        heard.expect("durationchange 10.0, play, timeupdate 6.0, ended", "trim while held")
+    }
+
+    private fun openPastEnd() = movie(SHORT, position = 8f) {
+        player.prepare()
+        heard.expect("durationchange 10.0", "positioning at the end")
+        player.finishSeek(3000)
+        heard.expect("timeupdate 6.0, ended", "positioned at the end")
+    }
+
+    private fun roundedSeek() = movie(SHORT) {
+        player.prepare()
+        seek(3500)
+        player.finishSeek(1999)
+        heard.expect("durationchange 10.0, play, timeupdate 5.0", "rounded seek to the second cut")
+    }
+
+    private fun failedClock() = movie(SHORT) {
+        player.prepare()
+        player.invalidParams = true
+        Handler.settle()
+        check(Handler.delayed.none { it.key === player })
+        player.fail()
+        heard.expect("durationchange 10.0, play, error", "an error before the timer ran")
+    }
+
+    private fun stoppedClock() = movie(SHORT) {
+        player.prepare()
+        player.playbackParams.setSpeed(0f)
+        Handler.settle()
+        check(Handler.delayed.none { it.key === player }) { "timer running at speed zero" }
+    }
+
+    private fun roundedSync() = movie("0.999999:2,5.000001:6") {
+        heard.expect("", "sync timestamps within one microsecond")
+        check(player.source.map { it.code } == (4..7) + (20..23))
+    }
+
     @JvmStatic fun main(args: Array<String>) {
+        title()
+        detached()
+        toggleDetached()
+        replayAfterResume()
+        trimDuringPause()
+        openPastEnd()
+        roundedSeek()
+        failedClock()
+        stoppedClock()
+        roundedSync()
         joins()
         tickAtJoin()
         replay()

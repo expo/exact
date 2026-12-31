@@ -128,7 +128,7 @@ class MediaMuxer(fd: FileDescriptor, format: Int) {
     fun start() {}
     fun writeSampleData(track: Int, data: ByteBuffer, info: MediaCodec.BufferInfo) {
         check(track == count % 2 && info.size == 1)
-        check(info.presentationTimeUs == count / 2 * 500_000L)
+        check(kotlin.math.abs(info.presentationTimeUs - count / 2 * 500_000L) <= 1)
         output.write(data.get(info.offset).toInt())
         count++
     }
