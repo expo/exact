@@ -17,6 +17,7 @@ mod setup;
 #[path = "store.rs"]
 mod store;
 mod swift;
+mod tvos;
 pub(super) mod windows;
 mod xcode;
 use macos::build_macos;
@@ -711,6 +712,9 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
     let out = request.string("out").unwrap_or_default();
     if let Some(dir) = out.strip_suffix(".apk").or(out.strip_suffix(".ipa")) {
         return usage(format!("--out names a folder. Write `--out {dir}`."));
+    }
+    if host_str == "tvos" {
+        return tvos::build(request);
     }
     if request.string("installer-identity").is_some() && host_str != "macos" {
         return usage("--installer-identity requires a macOS app-store release.");
