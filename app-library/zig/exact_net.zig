@@ -389,6 +389,11 @@ pub fn httpCancel(rt: *exact.Runtime, req_id: u64) void {
 }
 
 // --- Background transfers ---
+pub const TransferStartOpts = struct {
+    method: ?[]const u8 = null,
+    headers: []const exact.Header = &.{},
+};
+
 pub const TransferInfo = struct {
     id: []const u8,
     direction: []const u8,
@@ -399,6 +404,15 @@ pub const TransferInfo = struct {
     bytes_total: ?u64,
     status: ?u16,
     error_msg: ?[]const u8,
+    headers: []const exact.Header,
+    body_b64: ?[]const u8,
+
+    pub fn header(self: TransferInfo, name: []const u8) ?[]const u8 {
+        for (self.headers) |h| {
+            if (std.ascii.eqlIgnoreCase(h.name, name)) return h.value;
+        }
+        return null;
+    }
 };
 
 pub const TransferEvent = struct {
@@ -408,6 +422,15 @@ pub const TransferEvent = struct {
     bytes_total: ?u64,
     status: ?u16,
     error_msg: ?[]const u8,
+    headers: []const exact.Header,
+    body_b64: ?[]const u8,
+
+    pub fn header(self: TransferEvent, name: []const u8) ?[]const u8 {
+        for (self.headers) |h| {
+            if (std.ascii.eqlIgnoreCase(h.name, name)) return h.value;
+        }
+        return null;
+    }
 };
 
 pub const TransferReply = struct {
@@ -465,6 +488,7 @@ const TransferSubThunk = struct {
 
     fn cEvent(rt: *exact.Runtime, ev: *const CTransferEvent, ud: ?*anyopaque) callconv(.c) void {
         const self: *TransferSubThunk = @ptrCast(@alignCast(ud orelse return));
+        const zh = exact.copyCHeaders(rt.turnAllocator(), ev.headers, ev.header_count);
         self.cb(rt, .{
             .id = ev.id.slice(),
             .kind = ev.kind,
@@ -472,6 +496,8 @@ const TransferSubThunk = struct {
             .bytes_total = if (ev.has_total) ev.bytes_total else null,
             .status = if (ev.has_status) ev.status else null,
             .error_msg = if (ev.has_error) ev.error_msg.slice() else null,
+            .headers = zh,
+            .body_b64 = if (ev.has_body_b64) ev.body_b64.slice() else null,
         }, self.ctx);
     }
     fn cDrop(ud: ?*anyopaque) callconv(.c) void {
@@ -483,7 +509,8 @@ const TransferSubThunk = struct {
     }
 };
 
-fn infoFromC(c: CTransferInfo) TransferInfo {
+fn infoFromC(rt: *exact.Runtime, c: CTransferInfo) TransferInfo {
+    const zh = exact.copyCHeaders(rt.turnAllocator(), c.headers, c.header_count);
     return .{
         .id = c.id.slice(),
         .direction = c.direction.slice(),
@@ -494,10 +521,53 @@ fn infoFromC(c: CTransferInfo) TransferInfo {
         .bytes_total = if (c.has_total) c.bytes_total else null,
         .status = if (c.has_status) c.status else null,
         .error_msg = if (c.has_error) c.error_msg.slice() else null,
+        .headers = zh,
+        .body_b64 = if (c.has_body_b64) c.body_b64.slice() else null,
     };
 }
 
 pub const transfers = struct {
+    fn startImpl(
+        call: *exact.Call,
+        is_upload: bool,
+        id: []const u8,
+        url: []const u8,
+        path: []const u8,
+        opts: TransferStartOpts,
+        ctx: ?*anyopaque,
+        cb: TransferCb,
+        on_drop: ?exact.DropCb,
+    ) u64 {
+        const t = exact.allocator.create(TransferThunk) catch @trap();
+        t.* = .{ .cb = cb, .on_drop = on_drop, .ctx = ctx };
+        const method = opts.method orelse (if (is_upload) "PUT" else "GET");
+        var ch: std.ArrayList(exact.CHeader) = .empty;
+        defer ch.deinit(exact.allocator);
+        for (opts.headers) |h| {
+            ch.append(exact.allocator, .{
+                .name = exact.CStr.fromSlice(h.name),
+                .value = exact.CStr.fromSlice(h.value),
+            }) catch @trap();
+        }
+        return exact_zig_transfer_start(
+            call,
+            is_upload,
+            if (id.len > 0) id.ptr else null,
+            id.len,
+            if (method.len > 0) method.ptr else null,
+            method.len,
+            if (url.len > 0) url.ptr else null,
+            url.len,
+            if (ch.items.len > 0) ch.items.ptr else null,
+            ch.items.len,
+            if (path.len > 0) path.ptr else null,
+            path.len,
+            TransferThunk.cReply,
+            TransferThunk.cDrop,
+            t,
+        );
+    }
+
     pub fn startDownload(
         call: *exact.Call,
         id: []const u8,
@@ -507,25 +577,45 @@ pub const transfers = struct {
         cb: TransferCb,
         on_drop: ?exact.DropCb,
     ) u64 {
-        const t = exact.allocator.create(TransferThunk) catch @trap();
-        t.* = .{ .cb = cb, .on_drop = on_drop, .ctx = ctx };
-        return exact_zig_transfer_start(
-            call,
-            false,
-            if (id.len > 0) id.ptr else null,
-            id.len,
-            "GET".ptr,
-            3,
-            if (url.len > 0) url.ptr else null,
-            url.len,
-            null,
-            0,
-            if (path.len > 0) path.ptr else null,
-            path.len,
-            TransferThunk.cReply,
-            TransferThunk.cDrop,
-            t,
-        );
+        return startImpl(call, false, id, url, path, .{}, ctx, cb, on_drop);
+    }
+
+    pub fn startDownloadWith(
+        call: *exact.Call,
+        id: []const u8,
+        url: []const u8,
+        path: []const u8,
+        opts: TransferStartOpts,
+        ctx: ?*anyopaque,
+        cb: TransferCb,
+        on_drop: ?exact.DropCb,
+    ) u64 {
+        return startImpl(call, false, id, url, path, opts, ctx, cb, on_drop);
+    }
+
+    pub fn startUpload(
+        call: *exact.Call,
+        id: []const u8,
+        url: []const u8,
+        path: []const u8,
+        ctx: ?*anyopaque,
+        cb: TransferCb,
+        on_drop: ?exact.DropCb,
+    ) u64 {
+        return startImpl(call, true, id, url, path, .{}, ctx, cb, on_drop);
+    }
+
+    pub fn startUploadWith(
+        call: *exact.Call,
+        id: []const u8,
+        url: []const u8,
+        path: []const u8,
+        opts: TransferStartOpts,
+        ctx: ?*anyopaque,
+        cb: TransferCb,
+        on_drop: ?exact.DropCb,
+    ) u64 {
+        return startImpl(call, true, id, url, path, opts, ctx, cb, on_drop);
     }
 
     pub fn list(call: *exact.Call, ctx: ?*anyopaque, cb: TransferCb, on_drop: ?exact.DropCb) u64 {
@@ -567,7 +657,7 @@ pub const transfers = struct {
         if (!exact_zig_transfer_decode_info(rt, if (encoded.len > 0) encoded.ptr else null, encoded.len, &cinfo)) {
             return null;
         }
-        return infoFromC(cinfo);
+        return infoFromC(rt, cinfo);
     }
 
     pub fn decodeOptInfo(rt: *exact.Runtime, encoded: []const u8) ??TransferInfo {
@@ -576,7 +666,7 @@ pub const transfers = struct {
         if (!exact_zig_transfer_decode_opt_info(rt, if (encoded.len > 0) encoded.ptr else null, encoded.len, &found, &cinfo)) {
             return null;
         }
-        return if (found) infoFromC(cinfo) else @as(?TransferInfo, null);
+        return if (found) infoFromC(rt, cinfo) else @as(?TransferInfo, null);
     }
 
     pub fn listContains(rt: *exact.Runtime, encoded: []const u8, id: []const u8) bool {
@@ -719,6 +809,14 @@ pub const ws = struct {
 
     pub fn sendBinary(rt: *exact.Runtime, sock_id: u64, bytes: []const u8) u64 {
         return exact_zig_ws_send(rt, sock_id, abi.WS_BINARY, if (bytes.len > 0) bytes.ptr else null, bytes.len);
+    }
+
+    pub fn sendPing(rt: *exact.Runtime, sock_id: u64, bytes: []const u8) u64 {
+        return exact_zig_ws_send(rt, sock_id, abi.WS_PING, if (bytes.len > 0) bytes.ptr else null, bytes.len);
+    }
+
+    pub fn sendPong(rt: *exact.Runtime, sock_id: u64, bytes: []const u8) u64 {
+        return exact_zig_ws_send(rt, sock_id, abi.WS_PONG, if (bytes.len > 0) bytes.ptr else null, bytes.len);
     }
 
     pub fn read(rt: *exact.Runtime, sock_id: u64, credits: u32) void {

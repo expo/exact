@@ -88,11 +88,15 @@ pub const PlatformHandles = extern struct {
 
 pub const CTimerCb = *const fn (?*exact.Call, u64, ?*anyopaque) callconv(.c) void;
 pub const CLifeCb = *const fn (*exact.Runtime, i32, u64, ?*anyopaque) callconv(.c) void;
+pub const CFileWatchCb = *const fn (*exact.Runtime, u64, i32, exact.CStr, ?*anyopaque) callconv(.c) void;
+pub const CWakeCb = *const fn (*exact.Runtime, ?*anyopaque) callconv(.c) void;
 pub const CSvcCb = *const fn (?*exact.Call, *const CSvcReply, ?*anyopaque) callconv(.c) void;
 pub const CPkgCb = *const fn (?*exact.Call, *const CPkgReply, ?*anyopaque) callconv(.c) void;
 pub const CPkgEventCb = *const fn (?*exact.Call, i32, *const CPkgReply, ?*anyopaque) callconv(.c) void;
 pub const CMainFn = *const fn (?*anyopaque, ?*const PlatformHandles) callconv(.c) void;
 pub const CStreamDemandCb = *const fn (?*exact.Call, u32, ?*anyopaque) callconv(.c) void;
+
+pub const CRefresher = opaque {};
 
 extern fn exact_zig_timer_set(*exact.Runtime, u64, u64, ?CTimerCb, ?exact.CDropCb, ?*anyopaque) callconv(.c) u64;
 extern fn exact_zig_timer_clear(*exact.Runtime, u64) callconv(.c) void;
@@ -101,7 +105,7 @@ extern fn exact_zig_mono_ns(*exact.Runtime) callconv(.c) u64;
 extern fn exact_zig_random_bytes(*exact.Runtime, ?[*]u8, usize) callconv(.c) void;
 
 extern fn exact_zig_life_state(*exact.Runtime) callconv(.c) i32;
-extern fn exact_zig_life_on_event(*exact.Runtime, ?CLifeCb, ?*anyopaque) callconv(.c) void;
+extern fn exact_zig_life_on_event(*exact.Runtime, ?CLifeCb, ?exact.CDropCb, ?*anyopaque) callconv(.c) void;
 extern fn exact_zig_life_begin_task(*exact.Call, ?[*]const u8, usize, CSvcCb, ?exact.CDropCb, ?*anyopaque) callconv(.c) void;
 extern fn exact_zig_life_end_task(*exact.Runtime, u64) callconv(.c) void;
 
@@ -137,7 +141,23 @@ extern fn exact_zig_file_send(
     ?exact.CDropCb,
     ?*anyopaque,
 ) callconv(.c) void;
+extern fn exact_zig_file_send_extra(
+    *exact.Call,
+    i32,
+    ?[*]const u8,
+    usize,
+    ?[*]const u8,
+    usize,
+    bool,
+    ?[*]const u8,
+    usize,
+    CSvcCb,
+    ?exact.CDropCb,
+    ?*anyopaque,
+) callconv(.c) void;
+extern fn exact_zig_file_send_session_extra(*exact.Runtime, i32, ?[*]const u8, usize) callconv(.c) void;
 extern fn exact_zig_file_decode_dirs(?[*]const u8, usize, *CFileDirsInfo) callconv(.c) bool;
+extern fn exact_zig_file_on_change(*exact.Runtime, ?CFileWatchCb, ?exact.CDropCb, ?*anyopaque) callconv(.c) void;
 
 extern fn exact_zig_bg_send(*exact.Call, i32, ?[*]const u8, usize, CSvcCb, ?exact.CDropCb, ?*anyopaque) callconv(.c) void;
 extern fn exact_zig_bg_register(
@@ -226,7 +246,17 @@ extern fn exact_zig_stream_emit_bytes(*exact.Call, ?[*]const u8, usize) callconv
 extern fn exact_zig_stream_end(*exact.Call) callconv(.c) void;
 
 extern fn exact_zig_refresh(*exact.Runtime, ?[*]const u8, usize) callconv(.c) void;
+extern fn exact_zig_refresh_many(*exact.Runtime, ?[*]const exact.CStr, usize) callconv(.c) void;
 extern fn exact_zig_refresh_all(*exact.Runtime) callconv(.c) void;
+extern fn exact_zig_refresher_new(*exact.Runtime) callconv(.c) ?*CRefresher;
+extern fn exact_zig_refresher_clone(*CRefresher) callconv(.c) ?*CRefresher;
+extern fn exact_zig_refresher_free(*CRefresher) callconv(.c) void;
+extern fn exact_zig_refresher_refresh(*CRefresher, ?[*]const u8, usize) callconv(.c) void;
+extern fn exact_zig_refresher_refresh_many(*CRefresher, ?[*]const exact.CStr, usize) callconv(.c) void;
+extern fn exact_zig_refresher_refresh_all(*CRefresher) callconv(.c) void;
+extern fn exact_zig_refresher_wake(*CRefresher) callconv(.c) void;
+extern fn exact_zig_on_wake(*exact.Runtime, ?CWakeCb, ?exact.CDropCb, ?*anyopaque) callconv(.c) u64;
+extern fn exact_zig_off_wake(*exact.Runtime, u64) callconv(.c) void;
 
 extern fn exact_zig_svc_meta_bool(?[*]const u8, usize) callconv(.c) bool;
 extern fn exact_zig_svc_meta_is_none(?[*]const u8, usize) callconv(.c) bool;
@@ -267,6 +297,9 @@ pub const PkgReply = struct {
 pub const SvcCb = *const fn (*exact.Call, SvcReply, ?*anyopaque) void;
 pub const TimerCb = *const fn (?*exact.Call, u64, ?*anyopaque) void;
 pub const LifeCb = *const fn (*exact.Runtime, i32, u64, ?*anyopaque) void;
+pub const FileWatchCb = *const fn (*exact.Runtime, u64, i32, []const u8, ?*anyopaque) void;
+pub const StreamDemandCb = *const fn (*exact.Call, u32, ?*anyopaque) void;
+pub const WakeCb = *const fn (*exact.Runtime, ?*anyopaque) void;
 pub const PkgCb = *const fn (*exact.Call, PkgReply, ?*anyopaque) void;
 pub const PkgEventCb = *const fn (*exact.Call, i32, PkgReply, ?*anyopaque) void;
 
@@ -365,6 +398,24 @@ pub const timers = struct {
 };
 
 // --- App life ---
+const LifeThunk = struct {
+    cb: LifeCb,
+    on_drop: ?exact.DropCb,
+    ctx: ?*anyopaque,
+
+    fn cEvent(rt: *exact.Runtime, kind: i32, tid: u64, ud: ?*anyopaque) callconv(.c) void {
+        const self: *LifeThunk = @ptrCast(@alignCast(ud orelse return));
+        self.cb(rt, kind, tid, self.ctx);
+    }
+    fn cDrop(ud: ?*anyopaque) callconv(.c) void {
+        const self: *LifeThunk = @ptrCast(@alignCast(ud orelse return));
+        const f = self.on_drop;
+        const ctx = self.ctx;
+        exact.allocator.destroy(self);
+        if (f) |cb| cb(ctx);
+    }
+};
+
 pub const life = struct {
     pub const State = enum(i32) {
         foreground = abi.LIFE_FOREGROUND,
@@ -373,6 +424,16 @@ pub const life = struct {
 
     pub fn state(rt: *exact.Runtime) State {
         return if (exact_zig_life_state(rt) == abi.LIFE_BACKGROUND) .background else .foreground;
+    }
+
+    pub fn onEvent(rt: *exact.Runtime, ctx: ?*anyopaque, cb: ?LifeCb, on_drop: ?exact.DropCb) void {
+        if (cb) |f| {
+            const t = exact.allocator.create(LifeThunk) catch @trap();
+            t.* = .{ .cb = f, .on_drop = on_drop, .ctx = ctx };
+            exact_zig_life_on_event(rt, LifeThunk.cEvent, LifeThunk.cDrop, t);
+        } else {
+            exact_zig_life_on_event(rt, null, null, null);
+        }
     }
 
     pub fn beginBackgroundTask(
@@ -458,6 +519,9 @@ pub const secrets = struct {
     pub fn keySign(call: *exact.Call, name: []const u8, msg: []const u8, ctx: ?*anyopaque, cb: SvcCb, on_drop: ?exact.DropCb) void {
         send(call, abi.SECRET_KEY_SIGN, name, msg, null, ctx, cb, on_drop);
     }
+    pub fn keyDecrypt(call: *exact.Call, name: []const u8, ciphertext: []const u8, ctx: ?*anyopaque, cb: SvcCb, on_drop: ?exact.DropCb) void {
+        send(call, abi.SECRET_KEY_DECRYPT, name, ciphertext, null, ctx, cb, on_drop);
+    }
     pub fn keyAgree(call: *exact.Call, name: []const u8, peer_pub: []const u8, ctx: ?*anyopaque, cb: SvcCb, on_drop: ?exact.DropCb) void {
         send(call, abi.SECRET_KEY_AGREE, name, peer_pub, null, ctx, cb, on_drop);
     }
@@ -467,6 +531,24 @@ pub const secrets = struct {
 };
 
 // --- Files ---
+const FileWatchThunk = struct {
+    cb: FileWatchCb,
+    on_drop: ?exact.DropCb,
+    ctx: ?*anyopaque,
+
+    fn cChange(rt: *exact.Runtime, wid: u64, kind: i32, path: exact.CStr, ud: ?*anyopaque) callconv(.c) void {
+        const self: *FileWatchThunk = @ptrCast(@alignCast(ud orelse return));
+        self.cb(rt, wid, kind, path.slice(), self.ctx);
+    }
+    fn cDrop(ud: ?*anyopaque) callconv(.c) void {
+        const self: *FileWatchThunk = @ptrCast(@alignCast(ud orelse return));
+        const f = self.on_drop;
+        const ctx = self.ctx;
+        exact.allocator.destroy(self);
+        if (f) |cb| cb(ctx);
+    }
+};
+
 pub const files = struct {
     pub const Dirs = struct {
         data: []const u8,
@@ -475,6 +557,53 @@ pub const files = struct {
         shared: ?[]const u8,
         assets: ?[]const u8,
     };
+
+    pub const PickOptions = struct {
+        directory: bool = false,
+        multiple: bool = false,
+        writable: bool = false,
+        types: []const []const u8 = &.{},
+    };
+
+    pub const Picked = struct {
+        token: []const u8,
+        name: []const u8,
+        is_dir: bool,
+        path: ?[]const u8,
+    };
+
+    pub const OpenPicked = struct {
+        lease_id: u64,
+        path: ?[]const u8,
+        fd: ?i32,
+    };
+
+    pub fn sendExtra(
+        call: *exact.Call,
+        action: i32,
+        arg: []const u8,
+        data: ?[]const u8,
+        extra: []const u8,
+        ctx: ?*anyopaque,
+        cb: SvcCb,
+        on_drop: ?exact.DropCb,
+    ) void {
+        const t = makeSvcThunk(cb, on_drop, ctx);
+        exact_zig_file_send_extra(
+            call,
+            action,
+            if (arg.len > 0) arg.ptr else null,
+            arg.len,
+            if (data) |d| (if (d.len > 0) d.ptr else null) else null,
+            if (data) |d| d.len else 0,
+            data != null,
+            if (extra.len > 0) extra.ptr else null,
+            extra.len,
+            SvcThunk.cReply,
+            SvcThunk.cDrop,
+            t,
+        );
+    }
 
     pub fn send(
         call: *exact.Call,
@@ -485,19 +614,101 @@ pub const files = struct {
         cb: SvcCb,
         on_drop: ?exact.DropCb,
     ) void {
-        const t = makeSvcThunk(cb, on_drop, ctx);
-        exact_zig_file_send(
-            call,
-            action,
-            if (arg.len > 0) arg.ptr else null,
-            arg.len,
-            if (data) |d| (if (d.len > 0) d.ptr else null) else null,
-            if (data) |d| d.len else 0,
-            data != null,
-            SvcThunk.cReply,
-            SvcThunk.cDrop,
-            t,
-        );
+        sendExtra(call, action, arg, data, &.{}, ctx, cb, on_drop);
+    }
+
+    pub fn onChange(rt: *exact.Runtime, ctx: ?*anyopaque, cb: ?FileWatchCb, on_drop: ?exact.DropCb) void {
+        if (cb) |f| {
+            const t = exact.allocator.create(FileWatchThunk) catch @trap();
+            t.* = .{ .cb = f, .on_drop = on_drop, .ctx = ctx };
+            exact_zig_file_on_change(rt, FileWatchThunk.cChange, FileWatchThunk.cDrop, t);
+        } else {
+            exact_zig_file_on_change(rt, null, null, null);
+        }
+    }
+
+    pub fn watchStart(call: *exact.Call, path: []const u8, recursive: bool, ctx: ?*anyopaque, cb: SvcCb, on_drop: ?exact.DropCb) void {
+        var extra: std.ArrayList(u8) = .empty;
+        defer extra.deinit(exact.allocator);
+        var w = slab.ValWriter{ .buf = &extra, .alloc = exact.allocator };
+        w.boolVal(recursive) catch @trap();
+        sendExtra(call, abi.FILE_WATCH_START, path, null, extra.items, ctx, cb, on_drop);
+    }
+
+    pub fn decodeWatchId(meta: []const u8) ?u64 {
+        var r = slab.ValReader{ .data = meta };
+        const v = r.readF64() catch return null;
+        return if (v > 0.0) @intFromFloat(v) else null;
+    }
+
+    pub fn watchStop(rt: *exact.Runtime, watch_id: u64) void {
+        var extra: std.ArrayList(u8) = .empty;
+        defer extra.deinit(exact.allocator);
+        var w = slab.ValWriter{ .buf = &extra, .alloc = exact.allocator };
+        w.f64Val(@floatFromInt(watch_id)) catch @trap();
+        exact_zig_file_send_session_extra(rt, abi.FILE_WATCH_STOP, extra.items.ptr, extra.items.len);
+    }
+
+    pub fn pick(call: *exact.Call, opts: PickOptions, ctx: ?*anyopaque, cb: SvcCb, on_drop: ?exact.DropCb) void {
+        var extra: std.ArrayList(u8) = .empty;
+        defer extra.deinit(exact.allocator);
+        var w = slab.ValWriter{ .buf = &extra, .alloc = exact.allocator };
+        w.listHeader(4) catch @trap();
+        w.boolVal(opts.directory) catch @trap();
+        w.boolVal(opts.multiple) catch @trap();
+        w.listHeader(@intCast(opts.types.len)) catch @trap();
+        for (opts.types) |ty| w.textVal(ty) catch @trap();
+        w.boolVal(opts.writable) catch @trap();
+        sendExtra(call, abi.FILE_PICK, "", null, extra.items, ctx, cb, on_drop);
+    }
+
+    pub fn decodePicked(alloc: std.mem.Allocator, meta: []const u8) ![]Picked {
+        var r = slab.ValReader{ .data = meta };
+        const n = try r.readListLen();
+        const out = try alloc.alloc(Picked, n);
+        for (0..n) |i| {
+            const fc = try r.readListLen();
+            if (fc != 4) return error.InvalidValue;
+            const tok = try r.readText();
+            const name = try r.readText();
+            const is_dir = try r.readBool();
+            const has_path = try r.readOptTag();
+            const path = if (has_path) try r.readText() else null;
+            out[i] = .{ .token = tok, .name = name, .is_dir = is_dir, .path = path };
+        }
+        return out;
+    }
+
+    pub fn openPicked(call: *exact.Call, token: []const u8, writable: bool, ctx: ?*anyopaque, cb: SvcCb, on_drop: ?exact.DropCb) void {
+        var extra: std.ArrayList(u8) = .empty;
+        defer extra.deinit(exact.allocator);
+        var w = slab.ValWriter{ .buf = &extra, .alloc = exact.allocator };
+        w.boolVal(writable) catch @trap();
+        sendExtra(call, abi.FILE_OPEN_PICKED, token, null, extra.items, ctx, cb, on_drop);
+    }
+
+    pub fn decodeOpenPicked(meta: []const u8) ?OpenPicked {
+        var r = slab.ValReader{ .data = meta };
+        const fc = r.readListLen() catch return null;
+        if (fc != 3) return null;
+        const lf = r.readF64() catch return null;
+        const has_path = r.readOptTag() catch return null;
+        const path = if (has_path) (r.readText() catch return null) else null;
+        const has_fd = r.readOptTag() catch return null;
+        const fd: ?i32 = if (has_fd) @intFromFloat(r.readF64() catch return null) else null;
+        return .{
+            .lease_id = if (lf > 0.0) @intFromFloat(lf) else 0,
+            .path = path,
+            .fd = fd,
+        };
+    }
+
+    pub fn closePicked(rt: *exact.Runtime, lease_id: u64) void {
+        var extra: std.ArrayList(u8) = .empty;
+        defer extra.deinit(exact.allocator);
+        var w = slab.ValWriter{ .buf = &extra, .alloc = exact.allocator };
+        w.f64Val(@floatFromInt(lease_id)) catch @trap();
+        exact_zig_file_send_session_extra(rt, abi.FILE_CLOSE_PICKED, extra.items.ptr, extra.items.len);
     }
 
     pub fn dirs(call: *exact.Call, ctx: ?*anyopaque, cb: SvcCb, on_drop: ?exact.DropCb) void {
@@ -567,6 +778,22 @@ pub const background = struct {
             spec.kind.len,
             if (spec.handler.len > 0) spec.handler.ptr else null,
             spec.handler.len,
+            spec.earliest_ms != null,
+            spec.earliest_ms orelse 0.0,
+            spec.requires_network,
+            spec.requires_charging,
+            SvcThunk.cReply,
+            SvcThunk.cDrop,
+            t,
+        );
+    }
+
+    pub fn request(call: *exact.Call, id: []const u8, spec: TaskSpec, ctx: ?*anyopaque, cb: SvcCb, on_drop: ?exact.DropCb) void {
+        const t = makeSvcThunk(cb, on_drop, ctx);
+        exact_zig_bg_request(
+            call,
+            if (id.len > 0) id.ptr else null,
+            id.len,
             spec.earliest_ms != null,
             spec.earliest_ms orelse 0.0,
             spec.requires_network,
@@ -824,13 +1051,12 @@ pub const packages = struct {
         try w.textVal(tag);
     }
 
-    pub fn readBytesRef(
+    pub fn resolveBytes(
         rt: *exact.Runtime,
         alloc: std.mem.Allocator,
-        r: *slab.ValReader,
+        text: []const u8,
         views: []const []const u8,
     ) ![]const u8 {
-        const text = try r.readText();
         const cviews = try alloc.alloc(exact.Bytes, views.len);
         for (views, 0..) |v, i| cviews[i] = exact.Bytes.fromSlice(v);
         var out: exact.Bytes = .{};
@@ -843,6 +1069,16 @@ pub const packages = struct {
             &out,
         )) return error.InvalidValue;
         return out.slice();
+    }
+
+    pub fn readBytesRef(
+        rt: *exact.Runtime,
+        alloc: std.mem.Allocator,
+        r: *slab.ValReader,
+        views: []const []const u8,
+    ) ![]const u8 {
+        const text = try r.readText();
+        return resolveBytes(rt, alloc, text, views);
     }
 };
 
@@ -923,6 +1159,24 @@ pub const platform = struct {
 };
 
 // --- Streams to a screen ---
+const StreamDemandThunk = struct {
+    cb: StreamDemandCb,
+    on_drop: ?exact.DropCb,
+    ctx: ?*anyopaque,
+
+    fn cDemand(call: ?*exact.Call, credits: u32, ud: ?*anyopaque) callconv(.c) void {
+        const self: *StreamDemandThunk = @ptrCast(@alignCast(ud orelse return));
+        if (call) |c| self.cb(c, credits, self.ctx);
+    }
+    fn cDrop(ud: ?*anyopaque) callconv(.c) void {
+        const self: *StreamDemandThunk = @ptrCast(@alignCast(ud orelse return));
+        const f = self.on_drop;
+        const ctx = self.ctx;
+        exact.allocator.destroy(self);
+        if (f) |cb| cb(ctx);
+    }
+};
+
 pub const stream = struct {
     pub fn openLatest(call: *exact.Call) void {
         exact_zig_stream_open(call, abi.STREAM_LATEST, 1);
@@ -930,6 +1184,16 @@ pub const stream = struct {
 
     pub fn openEvery(call: *exact.Call, capacity: u32) void {
         exact_zig_stream_open(call, abi.STREAM_EVERY, capacity);
+    }
+
+    pub fn onDemand(call: *exact.Call, ctx: ?*anyopaque, cb: ?StreamDemandCb, on_drop: ?exact.DropCb) void {
+        if (cb) |f| {
+            const t = exact.allocator.create(StreamDemandThunk) catch @trap();
+            t.* = .{ .cb = f, .on_drop = on_drop, .ctx = ctx };
+            exact_zig_stream_on_demand(call, StreamDemandThunk.cDemand, StreamDemandThunk.cDrop, t);
+        } else {
+            exact_zig_stream_on_demand(call, null, null, null);
+        }
     }
 
     pub fn emit(call: *exact.Call, val: anytype) void {
@@ -954,11 +1218,96 @@ pub const stream = struct {
     }
 };
 
-// --- Resource waking / refresh ---
+// --- Resource waking / refresh & thread-safe Refresher ---
 pub fn refresh(rt: *exact.Runtime, source: []const u8) void {
     exact_zig_refresh(rt, if (source.len > 0) source.ptr else null, source.len);
 }
 
+pub fn refreshMany(rt: *exact.Runtime, sources: []const []const u8) void {
+    if (sources.len == 0) {
+        exact_zig_refresh_all(rt);
+        return;
+    }
+    var list: std.ArrayList(exact.CStr) = .empty;
+    defer list.deinit(exact.allocator);
+    for (sources) |s| list.append(exact.allocator, exact.CStr.fromSlice(s)) catch @trap();
+    exact_zig_refresh_many(rt, list.items.ptr, list.items.len);
+}
+
 pub fn refreshAll(rt: *exact.Runtime) void {
     exact_zig_refresh_all(rt);
+}
+
+pub const Refresher = struct {
+    raw: ?*CRefresher = null,
+
+    pub fn init(rt: *exact.Runtime) Refresher {
+        return .{ .raw = exact_zig_refresher_new(rt) };
+    }
+
+    pub fn clone(self: Refresher) Refresher {
+        return .{ .raw = if (self.raw) |r| exact_zig_refresher_clone(r) else null };
+    }
+
+    pub fn deinit(self: *Refresher) void {
+        if (self.raw) |r| {
+            exact_zig_refresher_free(r);
+            self.raw = null;
+        }
+    }
+
+    pub fn refresh(self: Refresher, source: []const u8) void {
+        const r = self.raw orelse return;
+        exact_zig_refresher_refresh(r, if (source.len > 0) source.ptr else null, source.len);
+    }
+
+    pub fn refreshMany(self: Refresher, sources: []const []const u8) void {
+        const r = self.raw orelse return;
+        if (sources.len == 0) {
+            exact_zig_refresher_refresh_all(r);
+            return;
+        }
+        var list: std.ArrayList(exact.CStr) = .empty;
+        defer list.deinit(exact.allocator);
+        for (sources) |s| list.append(exact.allocator, exact.CStr.fromSlice(s)) catch @trap();
+        exact_zig_refresher_refresh_many(r, list.items.ptr, list.items.len);
+    }
+
+    pub fn refreshAll(self: Refresher) void {
+        const r = self.raw orelse return;
+        exact_zig_refresher_refresh_all(r);
+    }
+
+    pub fn wake(self: Refresher) void {
+        const r = self.raw orelse return;
+        exact_zig_refresher_wake(r);
+    }
+};
+
+const WakeThunk = struct {
+    cb: WakeCb,
+    on_drop: ?exact.DropCb,
+    ctx: ?*anyopaque,
+
+    fn cWake(rt: *exact.Runtime, ud: ?*anyopaque) callconv(.c) void {
+        const self: *WakeThunk = @ptrCast(@alignCast(ud orelse return));
+        self.cb(rt, self.ctx);
+    }
+    fn cDrop(ud: ?*anyopaque) callconv(.c) void {
+        const self: *WakeThunk = @ptrCast(@alignCast(ud orelse return));
+        const f = self.on_drop;
+        const ctx = self.ctx;
+        exact.allocator.destroy(self);
+        if (f) |cb| cb(ctx);
+    }
+};
+
+pub fn onWake(rt: *exact.Runtime, ctx: ?*anyopaque, cb: WakeCb, on_drop: ?exact.DropCb) u64 {
+    const t = exact.allocator.create(WakeThunk) catch @trap();
+    t.* = .{ .cb = cb, .on_drop = on_drop, .ctx = ctx };
+    return exact_zig_on_wake(rt, WakeThunk.cWake, WakeThunk.cDrop, t);
+}
+
+pub fn offWake(rt: *exact.Runtime, sub_id: u64) void {
+    exact_zig_off_wake(rt, sub_id);
 }

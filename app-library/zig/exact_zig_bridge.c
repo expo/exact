@@ -270,8 +270,10 @@ void exact_zig_random_bytes(exact_runtime *rt, uint8_t *out, size_t len) {
 /* --- App life --- */
 int32_t exact_zig_life_state(exact_runtime *rt) { return exact_life_state(rt); }
 
-void exact_zig_life_on_event(exact_runtime *rt, exact_life_cb cb, void *ctx) {
-    exact_life_on_event(rt, cb, ctx);
+void exact_zig_life_on_event(
+    exact_runtime *rt, exact_life_cb cb, exact_drop_cb on_drop, void *ctx
+) {
+    exact_life_on_event_with_drop(rt, cb, on_drop, ctx);
 }
 
 void exact_zig_life_begin_task(
@@ -315,16 +317,39 @@ void exact_zig_secret_send(
 }
 
 /* --- Files --- */
-void exact_zig_file_send(
+void exact_zig_file_send_extra(
     exact_call *call, int32_t action, const uint8_t *arg, size_t arg_len,
     const uint8_t *data, size_t data_len, bool has_data,
+    const uint8_t *extra, size_t extra_len,
     exact_svc_cb on_reply, exact_drop_cb on_drop, void *ctx
 ) {
     static const uint8_t empty_byte = 0u;
     char *a = exact_zig_cstr_(arg, arg_len);
     const uint8_t *dp = has_data ? (data_len > 0u ? data : &empty_byte) : NULL;
-    exact_file_send(call, action, a, dp, has_data ? data_len : 0u, NULL, 0u, on_reply, on_drop, ctx);
+    exact_file_send(
+        call, action, a, dp, has_data ? data_len : 0u,
+        extra_len > 0u ? extra : NULL, extra_len, on_reply, on_drop, ctx);
     free(a);
+}
+
+void exact_zig_file_send(
+    exact_call *call, int32_t action, const uint8_t *arg, size_t arg_len,
+    const uint8_t *data, size_t data_len, bool has_data,
+    exact_svc_cb on_reply, exact_drop_cb on_drop, void *ctx
+) {
+    exact_zig_file_send_extra(
+        call, action, arg, arg_len, data, data_len, has_data, NULL, 0u, on_reply, on_drop, ctx);
+}
+
+void exact_zig_file_send_session_extra(
+    exact_runtime *rt, int32_t action, const uint8_t *extra, size_t extra_len
+) {
+    if (!rt) return;
+    exact_call sc;
+    memset(&sc, 0, sizeof(sc));
+    sc.rt = rt;
+    sc.id = EXACT_SESSION;
+    exact_file_send(&sc, action, "", NULL, 0u, extra_len > 0u ? extra : NULL, extra_len, NULL, NULL, NULL);
 }
 
 bool exact_zig_file_decode_dirs(const uint8_t *meta, size_t meta_len, exact_file_dirs_info *out) {
@@ -332,8 +357,10 @@ bool exact_zig_file_decode_dirs(const uint8_t *meta, size_t meta_len, exact_file
     return exact_file_decode_dirs(b, out);
 }
 
-void exact_zig_file_on_change(exact_runtime *rt, exact_file_watch_cb cb, void *ctx) {
-    exact_file_on_change(rt, cb, ctx);
+void exact_zig_file_on_change(
+    exact_runtime *rt, exact_file_watch_cb cb, exact_drop_cb on_drop, void *ctx
+) {
+    exact_file_on_change_with_drop(rt, cb, on_drop, ctx);
 }
 
 /* --- Background --- */
@@ -621,7 +648,55 @@ void exact_zig_refresh(exact_runtime *rt, const uint8_t *name, size_t name_len) 
     free(s);
 }
 
+void exact_zig_refresh_many(exact_runtime *rt, const exact_str *names, size_t count) {
+    if (!rt) return;
+    if (!names || count == 0u) { exact_refresh_all(rt); return; }
+    char **arr = (char **)calloc(count, sizeof(char *));
+    if (!arr) abort();
+    for (size_t i = 0u; i < count; i++) {
+        arr[i] = exact_zig_cstr_((const uint8_t *)names[i].data, names[i].len);
+    }
+    exact_refresh_many(rt, (const char *const *)arr, count);
+    for (size_t i = 0u; i < count; i++) free(arr[i]);
+    free(arr);
+}
+
 void exact_zig_refresh_all(exact_runtime *rt) { exact_refresh_all(rt); }
+
+exact_refresher *exact_zig_refresher_new(exact_runtime *rt) { return exact_refresher_new(rt); }
+exact_refresher *exact_zig_refresher_clone(exact_refresher *r) { return exact_refresher_clone(r); }
+void exact_zig_refresher_free(exact_refresher *r) { exact_refresher_free(r); }
+
+void exact_zig_refresher_refresh(exact_refresher *r, const uint8_t *name, size_t name_len) {
+    if (!r) return;
+    char *s = exact_zig_cstr_(name, name_len);
+    exact_refresher_refresh(r, s);
+    free(s);
+}
+
+void exact_zig_refresher_refresh_many(exact_refresher *r, const exact_str *names, size_t count) {
+    if (!r) return;
+    if (!names || count == 0u) { exact_refresher_refresh_all(r); return; }
+    char **arr = (char **)calloc(count, sizeof(char *));
+    if (!arr) abort();
+    for (size_t i = 0u; i < count; i++) {
+        arr[i] = exact_zig_cstr_((const uint8_t *)names[i].data, names[i].len);
+    }
+    exact_refresher_refresh_many(r, (const char *const *)arr, count);
+    for (size_t i = 0u; i < count; i++) free(arr[i]);
+    free(arr);
+}
+
+void exact_zig_refresher_refresh_all(exact_refresher *r) { exact_refresher_refresh_all(r); }
+void exact_zig_refresher_wake(exact_refresher *r) { exact_refresher_wake(r); }
+
+uint64_t exact_zig_on_wake(
+    exact_runtime *rt, exact_wake_cb cb, exact_drop_cb on_drop, void *ctx
+) {
+    return exact_on_wake(rt, cb, on_drop, ctx);
+}
+
+void exact_zig_off_wake(exact_runtime *rt, uint64_t sub_id) { exact_off_wake(rt, sub_id); }
 
 /* --- Shared meta helpers --- */
 bool exact_zig_svc_meta_bool(const uint8_t *meta, size_t len) {

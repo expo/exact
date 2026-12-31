@@ -553,6 +553,7 @@ fn onDemand(_: *exact.Call, _: u32, _: ?*anyopaque) void {}
 fn openApp(rt: *exact.Runtime) callconv(.c) ?*anyopaque {
     const inst = exact.allocator.create(App) catch return null;
     inst.* = .{};
+    exact.life.onEvent(rt, inst, onLife, null);
     _ = exact.transfers.onEvent(rt, inst, onXferEv, null);
     return inst;
 }
@@ -604,6 +605,7 @@ fn dispatch(
     _ = exact.packages.subscribe(call, "@test/pkg", "ev", pb.items, &.{}, null, onPkgEv, null);
     exact.platform.mainThread(call, null, onMain, onSvc, null);
     exact.stream.openEvery(call, 4);
+    exact.stream.onDemand(call, null, onDemand, null);
     return true;
 }
 
