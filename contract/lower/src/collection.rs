@@ -966,7 +966,7 @@ impl Lowerer<'_> {
             return Ok(());
         }
         if let Some(id) = literal(attrs, "id") {
-            self.check_visible_keys(&id.value, children, scope)?;
+            self.check_visible_keys(id, children, scope)?;
         }
         let row = row_list(attrs);
         self.collection_axis(attrs, row, span, scope)?;

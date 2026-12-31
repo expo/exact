@@ -1169,7 +1169,8 @@ fn a_list_menu_takes_its_button_or_refuses_it_by_name() {
         at("row:\n          BUTTON"),
         at("if on:\n          BUTTON"),
         at("if on:\n          text \"On\"\n        else:\n          column role=\"group\":\n            BUTTON"),
-        two.clone(),
+        two.replace("name=\"b\"", "name=\"a\""),
+        two,
         LIST_MENU.replace(button, "Item(name=\"A\", done=archive)\n        Item(name=\"B\", done=archive)")
             + "component Item(name: string, done: action(ListActionEvent)):\n  view:\n    button name press=done -exact-menu=\"edit\"\n",
     ];
@@ -1177,8 +1178,7 @@ fn a_list_menu_takes_its_button_or_refuses_it_by_name() {
         let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
         assert!(exact_core_plan::lists::uses_menu(&plan), "{source}");
         let takes = |n| exact_core_plan::lists::takes_menu_keys(&plan, &n);
-        let buttons =
-            1 + usize::from(source.contains("name=\"b\"") || source.contains("name=\"B\""));
+        let buttons = 1 + usize::from(source.contains("Pane(") || source.contains("Item("));
         assert_eq!(
             plan.nodes.iter().filter(|n| takes(*n)).count(),
             buttons,
@@ -1186,12 +1186,18 @@ fn a_list_menu_takes_its_button_or_refuses_it_by_name() {
         );
     }
     let place = "in the `role=\"menu\"` that a `list` with `bind` names in `contextPopover`";
+    let shared = LIST_MENU.replace("  state on", "  state other: string[] = []\n  state on")
+        + r#"      list virtualized=true bind=other contextPopover="actions" height=120:
+        for key in ["C", "D"] key=key:
+          row height=40:
+            text key
+"#;
     let refused = [
         (LIST_MENU.replace(" bind=selected", ""), place),
         (LIST_MENU.replace("contextPopover=\"actions\" ", ""), place),
         (at("text \"None\"\n      column role=\"menu\" id=\"other\" popover=\"auto\":\n        BUTTON"), place),
         (LIST_MENU.replace(" virtualized=true", ""), "List `bind` requires `virtualized=true`"),
-        (two.replace("\"b\"", "\"a\""), "Two lists name this menu"),
+        (shared, "Two lists name this menu"),
     ];
     for (source, expected) in refused {
         let error = contract::compile(&source).unwrap_err();

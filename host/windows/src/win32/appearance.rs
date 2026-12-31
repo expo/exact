@@ -2,6 +2,7 @@
 //!
 //! The window's thread writes them. The engine reads them at each turn.
 use super::*;
+use crate::newest::Newest;
 use display::paint::{Contrast, Desktop};
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
@@ -16,7 +17,7 @@ pub(super) const RESCALE: u32 = WM_APP + 45;
 pub(crate) struct Look {
     /// The system's text scale in percent. Zero reads as 100.
     text: AtomicU32,
-    colours: Mutex<Desktop>,
+    colours: Newest<Desktop>,
     active: AtomicBool,
     /// The person turned the animations of windows off.
     #[cfg(feature = "motion")]
@@ -380,8 +381,10 @@ impl Look {
         display: &mut Display<C>,
         minimized: bool,
     ) -> Result<(), String> {
-        let colours = *self.colours.lock().unwrap();
+        let colours = self.colours.get();
         display.host.set_desktop(colours);
+        #[cfg(feature = "forms")]
+        display.follow_keyboard(self.active.load(Ordering::Acquire));
         #[cfg(feature = "motion")]
         display.reduce_motion(self.stands_still(), minimized)?;
         if let Some(turn) = self.turn() {

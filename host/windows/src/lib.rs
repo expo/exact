@@ -117,6 +117,8 @@ mod surfaces;
 pub use canvas_capture::CanvasRead;
 #[cfg(all(feature = "appearance", any(windows, test)))]
 mod colours;
+#[cfg(all(feature = "system-theme", any(windows, test)))]
+mod newest;
 mod turns;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
@@ -966,7 +968,7 @@ pub struct Targets {
     #[cfg(all(windows, feature = "player"))]
     playback: Option<Arc<std::sync::Mutex<win32::playback::Status>>>,
     #[cfg(all(windows, feature = "system-theme"))]
-    dark: Arc<std::sync::atomic::AtomicBool>,
+    dark: Arc<newest::Newest<bool>>,
     #[cfg(all(windows, feature = "appearance"))]
     look: Arc<win32::appearance::Look>,
     #[cfg(windows)]
@@ -1354,6 +1356,13 @@ impl<C: Sources> Display<C> {
             spare: Vec::new(),
             batch: Vec::new(),
         })
+    }
+
+    /// Tell the page whether its window has the keyboard. The next frame reports what a field
+    /// gains or loses with it.
+    #[cfg(feature = "forms")]
+    pub fn follow_keyboard(&mut self, here: bool) {
+        self.view.forms.away = !here;
     }
 
     /// The editor that the shown frame needs, and the fields that keep a draft.

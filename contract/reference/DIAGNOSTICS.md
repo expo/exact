@@ -6064,6 +6064,8 @@ component Child:
 ### `route-split-target`
 
 ```text
+On …, `exact.navigation` needs a routed pane. Use an `outlet` or give the root a `navigationKey` and bind each pane’s `navigationKey` to its visit ID.
+The shape of `exact.navigation` does not match its record. Declare `entries` as a list of `{ id: string, interactive: bool, width: number }`.
 This host cannot read splitCollapsed. Use empty= for the initial detail or a host bridge for the split state.
 This host shows one screen of a split at a time, so `visitVisible()` cannot follow the panes. Remove `split` from the route in this entry, or move the task or request to the root component and compare `top(nav).name` in its `when`.
 `…` cannot hide a split's pane. Keep … for iOS and macOS.…
@@ -7367,6 +7369,23 @@ component App:
 
 ```text
 8:3 warning [lower-first-page-only] only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`. If an answer can hold only a few rows, give its list a maximum below 50, as in `Row[10]`
+```
+
+### `lower-fixed-height`
+
+```contract
+component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column gap=8:
+      button "Save the letter" height=46 press=save
+      text (saved ? "Saved" : "Not saved")
+```
+
+```text
+7:39 warning [lower-fixed-height] This button has `height=46`, and its title grows when a reader sets larger text in the system or the browser, so the height can then cut the words. Write `min-height=46` instead: the button has this height at the usual text size and grows with its title. Where the height must stay, `height="46px"` says so
 ```
 
 ### `lower-fixed-text`
@@ -10433,7 +10452,6 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-module-target-unsupported`
 
 ```text
-An iOS account collection needs an active scene to restore the login before it can verify a call's recipient. Remove callEvents or use it with a local collection.
 An iOS collection cannot track HTTP requests from pushmessage before a window opens. Remove pushmessage or use a standalone iOS app with one window.
 Bind notificationclick on the root to receive scheduleLocal actions.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
@@ -11128,7 +11146,6 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
-The uniform renderer cannot show an image’s `placeholder` or `fadeDuration`. Remove `renderer` from app.json to use the platform’s image view.
 Use an ordinary iOS window host or remove handoff=true from the route.
 ```
 
@@ -12783,6 +12800,7 @@ the iPhone widget draws a `text` in one style; put the pieces beside each other 
 ### `snapshot-value`
 
 ```text
+`…` cannot use `-exact-tight` or `-exact-loose` on `line-height`. …
 `…`: a snapshot cannot scroll or stick; write static, relative or absolute as literal choices
 `…`: a snapshot cannot scroll; write visible, hidden or clip on both axes
 a tap on the Android notification opens one `link` of `lockScreen`, and this one is inside an `if`, a `match` or a `for`: choose the address in one `link` outside of it, such as `path("order", id)` with string fields of the state
@@ -12816,6 +12834,7 @@ a tap on the Android notification opens the first `link` of `lockScreen`: write 
 `…` cannot scale `font-size` with `-exact-scaled()`. Use `font-size=20` for a fixed size or `font-size="-exact-title2"` for the platform size.
 `…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
 `…` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.
+`…` cannot use `-exact-tight` or `-exact-loose` on `line-height`. …
 `…` on `…`: a terminal entry cannot draw `…`…
 ```
 

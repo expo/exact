@@ -1,6 +1,7 @@
 //! Build an app-specific Linux presenter from the installed SDK (LLP 1231.000 D29).
+use super::programs::Renderer;
 pub(super) use crate::ops::providers::uniform;
-use crate::ops::providers::{quoted, sdk_identity, Sdk, Stage, UNIFORM_FLAGS};
+use crate::ops::providers::{quoted, sdk_identity, Sdk, Stage};
 use exact_linux_api as api;
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
@@ -82,7 +83,7 @@ impl Sources {
             out.stage
                 .add(root, &schema, Target::Linux, (PACKAGE, api))?;
         }
-        if release.implementations.is_empty() && !out.clipboard && !uniform(root)? {
+        if release.implementations.is_empty() && !out.clipboard {
             return Err("no Linux packages selected".into());
         }
         out.stage.files.insert(
@@ -329,7 +330,8 @@ pub(super) fn check_settings(plan: &Plan, drawing: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// An app with reminders, or with a collection whose window uses the clipboard.
+/// An app with reminders, or with a collection whose window uses the clipboard or the login
+/// item.
 pub(super) fn window(
     map: &contract::SourceMap,
     plan: &Plan,
@@ -377,7 +379,7 @@ pub(super) fn window(
         queries: None,
         module,
     };
-    if let Some(envelope) = linked.envelope()? {
+    if let Some(envelope) = linked.envelope_for(app_code.is_some())? {
         if envelope.plan() != plan {
             return Err("The Linux collection changed during the build.".into());
         }
@@ -1225,9 +1227,7 @@ pub(super) fn link(
     api::providers::bind(&mut bound, hash.finalize().into());
     let data = api::encode(&bound, plan)?;
     sources.main(&data);
-    let shaders = sdk.join("uniform/checks/tests/vulkan.sha256");
-    let shaders = uniform.then(|| fs::read_to_string(shaders)).transpose();
-    let shaders = shaders.map_err(io)?;
+    let renderer = uniform.then(|| Renderer::of(&sdk)).transpose()?;
     let sdk = Sdk {
         host: "Linux",
         root: &sdk,
@@ -1246,9 +1246,8 @@ pub(super) fn link(
             if exact_lock {
                 cargo.arg("--locked");
             }
-            if let Some(digest) = shaders {
-                cargo.env("RUSTFLAGS", format!("{UNIFORM_FLAGS} --cfg exact_native"));
-                cargo.env("EXACT_VULKAN_MANIFEST_SHA256", digest.trim());
+            if let Some(renderer) = renderer {
+                renderer.configure(cargo);
             } else if !plan.views.is_empty() {
                 cargo.env("RUSTFLAGS", "--cfg exact_native");
             }

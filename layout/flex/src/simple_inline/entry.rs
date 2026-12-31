@@ -143,7 +143,8 @@ pub(super) fn solve_simple_flex(
         }
         return res;
     }
-    if s.uses_ratio() {
+    // With both sizes given, the ratio says nothing more.
+    if s.uses_ratio() && space.fixed.contains(&None) {
         return None;
     }
 

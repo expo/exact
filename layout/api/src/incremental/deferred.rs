@@ -32,6 +32,8 @@ pub(crate) struct Deferred {
     pub(crate) edits: Edits,
     /// The environment that the leaves answer in, if a driver tells it.
     env: Option<EnvRevision>,
+    /// The environment changed or a turn was undone while a root waited to settle.
+    disturbed: bool,
     /// The root that settles: its pass takes nothing from the layout it replaces.
     pub(crate) settling: Option<NodeKey>,
     /// The boxes that the fast path declined in the first layout of a root that has not settled,
@@ -244,6 +246,11 @@ impl Deferred {
     #[inline]
     pub(crate) fn over_waiting(&self) -> bool {
         self.collecting.is_some() && !self.waiting.is_empty()
+    }
+
+    /// The roots that wait will settle as if nothing below them were laid out.
+    pub(super) fn disturb(&mut self) {
+        self.disturbed |= !self.roots.is_empty();
     }
 
     /// The fast path declined `node` in a layout that records nothing. A layout outside a turn
@@ -824,20 +831,26 @@ impl<T: LayoutTree> Asking<'_, T> {
 
 impl LayoutJob {
     /// Drops the answers cached at `node` and below. One cached without its questions below
-    /// would stand in a recorded layout for one whose questions were recorded.
-    pub(crate) fn drop_answers_below(&mut self, node: NodeKey) {
+    /// would stand in a recorded layout for one whose questions were recorded. A box with none
+    /// below it has asked nothing: unless `all` go, it keeps its own, as a text its lines.
+    pub(crate) fn drop_answers_below(&mut self, node: NodeKey, all: bool) {
         let mut below = alloc::vec![node];
         while let Some(key) = below.pop() {
-            self.state.drop_answers(key);
+            let children = self.tree.children(key);
+            if all || key == node || !children.is_empty() {
+                self.state.drop_answers(key);
+            }
             self.state.drop_answers(key.anonymous_text());
-            below.extend_from_slice(self.tree.children(key));
+            below.extend_from_slice(children);
         }
     }
 
     /// The leaves answer in this environment from now on. A first layout of an earlier one does not
     /// settle, as it would come out as no host shows it. The next turn lays its root out whole.
     pub fn set_environment(&mut self, env: EnvRevision) {
-        self.state.deferred.env = Some(env);
+        if self.state.deferred.env.replace(env) != Some(env) {
+            self.state.deferred.disturb();
+        }
     }
 
     /// A box that a host would show otherwise by the layout `new` than by `old`, or place in another
@@ -903,7 +916,7 @@ impl LayoutJob {
             if !self.tree.contains(node) {
                 continue;
             }
-            self.drop_answers_below(node);
+            self.drop_answers_below(node, self.state.deferred.disturbed);
             let space = self.state.arena.space(space_id);
             if self.state.deferred.env.is_some_and(|now| now != space.env) {
                 self.state.deferred.roots.push(node);
@@ -958,6 +971,7 @@ impl LayoutJob {
             #[cfg(debug_assertions)]
             assert!(self.state.settled_all(&self.tree, node), "{node:?}");
         }
+        self.state.deferred.disturbed &= !self.state.deferred.roots.is_empty();
         // A box that no root asked for must not send a later pass to a frame.
         self.state.deferred.framed = HashMap::new();
         // The layouts it replaced, which no host holds.

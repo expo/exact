@@ -6,6 +6,8 @@ mod admission;
 mod buttons;
 #[path = "core_product_recipe_tests.rs"]
 mod recipes;
+#[path = "visible_visits_tests.rs"]
+mod visible_visits;
 use recipes::{recipe, recipe_with_options};
 
 impl Selected {

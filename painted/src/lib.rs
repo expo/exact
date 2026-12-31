@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 mod inset;
 mod line_inks;
+#[cfg(exact_native)]
+mod moves;
 mod over;
 
 use exact_scene::{
@@ -11,6 +13,10 @@ use exact_scene::{
 use inset::{has_insets, inset};
 use line_inks::line_inks;
 pub use line_inks::LineInk;
+#[cfg(exact_native)]
+use moves::moved;
+#[cfg(exact_native)]
+pub use moves::{movers, stays};
 use std::{collections::HashMap, fmt::Write, sync::Arc};
 
 pub type Frame = (f32, f32, f32, f32);
@@ -58,6 +64,8 @@ pub struct Picture {
     /// The light and dark colour of `-exact-tint-color`, or of the `color` of a symbol, if the image has
     /// one. It is drawn wherever the picture is, as opaque as the picture is there.
     pub tint: Option<[u32; 2]>,
+    /// The source that shows until this one's picture is there.
+    pub stand_in: Option<String>,
 }
 
 /// What an `svg` element shows. Its shapes are in the drawing that the app's build made of the
@@ -480,7 +488,7 @@ impl Accum<'_> {
         }
         let list = if layer(s, node) && self.part.top != Some(node) {
             &mut self.layers
-        } else if hidden(s, node) {
+        } else if hidden(s, node) || template(s, node) && self.part.top != Some(node) {
             &mut self.hidden
         } else {
             return false;
@@ -742,6 +750,8 @@ pub const POSED: &str = "a box that a transform moves";
 pub const RUN: &str = "the background or border of a run of text";
 /// [`Drawing::unread`] of what a view of its own shows.
 pub const VIEWS: [&str; 4] = ["a canvas", "a native view", "a web view", "a video"];
+/// [`Drawing::unread`] of such a view when the page draws its box, and the host what is in the box.
+pub const FRAMED: &str = "what a view shows in its box";
 
 fn unread(s: &Snapshot, part: Part, node: u32, kind: Kind, held: bool) -> Option<&'static str> {
     match kind {
@@ -765,6 +775,17 @@ fn layer(s: &Snapshot, node: u32) -> bool {
 fn layer(_: &Snapshot, _: u32) -> bool {
     false
 }
+
+/// Whether the node is a share's `template`, which is on no page. `share` asks for it as a part.
+#[cfg(exact_native)]
+fn template(s: &Snapshot, node: u32) -> bool {
+    let row = s.row::<exact_scene::Site>(node);
+    let edges = row.map_or(256, |(site, _)| site.grouped_edges);
+    edges & 256 == 0 && edges >> 14 & 3 != 0
+}
+
+#[cfg(not(exact_native))]
+use layer as template;
 
 /// Whether the node and what is in it have no boxes. The layout gives none to the shapes of an
 /// `svg` either, and those are drawn.
@@ -819,22 +840,6 @@ fn native_effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
     ]
     .into_iter()
     .find_map(|(shown, what)| shown.then_some(what))
-}
-
-/// Whether the row of a box that stays in its place says only how its corners curve.
-#[cfg(exact_native)]
-pub fn stays(row: &exact_scene::Transform) -> bool {
-    row.continuous != 0 && row.touch_action == 0 && row.transitions == 0 && !moved(row)
-}
-
-/// Whether a box is elsewhere than the layout puts it. The row of one that is not says how it goes there.
-#[cfg(exact_native)]
-fn moved(row: &exact_scene::Transform) -> bool {
-    let by = [row.tx, row.ty, row.tx_pct, row.ty_pct, row.tz, row.angle];
-    let moved = by != [0.; 6] || [row.scale, row.scale_y] != [1.; 2];
-    #[cfg(exact_box_transforms)]
-    let moved = moved || row.has_list != 0;
-    moved
 }
 
 /// What a box shows of its `backgroundMaterial` where no view has it: a colour that lets what is behind it
@@ -1002,6 +1007,7 @@ fn picture(s: &Snapshot, node: u32) -> Option<Picture> {
         source: source.clone(),
         fit: style.fit,
         tint: (style.tint != 0).then_some([style.light, style.dark]),
+        stand_in: stand_in(s, node),
     })
 }
 
@@ -1052,6 +1058,29 @@ fn symbol_role(_: &Snapshot, _: u32, _: bool) -> u8 {
 /// Whether the node is an icon of a set, by its name.
 pub fn is_symbol(s: &Snapshot, node: u32) -> bool {
     picture(s, node).is_some_and(|picture| picture.kind == SYMBOL)
+}
+
+// A scene has the table of these under this condition (`scene/images/generator`), and on Android too. There
+// the host shows what stands in for a picture itself.
+#[cfg(all(
+    exact_canvas_images,
+    not(target_os = "android"),
+    any(exact_image_fade, not(any(target_os = "ios", exact_no_scene_colours))),
+))]
+fn stand_in(s: &Snapshot, node: u32) -> Option<String> {
+    let (_, source) = s.row::<exact_scene::ImageStandIn>(node)?;
+    (!source.is_empty()).then(|| source.clone())
+}
+
+#[cfg(all(
+    exact_canvas_images,
+    any(
+        target_os = "android",
+        all(not(exact_image_fade), any(target_os = "ios", exact_no_scene_colours)),
+    ),
+))]
+fn stand_in(_: &Snapshot, _: u32) -> Option<String> {
+    None
 }
 
 /// Only the scene of a build whose app has vectors carries these.

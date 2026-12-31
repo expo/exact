@@ -144,7 +144,7 @@ impl DialogSlot {
     pub(super) fn display(&self, page: &ScrolledWindow, visible: bool) -> Option<&DialogWidgets> {
         let dialog = if visible {
             self.widgets.get_or_init(|| {
-                let popup = Fixed::new();
+                let popup = container();
                 let content = dialog_content(&popup);
                 let card = gtk4::Frame::builder()
                     .accessible_role(Ar::Dialog)
@@ -399,6 +399,11 @@ impl WidgetImpl for GroupData {
         }
     }
 
+    #[cfg(feature = "uniform")]
+    fn snapshot(&self, frame: &gtk4::Snapshot) {
+        uniform::paint_others(&*self.obj(), frame);
+    }
+
     fn contains(&self, x: f64, y: f64) -> bool {
         // A `Fixed` grows around a child that sticks out, and the box does not.
         let (wide, high) = self.obj().size_request();
@@ -409,6 +414,14 @@ impl WidgetImpl for GroupData {
             && boxed(y, high)
             && self.parent_contains(x, y)
     }
+}
+
+/// A container for the controls of a page, a dialog or a button.
+pub(super) fn container() -> Fixed {
+    #[cfg(feature = "uniform")]
+    return glib::Object::new::<uniform::Board>().upcast();
+    #[cfg(not(feature = "uniform"))]
+    Fixed::new()
 }
 
 fn gesture_data(c: &Control) -> Option<&String> {
@@ -587,9 +600,7 @@ use crossing::watch_hover;
 pub(super) use fields::named;
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
-#[cfg(feature = "uniform")]
-pub(super) use hollow::hollowed;
-pub(super) use hollow::{concealed, hollow, hollows, take_name};
+pub(super) use hollow::{concealed, hollow, hollowed, hollows, take_name};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
 pub(super) use roles::structure;
@@ -615,6 +626,13 @@ impl Native {
     /// Whether other controls can be inside this one.
     pub fn holds(&self) -> bool {
         self.content.is_some() || self.scroll.is_some() || self.widget.is::<Fixed>()
+    }
+
+    /// Whether it is a list that paints its rows without a widget for each.
+    pub fn paints_rows(&self) -> bool {
+        self.scroll
+            .as_ref()
+            .is_some_and(|scroll| scroll.paints_rows())
     }
 
     pub fn container(&self) -> &Fixed {
@@ -862,7 +880,7 @@ impl Native {
                     Button::builder().has_frame(c.kind == Kind::Button).build()
                 };
                 if c.group {
-                    let child = Fixed::new();
+                    let child = container();
                     child.set_can_target(false);
                     button.set_child(Some(&child));
                     content = Some(child);
@@ -1028,7 +1046,8 @@ impl Native {
     pub fn apply(&mut self, c: &Control, ack: u64, sources: &mut raster::Sources) {
         let w = &self.widget;
         if let Some(row) = c.row {
-            lined::set(w, row.line);
+            // The uniform renderer draws the lines of the rows.
+            lined::set(w, row.line.filter(|_| !cfg!(feature = "uniform")));
         }
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));

@@ -350,6 +350,9 @@ component Share:
         handled["env"] = json!(["SCORE_LABEL", "UNUSED"]);
         fs::write(&path, handled.to_string()).unwrap();
         assert_missing_extension(&source, "share_target.handle", "Remove unused UNUSED");
+        // The phone has no app sources, so only the share handler compiles.
+        fs::write(dir.path().join("app.ts"), "export {}").unwrap();
+        assert_missing_extension(&source, "share_target.handle", "Remove unused UNUSED");
         handled["share_target"]["params"]["url"] = json!("link");
         fs::write(&path, handled.to_string()).unwrap();
         assert_missing_extension(&source, "share_target.handle", "only params.text");

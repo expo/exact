@@ -50,8 +50,10 @@ pub(crate) struct Census {
     pub input: bool,
     pub(crate) shared_buttons: BTreeSet<usize>,
     pub(crate) view_functions: crate::shapes::ViewFunctions,
+    pub(crate) view_outlet: Option<std::sync::Arc<str>>,
     pub(crate) emitted_component_defs: BTreeSet<u32>,
-    pub(crate) preemitted_arms: std::collections::HashMap<exact_plan::ArmsId, String>,
+    pub(crate) preemitted_arms:
+        std::collections::HashMap<exact_plan::ArmsId, crate::shapes::ViewPart>,
     pub(crate) member_tables: Option<String>,
     pub(crate) literal_regions: bool,
     pub(crate) region_view_code: String,
@@ -372,7 +374,9 @@ impl Census {
         let worker = self.worker();
         let (mounted_shadows, inline_ground) = (&self.mounted_shadows, self.inline_ground);
         let unreachable_destructive = &self.unreachable_destructive;
+        let view_outlet = &self.view_outlet;
         move || Self {
+            view_outlet: view_outlet.clone(),
             mounted_shadows: mounted_shadows.clone(),
             unreachable_destructive: unreachable_destructive.clone(),
             inline_ground,

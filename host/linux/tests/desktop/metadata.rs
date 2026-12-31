@@ -250,7 +250,7 @@ fn desktop_keys_reach_a_tab_stop() {
     }
 
     let source = r#"component App:
-  state last = ""
+  state last = "none"
   action key(k: string):
     if k == "j":
       last = "j"

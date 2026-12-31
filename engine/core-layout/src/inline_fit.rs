@@ -10,17 +10,21 @@ use exact_text::{
 };
 
 type Shaped = Rc<RefCell<dyn Shaper>>;
+/// The shaper, and who divides words.
+#[derive(Clone)]
+struct Lines(Shaped, Option<LabelBreaks>);
 
 /// The lines of a text in a font, each no wider than `width` where they may break, in a box that
-/// begins at 0, and the height of the box around the first `most` of them.
+/// begins at 0, the height of the box around the first `most` of them, and the text with the
+/// places where its words may be divided, if they are.
 fn lines_in(
-    shaper: &Shaped,
+    Lines(shaper, breaks): &Lines,
     text: &str,
     font: MeasureFont<'_>,
     align: TextAlign,
     width: i32,
     most: usize,
-) -> Result<(Vec<Line>, LayoutUnit), CoreFault> {
+) -> Result<(Vec<Line>, LayoutUnit, Option<Vec<String>>), CoreFault> {
     let mut shaper = shaper.borrow_mut();
     let rows = font.typography.copied().unwrap_or_default();
     let base = TextStyle {
@@ -39,9 +43,16 @@ fn lines_in(
     let mut items = Items::default();
     let mut styles = vec![base];
     let mut at = 0;
-    for run in font.runs.unwrap_or_default() {
-        items.push_text(&run.text, at, styles.len());
-        at += run.text.len();
+    let runs = font.runs.unwrap_or_default();
+    let divide = hyphens::dividing(*breaks, &rows);
+    let divided = divide.map(|divide| match font.runs {
+        Some(runs) => hyphens::divided_runs(runs, divide),
+        None => vec![hyphens::divided_text(text, (divide, rows.language))],
+    });
+    for (number, run) in runs.iter().enumerate() {
+        let text = divided.as_ref().map_or(&run.text, |it| &it[number]);
+        items.push_text(text, at, styles.len());
+        at += text.len();
         styles.push(run_text_style(
             &styles[0],
             run,
@@ -49,7 +60,7 @@ fn lines_in(
         ));
     }
     if font.runs.is_none() {
-        items.push_text(text, 0, 0);
+        items.push_text(divided.as_ref().map_or(text, |it| &it[0]), 0, 0);
     }
     let settings = Settings {
         width: LayoutUnit::from_raw(width),
@@ -73,10 +84,8 @@ fn lines_in(
     let height = last.map_or(LayoutUnit::ZERO, |it| {
         it.block + under.map_or(it.height, |under| it.baseline + under)
     });
-    Ok((lines, height))
+    Ok((lines, height, divided))
 }
-
-struct Lines(Shaped);
 
 impl Lines {
     fn measured(
@@ -89,7 +98,7 @@ impl Lines {
             0 => usize::MAX,
             most => most as usize,
         };
-        let (lines, height) = lines_in(&self.0, text, font, TextAlign::Start, width, most)?;
+        let (lines, height, _) = lines_in(self, text, font, TextAlign::Start, width, most)?;
         let shown = lines.iter().take(most);
         let baseline = lines.first().map_or(0, |it| (it.block + it.baseline).raw());
         Ok(Measurement {
@@ -121,10 +130,9 @@ impl TextMeasurer for Lines {
 }
 
 /// What a text that shrinks is measured by.
-pub(super) fn measurer(shaper: &Shaped) -> Rc<RefCell<TextSource>> {
-    Rc::new(RefCell::new(TextSource::custom(Box::new(Lines(
-        shaper.clone(),
-    )))))
+pub(super) fn measurer(shaper: &Shaped, breaks: Option<LabelBreaks>) -> Rc<RefCell<TextSource>> {
+    let lines = Lines(shaper.clone(), breaks);
+    Rc::new(RefCell::new(TextSource::custom(Box::new(lines))))
 }
 
 /// A text at the size that fits its box.
@@ -135,7 +143,12 @@ pub(super) struct Fitted {
 }
 
 impl CoreLayoutDriver {
-    pub(super) fn fitted(&self, shaper: &Shaped, id: SlotId, meta: &NodeMeta) -> Option<Fitted> {
+    pub(super) fn fitted(
+        &self,
+        inline: &InlineState,
+        id: SlotId,
+        meta: &NodeMeta,
+    ) -> Option<Fitted> {
         let [units, _] = crate::leaf::fit::settled(self, meta)?;
         let own = font_size(meta.kind, &meta.style);
         let font = match units {
@@ -168,7 +181,8 @@ impl CoreLayoutDriver {
             runs: runs.as_deref(),
         };
         let align = text_align(&meta.style);
-        let (lines, _) = lines_in(shaper, &text, measured, align, width.raw(), 0).ok()?;
+        let by = Lines(inline.shaper.clone(), inline.label_breaks);
+        let (lines, _, divided) = lines_in(&by, &text, measured, align, width.raw(), 0).ok()?;
         let record = |line: Line| {
             // A right-to-left line that is too wide still begins at the right.
             let over = match meta.style.direction {
@@ -208,8 +222,14 @@ impl CoreLayoutDriver {
                 atomics: vec![],
             }
         };
+        let mut lines: Vec<_> = lines.into_iter().map(record).collect();
+        if let Some(divided) = divided {
+            let own: String = runs.iter().flatten().map(|run| &*run.text).collect();
+            let own = runs.as_ref().map_or(&*text, |_| &own);
+            hyphens::Added::between(divided.iter().map(|it| &**it), own).take_out(&mut lines);
+        }
         Some(Fitted {
-            lines: lines.into_iter().map(record).collect(),
+            lines,
             size: font.points(),
             runs,
         })

@@ -80,6 +80,9 @@ pub(crate) fn emit_toolbar_links(selected: &SelectedPlan, swift: &mut String) {
         "@MainActor func applySearchTokens(_ field: MacHeaderSearch, _ scene: Snapshot) { (field as? MacTokenSearch)?.applyTokens(scene) }\n"
     ] else "@inline(__always) func projectsSearchTokens(_: Snapshot, _: UInt32) -> Bool { false }\n\
              @inline(__always) func macTokenFields(_: Snapshot, _: some Sequence<UInt32>) -> [UInt32] { [] }\n");
+    swift_sources!(swift; tokens && selected.field_suggestions => [
+        include_str!("../../../apple/scene/TokenSuggestions.swift")
+    ]);
     swift_sources!(swift; search => [
         optional(!tokens, "@MainActor func makeMacSearch(_ host: SessionView, _ node: ExactSceneNode, _: Snapshot) -> MacHeaderSearch { MacHeaderSearch(host, node) }\n\
              @inline(__always) func matchesMacSearch(_: MacHeaderSearch, _: Snapshot, _: UInt32) -> Bool { true }\n\

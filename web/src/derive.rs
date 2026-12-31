@@ -13,7 +13,8 @@ pub(crate) type CalleeMap = std::rc::Rc<std::cell::RefCell<CalleeCapture>>;
 
 #[path = "derive_effects.rs"]
 mod analysis;
-pub(crate) use analysis::{effects, takes_item, Effects};
+pub(crate) use analysis::{effects, list_steps, takes_item, Effects};
+use analysis::{group_lists, mapped_groups};
 
 #[path = "derive_scalar.rs"]
 mod scalar;
@@ -29,39 +30,12 @@ use emit::{instantiate_callees, CalleeCapture, StructuredDerive, CALLEE_MARK};
 #[path = "derive_direct.rs"]
 mod direct;
 use direct::{item_or_fallback, optional_field, row_field, row_scalar, status_test};
+#[path = "derive_ranges.rs"]
+mod ranges;
+use ranges::range_may_refuse;
 
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
-}
-
-// When a map rebuilds a record, every row that captures it would otherwise
-// compare its entire nested list again, even if only a label changed.
-fn mapped_groups(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
-    use exact_plan::TypeKind::{List, Record};
-    let ty = plan.type_(d.ty);
-    ty.kind == List
-        && ty.elem.is_some_and(|id| {
-            let record = plan.type_(id);
-            record.kind == Record
-                && record
-                    .fields
-                    .iter()
-                    .any(|f| plan.type_(plan.field(f).ty).kind == List)
-        })
-        && instructions(plan.code(d.body)).any(|op| op.unwrap().op == Opcode::Map)
-}
-
-fn group_lists(plan: &Plan) -> bool {
-    let eligible = |id: usize| mapped_groups(plan, &plan.derives[id]);
-    if plan.facts.tx_split {
-        (0..plan.derives.len()).any(eligible)
-    } else {
-        plan.facts
-            .derive_functions
-            .borrow()
-            .keys()
-            .any(|&id| eligible(id as usize))
-    }
 }
 
 #[cfg(test)]
@@ -891,13 +865,17 @@ pub(crate) fn read(plan: &Plan, mut id: u32, scope: &Scope, field: bool) -> Resu
     ))
 }
 
-/// Define only the deferred `pending` derives whose `d<id>` reference actually survived in `js`.
+/// Define and return the pending derives whose `d<id>` reference survived in `js`.
 /// Derives queued during `expr::finite()` probing that were unfolded into static CSS or
 /// discarded on probe fallback are dropped without lowering or entering `derive_functions`.
-pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> Result<(), String> {
+pub(crate) fn flush_pending_in_js(
+    plan: &Plan,
+    pending: &Pending,
+    js: &str,
+) -> Result<Vec<u32>, String> {
     let mut queued = pending.borrow_mut();
     if queued.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut retained = BTreeSet::new();
     emit::collect_derive_ident_refs(js, &mut retained, None);
@@ -906,12 +884,12 @@ pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> R
         .filter(|id| retained.contains(id))
         .collect();
     drop(queued);
-    for id in to_define {
+    for &id in &to_define {
         if !plan.facts.derive_functions.borrow().contains_key(&id) {
             define(plan, id)?;
         }
     }
-    Ok(())
+    Ok(to_define)
 }
 
 pub(crate) fn row_predicate(plan: &Plan, id: usize, remaining: &mut usize) -> bool {
@@ -968,6 +946,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         }));
         declared.derive_callees = Some(callee_cap.clone());
         let body_template = crate::expr::lower(plan, d.body, &declared)?;
+        let list_steps = list_steps(plan, d.body);
         // A literal has no input that could change it. Development still counts its evaluation.
         let uncached = !plan.facts.development
             && (!d.unsettled
@@ -1010,10 +989,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     && settled_root(plan, load.args[0] as usize));
         let direct_row = release_scalar
             && (field || direct || joined && row_scalar(plan, d.body, &mut 64))
-            || !thunk
-                && frames
-                && !crate::expr::Helper::ListSteps.needed(plan)
-                && item_or_fallback(plan, d.body, joined)
+            || !thunk && frames && !list_steps && item_or_fallback(plan, d.body, joined)
             || joined
                 && release_scalar
                 && frames
@@ -1102,7 +1078,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 _ => crate::shapes::inputs(plan, &declared, deps),
             }
         };
-        let list_steps = crate::expr::Helper::ListSteps.needed(plan);
         let guard = (joined && release_scalar && !list_steps)
             .then(|| direct::row_guard(plan, &declared, d))
             .flatten()
@@ -1443,71 +1418,6 @@ pub(crate) fn scalar_may_refuse(
     string_checks(plan, body)
         || crate::resource::guarded(plan, Some(body))
         || range_may_refuse(plan, body, actions)
-}
-
-fn range_may_refuse(plan: &Plan, body: Code, actions: impl Iterator<Item = Code>) -> bool {
-    if !effects(plan, body).range {
-        return false;
-    }
-    // Contract bounds toFixed's digits at admission. A range count can still
-    // trap unless its operand and every possible writer stay within the VM bound.
-    let ops = crate::active::walk(plan, vec![body]);
-    let is_range = |op: &exact_plan::bytecode::Instruction| {
-        op.op == Opcode::Call && op.args[0] == exact_plan::Stdlib::Range as u64
-    };
-    let mut ranges = ops.iter().enumerate().filter(|(_, op)| is_range(op));
-    let Some((at, _)) = ranges.next() else {
-        return false;
-    };
-    if ranges.next().is_some()
-        || ops.iter().any(|op| {
-            use Opcode::*;
-            match op.op {
-                Call => !is_range(op) && op.args[0] != exact_plan::Stdlib::Length as u64,
-                Number | LoadSlot | LoadDerive | Field | Return => false,
-                _ => true,
-            }
-        })
-    {
-        return true;
-    }
-    let Some(count) = ops[..at].last() else {
-        return true;
-    };
-    if count.op != Opcode::LoadSlot {
-        return !range_literal(count);
-    }
-    let slot = count.args[0];
-    let mut initial = instructions(plan.code(plan.slots[slot as usize].init));
-    let known = initial
-        .next()
-        .is_some_and(|op| op.is_ok_and(|op| range_literal(&op)))
-        && initial.all(|op| op.is_ok_and(|op| op.op == Opcode::Return));
-    !known
-        || actions
-            .into_iter()
-            .any(|action| !bounded_range_writes(plan, action, slot))
-}
-
-fn range_literal(op: &exact_plan::bytecode::Instruction) -> bool {
-    op.op == Opcode::Number
-        && op.number.fract() == 0.0
-        && (0.0..=f64::from(exact_plan::bytecode::MAX_LIST_STEPS)).contains(&op.number)
-}
-
-fn bounded_range_writes(plan: &Plan, action: Code, slot: u64) -> bool {
-    let ops = instructions(plan.code(action))
-        .map(Result::unwrap)
-        .collect::<Vec<_>>();
-    let stores =
-        |op: &exact_plan::bytecode::Instruction| op.op == Opcode::StoreSlot && op.args[0] == slot;
-    !ops.iter().any(stores)
-        || !ops.iter().any(|op| crate::expr::fns::target(op.op))
-            && ops
-                .iter()
-                .enumerate()
-                .filter(|(_, op)| stores(op))
-                .all(|(at, _)| at.checked_sub(1).is_some_and(|i| range_literal(&ops[i])))
 }
 
 #[cfg(test)]

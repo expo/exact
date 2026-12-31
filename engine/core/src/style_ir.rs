@@ -432,6 +432,10 @@ impl ComputedStyle {
     fn set_font(&mut self, points: f64) -> Result<(), CoreFault> {
         let size = range::font_size(points)?;
         self.system_line = Default::default();
+        #[cfg(exact_font_leading)]
+        {
+            self.text.start.source &= 1;
+        }
         self.font_size = size.units;
         self.text.presence |= 1;
         self.text.precise_size = size.precise;
@@ -709,6 +713,7 @@ impl ComputedStyle {
         ) | u16::from(
             self.font_size != other.font_size
                 || self.text.precise_size != other.text.precise_size
+                || cfg!(exact_font_leading) && self.text.start.source >> 1 != other.text.start.source >> 1
                 || self.system_line != other.system_line
                 || self.text.font() != other.text.font()
                 // A box with a text limit inherits the size at another body.
@@ -725,7 +730,7 @@ impl ComputedStyle {
             | u16::from(
                 self.text.weight != other.text.weight
                     || self.text.start.weight != other.text.start.weight
-                    || self.text.start.weight_said != other.text.start.weight_said,
+                    || self.text.start.weight_said() != other.text.start.weight_said(),
             ) << 5
             | u16::from(
                 self.text.start.leading != other.text.start.leading
@@ -883,7 +888,7 @@ impl ComputedStyle {
             }
             (P::WEIGHT, StyleValue::Keyword(k)) => {
                 self.text.weight = k;
-                self.text.start.weight_said = true;
+                self.text.start.set_weight_said(true);
                 self.text.start.weight = k;
                 self.text.presence |= 8;
             }

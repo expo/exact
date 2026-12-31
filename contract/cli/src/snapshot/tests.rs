@@ -471,7 +471,15 @@ fn a_widget_and_the_watchs_page_are_the_systems() {
         let entries = compile_entries(dir, &Manifest::read(dir).unwrap()).unwrap();
         ["next-trains", "watch"].map(|entry| entries[entry].plan.encode())
     };
-    assert!(plans("uniform") == plans("platform"));
+    let drawn = plans("platform");
+    assert!(plans("uniform") == drawn);
+    // Shares and pushes open a route of the app, and these entries have none.
+    json["share_target"] = json!({"action": "/share", "params": {"text": "draft"}});
+    json["quiet_push_when_shown"] = true.into();
+    std::fs::write(dir.join("app.json"), json.to_string()).unwrap();
+    let entries = compile_entries(dir, &Manifest::read(dir).unwrap()).unwrap();
+    let plans = ["next-trains", "watch"].map(|entry| entries[entry].plan.encode());
+    assert!(plans == drawn);
 }
 
 #[test]
@@ -912,6 +920,16 @@ fn snapshot_v1_refusals_have_the_driver_edit() {
             r#"view -exact-symbol-variant="fill""#,
             "snapshot-row",
             "-exact-symbol-variant",
+        ),
+        (
+            r#"text title font="-exact-body" line-height="-exact-tight""#,
+            "snapshot-value",
+            "-exact-tight",
+        ),
+        (
+            r#"text title line-height=(title == "" ? "normal" : "-exact-loose")"#,
+            "snapshot-value",
+            "-exact-loose",
         ),
         (r#"text title z-index=2"#, "snapshot-row", "document order"),
         (

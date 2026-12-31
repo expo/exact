@@ -379,7 +379,10 @@ pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
 /// The ordered list keys of a mounted node. The frame address also contains
 /// position, branch and component indices, which are local to each declaration.
 #[cfg(any(
-    all(exact_native, any(exact_invokers, exact_popover_anchor)),
+    all(
+        exact_native,
+        any(exact_invokers, exact_popover_anchor, exact_list_selection)
+    ),
     not(exact_core_no_std)
 ))]
 pub fn invocation_scope(

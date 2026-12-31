@@ -571,6 +571,42 @@ fn every_device_draws_the_stored_picture() {
     });
 }
 
+/// A page whose texts are kept is drawn as the page of all its letters is, the first time and again.
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn a_page_of_kept_texts_is_the_page() {
+    let mut kept = 0;
+    each(all(), |screen, name, scale| {
+        let size = size(name, scale);
+        let listed @ (list, vectors) = &list(name);
+        let page = page(listed, scale);
+        let scrolled = scrolled(name, &page, scale);
+        let whole = screen.draw(size, PAGE, &page, &pictures(), &scrolled);
+        let manner = Manner {
+            scheme: Scheme::Light,
+            scale: scale as f32,
+            by: [0.; 2],
+            looks: &[],
+            lines: &[],
+            colours: Colours::default(),
+        };
+        for _ in 0..2 {
+            let (page, refused) =
+                lower_rest(&list.display, &list.clippers, &named(), vectors, manner);
+            assert_eq!(refused, [""; 0]);
+            kept += page.texts.len();
+            let drawn = screen.draw(size, PAGE, &page, &pictures(), &scrolled);
+            let differing = differing(&drawn, &whole, size[0], 0);
+            if let Some(first) = differing.first() {
+                let count = differing.len();
+                return Err(format!("{count} pixels differ, first at {first:?}"));
+            }
+        }
+        Ok(())
+    });
+    assert!(kept > 0);
+}
+
 /// Coverage is the same number on every device. White over black shows it: that blend has
 /// nothing to round.
 #[test]
@@ -622,6 +658,7 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     frames[0].push(item);
                     frames.swap(0, 1);
                 }
+                Item::Letters(_) => unreachable!("`lower` gives each letter by itself"),
             }
         }
         for items in frames {
@@ -835,10 +872,10 @@ fn each_colour_of_the_platforms_is_the_hosts() {
         lower_rest(&read.display, &read.clippers, &named(), &vectors, manner)
     });
     assert_eq!(refused, [""; 0]);
-    let colours = page.items.iter().map(|item| match item {
-        Item::Quad(index) => page.quads[*index as usize].colour,
-        Item::Glyph(glyph) => glyph.colour,
-        Item::Image(index) => page.images[*index as usize].tint.unwrap(),
+    let colours = page.items.iter().flat_map(|item| match item {
+        Item::Quad(index) => vec![page.quads[*index as usize].colour],
+        Item::Letters(index) => page.texts[*index as usize].letters.colours(),
+        Item::Image(index) => vec![page.images[*index as usize].tint.unwrap()],
         other => panic!("no colour: {other:?}"),
     });
     let mut colours: Vec<_> = colours.map(u32::from_be_bytes).collect();

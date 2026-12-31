@@ -276,7 +276,7 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
     }
     let kinds = scroll_kinds(plan);
     let places = crate::route_scroll::places(plan);
-    let (nodes, inert) = crate::route_scroll::capture_nodes(
+    let (nodes, inert, _) = crate::route_scroll::capture_nodes(
         plan,
         &kinds,
         Some("r.inert||r.hidden?[]:r.querySelectorAll(regionScrollers)"),

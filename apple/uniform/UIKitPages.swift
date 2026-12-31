@@ -15,8 +15,8 @@ let uniformSettling = 30
 let uniformDisplayChanges: [Notification.Name] = []
 
 extension UniformPages {
-  /// The renderer has the system's colours itself.
-  func readColours() {}
+  /// The renderer has the system's colours itself, but for a raised contrast.
+  func readColours() { readContrast(self) }
 
   /// Whether the renderer draws what this view shows. UIKit draws every other control itself.
   static func draws(_ view: UIView) -> Bool {
@@ -25,6 +25,7 @@ extension UniformPages {
     #endif
     return view is SceneBox || view is SceneScroll || view is SceneControl
       || view is GlyphTextView || view is UILabel || view is UIImageView || isParagraph(view)
+      || controlLabel(view) != nil
   }
 
   /// Whether this is the solid ground of a page. UIKit draws it too, under the renderer's layers,
@@ -76,6 +77,9 @@ extension UniformPages {
 }
 
 @MainActor func uniformIsOpen(_ host: SessionView) -> Bool { host.session != nil }
+
+/// Whether the person asks for less motion.
+@MainActor var uniformIsStill: Bool { UIAccessibility.isReduceMotionEnabled }
 
 @MainActor func uniformDrawings(_ host: SessionView) -> Data {
   #if VECTORS
@@ -141,6 +145,9 @@ private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView {
   return content === view ? nil : content
 }
 
+/// The layer of all that is in the view's window.
+@MainActor func uniformScreen(_ view: UIView) -> CALayer? { view.window?.layer }
+
 /// How much farther than the scene says a scroller's view goes, or nil for any other view.
 @MainActor func uniformOverhang(_ host: SessionView, _ id: UInt32, _ view: UIView)
   -> UIEdgeInsets?
@@ -172,6 +179,15 @@ private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView {
   return (view as? UIScrollView)?.observe(\.contentOffset) { scroll, _ in
     MainActor.assumeIsolated { moved(scroll) }
   }
+}
+
+/// What the page draws of a node, by itself.
+@MainActor func uniformStill(
+  _ host: SessionView, _ node: UInt32, _ size: CGSize, _ scale: CGFloat, whole: Bool
+) -> UIImage? {
+  let dark = host.traitCollection.userInterfaceStyle == .dark
+  let still = UniformPages.of(host)?.still(node, size, scale: scale, dark: dark, whole: whole)
+  return still.map { UIImage(cgImage: $0, scale: scale, orientation: .up) }
 }
 
 @MainActor func uniformLook(_ host: SessionView, _ view: UIView, _ last: UniformLook?)
@@ -228,3 +244,8 @@ final class UniformTextLayer: CALayer {
 
 // An app with text that can be selected links the concrete overload.
 @inline(__always) private func isParagraph<T: UIView>(_: T) -> Bool { false }
+// So does one with text that can be pressed.
+@MainActor private func controlLabel(_: some UIView) -> UILabel? { nil }
+
+/// An app without a colour of the system's has nothing that a raised contrast changes.
+@MainActor private func readContrast(_: some NSObject) {}

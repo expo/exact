@@ -2,7 +2,9 @@
 //! to stay under the 1,500-line source cap).
 use super::*;
 use alloc::borrow::Cow;
-use observations::{LAST_STEPS, MEASURED_PASSES, MOST_PASSES};
+#[cfg(exact_native_slots)]
+use observations::LAST_STEPS;
+use observations::{MEASURED_PASSES, MOST_PASSES};
 
 /// UIKit draws the buttons. A test without a host has its rules.
 pub(super) const UIKIT: bool = cfg!(any(target_os = "ios", all(test, not(exact_host_appkit))));
