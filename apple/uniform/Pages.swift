@@ -71,8 +71,8 @@ typealias UniformFont =
   private var shared: UnsafeMutableRawPointer?
   /// Holds what follows Show Borders on a Mac.
   var bordersSetting: NSObject?
-  /// The appearance that the system's colours were read for.
-  var coloured = ""
+  /// The appearance that the system's colours were read for, and its name.
+  var (colouredBy, coloured) = (nil as AnyObject?, "")
 
   private static let key = UnsafeRawPointer(bitPattern: 0x4341_4E4F)!
 
@@ -137,7 +137,7 @@ typealias UniformFont =
 
   @objc private func displayChanged() {
     for part in parts.values { part.look = nil }
-    coloured = ""
+    (colouredBy, coloured) = (nil, "")
     alone { refresh() }
   }
 
@@ -235,6 +235,8 @@ typealias UniformFont =
 
   @objc private func step() {
     steppedAt = CACurrentMediaTime()
+    // The tiles then commit with what else the frame moves, and not by themselves before it.
+    joinRunLoopTransaction()
     alone { stepAlone() }
   }
 

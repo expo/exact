@@ -311,6 +311,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         GrantedCapabilities::default(),
         &Default::default(),
         native::Publication::Shared,
+        false,
     )
     .unwrap();
     let export_range = bundle_mjs.export().map(|c| c.range.clone());
