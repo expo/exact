@@ -400,7 +400,14 @@ EXACT_EXPORT_DIRECT(best);
             &["android", "web"],
         ),
     ];
+    let kotlin = ["EXACT_JAVA_HOME", "EXACT_KOTLIN_HOME"]
+        .iter()
+        .all(|home| std::env::var_os(home).is_some_and(|path| !path.is_empty()));
     for &(file, body, targets) in direct_langs {
+        if file == "app.kt" && !kotlin {
+            eprintln!("skipped app.kt: this computer names no JDK or Kotlin compiler");
+            continue;
+        }
         write(file, body);
         for &target in targets {
             let out = crate::run(&["check".into(), target.into()], root);
