@@ -266,7 +266,7 @@ impl Editor {
             WM_LBUTTONUP if GetCapture() == hwnd => (),
             _ => return None,
         }
-        SendMessageW(hwnd, msg, Some(WPARAM(w)), Some(open.local(at)));
+        SendMessageW(hwnd, msg, Some(WPARAM(w)), Some(open.client_point(at)));
         let mut event = port.targets.capture(crate::Input::Tick);
         event.request = Some(super::observations::Request::Delivered);
         Some(port.post_field(event))
@@ -749,7 +749,7 @@ impl Active {
 }
 
 impl Open {
-    fn local(&self, (x, y): (i32, i32)) -> LPARAM {
+    fn client_point(&self, (x, y): (i32, i32)) -> LPARAM {
         let area = self.control.area.get();
         let (x, y) = (x - area.left, y - area.top);
         LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize)
@@ -757,7 +757,7 @@ impl Open {
 
     /// Repeat a press that landed beside the text, so that a drag selects too.
     unsafe fn press(&self, at: (i32, i32)) {
-        let at = self.local(at);
+        let at = self.client_point(at);
         const MK_SHIFT: usize = 4;
         let held = usize::from(GetKeyState(VK_SHIFT.0.into()) < 0) * MK_SHIFT;
         let hwnd = self.control.hwnd;
