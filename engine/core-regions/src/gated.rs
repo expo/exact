@@ -496,6 +496,17 @@ impl<G: Gate> Walk<'_, G> {
             .then(|| scope.siblings())
             .flatten();
         let split = parts.is_some();
+        // A static child list belongs to its node. An arm appends to the
+        // surrounding list, and a split render may reuse children.
+        if !split
+            && matches!(at, Group::Node(_))
+            && (1..4).contains(&children.len())
+            && children
+                .iter()
+                .all(|site| matches!(site.unpack(), Site::Node(_)))
+        {
+            rows.reserve_exact(children.len());
+        }
         if let (Group::Arm(_), Some((parts, _))) = (at, parts) {
             parts.enter_arm(&prefix);
         }

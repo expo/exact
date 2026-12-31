@@ -119,7 +119,7 @@ impl Uniform {
 
     /// The states that change the page now.
     fn now<C: Calls>(&self, host: &Host<C>) -> Vec<(State, u32)> {
-        let over = host.hovered().iter().map(|node| (State::Over, *node));
+        let over = host.hovered().map(|node| (State::Over, node));
         let keyed = host.view().focus.map(|node| (State::Keyed, node));
         let held = host.active().map(|node| (State::Held, node));
         let all = over.chain(keyed).chain(held);

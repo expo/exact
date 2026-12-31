@@ -330,6 +330,9 @@ impl Lowerer<'_> {
             let mut width_follows = None;
             let mut form = None;
             let mut width = None;
+            let mut min_pane = None;
+            let mut max_pane = 0;
+            let mut min_width = 0;
             for field in &row.fields {
                 match (field.name.as_str(), &field.value) {
                     ("-exact-sheet-placement", Expr::Str(word, _)) => {
@@ -340,6 +343,10 @@ impl Lowerer<'_> {
                     }
                     ("sizing", Expr::Str(size, _)) => form = Some(size == "form"),
                     ("width", Expr::Number(n, _)) => width = Some((*n, field.span)),
+                    ("minPane", Expr::Number(n, _)) => min_pane = Some((*n as u32, field.span)),
+                    ("maxPane", Expr::Number(n, _)) => max_pane = *n as u32,
+                    // Zero keeps an omitted threshold distinct from an authored 600.
+                    ("minWidth", Expr::Number(n, _)) => min_width = *n as u32,
                     ("undimmed", Expr::Str(stop, _)) => undimmed = stop,
                     ("edgeAttached", Expr::Bool(edge, _)) => edge_attached = *edge,
                     ("scrollExpands", Expr::Bool(expand, _)) => scroll_expands = Some(*expand),
@@ -357,38 +364,23 @@ impl Lowerer<'_> {
                 }
                 self.b.route_sheet_size(id, form, width.map(|(n, _)| n));
             }
+            let initial = width.map_or(320, |(n, _)| n as u32);
             if row.split {
-                let width = width.map_or(320, |(n, _)| n as u32);
-                let min_width = row
-                    .fields
-                    .iter()
-                    .find(|f| f.name == "minWidth")
-                    .and_then(|f| match f.value {
-                        Expr::Number(n, _) => Some(n as u32),
-                        _ => None,
-                    })
-                    // Zero keeps an omitted threshold distinct from an authored 600.
-                    .unwrap_or(0);
-                let min_pane = row
-                    .fields
-                    .iter()
-                    .find(|f| f.name == "minPane")
-                    .and_then(|f| match f.value {
-                        Expr::Number(n, _) => Some(n as u32),
-                        _ => None,
-                    })
-                    .unwrap_or(0);
-                let max_pane = row
-                    .fields
-                    .iter()
-                    .find(|f| f.name == "maxPane")
-                    .and_then(|f| match f.value {
-                        Expr::Number(n, _) => Some(n as u32),
-                        _ => None,
-                    })
-                    .unwrap_or(0);
-                self.b
-                    .route_split_bounds(id, width, min_width, min_pane, max_pane);
+                self.b.route_split_bounds(
+                    id,
+                    initial,
+                    min_width,
+                    min_pane.map_or(0, |p| p.0),
+                    max_pane,
+                );
+            } else if row.presentation.as_deref() == Some("inspector") {
+                if let Some(span) = width.map(|w| w.1).or_else(|| min_pane.map(|p| p.1)) {
+                    if let Some(sites) = &mut self.sites {
+                        sites.inspector_width.get_or_insert(span);
+                    }
+                    let (lo, hi) = min_pane.map_or((initial, initial), |(lo, _)| (lo, max_pane));
+                    self.b.route_inspector_width(id, initial, lo, hi);
+                }
             }
             if let Some(policy) = row
                 .fields

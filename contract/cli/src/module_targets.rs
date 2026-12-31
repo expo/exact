@@ -316,6 +316,11 @@ pub(crate) fn check_target(
             return Err(vec![error]);
         }
     }
+    if !plan.route_inspector_widths.is_empty() {
+        if let Some(error) = inspector_width_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     if !plan.route_form_widths.is_empty() {
         if let Some(error) = form_width_refusal(target, Span::default()) {
             return Err(vec![error]);

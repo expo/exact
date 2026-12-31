@@ -1277,21 +1277,7 @@ pub(super) fn compile_and_link(
     }
     fs::write(ctx.out.join("Bridge.h"), bridge)?;
     if hooks.vectors || hooks.sdui {
-        let archive = vectors::swift(
-            ctx.out,
-            ctx.sdk,
-            ctx.triple,
-            development,
-            [
-                ctx.shared_host || ctx.own.config.uikit.vector_clips,
-                ctx.shared_host || ctx.own.config.uikit.vector_gradients,
-                ctx.shared_host || hooks.vector_motion,
-                ctx.shared_host || hooks.vector_loops,
-            ],
-            &hooks.vector_colours,
-            ctx.swift_cache_root,
-            separate.then_some(&mut args),
-        )?;
+        let archive = vectors::swift(ctx, separate.then_some(&mut args))?;
         if !ctx.compile_only {
             let linker = if separate { &mut link } else { &mut args };
             linker.push(archive.display().to_string());

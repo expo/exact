@@ -456,7 +456,7 @@ extension SessionView {
       return delivered
     }
     var mouseValue = ""
-    if macMouseValues, let mouse {
+    if let mouse, macMouseValues || macSelectionRow(snapshot, id) {
       let p = pointerRoot.convert(mouse.locationInWindow, from: nil)
       guard let view = views[id] else { return false }
       let (owner, box) = (view as? SceneLinkTextView)?.inlineBox ?? (view, view.bounds)
