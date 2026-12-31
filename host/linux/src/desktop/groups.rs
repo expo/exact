@@ -162,7 +162,13 @@ impl Groups {
     }
 
     /// Moves the focus within its group. False leaves the key to the focused control.
-    pub(super) fn press(&self, window: &Window, key: gdk::Key, mods: gdk::ModifierType) -> bool {
+    pub(super) fn press(
+        &self,
+        window: &Window,
+        key: gdk::Key,
+        mods: gdk::ModifierType,
+        allow_radio: bool,
+    ) -> bool {
         let Some(name) = keydown::editing_name(key) else {
             return false;
         };
@@ -176,6 +182,9 @@ impl Groups {
         };
         // A move of the focus reads the groups again.
         let next: Option<(Vec<_>, bool)> = self.shown.borrow().iter().find_map(|group| {
+            if group.group.radio() && !allow_radio {
+                return None;
+            }
             let at = group.stops.iter().position(|w| *w == focus)?;
             let order = group
                 .group
@@ -270,7 +279,7 @@ impl Wired {
         keys.connect_key_pressed(move |keys, key, _, mods| {
             let window = keys.widget().and_downcast::<Window>();
             let window = window.filter(|_| !arrows.heard.get());
-            match window.is_some_and(|w| arrows.press(&w, key, mods)) {
+            match window.is_some_and(|w| arrows.press(&w, key, mods, true)) {
                 true => Stop,
                 false => Proceed,
             }
@@ -321,6 +330,27 @@ pub(super) const TURNS: &str = r#"component App:
       row role="toolbar" aria-label="Tools" aria-orientation=(upright ? "vertical" : "horizontal"):
         button "One"
         button "Two"
+"#;
+
+#[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
+pub(super) const RADIOS: &str = r#"component App:
+  state choice = "B"
+  state log = "Picked"
+  action pick(value: string):
+    choice = value
+    log = `${log} ${value}`
+  view:
+    column:
+      button "Before"
+      row role="radiogroup" aria-label="Size":
+        box role="group" aria-selected=true:
+          button "A" role="radio" aria-checked=(choice == "A") press=pick("A")
+        button "B" role="radio" aria-checked=(choice == "B") press=pick("B")
+        button "More"
+      row role="group":
+        button "C" role="radio" aria-checked=false
+        button "D" role="radio" aria-checked=false press=pick("D")
+      text log
 "#;
 
 /// Each key in turn, and what has the focus after it.
@@ -402,6 +432,44 @@ pub(super) const KEYS: &[(&str, &str)] = &[
 mod tests {
     use super::*;
     use layers::tests::{in_window, labelled, Hand};
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn radio_arrows_respect_prevention_and_press_once_on_gtk() {
+        let source = RADIOS.replace(
+            "  view:\n    column:",
+            r#"  action hear(key: string):
+    if key == "ArrowLeft":
+      preventDefault()
+      log = "Stopped"
+  view:
+    column keydown=hear:"#,
+        );
+        let name = "groups::tests::radio_arrows_respect_prevention_and_press_once_on_gtk";
+        in_window(name, contract::compile(&source).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            hand.key("Tab").await;
+            hand.focused("B").await;
+            hand.key("Left").await;
+            hand.shows("Stopped").await;
+            hand.focused("B").await;
+            hand.key("Right").await;
+            hand.shows("Stopped A").await;
+            hand.focused("A").await;
+            hand.key("Tab").await;
+            hand.focused("More").await;
+            hand.key("shift+Tab").await;
+            hand.focused("A").await;
+            hand.click("1", "C").await;
+            hand.focused("C").await;
+            hand.key("Right").await;
+            hand.shows("Stopped A D").await;
+            hand.focused("D").await;
+            hand.0.close();
+        });
+    }
 
     #[test]
     #[ignore = "requires an isolated X11 display with xdotool"]

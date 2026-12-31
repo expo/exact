@@ -124,9 +124,12 @@ pub(super) fn read(
                     continue;
                 }
                 hidden |= native.hidden();
-                place = place.child(target.node, native.written, selected(target), || {
-                    sides(target, &widget)
-                });
+                place = place.child(
+                    target.node,
+                    native.written,
+                    (!group.radio() || native.written == Role::Radio) && selected(target),
+                    || sides(target, &widget),
+                );
                 if group.accepts(native.written, native.kind) {
                     group.add(place, target.node, target, hidden);
                 }
@@ -163,14 +166,18 @@ pub(super) fn replacements(
     read(owner, &mounted(old), |_| false, sides).candidates(focused, controls)
 }
 
-/// The toolbar or grid around a control of the direct presenter.
+/// The keyboard group around a control of the direct presenter.
 #[cfg(feature = "wayland-desktop")]
 pub(super) fn owner(controls: &[Control], member_of: Target) -> Option<&Control> {
     let find = |t: Target| controls.iter().find(|c| c.target == t);
     let current = find(member_of).filter(|c| member(c.kind))?;
     std::iter::successors(current.parent, |p| find(*p)?.parent)
         .find_map(|p| find(p).filter(|c| boundary(c.written)))
-        .filter(|c| matches!(c.written, Role::Grid | Role::Toolbar | Role::Radiogroup))
+        .filter(|c| match c.written {
+            Role::Radiogroup => radio_button(current.written, current.kind),
+            Role::Grid | Role::Toolbar => true,
+            _ => false,
+        })
 }
 
 #[cfg(feature = "wayland-desktop")]
@@ -185,7 +192,7 @@ pub(super) fn read_direct(controls: &[Control], owner: &Control) -> Group {
             continue;
         }
         let x = origin + c.rect.x;
-        let selected = selected(c);
+        let selected = (!group.radio() || c.written == Role::Radio) && selected(c);
         let place = parent.child(c.target.node, c.written, selected, || {
             (x as f64, x as f64 + c.rect.w as f64)
         });

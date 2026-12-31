@@ -1130,15 +1130,21 @@ impl Model {
             self.reveal(target);
         }
     }
-    /// Move to the next of the tabs beside the focused one.
+    /// Move to the next of the tabs or ungrouped radios beside the focused one.
     fn choose_beside(&mut self, forward: bool) -> bool {
-        use exact_scene::Role::Tab;
+        use exact_scene::Role::{Radio, Tab};
         let controls = &self.frame.controls;
         let focused = controls
             .iter()
             .find(|c| self.focused == Some(Hit::Control(c.target)))
-            .filter(|c| c.parent.is_some() && c.role == Tab);
+            .filter(|c| c.parent.is_some() && matches!(c.role, Radio | Tab));
         let Some(now) = focused else { return false };
+        if now.role == Radio
+            && recovery::owner(controls, now.target)
+                .is_some_and(|owner| owner.written == exact_scene::Role::Radiogroup)
+        {
+            return false;
+        }
         let beside = |c: &&Control| c.parent == now.parent && c.role == now.role && c.enabled;
         let group: Vec<_> = controls.iter().filter(beside).map(|c| c.target).collect();
         let at = group.iter().position(|t| *t == now.target).unwrap_or(0);

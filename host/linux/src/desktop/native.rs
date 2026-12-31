@@ -419,6 +419,12 @@ fn selection_keys(button: &Button) {
         }
         let current = keys.widget().unwrap();
         let parent = current.parent().unwrap();
+        if current.accessible_role() == Ar::Radio
+            && std::iter::successors(Some(parent.clone()), WidgetExt::parent)
+                .any(|w| w.accessible_role() == Ar::RadioGroup)
+        {
+            return glib::Propagation::Proceed;
+        }
         let mut next = current.clone();
         loop {
             let sibling = if forward {
@@ -837,7 +843,7 @@ impl Native {
                     button.set_child(Some(&child));
                     content = Some(child);
                 }
-                if c.parent.is_some() && c.role == Role::Tab {
+                if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
                     selection_keys(&button);
                 }
                 let release = aim::button_release(&button, c)?;
