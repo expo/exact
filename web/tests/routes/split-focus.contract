@@ -32,7 +32,7 @@ component App:
             if filter == "route":
               input autofocus=true submit=next blur=save aria-label="Draft"
             else:
-              input autofocus=(filter == "edit" || filter == "reply") focus=startDraft aria-label="Draft"
+              input autofocus=(filter == "edit" || filter == "reply" || filter == "hidden") visibility=(filter == "hidden" ? "hidden" : "visible") focus=startDraft aria-label="Draft"
             input id=`reply-${visit.id}` aria-label="Reply"
             button "Next" press=next
         if visit.name == "next":

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 
-/** Which pane has the focus after a link in the list opens a detail. */
 export function declaredSplitFocusTests({ regressionTest, engines, fillFilter, frames }) {
   for (const [width, value, target] of [[599, 'edit', 'Draft'], [900, 'edit', 'Draft'], [900, 'reply', 'Reply']]) {
     regressionTest('split-focus', width, `sends the next key to ${target} at ${width}`, async (page, url) => {
@@ -31,18 +30,13 @@ export function declaredSplitFocusTests({ regressionTest, engines, fillFilter, f
     assert.ok(await page.getByTestId('next').evaluate(node => node.matches(':focus')));
   }, engines);
 
-  regressionTest('split-focus', 900, 'waits a frame when a sheet covers the list', async (page, url) => {
-    const field = await fillFilter(page, new URL('/detail', url), 'ab');
-    assert.equal(await beforeArrival(page, field), 'BODY');
-    assert.ok(await page.getByTestId('sheet').evaluate(node => node === document.activeElement));
-  }, engines);
-
-  regressionTest('split-focus', 599, 'waits a frame when only a hidden field requests focus', async (page, url) => {
-    const field = await fillFilter(page, url, 'edit');
-    await page.addStyleTag({content: '[aria-label=Draft] { visibility: hidden }'});
-    assert.equal(await beforeArrival(page, field), 'BODY');
-    assert.ok(await page.getByTestId('detail').evaluate(node => node.matches(':focus')));
-  }, engines);
+  for (const [width, value, pane] of [[900, 'ab', 'sheet'], [599, 'hidden', 'detail']]) {
+    regressionTest('split-focus', width, `waits a frame for the ${pane} without visible autofocus`, async (page, url) => {
+      const field = await fillFilter(page, new URL(pane === 'sheet' ? '/detail' : '/', url), value);
+      assert.equal(await beforeArrival(page, field), 'BODY');
+      assert.ok(await page.getByTestId(pane).evaluate(node => node.matches(':focus')));
+    }, engines);
+  }
 
   regressionTest('split-focus', 900, 'respects changes before restoring the filter', async (page, url) => {
     const choices = { focus: 'button', overlay: 'body', navigate: '[data-testid=next]' };

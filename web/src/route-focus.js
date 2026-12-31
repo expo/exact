@@ -8,16 +8,10 @@ function routeArrive(visit/*split-editor{*/,field/*}else{*//*}split-editor*/){
   if(retry)retry.fields=retry.pane.querySelectorAll('[autofocus]:not(:disabled)');
   /*}else{*//*}late-field*//*split-editor{*/const source=field?.closest('[data-exact-visit]');
   const editor=source?.hasAttribute('data-route-list')&&routeVisible(field);
-  const below=source?.inert&&nav.stack.at(-2);
-  const detail=below&&routeSplitNodes.get(visit[0]);
-  const transfer=editor||detail&&routeSplits[below[1]]&&routeSplitNodes.get(below[0])===source&&
-    routeSplitPair(below,visit)&&detail.matches('[data-route-col][data-route-top=true]')&&
-    [...detail.querySelectorAll('[autofocus]:not(:disabled)')].some(routeVisible);
+  const transfer=editor||routeSplitTransfer(source,visit);
   (transfer?queueMicrotask:/*}else{*//*}split-editor*/requestAnimationFrame/*split-editor{*/)/*}else{*//*}split-editor*/(()=>{
-    /*late-field{*/if(retry){
-      if(r._routeLanded!==retry)return;
-      r._routeLanded=null;
-    }
+    /*late-field{*/if(r._routeLanded!==retry)return;
+    r._routeLanded=null;
     /*}else{*//*}late-field*//*arrival-autofocus{*/function claimed(){
     /*}else{*//*}arrival-autofocus*/const active=/*embed{*/r.getRootNode()/*}else{*/document/*}embed*/.activeElement;
     if(routeTop()!==visit||historyEntry()!==/*native-pop{*/entry/*}else{*/entry/*}native-pop*/||active?.isConnected&&!active.matches('body,[inert],[inert] */*arrival.cover*/')/*arrival.overlay*/)return/*arrival-autofocus{*/ true;

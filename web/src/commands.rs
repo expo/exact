@@ -1256,7 +1256,7 @@ pub(crate) fn wire(
             &select_template(
                 include_str!("blur-target.js"),
                 "late-field",
-                crate::routes::late_field(plan),
+                crate::resource_heading::late_field(plan),
             ),
         ));
     }

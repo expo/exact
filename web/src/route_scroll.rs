@@ -370,11 +370,9 @@ pub(crate) fn capture_nodes(
         overlay |= crate::routes::dialog_or_popover(plan, site);
     }
     let boxes = choose(inert, "routeScrollers(null,true)", "routeScrollers()");
-    let query = if can_capture && !plan.route_splits.is_empty() {
-        format!("routeSplitCapture({boxes})")
-    } else {
-        query.unwrap_or(boxes).to_owned()
-    };
+    let live = can_capture && !plan.route_splits.is_empty();
+    let captured = live.then(|| format!("routeSplitCapture({boxes})"));
+    let query = query.or(captured.as_deref()).unwrap_or(boxes);
     let visible = "n.checkVisibility({visibilityProperty:true})";
     let outside = "n.scrollLeft||n.scrollTop||!n.closest('dialog,[popover]')";
     let filtered = |test: &str| format!("Array.from({query}).filter(n=>{test}).map(n=>{node})");
@@ -470,8 +468,6 @@ pub(crate) fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> St
 
 pub(crate) fn scroll_session(
     plan: &Plan,
-    kinds: &[usize],
-    retained: bool,
     task: bool,
     carry: bool,
     native: bool,
@@ -483,6 +479,8 @@ pub(crate) fn scroll_session(
     // A fragment has no split runtime, also when its routes declare a split.
     let split = plan.facts.split_navigation;
     let columns = split && !plan.route_splits.is_empty();
+    let kinds = plan.scroll_sites().automatic.as_slice();
+    let retained = enabled(plan);
     const SAVE: &str = "/*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/";
     let svg = plan.nodes.iter().enumerate().any(|(site, node)| {
         crate::routes::split::pane(plan, site)

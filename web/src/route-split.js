@@ -310,7 +310,17 @@ routeSplitMedia.addEventListener('change',({matches})=>{
 /*split-decl{*/function routeSplitPair([,below],[,above]){
   return routeRows.find(r=>r.name===above)?.anc?.includes(routeRows.findIndex(r=>r.name===below));
 }
-function routeSplitDeclCommit(){
+/*split-editor{*/function routeSplitTransfer(source,visit){
+  const below=source?.inert&&nav.stack.at(-2);
+  if(!below||!routeSplits[below[1]]||routeSplitNodes.get(below[0])!==source||!routeSplitPair(below,visit))return false;
+  const detail=routeSplitNodes.get(visit[0]);
+  if(!detail?.matches('[data-route-col][data-route-top=true]'))return false;
+  for(const node of detail.querySelectorAll('[autofocus]:not(:disabled)')){
+    if(routeVisible(node))return true;
+  }
+  return false;
+}
+/*}else{*//*}split-editor*/function routeSplitDeclCommit(){
   routeSplitPanes.length=0;
   routeSplitCandidate=undefined;
   const stack=nav.stack;
