@@ -15,6 +15,8 @@ pub(crate) struct Scrolled<'a> {
     lists: BTreeSet<&'a str>,
     /// Those whose `children` are the rows of a virtualized list.
     row_windows: BTreeSet<&'a str>,
+    /// Those of `row_windows` whose list has a border.
+    bordered: BTreeSet<&'a str>,
     /// Those with `children` in a box that the call sizes.
     sized: BTreeSet<&'a str>,
     /// In a native build, those with `children` in boxes that place an element with a `position`
@@ -64,6 +66,10 @@ impl<'a> Scrolled<'a> {
                 tag == "list" && !attrs.iter().any(|a| a.name == "listStyle")
             }),
             row_windows: around(|_, tag, attrs| crate::collection::is_virtual_list(tag, attrs)),
+            bordered: around(|_, tag, attrs| {
+                crate::collection::is_virtual_list(tag, attrs)
+                    && attrs.iter().any(|a| property(a).starts_with("border"))
+            }),
             sized: around(|c, _, attrs| crate::scroll_bounds::sized_by_call(c, attrs)),
             repeated,
             positioned,
@@ -104,7 +110,7 @@ impl<'a> Scrolled<'a> {
             Node::Use { name, .. } => self.positioned.contains(name.as_str()),
             _ => has_position(n, self.file),
         };
-        self.in_window(name) && !one_loop(children, self.file)
+        self.in_window(name) && !one_loop(children, self.bordered.contains(name), self.file)
             || self.scrollers.contains(name)
                 && (children.iter().any(crate::swipe_rows::says)
                     || self.in_list(name) && crate::cells::sectioned(children)
@@ -115,8 +121,8 @@ impl<'a> Scrolled<'a> {
 
 /// Whether `children` are one loop of one element, or of a call that expands to one, that every
 /// host can window. The calls share one list, so a row that a page has to build whole would make
-/// it build the rows of the other calls too.
-fn one_loop(children: &[Node], file: &File) -> bool {
+/// it build the rows of the other calls too. `bordered` says whether the list has a border.
+fn one_loop(children: &[Node], bordered: bool, file: &File) -> bool {
     let [Node::Each { body, .. }] = children else {
         return false;
     };
@@ -130,7 +136,7 @@ fn one_loop(children: &[Node], file: &File) -> bool {
                 };
                 row = &called.view;
             }
-            [root @ Node::Element { tag, .. }] => return flows(root, tag, file),
+            [root @ Node::Element { tag, .. }] => return flows(root, tag, bordered, file),
             _ => return false,
         }
     }
@@ -138,20 +144,27 @@ fn one_loop(children: &[Node], file: &File) -> bool {
 }
 
 /// Whether the root of a row is a box, a text, an image or a press target in normal flow, whose
-/// height the list can read or measure.
-fn flows(row: &Node, tag: &str, file: &File) -> bool {
+/// height the list can read or measure. The web measures a computed height only without a margin
+/// or a minimum on the row and without a border on the list.
+fn flows(row: &Node, tag: &str, bordered: bool, file: &File) -> bool {
     let boxed = matches!(tag, "column" | "row" | "view" | "box" | "text");
+    let styles = styles_of(row, file);
+    let measured = boxed
+        && !bordered
+        && !styles
+            .iter()
+            .any(|a| property(a) == "min-height" || property(a).starts_with("margin"));
     (boxed || matches!(tag, "image" | "button" | "link"))
         && !has_position(row, file)
-        && styles_of(row, file).iter().all(|a| {
+        && styles.iter().all(|a| {
             let pixels = match &a.value {
                 Expr::Number(n, _) => *n >= 0.,
                 Expr::Str(length, _) => length.ends_with("px") && !length.starts_with('-'),
                 _ => false,
             };
-            match a.name.rsplit(' ').next().unwrap_or_default() {
+            match property(a) {
                 "min-height" => pixels,
-                "height" => pixels || boxed && !matches!(&a.value, Expr::Str(h, _) if h.contains('%')),
+                "height" => pixels || measured && !matches!(&a.value, Expr::Str(h, _) if h.contains('%')),
                 "display" => {
                     matches!(&a.value, Expr::Str(d, _) if matches!(d.as_str(), "block" | "flex" | "grid"))
                 }
@@ -176,6 +189,11 @@ pub(crate) fn holds_window(c: &Component, attrs: &[Attr], children: &[Node]) -> 
                 "keep-mounted" | "display" | "class" | "press" | "scroll-snap-type"
             )
         })
+}
+
+/// The property that `a` sets, without its condition.
+fn property(a: &Attr) -> &str {
+    a.name.rsplit(' ').next().unwrap_or_default()
 }
 
 fn windowed(n: &Node) -> bool {

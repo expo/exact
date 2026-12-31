@@ -872,6 +872,8 @@ fn a_virtual_list_that_differs_by_call_stays_inline() {
     let filling = WINDOW.replace("height=90", "flex=1 min-height=0");
     let whole = WINDOW.replace("height=90", "height=\"100%\"");
     let fixed = row("height=30");
+    let bordered = WINDOW.to_owned() + " border-width=1";
+    let tall = "height=(log == \"\" ? 30 : 40)";
     for (list, first, shared) in [
         (WINDOW, fixed.clone(), 3),
         (WINDOW, row("width=\"100%\""), 3),
@@ -882,6 +884,12 @@ fn a_virtual_list_that_differs_by_call_stays_inline() {
         (WINDOW, row("min-height=\"50%\""), 2),
         (WINDOW, row("min-height=20 margin-top=4"), 3),
         (WINDOW, row("max-height=40"), 2),
+        (WINDOW, row(tall), 3),
+        (WINDOW, row(&format!("{tall} margin-top=4")), 2),
+        (WINDOW, row(&format!("{tall} min-height=20")), 2),
+        (&bordered, fixed.clone(), 3),
+        (&bordered, row(""), 3),
+        (&bordered, row(tall), 2),
         (
             WINDOW,
             row("display=(log == \"\" ? \"flex\" : \"none\")"),

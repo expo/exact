@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod lazy;
 pub(crate) use lazy::{lazy_parent, wire_recycling};
 mod fills;
-use fills::{all_windows, row_windows};
+use fills::{all_windows, holders, row_windows, sole_region};
 pub(crate) use fills::{filled, loops, shown, Windows};
 mod runtime;
 pub(crate) use runtime::{runtime, Adoption, PREVIEW};
@@ -149,7 +149,7 @@ impl Window {
         if self.hold != 0 {
             fields.push_str(&format!(",windowHold:{}", self.hold));
         }
-        let mixed = |fact: fn(&Window) -> bool| windows(plan).values().any(|w| !fact(w));
+        let mixed = |fact: fn(&Window) -> bool| row_windows(plan).any(|w| !fact(w));
         for (selected, property) in [
             (self.padded, ",windowPadded:true"),
             (self.across, ",windowAcross:true"),
@@ -1040,12 +1040,8 @@ pub(crate) fn contains_region(plan: &Plan, id: usize) -> bool {
 
 // A shared factory must emit element rows if any caller is in a window.
 fn window_regions(plan: &Plan) -> BTreeSet<usize> {
-    let lists = windows(plan)
-        .keys()
-        .map(|&i| NodesId(i as u32))
-        .map(|site| (Some(site), plan.node(site).arm))
-        .collect();
-    reached(plan, lists, |_, node| {
+    let holders = holders(plan).map(|(holder, _)| holder).collect();
+    reached(plan, holders, |_, node| {
         !matches!(
             NodeType::from_wire(node.node_type),
             Some(NodeType::List | NodeType::ScrollView)
@@ -1335,11 +1331,10 @@ window_flags! {
 impl Selection {
     // A split template paints with the opening document's patcher on every route.
     pub(crate) fn include_siblings(&mut self, opening: &Plan, session: &Plan) {
-        for (&site, &window) in windows(session) {
-            let id = NodesId(site as u32);
-            let node = session.node(id);
-            if crate::regions::included(opening, node.parent, node.arm)
-                || !crate::regions::included(session, node.parent, node.arm)
+        for ((list, arm), &window) in holders(session) {
+            let parent = list.and_then(|id| session.node(id).parent);
+            if crate::regions::included(opening, parent, arm)
+                || !crate::regions::included(session, parent, arm)
             {
                 continue;
             }
@@ -1347,9 +1342,8 @@ impl Selection {
             self.include_lazy(window, session);
             self.pages |= window.lazy
                 && window.item_only_key
-                && loops(session, id)
-                    .iter()
-                    .any(|r| crate::derive::page_view(session, r.subject).is_some());
+                && sole_region(session, list, arm)
+                    .is_some_and(|r| crate::derive::page_view(session, r.subject).is_some());
         }
     }
 

@@ -976,6 +976,7 @@ component Feed(title: string):
 The list needs `listStyle="none"` and an `estimated-item-height`, takes no `class` or `keep-mounted`, and the component draws `children` once. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
 
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
+- The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
 - The row is itself a component with state. Put a `column` around it.
 - The row holds a component with state that is written only once in the app.
 

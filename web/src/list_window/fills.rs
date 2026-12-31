@@ -59,7 +59,7 @@ impl Window {
 }
 
 /// The only region under a parent, where nothing else is.
-fn sole_region<'a>(
+pub(super) fn sole_region<'a>(
     plan: &'a Plan,
     parent: Option<NodesId>,
     arm: Option<ArmsId>,
@@ -138,12 +138,25 @@ fn admit_fills(
     Some(window)
 }
 
+/// What can hold the loop of a window: a list, or the children of a call that a shared list shows.
+pub(super) fn holders<'a>(
+    plan: &'a Plan,
+) -> impl Iterator<Item = ((Option<NodesId>, Option<ArmsId>), &'a Window)> {
+    let Windows { lists, fills } = all_windows(plan);
+    let lists = lists.iter().map(|(&site, window)| {
+        let list = NodesId(site as u32);
+        ((Some(list), plan.node(list).arm), window)
+    });
+    lists.chain(
+        fills
+            .iter()
+            .map(|(&fill, (_, window))| ((None, Some(fill)), window)),
+    )
+}
+
 /// Each window with a row element of its own: that of a list, or of a call for a shared list.
 pub(super) fn row_windows<'a>(plan: &'a Plan) -> impl Iterator<Item = &'a Window> {
-    let Windows { lists, fills } = all_windows(plan);
-    lists
-        .values()
-        .chain(fills.values().map(|(_, window)| window))
+    holders(plan).map(|(_, window)| window)
 }
 
 /// The loops whose rows a windowed list shows: its own, or one for each call that supplies them.
@@ -211,22 +224,86 @@ component Feed:
         .collect()
     }
 
+    const MANIFEST: &str = r#"{"name":"feeds","id":"com.example.feeds","app":{"id":"com.example.feeds","name":"feeds"}}"#;
+
+    /// The page of two feeds that share one body, and the page of the same feeds with a body each.
+    fn pages(source: &str) -> [String; 2] {
+        let (page, feed) = source.split_once("component Feed:").unwrap();
+        let own = page.replacen("Feed()", "Other()", 1);
+        let apart = format!("{own}component Feed:{feed}component Other:{feed}");
+        [source, &apart].map(|source| component_page(MANIFEST, source))
+    }
+
     /// Rows of 30 points take fixed places, and the others follow each other.
     #[test]
     fn each_call_publishes_the_rows_of_its_own_window() {
-        let manifest = r#"{"name":"feeds","id":"com.example.feeds","app":{"id":"com.example.feeds","name":"feeds"}}"#;
-        let shared = component_page(manifest, FEEDS);
-        let (page, feed) = FEEDS.split_once("component Feed:").unwrap();
-        let own = page.replacen("Feed()", "Other()", 1);
-        let copied = component_page(
-            manifest,
-            &format!("{own}component Feed:{feed}component Other:{feed}"),
-        );
+        let [shared, copied] = pages(FEEDS);
         assert!(shared.contains("function _c0") && !copied.contains("function _c0"));
         assert_eq!(rows(&shared), rows(&copied));
         assert!(
             rows(&shared)[1].starts_with("Fixed 1: \"position:absolute;inset-inline:0;top:30px")
         );
         assert!(shared.contains("{pitch:30}"));
+    }
+
+    /// A page that reads the viewport keeps its other loops as ranges of the document.
+    #[test]
+    fn the_rows_of_a_call_are_no_range_of_a_page_that_reads_the_viewport() {
+        let source = FEEDS
+            .replacen(
+                "component App:",
+                "type Size = { width: number }\ncomponent App:\n  resource size = exactViewport() as shape Size",
+                1,
+            )
+            .replacen("    column:", "    column:\n      text `Width ${size.width}`", 1);
+        let boxed = source.replace("text `Free ${i}`", "column:\n            text `Free ${i}`");
+        for source in [source, boxed] {
+            for page in pages(&source) {
+                assert!(page.contains("exactViewport") && !page.contains("viewport-list:"));
+            }
+        }
+    }
+
+    /// The row says that it is measured if any other window of the page has rows of a known height.
+    #[test]
+    fn a_measured_list_beside_a_shared_one_measures_its_rows() {
+        let list = "      list height=120 listStyle=\"none\" virtualized=true:\n        for i in range(count) key=i:\n          text `Own ${i}`\n";
+        let source = FEEDS.replacen("component Feed:", &format!("{list}component Feed:"), 1);
+        for page in pages(&source) {
+            assert!(page.contains("windowEstimate:true"));
+        }
+    }
+
+    /// The first document of a split site holds the script for the rows of every route.
+    #[test]
+    fn a_first_route_serves_the_calls_of_the_others() {
+        let text = "text `Row ${i}` height=30";
+        let free = "text `Row ${i}`";
+        let boxed = "column height=30:\n                text `Row ${i}`";
+        let filler =
+            "          text \"A paragraph that gives this route a file of its own\"\n".repeat(30);
+        for (home, other) in [(text, free), (free, text), (text, boxed), (boxed, text)] {
+            let route = |name: &str, row: &str| {
+                format!("      if top(nav).name == \"{name}\":\n        column:\n          text \"Only {name}\"\n          button \"More\" press=more\n          Feed():\n            for i in range(count) key=i:\n              {row}\n{filler}")
+            };
+            let (_, feed) = FEEDS.split_once("component Feed:").unwrap();
+            let source = format!(
+                "routes nav:\n  home \"/\" render=build\n  other \"/other\" render=build\n  notfound render=build\ncomponent App:\n  state count = 60\n  action more:\n    count = count + 1\n  action follow(url: string):\n    nav = go(nav, url)\n  view:\n    column navigationKey=`${{top(nav).id}}` navigate=follow:\n      link \"Other\" href=\"/other\"\n{}{}      if top(nav).name == \"notfound\":\n        text \"404\"\ncomponent Feed:{feed}",
+                route("home", home),
+                route("other", other),
+            );
+            for (form, page) in ["shared", "copied"].into_iter().zip(pages(&source)) {
+                println!("{form}: {home} / {other}");
+                assert!(page.contains("Only home") && !page.contains("Only other"));
+                assert_eq!(
+                    page.contains("if(row.windowEstimate)"),
+                    home == free || other == free
+                );
+                assert_eq!(
+                    page.contains("function windowEach("),
+                    home == boxed || other == boxed
+                );
+            }
+        }
     }
 }
