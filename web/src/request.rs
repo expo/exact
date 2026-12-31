@@ -425,9 +425,9 @@ fn browser_source(plan: &exact_plan::Plan, resource: &exact_plan::ResourcesRow) 
         || plan.fetch_named(name).is_none()
 }
 
-/// Whether the request of a resource, or whether it asks at all, depends on the window or the
-/// clock of the reader, or on a source of `app.ts` that is not `public`. So does such a source
-/// itself. A guard cannot read such a resource: its resources take no argument.
+/// Whether the browser asks for a resource: a source of `app.ts` that is not `public`, or one whose
+/// request depends on such a source or on the window or the clock of the reader. A guard cannot read
+/// such a resource: its resources take no argument.
 fn needs_browser(
     plan: &Plan,
     resource: &exact_plan::ResourcesRow,
