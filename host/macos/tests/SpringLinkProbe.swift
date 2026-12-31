@@ -291,35 +291,51 @@ MainActor.assumeIsolated {
   precondition(mixed.writers.count == 1 && Set(mixed.item.types) == [rich, .string, .html])
   precondition(mixed.localTransfer?.data == "42")
   checkDocument(mixed.item.data(forType: rich), mixed.item.data(forType: .html))
-  let captioned =
-    LinkSource(album(pair, titles, "Peak")!, lift: nil)!.writers as! [NSFilePromiseProvider]
   let pasteboard = NSPasteboard.withUniqueName()
   defer { pasteboard.releaseGlobally() }
-  precondition(captioned[0].pasteboardPropertyList(forType: .string) as? String == "Peak")
-  precondition(!captioned[0].writableTypes(for: pasteboard).contains(.URL))
-  precondition(!captioned[1].writableTypes(for: pasteboard).contains(.string))
-  let promises = autoreleasepool {
-    LinkSource(fileOffer, lift: nil)!.writers as! [NSFilePromiseProvider]
+  for (caption, isLink) in [
+    ("file:///etc/passwd", false), ("https:///nohost", false), ("mailto:a@example.org", false),
+    (" https://example.org/report ", false), ("relative", false), ("http://", false),
+    ("HTTPS://example.org", true), ("http://example.org", true),
+    ("https://example.org/山 path", true),
+  ] {
+    precondition((album(pair, titles, caption)!.fileLink != nil) == isLink, caption)
   }
-  precondition(promises.map(\.fileType) == [UTType.jpeg.identifier, UTType.png.identifier])
-  for (index, promise) in promises.enumerated() {
-    let delegate = promise.delegate!
-    let name = delegate.filePromiseProvider(promise, fileNameForType: promise.fileType)
-    precondition(name == ["山.jpg", "A%.png"][index])
-    let queue = delegate.operationQueue!(for: promise)
-    precondition(queue !== OperationQueue.main)
-    let target = folder.appendingPathComponent(name)
-    precondition(!FileManager.default.fileExists(atPath: target.path))
-    let written = DispatchSemaphore(value: 0)
-    queue.addOperation {
-      delegate.filePromiseProvider(promise, writePromiseTo: target) { error in
-        precondition(error == nil)
-        written.signal()
-      }
+  for caption in ["", "Peak", address] {
+    let promises = autoreleasepool {
+      LinkSource(album(pair, titles, caption)!, lift: nil)!.writers as! [NSFilePromiseProvider]
     }
-    precondition(written.wait(timeout: .now() + 3) == .success)
-    let data = try! Data(contentsOf: target)
-    precondition(data == [firstBytes, secondBytes][index])
+    pasteboard.clearContents()
+    precondition(pasteboard.writeObjects(promises))
+    let items = pasteboard.pasteboardItems!
+    precondition(items[0].string(forType: .string) == (caption.isEmpty ? nil : caption))
+    precondition(items[0].string(forType: .URL) == (caption == address ? address : nil))
+    precondition(!items[1].types.contains(.string) && !items[1].types.contains(.URL))
+    let receivers =
+      pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as! [NSFilePromiseReceiver]
+    precondition(receivers.count == 2)
+    // AppKit only lets a drop callback receive promises. Exercise the same writers' delegates.
+    precondition(promises.map(\.fileType) == [UTType.jpeg.identifier, UTType.png.identifier])
+    for (index, promise) in promises.enumerated() {
+      let delegate = promise.delegate!
+      let name = delegate.filePromiseProvider(promise, fileNameForType: promise.fileType)
+      precondition(name == ["山.jpg", "A%.png"][index])
+      let queue = delegate.operationQueue!(for: promise)
+      precondition(queue !== OperationQueue.main)
+      let target = folder.appendingPathComponent(name)
+      precondition(!FileManager.default.fileExists(atPath: target.path))
+      let written = DispatchSemaphore(value: 0)
+      queue.addOperation {
+        delegate.filePromiseProvider(promise, writePromiseTo: target) { error in
+          precondition(error == nil)
+          written.signal()
+        }
+      }
+      precondition(written.wait(timeout: .now() + 3) == .success)
+      let data = try! Data(contentsOf: target)
+      precondition(data == [firstBytes, secondBytes][index])
+      try! FileManager.default.removeItem(at: target)
+    }
   }
   let frame = NSRect(x: 0, y: 0, width: 400, height: 520)
   let window = NSWindow(

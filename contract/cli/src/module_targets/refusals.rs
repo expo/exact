@@ -554,10 +554,11 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
         }
         .into()
     };
+    let mut errors = Vec::new();
     if !matches!(target, "ios" | "macos") {
         // A component used twice has two lists at one source location.
         let lists = BTreeSet::from_iter(&sites.drag_files);
-        let errors: Vec<_> = lists.into_iter().filter_map(|&(span, field)| {
+        errors.extend(lists.into_iter().filter_map(|&(span, field)| {
             let message = match (target, field) {
                 ("linux", Some(key)) => format!("`linux` cannot drag `files` with `{key}`. Remove `{key}` from the Linux entry."),
                 (_, Some(key)) => format!("`{target}` cannot drag `files` with `{key}`. Use this drag only in the iOS and macOS entries."),
@@ -565,8 +566,8 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
                 _ => return None,
             };
             Some(refusal(span, message))
-        }).collect();
-        if target != "linux" || !errors.is_empty() {
+        }));
+        if target != "linux" {
             return errors;
         }
     }
@@ -606,16 +607,14 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
     };
     let refused = sites.drag_paths.iter().filter(|path| !dragged(path));
     let refused: BTreeMap<_, _> = refused.map(|path| (path.span, path)).collect();
-    refused
-        .into_values()
-        .map(|path| {
-            let rest = if path.whole { "" } else { "…" };
-            refusal(
-                path.span,
-                format!("`{target}` cannot drag `{}{rest}`. {works}", path.text),
-            )
-        })
-        .collect()
+    errors.extend(refused.into_values().map(|path| {
+        let rest = if path.whole { "" } else { "…" };
+        refusal(
+            path.span,
+            format!("`{target}` cannot drag `{}{rest}`. {works}", path.text),
+        )
+    }));
+    errors
 }
 
 pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {

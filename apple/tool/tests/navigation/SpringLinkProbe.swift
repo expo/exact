@@ -1025,8 +1025,23 @@ enum Probe {
       let fileItems = album("app:/tmp/a81f.pdf\n" + path, name + "Other.pdf\n", address)!
         .dragItems()
       precondition(fileItems.count == 2)
-      precondition(
-        !fileItems[1].itemProvider.registeredTypeIdentifiers.contains(UTType.url.identifier))
+      let second = fileItems[1].itemProvider.registeredTypeIdentifiers
+      precondition(!second.contains(UTType.url.identifier))
+      precondition(!second.contains(UTType.plainText.identifier))
+      precondition(!fileItems[1].itemProvider.canLoadObject(ofClass: NSString.self))
+      let pictureProvider = album(pair, titles, "Peak")!.dragItems()[0].itemProvider
+      precondition(!pictureProvider.registeredTypeIdentifiers.contains(UTType.url.identifier))
+      let caption = album(path, name, "Report")!.dragItems()[0].itemProvider
+      precondition(!caption.registeredTypeIdentifiers.contains(UTType.url.identifier))
+      var pending = 3
+      for (item, expected) in [
+        (fileItems[0].itemProvider, address), (pictureProvider, "Peak"), (caption, "Report"),
+      ] {
+        item.loadObject(ofClass: NSString.self) { object, _ in
+          precondition(object as? String == expected, "Missing plain text: \(expected)")
+          DispatchQueue.main.async { pending -= 1 }
+        }
+      }
       try! FileManager.default.removeItem(at: downloaded)
       let local = HeldDrop()
       local.items = fileItems
@@ -1046,9 +1061,10 @@ enum Probe {
         return true
       }
       let deadline = Date(timeIntervalSinceNow: 5)
-      while (received == nil || link == nil) && Date() < deadline {
+      while (received == nil || link == nil || pending != 0) && Date() < deadline {
         RunLoop.main.run(mode: .default, before: deadline)
       }
+      precondition(pending == 0)
       precondition(link == address, "Missing link")
       precondition(received?.paths.count == 2, "Missing files")
       let bytes = try! Data(contentsOf: drop.directory.appendingPathComponent("0"))
