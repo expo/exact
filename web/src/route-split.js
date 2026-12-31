@@ -184,8 +184,12 @@ function routeSplitKind([id,name],asked/*field-modal{*/,panes/*}else{*//*}field-
   const stack=nav.stack,at=stack.findIndex(entry=>entry[0]===visit[0]);
   if(at<0||at===stack.length-1)return false;
   /*split-late{*/if(at===stack.length-2&&$asksOnTop)return true;
-  /*}else{*//*}split-late*/const asked=routeSplitAskedModes(),above=stack.slice(at+1).map(entry=>routeSplitKind(entry,asked));
-  return !!above[0]&&!above.includes('fullscreen');
+  /*}else{*//*}split-late*/const asked=routeSplitAskedModes();
+  for(let i=at+1;i<stack.length;i++){
+    const mode=routeSplitKind(stack[i],asked);
+    if(mode==='fullscreen'||i===at+1&&!mode)return false;
+  }
+  return true;
 }
 /*}else{*//*}split-under*/function routeSplitModal(/*field-modal{*/panes/*}else{*//*}field-modal*/){
   const asked=routeSplitAskedModes();
