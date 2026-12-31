@@ -71,6 +71,25 @@ impl TerminalCompanion {
         self.named_by(engine, nodes, PropId::AccessibilityActions)
     }
 
+    /// Whether an element has `aria-actions`, also while none of the buttons is mounted.
+    pub fn names_actions<
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    >(
+        &self,
+        engine: &CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+        node: u32,
+    ) -> bool {
+        let written = || {
+            let reader = engine.session.as_ref()?.reader();
+            let record = reader.get(engine.view.numbers.resolve(&reader, node)?)?;
+            carried_str(&record, PropId::AccessibilityActions).map(|_| ())
+        };
+        written().is_some()
+    }
+
     fn named_by<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
         &self,
         engine: &CoreEngine<DATA, EDITS, ROUTES, SELECT>,

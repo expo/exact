@@ -808,8 +808,8 @@ pub(super) fn stamp_with<'a>(
                     .unwrap_or(output.path)
                     .join("app-code");
                 let build = app_code::Build::for_simulator(data_app, &manifest.json, work);
-                let dylib = build.compile_bundle().map_err(Failure::check)?.library;
-                rust_code = Some((build, dylib));
+                let built = build.compile_bundle().map_err(Failure::check)?;
+                rust_code = Some((build, built));
             }
         }
         // npm packages resolve from the app's own directory, not from the private copy.
@@ -971,8 +971,8 @@ pub(super) fn stamp_with<'a>(
     ));
     let signing_started = Instant::now();
     publication::sign_simulator(&bundle)?;
-    if let Some((build, dylib)) = rust_code {
-        build.copy_bundle(&dylib, &bundle).map_err(Failure::check)?;
+    if let Some((build, built)) = rust_code {
+        build.copy_built(&built, &bundle).map_err(Failure::check)?;
     }
     steps.push(step(
         "signing",

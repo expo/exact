@@ -394,6 +394,12 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr) {
                         .to_owned(),
                 )
             }
+            DirectReturnIr::Unit => ("()".to_owned(), "let _ = v".to_owned()),
+            DirectReturnIr::String => (
+                "::std::string::String".to_owned(),
+                "unsafe { out.cast::<::exact_app::abi::View>().write(::exact_app::slab::string_into_direct_view(v)) }"
+                    .to_owned(),
+            ),
         };
         let fn_ret = if func.fallible {
             format!("::core::result::Result<{ret_ty}, ::core::primitive::i32>")
@@ -456,7 +462,13 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr) {
         } else {
             format!("for<{}> ", lts.join(", "))
         };
-        let null_check = if func.params.is_empty() {
+        let null_check = if matches!(func.ret, DirectReturnIr::Unit) {
+            if func.params.is_empty() {
+                "false"
+            } else {
+                "args.is_null()"
+            }
+        } else if func.params.is_empty() {
             "out.is_null()"
         } else {
             "args.is_null() || out.is_null()"

@@ -167,3 +167,31 @@ fn library_background_service_tree_requires_private_bind_job_service_and_boot_pe
         );
     }
 }
+
+#[test]
+fn library_transfer_service_tree_requires_private_bind_job_service_and_uidt_permission() {
+    let valid = r#"      E: uses-permission (line=3)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.RUN_USER_INITIATED_JOBS"
+      E: application (line=5)
+          E: service (line=6)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="exact.android.LibraryTransferService"
+            A: http://schemas.android.com/apk/res/android:permission(0x01010006)="android.permission.BIND_JOB_SERVICE"
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
+"#;
+    let stripped = crate::hybrid_verify::manifest::library_transfer_tree(valid).unwrap();
+    assert!(!stripped.contains("LibraryTransferService"));
+    assert!(!stripped.contains("RUN_USER_INITIATED_JOBS"));
+
+    for (old, new) in [
+        ("exported(0x01010010)=false", "exported(0x01010010)=true"),
+        ("BIND_JOB_SERVICE", "INTERNET"),
+        ("LibraryTransferService", "OtherService"),
+        ("RUN_USER_INITIATED_JOBS", "WAKE_LOCK"),
+    ] {
+        assert!(
+            crate::hybrid_verify::manifest::library_transfer_tree(&valid.replace(old, new))
+                .is_err(),
+            "expected failure for {old} -> {new}"
+        );
+    }
+}

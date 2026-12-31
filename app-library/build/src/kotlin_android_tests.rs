@@ -43,20 +43,25 @@ fn compile_kt_jar(
         cp_parts.push(p.display().to_string());
     }
     let mut cmd = Command::new(&tools.java);
-    cmd.args(["-XX:TieredStopAtLevel=1", "-Xmx512m", "-cp"])
-        .arg(&tools.compiler_jar)
-        .args([
-            "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
-            "-no-stdlib",
-            "-no-reflect",
-            "-jvm-target",
-            "17",
-            "-cp",
-            &cp_parts.join(sep),
-            "-d",
-        ])
-        .arg(out_jar)
-        .args(sources);
+    cmd.args([
+        "-XX:TieredStopAtLevel=1",
+        "-XX:ReservedCodeCacheSize=256m",
+        "-Xmx512m",
+        "-cp",
+    ])
+    .arg(&tools.compiler_jar)
+    .args([
+        "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+        "-no-stdlib",
+        "-no-reflect",
+        "-jvm-target",
+        "17",
+        "-cp",
+        &cp_parts.join(sep),
+        "-d",
+    ])
+    .arg(out_jar)
+    .args(sources);
     run(cmd, "compile fixture Maven jar").unwrap();
 }
 

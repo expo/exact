@@ -151,3 +151,37 @@ fn an_app_links_file_sizes_and_times_in_either_order() {
         assert!(crate::plan_uses_format_hours(&plan), "{source}");
     }
 }
+
+#[test]
+fn only_a_plan_that_shares_shapes_or_can_be_replaced_links_their_reader() {
+    use exact_plan::code_links::{header, Archive, CODE_SHAPES};
+    // 40 long bodies of one shape, or 40 of 40 shapes. Both have over 64 KiB of code.
+    let app = |alike: bool| {
+        let actions: String = (0..40)
+            .map(|i| {
+                let arms = (0..if alike { 90 } else { 50 + i })
+                    .map(|arm| format!("(n > {arm} ? n + {i} : {arm})"));
+                let sum = arms.collect::<Vec<_>>().join(" + ");
+                format!("  action a{i}:\n    n = {sum}\n")
+            })
+            .collect();
+        let source =
+            format!("component App:\n  state n = 1\n{actions}  view:\n    text `${{n}}`\n");
+        let mut plan = contract::compile(&source).unwrap();
+        plan.share_code_shapes();
+        plan
+    };
+    for alike in [false, true] {
+        let plan = app(alike);
+        assert!(plan.code_len() > 64 * 1024 && plan.shares_code_shapes() == alike);
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert!(links.starts_with(header(true)));
+        assert_eq!(links.contains(CODE_SHAPES), alike);
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(Archive::parse(&archive).unwrap().links(CODE_SHAPES), alike);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(CODE_SHAPES).count(), 1);
+        let edited = emit_uikit_development(&plan, false, false, true, false).unwrap();
+        assert_eq!(edited.matches(CODE_SHAPES).count(), 1);
+    }
+}

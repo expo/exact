@@ -135,7 +135,7 @@ impl Spot {
         }
         let on = self.stops && self.widget.is_mapped() && self.widget.is_sensitive();
         let takes = || match self.holds {
-            true => self.widget.is_focusable(),
+            true => native::front(&self.widget).is_focusable(),
             false => within(&self.widget),
         };
         on && !native::concealed(&self.widget) && takes()
@@ -327,7 +327,7 @@ impl Groups {
         // The focus of a field is in the text inside it.
         let listed = focus.iter().flat_map(around).find_map(|w| {
             let at = order.iter().rposition(|spot| spot.widget == w)?;
-            Some((at, focus.as_ref() == Some(&w)))
+            Some((at, focus.as_ref() == Some(native::front(&w))))
         });
         let (mut before, mut after) = (order.len(), 0);
         if let Some((at, own)) = listed {
@@ -396,10 +396,14 @@ fn walk<'a>(
     let mut entered = Vec::new();
     for spot in spots.filter(|spot| spot.stops) {
         let Spot { widget, holds, .. } = spot;
-        if !widget.is_mapped() || passed.contains(widget) || native::concealed(widget) {
+        if !widget.is_mapped()
+            || passed.contains(native::front(widget))
+            || native::concealed(widget)
+        {
             continue;
         }
-        let here = on.filter(|(w, _)| *w == widget || !holds && w.is_ancestor(widget));
+        let here =
+            on.filter(|(w, _)| *w == native::front(widget) || !holds && w.is_ancestor(widget));
         // The walk can start inside a scroller, and then meets it only once.
         let empty = || {
             !on.is_some_and(|(w, _)| w.is_ancestor(widget))
@@ -414,7 +418,7 @@ fn walk<'a>(
             entered.push(widget);
             false
         } else {
-            widget.is_focusable() && widget.grab_focus()
+            native::front(&widget).is_focusable() && widget.grab_focus()
         };
         if taken {
             // GTK scrolls over several frames, and a row out of view cannot be lifted.

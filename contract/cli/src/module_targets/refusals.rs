@@ -302,13 +302,6 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         site: |sites| sites.access_actions,
         message: "cannot offer another button's press on an element. Remove `aria-actions`. The buttons it names stay available on their own",
     },
-    // GTK tells AT-SPI of one action on a button, its click. The entry above refuses tvOS.
-    AppleOnly {
-        hosts: (&["web", "ios", "macos", "android", "windows", "tvos"], "a web, iOS, macOS, Android or Windows"),
-        used: exact_core_plan::pressed_access_actions,
-        site: |sites| sites.pressed_access_actions,
-        message: "cannot offer another button's press on an element that has its own `press` or `href`. Move `aria-actions` to a `text` or a merged group beside it",
-    },
     AppleOnly {
         hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::access_details,

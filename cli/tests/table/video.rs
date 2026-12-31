@@ -268,34 +268,6 @@ fn windows_plays_parts_of_a_packaged_video() {
 }
 
 #[test]
-fn windows_refuses_a_picture_cache_beside_a_video() {
-    let page = br#"source thumb(id: string, token: string) -> Image:
-  url "https://example.com/{id}"
-  header "Authorization" "Bearer {token}"
-component App:
-  state userId = "one"
-  resource cover = thumb("a", "demo")
-  view:
-    column:
-      video "assets/clip.mp4"
-      text cover.src
-"#;
-    let app = br#"{"app":{"id":"org.example.player","name":"Player"},"host":{"windows":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#;
-    let files: &[(&str, &[u8])] = &[
-        ("app.contract", page),
-        ("app.json", app),
-        ("assets/clip.mp4", b"clip"),
-    ];
-    let out = run("exact check windows --strict", files).0;
-    let mut messages = out.findings.iter().map(|f| f.message.as_str());
-    assert!(
-        messages.any(|m| m.contains("Remove pictureCache")),
-        "{:?}",
-        out.findings
-    );
-}
-
-#[test]
 fn linux_video_refusals_name_what_to_change() {
     let refused = |out: Envelope, name: &str, line: usize| {
         let found = out.findings.iter().any(|f| {

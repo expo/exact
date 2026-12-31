@@ -95,6 +95,8 @@ macro_rules! instruction_traps {
             Constraint(&'static str),
             /// The evaluator's reason for refusing a body on first entry to an arm.
             ArmBindings(String),
+            /// The language whose message table failed on first lookup.
+            InvalidCatalog(String),
             /// A row's initializer left its slot a value the slot does not hold: a number that
             /// is not finite when the value is otherwise of the slot's type, else another kind.
             SlotValue {
@@ -243,6 +245,9 @@ impl Trap {
         match self {
             Self::Question { cause, .. } => cause.message(plan),
             Self::Constraint(message) => (*message).to_owned(),
+            Self::InvalidCatalog(tag) => {
+                format!("Invalid language table `{tag}`. Rebuild the plan.")
+            }
             Self::ArmBindings(reason) => format!(
                 "regions.arm-bindings. Rebuild the plan and its evaluator together ({reason})."
             ),
