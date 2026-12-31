@@ -43,9 +43,11 @@ ring = { version = "0.17", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
 rustls-platform-verifier = { version = "0.7", optional = true }
 exact-fs = { path = "../../fs", optional = true }
+exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-library-session = { path = "../../app-library/session", optional = true }
 exact-service-http = { path = "../../services/http", optional = true }
+exact-service-secrets = { path = "../../services/secrets", optional = true }
 sha2 = { version = "0.10", optional = true }
 exact-js-value = { path = "../../js/value", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
@@ -324,8 +326,12 @@ app-code-http = ["app-code", "exact-library-session/http", "dep:exact-service-ht
 app-code-direct = ["app-code", "script-worker", "exact-js-ibex/direct", "exact-linux-api?/script-app-code"]
 # Send what app.ts asks of `exact:http` (LLP 1209.001 D1).
 app-http = ["script-worker", "http-tls", "dep:exact-fs", "exact-service-http/reply-files"]
+# Keep one realm of app.ts for each window, with its requests, WebSockets and secrets (LLP 1192 D1).
+data-actor = ["app-http", "socket-streams", "dep:exact-js-api", "dep:exact-secrets", "dep:exact-service-secrets", "exact-service-secrets/leased-backend", "dep:sha2"]
 script = ["commands", "exact-linux-api/script", "script-worker"]
 script-http = ["script", "app-http"]
+# The window of an app with `dataActor`, whose secrets are in the desktop keyring.
+script-actor = ["script-http", "data-actor", "exact-linux-api/data-actor", "exact-secrets/linux-service"]
 desktop-app-code = ["commands", "app-code", "exact-linux-api/app-code"]
 desktop-app-code-http = ["desktop-app-code", "app-code-http"]
 desktop-script-app-code = ["desktop-app-code", "script", "app-code-direct", "exact-linux-api/script-app-code"]
@@ -410,6 +416,12 @@ test = false
 name = "exact-linux-script-transfer"
 path = "src/script_transfer_main.rs"
 required-features = ["script", "transfers"]
+test = false
+
+[[bin]]
+name = "exact-linux-script-actor"
+path = "src/script_actor_main.rs"
+required-features = ["script-actor"]
 test = false
 
 [[bin]]

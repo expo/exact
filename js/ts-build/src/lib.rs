@@ -503,7 +503,7 @@ fn build_staged(
         if !publication.actor() {
             return Err(BuildError::new(
                 "contract-ts-admission",
-                "Use `exact:fetch` inside a dataActor source in a standalone Apple development app. For a complete response in a mutation, import `exact:http`.",
+                "Use `exact:fetch` inside a dataActor source, in a Linux app or a standalone Apple development app. For a complete response in a mutation, import `exact:http`.",
             ));
         }
         fs::write(
