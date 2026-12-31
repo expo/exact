@@ -2226,22 +2226,22 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK
 windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
-web = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
+web = { status = "works" }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
@@ -2327,22 +2327,22 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK
 windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
-web = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
+web = { status = "works" }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
@@ -2436,21 +2436,21 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK
 windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
@@ -2545,22 +2545,22 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK
 windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
-web = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
+web = { status = "works" }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
@@ -2650,21 +2650,21 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK
 windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
-watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
@@ -2755,22 +2755,22 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for stream
 windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
-macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
-ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
-watchos = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming HTTP replies are not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
-android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
-web = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
+android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
+web = { status = "works" }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
@@ -2864,22 +2864,22 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for stream
 windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
-macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
-ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
-watchos = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for streaming uploads and file transfers are not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
-android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
-web = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
+android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
+web = { status = "works" }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
@@ -2977,21 +2977,21 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for backgr
 windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for background HTTP transfers is not written yet; use app.rs or app.c." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
-macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
-ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
-watchos = { status = "gap", date = "2026-12-30", reason = "Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for background HTTP transfers are not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
-android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
+android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
@@ -3086,22 +3086,22 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for WebSoc
 windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for WebSockets is not written yet; use app.rs or app.c." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
-macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
-ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
-watchos = { status = "gap", date = "2026-12-30", reason = "Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
+ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_sockets_tests.rs::live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_backpressure_and_100_sockets"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for WebSockets are not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
-android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
-web = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
+android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
+web = { status = "works" }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
@@ -3191,21 +3191,21 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood helper for raw TC
 windows = { status = "gap", date = "2026-12-30", reason = "Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs." }
-macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs." }
-ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs." }
-watchos = { status = "gap", date = "2026-12-30", reason = "Swift helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_suite_rows_pass_hostless_and_web"] }
+ios = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_suite_rows_pass_hostless_and_web"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS tests for raw TCP and UDP sockets are not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
-android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for raw TCP and UDP sockets is not written yet; use the C ABI records directly or app.rs." }
+android = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_suite_rows_pass_hostless_and_web"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
@@ -4003,22 +4003,22 @@ linux = { status = "gap", date = "2026-12-31", reason = "Blood device package bi
 windows = { status = "gap", date = "2026-12-31", reason = "Blood device package bindings are owned by the Blood language lane." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-31", reason = "Swift device package bindings are owned by the Swift language lane." }
-macos = { status = "gap", date = "2026-12-31", reason = "Swift device package bindings are owned by the Swift language lane." }
-ios = { status = "gap", date = "2026-12-31", reason = "Swift device package bindings are owned by the Swift language lane." }
-watchos = { status = "gap", date = "2026-12-31", reason = "Swift device package bindings are owned by the Swift language lane." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS device package dispatch for compiled app code is not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin device package bindings are owned by the Kotlin language lane." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "gap", date = "2026-12-31", reason = "Kotlin device package bindings are owned by the Kotlin language lane." }
-web = { status = "gap", date = "2026-12-31", reason = "Kotlin device package bindings are owned by the Kotlin language lane." }
+android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5c_packages_platform_cancel_streams_and_refresh", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
+web = { status = "works" }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
@@ -4209,22 +4209,22 @@ linux = { status = "gap", date = "2026-12-31", reason = "Blood streams SDK is ow
 windows = { status = "gap", date = "2026-12-31", reason = "Blood streams SDK is owned by the Blood language lane." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-31", reason = "Swift streams SDK is owned by the Swift language lane." }
-macos = { status = "gap", date = "2026-12-31", reason = "Swift streams SDK is owned by the Swift language lane." }
-ios = { status = "gap", date = "2026-12-31", reason = "Swift streams SDK is owned by the Swift language lane." }
-watchos = { status = "gap", date = "2026-12-31", reason = "Swift streams SDK is owned by the Swift language lane." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin streams SDK is owned by the Kotlin language lane." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "gap", date = "2026-12-31", reason = "Kotlin streams SDK is owned by the Kotlin language lane." }
-web = { status = "gap", date = "2026-12-31", reason = "Kotlin streams SDK is owned by the Kotlin language lane." }
+android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5c_packages_platform_cancel_streams_and_refresh", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
+web = { status = "works" }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
@@ -4310,21 +4310,21 @@ linux = { status = "gap", date = "2026-12-31", reason = "Blood refresh SDK is ow
 windows = { status = "gap", date = "2026-12-31", reason = "Blood refresh SDK is owned by the Blood language lane." }
 
 [capability.cells.swift]
-hostless = { status = "gap", date = "2026-12-31", reason = "Swift refresh SDK is owned by the Swift language lane." }
-macos = { status = "gap", date = "2026-12-31", reason = "Swift refresh SDK is owned by the Swift language lane." }
-ios = { status = "gap", date = "2026-12-31", reason = "Swift refresh SDK is owned by the Swift language lane." }
-watchos = { status = "gap", date = "2026-12-31", reason = "Swift refresh SDK is owned by the Swift language lane." }
+hostless = { status = "works" }
+macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS resource refresh for compiled app code is not wired yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin refresh SDK is owned by the Kotlin language lane." }
+hostless = { status = "works" }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "gap", date = "2026-12-31", reason = "Kotlin refresh SDK is owned by the Kotlin language lane." }
-web = { status = "gap", date = "2026-12-31", reason = "Kotlin refresh SDK is owned by the Kotlin language lane." }
+android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5c_packages_platform_cancel_streams_and_refresh", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
+web = { status = "works" }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }

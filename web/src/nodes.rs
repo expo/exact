@@ -5,8 +5,7 @@ use exact_plan::{EventKind, NodesRow, Opcode};
 
 pub(crate) const SVG: &str = "http://www.w3.org/2000/svg";
 pub(crate) const HTML: &str = "http://www.w3.org/1999/xhtml";
-/// The box of a video with a list of cuts. The page's script puts the `video` elements that take turns
-/// into its shadow.
+/// The box of a video whose parts can play on separate elements in its shadow.
 pub(crate) const CUTS: &str = "exact-video";
 const SELECT_ROLE: &str = "combobox";
 pub(crate) const FILE_INPUT: &str =
@@ -514,6 +513,7 @@ pub(crate) struct LiveRows {
     pub image: bool,
     pub media: bool,
     pub needs_href: bool,
+    pub clears_href: bool,
     pub shortcuts: bool,
     pub motion: bool,
     pub exits: bool,
@@ -546,6 +546,7 @@ impl LiveRows {
             image: self.has_image() && other.has_image(),
             media: self.media && other.media,
             needs_href: self.needs_href && other.needs_href,
+            clears_href: self.clears_href && other.clears_href,
             shortcuts: self.shortcuts && other.shortcuts,
             motion: self.motion && other.motion,
             exits: self.exits && other.exits,
@@ -562,6 +563,7 @@ impl LiveRows {
         self.image |= other.image;
         self.media |= other.media;
         self.needs_href |= other.needs_href;
+        self.clears_href |= other.clears_href;
         self.shortcuts |= other.shortcuts;
         self.motion |= other.motion;
         self.exits |= other.exits;
@@ -716,6 +718,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
                     || crate::press_keys::auto_index(plan, site)
                     || super::props::literal(plan, site, PropId::Type).as_deref() == Some("select"))
         }
+        Some(PropId::Href) => plan.facts.live_rows.borrow().clears_href,
         Some(PropId::SemanticTag) => crate::grouped::part(plan, site).optional_header.is_some(),
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
         Some(id) if id.widget_aria().is_some() => !widget_literal(plan, b.expr),
@@ -877,6 +880,9 @@ pub(crate) fn plan_element_in(
         && crate::plan::first_style(plan, node, exact_kernel_style::StyleId::TintColor).is_some()
     {
         return Err(super::props::RASTER_TINT.into());
+    }
+    if crate::media::jumps(plan, node) {
+        return Ok((CUTS.into(), HTML));
     }
     if crate::preview::managed(plan, node) {
         return Ok(("exact-preview".into(), HTML));

@@ -116,7 +116,7 @@ impl WindowState {
         old.extend(self.parked.drain());
         let focused = old
             .iter()
-            .find_map(|(t, n)| n.widget.has_focus().then_some(*t));
+            .find_map(|(t, n)| native::front(&n.widget).has_focus().then_some(*t));
         let mut focus = None;
         let mut held = None;
         let mut autofocus = Vec::new();
@@ -216,7 +216,7 @@ impl WindowState {
                 if popup {
                     self.layers.mount(&frame.layers, &new.widget, target);
                 } else if ready.is_none() {
-                    if new.widget.is::<Button>() {
+                    if native::button(&new.widget).is_some() {
                         attach_button = true;
                     } else {
                         let parent = self.container(c.parent, c.modal, in_sidebar);
@@ -413,6 +413,7 @@ impl WindowState {
         }
         details::relate(&mut self.details, frame.details, &self.widgets);
         self.actions.show(frame.actions, &self.widgets);
+        self.active.show(frame.active, &self.widgets);
         let folded = frame.folded;
         // The focus in content that closes goes to the button that opens it again.
         let opener = gtk4::prelude::GtkWindowExt::focus(&self.window)

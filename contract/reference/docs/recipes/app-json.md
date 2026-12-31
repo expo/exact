@@ -10,7 +10,7 @@
   "modules": ["waveform-view"],
   "audio_session": "playback",
   "icons": [{ "src": "assets/icon-1024.png", "purpose": "any maskable" }],
-  "protocol_handlers": [{ "protocol": "sample", "url": "/p/%s" }]
+  "protocol_handlers": [{ "protocol": "sample", "url": "/p?url=%s" }]
 }
 ```
 
@@ -29,9 +29,11 @@
 - **`background_color`** `"#1a1040"`: the iOS launch screen's color. An app that follows
   the device adds `"color_scheme_dark": { "background_color": "#0b0620" }` for dark mode.
 - **`host.ios.icon`** `"art/App.icon"`: an Icon Composer `.icon`; dark icons are `color_scheme_dark.icons`.
-- **`protocol_handlers`**: `sample://p/abc` is `/p/sample%3A%2F%2Fp%2Fabc` (whole at `%s`).
-  Cold, it opens in its route's tab (declare `p "/p/:d"`); running, `go` pushes it on the
-  selected tab, `open` on its route's (`vocab navigate`).
+- **`protocol_handlers`**: `sample://p/abc` opens `/p?url=sample%3A%2F%2Fp%2Fabc`.
+  Declare `p "/p" ?url: string identity` so each incoming URL has its own visit.
+  Put `%s` in the query because a path parameter cannot contain a slash.
+  At launch the route opens in its own tab. While the app runs, `go` pushes it on the
+  selected tab and `open` uses the route's tab (`vocab navigate`).
 - **Other keys:** `userInterfaceStyle` (`dark`/`light`), `categories` (store, Game Mode),
   `data` (`data-*` words a hatch reads), `forma` (design file),
   `typescript.sources` (outside directories `app.ts` imports), `commands` (app helper

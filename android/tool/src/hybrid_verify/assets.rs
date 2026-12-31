@@ -21,6 +21,7 @@ pub(crate) fn is_host_asset(entry: &str) -> bool {
         INVENTORY,
         MODULES,
         KEEP,
+        crate::app_code_aars::RECEIPT_ASSET,
         NOTICES,
         delivery::BOOTSTRAP,
         delivery::EMBEDDED,
@@ -103,7 +104,21 @@ pub(super) fn check<T>(
     receipt: Option<&[u8]>,
     read: impl Fn(T, &mut Sha256) -> Result<()>,
 ) -> Result<()> {
+    check_with_extra(found, receipt, None, read)
+}
+
+pub(super) fn check_with_extra<T>(
+    found: BTreeMap<&str, T>,
+    receipt: Option<&[u8]>,
+    extra: Option<&BTreeMap<String, String>>,
+    read: impl Fn(T, &mut Sha256) -> Result<()>,
+) -> Result<()> {
     let mut selected = native_views::packaged(receipt, true)?;
+    if let Some(more) = extra {
+        for (k, v) in more {
+            selected.insert(k.clone(), v.clone());
+        }
+    }
     for (name, asset) in found {
         let mut hash = Sha256::new();
         let digest = selected.remove(name);

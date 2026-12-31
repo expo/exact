@@ -16,6 +16,12 @@ fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> Strin
     } else {
         lists
     };
+    #[cfg(feature = "picture-cache")]
+    let lists = if _runner == Runner::PictureCache {
+        format!("{lists}writes beside kept pictures")
+    } else {
+        lists
+    };
     Sha256::digest(lists)[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -27,6 +33,7 @@ fn runners_that_lack_a_rule_have_a_different_protocol() {
     for rule in [
         "setMode",
         "hover records",
+        "drags with pan",
         "popover panels and submenus",
         "a color input and a select in showPicker, and showPicker from a key",
         "toggle on a popover",
@@ -43,5 +50,17 @@ fn runners_that_lack_a_rule_have_a_different_protocol() {
                 );
             }
         }
+    }
+}
+
+/// A program that refuses writes beside kept pictures is from another version.
+#[cfg(feature = "picture-cache")]
+#[test]
+fn the_program_that_keeps_pictures_names_the_writes_it_takes() {
+    for decorations in [false, true] {
+        assert_ne!(
+            digest(Runner::PictureCache, decorations),
+            digest(Runner::Standard, decorations)
+        );
     }
 }

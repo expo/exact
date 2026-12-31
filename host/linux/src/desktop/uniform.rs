@@ -1010,12 +1010,13 @@ impl Stage {
             let Some(widget) = widget(node) else {
                 continue;
             };
+            let front = native::front(&widget);
             let old = before.remove(&node);
             let element = match old {
-                Some(old) if old.widget.upgrade().as_ref() == Some(&widget) => old,
+                Some(old) if old.widget.upgrade().as_ref() == Some(front) => old,
                 old => {
                     old.into_iter().for_each(Element::close);
-                    Element::of(&widget, self)
+                    Element::of(front, self)
                 }
             };
             elements.insert(node, element);

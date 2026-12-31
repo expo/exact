@@ -437,29 +437,34 @@ impl Sources for Standard {
         plan: &Plan,
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Option<Box<dyn exact_windows::Http>>, String> {
-        #[cfg(feature = "picture-cache")]
-        if let Some(cache) = self
-            .app
-            .as_ref()
-            .and_then(|app| app.picture_cache.as_deref())
-        {
-            let kept = self.kept.as_ref().ok_or("the app has no folder")?;
-            let root = kept.folder.path.join("pictures");
-            return Ok(Some(Box::new(exact_windows::Reads::cached(
-                root,
-                cache.clone(),
-            )?)));
-        }
         let local = self.app.as_ref().and_then(|app| app.local.clone());
-        if local.is_none() && !writes(plan) {
+        #[cfg(feature = "picture-cache")]
+        let pictures = self.app.as_ref().and_then(|a| a.picture_cache.as_deref());
+        #[cfg(feature = "picture-cache")]
+        let stored = pictures.is_some();
+        #[cfg(not(feature = "picture-cache"))]
+        let stored = false;
+        if local.is_none() && !stored && !writes(plan) {
             return Ok(None);
         }
         let kept = self.kept.as_ref().ok_or("the app has no folder")?;
+        #[cfg(feature = "picture-cache")]
+        let pictures = pictures.map(|policy| (kept.folder.path.join("pictures"), policy.clone()));
+        #[cfg(feature = "picture-cache")]
+        if let Some((root, policy)) = pictures.clone().filter(|_| !writes(plan)) {
+            let reads = exact_windows::Reads::cached(root, policy)?;
+            return Ok(Some(Box::new(reads)));
+        }
         if let Some(local) = local {
             let rows = Box::new(kept.folder.entry("rows"));
             return Ok(Some(Box::new(exact_windows::Local::over(rows, local)?)));
         }
-        let service = exact_windows::Service::over(Box::new(kept.folder.entry("write")), plan)?;
+        #[cfg_attr(not(feature = "picture-cache"), allow(unused_mut))]
+        let mut service = exact_windows::Service::over(Box::new(kept.folder.entry("write")), plan)?;
+        #[cfg(feature = "picture-cache")]
+        if let Some((root, policy)) = pictures {
+            service.keep_pictures(root, policy)?;
+        }
         let (notify, answered) = (kept.notify, wake.clone());
         let notice = move |notice: exact_windows::Notice| {
             let answered = answered.clone();

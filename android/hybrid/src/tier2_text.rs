@@ -128,7 +128,13 @@ pub fn install_with_bridge<B: AndroidShaperBridge + 'static>(
     engine.set_tier2_shaper_attach(
         Box::new(move || {
             let s: Rc<RefCell<dyn Shaper>> = for_driver.clone();
-            Box::new(move |driver| exact_core_layout::attach_shaper(driver, s))
+            Box::new(move |driver| {
+                let driver = exact_core_layout::attach_shaper(driver, s)?;
+                // The renderer paints behind the words of an element.
+                #[cfg(feature = "uniform")]
+                let driver = exact_core_layout::with_run_fragments(driver)?;
+                Ok(driver)
+            })
         }),
         Box::new(ops),
     );

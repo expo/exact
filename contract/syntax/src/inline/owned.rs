@@ -274,6 +274,13 @@ pub(super) struct Copies {
     over: bool,
 }
 
+impl Copies {
+    /// Each copied fill with its copies so far, in no order.
+    pub(super) fn copied(&self) -> impl Iterator<Item = (crate::Span, usize)> + '_ {
+        self.copies.iter().map(|(&span, &copies)| (span, copies))
+    }
+}
+
 /// The components whose calls hold the node at `span`, from the outside in.
 fn calls_around<'a>(nodes: &'a [Node], span: crate::Span, calls: &mut Vec<&'a str>) -> bool {
     nodes.iter().any(|node| {

@@ -233,6 +233,8 @@ pub enum DirectReturnIr {
         stride: usize,
         has_null_mask: bool,
     },
+    Unit,
+    String,
 }
 
 /// One exported synchronous direct function (`exact:app`).
@@ -521,6 +523,8 @@ pub fn build(
                     has_null_mask: laid.has_null_mask,
                 }
             }
+            DirectReturn::Unit => DirectReturnIr::Unit,
+            DirectReturn::String => DirectReturnIr::String,
         };
         direct_functions.push(DirectFnIr {
             name: func.name.clone(),

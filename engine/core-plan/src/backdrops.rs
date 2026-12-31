@@ -9,8 +9,8 @@ use {
     exact_plan::{NodesRow, Opcode, StrId},
 };
 
-const COLOR: &str = "exact-backdrop-color";
-const FILTER: &str = "exact-backdrop-filter";
+pub(crate) const COLOR: &str = "exact-backdrop-color";
+pub(crate) const FILTER: &str = "exact-backdrop-filter";
 
 /// A dialog's backdrop without any other dataset entries.
 #[cfg(not(exact_core_no_std))]

@@ -23,3 +23,35 @@ fn only_a_spinbutton_that_takes_the_arrow_keys_has_a_value() {
         }
     }
 }
+
+#[test]
+fn a_button_says_only_whether_tab_stops_at_it() {
+    let check = |element: &str, tab: &str| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 1\n  state on = false\n  action turn:\n    n = 1 - n\n  view:\n    {element} tabindex={tab}\n"
+        ))
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let checked = exact_linux_api::describe(root.path(), &plan, false);
+        checked.map(drop).map_err(|e| e.to_string())
+    };
+    let button = "button \"Turn\" press=turn";
+    for tab in ["0", "-1", "(n == 1 ? 0 : -1)"] {
+        assert_eq!(check(button, tab), Ok(()), "{tab}");
+    }
+    let toggle = "input type=\"checkbox\" aria-label=\"On\" bind=on";
+    let progress = "progress value=0.5 aria-label=\"Done\"";
+    for (element, tab) in [
+        (button, "2"),
+        (button, "-2"),
+        (button, "n"),
+        (toggle, "-1"),
+        (progress, "0"),
+    ] {
+        let refusal = check(element, tab).unwrap_err();
+        assert!(
+            refusal.contains("`0` or `-1` on a button"),
+            "{element} {tab}: {refusal}"
+        );
+    }
+}

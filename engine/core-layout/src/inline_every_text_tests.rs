@@ -3,11 +3,22 @@ use super::{ellipsis::ONE_LINE, *};
 use exact_core::style_ir::{Direction, Language, StyleOperand, StylePropId as P, StyleValue as V};
 use exact_scene::exgl::ExglDocument;
 
-/// Each glyph is as wide as its font is large.
+/// Each glyph is as wide as its font is large, until `LETTERS` changes.
 struct Every;
 
+std::thread_local! {
+    /// The advance and the height of a letter, in parts of its font's size.
+    static LETTERS: core::cell::Cell<[f32; 2]> = const { core::cell::Cell::new([1.; 2]) };
+}
+
 fn of(font: FontId) -> DeterministicShaper {
-    DeterministicShaper { em: font.size() }
+    letters(font, 0)
+}
+
+fn letters(font: FontId, side: usize) -> DeterministicShaper {
+    DeterministicShaper {
+        em: font.size() * LETTERS.get()[side],
+    }
 }
 
 impl Shaper for Every {
@@ -15,7 +26,7 @@ impl Shaper for Every {
         of(req.font).shape(req)
     }
     fn metrics(&mut self, font: FontId) -> FontMetrics {
-        of(font).metrics(font)
+        letters(font, 1).metrics(font)
     }
     fn fallback(
         &mut self,
@@ -448,6 +459,139 @@ fn a_text_that_shrinks_has_lines_of_glyphs_at_the_size_that_fits() {
         })
         .unwrap();
     assert_eq!(lines(&session, slot), before);
+}
+
+/// A text can lose its trim or the room between its lines in the edit that lets it shrink.
+#[test]
+fn a_text_with_rare_lines_begins_to_shrink() {
+    let shaper = Rc::new(RefCell::new(Every));
+    let driver = crate::with_text_fit(driver_all_with_inline(shaper)).unwrap();
+    let mut session = exact_core::CoreSession::new(1);
+    session.set_layout_driver(Some(driver));
+    let space = Constraints::new(165 * 64, 600 * 64);
+    let root = session
+        .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
+        .unwrap();
+    let fit = (P::TEXT_FIT, V::Factor(50_f32.to_bits()));
+    let trim = (P::TEXT_BOX_TRIM, V::Keyword(3));
+    let room = (P::LINE_HEIGHT, V::Length(!(4 * 64)));
+    for style in [vec![trim], vec![room], vec![trim, room]] {
+        let slot = label(&mut session, root, "One two three four", style);
+        for rules in [vec![fit], vec![trim], vec![fit]] {
+            session
+                .turn(|t| t.set_layout_style(slot, text_site(rules.clone())))
+                .unwrap();
+            let new = label(&mut session, root, "One two three four", rules);
+            assert_eq!(lines(&session, slot), lines(&session, new));
+            let [kept, new] = [slot, new].map(|it| session.layout_output(it).unwrap().rect);
+            assert_eq!([kept.width, kept.height], [new.width, new.height]);
+        }
+    }
+}
+
+/// The platform draws a field, so its size stays the platform's.
+#[test]
+fn text_fit_does_not_measure_a_field_by_the_letters_of_the_page() {
+    let shaper = Rc::new(RefCell::new(Every));
+    let driver = crate::with_text_fit(driver_all_with_inline(shaper)).unwrap();
+    let mut session = exact_core::CoreSession::new(1);
+    session.set_layout_driver(Some(driver));
+    let fit = (P::TEXT_FIT, V::Factor(50_f32.to_bits()));
+    for kind in [LayoutKind::Field, LayoutKind::TextArea] {
+        let [plain, fitted] = [vec![], vec![fit]].map(|style| {
+            let space = Constraints::new(400 * 64, 600 * 64);
+            let mounted = session.turn(|t| t.layout_node("", None, kind, space, text_site(style)));
+            session.layout_output(mounted.unwrap()).unwrap().rect
+        });
+        assert_eq!(fitted, plain);
+    }
+}
+
+/// A late font is wider, and a new text size makes the letters larger or smaller. A text that shrinks
+/// or is trimmed has the box and the lines of a new page then, also where a refused turn came between.
+#[test]
+fn a_text_that_shrinks_or_is_trimmed_follows_the_letters_of_the_host() {
+    let fit = (P::TEXT_FIT, V::Factor(50_f32.to_bits()));
+    let trim = (P::TEXT_BOX_TRIM, V::Keyword(3));
+    let styles = [
+        vec![fit],
+        vec![fit, (P::WHITE_SPACE, V::Keyword(2))],
+        vec![fit, (P::LINE_CLAMP, V::Integer(2))],
+        vec![fit, (P::HEIGHT, V::Length(40 * 64))],
+        vec![trim],
+        vec![trim, (P::TEXT_BOX_EDGE, V::Keyword(4))],
+        vec![trim, fit],
+    ];
+    let page = Constraints::new(165 * 64, 600 * 64);
+    let ids = [1, 2, 3].map(|slot| SlotId {
+        slot,
+        generation: 1,
+    });
+    let driver = || {
+        let shaper = Rc::new(RefCell::new(Every));
+        crate::with_text_fit(driver_all_with_inline(shaper)).unwrap()
+    };
+    let shown = |driver: &mut dyn LayoutDriver, boxes: &mut BTreeMap<_, _>| {
+        driver
+            .flush_sync(&TextSource::default(), &mut |delta| {
+                boxes.insert(delta.id, (delta.rect, delta.baseline, delta.shrunk));
+                Ok(())
+            })
+            .unwrap();
+    };
+    for (style, text) in styles
+        .iter()
+        .flat_map(|style| ["Friday", "Wednesday and Thursday"].map(|text| (style, text)))
+    {
+        let (mut session, root) = label_session_with(Every);
+        let slot = label(&mut session, root, text, style.iter().copied());
+        let style = session.computed_style(slot).unwrap().clone();
+        let new = |boxes: &mut _| {
+            let mut driver = driver();
+            driver.begin();
+            let [root, first, second] = ids;
+            let plain = ComputedStyle::default();
+            for (id, parent, kind, style, text, space) in [
+                (root, None, LayoutKind::Container, &plain, "", Some(page)),
+                (first, Some(root), LayoutKind::Text, &style, text, None),
+                (second, Some(root), LayoutKind::Text, &plain, "after", None),
+            ] {
+                assert!(driver.mount(id, parent, kind, style, text, space).unwrap());
+            }
+            shown(&mut *driver, boxes);
+            while !driver.commit() {}
+            driver
+        };
+        for refused in [false, true] {
+            let mut boxes = BTreeMap::new();
+            let mut kept = new(&mut boxes);
+            for (revision, letters) in [[1.5, 1.], [1.25; 2], [0.75; 2], [1.; 2]]
+                .into_iter()
+                .enumerate()
+            {
+                LETTERS.set(letters);
+                let revision = revision as u64 + 1;
+                kept.settle();
+                kept.expect_env_revision(revision);
+                kept.begin();
+                kept.set_env_revision(revision);
+                if refused {
+                    shown(&mut *kept, &mut boxes.clone());
+                    while kept.rollback().is_none() {}
+                    kept.begin();
+                    let words = ["after it", "after"][revision as usize % 2];
+                    assert!(kept.set_text(ids[2], words).unwrap());
+                }
+                shown(&mut *kept, &mut boxes);
+                while !kept.commit() {}
+                let mut expected = BTreeMap::new();
+                let fresh = new(&mut expected);
+                let at = format!("{text} {style:?} {letters:?} {refused}");
+                assert_eq!(boxes[&ids[1]], expected[&ids[1]], "{at}");
+                assert_eq!(kept.glyph_lines(ids[1]), fresh.glyph_lines(ids[1]), "{at}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -1114,6 +1114,7 @@ fn check_with_sites(
     } else {
         std::collections::BTreeSet::new()
     };
+    contract_syntax::progress::phase("check", &[("unexpanded", unexpanded.len())]);
     let (mut expanded, refused) = if !unexpanded.is_empty() {
         contract_syntax::inline::expand_checked_selective(&called, capture_callers, &unexpanded)
     } else if capture_callers {

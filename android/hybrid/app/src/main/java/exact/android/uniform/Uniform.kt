@@ -234,6 +234,8 @@ internal class UniformPage {
     private val still = HashSet<Int>()
     /** Those of them that the host blurs the page behind. */
     private val blurred = HashSet<Int>()
+    /** How many others of them a whole frame can show. */
+    private var slid = 0
     /** What the renderer has of what a pointer changes in the page, for 0, and in each dialog or sheet. */
     private val looks = HashMap<Int, IntArray>()
     private val controls = ControlPictures()
@@ -403,7 +405,7 @@ internal class UniformPage {
         screen.fields.give(view)
         val pulled = if (host.edges.active) host.activeScrollId else 0
         if (pulled != 0) screen.pull(pulled)
-        val news = if (ids.size > still.size) -1 else withControls(host) {
+        val news = if (ids.size > still.size + slid) -1 else withControls(host) {
             UniformNative.whole(
                 view, host.scene.revision, host.width, host.height, density, host.isDarkMode, colour, moves,
                 pulled, screen.pulledX, screen.pulledY, if (screen.shows) screen.due else 0, screen.by, screen.refresh,
@@ -477,11 +479,9 @@ internal class UniformPage {
      */
     fun body(host: ExactCanvasView, canvas: Canvas, node: SceneNode, width: Float, height: Float): Boolean {
         if (IMAGE_FADES && host.scene.showsStandIn(node, known::shows)) return false
-        // The host cuts a hole for these, and draws the poster of a video.
-        if (node.kind == KIND_VIDEO || node.kind == KIND_FRAME || node.kind == KIND_NATIVE_VIEW) return false
         // The host draws an app's canvas, and this what is [inside] it.
         if (APP_SURFACES && node.kind == KIND_SURFACE) return false
-        if (node.isDrawnControl) return false
+        if (node.isHosts) return false
         val leaves = EXIT_MOTION && host.scene.exits.records(node)
         val shares = canvas.isSharePicture
         // The host refuses such a picture.
@@ -728,8 +728,7 @@ internal class UniformPage {
         val scene = host.scene
         ids.clear()
         still.clear()
-        scene.transforms.addStickyTo(ids)
-        host.gestures.forEachMoved { ids.add(it) }
+        slid = 0
         if (HOVER_LOOK && host.hiddenReorderRowId() == 0) host.hover?.forEachMoved { ids.add(it) }
         if (host.gestures.hiddenReorderRowId != 0) ids.add(host.gestures.hiddenReorderRowId)
         if (SHARED_ELEMENTS) scene.shared.forEachHidden(scene) { ids.add(it) }
@@ -747,6 +746,16 @@ internal class UniformPage {
         if (TOGGLES) scene.forEachTurn { ids.add(it.id) }
         if (SLIDERS) scene.slides?.let { ids.add(it.id) }
         if (LAYOUT_MOTION) scene.layoutMotion.forEachNode { if (scene.nodes[it]?.animatingLayout == true) ids.add(it) }
+        if (MATERIAL_BACKDROPS) {
+            blurred.clear()
+            host.primitives.addBlurred(host, blurred)
+            ids.addAll(blurred)
+        }
+        val slides = { id: Int -> if (ids.add(id) && slides(host, id)) slid++ }
+        scene.transforms.forEachSticky(slides)
+        // The renderer gives a box with an animation a surface also while that rests.
+        if (KEYFRAMES) for (id in scene.motionIds) if (scene.nodes[id]?.hasKeyframes == true) slides(id)
+        host.gestures.forEachMoved(slides)
         if (ExactPredictiveBack.ENABLED && host.renderRootOverride == 0) {
             val back = host.predictiveBack?.takeIf { it.isActive }
             for (entry in scene.entries) {
@@ -756,11 +765,6 @@ internal class UniformPage {
                 ) still.add(page.id)
             }
             back?.incomingNodeIds?.forEach { ids.add(it) }
-        }
-        if (MATERIAL_BACKDROPS) {
-            blurred.clear()
-            host.primitives.addBlurred(host, blurred)
-            ids.addAll(blurred)
         }
         if (ids.any { scene.nodes[it] == null }) ids.removeAll { scene.nodes[it] == null }
         val density = host.resources.displayMetrics.density
@@ -775,6 +779,14 @@ internal class UniformPage {
             moves[at++] = if (MATERIAL_BACKDROPS && id in blurred) 0 else node.bgColor
         }
         return moves
+    }
+
+    /** Whether a box is where the layout has it, or only as far from there as it sticks to an edge of its scroller. */
+    private fun slides(host: ExactCanvasView, id: Int): Boolean {
+        val node = host.scene.nodes[id] ?: return false
+        val moved = host.gestureTransform(id)
+        return !node.isHosts && moved.drawnOpacity(node.opacity) >= 1f && !host.scene.transforms.hasAuthoredTransform(id) &&
+            (moved == null || moved.heightOverride.isNaN() && !moved.unfaded().hasNonIdentity())
     }
 
     /** Tells the renderer what colours a pointer changes. A box that [moves] gives has its background from there. */

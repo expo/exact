@@ -3,6 +3,8 @@
 //! session answers the next request. Seeded (LLP 1177.010 W1) with the engine whose panic is
 //! restored, through `EXACT_VERIFY_SEED`. The dispatcher supplies the release binary.
 //! A standalone run may name it with `EXACT_SESSION_BINARY`.
+// The package that owns this file formats it with other settings.
+#[rustfmt::skip]
 #[path = "../../../tools/browser/cargo.rs"]
 mod tools;
 use exact_session::api::{Answer, Code, Op, VerifyRequest};
