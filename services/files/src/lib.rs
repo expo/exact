@@ -12,7 +12,10 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-#[cfg(all(feature = "watch", target_os = "watchos"))]
+#[cfg(all(
+    feature = "watch",
+    any(target_os = "watchos", all(test, target_os = "macos"))
+))]
 mod watchos_kqueue;
 
 /// The app's own directories on this host.
