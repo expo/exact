@@ -60,7 +60,7 @@ pub(crate) fn own_faces(
     Ok(())
 }
 
-fn digest(parts: &[&str]) -> String {
+pub(crate) fn digest(parts: &[&str]) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     parts.iter().for_each(|part| hasher.update(part));
@@ -461,8 +461,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     let faces = plan.facts.embedded_faces.as_ref().map(|faces| {
         // A mount that throws returns nothing to destroy, so it ends itself.
         adapter.push_str(
-            "const __fonts=host.ownerDocument.fonts;\
-try{__faces(host.ownerDocument,routeEmbedAc.signal);",
+            "try{__faces(document,routeEmbedAc.signal);",
         );
         let rules = crate::resource::quote(&faces.rules);
         // A page can mount the app in the document of a frame too, which has fonts of its own.
@@ -577,18 +576,48 @@ function __faces(doc,signal){{\n\
     // A media query outlives the mount, so its listeners end with it.
     let queries = crate::control_emission::pick(
         sanitized_body.contains("__media("),
-        "const __media=q=>{const m=globalThis.matchMedia(q),add=m.addEventListener.bind(m);m.addEventListener=(t,f,o)=>add(t,f,{...Object(o),signal:__sig(o?.signal)});return m;};\n  ",
+        "const __media=q=>{const m=window.matchMedia(q),add=m.addEventListener.bind(m);m.addEventListener=(t,f,o)=>add(t,f,{...Object(o),signal:__sig(o?.signal)});return m;};\n  ",
     );
     // The root of this mount has the window's mode, as `body` has in a page of its own.
     let mode = crate::control_emission::optional(!page.root_mode.is_empty(), || {
         let words = crate::resource::quote(&page.root_mode);
         format!("r.dataset.exactMode={words};")
     });
+    // A frame has classes of its own, and its elements belong to those.
+    let mut classes = String::new();
+    for name in [
+        "CSSAnimation",
+        "CSSStyleSheet",
+        "CSSTransition",
+        "Element",
+        "Event",
+        "HTMLAnchorElement",
+        "HTMLDialogElement",
+        "HTMLFormElement",
+        "Node",
+        "SVGElement",
+    ] {
+        let uses = [format!("instanceof {name}"), format!("new {name}(")];
+        if [&sanitized_body, &adapter]
+            .iter()
+            .any(|code| uses.iter().any(|form| code.contains(form)))
+        {
+            classes.push_str(&format!(",{name}=window.{name}"));
+        }
+    }
+    // The names of anchors are those of the whole tree, so the mount is a scope as a row is one.
+    let anchors = crate::control_emission::pick(
+        crate::css_sheet::named_positions(plan),
+        "container.dataset.exactAnchorRow='';container.style.anchorScope='all';",
+    );
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
+    // The host can stand in a frame, so `document` and `window` are its own in the whole mount.
+    // Another module on the page counts its mounts too, so each starts at a place of its own. The
+    // ids keep the form that `idref` reserves, `ex` and digits.
     let mut out = format!(
         "// Exact3 embedded Web module (LLP 1212.002 D4)\n\
-let __exactInstSeq=0;\n\
+let __exactInstSeq=Math.trunc(Math.random()*1e15);\n\
 const __SHADOW_CSS={shadow_css_json};\n\
 const __LIGHT_CSS={light_css_json};\n\
 const __INITIAL_HTML={initial_html_json};\n\
@@ -598,6 +627,7 @@ const __IDREF_ATTRS=new Set(['aria-actions','aria-details','aria-controls','aria
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
   if(signal?.aborted)return {{url:{unopened},navigate(){{}},destroy(){{}}}};\n\
+  const document=host.ownerDocument,window=document.defaultView??globalThis{classes};\n\
   const routeEmbedInitUrl=String(initialUrl||'/');\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\
@@ -615,7 +645,7 @@ export function mount(host,opts={{}}){{\n\
     sr.appendChild(container);\n\
   }}else{{\n\
     const rootNode=host.getRootNode();\n\
-    const styleHost=rootNode instanceof ShadowRoot?rootNode:(rootNode.querySelector?.('head')||host);\n\
+    const styleHost=rootNode.host?rootNode:(rootNode.querySelector?.('head')||host);\n\
     if(styleHost&&!styleHost.querySelector?.('style[data-exact-scope=\"'+__APP_HASH+'\"]')){{\n\
       const st=document.createElement('style');\n\
       st.setAttribute('data-exact-scope',__APP_HASH);\n\
@@ -625,7 +655,7 @@ export function mount(host,opts={{}}){{\n\
     container=document.createElement('div');\n\
     container.dataset.exactApp=__APP_HASH;\n\
     container.dataset.exactInst=instId;\n\
-    host.appendChild(container);\n\
+    host.appendChild(container);{anchors}\n\
   }}\n\
   const r=container;{mode}\n\
   r.innerHTML=__INITIAL_HTML;\n\
@@ -704,9 +734,11 @@ export function mount(host,opts={{}}){{\n\
         ));
     }
 
-    if plan.facts.embedded_faces.is_some() {
-        // What measures text waits for the fonts of the document that has the rules.
-        out = rewrite_code(&out, &[("document.fonts", "__fonts")])?;
+    // These names alone are those of the page that imports the module.
+    let own = ["innerWidth", "innerHeight", "getSelection("];
+    if own.iter().any(|name| out.contains(name)) {
+        let own = own.map(|name| (name, format!("window.{name}")));
+        out = rewrite_code(&out, &own.each_ref().map(|(from, to)| (*from, to.as_str())))?;
     }
     beside_module(out)
 }

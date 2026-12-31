@@ -1,4 +1,4 @@
-/** The files of an app that stands in another folder than the page, or on another origin. */
+/** The files and names of apps that stand in a page, or in a frame of it, that is not theirs. */
 import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -94,11 +94,59 @@ ${more}`,
 });
 const FITTED = `      text "iiii" font-size=20 font-family="Brand, sans-serif" width=40 text-fit="shrink 25%" testId="fitted"
 `;
+// Each app fades to an opacity of its own and has a menu under a button of its own.
+const named = (label, opacity, colour) => `keyframes fade
+  from opacity=${opacity}
+  to opacity=${opacity}
+
+keyframes gone
+  from opacity=${opacity}
+  to opacity=${opacity}
+
+style Row:
+  :hover:
+    color="${colour}"
+
+component App:
+  state fades = false
+  state said = "nothing"
+  action start:
+    fades = true
+  action open:
+    showModal("panel")
+  action finish:
+    close("panel")
+    said = "closed"
+  view:
+    column:
+      text "Fixed" class=Row animation="fade 100s linear both" testId="fixed"
+      text "Chosen" animation=(fades ? "fade 100s linear both" : "none") testId="chosen"
+      text "${label}" id="name"
+      input id="field" value="" aria-labelledby="name" testId="field"
+      button "Start" press=start
+      button "Open" press=open
+      text said testId="said"
+      button "Menu" popovertarget="menu" anchor-name="--menu" testId="anchor"
+      column id="menu" popover="auto" position-anchor="--menu" position-area="bottom" testId="menu":
+        text "Menu of ${label}"
+      dialog id="panel" aria-label="Panel" testId="panel" -exact-exit-animation="gone 100s linear both":
+        button "Close" press=finish
+`;
+const fits = `component App:
+  view:
+    view width=100 -exact-view-that-fits="horizontal":
+      row width=200 height=20 testId="wide":
+        text "Wide"
+      row width=50 height=20 testId="narrow":
+        text "Narrow"
+`;
 const MONO = 'fonts/exchequer-mono/ExchequerMono-Regular.ttf';
 // The second folder has every character that HTML or CSS could read as its own.
 const FIRST = '/apps/files/v1/', SECOND = "/apps/it's (v2)&copy/";
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
-let root, browser, sites, brands;
+// Two versions of one app, and another app.
+const versions = [['one', 'First', 0.2, 'red'], ['two', 'Second', 0.9, 'blue'], ['other', 'Third', 0.5, 'lime']];
+let root, browser, sites, brands, names;
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'exact-embed-files-'));
   browser = await suiteBrowser(engine);
@@ -107,6 +155,9 @@ beforeAll(async () => {
     [FIRST]: publish('square', brand('red', 'layout/corpus/data/flow-square.ttf')),
     [SECOND]: publish('mono', brand('blue', MONO, FITTED)),
   };
+  const app = (name, id, contract) => publish(name, {'app.json': JSON.stringify({app: {name, id: `org.example.${id}`}}), 'app.contract': contract});
+  names = {'/fits/': app('fits', 'fits', fits)};
+  for (const [name, ...parts] of versions) names[`/${name}/`] = app(name, name === 'other' ? 'other' : 'shop', named(...parts));
 }, 120_000);
 /** Builds the embedded app `name` from its files, and returns the folder of its output. */
 function publish(name, sources) {
@@ -380,3 +431,89 @@ test('an app from a script without an address keeps the root of the page', async
     server.stop(true);
   }
 }, 60_000);
+
+/** Runs `use` in a page beside the apps of `names`. */
+async function beside(use) {
+  const store = serve(names, []), opened = await open(store);
+  try {
+    await use(opened.page);
+    expect(opened.errors).toEqual([]);
+  } finally {
+    await opened.page.context().close();
+    store.stop(true);
+  }
+}
+
+const style = (item, name) => item.evaluate((node, name) => node.ownerDocument.defaultView.getComputedStyle(node)[name], name);
+const box = item => item.evaluate(node => node.getBoundingClientRect().toJSON());
+
+/** Uses each part of an app that the page finds by a name. */
+async function works(place, [, label, opacity, colour]) {
+  const at = id => place.getByTestId(id), faded = async id => Number(await style(at(id), 'opacity'));
+  expect(await faded('fixed')).toBeCloseTo(opacity);
+  await place.getByRole('button', {name: 'Start'}).click();
+  await until(async () => await faded('chosen') < 1, 'the chosen animation');
+  expect(await faded('chosen')).toBeCloseTo(opacity);
+  await at('fixed').hover();
+  const inks = {red: 'rgb(255, 0, 0)', blue: 'rgb(0, 0, 255)', lime: 'rgb(0, 255, 0)'};
+  expect(await style(at('fixed'), 'color')).toBe(inks[colour]);
+  expect(await at('field').evaluate(node => {
+    const tree = node.getRootNode(), found = tree.getElementById(node.getAttribute('aria-labelledby'));
+    return [found.textContent, tree.querySelectorAll(`[id="${node.id}"]`).length];
+  })).toEqual([label, 1]);
+  await at('anchor').click();
+  await at('menu').getByText(`Menu of ${label}`).waitFor();
+  const [anchor, menu] = [await box(at('anchor')), await box(at('menu'))];
+  expect(Math.abs(menu.top - anchor.bottom)).toBeLessThan(2);
+  await at('anchor').click();
+  await at('menu').waitFor({state: 'hidden'});
+  await place.getByRole('button', {name: 'Open'}).click();
+  await at('panel').getByRole('button', {name: 'Close'}).click();
+  await at('said').getByText('closed').waitFor();
+  // The dialog stays for its exit, which holds the opacity of this app.
+  await until(async () => await faded('panel') < 1, 'the exit');
+  expect(await faded('panel')).toBeCloseTo(opacity);
+  await at('panel').evaluate(node => node.getAnimations().forEach(animation => animation.finish()));
+  await at('panel').waitFor({state: 'hidden'});
+}
+
+test('two versions of an app and another app share a page without a shadow root', () => beside(async page => {
+  await page.evaluate(async names => {
+    for (const name of names) {
+      // The page can join its host to the document later.
+      const host = document.createElement('section');
+      (await import(`/${name}/index.js`)).mount(host, {shadow: false});
+      document.body.append(host);
+    }
+  }, versions.map(([name]) => name));
+  const ids = await page.locator('[id]').evaluateAll(all => all.map(node => node.id));
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids.length).toBe(4 * versions.length);
+  for (const [i, version] of versions.entries()) await works(page.locator('section').nth(i), version);
+}), 60_000);
+
+// `inside` puts the host into a shadow root that the frame's page made.
+const mounts = [true, false].flatMap(inside => [true, false].map(shadow => ({inside, shadow})));
+test.each(mounts)('an app stands in a frame: %o', ({inside, shadow}) => beside(async page => {
+  await page.evaluate(async ([name, inside, shadow]) => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    frame.width = frame.height = 400;
+    const doc = frame.contentDocument;
+    const start = async name => {
+      const place = doc.body.appendChild(doc.createElement('section')), host = doc.createElement('div');
+      (inside ? place.attachShadow({mode: 'open'}) : place).append(host);
+      (await import(`/${name}/index.js`)).mount(host, {shadow});
+      return host;
+    };
+    window.hosts = [await start(name), await start('fits')];
+  }, [versions[0][0], inside, shadow]);
+  const frame = page.frameLocator('iframe');
+  await works(frame.locator('section').first(), versions[0]);
+  const shown = id => frame.getByTestId(id).evaluate(node => node.getClientRects().length);
+  expect([await shown('wide'), await shown('narrow')]).toEqual([0, 1]);
+  // Without a shadow root of its own, the app's sheet stands in the tree that holds the host.
+  if (!shadow) expect(await page.evaluate(() => hosts.map(host => {
+    const tree = host.getRootNode();
+    return [...(tree.head ?? tree).children].filter(node => node.matches('style[data-exact-scope]')).length;
+  }))).toEqual(inside ? [1, 1] : [2, 2]);
+}), 60_000);
