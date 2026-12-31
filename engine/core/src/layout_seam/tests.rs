@@ -1056,6 +1056,7 @@ fn check_prepared_mounts(prepend: bool) {
                 vec![
                     node("inner".into(), 2, height(at), vec![]),
                     node("tail".into(), 3, 9, vec![]),
+                    node("copy".into(), 2, height(at), vec![]),
                 ],
             ),
         })
@@ -1085,6 +1086,11 @@ fn check_prepared_mounts(prepend: bool) {
         let mut children = s.collection(id).unwrap().iter();
         let child = children.next().unwrap();
         let tail = children.next().unwrap();
+        let copy = children.next().unwrap();
+        assert_eq!(
+            s.layout.row(copy).unwrap().rect.height,
+            height(i as u32) * 64
+        );
         assert_eq!(s.layout.row(tail).unwrap().rect.height, 9 * 64);
         assert_eq!(s.layout.row(id).unwrap().rect.height, 40 * 64);
         assert_eq!(
@@ -1092,7 +1098,7 @@ fn check_prepared_mounts(prepend: bool) {
             height(i as u32) * 64
         );
     }
-    // One wrapper, two children, the different height and its reversal.
+    // One wrapper, two child styles, the different height and its reversal.
     assert_eq!(s.layout.mount_cascades - before, 5);
     assert_eq!(reads.get(), 5);
 

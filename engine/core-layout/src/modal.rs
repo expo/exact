@@ -240,7 +240,7 @@ impl CoreLayoutDriver {
                 }
             }
         }
-        Ok(())
+        self.refit_canvas(parent)
     }
 
     pub(super) fn dom_offset(&self, slot: SlotId, meta: &NodeMeta) -> LayoutPoint {

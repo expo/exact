@@ -128,7 +128,7 @@ impl Art {
                 for source in exact_linux_api::packaged_sources(plan, domain) {
                     // The app writes the file at run time.
                     if source.starts_with("app:/data/")
-                        && (!plan.modules.is_empty() || exact_core_plan::has_app_sources(plan))
+                        && (crate::needs_modules(plan) || exact_core_plan::has_app_sources(plan))
                     {
                         continue;
                     }

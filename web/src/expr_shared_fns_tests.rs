@@ -913,6 +913,34 @@ component App:
 }
 
 #[test]
+fn an_inline_wrapper_can_start_with_a_shared_address() {
+    let source = format!(
+        r#"{ITEM_ROUTES}
+fn address(id: string) -> string = path("item", id)
+fn pair(id: string, other: string) -> string = address(id) + path("item", other)
+
+component App:
+  state id = "book"
+  state n = 1e21
+  state label = ""
+  action show:
+    label = address(id) + address(id) + pair(id, id) + pair(id, id) + pair(id, `${{n}}`)
+    n = n + 1
+  action edit(value: string):
+    id = value
+  view:
+    column:
+      input value=id input=edit aria-label="Id"
+      button "Show" press=show
+      text label testId="label"
+"#
+    );
+    let html = build(&source).unwrap();
+    assert!(html.contains(".replace('+','%2B')"));
+    assert_eq!(printed(&html, "PathParameter:"), 2);
+}
+
+#[test]
 fn pushes_share_only_calls_with_the_same_list_budget() {
     let source = format!(
         r#"{ITEM_ROUTES}
@@ -1334,4 +1362,20 @@ assert.deepEqual(writes, []);
 assert.throws(south, /IterationLimit/);
 assert.deepEqual(writes, []);"#
     ));
+}
+
+#[test]
+fn a_route_builder_used_by_a_granted_command_is_shared() {
+    let source = ROUTE_BUILDER.replace(
+        "seen = seen.concat([address(photo, id), address(!photo, id)])",
+        "seen = seen.concat([`item ${seen.length}`])\n    copyText(address(!photo, id))",
+    );
+    assert!(build(&source).unwrap_err().contains("clipboard.write"));
+    let manifest =
+        r#"{"app":{"id":"dev.exact.books","name":"Books"},"grants":["clipboard.write"]}"#;
+    let (dir, result) = crate::tests::build_app(manifest, &source, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+    assert_eq!(shared(&html).len(), 1);
+    assert!(html.contains("PathParameter:"));
 }

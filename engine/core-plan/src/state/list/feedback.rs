@@ -381,9 +381,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let within = inside.as_ref().map(|(at, section)| (*at, section));
         let padding = f64::from(self.list_port(slot)?.padding[0]);
         let span = list.span(&index, pos, within)?.map(|edge| edge + padding);
-        let margins = self.row_slot(slot, pos, place).map_or([0.; 2], |row| {
-            self.clearance(row, true, list.options.across())
-        });
+        let margins = self
+            .row_slot(slot, pos, place)
+            .map_or([0.; 2], |row| self.clearance(slot, Some(row)));
         Some((slot, span, self.edges(slot, span, margins)?))
     }
 
@@ -546,9 +546,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let top = top + f64::from(port.padding[0]);
             let height = bottom - top + f64::from(port.padding[0]);
             let Some(offset) = offset else {
-                let margins = mounted(session).map_or([0.; 2], |row| {
-                    session.clearance(row, true, list.options.across())
-                });
+                let margins =
+                    mounted(session).map_or([0.; 2], |row| session.clearance(slot, Some(row)));
                 return session.landing(slot, block, start, [top, top + height], margins);
             };
             if force || index.range_measured(pos..pos + 1) {
@@ -722,6 +721,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 self.core
                     .pending_size_change(id, edge, || index.stale_height(i))
                     && (list.remeasure || PLACES && above(i))
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether a mounted row is laid out at another height than the index has for it.
+    pub(super) fn shows_unmeasured_row(&self, list: &List, index: &SizeIndex) -> bool {
+        let edge = list.options.size_edge();
+        list.mounted.iter().any(|m| match (m.child, m.slot) {
+            (Child::Row(i), Some(id)) => {
+                let frame = self.core.reader_frame(id);
+                frame.map(|frame| f64::from(frame[edge])) != index.height(i)
             }
             _ => false,
         })

@@ -469,10 +469,7 @@ impl super::Forest {
                 key,
                 computed: !matches!(
                     bodies.entry(subject),
-                    Some(ExecBody::Direct(
-                        DirectOp::Slot(_) | DirectOp::Derive(_),
-                        None
-                    ))
+                    Some(ExecBody::Direct(DirectOp::Slot(_) | DirectOp::Derive(_), _))
                 ),
             })
         })?;

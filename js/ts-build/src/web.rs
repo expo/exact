@@ -344,6 +344,7 @@ pub fn bundle_app_sources(
         if http {
             let source = ends(include_str!("web-http.mjs"));
             let source = select(&source, "/*temporary*/", temporary);
+            let source = select(&source, "/*progress*/", snapshot.work.upload_progress);
             let source = select(&source, "/*rust*/", module.is_some()).replace(
                 "__EXACT_UPLOAD_GRANTS__",
                 &upload_grants(&stage)?.to_string(),
