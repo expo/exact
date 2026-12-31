@@ -176,13 +176,11 @@ pub fn install_decoders(page: &mut Standard, names: &[&str]) {
     let (Some(artwork), Some(services)) = (&mut page.artwork, &page.modules) else {
         return;
     };
-    if artwork.folder.is_some() {
-        let mut decoders = Default::default();
-        services.add_decoders(&mut decoders, |slug| names.contains(&slug));
-        if !decoders.is_empty() {
-            let art = std::sync::Arc::make_mut(artwork);
-            art.decoders.get_or_insert_with(Default::default).0 = decoders;
-        }
+    let mut decoders = Default::default();
+    services.add_decoders(&mut decoders, |slug| names.contains(&slug));
+    if !decoders.is_empty() {
+        let art = std::sync::Arc::make_mut(artwork);
+        art.decoders.get_or_insert_with(Default::default).0 = decoders;
     }
 }
 
@@ -353,7 +351,13 @@ pub fn main(
     #[cfg(feature = "provider-images")] decoders: &[&str],
     #[cfg(feature = "surfaces")] digest: [u8; 32],
     #[cfg(all(feature = "portable", feature = "surfaces"))] surface: &[u8],
-    #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
+    #[cfg(any(
+        feature = "clipboard-image",
+        feature = "clipboard-read-image",
+        feature = "clipboard-read-text",
+        feature = "clipboard-rich",
+        feature = "clipboard-kinds"
+    ))]
     _clipboard: &'static [u8],
     #[cfg(feature = "queries")] names: &'static [&'static str],
     #[cfg(feature = "queries")] queries: fn(&App) -> Result<Queries, String>,
@@ -363,23 +367,39 @@ pub fn main(
     #[cfg(not(windows))]
     let folder = |_: &App| None;
     #[cfg(all(
-        any(feature = "clipboard-image", feature = "clipboard-read-image"),
+        any(
+            feature = "clipboard-image",
+            feature = "clipboard-read-image",
+            feature = "clipboard-read-text",
+            feature = "clipboard-rich",
+            feature = "clipboard-kinds"
+        ),
         windows
     ))]
     let load = link_page(
         identity,
-        move |page| {
+        move |_page| {
             let mut linked = packages()?;
-            let art = page.artwork.clone().ok_or("missing clipboard pictures")?;
+            #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
+            let art = _page.artwork.clone().ok_or("missing clipboard pictures")?;
             linked.push(Package::linked(_clipboard, move || {
-                Box::new(exact_windows::clipboard::Pictures::new(art))
+                Box::new(exact_windows::clipboard::ClipboardService::new(
+                    #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
+                    art,
+                ))
             })?);
             Ok(linked)
         },
         folder,
     );
     #[cfg(not(all(
-        any(feature = "clipboard-image", feature = "clipboard-read-image"),
+        any(
+            feature = "clipboard-image",
+            feature = "clipboard-read-image",
+            feature = "clipboard-read-text",
+            feature = "clipboard-rich",
+            feature = "clipboard-kinds"
+        ),
         windows
     )))]
     let load = link(identity, packages, folder);

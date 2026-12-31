@@ -91,6 +91,7 @@ pub(crate) fn runtime(
     let exact = selection.shares || selection.snaps;
     source.push_if(exact, include_str!("../list-window-exact.js"));
     source.push_if(selection.snaps, include_str!("../list-window-snap.js"));
+    source.push_if(selection.leftward, include_str!("../list-window-turn.js"));
     source.push_if(selection.holds_end, include_str!("../list-window-end.js"));
     if selection.lazy {
         source.push_str(include_str!("../list-window-lazy.js"));
@@ -251,6 +252,7 @@ pub(crate) fn runtime(
             "width:'+(state.share?state.pitch-state.gap+'px':'max-content')+';left:'",
         )?;
     }
+    let source = mirrored(source, selection.leftward);
     if development {
         return Ok(source);
     }

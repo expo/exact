@@ -929,9 +929,10 @@ fn verify_folder(
         reject_if!(recorded.is_empty() || !ids.eq(recorded) || release.target != Target::Android =>
             "{MODULES} disagrees with the linked Android providers");
         if let Some(app) = options.app_dir.as_deref() {
-            let expected = native_views::push::record(app, &decoded_plan)?;
-            reject_if!(expected.as_deref() != Some(bytes) =>
-                "{MODULES} disagrees with current Android provider inputs");
+            let now = native_views::push::record(app, &decoded_plan)?;
+            reject_if!(now.as_deref() != Some(bytes) =>
+                "{} changed while the app was built. Build again, and edit its files after the build has ended",
+                native_views::push::changed(&release, now.as_deref()));
         }
         routes = release.protocol_routes;
     } else {

@@ -77,10 +77,11 @@ enum Arrival {
 
 impl Presentation {
     pub(super) fn new(
-        started: Certified,
+        started: impl Into<Certified>,
         #[cfg(feature = "startup-probe")] probe: Arc<Probe>,
         #[cfg(feature = "startup-probe")] probe_wake: ProbeWake,
     ) -> *mut c_void {
+        let started = started.into();
         #[cfg(feature = "startup-probe")]
         let started = {
             let answers = started.answers();
@@ -461,6 +462,41 @@ entry!(exact_origin_view_widget_values(s, names: *const u8, len: usize, text: *m
 
 measured_entries!("exact_origin_view_");
 
+#[cfg(all(feature = "windows", not(feature = "startup-probe")))]
+mod windows {
+    use super::*;
+
+    entry!(exact_origin_view_join(s, id: u64, width: f32, height: f32, font: f32, measure: exact_apple_session::StyledMeasure) -> *mut c_void {
+        let viewport = exact_apple_session::host_viewport(width, height, font);
+        let joined = s.started.join(id, viewport, measure);
+        s.remember(joined).map_or(ptr::null_mut(), Presentation::new)
+    });
+
+    entry!(exact_origin_view_epoch(s) -> u64 { s.started.epoch() });
+
+    #[cfg(exact_host_appkit)]
+    entry!(exact_origin_view_unnamed(s) -> () {
+        s.started.engine.0.engine_mut().set_window_name(String::new());
+    });
+
+    entry!(exact_origin_view_matches_target(s, bytes: *const u8, len: usize) -> bool {
+        read(bytes, len).is_ok_and(|target| {
+            s.started.engine.0.engine().window_target_id(Some(true)).as_deref() == Some(target)
+        })
+    });
+
+    entry!(exact_origin_view_url(s, len: *mut usize) -> *const u8 {
+        s.output = s.started.engine.0.engine().url().into_bytes();
+        *len = s.output.len();
+        s.output.as_ptr()
+    });
+
+    entry!(exact_origin_view_take_window_intent(s, url: *mut *const u8, url_len: *mut usize, target: *mut *const u8, target_len: *mut usize, reuse: *mut bool, epoch: *mut u64) -> u32 {
+        let intent = s.started.engine.0.pop_window_intent();
+        exact_apple_session::window::write_window_intent_out(&mut s.started.io, intent, url, url_len, target, target_len, reuse, epoch)
+    });
+}
+
 entry!(exact_origin_view_open(s, url: *const u8, len: usize) -> bool {
     s.call(|engine| super::clock::open_location(engine, &location(url, len)?)).is_some()
 });
@@ -504,6 +540,9 @@ entry!(exact_origin_view_live_clock(s, now: extern "C" fn() -> f64) -> bool {
         &[Verdict::Accepted],
     )
 });
+
+#[cfg(any(test, feature = "timer"))]
+entry!(exact_origin_view_clock_origin(view) -> f64 { view.clock.base });
 
 #[cfg(any(test, feature = "timer"))]
 entry!(exact_origin_view_deadline(s, now: f64, at: *mut f64, leeway: *mut f64) -> bool {

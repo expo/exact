@@ -969,6 +969,11 @@ fn runtime_for(
         } else {
             edge
         };
+        let edge = if hooks.window_leftward {
+            reach::leftward(&edge)
+        } else {
+            edge
+        };
         out = edge + &out;
         out.push_str("if(row.event[1]==='Edge'){");
         out.push_if(multi, "n._eventRun=row.press;");

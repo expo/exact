@@ -39,6 +39,20 @@ struct Requirements {
     input: bool,
     shown: bool,
     standard_library: bool,
+    account_control: bool,
+    unsupported_event: Option<&'static str>,
+}
+
+impl Requirements {
+    fn include(&mut self, name: &'static str, row: Self) {
+        self.hint |= row.hint;
+        self.input |= row.input;
+        self.shown |= row.shown;
+        self.standard_library |= row.standard_library;
+        if (row.shown || row.input) && !row.account_control {
+            self.unsupported_event.get_or_insert(name);
+        }
+    }
 }
 
 // The flags used to generate Swift links and the template's capability set
@@ -70,6 +84,7 @@ macro_rules! selection_flags {
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
             pub(crate) split_preferences: Vec<(u32, String, bool)>,
+            pub inspector_widths: String,
             pub route_dividers: Vec<(u32, u32, u32, u32)>,
             pub route_heights: Vec<(u32, String)>,
             pub form_widths: Vec<(u32, f64)>,
@@ -176,9 +191,23 @@ macro_rules! selection_flags {
 
             fn requirements(&self) -> Requirements {
                 let mut needs = Requirements::default();
-                $($($(needs.$core_need |= self.archive_plan.$core;)+)?)*
-                $($($(needs.$need |= self.$flag;)+)?)*
+                $($(if self.archive_plan.$core {
+                    needs.include(stringify!($core), Requirements { $($core_need: true,)+ ..Default::default() });
+                })?)*
+                $($(if self.$flag {
+                    needs.include(stringify!($flag), Requirements { $($need: true,)+ ..Default::default() });
+                })?)*
                 needs
+            }
+
+            pub(crate) fn unsupported_account_event(&self) -> Option<&'static str> {
+                if self.textarea_input || self.field_selection || self.document_selection {
+                    return Some("text selection");
+                }
+                if self.mouse_press {
+                    return Some("MouseEvent");
+                }
+                self.requirements().unsupported_event
             }
 
             pub(crate) fn emit_swift_flags(&self, swift: &mut String) {
@@ -195,7 +224,7 @@ macro_rules! selection_flags {
                     text_size_limit: _,
                     // The shared text session is a build choice. Development hosts
                     // and releases with signed updates keep the general readers.
-                    text_root: _, uikit: _, quick: _,
+                    text_root: _, uikit: _, quick: _, mac_updates: _,
                     // `mac_reader` selects the reader of this host.
                     reader: _,
                     queries, mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*
@@ -265,7 +294,7 @@ selection_flags! {
         mac_meter: true from plan.nodes.iter().any(|node|
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
         mac_access_sets: false [hint] from mac_access_sets(plan),
-        list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
+        list_selection: false [input, account_control] from exact_core_plan::lists::uses_selection(plan),
         list_strip: false [input] from exact_core_plan::lists::uses_strip(plan),
         list_pins: false [input] from exact_core_plan::lists::uses_pins(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
@@ -549,7 +578,7 @@ selection_flags! {
             from exact_core_plan::option_groups(plan).next().is_some(),
         option_lines: true => "macosHasOptionLines"
             from exact_core_plan::option_lines(plan).next().is_some(),
-        form_controls: true [shown] derived(base.archive_plan.control_label || plan_uses_form_controls(plan)),
+        form_controls: true [shown, account_control] derived(base.archive_plan.control_label || plan_uses_form_controls(plan)),
         day_picker: true from selection::native(plan, "Date"),
         time_picker: true from selection::native(plan, "Time"),
         date_time_picker: true from selection::native(plan, "DateTimeLocal"),
@@ -761,7 +790,7 @@ selection_flags! {
         changes_swipes: false => "changesSwipes" derived(base.swipes && presentation::changes_swipes(plan)),
         swipe_cues: false derived(base.swipes && presentation::trackpad_swipe_cues(plan)),
         history_swipe: true from handles(plan, &[Historyswipe]),
-        mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.reads_mouse_record()),
+        mouse_press: true [input] => "macMouseValues" from plan.reads_mouse_record(),
         double_clicks: true [shown] from handles(plan, &[Dblclick]),
         context_events: true => "macContextEvents" from plan.takes_event_record(Contextmenu, 0),
         text_menus: true derived(plan.nodes.iter().enumerate().any(|(i, node)| {
@@ -840,8 +869,12 @@ selection_flags! {
 impl SelectedPlan {
     /// Finish archive selection and return the generated links for this plan.
     pub fn core_links(&mut self, plan: &Plan) -> Result<String, crate::MacosAdmissionRefusal> {
+        // The minimal archive was inspected before the build read delivery.json.
+        // A fixed evaluator now needs the product's kind list as well.
         if let Some(links) = self.release_links.take() {
-            return links;
+            if !self.archive_plan.mac_updates || self.archive_plan.any_expression {
+                return links;
+            }
         }
         let mut gaps = Default::default();
         self.archive_plan
@@ -1306,6 +1339,7 @@ pub(crate) fn select_with_modules(
                 .push((split.route.0 + 1, plan.str(route.name).to_owned(), choice));
         }
     }
+    s.inspector_widths = selection::inspector_widths(plan);
     s.route_dividers.extend(
         plan.route_splits
             .iter()

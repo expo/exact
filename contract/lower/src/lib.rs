@@ -107,6 +107,7 @@ mod media;
 mod media_rows;
 mod menu_rows;
 mod menus;
+pub use menus::opposite as opposite_shortcut;
 mod metrics;
 mod module_sources;
 pub mod motion;
@@ -426,6 +427,7 @@ pub(crate) struct Lowerer<'a> {
     /// while lowering a `component_use_frames.slot_arm` fill.
     site_slot_hosts: Vec<u32>,
     parents: scroll_bounds::Parents,
+    shortcut_direction: Option<std::rc::Rc<(Expr, Scope)>>,
     parent_horizontal_flex: Option<bool>,
     /// Where a native button may not be, from the nearest ancestor that says.
     pub(crate) button_context: Option<&'static str>,
@@ -466,6 +468,7 @@ struct Inside {
     menu_parent: Option<menu_rows::Parent>,
     parents: scroll_bounds::Parents,
     nav_place: routes::NavPlace,
+    shortcut_direction: Option<std::rc::Rc<(Expr, Scope)>>,
     horizontal_flex: Option<bool>,
     row_depth: u8,
     site_parent: Option<u32>,
@@ -627,6 +630,7 @@ fn lower_with_sites(
         parent_horizontal_flex: Some(false),
         button_context: None,
         labels: false,
+        shortcut_direction: None,
         sizing_titles: None,
         menu_parent: None,
         nav_place: Default::default(),
@@ -789,6 +793,7 @@ fn lower_body<'a>(
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
         sites.access_actions = references.actions;
+        sites.pressed_access_actions = references.pressed_actions;
         sites.access_details = references.details;
         sites.slider_marks = references.marks;
         sites.field_suggestions = references.suggestions;
@@ -1145,6 +1150,7 @@ fn lower_body<'a>(
             }
         }
     }
+    l.own_menu_captures()?;
     l.unsettle_late_properties();
     for (i, m) in root.mutations.iter().enumerate() {
         if let Some(&(Owner::Arm { tag, arm }, _)) = ex.requests.get(&m.name) {
@@ -1413,6 +1419,7 @@ impl<'a> Lowerer<'a> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(nodes::ElementStep<'n>, Inside), LowerError> {
+        let shortcut_direction = self.shortcut_direction.clone();
         let sizing_titles = self.sizing_titles.clone();
         let mut step = self
             .prepare_element(n, parent, arm, order, scope, locals, parent_tag)
@@ -1434,6 +1441,7 @@ impl<'a> Lowerer<'a> {
             menu_parent: step.menu_parent,
             parents: step.parents,
             nav_place: std::mem::take(&mut step.nav_place),
+            shortcut_direction: std::mem::replace(&mut self.shortcut_direction, shortcut_direction),
             horizontal_flex: step.horizontal_flex,
             row_depth: match step.rows {
                 0 if self.row_depth == 2 && step.tag != "column" => 0,
@@ -1461,6 +1469,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.svg_depth, &mut inside.svg_depth);
         swap(&mut self.parent_positioned, &mut inside.positioned);
         swap(&mut self.button_context, &mut inside.button_context);
+        swap(&mut self.shortcut_direction, &mut inside.shortcut_direction);
         swap(&mut self.sizing_titles, &mut inside.sizing_titles);
         swap(&mut self.labels, &mut inside.labels);
         swap(&mut self.menu_parent, &mut inside.menu_parent);

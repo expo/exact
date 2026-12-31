@@ -689,8 +689,12 @@ awake, that limits the uncertainty from waiting for the answer to 4 ms
 either way. Retry a slow read. You can reuse the shift for later cues
 while the app stays active. Measure again on resume. Output latency,
 clock resolution and playback stalls can still affect what you hear.
-The mobile hosts refuse a computed `animation-delay`, so this conversion
-alone cannot start keyframes on a beat.
+
+On iOS and the web, `start + shift` is also the start of the take for
+[keyframes](../docs/site/pages/motion.md#start-with-a-sound). A note whose
+animation reaches the playhead after one second takes
+`-exact-animation-start-time=(start + shift + beatMs - 1000)`. Android
+and macOS refuse it.
 
 ### Read notes from a MIDI keyboard
 
@@ -2730,7 +2734,9 @@ must be listed. An import used only for its type brings in no provider.
   Android. Give each command target a literal `id`. Call
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
-  Commands targeting a hidden or retired instance can fail.
+  Commands targeting a hidden or retired instance can fail. On Android, a
+  command fails while its view is scrolled off the screen or covered, and
+  `adb logcat -s Exact:W` shows `View command target is gone`.
 - On iOS, macOS, Android, Linux and the web, a command can answer its caller.
   Declare the type before `once`, as in `command undo() -> UndoResult once`,
   and [send it to a mutation](#get-the-answer-of-a-view-command). On tvOS, send
@@ -2951,6 +2957,53 @@ value such as `card=parseId<Card>("02")` to override it. The provider always
 gets a value on every host: after `prop paused: boolean = false`, `props.paused`
 is a `Bool` in Swift, not an Optional. For a prop that can be absent, declare
 `prop note: option<string> = null`, which Swift reads as `String?`.
+
+### Open one of the app's own files
+
+A Rust source or `app.ts` names a file such as `app:/data/pages/1.pdf`. Pass
+that path to the module as a `string` and turn it into a file there. Exact
+keeps `app:/data/` in this folder:
+
+| Provider | Folder of `app:/data/` |
+|---|---|
+| Swift on iOS | `Library/Application Support/data` in the app's container |
+| Swift on macOS | `Library/Application Support/<app ID>/data` in the person's home folder |
+| Kotlin on Android | `data` in the app's `filesDir` |
+| Rust in `linux/lib.rs` or `windows/lib.rs` | `context.app_data_dir()?` |
+
+In Swift:
+
+```swift
+import Foundation
+
+func appFile(_ path: String) -> URL? {
+  let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+  guard path.hasPrefix("app:/data/"), !parts.contains("..") else { return nil }
+  var folder = URL.applicationSupportDirectory
+  #if os(macOS)
+    guard let id = Bundle.main.bundleIdentifier else { return nil }
+    folder.append(path: id)
+  #endif
+  return folder.appending(path: "data/" + path.dropFirst("app:/data/".count))
+}
+```
+
+In Kotlin:
+
+```kotlin
+import android.content.Context
+import java.io.File
+
+fun appFile(app: Context, path: String): File? {
+    if (!path.startsWith("app:/data/") || ".." in path.split("/")) return null
+    return File(app.filesDir, "data/" + path.removePrefix("app:/data/"))
+}
+```
+
+Pass `context.androidContext` as `app`. The file may not exist yet, so handle a
+failed read. On iOS and macOS, the path of a
+[picked file](#read-a-picked-file-in-place) starts with `app:/tmp/picked/` and
+needs `withFile` instead.
 
 ### Read a picked file in place
 
@@ -3490,6 +3543,13 @@ host builds it when the module has no provider of its own for that host:
 - Android: no Kotlin in `android/`.
 - Linux: no `linux/lib.rs`.
 - Windows: no `windows/lib.rs`.
+
+On Windows and Linux, a Rust provider can set `IMAGE_DECODER` in
+`impl Operations` to decode pictures on a worker. Check the file signature
+and return `None` for a format you do not read. The
+[Windows photo viewer](https://exact.expo.dev/docs/platforms/windows#use-a-rust-crate)
+shows how to return upright sRGB pixels for an `image` from a URL,
+the app's package, a file input or the provider's own folder.
 
 On the web, [a script in `web/` imports it](#run-a-provider-in-rust-on-the-web).
 
@@ -4054,7 +4114,7 @@ component App:
 
 ### Read a stream in `app.ts`
 
-On Linux and Windows, `app.ts` can read a stream of the app’s own module with
+On Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
 Contract cannot hold. This module sends binary messages:
 
@@ -4091,6 +4151,20 @@ impl Operations for Provider {
 }
 ```
 
+On the web, put this provider in `modules/link/web/index.mjs`. Each
+`yield` waits for the next read. If you wait for a network reply, pass the
+second argument’s `signal` to `fetch` so closing the page stops the request.
+
+```js
+export async function* packets({room}, {signal}) {
+  for (let i = 0; i < 13 && !signal.aborted; i++) {
+    yield {room, body: new Uint8Array(100).fill(i)};
+  }
+}
+```
+
+Both providers work with the same `app.ts`.
+
 ```ts
 import { packets } from "local/link";
 
@@ -4112,9 +4186,12 @@ and the `on_close` hooks run. The loop ends with the stream, also when no value
 came. If the provider answers with an `Err`, the loop throws an error with that
 text.
 
-One array can have at most 48 MiB, and must fit in the 64 MiB that `app.ts`
-has. A longer one makes the loop throw an error that names the limit, and closes
-the stream. iOS, macOS, Android and the web refuse to build an `app.ts` that
+On Linux and Windows one array can have at most 48 MiB and must fit in the
+64 MiB that `app.ts` has. A longer one makes the loop throw an error that
+names the limit and closes the stream. On the web, a `latest-value` stream
+gives the loop the latest sample for a frame, just as it does for a resource.
+
+iOS, macOS and Android refuse to build an `app.ts` that
 imports a stream, and `exact test` cannot run such a loop.
 
 ### Approve Android library declarations
@@ -5871,6 +5948,9 @@ Explicit width and height work across hosts. When its preferred size
 changes, a widget can call `events.intrinsicSize(width, height)` on Android,
 with positive dimensions in dp, or `events.intrinsicSize(size)` on iOS and
 macOS, with a `CGSize` in points. The host ignores stale mount updates.
+A widget can report a size from its constructor on, in Swift after
+`super.init(events: events)`, until `destroy()`. Of the sizes that it reports
+while the host creates it, the host uses the last, once the widget is in place.
 
 A widget that reports no size and gets none is 0 high on the native hosts, so
 nothing shows. To fill the space that is left with `flex=1`, give the `column`

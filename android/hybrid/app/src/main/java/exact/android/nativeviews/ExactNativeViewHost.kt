@@ -516,6 +516,7 @@ internal class ExactNativeViewHost private constructor(
 
         val visibleIds = ArrayList<Int>(paintOrder.size)
         val visibleSet = HashSet<Int>(paintOrder.size)
+        var revealed = false
         occlusionCache.clear()
         occlusionCache.density = context.resources.displayMetrics.density
 
@@ -564,6 +565,7 @@ internal class ExactNativeViewHost private constructor(
                 if (wasHidden) {
                     binding.isHidden = false
                     punchInvalidationNeeded = true
+                    revealed = true
                 }
                 syncAccessibilityAndInert(
                     binding, node, projection.isInert, projection.isDisabled, effectiveAxHidden, force = wasHidden,
@@ -647,6 +649,8 @@ internal class ExactNativeViewHost private constructor(
             releaseHardwareLayerIfHeld()
         }
         if (punchInvalidationNeeded) canvasView.invalidate()
+        // A scroll or the keyboard shows a view without a publication, which would publish its command target.
+        if (revealed && !failClosed) shared.onRetry?.invoke(captureCommandTargets())
         val stateChanged = lastSyncSpecsVersion != shared.specsVersion ||
             lastSyncRootOverride != rootOverride ||
             lastSyncLayoutSeq != layoutSeq
