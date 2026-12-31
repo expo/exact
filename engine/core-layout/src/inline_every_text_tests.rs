@@ -155,6 +155,61 @@ fn the_words_of_a_text_that_is_a_row_stand_as_its_item() {
     assert_eq!(stands, [(165. - 64.) / 2., half]);
 }
 
+/// The places are those of Chromium, for one line of 64 pixels, for a text that wraps, and for lines of 96
+/// and 48 pixels with a break between them.
+#[test]
+fn the_lines_of_a_text_that_is_a_row_stay_together() {
+    use exact_core::style_ir::{Align, Display, FlexDirection};
+    let place = |rules: &[(P, V)]| {
+        ["aaaa", "aaaa aaaa aaaa", "aaaaaa\naaa"].map(|text| {
+            let kept = [(P::WHITE_SPACE, V::Keyword(3))];
+            let lines = shown(text, &[&kept, rules].concat()).lines;
+            let glyphs = lines.iter().map(|line| line.runs[0].glyphs[0].x);
+            assert!(glyphs.eq(lines.iter().map(|line| line.origin_x)));
+            let places = lines.iter().map(|line| line.origin_x);
+            places.collect::<Vec<_>>()
+        })
+    };
+    let flex = (P::DISPLAY, V::Display(Display::Flex));
+    let grid = (P::DISPLAY, V::Display(Display::Grid));
+    let justified = |code| (P::JUSTIFY, V::Keyword(code));
+    let aligned = |code| (P::TEXT_ALIGN, V::Keyword(code));
+    let column = (P::FLEX_DIRECTION, V::FlexDirection(FlexDirection::Column));
+    let reverse = (
+        P::FLEX_DIRECTION,
+        V::FlexDirection(FlexDirection::RowReverse),
+    );
+    let across = |align| (P::ALIGN, V::Align(align));
+    let start = [vec![0.], vec![0.; 2], vec![0.; 2]];
+    let centre = [vec![50.5], vec![0.; 2], vec![34.5; 2]];
+    let end = [vec![101.], vec![0.; 2], vec![69.; 2]];
+    assert_eq!(place(&[flex]), start);
+    assert_eq!(place(&[flex, justified(3)]), centre);
+    assert_eq!(place(&[flex, justified(5)]), end);
+    assert_eq!(place(&[flex, reverse]), end);
+    assert_eq!(place(&[flex, column]), start);
+    assert_eq!(place(&[flex, column, across(Align::Center)]), centre);
+    assert_eq!(place(&[flex, column, across(Align::FlexEnd)]), end);
+    assert_eq!(place(&[grid, justified(3)]), centre);
+    assert_eq!(place(&[grid, (P::JUSTIFY_ITEMS, V::Keyword(4))]), centre);
+    // Inside the item, `text-align` places each line.
+    let inside = |rules: &[(P, V)], one, two| {
+        let [first, wrapped, broken] = place(rules);
+        assert_eq!((first, broken), (vec![one], vec![two, two + 24.]));
+        assert_eq!(wrapped, [10.5, 50.5]);
+    };
+    inside(&[flex, aligned(2)], 0., 0.);
+    inside(&[flex, aligned(2), justified(3)], 50.5, 34.5);
+    inside(&[flex, aligned(2), column], 50.5, 34.5);
+    let rtl = (P::DIRECTION, V::Direction(Direction::Rtl));
+    let from_right = [vec![101.], vec![21., 101.], vec![69., 117.]];
+    assert_eq!(place(&[flex, rtl]), from_right);
+    assert_eq!(
+        place(&[flex, rtl, justified(5)]),
+        [vec![0.], vec![21., 101.], vec![0., 48.]]
+    );
+}
+
 /// A German word is divided after each third letter, and no other.
 const THIRDS: LabelBreaks = LabelBreaks {
     value: 2,

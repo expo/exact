@@ -1,6 +1,7 @@
 //! Opt-in Tier-2 inline text layout and glyph-line wire encoding for `CoreLayoutDriver`
 //! (`LLP 1186.003` D4). Default Tier-1 drivers leave `CoreLayoutDriver::inline` as `None`
 //! so Tier-1 plans link zero inline shaping or wire-encoding overhead (`P9`).
+use super::convert::split_overflow;
 use super::*;
 use core::ops::Range;
 use exact_core::{
@@ -262,27 +263,84 @@ fn language(shaper: &mut dyn Shaper, language: exact_core::style_ir::Language) -
     shaper.language(language.tag())
 }
 
-/// Where the words of a text stand across it when it is a flex container: they are its one item.
-fn item_align(style: &ComputedStyle) -> TextAlign {
+/// Where the words of a text that is a flex or grid container stand across it, from 0 at its start to 2 at
+/// its end. They are its one item, as wide as its longest line. None where the item is as wide as the text.
+fn item_place(style: &ComputedStyle) -> Option<i32> {
     use exact_core::style_ir::{Align, Display, FlexDirection};
+    let main = |code| match code {
+        3 | 7 | 8 => 1,
+        2 | 5 => 2,
+        _ => 0,
+    };
+    let justify = split_overflow(style.justify).0;
     match (style.display, style.flex_direction) {
-        (Display::Flex, FlexDirection::Row) => match style.justify {
-            3 | 7 | 8 => TextAlign::Center,
-            2 | 5 => TextAlign::End,
-            _ => TextAlign::Start,
+        (Display::Flex, FlexDirection::Row) => Some(main(justify)),
+        // The start of the row is at the end of the text, and `start` and `end` are the text's.
+        (Display::Flex, FlexDirection::RowReverse) => Some(match justify {
+            1 | 5 => 0,
+            3 | 7 | 8 => 1,
+            _ => 2,
+        }),
+        (Display::Flex, _) => match style.align {
+            Align::Stretch => None,
+            Align::Center | Align::SafeCenter => Some(1),
+            Align::End | Align::FlexEnd | Align::SafeEnd | Align::SafeFlexEnd => Some(2),
+            _ => Some(0),
         },
-        (Display::Flex, FlexDirection::Column) => match style.align {
-            Align::Center => TextAlign::Center,
-            Align::End | Align::FlexEnd => TextAlign::End,
-            _ => TextAlign::Start,
-        },
-        _ => TextAlign::Start,
+        // Only a grid without `justify-content` has a column as wide as itself.
+        (Display::Grid, _) if matches!(justify, 0 | 9) => {
+            match split_overflow(style.justify_items()?).0 {
+                2 | 5 => Some(0),
+                4 => Some(1),
+                3 | 6 => Some(2),
+                _ => None,
+            }
+        }
+        (Display::Grid, _) => Some(main(justify)),
+        _ => None,
     }
+}
+
+/// How far to the right the lines of such a text are from where the paragraph has them, which aligns each in
+/// the whole width.
+fn item_shift(style: &ComputedStyle, lines: &[LineRecord], end: usize, width: i32) -> i32 {
+    let Some(place) = item_place(style) else {
+        return 0;
+    };
+    // A text that wraps has no room beside its item.
+    let wraps = |line: &LineRecord| !line.forced && line.source.end < end;
+    if lines.iter().any(wraps) {
+        return 0;
+    }
+    let item = lines.iter().map(|line| line.used.raw()).max();
+    let room = (width - item.unwrap_or(0)).max(0);
+    let rtl = style.direction == exact_core::style_ir::Direction::Rtl;
+    let aligned = match style.text.alignment {
+        1 => i32::from(rtl) * 2,
+        2 => 1,
+        3 => i32::from(!rtl) * 2,
+        6 => 2,
+        _ => 0,
+    };
+    let by = (place - aligned) * room / 2;
+    if rtl {
+        -by
+    } else {
+        by
+    }
+}
+
+fn shifted(line: &LineRecord, by: i32) -> LineRecord {
+    let mut line = line.clone();
+    let xs = line.glyphs.iter_mut().map(|glyph| &mut glyph.position.x);
+    for x in xs.chain([&mut line.origin.x]) {
+        *x = LayoutUnit::from_raw(x.raw() + by);
+    }
+    line
 }
 
 fn text_align(style: &ComputedStyle) -> TextAlign {
     match style.text.alignment {
-        0 => item_align(style),
         1 => TextAlign::Left,
         2 => TextAlign::Center,
         3 => TextAlign::Right,
@@ -1101,6 +1159,14 @@ impl CoreLayoutDriver {
                 && records.len() == 1
                 && records[0].used.raw() as f32 / 64. > width;
             let units = (width * 64.) as i32;
+            let shift = item_shift(&meta.style, records, source_text.len(), units);
+            let moved: Vec<_>;
+            let records = if shift == 0 {
+                records
+            } else {
+                moved = records.iter().map(|line| shifted(line, shift)).collect();
+                &moved
+            };
             if single_line_overflow && tightens(&meta.style, &records[0], units) {
                 let line = [tightened(&records[0], units, rtl)];
                 let marks = default_decorations;
