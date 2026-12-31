@@ -701,16 +701,16 @@ fn hint_plan(source: &str, host: &str) -> Result<exact_plan::Plan, Vec<contract:
 }
 
 #[test]
-fn conditional_references_stay_in_their_row_and_use_the_nearest_id() {
+fn conditional_references_combine_titles_in_the_same_arm_and_row() {
     let source = r#"component App:
   state locked = false
   view:
     column:
       for item in ["Mail", "Calls"] key=item:
         row:
-          text "Settings" id="action"
           text item id="title"
           if locked:
+            text "Settings" id="action"
             text "Locked" id="reason"
           else:
             input aria-labelledby="action title" aria-describedby="reason help" testId=item

@@ -549,6 +549,22 @@ fn conditional_controls_follow_enclosing_titles() {
 }
 
 #[test]
+fn a_conditional_button_cannot_use_a_duplicate_id_to_name_itself() {
+    check(
+        &form(
+            r#"text "Outer" id="remove"
+      text "Draft" id="title"
+      if !on:
+        button "Remove" id="remove" aria-labelledby="remove title" testId="target""#,
+        ),
+        &[("target", "Remove")],
+        "",
+        &[],
+        Refused("declared more than once"),
+    );
+}
+
+#[test]
 fn names_outside_the_current_scope_keep_the_caption() {
     let caption = &[("target", "Caption")];
     check(

@@ -336,8 +336,7 @@ struct Scope<'a> {
     outer: Option<&'a Scope<'a>>,
 }
 
-// A branch or repeated row has its own locals and copies of the IDs. Collect
-// before binding so forward references work and a chain never follows a second ID.
+// Collect before binding so forward references work and a chain never follows a second ID.
 // With `calls`, the nodes are those of the expanded page, and `place` and `inside` say where
 // they stand. Each reference is added to `links`.
 fn bind(
@@ -612,10 +611,12 @@ fn references(
                 _ => choices.to_vec(),
             };
         }
-        let mut found = std::iter::successors(Some(scope), |s| s.outer)
-            .find_map(|s| s.titles.get(id))
+        // An arm and its enclosing view appear together. Keep every match for the warning.
+        let mut found: Vec<_> = std::iter::successors(Some(scope), |s| s.outer)
+            .filter_map(|s| s.titles.get(id))
+            .flatten()
             .cloned()
-            .unwrap_or_default();
+            .collect();
         if let [title] = found.as_mut_slice() {
             if title.control && (from != "aria-labelledby" || own.as_deref() != Some(id)) {
                 title.text = None;
@@ -725,8 +726,7 @@ fn words(mut text: Expr, span: Span) -> Expr {
     Expr::Call("join".into(), vec![filtered, string(" ")], span)
 }
 
-/// `lower-repeated-id`: elements with one ID that a name or a description refers to. They stand
-/// on the page together: another arm, or a row or a screen of a `for`, has IDs of its own.
+/// `lower-repeated-id` warns once at each declaration of an ambiguous name or description ID.
 pub(crate) fn repeated(expanded: &Expanded, out: &mut Vec<crate::LowerError>) {
     if !has_reference(&expanded.root.view, true) {
         return;
