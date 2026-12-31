@@ -148,6 +148,7 @@ fn a_client_shell_splits_the_views_of_derived_and_joined_tests() {
         ("", "top(nav).name == \"page#\" && !open"),
         ("", "open && top(nav).name == \"page#\""),
         ("", "open ? false : top(nav).name.endsWith(\"e#\")"),
+        ("", "\"page#x\".startsWith(top(nav).name) && !open"),
         (
             &format!("  derive page = top(nav).name\n  derive wide = !open\n{shown}"),
             "shown#",

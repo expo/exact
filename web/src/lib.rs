@@ -790,6 +790,7 @@ fn prepare_inner(
             && delivery_canonical.is_none()
             && type_warning.is_none()
             && census.refusals.is_empty()
+            && !sdui::publish::plan_uses_sdui(&plan)
     });
     let edit = module.and_then(|module| {
         let others = (inputs.iter()).filter(|(name, _)| !module_inputs.contains(*name));

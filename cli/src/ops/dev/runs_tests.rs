@@ -158,3 +158,31 @@ fn a_restart_rejects_a_replacement_with_the_same_size_and_time() {
     assert!(server.refresh().passed);
     assert!(home(&server).1.contains("Eggs"));
 }
+
+/// `exact dev 2>dev.txt` in the app's folder writes to a file that the walk of its sources finds.
+#[cfg(unix)]
+#[test]
+fn a_restart_serves_the_last_site_when_the_app_holds_the_messages() {
+    const APP: &str = "EXACT_TEST_MESSAGES_APP";
+    let Some(app) = std::env::var_os(APP) else {
+        let app = app();
+        let messages = app.path().join("dev.txt");
+        let test = Command::new(std::env::current_exe().unwrap())
+            .args(["--nocapture", "--exact"])
+            .arg(std::thread::current().name().unwrap())
+            .env(APP, app.path())
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(&messages).unwrap())
+            .status()
+            .unwrap();
+        let messages = fs::read_to_string(messages).unwrap();
+        assert!(messages.contains("serving") && test.success(), "{messages}");
+        return;
+    };
+    let app = Path::new(&app);
+    let mut server = start(app, false);
+    assert!(server.refresh().passed);
+    eprintln!("serving");
+    end(app, server);
+    assert_eq!(home(&start(app, false)).0, 200);
+}

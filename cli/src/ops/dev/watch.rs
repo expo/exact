@@ -165,13 +165,6 @@ impl Snapshot {
     ) {
         self.files.clear();
         walk_app(root, &mut self.files, data_dir);
-        // Every build writes to stderr. To watch a file that receives it would build without end.
-        #[cfg(unix)]
-        if let Ok(fd) = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned() {
-            let meta = fs::File::from(fd).metadata().ok();
-            let own = meta.map(|meta| stamp(root, meta, false).2);
-            self.files.retain(|(_, (_, _, id))| Some(*id) != own);
-        }
         self.files.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         self.imports.clear();
         self.imports.extend(imports.map(|p| (p.clone(), probe(p))));
@@ -591,6 +584,13 @@ fn walk_app(root: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&
         if path.is_symlink() && linked().is_some_and(|dir| dir.is_dir()) {
             walk(&path, entries, data_dir);
         }
+    }
+    // Every build writes to stderr. To watch a file that receives it would build without end.
+    #[cfg(unix)]
+    if let Ok(fd) = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned() {
+        let meta = fs::File::from(fd).metadata().ok();
+        let own = meta.map(|meta| stamp(root, meta, false).2);
+        entries.retain(|(_, (_, _, id))| Some(*id) != own);
     }
 }
 

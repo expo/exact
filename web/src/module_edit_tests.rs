@@ -218,6 +218,29 @@ fn an_edit_updates_the_reader_policy() {
     assert!(app.build().1);
 }
 
+/// The policies of a server-driven site name each inline script, and one of them imports the module.
+#[test]
+fn an_edit_updates_the_policies_of_a_server_driven_site() {
+    let surface = |tag: &str| format!("{PAGE}      {tag}:\n        text \"Slot\"\n");
+    let fetches = PAGE.replace(
+        "  view:",
+        "  resource home = home() as remote X3RS else empty() keep\n  view:",
+    );
+    let fetches =
+        format!("source home() as remote X3RS:\n  url \"https://api.example/home\"\n\n{fetches}");
+    for contract in [
+        surface("remote-surface"),
+        surface("widget-surface"),
+        fetches,
+    ] {
+        let mut app = App::new(MANIFEST, &contract, &greet("Hello"));
+        let (before, _) = app.built(None);
+        app.write("app.ts", &greet("Welcome"));
+        let (after, _) = app.build();
+        assert!(before["sdui-csp.json"] != after["sdui-csp.json"]);
+    }
+}
+
 #[test]
 fn the_combined_entry_and_its_typescript_module_keep_their_roles() {
     let contract = PAGE
