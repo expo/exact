@@ -84,20 +84,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Runs the action that a video has for `event`, unless the video is gone or plays another
-    /// file since. `time` is the second or the length that the player reports.
+    /// file or list of cuts since. `time` is the second or the length that the player reports.
     pub fn video_event(
         &mut self,
         (node, generation): (u32, u32),
-        source: &str,
+        (source, cuts): (&str, Option<&str>),
         event: EventKind,
         time: Option<f64>,
     ) -> Result<(), String> {
         let shown = self.shown_row(node, generation);
-        if shown
-            .and_then(|row| carried_str(&row, PropId::Src))
-            .as_deref()
-            != Some(source)
-        {
+        let plays = shown.is_some_and(|row| {
+            carried_str(&row, PropId::Src).as_deref() == Some(source)
+                && carried_str(&row, PropId::VideoCuts).as_deref() == cuts
+        });
+        if !plays {
             return Ok(());
         }
         let value = match event {

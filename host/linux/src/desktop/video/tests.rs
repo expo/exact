@@ -697,6 +697,7 @@ fn seeded_the_end_of_a_part_runs_an_action_that_sets_the_next() {
             let event = Event {
                 target: hero,
                 source: source.into(),
+                cuts: None,
                 kind,
                 time,
             };
@@ -763,6 +764,7 @@ fn seeded_a_video_beside_a_collection_hears_and_moves() {
             let event = Event {
                 target: hero,
                 source: "assets/character.mp4".into(),
+                cuts: None,
                 kind,
                 time,
             };

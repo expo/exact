@@ -146,7 +146,7 @@ impl Span {
         match start < length {
             true => Self {
                 start,
-                end: end.min(length).max(start + 4. * ROUNDING),
+                end: end.min(length),
             },
             false => Self {
                 start: 0.,
@@ -447,6 +447,7 @@ impl Run {
                     Some(first) => (self.seek, self.arrived) = (Some(first), true),
                     None => self.jump(self.within(time.unwrap_or(self.span.start))),
                 }
+                self.rests = self.facts.paused && time.is_some_and(|time| time >= self.span.end);
                 if !self.facts.paused {
                     self.play();
                 }
@@ -714,7 +715,8 @@ impl Run {
         let time = |second: f64| gst::ClockTime::from_nseconds((second * 1e9) as u64);
         // An open end would keep the one of the segment before.
         let stop = match end.is_finite() {
-            true => Some(time(end - ROUNDING)),
+            // A segment has a length, however short its part is.
+            true => Some(time((end - ROUNDING).max(start + 3. * ROUNDING))),
             false => gst::ClockTime::NONE,
         };
         gst::event::Seek::new(

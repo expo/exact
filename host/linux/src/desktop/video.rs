@@ -69,6 +69,7 @@ impl Packet {
 pub(super) struct Event {
     pub(super) target: Target,
     pub(super) source: String,
+    pub(super) cuts: Option<String>,
     pub(super) kind: EventKind,
     pub(super) time: Option<f64>,
 }
@@ -78,13 +79,17 @@ impl Event {
         (self.target.node, self.target.generation)
     }
 
+    fn played(&self) -> (&str, Option<&str>) {
+        (&self.source, self.cuts.as_deref())
+    }
+
     pub fn apply(self, engine: &mut CoreEngine) -> Result<(), String> {
-        engine.video_event(self.key(), &self.source, self.kind, self.time)
+        engine.video_event(self.key(), self.played(), self.kind, self.time)
     }
 
     #[cfg(feature = "origin")]
     pub fn collect(self, engine: &mut exact_engine_origin::Collecting) -> Result<(), String> {
-        engine.video_event(self.key(), &self.source, self.kind, self.time)
+        engine.video_event(self.key(), self.played(), self.kind, self.time)
     }
 }
 
@@ -348,11 +353,12 @@ impl View {
             return None;
         }
         let app = self.imp().app.borrow().clone().unwrap();
-        let (target, told) = (c.target, source.clone());
+        let (target, told, cuts) = (c.target, source.clone(), packet.facts.cuts.clone());
         let tell = move |kind, time| {
             let _ = app.send(Action::Played(Box::new(Event {
                 target,
                 source: told.clone(),
+                cuts: cuts.clone(),
                 kind,
                 time,
             })));

@@ -154,6 +154,12 @@ fn seeded_an_address_from_data_plays_only_from_a_server_that_the_app_names() {
     describe(folder.path(), &plan, false).unwrap();
     assert!(videos::files(&plan).is_empty());
     assert!(videos::remote(&plan));
+    let cuts = feed(r#"video clip.url -exact-video-cuts="1:5,7:10" width=20 height=20"#);
+    let refused = describe(folder.path(), &cuts, false).err().unwrap();
+    assert!(
+        refused.contains("Use a local video file with `-exact-video-cuts`"),
+        "{refused}"
+    );
     let sources = videos::Sources::read(&plan);
     for (address, plays) in [
         ("https://media.example.com/clips/1.mp4", true),

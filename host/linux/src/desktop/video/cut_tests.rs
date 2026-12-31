@@ -75,6 +75,12 @@ fn seeded_short_cuts_leave_out_no_frame() {
     while window.next(Duration::from_millis(400)) {}
     assert_eq!(window.runs(), [(15, 17), (45, 47), (75, 77), (105, 107)]);
     assert_eq!(ends(&window), [0.6, 1.6, 2.6, 3.6]);
+
+    // A cut of a millisecond does not take the next one, which touches it, with it.
+    let mut window = Window::open(cuts("1:1.001,1.001:1.5"));
+    window.until("the last end", |w| w.heard(Pause) > 0 && w.heard(Ended) > 1);
+    assert_eq!(window.runs(), [(30, 44)]);
+    assert_eq!(ends(&window), [1.001, 1.5]);
 }
 
 #[test]
@@ -96,6 +102,19 @@ fn seeded_a_move_in_a_list_goes_to_a_second_of_the_file() {
     assert_eq!(window.heard(Ended), 0);
     window.player.follow(VideoFacts {
         time: Some(1.5),
+        ..cuts(list)
+    });
+    window.until("the first cut", |w| w.frames.last().unwrap().1 == 30);
+
+    // A list that opens behind its last cut stands at the end, and Play starts it again.
+    let mut window = Window::open(paused(list, Some(5.)));
+    window.until("frame 104", |w| {
+        w.frames.len() == 1 && w.heard(Timeupdate) > 0
+    });
+    assert_eq!(window.frames[0].1, 104);
+    assert_eq!(window.events.last(), Some(&(Timeupdate, Some(3.5))));
+    window.player.follow(VideoFacts {
+        time: Some(5.),
         ..cuts(list)
     });
     window.until("the first cut", |w| w.frames.last().unwrap().1 == 30);
@@ -143,24 +162,28 @@ fn seeded_a_list_that_the_player_cannot_use_sends_an_error() {
     }
 }
 
-/// The pictures of `numbers.mp4` with a tone, in a folder that goes with the value.
-fn with_tone(sound: &str, seconds: u32) -> (tempfile::TempDir, String) {
-    let folder = tempfile::tempdir().unwrap();
-    let file = folder.path().join("tone.mov").to_str().unwrap().to_owned();
-    let make = format!(
-        "qtmux name=mux ! filesink location={file} \
-         filesrc location={NUMBERS} ! qtdemux ! h264parse ! queue ! mux. \
-         audiotestsrc freq=600 samplesperbuffer=480 num-buffers={} ! audio/x-raw,rate=48000,channels=1 \
-         ! audioconvert ! {sound} ! queue ! mux.",
-        seconds * 100
-    );
-    let pipe = gst::parse::launch(&make).unwrap();
+/// Runs a pipeline to its end.
+fn make(pipeline: &str) {
+    let pipe = gst::parse::launch(pipeline).unwrap();
     pipe.set_state(gst::State::Playing).unwrap();
     let ends = [gst::MessageType::Eos, gst::MessageType::Error];
     let limit = gst::ClockTime::from_seconds(20);
     let end = pipe.bus().unwrap().timed_pop_filtered(limit, &ends);
     assert_eq!(end.unwrap().type_(), gst::MessageType::Eos);
     pipe.set_state(gst::State::Null).unwrap();
+}
+
+/// The pictures of `numbers.mp4` with a tone, in a folder that goes with the value.
+fn with_tone(sound: &str, seconds: u32) -> (tempfile::TempDir, String) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("tone.mov").to_str().unwrap().to_owned();
+    make(&format!(
+        "qtmux name=mux ! filesink location={file} \
+         filesrc location={NUMBERS} ! qtdemux ! h264parse ! queue ! mux. \
+         audiotestsrc freq=600 samplesperbuffer=480 num-buffers={} ! audio/x-raw,rate=48000,channels=1 \
+         ! audioconvert ! {sound} ! queue ! mux.",
+        seconds * 100
+    ));
     (folder, file)
 }
 
@@ -228,15 +251,22 @@ fn sounds_through(encoder: &str) {
     assert!(silent.is_empty(), "{encoder}: silent at {silent:?} ms");
 }
 
-/// The pictures of the file end at 4 seconds.
+/// The pictures of the file end at 4 seconds. The sound of a cut plays to its end all the same.
 #[test]
 fn seeded_a_cut_with_sound_alone_ends_too() {
     gst::init().unwrap();
-    let (_folder, file) = with_tone("audio/x-raw,format=S16LE", 6);
-    let facts = cuts("3.5:3.8,4.5:4.8,5:5.5");
-    let mut window = Window::guided(&file, Guide::default(), facts, |_, _| false);
+    let (_folder, file) = with_tone("audio/x-raw,format=S16LE", 7);
+    let (sink, heard) = microphone();
+    let mut guide = Guide::default();
+    guide.sound = Some(sink);
+    let facts = cuts("3.5:3.8,4.5:6,6.2:6.5");
+    let mut window = Window::guided(&file, guide, facts, |_, _| false);
     window.until("the last end", |w| w.heard(Pause) > 0 && w.heard(Ended) > 2);
-    assert_eq!(ends(&window), [3.8, 4.8, 5.5]);
+    assert_eq!(ends(&window), [3.8, 6., 6.5]);
+    let heard = heard.lock().unwrap();
+    let waves: usize = heard.iter().map(|piece| piece.1.len()).sum();
+    let seconds = waves as f64 / 48_000.;
+    assert!((2.05..2.15).contains(&seconds), "{seconds}");
 }
 
 #[cfg(all(feature = "reads", feature = "context-menus"))]
@@ -305,6 +335,7 @@ mod window {
         hand.shows("Ended 3").await;
         hand.click("1", "Broken").await;
         hand.shows("Failed error").await;
+        assert_eq!(shown(&view), Some(104));
         hand.click("1", "Mended").await;
         hand.shows("Ended 4").await;
         hand.eventually(|_| shown(&view) == Some(5)).await;
@@ -328,6 +359,62 @@ mod window {
             start::show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
         });
     }
+}
+
+#[cfg(feature = "origin")]
+const TRIM: &str = r#"component App:
+  state cuts = "1:5,7:10"
+  state heard = 0
+  state at = 0
+  action tick(second: number):
+    heard = heard + 1
+    at = second
+  action trim:
+    cuts = "1:5,7:9"
+  view:
+    column:
+      video "assets/character.mp4" -exact-video-cuts=cuts autoplay=true timeupdate=tick width=320 height=180
+      button "Trim" press=trim
+      text `Heard ${heard} at ${at}`
+"#;
+
+/// The player of the old list still talks when the app has set another.
+#[cfg(feature = "origin")]
+#[test]
+fn seeded_an_app_hears_nothing_from_the_list_that_it_replaced() {
+    use super::Event;
+    use crate::desktop::{
+        close_tests::page_worker,
+        origin::tests::{target, wait_for},
+        worker::Frame,
+        Action,
+    };
+    page_worker(TRIM, |input, pages| {
+        let video = |f: &Frame| {
+            let mut videos = f.controls.iter();
+            videos.find_map(|c| Some((c.target, c.video.as_ref()?.facts.cuts.clone())))
+        };
+        let frame = wait_for(input, pages, |f| target(f, "Trim").is_some());
+        let (preview, old) = video(&frame).unwrap();
+        assert_eq!(old.as_deref(), Some("1:5,7:10"));
+        input.send(Action::Presented(frame.receipt.id)).unwrap();
+        let trim = target(&frame, "Trim").unwrap();
+        input.send(Action::Press(trim)).unwrap();
+        let new = Some("1:5,7:9".to_owned());
+        let frame = wait_for(input, pages, |f| video(f).is_some_and(|v| v.1 == new));
+        input.send(Action::Presented(frame.receipt.id)).unwrap();
+        for (cuts, second) in [(old, 9.5), (new, 1.5)] {
+            let event = Event {
+                target: preview,
+                source: "assets/character.mp4".into(),
+                cuts,
+                kind: Timeupdate,
+                time: Some(second),
+            };
+            input.send(Action::Played(Box::new(event))).unwrap();
+        }
+        wait_for(input, pages, |f| target(f, "Heard 1 at 1.5").is_some());
+    });
 }
 
 /// How long a cut takes. It needs a computer with little else to do.
