@@ -211,7 +211,14 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         let view = host.views[id], let layer = view.layer, let node = snapshot.node(id)
       else {
         timelines.remove(id)
-        if !states.isEmpty { states.removeValue(forKey: id)?.clear() }
+        if let old = states.removeValue(forKey: id) {
+          // Removing a future exit does not change the current fade's destination.
+          let sameTarget =
+            old.layer === host.views[id]?.layer
+            && old.generation == snapshot.node(id)?.generation
+            && old.basis.opacity == old.layer?.opacity
+          old.clear(keepingReturn: sameTarget && !reduced)
+        }
         continue
       }
       let wire = snapshot.sideText(id, .keyframeanim)

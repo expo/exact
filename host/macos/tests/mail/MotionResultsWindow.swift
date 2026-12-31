@@ -58,6 +58,10 @@ extension ExactMacAppDelegate {
     press("widen")
     until("Tooltip did not resize") { tip.bounds.width == 90 }
     until("return did not advance") { (tip.presentation()?.opacity ?? 0) > first + 0.06 }
+    let dynamic = layers("dynamic")[0]
+    guard dynamic.animation(forKey: "exact.keyframe.return.opacity") != nil else {
+      fatalError("removing the exit cut off the return")
+    }
     let resized = tip.presentation()!.opacity
     let stepped = layers("stairs")[0].presentation()?.opacity
     let discrete = layers("discrete")[0].presentation()?.opacity
