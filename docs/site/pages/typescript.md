@@ -540,15 +540,18 @@ component App:
         button "Add" press=water
 ```
 
-**When a result no longer fits its shape, `exact check` names the field.** Suppose the table's `text` becomes `title`. The check then fails with `` `Task` is old. In what `tasks` answers, `text` is now `title: string`. `` Run the two commands again, then change the places that read `task.text`. Compatible changes need no edit. For example, `due: number? = none` still works if the backend starts returning a number for every task.
+**When a result no longer fits its shape, Exact names the field.** Suppose the table's `text` becomes `title`. `exact check`, `exact build`, `exact dev` and `exact test` then fail with `` `Task` is old. In what `tasks` answers, `text` is now `title: string`. `` Run the two commands again, then change the places that read `task.text`. Compatible changes need no edit. For example, `due: number? = none` still works if the backend starts returning a number for every task.
 
-The check reads your local `convex` folder and does not contact the deployment. Run `npx convex dev` after changing the backend to keep `convex/_generated` up to date.
+**Functions can share a shape if their fields agree.** Suppose a second query, `done`, also has `as shape Task[]`, but answers only `_id` and `text`. The message then names both functions, as in `` `kind` is in what `tasks` answers, but not in what `done` answers ``. `exact fix` leaves the shape as it is. Give one function a shape of its own, such as `as shape DoneTask[]`, and run the two commands again.
+
+The commands read your local `convex` folder and do not contact the deployment. Run `npx convex dev` after changing the backend to keep `convex/_generated` up to date.
 
 - A document ID becomes a `string`, and a union of literals an `enum<…>`.
 - A field with `v.optional` gets the default `none`, because Convex leaves it out of the answer. A shape for an argument omits the field.
 - An object inside a record gets its own type, named after both, such as `TaskOwner` for the field `owner` of `Task`.
 - A result of type `[string, string]` fits `string[]`. An argument that requires exactly two strings needs a conversion in `app.ts`. For a read-only array in a result, return a mutable copy with `[...items]`.
 - Contract has no type for a `v.record`, `v.bytes`, `v.int64` or a union of objects. The check names such a field, as in `tasks.scores`. Convert it with a function as the third argument of `client.live`.
+- If a component file and the app both name a missing type, `exact fix` declares it in the component file and adds it to the app's `use` line.
 - `exact fix` keeps a declaration that has a comment as it is. Change the fields that the check names yourself.
 
 #### Follow a list in each screen
