@@ -2,8 +2,8 @@
 //! (LLP 1279 D1, D4, D6).
 
 use crate::direct::{
-    is_reserved_direct_fn_name, return_record_of, sig_err, AppDirectSurface, ContractShapes,
-    ExportDecl,
+    find_method_params, is_reserved_direct_fn_name, return_record_of, sig_err, AppDirectSurface,
+    ContractShapes, ExportDecl,
 };
 use exact_js_api::direct::{DirectFunction, DirectParam, DirectReturn, MAX_DIRECT_PARAMS};
 
@@ -102,12 +102,68 @@ pub(crate) fn parse_swift_export_header(text: &str) -> Result<ExportDecl, String
             "app.swift exports no source. Name one in exactExport, or remove app.swift.".into(),
         );
     }
+    let stream_sources = detect_swift_stream_sources(text, app_type.as_deref(), &sources);
     Ok(ExportDecl {
         app_type,
         sources,
         direct,
-        stream_sources: std::collections::BTreeMap::new(),
+        stream_sources,
     })
+}
+
+/// Inspects `app.swift` (and sibling Swift files) for methods matching exported sources whose
+/// trailing parameter is `Stream<T>` or `EveryStream<T>`.
+pub(crate) fn detect_swift_stream_sources(
+    text: &str,
+    app_type: Option<&str>,
+    sources: &[String],
+) -> std::collections::BTreeMap<String, crate::ir::StreamSourceIr> {
+    let mut found = std::collections::BTreeMap::new();
+    if app_type.is_none() || sources.is_empty() {
+        return found;
+    }
+    let clean = strip_swift_comments_and_strings(text);
+    for source_name in sources {
+        if let Some(params_raw) = find_method_params(&clean, "func", source_name) {
+            let params = split_top_level(&params_raw, ',');
+            if let Some(last) = params.last().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                if let Some((_, ty_part)) = last.split_once(':') {
+                    if let Some(info) = classify_swift_stream_param(ty_part) {
+                        found.insert(source_name.clone(), info);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+fn classify_swift_stream_param(ty_part: &str) -> Option<crate::ir::StreamSourceIr> {
+    let ty_no_default = ty_part.split('=').next().unwrap_or(ty_part).trim();
+    let mut ty_trimmed = ty_no_default;
+    for kw in ["borrowing", "consuming", "sending"] {
+        if let Some(rest) = ty_trimmed.strip_prefix(kw) {
+            if rest.starts_with(char::is_whitespace) {
+                ty_trimmed = rest.trim_start();
+            }
+        }
+    }
+    let compact: String = ty_trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+    if let Some(inner) = strip_generic(&compact, &["ExactApp.EveryStream<", "EveryStream<"]) {
+        let is_bytes = matches!(inner.as_str(), "Bytes" | "ExactApp.Bytes");
+        return Some(crate::ir::StreamSourceIr {
+            mode: crate::ir::StreamMode::Every,
+            is_bytes,
+        });
+    }
+    if let Some(inner) = strip_generic(&compact, &["ExactApp.Stream<", "Stream<"]) {
+        let is_bytes = matches!(inner.as_str(), "Bytes" | "ExactApp.Bytes");
+        return Some(crate::ir::StreamSourceIr {
+            mode: crate::ir::StreamMode::Latest,
+            is_bytes,
+        });
+    }
+    None
 }
 
 fn strip_label<'a>(item: &'a str, label: &str) -> Option<&'a str> {
@@ -307,10 +363,16 @@ fn parse_swift_return(
     shapes: &ContractShapes,
 ) -> Result<DirectReturn, String> {
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact == "Double" {
+    if compact.is_empty() || matches!(compact.as_str(), "()" | "Void" | "Swift.Void") {
+        return Ok(DirectReturn::Unit);
+    }
+    if matches!(compact.as_str(), "String" | "Swift.String") {
+        return Ok(DirectReturn::String);
+    }
+    if matches!(compact.as_str(), "Double" | "Swift.Double") {
         return Ok(DirectReturn::Number);
     }
-    if compact == "Bool" {
+    if matches!(compact.as_str(), "Bool" | "Swift.Bool") {
         return Ok(DirectReturn::Bool);
     }
     if let Some(rec) = strip_generic(&compact, &["ExactApp.Table<", "Table<"]) {
@@ -426,7 +488,7 @@ fn find_swift_fn_signature(clean: &str, fn_name: &str) -> Option<SwiftFnSig> {
                 brace_depth = brace_depth.saturating_sub(1);
                 i += 1;
             }
-            _ if brace_depth == 0 && clean[i..].starts_with("func") => {
+            _ if brace_depth == 0 && bytes[i..].starts_with(b"func") => {
                 let before_ok =
                     i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
                 let after = i + 4;
@@ -440,7 +502,7 @@ fn find_swift_fn_signature(clean: &str, fn_name: &str) -> Option<SwiftFnSig> {
                     if backtick {
                         j += 1;
                     }
-                    if clean[j..].starts_with(fn_name) {
+                    if bytes[j..].starts_with(fn_name.as_bytes()) {
                         let name_end = j + fn_name.len();
                         let end_ok = if backtick {
                             name_end < bytes.len() && bytes[name_end] == b'`'

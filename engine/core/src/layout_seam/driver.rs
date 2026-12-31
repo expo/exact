@@ -755,8 +755,8 @@ pub trait LayoutDriver: core::any::Any {
         &self,
         _paragraph: SlotId,
         _runs: &[(SlotId, Range<usize>)],
-    ) -> Option<PlacedRuns> {
-        None
+    ) -> Result<PlacedRuns, CoreFault> {
+        Ok(PlacedRuns::new())
     }
 
     /// Whether a line limit or an ellipsis leaves out part of this text in its settled box.

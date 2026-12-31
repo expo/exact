@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod family;
 mod menus;
+mod pan;
 mod paste;
 pub(crate) mod protocol;
 #[cfg(feature = "share")]
@@ -134,6 +135,7 @@ const PROPS: &[PropId] = {
         Step,
         AccessibilitySelected,
         AccessibilityActions,
+        AccessibilityActiveDescendant,
         AccessibilityExpanded,
         AccessibilityPressed,
         AccessibilityBusy,
@@ -277,6 +279,9 @@ const EVENTS: &[EventKind] = {
         Pointermove,
         Pointerup,
         Pointercancel,
+        Pan,
+        Panrelease,
+        Pancancel,
         Input,
         Compositionstart,
         Change,
@@ -401,6 +406,7 @@ const STANDARD: &[&str] = &[
     "appearance none on a radiogroup",
     "appearance none on a list",
     "a color input and a select in showPicker, and showPicker from a key",
+    "drags with pan",
     "toggle on a popover",
     "web pages that ask the app before each step",
 ];
@@ -649,6 +655,7 @@ impl Report<'_> {
                 self.refuse(why.into(), Some(site));
             }
         }
+        self.pan(kind, node, site);
         if hears(&[EventKind::Key]) && !self.hears_keys(kind, node) {
             self.refuse(UNFOCUSED.into(), Some(site));
         }
@@ -719,6 +726,9 @@ impl Report<'_> {
                         "Use auto, none, pan-x or pan-y as a literal touch-action on a canvas.";
                     self.refuse(why.into(), Some(site));
                 }
+                continue;
+            }
+            if self.pan_binding(node, &binding, site) {
                 continue;
             }
             if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
@@ -1387,7 +1397,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
     }
     #[cfg(feature = "picture-cache")]
-    if let Err(message) = app.check_picture_cache(plan, calls, frames || video) {
+    if let Err(message) = app.check_picture_cache(plan) {
         report.refuse(message, None);
     }
     if let Err(message) = app.check_id(plan) {

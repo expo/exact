@@ -273,10 +273,17 @@ export function decodeIbsl(bytes, sLo, sHi, stride, hasNull, cols) {
   return out;
 }
 
-function readDirectReturn(memory, outPtr, ret, wrapReturnedTable) {
+function readDirectReturn(memory, outPtr, ret, wrapReturnedTable, decodeReturnedString) {
+  if (ret === 'U') return undefined;
   const dv = new DataView(memory.buffer);
   if (ret === 'N') return dv.getFloat64(outPtr, true);
   if (ret === 'B') return dv.getUint8(outPtr) !== 0;
+  if (ret === 'S') {
+    const handle = dv.getBigUint64(outPtr, true);
+    const ptr = dv.getUint32(outPtr + 8, true);
+    const len = dv.getUint32(outPtr + 12, true);
+    return decodeReturnedString(handle, ptr, len);
+  }
   if (ret.kind === 'T') {
     const handle = dv.getBigUint64(outPtr, true);
     const ptr = dv.getUint32(outPtr + 8, true);
@@ -465,6 +472,31 @@ export function openDirect(module, imports = []) {
     );
   }
 
+  function decodeReturnedString(arcHandle, ptr, len) {
+    const dropNow = () => {
+      if (arcHandle !== 0n && exactDropView !== null) {
+        try {
+          exactDropView(arcHandle);
+        } catch {
+          resetAfterTrap();
+        }
+      }
+    };
+    if (arcHandle !== 0n && exactDropView === null) {
+      throw new Error('the library does not export exact_drop_view for returned strings');
+    }
+    try {
+      if (len === 0) return '';
+      const buf = memory.buffer;
+      if (ptr === 0 || ptr + len > buf.byteLength) {
+        throw new TypeError('direct function returned an invalid string view');
+      }
+      return UTF8_DECODE.decode(new Uint8Array(buf, ptr, len));
+    } finally {
+      dropNow();
+    }
+  }
+
   return {
     exports: libraryExports,
     get memory() {
@@ -515,7 +547,15 @@ export function openDirect(module, imports = []) {
       }
       const pLen = params.length;
       const argBytes = pLen * DIRECT_ARG_SIZE;
-      const outSize = ret === 'N' ? 8 : ret === 'B' ? 1 : ret.kind === 'T' ? WASM_VIEW_SIZE : ret.size;
+      const outSize = ret === 'U'
+        ? 0
+        : ret === 'N'
+          ? 8
+          : ret === 'B'
+            ? 1
+            : (ret === 'S' || ret.kind === 'T')
+              ? WASM_VIEW_SIZE
+              : ret.size;
       const outBytes = align8(outSize);
       const hasStrings = params.some((p) => p[0] === 'S');
       const useScratch = !hasStrings && argBytes + outBytes <= DIRECT_SCRATCH_CAP;
@@ -635,7 +675,7 @@ export function openDirect(module, imports = []) {
           throw new Error(`direct function ${name} failed with code ${code}`);
         }
         // Re-take a fresh view of `memory.buffer` after the call in case memory grew.
-        return readDirectReturn(memory, outPtr, ret, wrapReturnedTable);
+        return readDirectReturn(memory, outPtr, ret, wrapReturnedTable, decodeReturnedString);
       };
     },
 

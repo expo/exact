@@ -636,6 +636,7 @@ pub(super) struct SwiftHooks {
     pub motion: bool,
     pub shared_press: bool,
     pub animation_start: bool,
+    pub exits: bool,
     pub scroll_timelines: bool,
     pub view_timelines: bool,
     pub drag_timelines: bool,

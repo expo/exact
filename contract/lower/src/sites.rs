@@ -381,8 +381,6 @@ pub struct Sites {
     pub interest: Option<Span>,
     /// First `aria-actions`, for host admission.
     pub access_actions: Option<Span>,
-    /// First one on an element that has a press or a link of its own.
-    pub pressed_access_actions: Option<Span>,
     /// First `lang`, for host admission.
     pub text_language: Option<Span>,
     /// First bottom bar that reserves room on a sibling scroller.

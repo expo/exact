@@ -334,6 +334,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             (plan.field_length, "exact_field_length"),
             (plan.field_graphemes, "exact_field_graphemes"),
             (plan.editor_find, "exact_editor_find"),
+            (plan.hint_size, "exact_apple_hint_size"),
             (
                 product && (plan.visibility || plan.mac_dynamic(linked)),
                 "exact_canvas_visibility",
@@ -425,6 +426,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_field_length"),
         (true, "exact_field_graphemes"),
         (true, "exact_editor_find"),
+        (true, "exact_apple_hint_size"),
         (true, "exact_apple_backdrop"),
         (true, "exact_backdrop_colour"),
         (true, "exact_resource_usage"),
@@ -721,6 +723,7 @@ pub struct CoreArchivePlan {
     pub mac_table: bool,
     pub mac_save: bool,
     pub mac_meter: bool,
+    pub mac_combobox: bool,
     pub mac_access_sets: bool,
     pub mac_type_select: bool,
     /// A toolbar or a grid is one Tab stop and takes the arrow keys.
@@ -750,6 +753,7 @@ pub struct CoreArchivePlan {
     pub field_length: bool,
     pub field_graphemes: bool,
     pub editor_find: bool,
+    pub hint_size: bool,
     pub apple_backdrop: bool,
     pub backdrop_colour: bool,
     pub popover_side: bool,
@@ -1169,6 +1173,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_characters, "exact_mac_characters"),
+        (mac && plan.mac_combobox, "exact_mac_combobox"),
         (mac && plan.mac_access_sets, "exact_access_sets"),
         (
             mac && plan.mac_sidebar_sections,

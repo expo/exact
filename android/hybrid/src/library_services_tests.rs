@@ -613,6 +613,285 @@ fn android_services_cancel_prompts_pickers_leases_and_reopen_after_reset_and_fai
 }
 
 #[test]
+fn kotlin_android_host_services_timers_life_secrets_files_blocking_and_background() {
+    if !exact_library_build::test_compiler(exact_library_build::Language::Kotlin) {
+        return;
+    }
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("android/hybrid sits two levels under repository root");
+    let app_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app_dir.path().join("app.json"),
+        r#"{
+  "app": { "id": "dev.exact.test.kotlin.services", "name": "KotlinAndroidServices" },
+  "grants": ["secret.keep token", "secret.keep sign_key", "secret.keep peer_key", "background.sync"],
+  "background_tasks": [{ "id": "sync", "kind": "refresh", "handler": "bgWake" }]
+}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app_dir.path().join("app.contract"),
+        r#"component App:
+  resource t = timersCheck() as shape string else empty()
+  resource lr = lifeRefusesBgTask() as shape string else empty()
+  resource ls = lifeStream() as shape string else empty()
+  resource s = secretsCheck() as shape string else empty()
+  resource f = filesCheck() as shape string else empty()
+  resource b = bgCheck() as shape string else empty()
+  resource w = bgWake() as shape string else empty()
+  view:
+    text t
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app_dir.path().join("app.kt"),
+        r#"import exact.app.*
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+class KotlinAndroidServicesApp {
+    suspend fun timersCheck(): String {
+        val t0 = ExactInstant.now()
+        sleepMs(10L)
+        val elapsedOk = t0.elapsedMilliseconds() >= 7L
+        val iv = intervalMs(5L)
+        val tick1 = iv.next() != null
+        val tick2 = iv.next() != null
+        val timedOut = try {
+            withTimeoutMs(5L) { sleepMs(5000L) }
+            false
+        } catch (_: ExactTimeoutException) {
+            true
+        }
+        val fast = withTimeoutMs(5000L) { "fast" }
+        val r1 = randomBytes(16)
+        val r2 = randomBytes(16)
+        return "$elapsedOk:${tick1 && tick2}:$timedOut:${fast == "fast"}:${!r1.contentEquals(r2)}"
+    }
+
+    suspend fun lifeRefusesBgTask(): String = try {
+        Life.beginBackgroundTask("sync")
+        "unexpected"
+    } catch (e: ExactError) {
+        "${e.code}:${e.message}"
+    }
+
+    suspend fun lifeStream(): String {
+        val s1 = Life.events()
+        val s2 = Life.events()
+        return try {
+            val a1 = s1.next()
+            val a2 = s2.next()
+            val b1 = s1.next()
+            "${a1 == LifeEvent.Background && a2 == LifeEvent.Background}:${b1 == LifeEvent.MemoryWarning}:${Life.state() == LifeState.BACKGROUND}"
+        } finally {
+            s1.close()
+            s2.close()
+        }
+    }
+
+    suspend fun secretsCheck(): String {
+        val big = ByteArray(80 * 1024) { 0x5A }
+        val opts = Secrets.Options(
+            accessible = Secrets.Accessible.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+            unlock = Secrets.UnlockPolicy.NONE,
+            prompt = "Confirm",
+        )
+        Secrets.write("token", big, opts)
+        val read = Secrets.read("token", opts) ?: ByteArray(0)
+        val k1 = Secrets.Keys.make("sign_key")
+        val k2 = Secrets.Keys.make("peer_key")
+        val sig = Secrets.Keys.sign("sign_key", "android-kotlin".encodeToByteArray())
+        val s1 = Secrets.Keys.agree("sign_key", k2.publicKey)
+        val s2 = Secrets.Keys.agree("peer_key", k1.publicKey)
+        Secrets.Keys.delete("sign_key")
+        val gone = Secrets.Keys.publicKey("sign_key") == null
+        return "len=${read.size}:sig=${sig.isNotEmpty()}:ecdh=${s1.contentEquals(s2) && s1.size == 32}:gone=$gone"
+    }
+
+    suspend fun filesCheck(): String {
+        val dirs = Files.dirs()
+        val asset = Files.assetString("info.txt")
+        // 6 concurrent blocking jobs prove the warm pool has no artificial thread cap.
+        val latch = CountDownLatch(6)
+        val tasks = (0 until 6).map {
+            fork {
+                blocking {
+                    latch.countDown()
+                    latch.await(3L, TimeUnit.SECONDS)
+                }
+            }
+        }
+        val par6 = tasks.awaitAll().all { it }
+        val note = File(dirs.data, "kt-native.txt")
+        blocking { note.writeText("from-kotlin") }
+        val readBack = blocking { note.readText() }
+        val watcher = Files.watch(dirs.data, recursive = false)
+        val ping = File(dirs.data, "kt-ping.txt")
+        blocking { ping.writeText("changed") }
+        val watched = try {
+            withTimeout(3.seconds) { watcher.next() != null }
+        } catch (_: ExactTimeoutException) {
+            false
+        }
+        watcher.close()
+        val picked = Files.pick()
+        val opened = Files.openPicked(picked[0].token, writable = false)
+        val fdOk = opened.fd?.let { it >= 0 } ?: true
+        opened.close()
+        return "has_dirs=${File(dirs.data).exists()}:asset=$asset:io=$readBack:par6=$par6:watch=$watched:fd_ok=$fdOk"
+    }
+
+    suspend fun bgCheck(): String {
+        val avail = Background.availability()
+        val spec = Background.TaskSpec.refresh("bgWake", earliest = 30.seconds, requiresNetwork = true)
+        Background.register("sync", spec)
+        Background.request("sync", Background.RequestSpec.of(earliest = 100.milliseconds))
+        Background.unregister("sync")
+        return avail.lifetime
+    }
+
+    suspend fun bgWake(): String = "kotlin-workmanager-ran"
+}
+
+val exactApp = exactExport(
+    ::KotlinAndroidServicesApp,
+    "timersCheck", "lifeRefusesBgTask", "lifeStream", "secretsCheck", "filesCheck", "bgCheck", "bgWake",
+)
+"#,
+    )
+    .unwrap();
+
+    let plan = contract::compile_path(&app_dir.path().join("app.contract")).unwrap();
+    let plans = contract::app_code_plans(app_dir.path(), Some(&plan), None).unwrap();
+    let built = exact_library_build::build_host_libraries(app_dir.path(), repo_root, Some(&plans))
+        .unwrap()
+        .remove(0);
+    let entry = exact_library_session::load_dynamic_entry_named(
+        &built.library,
+        built.language.entry_symbol(),
+    )
+    .unwrap();
+
+    let tmp = tempfile::tempdir().unwrap();
+    let assets_dir = tmp.path().join("assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+    std::fs::write(assets_dir.join("info.txt"), "android-kt-asset").unwrap();
+    let folders = AppFolders {
+        data: tmp.path().join("files"),
+        caches: tmp.path().join("cache"),
+        temp: tmp.path().join("cache/tmp"),
+        shared: None,
+        assets: Some(assets_dir.clone()),
+    };
+
+    let grants = "secret.keep token\nsecret.keep sign_key\nsecret.keep peer_key\nbackground.sync";
+    let granted = Arc::new(
+        GrantedSecrets::new(
+            grants,
+            BTreeSet::new(),
+            Arc::new(AndroidTestSecrets::default()),
+            Arc::new(MemoryHardwareKeys::new()),
+        )
+        .unwrap(),
+    );
+    let released = Arc::new(Mutex::new(Vec::new()));
+    let seen_interval = Arc::new(Mutex::new(None));
+    let seen_interval_c = seen_interval.clone();
+    let bg_hooks = AndroidBackgroundHooks {
+        register: Some(Arc::new(
+            move |_id, _kind, _src, earliest_ms, _net, _pwr| {
+                *seen_interval_c.lock().unwrap() = earliest_ms;
+                Ok(())
+            },
+        )),
+        ..AndroidBackgroundHooks::default()
+    };
+
+    let carrier = Carrier::start(entry.open().unwrap(), |replies| {
+        compose_android_services(
+            NoNetwork(replies.clone()),
+            replies.clone(),
+            Some((grants, bg_hooks)),
+        )
+        .with_secrets(NativeSecretBackend::new(granted))
+        .with_files(NativeFileBackend::new(
+            folders,
+            Arc::new(DirAssetBackend::new(Some(assets_dir))),
+            Arc::new(SafTestPicker(released.clone())),
+            replies,
+        ))
+    });
+
+    assert_eq!(ask(&carrier, "timersCheck"), "true:true:true:true:true");
+    let refusal = ask(&carrier, "lifeRefusesBgTask");
+    assert!(refusal.starts_with("E_UNSUPPORTED:"), "{refusal}");
+    assert!(refusal.contains("JobScheduler"), "{refusal}");
+    assert_eq!(
+        ask(&carrier, "secretsCheck"),
+        "len=81920:sig=true:ecdh=true:gone=true"
+    );
+    assert_eq!(
+        ask(&carrier, "filesCheck"),
+        "has_dirs=true:asset=android-kt-asset:io=from-kotlin:par6=true:watch=true:fd_ok=true"
+    );
+    assert_eq!(ask(&carrier, "bgCheck"), "system-relaunch");
+    assert_eq!(*seen_interval.lock().unwrap(), Some(900_000));
+    assert!(released.lock().unwrap().contains(&91));
+
+    let (tx, rx) = mpsc::channel();
+    carrier.ask(
+        "lifeStream",
+        Value::list(Vec::new()).to_bytes(),
+        Vec::new(),
+        move |a| {
+            let _ = tx.send(a);
+        },
+    );
+    std::thread::sleep(Duration::from_millis(20));
+    carrier.push_life(LifeEvent {
+        kind: abi::life_kind::BACKGROUND,
+        task_id: 0,
+    });
+    carrier.push_life(LifeEvent {
+        kind: abi::life_kind::MEMORY_WARNING,
+        task_id: 0,
+    });
+    let bytes = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    assert_eq!(
+        Value::from_bytes(bytes.bytes()).unwrap().as_str(),
+        Some("true:true:true")
+    );
+    carrier.close();
+
+    let entry2 = exact_library_session::load_dynamic_entry_named(
+        &built.library,
+        built.language.entry_symbol(),
+    )
+    .unwrap();
+    let out = run_android_background_task(
+        entry2.open().unwrap(),
+        |replies| compose_android_services(NoNetwork(replies.clone()), replies, None),
+        None,
+        "bgWake",
+        &[],
+        Duration::from_secs(3),
+        Some(BackgroundCancel::new()),
+    )
+    .unwrap();
+    assert_eq!(
+        Value::from_bytes(out.bytes()).unwrap().as_str(),
+        Some("kotlin-workmanager-ran")
+    );
+}
+
+#[test]
 fn android_windowless_background_handler_has_services_budget_cancel_and_seeded_faults() {
     use std::sync::{Condvar, OnceLock};
     use std::time::Instant;
