@@ -198,6 +198,25 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
 }
 
 #[test]
+#[ignore = "builds a release app and presses a link in its window"]
+fn the_uniform_renderer_shows_links_that_appkit_follows() {
+    let page = r#"component Page:
+  view:
+    column width=200 padding=20 background-color="canvas":
+      text "Walk with **all** of us to [the lake](https://example.org/lake) and back" markup="markdown" user-select="text" data-markdown-links="true" testId="links"
+"#;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.walks", "name": "Walks"});
+    let manifest =
+        json!({"name": "Walks", "app": id, "data": ["markdown-links"], "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let out = workspace_root().join("target/macos-drawn-links");
+    let exercise = include_str!("DrawnLinks.swift");
+    crate::exercise_window(app.path(), &out, "Walks", exercise, false);
+}
+
+#[test]
 #[ignore = "builds a release app and reads its window while an element is hovered and pressed"]
 fn the_uniform_renderer_shows_an_elements_states() {
     let page = r##"style key:

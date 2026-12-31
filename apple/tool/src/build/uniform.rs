@@ -45,6 +45,7 @@ const SCENE: &[&str] = &[
     "sheet_stops",
     "shortcuts",
     "slider_limits",
+    "split_detail_bar",
     "suggestions",
     "text_language",
     "text_line_ink",
