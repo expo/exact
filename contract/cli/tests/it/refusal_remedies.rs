@@ -887,3 +887,55 @@ fn a_list_keeps_its_last_items_within_its_maximum() {
         assert!(e.message.contains("`.slice(-8)` for the last"), "{e}");
     }
 }
+
+/// An app whose guard asks the server who the person is.
+const GUARDED: &str = r#"type Me = { name: string }
+source who(token: string) -> Me:
+  url "https://notes.example/me"
+  header "Authorization" "Bearer {token}"
+routes nav:
+  home "/" Home:
+    when GUARD else redirect login
+  login "/login" Login
+component App:
+  state token = "" persist
+  resource me = who(token) when token != ""
+  derive known = me.name != ""
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Login:
+  view:
+    text "Login"
+"#;
+
+#[test]
+fn a_guard_on_an_answer_that_takes_a_token_is_told_every_line_to_write() {
+    for (guard, ready) in [("known", "known"), ("me.name != \"\"", "ready")] {
+        let e = refused(&GUARDED.replace("GUARD", guard));
+        assert_eq!(e.id, "route-guard-resource-shape", "{e}");
+        let named = e.message.contains("`derive ready = …`");
+        assert_eq!(named, ready == "ready", "{e}");
+        // The lines of the message, written as it says.
+        let task = format!("task arrived when {ready} && !entered:");
+        for line in [
+            "when entered else redirect login",
+            "state entered = false persist",
+            &task,
+            "after(1, enter)",
+            "action enter:",
+            "entered = true",
+            "entered = false",
+        ] {
+            assert!(e.message.contains(&format!("`{line}`")), "{line}: {e}");
+        }
+        let lines = format!("  derive ready = me.name != \"\"\n  state entered = false persist\n  {task}\n    after(1, enter)\n  action enter:\n    entered = true\n  view:\n    main");
+        let fixed = GUARDED
+            .replace("GUARD", "entered")
+            .replace("  view:\n    main", &lines);
+        contract::compile(&fixed).unwrap_or_else(|e| panic!("{e}\n{fixed}"));
+    }
+}

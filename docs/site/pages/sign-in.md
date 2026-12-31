@@ -161,7 +161,7 @@ component Note:
 
 ### Guard on an answer that needs a token
 
-Here the server decides who is a member, and the request for that needs the token. The guard cannot read `me`, which has an argument and a `when`. It reads a state instead, which an action sets once the answer has arrived:
+Here the server decides who is a member, and the request for that needs the token. The guard cannot read `me`, which has an argument and a `when`: without a token it would wait for an answer that never comes, and after a change of person it could let the next one in on the last one's answer. It reads a state instead, which an action sets once the answer has arrived:
 
 ```contract
 type Me = { id: string, name: string }
@@ -184,8 +184,13 @@ component App:
     after(1, enter)
   provide:
     signIn
+    signOut
   action signIn(value: string):
     token = value
+  action signOut:
+    token = ""
+    member = ""
+    nav = reset(nav, path("login"))
   action enter:
     member = found
     nav = reset(nav, "/")
@@ -200,11 +205,28 @@ component Login:
     button "Sign in" press=signIn("t1") testId="sign-in"
 
 component Notes:
+  inject:
+    signOut: action()
   view:
-    h1 "Notes"
+    column:
+      h1 "Notes"
+      button "Sign out" press=signOut testId="sign-out"
 ```
 
 `member` is kept with `persist`, so a member opens the app on `notes` without waiting for the answer. If the server can end a membership, clear `member` and call `reset` when an answer says so. When the sign-in's own reply says who the person is, set the state in the action of its `then` and leave out the task.
+
+To give a person who is signed in but has no profile yet a page of their own, let one guard lead to the next. Add this route, and `nav = reset(nav, "/")` to `signIn`:
+
+```text
+routes nav:
+  notes "/" Notes:
+    when member != "" else redirect welcome
+  welcome "/welcome" Welcome:
+    when token != "" else redirect login
+  login "/login" Login
+```
+
+`Welcome` also shows while the answer is on its way. Provide `me` to it, and show the form for a profile only when the answer says that there is none.
 
 ## Configure sign-in
 

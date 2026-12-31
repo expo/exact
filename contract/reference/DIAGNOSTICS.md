@@ -5670,7 +5670,7 @@ component BadPending:
 ### `route-guard-resource-shape`
 
 ```text
-guard on route `…` reads resource `…`, which must be an ungated, zero-argument root resource without `for` or `pages`: guard on a state instead, and set it when the answer arrives
+guard on route `…` reads resource `…`, which must be an ungated, zero-argument root resource without `for` or `pages`. Guard on a state that says the answer arrived: write `when entered else redirect …`, and in `…` …add `state entered = false persist`, `task arrived when … && !entered:` with `after(1, enter)` in it, and `action enter:` with `entered = true` in it. Set `entered = false` in the action that signs out (docs/site/pages/sign-in.md#guard-on-an-answer-that-needs-a-token)
 ```
 
 ### `route-guard-static-render`

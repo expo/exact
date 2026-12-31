@@ -1099,3 +1099,53 @@ fn the_sign_out_guide_drops_the_answer_of_the_person_who_left() {
     });
     assert_eq!(after_a_late_answer(&parallel), "");
 }
+
+#[test]
+fn the_member_guide_forgets_the_member_and_leads_a_newcomer_to_a_page() {
+    use exact_plan::Value;
+    let page = |app: &crate::exact_runner::Runner| {
+        let has = |id| !app.kernel().find_by_test_id(id).is_empty();
+        ["sign-in", "welcome", "sign-out"].map(has)
+    };
+    let guide = guide_app("sign-in.md", "state member = \"\" persist");
+    let mut app = boot_guide(&guide);
+    assert_eq!(page(&app), [true, false, false]);
+    app.act("signIn", vec![Value::str("t1")]).unwrap();
+    let asked = request(&mut app).ticket;
+    assert_eq!(page(&app), [true, false, false]);
+    app.fulfill(asked, reply(200, r#"{"id":"1","name":"Kit"}"#))
+        .unwrap();
+    app.advance(10.).unwrap();
+    assert_eq!(page(&app), [false, false, true]);
+    app.act("signOut", vec![]).unwrap();
+    assert_eq!(page(&app), [true, false, false]);
+    assert_eq!(app.slot("member"), Some(&Value::str("")));
+
+    // The chain of guards below the example.
+    let text = std::fs::read_to_string(site_page("sign-in.md")).unwrap();
+    let chain = text.split("let one guard lead to the next").nth(1).unwrap();
+    let chain = chain.split("```text\n").nth(1).unwrap();
+    let routes = chain.split("```").next().unwrap();
+    let (from, to) = (
+        guide.find("routes nav:").unwrap(),
+        guide.find("component App:").unwrap(),
+    );
+    let chained = format!(
+        "{}{routes}  notfound render=build\n\n{}\ncomponent Welcome:\n  view:\n    text \"Your profile\" testId=\"welcome\"\n",
+        &guide[..from],
+        &guide[to..]
+    );
+    let chained = chained.replace(
+        "    token = value\n",
+        "    token = value\n    nav = reset(nav, \"/\")\n",
+    );
+    let mut app = boot_guide(&chained);
+    assert_eq!(page(&app), [true, false, false]);
+    app.act("signIn", vec![Value::str("t1")]).unwrap();
+    assert_eq!(page(&app), [false, true, false]);
+    let asked = request(&mut app).ticket;
+    app.fulfill(asked, reply(200, r#"{"id":"1","name":"Kit"}"#))
+        .unwrap();
+    app.advance(10.).unwrap();
+    assert_eq!(page(&app), [false, false, true]);
+}
