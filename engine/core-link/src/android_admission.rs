@@ -408,14 +408,14 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     // The list shares rotation's clock. A gesture or a keyframe player owns its own sample.
     use exact_core_plan::presentation::{transition_properties, LIST_TRANSITION};
     let mut conflicts = BTreeSet::new();
-    let mut panels = BTreeSet::new();
+    let mut invalid_panels = BTreeSet::new();
     for (i, node) in p.nodes.iter().enumerate() {
         let bindings = || exact_core_plan::node_bindings(p, &node);
         for (id, b) in node.bindings.iter().zip(bindings()) {
             if b.is_style(StyleId::Transition)
-                && exact_core_plan::visibility::apple_transition(p, &node, &b, || true)
+                && !exact_core_plan::visibility::apple_transition(p, &node, &b, || true)
             {
-                panels.insert(id);
+                invalid_panels.insert(id);
             }
         }
         if exact_core_plan::vocab::NodeType::from_wire(node.node_type)
@@ -576,7 +576,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 supported
                     && match property {
                         Property::Translate => !pivots.contains(&id) && !percents.contains(&id),
-                        Property::Visibility => panels.contains(&id),
+                        Property::Visibility => !invalid_panels.contains(&id),
                         Property::Rotate => !photos.contains(&id),
                         Property::Scale => true,
                         _ => !gestured.contains(&id) && !photos.contains(&id),

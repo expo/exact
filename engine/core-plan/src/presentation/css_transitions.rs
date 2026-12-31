@@ -54,7 +54,11 @@ pub fn transition_properties(plan: &Plan, binding: &BindingsRow) -> u32 {
         // reserve their clocks even when their duration is zero.
         let mut moving = false;
         for row in list.0 {
-            if row.property == TransitionProperty::Transform {
+            if row.property == TransitionProperty::All {
+                // The canvas expands all to individual properties, including rotation.
+                found |= 128;
+                moving = false;
+            } else if row.property == TransitionProperty::Transform {
                 moving = row.starts();
             } else {
                 found |= box_transition(row.property).unwrap_or(0);

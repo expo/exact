@@ -521,7 +521,7 @@ fn android_visibility_drawer_reads_motion_preferences() {
 }
 
 #[test]
-fn android_visibility_constant_needs_no_clock() {
+fn android_visibility_constant_needs_no_live_time() {
     let plan = contract::compile(
         r#"component App:
   view:
@@ -550,4 +550,43 @@ fn android_visibility_all_keeps_rotation_when_transform_is_immediate() {
         AdmissionHost::AndroidCanvas,
     );
     assert_eq!(policies[0].1.rotate.duration, 0.6);
+}
+
+#[test]
+fn android_visibility_all_reserves_the_rotation_clock() {
+    let plan = contract::compile(r#"component App:
+  state open = true
+  view:
+    box transform="skewX(10deg)" visibility=(open ? "visible" : "hidden") transition="all 600ms, transform 300ms"
+"#).unwrap();
+    assert!(crate::android_presenter_refusals(&plan)
+        .any(|gap| gap.key == "host.android.transition.transform"));
+}
+
+#[test]
+fn android_visibility_requires_a_target_on_each_box_sharing_a_transition() {
+    use exact_core_plan::{vocab::StyleId, BindingKey};
+    let mut plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      box visibility="visible" transition="visibility 600ms"
+      box
+"#,
+    )
+    .unwrap();
+    // The wire can share the transition without sharing its visibility target.
+    let index = plan
+        .bindings
+        .iter()
+        .position(|b| b.is_style(StyleId::Transition))
+        .unwrap();
+    plan.nodes.to_mut().last_mut().unwrap().bindings = exact_plan::BindingsRange {
+        start: index as u32,
+        len: 1,
+    };
+    plan.validate_semantics().unwrap();
+    assert!(crate::emit_android(&plan)
+        .unwrap_err()
+        .contains("visibility"));
 }

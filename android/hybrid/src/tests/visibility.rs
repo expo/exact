@@ -187,3 +187,62 @@ fn visibility_keeps_the_slide_and_cancels_a_pending_hide() {
         }
     }
 }
+
+#[test]
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
+fn reduced_motion_finishes_a_drawer_hide() {
+    let plan = contract::compile(r#"component Drawer:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Menu" press=toggle
+      column visibility=(open ? "visible" : "hidden") translate=(open ? "0 0" : "100px 0") transition="translate 600ms, visibility 0s 600ms":
+        button "Settings" press=toggle
+"#).unwrap().encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    for pending in [false, true] {
+        let mut session = Session::boot_with_inputs(
+            &plan,
+            1,
+            viewport,
+            Default::default(),
+            FixedMeasure,
+            crate::BootInputs {
+                reduced_motion: !pending,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        session.set_test_clock_ms(100.);
+        session.take_and_acknowledge_delta().unwrap();
+        let scene = session.snapshot();
+        let root = scene.item(session.roots()[0]).unwrap();
+        let menu = root.children[0];
+        let panel = root.children[1];
+        let settings = scene.item(panel).unwrap().children[0];
+        assert!(session.press(
+            scene.header.revision,
+            menu,
+            scene.item(menu).unwrap().node.generation,
+            100
+        ));
+        if pending {
+            session.take_and_acknowledge_delta().unwrap();
+            assert_eq!(session.next_deadline().unwrap().at_ms, 700.);
+            session.set_test_clock_ms(400.);
+            assert!(session.set_reduced_motion(true, 400));
+        }
+        session.take_and_acknowledge_delta().unwrap();
+        assert!(session.next_deadline().is_none(), "pending={pending}");
+        let scene = session.snapshot();
+        let (geom, _, _) = session.node_sent_geom(panel, &scene.item(panel).unwrap().node, None);
+        assert_ne!(geom.wire_flags & FLAG_COVERED, 0);
+        assert!(scene.inert(settings));
+    }
+}
