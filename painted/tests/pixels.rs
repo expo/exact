@@ -71,6 +71,8 @@ fn fills(list: &[Drawing]) -> Vec<Fill> {
         // Every field is named, so a new drawing or paint fact fails to compile here.
         let Drawing {
             node,
+            roles,
+            inks,
             rectangle,
             paint,
             patterns,
@@ -91,6 +93,8 @@ fn fills(list: &[Drawing]) -> Vec<Fill> {
             (text, font, heading, colour, drawn_by_role) == (&None, &None, &None, &None, &None)
                 && figure.is_none()
                 && decor.is_none()
+                && *roles == Default::default()
+                && inks.is_empty()
                 && unread.is_none()
                 && faded.is_none(),
             "node {node} has more than boxes; this rasterizer draws boxes only"

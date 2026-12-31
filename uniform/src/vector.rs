@@ -1,6 +1,7 @@
 //! The fills and strokes of an `svg` element (SVG 2 §13).
 use crate::{
-    Fade, Manner, Page, Shape,
+    Fade, Manner, Page, Shape, Use,
+    lower::INK,
     outline::{Matrix, Outline},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -61,16 +62,16 @@ fn placed(record: &Record, [width, height]: [f64; 2]) -> Option<Matrix> {
 /// The colour of a fill or a stroke, whose alpha is still exact.
 struct Ink([u8; 3], f32);
 
-/// Adds what a vector draws in its box. The box is drawn from the whole device pixel nearest each
+/// Adds what the vector of a node draws in its box. The box is drawn from the whole device pixel nearest each
 /// of its edges, as browsers do, so that equal vectors in equal boxes have one mask.
 pub(crate) fn vector(
-    vector: &exact_painted::Vector,
+    (node, vector): (u32, &exact_painted::Vector),
     shape: Shape,
     vectors: &Vectors,
     Manner {
         scheme,
         scale,
-        role,
+        colours,
         ..
     }: Manner,
     group: u32,
@@ -118,12 +119,11 @@ pub(crate) fn vector(
             }
         };
         let colour = match set {
-            0 => scheme.ink(),
-            1 => [light, dark][scheme as usize],
-            _ => role(light).ok_or("a vector in a colour that the platform does not have")?
-                [scheme as usize],
+            0 => colours.pair(node, Use::Ink, 0, INK)?,
+            1 => colours.pair(node, Use::Own, 0, [light, dark])?,
+            _ => colours.pair(node, Use::Own, light, [0; 2])?,
         };
-        let [red, green, blue, alpha] = colour.to_be_bytes();
+        let [red, green, blue, alpha] = colour[scheme as usize].to_be_bytes();
         let alpha = f32::from(alpha) * opacity;
         Ok((alpha > 0.).then_some(Ink([red, green, blue], alpha)))
     };

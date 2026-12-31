@@ -72,6 +72,8 @@ fn seeded_a_paused_part_shows_its_first_frame_and_clamps_seeks() {
                         room: (128, 32),
                         target: Target::Painter,
                         part: Some(wanted),
+                        #[cfg(feature = "video-feed")]
+                        best: None,
                     }),
                     false,
                     None,
@@ -119,6 +121,8 @@ fn seeded_touching_parts_play_through_and_a_repeat_stays_inside_its_bounds() {
                     room: (128, 32),
                     target: Target::Painter,
                     part: Some(wanted),
+                    #[cfg(feature = "video-feed")]
+                    best: None,
                 }),
                 false,
                 None,
@@ -212,6 +216,8 @@ fn seeded_bounds_after_open_repeat_then_stop_without_a_trailing_tick() {
                     room: (128, 32),
                     target: Target::Painter,
                     part,
+                    #[cfg(feature = "video-feed")]
+                    best: None,
                 }),
                 false,
                 None,

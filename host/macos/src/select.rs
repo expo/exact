@@ -614,7 +614,7 @@ selection_flags! {
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
         selection_colours: true from !config.uniform && exact_core_link::appkit_selection_colours(plan),
-        system_backgrounds: true from !config.uniform && !exact_core_link::appkit_system_colours(plan,false).is_empty(),
+        system_backgrounds: true from !exact_core_link::appkit_system_colours(plan,false).is_empty(),
         vector_colours: true derived(base.vectors && (base.selection_colours || !exact_vector::appkit_system_colors(plan).is_empty() || !exact_core_link::appkit_system_colours(plan,true).is_empty())),
         vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Appkit)),
         vector_loops: true derived(base.vectors && exact_vector::has_loops(plan, exact_vector::Catalogue::Appkit)),

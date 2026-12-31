@@ -10,9 +10,12 @@ let uniformLinkIsSteady = true
 /// For how many refreshes after a change UIKit still moves what is in a window, as when a bar comes in.
 let uniformSettling = 30
 /// What says that a window has other colours. Tiles are in sRGB here, whatever the display has.
-let uniformDisplayChange: Notification.Name? = nil
+let uniformDisplayChanges: [Notification.Name] = []
 
 extension UniformPages {
+  /// The renderer has the system's colours itself.
+  func readColours() {}
+
   /// Whether the renderer draws what this view shows. UIKit draws every other control itself.
   static func draws(_ view: UIView) -> Bool {
     #if VECTORS

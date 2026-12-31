@@ -493,6 +493,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
                         match files {
                             crate::MediaFiles::Snapshots(items) => items.len(),
                             crate::MediaFiles::Selected(items) => items.len(),
+                            #[cfg(feature = "video-feed")]
+                            crate::MediaFiles::Online(items, _) => items.len(),
                         },
                     )
                     .into(),

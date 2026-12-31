@@ -238,6 +238,11 @@ button-access = [
 ]
 full-screen = []
 titlebar = ["button-access", "directwrite", "windows-sys/Win32_UI_Accessibility", "windows-sys/Win32_Graphics_Dwm", "windows-sys/Win32_UI_Controls", "windows-sys/Win32_UI_Shell"]
+video-feed = [
+    "player", "artwork", "display/video-feed", "dep:windows-future",
+    "windows/Media_Streaming_Adaptive", "windows/Web_Http",
+    "windows/Networking_Connectivity", "windows/Foundation_Collections",
+]
 player = [
     "full-screen",
     "button-access",
@@ -410,6 +415,7 @@ windows = { version = "0.62.2", optional = true, features = ["Win32_Graphics_Dir
 base64 = "0.23"
 
 [target.'cfg(windows)'.dependencies]
+windows-future = { version = "0.3.2", optional = true }
 exact-pkg-screen-capture = { path = "../../modules/packages/screen-capture", optional = true }
 webview2-com = { version = "0.39.1", optional = true }
 exact-uniform-windows = { path = "../../uniform/windows", optional = true }
@@ -453,6 +459,7 @@ serde_json = "1"
 tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]
+flate2 = "1"
 exact-grants = { path = "../../grants" }
 exact-layout = { path = "../../layout/api" }
 exact-windows-editor = { path = "editor" }

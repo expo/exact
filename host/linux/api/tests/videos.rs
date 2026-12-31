@@ -29,7 +29,7 @@ fn check(view: &str) -> Result<Vec<String>, String> {
         "a.mp4",
         "a.webm",
         "b.mov",
-        "C.MP4",
+        "CAMERA.MP4",
         "a.png",
     ] {
         std::fs::write(assets.join(file), "clip").unwrap();
@@ -45,8 +45,8 @@ fn seeded_a_window_plays_parts_of_its_own_files() {
     assert_eq!(check(parts).unwrap(), ["assets/character.mp4"]);
     let two = r#"video (again ? "assets/a.webm" : "assets/b.mov") paused=true width=20 height=20"#;
     assert_eq!(check(two).unwrap(), ["assets/a.webm", "assets/b.mov"]);
-    let camera = r#"video "assets/C.MP4" width=20 height=20"#;
-    assert_eq!(check(camera).unwrap(), ["assets/C.MP4"]);
+    let camera = r#"video "assets/CAMERA.MP4" width=20 height=20"#;
+    assert_eq!(check(camera).unwrap(), ["assets/CAMERA.MP4"]);
 }
 
 #[test]

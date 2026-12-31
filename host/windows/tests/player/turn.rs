@@ -230,6 +230,7 @@ fn seeded_pause_and_clock_cannot_both_claim_the_displayed_version() {
     for _ in 0..2 {
         let mut pending = None;
         assert!(gate
+            .turn()
             .next(&mut state, || {
                 pending = rx.try_recv().ok();
                 pending.is_none()
@@ -239,26 +240,26 @@ fn seeded_pause_and_clock_cannot_both_claim_the_displayed_version() {
         app.deliver(pending.unwrap(), show).unwrap();
     }
     assert_eq!(app.host.text("status").as_deref(), Some("Paused"));
-    let event = gate.next(&mut state, || true).unwrap();
+    let event = gate.turn().next(&mut state, || true).unwrap();
     app.host.audio_event(&track, event).unwrap();
     app.dispatch(Input::Tick, show).unwrap();
     assert_eq!(app.host.text("time").as_deref(), Some("0:01 / –:––"));
     version.store(28, Ordering::Release);
-    assert!(gate.next(&mut state, || true).is_none());
+    assert!(gate.turn().next(&mut state, || true).is_none());
     assert!(queue(28, watch.invoke(id).unwrap()));
     app.deliver(rx.try_recv().unwrap(), show).unwrap();
 
     // A clock turn wins. Neither focus nor Invoke may claim the old picture.
     assert!(state.sample(state.load, Sample::Position(20_000_000)));
     let late = watch.invoke(id).unwrap();
-    let event = gate.next(&mut state, || true).unwrap();
+    let event = gate.turn().next(&mut state, || true).unwrap();
     assert!(!queue(28, watch.focus(id).unwrap()));
     app.host.audio_event(&track, event).unwrap();
     assert!(!queue(28, watch.invoke(id).unwrap()));
     assert!(rx.try_recv().is_err());
     app.dispatch(Input::Tick, show).unwrap();
     version.store(29, Ordering::Release);
-    assert!(gate.next(&mut state, || true).is_none());
+    assert!(gate.turn().next(&mut state, || true).is_none());
     assert!(!queue(28, late));
     assert!(queue(29, watch.invoke(id).unwrap()));
     app.deliver(rx.try_recv().unwrap(), show).unwrap();
@@ -267,9 +268,9 @@ fn seeded_pause_and_clock_cannot_both_claim_the_displayed_version() {
 
     // The app can ignore a sample. Reopen even without a version bump.
     assert!(state.sample(state.load, Sample::Position(30_000_000)));
-    assert!(gate.next(&mut state, || true).is_some());
+    assert!(gate.turn().next(&mut state, || true).is_some());
     assert!(!queue(29, watch.invoke(id).unwrap()));
-    assert!(gate.next(&mut state, || true).is_none());
+    assert!(gate.turn().next(&mut state, || true).is_none());
     assert!(queue(29, watch.invoke(id).unwrap()));
     app.deliver(rx.try_recv().unwrap(), show).unwrap();
     assert_eq!(app.host.text("status").as_deref(), Some("Now playing"));
@@ -945,21 +946,21 @@ fn end_waits_for_input_before_draining_earlier_transitions() {
     state.playing(load, 0);
     state.complete(load, AudioEvent::Ended);
     let gate = audio::Admission::default();
-    assert!(gate.next(&mut state, || false).is_none());
+    assert!(gate.turn().next(&mut state, || false).is_none());
     assert!(matches!(
-        gate.next(&mut state, || true),
+        gate.turn().next(&mut state, || true),
         Some(AudioEvent::Play)
     ));
     assert!(matches!(
-        gate.next(&mut state, || true),
+        gate.turn().next(&mut state, || true),
         Some(AudioEvent::Playing(_))
     ));
     assert!(matches!(
-        gate.next(&mut state, || true),
+        gate.turn().next(&mut state, || true),
         Some(AudioEvent::Pause)
     ));
     assert!(matches!(
-        gate.next(&mut state, || true),
+        gate.turn().next(&mut state, || true),
         Some(AudioEvent::Ended)
     ));
 }
@@ -1015,4 +1016,37 @@ fn time_only_video_does_not_report_seeked() {
         state.take_event(true),
         Some(AudioEvent::TimeUpdate(1.))
     ));
+}
+
+#[test]
+fn replacing_a_stream_retires_its_reader_and_first_terminal_event_wins() {
+    let mut state = State::default();
+    state.video = true;
+    let mut track = AudioTrack {
+        node: 3,
+        generation: 1,
+        source: "https://example.com/a.m3u8".into(),
+        paused: false,
+    };
+    state.update(Some(&track));
+    let first = state.load;
+    let opening = state.reader(first);
+    assert!(opening.upgrade().is_some());
+    track.source = "https://example.com/b.mp4".into();
+    state.update(Some(&track));
+    assert!(opening.upgrade().is_none());
+    assert!(!state.validated(first));
+    assert!(!state.stop(first, AudioEvent::Ended));
+    let second = state.load;
+    assert!(state.stop(second, AudioEvent::Error));
+    assert!(!state.stop(second, AudioEvent::Ended));
+    assert!(state.end(second, None));
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Error)));
+    track.source = "https://example.com/a.m3u8".into();
+    state.update(Some(&track));
+    assert!(!state.stop(first, AudioEvent::Error));
+    assert!(state.stop(state.load, AudioEvent::Ended));
+    assert!(state.end(state.load, None));
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Ended)));
+    assert!(state.take_event(true).is_none());
 }
