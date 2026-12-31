@@ -372,7 +372,34 @@ fn compile_presentation(
     preview: Option<&str>,
 ) -> Result<PresentedApp, BuildError> {
     let resources = crate::resources::plan(app_dir, release).map_err(BuildError::Admission)?;
-    let (plan, map, envelope, account) = compile_mapped_app(preview, app_dir, inputs)?;
+    let mut inputs = inputs;
+    let (plan, map, envelope, account) =
+        compile_mapped_app(preview, app_dir, inputs.as_deref_mut())?;
+    let manifest = contract::Manifest::read(app_dir)?;
+    if preview.is_some() {
+        let actor = manifest.data_actor();
+        if !actor.is_empty() {
+            let (full, sites, origin, _) = compile_mapped_app(None, app_dir, inputs)?;
+            let config = MacosAppConfig::load_mapped(app_dir, Some(&sites))?;
+            let provider = crate::calls::compile_mapped(
+                &full,
+                app_dir,
+                Some(&sites),
+                &config,
+                origin.is_some(),
+                release,
+                None,
+            )?;
+            exact_apple_tool::build::actor::check_sample(
+                "macos",
+                &plan,
+                &actor,
+                &app_code::sources(app_dir)?,
+                provider.ibc.as_deref(),
+            )
+            .map_err(BuildError::Admission)?;
+        }
+    }
     if let Some((full, sites)) = map.unpruned() {
         crate::admit::check_build_plan(
             full,
@@ -393,7 +420,7 @@ fn compile_presentation(
         release,
     );
     reject_if!(!refusals.is_empty() => presentation(plan, map, refusals));
-    let used = contract::Manifest::read(app_dir)?.check_assets(app_dir, "macos", &plan);
+    let used = manifest.check_assets(app_dir, "macos", &plan);
     used.map_err(BuildError::Admission)?;
     let packages =
         local::macos_mapped(&plan, app_dir, Some(&map)).map_err(BuildError::Admission)?;

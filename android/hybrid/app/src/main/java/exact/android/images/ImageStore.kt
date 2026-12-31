@@ -122,6 +122,7 @@ class ImageStore(
         var completed: Boolean = false,
     ) : FlightTargets() {
         private val headers = HashSet<ImageCacheKey>()
+        private var handleHop = 0
 
         /** Takes the demands for no more than what the header of the file says. */
         fun takeHeaders(): List<ImageCacheKey> = synchronized(this) {
@@ -155,12 +156,16 @@ class ImageStore(
         }
 
         /** Install network handle atomically; cancels it immediately if flight was already cancelled. */
-        fun installHandle(newHandle: HttpCallHandle): Boolean {
+        fun installHandle(newHandle: HttpCallHandle, hop: Int = 0): Boolean {
             val cancelNow = synchronized(this) {
                 if (cancelled || completed) {
                     true
                 } else {
-                    handle = newHandle
+                    // A redirect can be followed before the first request has returned its handle.
+                    if (hop >= handleHop) {
+                        handle = newHandle
+                        handleHop = hop
+                    }
                     false
                 }
             }
@@ -574,7 +579,28 @@ class ImageStore(
         if (notify) scheduleBatch()
     }
 
-    private fun startNetworkFetch(flight: Flight, priority: Int, revalidating: ImageDiskCache.CachedEntry?) {
+    /**
+     * Fetches again from [next] when it is an `https` address and [hop], from 1, is at most 5
+     * (LLP 1240.003 D1). Such a picture is not stored, as [Flight.url] can lead to another next time.
+     */
+    private fun follow(flight: Flight, priority: Int, next: String?, hop: Int): Boolean {
+        if (hop > 5 || next == null || !isPictureDestination(next)) return false
+        val target = address(next)
+        if (target != next && !isPictureDestination(target)) return false
+        startNetworkFetch(flight, priority, null, target, hop)
+        return true
+    }
+
+    private fun isPictureDestination(url: String) =
+        url.startsWith("https://", ignoreCase = true) && isValidHttpRequestUrl(url)
+
+    private fun startNetworkFetch(
+        flight: Flight,
+        priority: Int,
+        revalidating: ImageDiskCache.CachedEntry?,
+        next: String? = null,
+        hop: Int = 0,
+    ) {
         if (flight.cancelled || shutdown.get()) {
             flight.cancel()
             flights.remove(flight.url, flight)
@@ -590,7 +616,7 @@ class ImageStore(
             transport.execute(
                 id = 0L,
                 method = "GET",
-                url = address(flight.url),
+                url = next ?: address(flight.url),
                 headers = headers,
                 body = ByteArray(0),
                 maxBytes = IMAGE_BODY_CEILING_BYTES,
@@ -608,7 +634,7 @@ class ImageStore(
                     if (!enqueueDecode(priority) {
                             try {
                                 if (!flight.cancelled && !shutdown.get()) {
-                                    decodeAndDeliverAll(flight, Encoded(bytes), reply.headers, null)
+                                    decodeAndDeliverAll(flight, Encoded(bytes), reply.headers, Fetch.REVALIDATED)
                                 }
                             } finally {
                                 flight.cancel()
@@ -621,6 +647,7 @@ class ImageStore(
                     }
                     return@execute
                 }
+                if (follow(flight, priority, reply.redirect, hop + 1)) return@execute
                 val bytes = reply.body
                 if (!reply.ok || bytes == null || bytes.isEmpty() || reply.status !in 200..299) {
                     failFetch(flight, reply.status)
@@ -629,7 +656,8 @@ class ImageStore(
                 if (!enqueueDecode(priority) {
                         try {
                             if (!flight.cancelled && !shutdown.get()) {
-                                decodeAndDeliverAll(flight, Encoded(bytes), reply.headers, flight.url)
+                                val fetch = if (next == null) Fetch.DIRECT else Fetch.REDIRECTED
+                                decodeAndDeliverAll(flight, Encoded(bytes), reply.headers, fetch)
                             }
                         } finally {
                             flight.cancel()
@@ -645,7 +673,7 @@ class ImageStore(
             failFetch(flight, 0)
             return
         }
-        if (!flight.installHandle(handle)) {
+        if (!flight.installHandle(handle, hop)) {
             flights.remove(flight.url, flight)
         }
     }
@@ -734,11 +762,13 @@ class ImageStore(
         deliverResults(flight, loaded)
     }
 
+    private enum class Fetch { DIRECT, REVALIDATED, REDIRECTED }
+
     private fun decodeAndDeliverAll(
         flight: Flight,
         encoded: Encoded,
         headers: List<Pair<String, String>>?,
-        storeUrl: String?,
+        fetch: Fetch?,
     ) {
         val processed = HashSet<ImageCacheKey>(4)
         val dataHeader = if (IMAGE_DATA && encoded.isEmpty) imageDataHeader(flight.url) else null
@@ -776,14 +806,15 @@ class ImageStore(
         // Some can have joined since.
         if (readHeaders(flight, body, dataHeader) || anyDecoded) isPicture = true
         if (isPicture && dataHeader == null) {
-            if (!noStore && deliveredInSession.size < 1024) {
+            if (fetch == Fetch.REDIRECTED) {
+                deliveredInSession.remove(flight.url)
+            } else if (!noStore && deliveredInSession.size < 1024) {
                 deliveredInSession.add(flight.url)
             }
-            // Without a `storeUrl` the server was asked, and said that the stored file is still right.
-            val changes = if (headers == null) encoded.changes else storeUrl == null || ImageDiskCache.asksAgain(headers)
+            val changes = if (headers == null) encoded.changes else fetch != Fetch.DIRECT || ImageDiskCache.asksAgain(headers)
             if (changes) changing.add(flight.url) else changing.remove(flight.url)
-            if (!noStore && encoded.bytes != null && headers != null && storeUrl != null) {
-                diskCache.storeAsync(storeUrl, headers, encoded.bytes)
+            if (fetch == Fetch.DIRECT && !noStore && encoded.bytes != null && headers != null) {
+                diskCache.storeAsync(flight.url, headers, encoded.bytes)
             }
         }
         deliverResults(flight, anyDecoded)

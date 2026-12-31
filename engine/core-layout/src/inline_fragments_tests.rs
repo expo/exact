@@ -5,7 +5,7 @@ use exact_core::{
 };
 
 /// Every character is as wide as its font size. Says whether its glyphs show every text.
-struct Square(bool);
+pub(super) struct Square(pub(super) bool);
 
 impl Shaper for Square {
     fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {

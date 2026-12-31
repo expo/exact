@@ -39,7 +39,7 @@ pub(crate) fn timing(value: &exact_plan::Value) -> Option<[f64; 2]> {
 }
 
 #[cfg(not(exact_core_no_std))]
-fn ms(seconds: f64) -> f64 {
+pub(crate) fn ms(seconds: f64) -> f64 {
     // Undo the parser's seconds conversion without moving a whole-millisecond
     // deadline one floating-point step past the corresponding clock tick.
 
@@ -70,49 +70,68 @@ pub(crate) fn timed_list(p: &Plan, node: &NodesRow) -> Option<BindingsRow> {
 }
 
 #[cfg(not(exact_core_no_std))]
-/// Delay and duration in milliseconds for a single filled hide from mount.
+/// End time of a mounted visibility track, in milliseconds.
 pub fn fade(p: &Plan, b: &BindingsRow) -> Option<f64> {
+    let a = track(p, b)?;
+    Some(ms(a.delay) + ms(a.duration) * a.iterations)
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn track(p: &Plan, b: &BindingsRow) -> Option<exact_motion::Animation> {
     use exact_motion::{Direction, Easing, FillMode, Property};
     if !cfg!(exact_visibility_keyframes) || !b.is_style(StyleId::Animation) {
         return None;
     }
     let value = crate::literal_value(p, b)?;
-    let list = crate::named_animations(p, value.as_str()?)?;
+    let mut list = crate::named_animations(p, value.as_str()?)?;
     let [a] = list.0.as_slice() else { return None };
-    let [start, end] = &*a.keyframes.0 else {
-        return None;
-    };
-    let shows = |f: &exact_motion::animation::Keyframe| {
-        f.values
-            .iter()
-            .find(|(k, _)| *k == Property::Visibility)
-            .map(|(_, v)| v.x > 0.)
-    };
+    let frames = &a.keyframes.0;
     if a.paused
-        || a.iterations != 1.
-        || a.direction != Direction::Normal
-        || a.fill != FillMode::Both
+        || a.iterations < 1.
+        || a.iterations.fract() != 0.
         || a.duration <= 0.
         || a.delay < 0.
         || !matches!(
             a.easing,
             Easing::Linear | Easing::Ease | Easing::EaseIn | Easing::EaseOut | Easing::EaseInOut
         )
-        || start.offset != 0.
-        || end.offset != 1.
-        || start.easing.is_some()
-        || shows(start) != Some(true)
-        || shows(end) != Some(false)
-        || a.keyframes.0.iter().any(|f| {
-            f.transform.is_some()
-                || f.values
-                    .iter()
-                    .any(|(k, _)| !matches!(k, Property::Opacity | Property::Visibility))
-        })
+        || frames.first()?.offset != 0.
+        || frames.last()?.offset != 1.
+        || frames
+            .windows(2)
+            .any(|pair| pair[0].offset >= pair[1].offset)
     {
         return None;
     }
-    Some(ms(a.delay) + ms(a.duration))
+    // A hidden scene box has no layer on which to start or resume opacity.
+    let hide = a.iterations == 1.
+        && a.direction == Direction::Normal
+        && a.fill == FillMode::Both
+        && frames.len() == 2
+        && shows(&frames[0])?
+        && !shows(&frames[1])?;
+    for (i, frame) in frames.iter().enumerate() {
+        shows(frame)?;
+        if frame.transform.is_some()
+            || i + 1 < frames.len() && frame.easing.is_some()
+            || frame
+                .values
+                .iter()
+                .any(|(k, _)| *k != Property::Visibility && !(hide && *k == Property::Opacity))
+        {
+            return None;
+        }
+    }
+    list.0.pop()
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn shows(frame: &exact_motion::animation::Keyframe) -> Option<bool> {
+    frame
+        .values
+        .iter()
+        .find(|(k, _)| *k == exact_motion::Property::Visibility)
+        .map(|(_, v)| v.x > 0.)
 }
 
 #[cfg(exact_core_no_std)]
@@ -133,7 +152,9 @@ pub(crate) fn owns_fade(p: &Plan, node: &NodesRow) -> bool {
                 && !b.is_style(StyleId::AnimationStartTime)
                 && !b.is_style(StyleId::ExitAnimation)
                 && !b.is_style(StyleId::Transition)
-                && !declaration(&b)
+                && (!declaration(&b)
+                    || crate::binding_closed_values(p, &b, |v| word(v.as_str()?).map(|_| ()))
+                        .is_some())
         })
         && node_bindings(p, node)
             .filter(|b| b.is_style(StyleId::Animation))

@@ -240,6 +240,17 @@ fn seeded_a_pressed_link_of_a_document_can_open_the_browser() {
     host.input(Action::Message(Box::new(told))).unwrap();
     assert!(host.take_links().is_empty());
     assert!(!message(Currententrychange, "").pressed());
+    // Of the steps that the app decides about, only a press can open the browser.
+    for (kind, opens) in [
+        ("push", true),
+        ("form", true),
+        ("automatic", false),
+        ("redirect", false),
+    ] {
+        let told = message(Navigate, &format!("{kind}\n{link}"));
+        host.input(Action::Message(Box::new(told))).unwrap();
+        assert_eq!(host.take_links().len(), usize::from(opens), "{kind}");
+    }
 
     host.press(host.find("help").unwrap()).unwrap();
     host.submit(host.find("field").unwrap()).unwrap();

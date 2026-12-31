@@ -403,3 +403,77 @@ component App:
         assert!(session.next_deadline().is_none());
     }
 }
+
+#[test]
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
+fn visibility_stops_match_chrome_in_each_direction() {
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let times = [
+        0, 249, 250, 251, 499, 500, 501, 749, 750, 999, 1000, 1001, 1249, 1250, 1251, 1500, 1501,
+        1750, 2000, 2001, 2249, 2250,
+    ];
+    for (play, samples) in [
+        ("normal both", "hhhhhhvvvvhvvvvvvvvvvv"),
+        ("reverse forwards", "vvvvvhvvvvhhhhhhhhhhhh"),
+        ("2 alternate backwards", "hhhhhhvvvvhvvvvhvvhhhv"),
+        ("2 alternate-reverse none", "vvvvvhvvvvhhhhhhvvhvvv"),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes blink:
+  from visibility="hidden"
+  25% visibility="hidden"
+  50% visibility="visible"
+  75% visibility="hidden"
+  to visibility="visible"
+component App:
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      button "Label" press=tap animation="blink 1s linear 250ms {play}"
+      text taps
+"#
+        ))
+        .unwrap()
+        .encode();
+        let mut session =
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        session.set_test_clock_ms(0.);
+        session.take_and_acknowledge_delta().unwrap();
+        let id = session
+            .snapshot()
+            .item(session.roots()[0])
+            .unwrap()
+            .children[0];
+        assert_eq!(times.len(), samples.len());
+        for (now, sample) in times.into_iter().zip(samples.bytes()) {
+            session.set_test_clock_ms(now as f64);
+            session.run_due(now);
+            session.take_and_acknowledge_delta();
+            let scene = session.snapshot();
+            let node = &scene.item(id).unwrap().node;
+            let (geom, _, _) = session.node_sent_geom(id, node, None);
+            let visible = sample == b'v';
+            assert_eq!(
+                geom.wire_flags & FLAG_COVERED == 0,
+                visible,
+                "{play} at {now}"
+            );
+            assert_eq!(scene.inert(id), !visible, "{play} at {now}");
+            let revision = scene.header.revision;
+            let generation = node.generation;
+            assert_eq!(
+                session.press(revision, id, generation, now),
+                visible,
+                "{play} at {now}"
+            );
+            session.take_and_acknowledge_delta();
+        }
+        assert!(session.next_deadline().is_none());
+    }
+}

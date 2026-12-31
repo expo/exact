@@ -45,6 +45,11 @@ const app = `component App:
       button "Left only" testId="left" press=choose(2)
       button "Reset" testId="reset" press=choose(0)
       box testId="photo" width=200 height=120 opacity=shade scale=1 translate="0px 0px" transition="scale 2s linear, translate 2s linear, opacity 2s linear" gesture="photo-transform(cx=100, cy=60)" transformrelease=drop
+      box testId="mail" width=300 height=60 gesture="swipe(left)" swipeleft=note("l"):
+        button "Mail" gesture="long-press" longpress=note("h") press=note("p") width=300 height=60
+      button testId="outer" gesture="long-press" longpress=note("h") press=note("p") width=300 height=60:
+        box width=300 height=60 gesture="swipe(left)" swipeleft=note("l"):
+          text "Outer"
 `;
 
 async function withPage(run, engine) {
@@ -94,6 +99,27 @@ test('an unrelated update keeps the touch action of an idle sheet', () => withPa
   await press();
   expect(await look()).toEqual(['0.5', touch]);
 }));
+
+for (const engine of ['chromium', 'firefox', 'webkit']) test(engine + ': a hold and a swipe inside each other both run', () => withPage(async page => {
+  let before = '';
+  for (const id of ['mail', 'outer']) {
+    await page.getByTestId(id).scrollIntoViewIfNeeded();
+    const box = await page.getByTestId(id).boundingBox(), x = box.x + 200, y = box.y + 30;
+    const says = text => page.waitForFunction(text => document.querySelector('[data-testid=said]').textContent === text, before + text);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await says('h');
+    await page.mouse.up();
+    await page.mouse.down();
+    await page.mouse.up();
+    await says('hp');
+    await page.mouse.down();
+    for (const dx of [8, 60, 150]) await page.mouse.move(x - dx, y);
+    await page.mouse.up();
+    await says('hpl');
+    before += 'hpl';
+  }
+}, engine));
 
 for (const engine of ['chromium', 'firefox']) test(engine + ': a short move keeps the press of a button in a swipe or pan', () => withPage(async page => {
   let expected = '';

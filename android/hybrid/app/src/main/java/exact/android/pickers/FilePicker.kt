@@ -4,6 +4,9 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
+import android.os.Build
+import android.os.ext.SdkExtensions
+import android.provider.MediaStore
 import android.widget.Toast
 import java.io.File
 import java.io.IOException
@@ -68,6 +71,18 @@ private fun SceneState.canChoose(id: Int, generation: Int): Boolean {
     return node.generation == generation && !node.isDisabled && !node.inert
 }
 
+/** The photo picker for an `accept` of all pictures or all videos (LLP 1069.002 D1), where the system has one. */
+private fun FileAccept.photos(multiple: Boolean): Intent? {
+    val type = types.singleOrNull()
+    if (type != "image/*" && type != "video/*") return null
+    val picker = Build.VERSION.SDK_INT >= 33 ||
+        Build.VERSION.SDK_INT >= 30 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2
+    if (!picker) return null
+    val intent = Intent(MediaStore.ACTION_PICK_IMAGES).setType(type)
+    if (multiple) intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
+    return intent
+}
+
 private fun FileAccept.intent(multiple: Boolean): Intent {
     val offered = if (null in types || "*/*" in types) emptyList() else types.filterNotNull().distinct()
     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -106,11 +121,19 @@ internal class FilePicker(
         if (request != null || !scene.canChoose(id, generation)) return true
         val next = FileRequest(id, generation, FileAccept(input.accept), input.multiple, input.folder)
         request = next
+        val folder = FILE_FOLDERS && next.folder
+        val photos = if (folder) null else next.accept.photos(next.multiple)
+        if (photos != null) {
+            try {
+                activity.startActivityForResult(photos, PICK_FILES)
+                return true
+            } catch (_: ActivityNotFoundException) {
+                // The system advertises the picker but has no activity for it.
+            }
+        }
+        val files = if (folder) Intent(Intent.ACTION_OPEN_DOCUMENT_TREE) else next.accept.intent(next.multiple)
         try {
-            val intent = if (FILE_FOLDERS && next.folder) {
-                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-            } else next.accept.intent(next.multiple)
-            activity.startActivityForResult(intent, PICK_FILES)
+            activity.startActivityForResult(files, PICK_FILES)
         } catch (_: ActivityNotFoundException) {
             request = null
             fail(next)

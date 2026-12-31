@@ -42,8 +42,8 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
             "UniformPages.of(host)?.give(source, image)";
     }
     hooks! { swift, selected.uniform && selected.worker_engine;
-        @MainActor "shareUniform(_ view: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer)" =>
-            "exact_worker_set_ahead(session, exact_uniform_share(view), seesUniform, exact_uniform_release)";
+        @MainActor "shareUniform(_ view: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer, _ snapshot: UnsafeMutableRawPointer)" =>
+            "exact_worker_set_ahead(session, snapshot, exact_uniform_share(view), seesUniform, exact_uniform_release)";
     }
     hooks! { swift, selected.uniform && selected.archive_plan.images;
         @MainActor "offerMacPicture(_ view: NSView, _ host: SessionView)" => "(view as? SceneImageView)?.givePicture(to: host)";

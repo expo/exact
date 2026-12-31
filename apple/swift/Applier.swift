@@ -178,12 +178,14 @@ final class SessionView: UIView {
     var paintCache: [ObjectIdentifier: LayerPaint] = [:]
     private var needsAppearanceRefresh = false
     var objectIDs: Set<UInt32> { Set(views.keys).union(layers.keys) }
+    func mountedLayer(_ id: UInt32) -> CALayer? { views[id]?.layer ?? layers[id] }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
       sceneHit(self, point, event)
     }
   #else
     private var needsAppearanceRefresh: Bool { false }
     var objectIDs: Set<UInt32> { Set(views.keys) }
+    func mountedLayer(_ id: UInt32) -> CALayer? { views[id]?.layer }
   #endif
   #if COLOUR_SCOPES
     var installedColourScopes = Set<UInt32>()
@@ -973,6 +975,7 @@ final class SessionView: UIView {
     containerAccess.insert(ObjectIdentifier(view))
     // Rows come and go while VoiceOver stays inside, so UIKit asks each time.
     view.accessibilityElementsBlock = { [weak self] in self?.accessibleContent(id, inside: true) }
+    listForTests(view, id)
   }
   /// The elements in `root`, or only those below it when it is a scroller that gives its own list.
   func accessibleContent(_ root: UInt32?, forAutomation: Bool = false, inside: Bool = false)
@@ -1045,10 +1048,8 @@ final class SessionView: UIView {
           orderKeeps[key] = []
           return []
         }
-        let layer = view?.layer ?? layers[id]
-      #else
-        let layer = view?.layer
       #endif
+      let layer = mountedLayer(id)
       if view == nil { pending.append(contentsOf: (snapshot?.children(id) ?? []).reversed()) }
       if let layer, let i = at[ObjectIdentifier(layer)] {
         placed.append((ObjectIdentifier(layer), i))

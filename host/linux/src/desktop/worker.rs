@@ -261,6 +261,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     #[cfg(feature = "uniform")]
     let mut painter = uniform::Painter::new(&catalogue, &symbols, scale);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
+    let zero = if MOTION { motion::zero(origin) } else { 0 };
     let mut hours = seen.system.hours;
     #[cfg(feature = "tray")]
     let mut icons = tray::Reader::default();
@@ -733,6 +734,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     &parts,
                     Pictures {
                         previous: receipt.revision,
+                        zero,
                         palette,
                         whole,
                         #[cfg(feature = "commands")]
