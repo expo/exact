@@ -452,20 +452,30 @@ pub(crate) fn min_uses(c: &Component, nested: bool) -> usize {
     }
 }
 
-/// Whether any root element (including through `with style` or a root `if`) is an `image`.
-/// `core-plan` only admits `NodeType::Text` arm roots inside paragraphs (`regions::paragraphs`),
-/// so image-root calls inside paragraphs stay inline.
-pub(crate) fn has_image_root(view: &[Node]) -> bool {
-    if view.len() != 1 {
-        return false;
+/// The components with an `image` at their root, also in an arm of a root `if` or through the
+/// component that is their root.
+pub(crate) fn image_roots(components: &[Component]) -> BTreeSet<&str> {
+    fn at_root(view: &[Node], found: &BTreeSet<&str>) -> bool {
+        match view {
+            [Node::Element { tag, .. }] => tag == "image",
+            [Node::Use { name, .. }] => found.contains(name.as_str()),
+            [Node::WithStyle { body, .. }] => at_root(body, found),
+            [Node::When {
+                then, otherwise, ..
+            }] => at_root(then, found) || at_root(otherwise, found),
+            _ => false,
+        }
     }
-    match &view[0] {
-        Node::Element { tag, .. } => tag == "image",
-        Node::WithStyle { body, .. } => has_image_root(body),
-        Node::When {
-            then, otherwise, ..
-        } => has_image_root(then) || has_image_root(otherwise),
-        _ => false,
+    let mut found = BTreeSet::new();
+    loop {
+        let more: Vec<_> = (components.iter())
+            .filter(|c| !found.contains(c.name.as_str()) && at_root(&c.view, &found))
+            .map(|c| c.name.as_str())
+            .collect();
+        if more.is_empty() {
+            return found;
+        }
+        found.extend(more);
     }
 }
 

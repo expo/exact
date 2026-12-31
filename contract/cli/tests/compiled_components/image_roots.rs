@@ -280,3 +280,64 @@ component Glyph(src: string):
         "lower-attr-value",
     );
 }
+
+/// A native host fetches the pictures of the next rows from the image nodes of the row, which a
+/// component call in the row would hide.
+#[test]
+fn an_image_root_in_a_windowed_row_stays_inline() {
+    let source = r#"component App:
+  view:
+    column:
+      Photo(src="https://example.com/a")
+      Photo(src="https://example.com/b")
+      list virtualized=true listStyle="none" estimated-item-height=50 height=200:
+        for i in range(100) key=i:
+          column height=50:
+            CALL(src=`https://example.com/${i}`)
+component Photo(src: string):
+  view:
+    image src alt="" width=20 height=20
+component Framed(src: string):
+  view:
+    Photo(src=src)
+"#;
+    for call in ["Photo", "Framed"] {
+        let source = source.replace("CALL", call);
+        shares_alike(call, &source, &[("Photo", 2)]);
+    }
+}
+
+/// iOS draws its own tab bar when it finds an icon among the children of the tabs.
+#[test]
+fn an_image_root_in_a_tab_keeps_the_native_bar() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab search "/search"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for t in nav.tabs key=t.name:
+        column role="tabpanel" id=`panel-${t.name}`:
+          for e in t.stack key=e.id:
+            column navigationKey=`${e.id}`:
+              Icon(src="https://example.com/a.png")
+              Icon(src="https://example.com/b.png")
+      row role="tablist":
+        button role="tab" appearance="none" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
+          Icon(src="https://example.com/home.png")
+          text "Home"
+        button role="tab" appearance="none" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=pick("search"):
+          Icon(src="https://example.com/search.png")
+          text "Search"
+component Icon(src: string):
+  view:
+    image src alt="" width=20 height=20
+"#;
+    shares_alike("tabs", source, &[("Icon", 2)]);
+    let (shared, _) = accepted(source);
+    let mut bars = 0;
+    exact_core_plan::visit_native_tab_bars(&shared, true, |_| true, |_, _| bars += 1);
+    assert_eq!(bars, 1);
+}

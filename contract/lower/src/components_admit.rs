@@ -276,7 +276,9 @@ fn use_contexts<'a>(
                 let reads_place = at.dialog && around.reads_dialog(file, name, args, children)
                     || at.header && around.readouts.contains(name.as_str())
                     || at.scroller && scrollers.contains(name.as_str())
-                    || at.windowed && around.scrolled.has_window(name);
+                    || at.windowed && around.scrolled.has_window(name)
+                    || (at.in_text || at.windowed || at.tab)
+                        && around.pictures.contains(name.as_str());
                 let sized_scroll = strict
                     && around.scrolled.in_sized_box(name)
                     && around.children_may_scroll(children);
@@ -336,6 +338,9 @@ fn use_contexts<'a>(
                     .clone()
                     .any(|a| matches!(a.value, Expr::Bool(true, _)));
                 at.in_text = around.runs && crate::tags::paragraph(tag);
+                at.tab = attrs.iter().any(|a| {
+                    a.name == "role" && !matches!(&a.value, Expr::Str(role, _) if role != "tab")
+                });
                 at.bad |= strict && crate::attrs::sizing::sets_size(tag, attrs, styles)
                     || BAD_TAGS.contains(&tag.as_str())
                     || bad_button
@@ -389,6 +394,8 @@ struct Place {
     /// Inside a virtualized list with the platform's rows.
     cell: bool,
     windowed: bool,
+    /// The nearest element is a tab, or its role is not known here.
+    tab: bool,
     /// Where a button is a box.
     boxed: bool,
     dialog: bool,
@@ -419,6 +426,10 @@ struct Around<'a> {
     grouped: BTreeSet<&'a str>,
     /// The native header counts a status readout as a bar item.
     readouts: BTreeSet<&'a str>,
+    /// Those that can put an `image` where their call stands. In a paragraph the plan takes only a
+    /// `text` from a shared body. A host finds the pictures to fetch ahead of a windowed list, and
+    /// the icon that makes a tab bar native, only as nodes of the row or tab itself.
+    pictures: BTreeSet<&'a str>,
 }
 
 /// Supply the same bare callback signatures to preview stubs and compiled components.
@@ -460,6 +471,7 @@ impl<'a> Around<'a> {
             scrolled: Scrolled::new(file, web.is_none()),
             grouped: holding(components, crate::components_frames::grouped_sections),
             readouts: holding(components, crate::components_frames::has_status),
+            pictures: crate::components_frames::image_roots(components),
             ids: holding(components, ids),
             runs,
             scroll_holders: holding(components, |c| Node::walk(&c.view).any(has_scroll)),
@@ -1243,7 +1255,6 @@ pub(crate) fn prepare_with_expanded_tier(
             // Without an enclosing element, the nested call inherits its
             // caller's placement. Its shared body assumes a plain parent.
             let forwards_root = c.is_some_and(|c| matches!(c.view.as_slice(), [Node::Use { .. }]));
-            let image_root = c.is_some_and(|c| crate::components_frames::has_image_root(&c.view));
             let mut by_ctx: BTreeMap<ContextKey, Vec<(Span, u32)>> = BTreeMap::new();
             for &(span, chain, ctx, _) in all {
                 let Some(ctx) = ctx else {
@@ -1251,7 +1262,6 @@ pub(crate) fn prepare_with_expanded_tier(
                 };
                 if (ctx.a11y_merged && !has_a11y_tmpl)
                     || (forwards_root && ctx != ContextKey::default())
-                    || (image_root && ctx.in_text)
                 {
                     continue;
                 }
