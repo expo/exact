@@ -241,6 +241,11 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
+    if let Some((key, message)) =
+        exact_apple_tool::build::delivery::check_mac(plan, app_dir, !is_origin && !account)
+    {
+        refusals.insert(key.to_owned(), keyed(key, message));
+    }
     if exact_core_plan::native_tables::popover_range(plan) {
         use exact_apple_stamp::popovers::unique_range_source;
         let valid = exact_core_plan::native_tables::range_sources(plan).is_some_and(|sources| {
@@ -695,6 +700,14 @@ pub(super) fn plan_refusals(
     out.extend(picture.map(|(key, message)| keyed(key, message)));
     let manifest = crate::build::mapped_manifest(app_dir, map);
     let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
+    if manifest
+        .as_ref()
+        .is_ok_and(|m| MacosAppConfig::uses_uniform(&m.json))
+    {
+        if let Some(message) = exact_apple_tool::admit::uniform_stroke_refusal(plan) {
+            out.push(keyed("style.text_stroke", message));
+        }
+    }
     if is_origin && exact_apple_stamp::classify::unlinked_template(plan).is_some() {
         out.push(keyed(
             "node.template",
@@ -980,7 +993,7 @@ fn macos_checker<'a>(
         }
         config.workspace_columns(plan).map_err(|r| vec![r])?;
         config
-            .admit_document(plan, !is_origin)
+            .admit_document(plan, is_origin, false)
             .map_err(|r| vec![r])?;
 
         let (mut refusals, has_motion_refusal) = preflight
@@ -1137,4 +1150,23 @@ fn numeric_transition_requires_an_independent_label_on_both_hosts() {
         native.message.contains("-exact-content-transition") && native.message.contains("beside"),
         "{native}"
     );
+}
+
+#[test]
+fn the_uniform_renderer_refuses_a_caption_stroke() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"name":"Caption", "renderer":"uniform",
+            "app":{"id":"dev.exact.caption","name":"Caption"}}"#,
+    )
+    .unwrap();
+    let plan = contract::compile(
+        "component App:\n  view:\n    text \"Outline\" -webkit-text-stroke=\"2px black\"\n",
+    )
+    .unwrap();
+    let (errors, _) = plan_refusals(&plan, app.path(), None, false, false, true);
+    assert!(errors
+        .iter()
+        .any(|r| r.key.as_deref() == Some("style.text_stroke")));
 }

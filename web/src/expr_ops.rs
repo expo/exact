@@ -1279,9 +1279,7 @@ pub(super) fn lower_ops(
                 },
             };
             if let Some(mut value) = next {
-                if scope.numeric_style.is_some() || scope.svg_length.is_some() {
-                    value.style_input(plan, scope, i);
-                }
+                value.style_input(plan, scope, i);
                 // A direct return already evaluates the read once, in order.
                 if ordered
                     && i.op == Opcode::LoadDerive

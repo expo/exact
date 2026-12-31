@@ -187,7 +187,10 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             plan.ibex_carrier && plan.uikit.delivery_check,
             "exact_update_script",
         ),
-        (plan.uikit.delivery_check, "exact_delivery_check"),
+        (
+            plan.uikit.delivery_check || (plan.mac_updates && plan.mac_delivery_check),
+            "exact_delivery_check",
+        ),
         (plan.uikit.simulator_saves, "exact_phone_saves"),
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
@@ -707,6 +710,8 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// Inspect a staged plan with the installed Mac product's links.
     pub mac_updates: bool,
+    /// A signed Mac product can request a check or read its progress.
+    pub mac_delivery_check: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
     /// An iOS app has documents of its own in an `iframe` (LLP 1253.002).
