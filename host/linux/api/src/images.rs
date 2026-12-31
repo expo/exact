@@ -88,6 +88,9 @@ pub(super) fn origins(plan: &Plan) -> BTreeSet<String> {
     read.map(str::to_owned).collect()
 }
 
+const POSTER: &str =
+    "On Linux, a `poster` cannot be a symbol. Name a picture, such as \"assets/cover.jpg\".";
+
 /// Whether `binding` names a picture that shows only for a while: the placeholder of an image or
 /// the poster of a video. An empty one names none.
 pub fn stand_in(binding: &exact_plan::BindingsRow) -> bool {
@@ -369,11 +372,17 @@ impl Images {
         for (index, node) in plan.nodes.iter().enumerate() {
             for item in node.bindings.iter().map(|id| plan.binding(id)) {
                 let stand_in = stand_in(&item);
+                let poster = exact_core_plan::BindingKey::is_prop(&item, PropId::Poster);
+                let drawn = |path: &str| match poster && path.starts_with("symbol:") {
+                    true => Err(POSTER),
+                    false => Ok(()),
+                };
                 if !stand_in && !exact_core_plan::BindingKey::is_prop(&item, PropId::ImageSource) {
                     continue;
                 }
                 if let Some(id) = direct(plan.code(item.expr), Opcode::Str) {
                     let path = plan.str(exact_plan::StrId(id));
+                    drawn(path)?;
                     let resolved = icons::resolve_source(plan, path);
                     let path = resolved.as_deref().unwrap_or(path);
                     if saves && own_file(path) || stand_in && path.is_empty() {
@@ -402,6 +411,7 @@ impl Images {
                     }
                 }
                 for value in packaged_sources(plan, domain) {
+                    drawn(&value)?;
                     if !(saves && own_file(&value) || stand_in && value.is_empty()) {
                         images.require(&value, false, false)?;
                     }

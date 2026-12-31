@@ -129,7 +129,7 @@ component App:
 [Play video and audio](../../../@main/modules/BUILTINS.md#play-video-and-audio) explains the parts of a file. On Linux:
 
 - Write `src` as a file below `assets/`, an `https` address, or a choice of these. For tests, `http://127.0.0.1` and `http://[::1]` work too. `exact build linux` copies the files beside `app`, so keep them together.
-- `playbackRate` goes from 0.25 to 4, and the sound keeps its pitch. `poster` takes what the `src` of an `image` takes.
+- `playbackRate` goes from 0.25 to 4, and the sound keeps its pitch. `poster` takes what the `src` of an `image` takes, except a `symbol:`.
 - `exact check linux` refuses `ratechange` and every `controls` value except the literal `false`. Put Play, Pause and the speed on buttons that change `paused` and `playbackRate`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
 - An app with live activities, signed updates, server regions, a game or `"renderer": "uniform"` plays no video.

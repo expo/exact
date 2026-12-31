@@ -92,6 +92,14 @@ fn seeded_a_video_that_a_window_cannot_play_is_refused_with_its_repair() {
             r#"video "assets/a.mp4" poster="assets/none.png""#,
             "assets/none.png",
         ),
+        (
+            r#"video "assets/a.mp4" poster="symbol:star-fill""#,
+            "cannot be a symbol",
+        ),
+        (
+            r#"video "assets/a.mp4" poster=(again ? "symbol:heart" : "assets/a.png")"#,
+            "cannot be a symbol",
+        ),
         (r#"video "assets/a.mp4" ratechange=next"#, "ratechange"),
         (r#"audio "assets/a.mp3""#, "audio"),
     ] {

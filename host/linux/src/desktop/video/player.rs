@@ -279,21 +279,7 @@ impl Run {
                 })
                 .build(),
         );
-        // A camera can record on its side and say so in the file.
-        let turned = gst::ElementFactory::make("videoflip").build()?;
-        turned.set_property_from_str("video-direction", "auto");
-        // At another speed it keeps the pitch of the sound, as a browser does.
-        let tempo = gst::ElementFactory::make("scaletempo").build()?;
-        // Only the third version follows the renditions of a stream.
-        let playbin = if remote { "playbin3" } else { "playbin" };
-        let pipe = gst::ElementFactory::make(playbin)
-            .property("uri", uri)
-            .property("video-filter", &turned)
-            .property("audio-filter", &tempo)
-            .property("video-sink", &sink)
-            .property("volume", facts.volume)
-            .build()?;
-        pipe.set_property_from_str("flags", "video+audio+soft-volume");
+        let pipe = pipeline(uri, &sink, facts.volume)?;
         if let Some(room) = room {
             stream::start_best(&pipe, room);
         }
@@ -509,6 +495,7 @@ impl Run {
             }
             return;
         };
+        let before = self.seek;
         let asked = Span::of(self.facts.part, length);
         let time = self.facts.time.filter(|_| old.time != self.facts.time);
         let mut starts = self.facts.repeats && !old.repeats && self.rests && !self.facts.paused;
@@ -529,7 +516,7 @@ impl Run {
             self.go(time);
             // A video that starts with a move plays from there, also at the end of its part.
             self.rests &= !starts;
-        } else if old.rate != self.facts.rate && !self.rests {
+        } else if old.rate != self.facts.rate && self.seek == before && !self.rests {
             let at = if self.arrived {
                 self.position()
             } else {
@@ -674,6 +661,33 @@ impl Run {
         self.told = Instant::now();
         self.say(EventKind::Timeupdate, Some(time));
     }
+}
+
+/// The player of `uri`, which hands its pictures to `sink`.
+pub(super) fn pipeline(
+    uri: &str,
+    sink: &AppSink,
+    volume: f64,
+) -> Result<gst::Element, glib::BoolError> {
+    // A camera can record on its side and say so in the file.
+    let turned = gst::ElementFactory::make("videoflip").build()?;
+    turned.set_property_from_str("video-direction", "auto");
+    // At another speed it keeps the pitch of the sound, as a browser does.
+    let tempo = gst::ElementFactory::make("scaletempo").build()?;
+    // Only the third version follows the renditions of a stream.
+    let playbin = match uri.starts_with("file:") {
+        true => "playbin",
+        false => "playbin3",
+    };
+    let pipe = gst::ElementFactory::make(playbin)
+        .property("uri", uri)
+        .property("video-filter", &turned)
+        .property("audio-filter", &tempo)
+        .property("video-sink", sink)
+        .property("volume", volume)
+        .build()?;
+    pipe.set_property_from_str("flags", "video+audio+soft-volume");
+    Ok(pipe)
 }
 
 fn seconds(time: gst::ClockTime) -> f64 {

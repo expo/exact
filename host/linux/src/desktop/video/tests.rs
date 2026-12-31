@@ -2,12 +2,13 @@
 //! 1, in eight squares: 30 frames a second for 4 seconds, with a key frame at each second.
 use super::{
     newest,
-    player::{picture, Picture, Player, Said},
+    player::{picture, pipeline, Picture, Player, Said},
 };
 use exact_core_engine::VideoFacts;
 use exact_plan::EventKind::{self, *};
 use futures_util::{FutureExt, StreamExt};
 use gstreamer::{self as gst, prelude::*};
+use gstreamer_app::AppSink;
 use gstreamer_video::{VideoFormat, VideoFrameFlags, VideoInfo, VideoMeta};
 use std::{
     process::Command,
@@ -394,6 +395,81 @@ fn seeded_a_speed_sets_how_long_a_video_takes() {
     assert_eq!(window.heard(Ended), 1);
 }
 
+/// Reads the sound as it reaches the loudspeaker, which plays a segment at the segment's own rate.
+#[test]
+fn seeded_a_speed_keeps_the_pitch_of_the_sound() {
+    let tone = "audiotestsrc freq=440 num-buffers=130 ! audio/x-raw,rate=44100 ! audioconvert \
+                ! vorbisenc ! queue ! mux.";
+    let (_folder, file) = file(tone);
+    let uri = gtk4::glib::filename_to_uri(file, None).unwrap();
+    let pipe = pipeline(&uri, &AppSink::builder().build(), 1.).unwrap();
+    let caps = gst::Caps::builder("audio/x-raw")
+        .field("format", "S16LE")
+        .field("channels", 1);
+    let heard = AppSink::builder().caps(&caps.build()).sync(false).build();
+    pipe.set_property("audio-sink", &heard);
+    pipe.set_state(gst::State::Paused).unwrap();
+    let limit = gst::ClockTime::from_seconds(20);
+    pipe.state(limit).0.unwrap();
+    let (flags, zero) = (gst::SeekFlags::FLUSH, gst::ClockTime::ZERO);
+    let (set, open) = (gst::SeekType::Set, gst::ClockTime::NONE);
+    pipe.seek(2., flags, set, zero, gst::SeekType::None, open)
+        .unwrap();
+    pipe.set_state(gst::State::Playing).unwrap();
+    let (mut seconds, mut waves, mut last) = (0., 0., 0);
+    while let Some(sample) = heard.try_pull_sample(limit) {
+        let rate: i32 = sample
+            .caps()
+            .unwrap()
+            .structure(0)
+            .unwrap()
+            .get("rate")
+            .unwrap();
+        let speed = sample.segment().unwrap().rate();
+        let sound = sample.buffer().unwrap().map_readable().unwrap();
+        for wave in sound.chunks_exact(2) {
+            let now = i16::from_le_bytes([wave[0], wave[1]]);
+            waves += f64::from(u8::from(last < 0 && now >= 0));
+            seconds += 1. / (f64::from(rate) * speed);
+            last = now;
+        }
+    }
+    let ended = heard.is_eos();
+    pipe.set_state(gst::State::Null).unwrap();
+    assert!(ended);
+    // The tone lasts three seconds at its own speed.
+    assert!((1.4..1.6).contains(&seconds), "{seconds} s");
+    let pitch = waves / seconds;
+    assert!((430.0..450.).contains(&pitch), "{pitch} Hz");
+}
+
+/// A poster shows while `opens` is true.
+#[test]
+fn seeded_a_move_ends_the_poster_of_a_paused_video() {
+    let paused = |time, start| VideoFacts {
+        paused: true,
+        time,
+        ..part(start, 4.)
+    };
+    let mut window = Window::open(paused(Some(2.), 0.));
+    window.past(60);
+    assert!(!window.last.unwrap().opens, "opened at a time");
+    let moves: [(&str, &dyn Fn(&Player)); 3] = [
+        ("fastSeek", &|player| player.seek(2.)),
+        ("currentTime", &|player| player.follow(paused(Some(2.), 0.))),
+        ("startTime", &|player| player.follow(paused(None, 2.))),
+    ];
+    for (what, go) in moves {
+        let mut window = Window::open(paused(None, 0.));
+        window.past(0);
+        assert!(window.last.as_ref().unwrap().opens, "{what}");
+        go(&window.player);
+        window.past(60);
+        assert!(!window.last.unwrap().opens, "{what}");
+        assert_eq!(window.events.iter().filter(|e| e.0 == Play).count(), 0);
+    }
+}
+
 /// A repeat is queued by the time that is left at the speed.
 #[test]
 fn seeded_a_repeat_at_double_speed_stays_in_its_part() {
@@ -436,12 +512,11 @@ fn seeded_a_picture_reads_the_length_of_its_rows() {
     }
 }
 
-/// Plays a file that GStreamer writes from `streams` into `mux` to its end.
-fn made(streams: &str, rate: f64) -> Window {
+/// A file that GStreamer writes from `streams` into `mux`, in a folder that goes with the value.
+fn file(streams: &str) -> (tempfile::TempDir, String) {
     gst::init().unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let file = folder.path().join("made.webm");
-    let file = file.to_str().unwrap();
+    let file = folder.path().join("made.webm").to_str().unwrap().to_owned();
     let make = format!("webmmux name=mux ! filesink location={file} {streams}");
     let pipe = gst::parse::launch(&make).unwrap();
     pipe.set_state(gst::State::Playing).unwrap();
@@ -450,11 +525,17 @@ fn made(streams: &str, rate: f64) -> Window {
     let end = pipe.bus().unwrap().timed_pop_filtered(limit, &ends);
     assert_eq!(end.unwrap().type_(), gst::MessageType::Eos);
     pipe.set_state(gst::State::Null).unwrap();
+    (folder, file)
+}
+
+/// Plays a file made of `streams` to its end.
+fn made(streams: &str, rate: f64) -> Window {
+    let (_folder, file) = file(streams);
     let facts = VideoFacts {
         rate,
         ..part(0., f64::INFINITY)
     };
-    let mut window = Window::file(file, facts, |_, _| false);
+    let mut window = Window::file(&file, facts, |_, _| false);
     window.until("end", |w| w.heard(Ended) > 0);
     window
 }
