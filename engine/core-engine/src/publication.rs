@@ -360,7 +360,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 crate::border::paint::<false>
             };
-            let text_like = matches!(kind, Kind::Text | Kind::Field)
+            let text_like = kind == Kind::Text
+                || crate::carried::shows_value(kind)
                 || (cfg!(exact_native) && kind == Kind::Button);
             let border = extended.map_or_else(Default::default, |e| e.border);
             #[cfg(exact_accent_roles)]
