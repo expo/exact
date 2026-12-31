@@ -197,16 +197,11 @@ pub unsafe extern "C" fn exact_uniform_part(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn exact_uniform_apart(
-    view: *mut c_void,
-    nodes: *mut u32,
-    most: usize,
-) -> usize {
+pub unsafe extern "C" fn exact_uniform_apart(view: *mut c_void, count: *mut usize) -> *const u32 {
     let apart = unsafe { held(view) }.apart();
-    let count = apart.len().min(most);
-    // SAFETY: the header says that `most` numbers fit there.
-    unsafe { apart.as_ptr().copy_to(nodes, count) };
-    count
+    // SAFETY: the header says that a number fits there.
+    unsafe { count.write(apart.len()) };
+    apart.as_ptr()
 }
 
 #[unsafe(no_mangle)]

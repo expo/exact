@@ -364,6 +364,8 @@ pub struct Apart {
     pub over: usize,
     /// The index of the group that it is in.
     pub group: usize,
+    /// The left, top, right and bottom of its box, in device pixels.
+    pub edges: [f32; 4],
 }
 
 /// A box that the page shows as a picture of a page of its own.
@@ -806,10 +808,12 @@ pub(crate) fn lower_some(
             // What fades together is put together in one place.
             let mut fading = open.iter().filter_map(|open| open.fade);
             if fading.all(|fade| fades[fade].opacity == 255) {
+                let (x, y, width, height) = shifted(drawing.rectangle, by);
                 apart.push(Apart {
                     node: drawing.node,
                     over: out.items.len(),
                     group,
+                    edges: [x, y, x + width, y + height].map(|edge| edge * scale),
                 });
             }
             continue;

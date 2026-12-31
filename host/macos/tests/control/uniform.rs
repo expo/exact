@@ -2,40 +2,80 @@
 use super::*;
 use std::io::{Read as _, Write as _};
 
+/// A place in a window of 320 by 240 points, and its blue, green and red.
+type Point = ((usize, usize), [u8; 3]);
+
+fn snapshot(window: &Control) -> Picture {
+    let out = tempfile::tempdir().unwrap();
+    let png = out.path().join("page.png");
+    let reply = window.send(&json!({"op": "snapshot", "path": png}).to_string());
+    assert_eq!(reply["ok"], true);
+    Picture::read(&png)
+}
+
+fn assert_shows(window: &Control, what: &str, at: &[Point]) {
+    let shown = || {
+        let picture = snapshot(window);
+        // The screen's profile moves a colour a little.
+        let full = |channel: u8| if channel > 127 { 255 } else { 0 };
+        let scale = picture.width / 320;
+        assert_eq!((picture.width, picture.height), (320 * scale, 240 * scale));
+        let points = at
+            .iter()
+            .map(|((x, y), _)| picture.pixel(x * scale, y * scale).map(full));
+        points.collect::<Vec<_>>()
+    };
+    let wanted: Vec<_> = at.iter().map(|(_, colour)| *colour).collect();
+    let asked = Instant::now();
+    // The GPU draws a page after the reply to what changed it.
+    while shown() != wanted && asked.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(shown(), wanted, "{what}");
+}
+
+#[test]
+#[ignore = "drives a hidden development window through its control socket"]
+fn the_uniform_renderer_draws_every_box_that_moves() {
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.moves", "name": "Moves"});
+    let manifest = json!({"name": "Moves", "app": id, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    // The scroller moves too, and most of what is in it is far from the window at first.
+    let page = r##"component Moves:
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      scroll testId="pane" width=100 height=200 translate="20px 0" background-color="#ff0000":
+        box height=50 flex-shrink=0
+        for i in range(40) key=i:
+          box width=40 height=40 flex-shrink=0 rotate="90deg" background-color=(i == 39 ? "#00ff00" : "#0000ff")
+"##;
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let cache = workspace_root().join("target/macos-drawn");
+    let host = exact_macos::build::build_or_stamp_dev_host(app.path(), &cache).unwrap();
+    let window = Control::start(&host.executable, &["--exact-appearance", "light"]);
+    window.send(r#"{"op":"resize","width":320,"height":240}"#);
+    let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
+    let around = [((10, 100), [255; 3]), ((110, 100), red), ((40, 20), red)];
+    let at_first = [&around[..], &[((40, 70), blue), ((40, 180), blue)]].concat();
+    assert_shows(&window, "at first", &at_first);
+    window.send(r#"{"op":"scroll","testId":"pane","offset":1450}"#);
+    let at_end = [&around[..2], &[((40, 140), blue), ((40, 180), green)]].concat();
+    assert_shows(&window, "at the end", &at_end);
+}
+
 #[test]
 #[ignore = "drives a hidden development window through its control socket"]
 fn the_uniform_renderer_draws_the_page_beneath_its_views() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/control/uniform");
     let cache = workspace_root().join("target/macos-drawn");
     let host = exact_macos::build::build_or_stamp_dev_host(&app, &cache).unwrap();
-    let out = tempfile::tempdir().unwrap();
     for (scheme, paper) in [("light", 255), ("dark", 0)] {
         let window = Control::start(&host.executable, &["--exact-appearance", scheme]);
         window.send(r#"{"op":"resize","width":320,"height":240}"#);
         let (paper, ink) = ([paper; 3], [255 - paper; 3]);
-        let shows = |what: &str, at: &[((usize, usize), [u8; 3])]| {
-            let png = out.path().join("page.png");
-            let request = json!({"op": "snapshot", "path": png}).to_string();
-            let shown = || {
-                assert_eq!(window.send(&request)["ok"], true);
-                let picture = Picture::read(&png);
-                // The screen's profile moves a colour a little.
-                let full = |channel: u8| if channel > 127 { 255 } else { 0 };
-                let scale = picture.width / 320;
-                assert_eq!((picture.width, picture.height), (320 * scale, 240 * scale));
-                let points = at
-                    .iter()
-                    .map(|((x, y), _)| picture.pixel(x * scale, y * scale).map(full));
-                points.collect::<Vec<_>>()
-            };
-            let wanted: Vec<_> = at.iter().map(|(_, colour)| *colour).collect();
-            let asked = Instant::now();
-            // The GPU draws a page after the reply to what changed it.
-            while shown() != wanted && asked.elapsed() < Duration::from_secs(5) {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            assert_eq!(shown(), wanted, "{scheme}, {what}");
-        };
+        let shows =
+            |what: &str, at: &[Point]| assert_shows(&window, &format!("{scheme}, {what}"), at);
         // The middle of the card, a corner that its clip cuts, the rows, beside them all, a
         // gradient, a picture and a tinted one, the second item of a loop in a drawing, in a colour of
         // the system's, two letters of the platform's fonts, where a box moves to and from, and a part that
@@ -110,7 +150,7 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
         };
         shows("at launch", &page(ink, red));
         // A colour of the system's is AppKit's. `windowBackgroundColor` is a dark grey where UIKit's is black.
-        let picture = Picture::read(&out.path().join("page.png"));
+        let picture = snapshot(&window);
         let scale = picture.width / 320;
         let own = picture.pixel(130 * scale, 130 * scale);
         assert!(own.iter().all(|part| (20..45).contains(part)), "{own:?}");

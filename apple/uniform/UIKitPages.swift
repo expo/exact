@@ -144,6 +144,9 @@ private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView {
   return content === view ? nil : content
 }
 
+/// The layer of all that is in the view's window.
+@MainActor func uniformScreen(_ view: UIView) -> CALayer? { view.window?.layer }
+
 /// How much farther than the scene says a scroller's view goes, or nil for any other view.
 @MainActor func uniformOverhang(_ host: SessionView, _ id: UInt32, _ view: UIView)
   -> UIEdgeInsets?
