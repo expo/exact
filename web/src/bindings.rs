@@ -1180,6 +1180,7 @@ pub(crate) fn cache_runtime(
         RUNTIME,
         &[
             ("prior", facts.range_prior.get()),
+            ("kept-site", facts.kept_site.get()),
             ("shaped", shaped),
             (
                 "frame",

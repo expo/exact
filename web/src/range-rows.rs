@@ -729,14 +729,35 @@ fn fixed_fields(plan: &Plan, arm: ArmsId) -> bool {
     })
 }
 
+/// Whether a flat row can take its ID from the cache. Joined routes pass the frame there,
+/// shells move the row to another function and inline children share a site.
+pub(super) fn own_site(
+    plan: &Plan,
+    scope: &Scope,
+    row: Option<&crate::binding_elide::RowPlan>,
+) -> bool {
+    let own = scope.flat
+        && !crate::routes::joined(plan)
+        && matches!(row, Some(crate::binding_elide::RowPlan::Shared(..)));
+    if own {
+        plan.facts.kept_site.set(true);
+    }
+    own
+}
+
 pub(super) fn fields(
     census: &mut Census,
     scope: &Scope,
     id: usize,
     level: Option<usize>,
+    own_site: bool,
     attrs: &[String],
 ) -> String {
-    let key = level.map_or_else(|| format!("'n{id}'+k"), |i| format!("'n'+s[{i}]+k"));
+    let key = match level {
+        Some(i) => format!("'n'+s[{i}]+k"),
+        None if own_site => "_+k".to_owned(),
+        None => format!("'n{id}'+k"),
+    };
     let attrs = attrs.join(",");
     if scope.shared_press && attrs.is_empty() {
         let empty = census.view_functions.constant("Object.freeze({})", None);

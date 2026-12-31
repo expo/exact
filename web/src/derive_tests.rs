@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "list_steps_tests.rs"]
 mod list_steps;
+#[path = "derive_read_tests.rs"]
+mod reads;
 
 fn prelude(plan: &Plan) -> String {
     let definitions = emit_definitions(plan);
@@ -431,23 +433,25 @@ fn seeded_callback_read_is_lazy_and_local_to_one_evaluation() {
   state items = [0, 1, 2, 3]
   state wanted = 2
   derive picked = wanted + 0
-  derive found = items.filter(x => x > 0 && x == picked)
+  derive offset = wanted > 1 ? none : some(1 - wanted)
+  derive found = items.filter(x => x > 0 && x == picked + (offset ?? 0))
   view
     text found.length.toString()
 "#;
     let compiled = contract::compile(source).unwrap();
     let plan = Plan::new(&compiled);
     plan.facts.derive_cache.set(true);
-    let read = call(&plan, 1, &Scope::default()).unwrap();
+    let read = call(&plan, 2, &Scope::default()).unwrap();
     let functions = plan.facts.derive_functions.borrow();
-    let body = functions[&1].render_raw(1);
+    let body = functions[&2].render_raw(2);
     let check = r#"
 function verify(items, wanted, expected, n) {
     s0=items;
     s1=wanted;
-    visits=0;
+    visits=offsets=0;
     const values=read();
     if (values.join()!==expected) throw Error('value');
+    if (offsets!==n) throw Error('offsets '+offsets+' instead of '+n);
     if (visits!==n) throw Error('reads '+visits+' instead of '+n);
 }
 verify([],2,'',0);
@@ -455,16 +459,24 @@ verify([0,0],3,'',0);
 verify([0,1,2,3],2,'2',1);
 verify([0,1,2,3],1,'1',1);
 verify([0,1,2,3],1,'1',0);
+verify([0,1,2,3],0,'1',1);
 "#;
     let plain = runtime(false, false, false);
     let runtime = format!(
-        "{}{}{}{plain}let s0,s1,visits;function d0(){{visits++;return s1;}}const read=()=>{read};",
+        "{}{}{}{plain}let s0,s1,visits,offsets;
+function d0(){{visits++;return s1;}}
+function d1(){{offsets++;return s1>1?null:1-s1;}}
+const read=()=>{read};",
         crate::bindings::EQUALITY,
         equality(),
         include_str!("finite.js")
     );
     for (fault, code) in [
         ("", body.to_owned()),
+        (
+            "offsets 3",
+            body.replace("($d1??=[d1('')])[0]", "($d1??=d1(''))"),
+        ),
         ("reads 3", body.replace("($d0??=d0(''))", "d0('')")),
         ("reads 1", body.replace("let $d0;", "let $d0=d0('');")),
         ("value", format!("let $d0;{}", body.replace("let $d0;", ""))),

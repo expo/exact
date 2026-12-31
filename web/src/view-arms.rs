@@ -174,6 +174,15 @@ fn with_positions(subject: &str) -> String {
     format!("{subject}.map((v,i)=>[v,i])")
 }
 
+/// Whether an arm holds one cached row and nothing else.
+fn lone_kept(expr: &str) -> bool {
+    let row = expr
+        .strip_prefix("[kept('n")
+        .and_then(|row| row.strip_suffix(")]"))
+        .and_then(|row| row.rsplit_once("],j"));
+    row.is_some_and(|(inputs, body)| !inputs.contains("),") && body.parse::<u32>().is_ok())
+}
+
 #[allow(clippy::too_many_arguments, reason = "Grouping adds a one-use type.")]
 pub(super) fn emit(
     plan: &Plan,
@@ -189,6 +198,10 @@ pub(super) fn emit(
     lazy: Option<crate::list_window::Window>,
 ) -> Result<String, String> {
     let joined = scope.uses_route_frames(plan);
+    // A route selector keeps a named function in every document, so that a split page and a whole
+    // one number their functions alike.
+    let direct =
+        joined && !census.development && !crate::regions::RouteTargets::candidate(plan, id);
     // Shared route modules and whole documents must agree on every sibling ID.
     let compact = !census.development && plan.router.is_none();
     let env = environment(plan, scope);
@@ -210,6 +223,10 @@ pub(super) fn emit(
             return expr.clone();
         }
         let names = environment(plan, arm);
+        // The arm of a condition has the names of the view around it, so a lone row needs no call.
+        if direct && args == params && names == env && lone_kept(expr) {
+            return expr.clone();
+        }
         let mut params = vec!["k".to_owned()];
         params.extend(names);
         let name = census
@@ -390,7 +407,7 @@ pub(super) fn emit(
             };
             let row = row_function(arm);
             if let Some(window) = lazy {
-                census.list_windows.include_lazy(window);
+                census.list_windows.include_lazy(window, plan);
                 // A row out of view keeps its height without a new drawing while these stay the same.
                 let inputs = if window.row_content() {
                     let (_, row_scope) = &arms[0];
@@ -609,7 +626,7 @@ fn enter(
     let subject = if let Some(subject) = baked_row {
         subject
     } else if let Some(ref view) = page {
-        census.list_windows.page_items_indexed = Some(crate::expr::indexed(plan));
+        census.list_windows.pages = true;
         view.clone()
     } else {
         match plan.baked_arms().get(&exact_plan::RegionsId(id as u32)) {
@@ -628,10 +645,9 @@ fn enter(
     let joined = scope.uses_route_frames(plan);
     let item = scope.next(joined);
     let index = crate::expr::indexed(plan).then(|| format!("x{}", item.trim_start_matches('v')));
-    // An ordinary flat list can defer pairing until its key and body are known.
-    let pair_now = !scope.flat || lazy_window.is_some();
+    // A lazy window pairs its own rows. Other flat lists wait until the key and body are known.
     let (subject, param) = match &index {
-        Some(x) if pair_now && region.kind == RegionKind::Each && page.is_none() => {
+        Some(x) if !scope.flat && region.kind == RegionKind::Each && lazy_window.is_none() => {
             (with_positions(&subject), format!("[{item},{x}]"))
         }
         _ => (subject, item.clone()),

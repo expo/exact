@@ -382,3 +382,29 @@ fn a_list_that_opens_at_its_end_needs_a_host_pack_that_places_lists() {
             .any(|r| r.kind == "list_placement_unlinked"));
     }
 }
+
+#[test]
+fn a_drawer_with_bound_visibility_can_be_stamped() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}),
+    );
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column visibility=(open ? "visible" : "hidden"):
+      button "Close" press=toggle
+"#,
+    )
+    .unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let host = HostPackManifest::default_for(sdk);
+        let report = classify_template(app.path(), sdk, &host);
+        assert!(report.stampable, "{sdk:?} {:?}", report.native_reasons);
+    }
+}

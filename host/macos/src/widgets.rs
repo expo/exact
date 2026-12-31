@@ -137,7 +137,9 @@ pub(super) fn embed(
             if declared.has_library_refresh() {
                 let code =
                     app_code.ok_or("missing compiled app code build for Mac widget extension")?;
-                args.extend(path_args(code.objects(options.release)?));
+                let (objects, flags) = code.objects_with_flags(options.release)?;
+                args.extend(path_args(objects));
+                args.extend(flags);
             }
             args.extend(strings(&["-Xlinker", "-dead_strip"]));
             if group.is_some() {

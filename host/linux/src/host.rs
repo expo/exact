@@ -834,6 +834,12 @@ impl<
                             self.engine.deliver(&capability, Reply::Called(reply));
                         }
                     }
+                    #[cfg(feature = "app-code")]
+                    Mail::CalledTable(call, table) => {
+                        if let Some(capability) = self.asked.remove(&call) {
+                            self.engine.deliver(&capability, Reply::CalledTable(table));
+                        }
+                    }
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
                     #[cfg(all(test, not(feature = "services")))]
@@ -1199,9 +1205,13 @@ impl<
         self.prevented = false;
         let top = self.companion.open_modals.last();
         let dialog = top.and_then(|id| self.companion.dialog(id));
-        let modifiers = [held.shift, held.control, held.alt, held.meta];
-        self.engine
-            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), locks)?;
+        self.engine.dispatch_display_key(
+            focus,
+            dialog,
+            name,
+            Some((held.modifiers(), repeat)),
+            locks,
+        )?;
         self.settle()?;
         Ok(self.prevented || self.closed)
     }
