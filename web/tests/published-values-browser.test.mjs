@@ -1220,3 +1220,44 @@ for (const [direction, sign, order] of [['ltr', 1, 'order=0'], ['rtl', -1, '']])
         return document.activeElement.textContent === 'Card 150' && box.left >= seen.left && box.right <= seen.right;
       })).toBe(true);
     });
+
+for (const engine of ['chromium', 'webkit', 'firefox']) {
+  published(`${engine} keeps the hint size separate from the editor`, `hint-size-${engine}`, `style Hint:
+  ::placeholder:
+    font-size="0.75rem"
+
+component App:
+  state query = ""
+  action change(value: string):
+    query = value
+  view:
+    column:
+      input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+        ::placeholder:
+          font-size=16
+          color="#777777"
+      textarea class=Hint placeholder="Notes" aria-label="Notes" font="-exact-body"
+      input placeholder="Title" aria-label="Title" font-size=14:
+        ::placeholder:
+          font-size="-exact-body"
+`, '/', async page => {
+    for (const root of [20, 24]) {
+      await page.evaluate(size => document.documentElement.style.fontSize = size + 'px', root);
+      for (const [label, hint, body] of [['Search', 16, root], ['Notes', root * 0.75, root], ['Title', root, 14]]) {
+        const field = page.getByLabel(label, {exact: true});
+        const read = () => field.evaluate(el => [
+          getComputedStyle(el, '::placeholder').fontSize, getComputedStyle(el).fontSize,
+          el.getBoundingClientRect().height, el.matches(':placeholder-shown'), el.selectionStart,
+        ]);
+        await field.focus();
+        const empty = await read();
+        expect(empty.slice(0, 2)).toEqual([hint + 'px', body + 'px']);
+        expect(empty.slice(3)).toEqual([true, 0]);
+        await field.press('x');
+        expect(await read()).toEqual([...empty.slice(0, 3), false, 1]);
+        await field.press('Backspace');
+        expect(await read()).toEqual(empty);
+      }
+    }
+  }, [], {}, engine);
+}

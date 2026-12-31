@@ -61,6 +61,14 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
     else {
         return Ok(());
     };
+    if property == "font-size" {
+        let size =
+            contract_lower::dataset::hint_size(value).ok_or_else(|| format!("invalid {part}"))?;
+        plan.facts.part_rules.borrow_mut().insert(format!(
+            "[{name}=\"{value}\"]::placeholder{{font-size:{size}}}"
+        ));
+        return Ok(());
+    }
     if !contract_lower::dataset::part_value(property, value) {
         return Err(format!("invalid {part}"));
     }

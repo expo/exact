@@ -30,8 +30,9 @@ impl Lowerer<'_> {
             }
             for a in &s.attrs {
                 // The expanded element supplies the owner for part validation.
-                let owned =
-                    a.name.starts_with("::backdrop ") || crate::route_parts::declares(&a.name);
+                let owned = a.name == crate::dataset::HINT_SIZE
+                    || a.name.starts_with("::backdrop ")
+                    || crate::route_parts::declares(&a.name);
                 if owned && crate::dataset::part_key(&a.name).is_some() {
                     continue;
                 }

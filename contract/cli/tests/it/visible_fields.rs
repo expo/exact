@@ -534,8 +534,8 @@ fn textfield_is_the_platforms_field_without_a_number_fields_stepper() {
 /// LLP 1104 D3: CSS's `::placeholder { color }`, a part
 /// block in a `style` or on the field itself, where its value may be
 /// computed. The field's own wins over its class's, an unset arm gives the
-/// platform's colour back, and a field without it has no row. Only `color`,
-/// only on a text field; the names an author might guess point at the block.
+/// platform's colour back, and a field without it has no row.
+/// The names an author might guess point at the block.
 #[test]
 fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
     use exact_kernel_style::{Color, ColorValue};
@@ -577,6 +577,12 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
     for (styles, body, refusal, says) in [
         (
             "",
+            "input type=\"checkbox\"\n  ::placeholder\n    font-size=16",
+            "lower-attr-tag",
+            "text field",
+        ),
+        (
+            "",
             "input placeholder-color=\"red\"",
             "lower-unknown-attr",
             "::placeholder",
@@ -591,13 +597,13 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
             "",
             "input\n  ::placeholder\n    font-style=\"italic\"",
             "lower-unknown-attr",
-            "only `color`",
+            "style the field itself",
         ),
         (
             "style S\n  ::placeholder\n    opacity=0.5\n",
             "input class=S",
             "lower-unknown-attr",
-            "only `color`",
+            "style the field itself",
         ),
         (
             "",

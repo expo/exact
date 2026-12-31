@@ -493,6 +493,7 @@ pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
         "exact-slider-thumb-transition",
         "transition",
     ),
+    (HINT_SIZE, "exact-placeholder-size", "font-size"),
     ("::slider-thumb width", "exact-slider-thumb-size", "width"),
     (
         "::slider-thumb background-color",
@@ -535,9 +536,38 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
     })
 }
 
+pub(crate) const HINT_SIZE: &str = "::placeholder font-size";
+
+/// Use the field font's parser and relative units without changing its metrics.
+pub fn hint_size(value: &str) -> Option<String> {
+    use exact_kernel_style::{style::css, StyleId, StyleProps, StyleValue};
+    if value.contains(['"', '\\', '<', '>']) || value.chars().any(char::is_control) {
+        return None;
+    }
+    let input = match value.parse() {
+        Ok(n) => StyleValue::Number(n),
+        Err(_) => StyleValue::Text(value.into()),
+    };
+    let mut style = StyleProps::default();
+    let id = StyleId::FontSize;
+    style.set_dynamic(id, &input).ok()?;
+    if !style.mask.has(id) || !style.font_size.is_finite() || style.font_size < 0.0 {
+        return None;
+    }
+    let mut size = String::new();
+    if let Some((unit, n)) = style.relative.get(id) {
+        css::relative_into(&mut size, unit, n, None).then_some(size)
+    } else {
+        css::number_into(&mut size, style.font_size);
+        size.push_str("px");
+        Some(size)
+    }
+}
+
 /// Check the literal before using it in both a CSS attribute selector and a declaration.
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
+        "font-size" => hint_size(value).is_some(),
         BLOCK_HANDLES | EDITOR_FIND => value == "true",
         MAXLENGTH_BOUNDARY => value == "grapheme",
         PAN_START => value == "auto" || pan_start_band(value),
@@ -602,7 +632,8 @@ fn literals(value: &Expr, accepts: fn(&str) -> bool) -> bool {
 }
 
 pub(crate) fn paint_part(name: &str) -> bool {
-    name.starts_with("::selection ")
+    name == HINT_SIZE
+        || name.starts_with("::selection ")
         || matches!(
             name,
             "scrollbar-color"
@@ -861,6 +892,22 @@ impl Lowerer<'_> {
                 }
                 continue;
             }
+            let hint = a.name == HINT_SIZE;
+            if hint {
+                let control = contract_syntax::payload_control(tag, attrs);
+                let refusal = crate::fields::placeholder_refusal(&a.name, tag, control).or_else(|| {
+                    (!self.cx.web_target || self.profile == crate::Profile::Terminal).then(||
+                        "`::placeholder font-size` requires the web. Remove it to use the field's font size.".into())
+                });
+                if let Some(message) = refusal {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message,
+                        span: a.span,
+                    });
+                    continue;
+                }
+            }
             let swatch = a.name.starts_with("::color-swatch ");
             let slider = a.name.contains("::slider-");
             let owner = if swatch || slider {
@@ -874,7 +921,7 @@ impl Lowerer<'_> {
             };
             let literal = match &a.value {
                 Expr::Str(text, _) => Some(text.clone()),
-                Expr::Number(n, _) if swatch || slider => Some(n.to_string()),
+                Expr::Number(n, _) if swatch || slider || hint => Some(n.to_string()),
                 _ => None,
             };
             if owner
@@ -886,7 +933,9 @@ impl Lowerer<'_> {
             } else {
                 self.errors.push(LowerError {
                     id: "lower-attr-tag",
-                    message: if a.name.starts_with("::selection ") {
+                    message: if hint {
+                        "Use a literal `::placeholder font-size` such as 16, \"0.9rem\" or \"-exact-body\".".into()
+                    } else if a.name.starts_with("::selection ") {
                         "Use color or background-color in ::selection.".into()
                     } else if slider {
                         "Use a range input with a literal track height, thumb width, thumb box-shadow, thumb transition on box-shadow or part background-color.".into()
