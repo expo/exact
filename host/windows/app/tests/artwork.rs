@@ -816,3 +816,91 @@ fn a_photo_far_from_the_view_reports_its_load_and_is_there_when_it_scrolls_in() 
     assert_eq!(page.display.host.text("told").unwrap(), "told 100.");
     assert_eq!(requests.try_iter().count(), 100);
 }
+
+#[cfg(feature = "video")]
+#[test]
+fn packaged_video_refreshes_beside_a_picture_and_an_icon() {
+    use exact_windows::AudioEvent;
+    let root = tempfile::tempdir().unwrap();
+    let assets = root.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(
+        assets.join("clip.mp4"),
+        include_bytes!("../../tests/player/lines.mp4"),
+    )
+    .unwrap();
+    std::fs::write(
+        assets.join("sample.png"),
+        include_bytes!("../../../../apps/apple-images/assets/sample.png"),
+    )
+    .unwrap();
+    let plan = contract::compile(
+        r#"component App:
+  state events = ""
+  state visible = false
+  action start:
+    visible = true
+    events = events + "play "
+  action run(seconds: number):
+    events = events + `playing ${seconds} `
+  action stop:
+    events = events + "pause "
+  action moved:
+    events = events + "seeked"
+  view:
+    column align-items="start":
+      video "assets/clip.mp4" width=40 height=40 play=start playing=run pause=stop seeked=moved
+      if visible:
+        image "assets/sample.png" alt="" testId="photo"
+      svg width=16 height=16 viewBox="0 0 16 16":
+        path d="M0 0H16V16H0Z" fill="green"
+      text events testId="events"
+"#,
+    )
+    .unwrap();
+    let mut app = launch(root.path(), Default::default(), plan, None, || {});
+    let next = std::rc::Rc::new(std::cell::Cell::new(Some(0x0000ffff)));
+    let frame = next.clone();
+    let movie = |key: &str| key == "assets/clip.mp4";
+    app.host.video_pictures_with(
+        movie,
+        Box::new(move |key| {
+            assert!(movie(key));
+            Some(exact_linux::Picture {
+                width: 1,
+                height: 1,
+                pixels: vec![frame.take()?],
+            })
+        }),
+    );
+    show(&mut app);
+    assert_eq!(pixel(&app, 20, 20), 0xff);
+    next.set(Some(0xff0000ff));
+    let track = app.host.companion().audio.values().next().unwrap().clone();
+    for event in [
+        AudioEvent::Play,
+        AudioEvent::Playing(2.5),
+        AudioEvent::Pause,
+        AudioEvent::Seeked,
+    ] {
+        app.host.audio_event(&track, event).unwrap();
+    }
+    show(&mut app);
+    assert_eq!(pixel(&app, 20, 20), RED);
+    assert_eq!(count(&app, "photo", RED), 400);
+    assert_eq!(pixel(&app, 8, 68), GREEN);
+    assert_eq!(
+        app.host.text("events").as_deref(),
+        Some("play playing 2.5 pause seeked")
+    );
+
+    let idle = std::rc::Rc::new(std::cell::Cell::new(false));
+    let checking = idle.clone();
+    app.host.pictures_with(Box::new(move |key| {
+        assert!(!checking.get() || key != "assets/clip.mp4");
+        None
+    }));
+    idle.set(true);
+    app.host.video_pictures_with(movie, Box::new(|_| None));
+    show(&mut app);
+}

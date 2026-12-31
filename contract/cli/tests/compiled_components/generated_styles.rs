@@ -57,7 +57,7 @@ fn authored(property: &str) -> String {
         "stroke-linecap" | "stroke-linejoin" | "stroke-miterlimit" | "stroke-dasharray" |
         "stroke-dashoffset" | "fill-opacity" | "stroke-opacity" | "fill-rule" | "paint-order" =>
             format!("svg width=32 height=32\n      path d=\"M0 0 L15 15 L30 10 Z\" testId=id {property}=value"),
-        "object-fit" | "image-rendering" | "-exact-symbol-rendering" | "-exact-symbol-palette" | "-exact-symbol-scale" | "-exact-symbol-value" | "-exact-symbol-effect" =>
+        "object-fit" | "image-rendering" | "-exact-symbol-rendering" | "-exact-symbol-palette" | "-exact-symbol-scale" | "-exact-symbol-color-rendering-mode" | "-exact-symbol-variable-value-mode" | "-exact-symbol-value" | "-exact-symbol-effect" =>
             format!("column\n      image \"symbol:settings\" testId=id {property}=value"),
         "scroll-timeline" | "scroll-timeline-name" | "scroll-timeline-axis" | "scroll-snap-type" =>
             format!("view overflow=\"auto\" width=32 height=32 testId=id {property}=value\n      view width=64 height=64"),

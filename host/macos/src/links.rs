@@ -559,7 +559,7 @@ pub(crate) fn href_schemes() -> String {
 }
 
 fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    let native = selected.native_hints && selected.account.is_none();
+    let native = selected.native_hints && (selected.account.is_none() || selected.native_events);
     let shown = native && selected.captured.is_some_and(|c| c.shown);
     swift_sources!(swift; shown || (selected.origin && native) => [r#"func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool {
   postAppNativeEventWithRequest(session, target, kind, 0, value, snapshot)

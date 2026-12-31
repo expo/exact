@@ -55,6 +55,9 @@ pub(crate) struct Sites<const SELECT: u32> {
     pub(super) unsupported_colours: Vec<(u32, &'static str, String)>,
     pub back_guards: bool,
     bars: Bars,
+    /// Whether the plan has a bottom bar that reserves space on a sibling scroller.
+    #[cfg(all(exact_native, exact_bottom_bar))]
+    pub(crate) bottom_bar: bool,
     pub(crate) uikit: bool,
     #[cfg(exact_dynamic_slider_text)]
     pub(super) slider_text: bool,
@@ -288,6 +291,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 Bars::Native
             },
+            #[cfg(all(exact_native, exact_bottom_bar))]
+            bottom_bar: cfg!(exact_core_product) || exact_core_plan::has_bottom_bar(plan),
             uikit,
             #[cfg(exact_dynamic_slider_text)]
             slider_text: (cfg!(exact_slider_text) || uikit)

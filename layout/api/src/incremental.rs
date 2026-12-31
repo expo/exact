@@ -285,6 +285,9 @@ pub(crate) struct TxnState {
     /// The fragments of the last turn, if a rollback undid it.
     #[cfg(debug_assertions)]
     pub(crate) undone: Option<core::ops::Range<FragmentId>>,
+    /// The lengths of `forgotten` and `edited` before the turn.
+    #[cfg(debug_assertions)]
+    notes: [usize; 2],
     /// Frames of this turn recorded what they asked while the fast run around them waits.
     pub(crate) framed: bool,
     /// The boxes handed over in the turn, each with a layout it got and the run that made that,
@@ -700,7 +703,10 @@ impl LayoutJob {
         self.cancel();
         self.settle();
         #[cfg(debug_assertions)]
-        self.assert_no_undone_layout();
+        {
+            self.assert_no_undone_layout();
+            self.state.txn.notes = [self.state.forgotten.len(), self.state.edited.len()];
+        }
         self.state.refused = None;
         self.state.txn.run_before = self.state.pass_serial;
         self.state.txn.active = true;

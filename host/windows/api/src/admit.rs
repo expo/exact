@@ -12,10 +12,10 @@ use std::collections::BTreeSet;
 
 mod family;
 mod menus;
-mod protocol;
+pub(crate) mod protocol;
 mod styles;
 use menus::{Menus, MENU};
-pub(crate) use protocol::digest;
+use styles::{ANY, ONLY, UNFRAMED, VALUES};
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -238,6 +238,10 @@ const FIELDS: &[&str] = &[
 
 #[cfg(feature = "video")]
 const MEDIA_EVENTS: &[EventKind] = &[
+    EventKind::Play,
+    EventKind::Playing,
+    EventKind::Pause,
+    EventKind::Seeked,
     EventKind::Ratechange,
     EventKind::Timeupdate,
     EventKind::Durationchange,
@@ -327,6 +331,47 @@ const COMMANDS: &[(&str, u64)] = &[
 const GRANTS: &[(&str, &str)] = &[
     ("copyText", "clipboard.write"),
     ("saveFile", "fs.write doc:/"),
+];
+
+/// Each rule that no list above holds. A program built before the rule then has
+/// another digest.
+const STANDARD: &[&str] = &[
+    "translated",
+    "menu bar",
+    "shortcuts",
+    "overlay",
+    "text-fit",
+    "hints",
+    "textarea",
+    "shapes that follow state",
+    "pointer targets",
+    "groups and second lines in a select",
+    "key targets",
+    "focus targets",
+    "event streams",
+    "packed fonts",
+    "the marks of a slider",
+    "pictures downloaded by TypeScript",
+    "dialog backdrops with blur",
+    "fitted frames",
+    "links to the browser",
+    "search tabs",
+    "a client header to loopback",
+    "a page that asks with POST",
+    "pictures that a source answers",
+    "what a transformed box holds",
+    "inputmode on a surface",
+    "scrollMetrics",
+    "setMode",
+    "hover records",
+    "transitions",
+    "keyframes",
+    "headers on a page GET",
+    "the turn of the display",
+    "a folder in a file input",
+    "menus of buttons in the page",
+    "appearance none on a radiogroup",
+    "appearance none on a list",
 ];
 
 struct Report<'a> {
@@ -852,8 +897,7 @@ pub fn scrolling(plan: &Plan, app: &App) -> Vec<String> {
 }
 
 #[cfg(feature = "video")]
-/// The player owns the window's picture provider. A repeated declaration
-/// could mount several decoders, even though it names just one source.
+/// A repeated declaration can mount several decoders for one source.
 pub fn video_source(plan: &Plan) -> Result<Option<&str>, Refusal> {
     use exact_core_plan::clipboard_identity::{READ_IMAGE, WRITE_IMAGE};
     let videos = || {
@@ -890,16 +934,6 @@ pub fn video_source(plan: &Plan) -> Result<Option<&str>, Refusal> {
     {
         return Err(refusal(
             "Use a video without `readImage` or `writeImage` in the same Windows app.",
-        ));
-    }
-    if plan.nodes.iter().any(|n| {
-        matches!(
-            NodeType::from_wire(n.node_type),
-            Some(NodeType::Image | NodeType::Svg)
-        )
-    }) {
-        return Err(refusal(
-            "Use a video without images or drawings in the same Windows app.",
         ));
     }
     if node.bindings.iter().any(|id| {
@@ -1361,9 +1395,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || frames
         || fonts
         || report.scales
-        || plan.handlers.iter().any(|h| plan.hover_pointer(&h))
         || report.moves
         || exact_core_plan::key_groups(plan)
+        || plan.handlers.iter().any(|h| plan.hover_pointer(&h))
         || exact_core_plan::backdrops::has_blur(plan);
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
