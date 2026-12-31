@@ -239,6 +239,9 @@ fn a_baked_catalogue_gives_each_site_its_own_drawing() {
         rect width=12 height=8 fill="#f00"
       svg width=48 height=48 viewBox="0 0 24 24":
         circle cx=12 cy=12 r=r fill="#000"
+      svg width=24 height=24 viewBox="0 0 24 24":
+        for x in [2, 12] key=x:
+          circle cx=x cy=12 r=r fill="#000"
 "##,
     )
     .unwrap();
@@ -251,7 +254,12 @@ fn a_baked_catalogue_gives_each_site_its_own_drawing() {
         assert_eq!(*site, lowered.site);
         assert_eq!(drawing.rows(), lowered.record.rows);
         let alone = Drawing::read(&lowered.encode().unwrap()).unwrap();
-        assert_eq!(drawing.now(&[]).record, alone.now(&[]).record);
+        // The items of a loop are found by their site.
+        let shape = Default::default();
+        let part = |part: &Part| Element { node: part.site, parent: None, site: part.site, shape: &shape };
+        let items: Vec<_> = lowered.parts.iter().map(part).collect();
+        assert_eq!(drawing.now(&items).record, alone.now(&items).record);
+        assert_eq!(drawing.now(&items).record.nodes.len(), lowered.record.nodes.len());
     }
     for cut in 0..bytes.len() {
         assert!(Drawing::read_catalogue(&bytes[..cut]).is_err(), "{cut} bytes");

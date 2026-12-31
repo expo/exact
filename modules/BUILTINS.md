@@ -477,8 +477,8 @@ Android reads the installed package’s `versionName` and decimal version code.
 Web publications take `app.version` and `app.buildNumber` from `app.json`,
 defaulting to `"1.0.0"` and `"1"`. The optional `production: bool` field is
 false for a development publication and true for a release. Use a fixed
-resource without refresh. The web host refuses installed update fields
-such as `seq` and `staged`.
+resource without refresh. On the web, `staged` is always `false`. The web host
+refuses `seq`.
 
 Standalone iOS and macOS sessions read the version and build number
 from the installed app bundle. Updating its Contract code leaves both
@@ -620,7 +620,7 @@ release reaches the app.
 | `version`, `buildNumber` | `string` | The installed app or web publication | |
 | `production` | `bool` | Whether this is a release build | Android, macOS, Linux |
 | `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
-| `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS with the refusal reader. Otherwise `false` | Web |
+| `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS with the refusal reader. Otherwise `false`, including on the web | |
 | `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS without the refusal reader | Web |
 | `refusedReason` | `string` | Why the device last refused an update | Web |
 | `refusedSeq` | `number` | Sequence of the refused update, or 0 if unknown | Web |

@@ -335,20 +335,10 @@ fn queries(
 
 /// Refuses what the uniform renderer does not draw on Windows yet (LLP 1172.023.007 D19).
 fn drawn(plan: &Plan) -> Result<(), String> {
-    let what = if !plan.surfaces.is_empty() {
-        "a canvas"
-    } else if plan
-        .nodes
-        .iter()
-        .any(|n| exact_core_plan::presentation::transforms_box(plan, &n))
-    {
-        "a box with `scale`, `rotate`, `translate` or `transform`"
-    } else {
-        return Ok(());
-    };
-    Err(format!(
-        "The uniform renderer does not draw {what} on Windows yet. Remove it, or remove `renderer` from app.json."
-    ))
+    match plan.surfaces.is_empty() {
+        true => Ok(()),
+        false => Err("The uniform renderer does not draw a canvas on Windows yet. Remove it, or remove `renderer` from app.json.".into()),
+    }
 }
 
 /// Cargo, once everything that compiles a program of this kind is here.

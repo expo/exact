@@ -185,6 +185,7 @@ impl Dialogs {
                 if !preview(p)
                     && *pressed
                     && [
+                        exact_scene::Role::Menuitem,
                         exact_scene::Role::Menuitemcheckbox,
                         exact_scene::Role::Menuitemradio,
                     ]
