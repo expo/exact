@@ -57,6 +57,8 @@ mod swift_pkg_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod typed_alien_direct_ret_tests;
+#[cfg(test)]
 mod typed_alien_faults2_tests;
 #[cfg(test)]
 mod typed_alien_faults_tests;

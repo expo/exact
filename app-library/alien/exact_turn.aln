@@ -7,12 +7,13 @@
   (export InView InView-handle InView-ptr InView-len
           rt-open rt-turn rt-release rt-close
           rt-wasm-library rt-wasm-reserve rt-wasm-alloc rt-wasm-free rt-wasm-drop-view
-          rt-direct-read-str rt-read-platform-handles)
+          rt-direct-read-str rt-direct-write-str rt-read-platform-handles)
 
   (import exact_abi)
   (import exact_plat :only (plat-is-wasm plat-ptr-size plat-view-size
                             plat-read-usize plat-write-usize plat-read-ptr plat-write-ptr
-                            plat-buf-alloc plat-buf-free plat-slab-release plat-main-ctx-cancel))
+                            plat-buf-alloc plat-buf-free
+                            plat-slab-alloc plat-slab-ptr plat-slab-release plat-main-ctx-cancel))
   (import exact_pv :only (pv-w-num pv-w-str pv-w-list pv-r-num pv-r-bool pv-r-str pv-r-list pv-r-skip
                           pv-list-rev pv-list-append))
   (import exact_slab :only (slab-ptr-utf8-valid?))
@@ -517,13 +518,38 @@
           (plat-buf-free app-box 8)
           0))))
 
-  ;; --- Direct-function string helper (strict UTF-8 check) ---
+  ;; --- Direct-function string helpers (strict UTF-8 check) ---
   (def rt-direct-read-str ((ptr int) (n int)) -> any !ffi
     (if (= n 0)
       (cons 'ok "")
       (if (or (= ptr 0) (not (slab-ptr-utf8-valid? ptr n)))
         (cons 'err -4)
         (cons 'ok (ffi-read-str ptr n)))))
+
+  (def rt-direct-write-str ((out int) (s str)) -> i64 !ffi
+    (if (= out 0)
+      -4
+      (let ((n (len s)))
+        (if (= n 0)
+          (progn
+            (ffi-write-u64 out 0 0)
+            (plat-write-ptr out 8 0)
+            (plat-write-usize out (+ 8 (plat-ptr-size)) 0)
+            0)
+          (let ((h (plat-slab-alloc n)))
+            (if (= h 0)
+              -1
+              (let ((p (plat-slab-ptr h)))
+                (ffi-write-bytes p n s)
+                (if (not (slab-ptr-utf8-valid? p n))
+                  (progn
+                    (plat-slab-release h)
+                    -4)
+                  (progn
+                    (ffi-write-u64 out 0 h)
+                    (plat-write-ptr out 8 p)
+                    (plat-write-usize out (+ 8 (plat-ptr-size)) n)
+                    0)))))))))
 
   ;; --- Wasm32 entry helpers ---
   (def rt-wasm-library ((exports-bytes str) (fn-count i64)) -> int !ffi

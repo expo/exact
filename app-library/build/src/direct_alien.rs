@@ -498,6 +498,9 @@ fn parse_alien_return(
 ) -> Result<(DirectReturn, bool), String> {
     let ret = raw_ret.trim();
     if let Some(inner) = ret.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+        if skip_ws_and_comments(inner).is_empty() {
+            return Ok((DirectReturn::Unit, false));
+        }
         let (head, rest) = take_sexp_atom_or_list(inner).ok_or_else(|| {
             sig_err(
                 fn_name,
@@ -534,6 +537,16 @@ fn parse_alien_return_inner(
     shapes: &ContractShapes,
 ) -> Result<DirectReturn, String> {
     let ty = raw.trim();
+    if ty == "()"
+        || ty.eq_ignore_ascii_case("nil")
+        || ty.eq_ignore_ascii_case("Unit")
+        || ty.eq_ignore_ascii_case("exact_app/Unit")
+    {
+        return Ok(DirectReturn::Unit);
+    }
+    if ty.eq_ignore_ascii_case("str") {
+        return Ok(DirectReturn::String);
+    }
     if ty.eq_ignore_ascii_case("f64") {
         return Ok(DirectReturn::Number);
     }
@@ -577,7 +590,7 @@ fn parse_alien_return_inner(
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported return type `{raw}` (expected `f64`, `bool`, `<Record>Table`, a flat numeric/bool Contract record, or `(Result <T> i64)`)"
+            "unsupported return type `{raw}` (expected `nil`, `()`, `Unit`, `str`, `f64`, `bool`, `<Record>Table`, a flat numeric/bool Contract record, or `(Result <T> i64)`)"
         ),
     ))
 }

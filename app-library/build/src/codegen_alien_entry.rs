@@ -452,9 +452,11 @@ fn emit_alien_direct_fn(
                      \x20   0)"
                 )
             }
-            DirectReturnIr::Unit | DirectReturnIr::String => {
-                unreachable!("direct unit/string return not yet enabled for Alien")
-            }
+            DirectReturnIr::Unit => format!("(progn {}0)", release_owned_except(None)),
+            DirectReturnIr::String => format!(
+                "(progn {}(rt-direct-write-str __out {val}))",
+                release_owned_except(None)
+            ),
         }
     };
 
