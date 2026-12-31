@@ -136,14 +136,24 @@ fn checks(plan: &Plan, action: ActionsId, param: ParamsId) -> bool {
 
 fn reached(plan: &Plan) -> Result<HashSet<Site>, String> {
     let mut graph = Graph::new(plan)?;
-    let frame = |graph: &Graph, arm: usize, depth: usize| {
-        let arms = plan.lexical_arms(Some(exact_plan::ArmsId(arm as u32)));
-        arms.get(depth)
-            .map_or(graph.clean, |(arm, _)| graph.arms + arm.0 as usize)
-    };
-    let arms = 0..plan.arms.len();
-    graph.scopes = arms.clone().map(|arm| frame(&graph, arm, 0)).collect();
-    graph.outer_arms = arms.map(|arm| frame(&graph, arm, 1)).collect();
+    // The graph already links each arm to its parent. Only a slot fill
+    // replaces its root with the caller's scope, including for its children.
+    if !plan.component_use_frames.is_empty() {
+        for arm in plan.component_use_frames.iter().filter_map(|f| f.slot_arm) {
+            let path = plan.lexical_arms(Some(arm));
+            let frame = |depth: usize| {
+                path.get(depth)
+                    .map_or(graph.clean, |(id, _)| graph.arms + id.0 as usize)
+            };
+            graph.scopes[arm.0 as usize] = frame(0);
+            graph.outer_arms[arm.0 as usize] = frame(1);
+        }
+        for parent in &mut graph.outer_arms {
+            if *parent != graph.clean {
+                *parent = graph.scopes[*parent - graph.arms];
+            }
+        }
+    }
     graph.numbers = Some(Numbers {
         origin: graph.value([]),
         checks: Vec::new(),

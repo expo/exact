@@ -245,3 +245,22 @@ component Badge
     }
     assert!(templates > 0);
 }
+
+#[test]
+fn checking_route_writes_reuses_the_parent_links() {
+    use super::*;
+    let mut counts = Vec::new();
+    for routes in [12, 96] {
+        let source = crate::many_routes_tests::site(routes, true).replace(
+            "  action add:",
+            "  state marks = [1]\n  action add:\n    marks = [pow(n, n)]",
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let visits = &plan.facts.publication_work.arm_visits;
+        visits.set(0);
+        assert_eq!(reached(&plan).unwrap().len(), 1);
+        counts.push(visits.get());
+    }
+    assert_eq!(counts, [0, 0]);
+}
