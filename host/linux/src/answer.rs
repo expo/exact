@@ -9,6 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub(crate) enum Mail {
     /// The answer to the call with this number.
     Called(u64, Result<Vec<u8>, CallFailure>),
+    /// The answer to the call as an IBSL v1 table shared without a copy (LLP 1279 D4).
+    #[cfg(feature = "app-code")]
+    CalledTable(u64, exact_engine_api::SharedBytes),
     Fetched(Capability, Reply),
     #[cfg(feature = "loopback-stream")]
     Records(crate::ndjson::Batch),
@@ -240,6 +243,12 @@ impl Answer {
     pub(crate) fn complete_quiet(mut self, reply: Result<Vec<u8>, CallFailure>) {
         self.given = true;
         self.mailbox.put_quiet(Mail::Called(self.call, reply));
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn complete_table_quiet(mut self, table: exact_engine_api::SharedBytes) {
+        self.given = true;
+        self.mailbox.put_quiet(Mail::CalledTable(self.call, table));
     }
 }
 

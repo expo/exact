@@ -133,7 +133,7 @@ function observe(seed, sites) {
     return native.region(id, key, visible, trackVersion, trackCompute, members, site);
   };
 
-  derived = (id, key, inputs, compute) => {
+  derived = (id, key, inputs, compute, ...options) => {
     visit('derived');
     return native.derived(id, key, inputs, () => {
       const run = () => {
@@ -146,7 +146,7 @@ function observe(seed, sites) {
       const result = run();
       if (active && seed === 'derive' && id === 0) run();
       return result;
-    });
+    }, ...options);
   };
   turn = (body, ...args) => {
     if (active && seed === 'row') visitRow(catalogue(), 0);

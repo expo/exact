@@ -153,8 +153,10 @@ fn a_game_cannot_silently_drop_keys_on_the_hud() {
             "  view:",
             "  state key = \"\"\n  action hear(k: string):\n    key = k\n  view:",
         )
-        .replacen("row position", "row keydown=hear position", 1);
-    let plan = contract::compile(&keys).unwrap();
-    let why = describe(&root, &plan, false).unwrap_err();
-    assert!(why.contains("`keydown`"), "{why}");
+        .replacen("row position", "row KEY=hear position", 1);
+    for event in ["keydown", "keyup", "keycapture"] {
+        let plan = contract::compile(&keys.replace("KEY", event)).unwrap();
+        let why = describe(&root, &plan, false).unwrap_err();
+        assert!(why.contains(&format!("`{event}`")), "{why}");
+    }
 }

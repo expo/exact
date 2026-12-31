@@ -309,6 +309,7 @@ const COMMANDS: &[(&str, u64)] = &[
     ("openURL", 1),
     ("saveFile", 4),
     ("showFile", 2),
+    ("showPicker", 1),
     ("setScheme", 1),
     // The engine runs it, so no host sees the command.
     ("setMode", 2),
@@ -357,6 +358,7 @@ const STANDARD: &[&str] = &[
     "what a transformed box holds",
     "inputmode on a surface",
     "scrollMetrics",
+    "setMode",
     "transitions",
     "keyframes",
     "headers on a page GET",
@@ -368,9 +370,13 @@ const STANDARD: &[&str] = &[
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
-pub(crate) fn digest(_runner: Runner) -> String {
+pub(crate) fn digest(runner: Runner) -> String {
+    runner_digest(runner, STANDARD)
+}
+
+fn runner_digest(_runner: Runner, standard: &[&str]) -> String {
     let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{standard:?}");
     #[cfg(feature = "video")]
     let lists = if _runner == Runner::Video {
         format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}")
@@ -718,10 +724,6 @@ impl Report<'_> {
             {
                 continue;
             }
-            if binding.is_prop(PropId::Autofocus) && exact_core_plan::color_input(self.plan, node) {
-                self.refuse(COLOUR_FOCUS.into(), Some(site));
-                continue;
-            }
             if binding.is_prop(PropId::Name)
                 && kind == NodeType::Control
                 && literal(self.plan, node, PropId::Type) == Some("radio")
@@ -852,8 +854,8 @@ const COLOUR_TYPE: &str =
 const COLOUR_EVENTS: &str =
     "A `color` input opens a dialog on Windows and does not send `submit` or `compositionstart`. Handle `change` instead.";
 
-const COLOUR_FOCUS: &str =
-    "Windows does not support `autofocus` on a `color` input. Omit it, or put it on a text field.";
+const PICKER: &str =
+    "On Windows, `showPicker` opens only the dialog of a file input. Give it the `id` of an `input type=\"file\"`. A press on a `select` or a `color` input opens that control.";
 
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
@@ -1195,7 +1197,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
-                false if name == "showPicker" => "Windows does not admit `command.showPicker`. Remove the call from the Windows entry.".into(),
                 false if name == "motion" => exact_core_link::MOTION_REPAIR.into(),
                 false => {
                     let repair = exact_core_plan::lists::repair_for(&format!("command.{name}"));
@@ -1207,6 +1208,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
         false
     });
+    if exact_core_plan::uses_show_picker(plan)
+        && !exact_core_plan::file_picker_targets(plan, |_, _| false)
+    {
+        report.refuse(PICKER.into(), None);
+    }
     if let Some(refusal) = exact_core_plan::modes::refusal(plan) {
         report.refuse(refusal, None);
     }
@@ -1470,5 +1476,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let sites = found.into_iter().map(|(_, at)| at).collect();
             Err(vec![Refusal { message, sites }])
         }
+    }
+}
+
+#[test]
+fn runners_that_refuse_set_mode_have_a_different_protocol() {
+    let mut earlier = STANDARD.to_vec();
+    earlier.retain(|&rule| rule != "setMode");
+    for runner in [Runner::Plain, Runner::Standard] {
+        assert_ne!(digest(runner), runner_digest(runner, &earlier));
     }
 }
