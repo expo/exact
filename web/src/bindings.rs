@@ -19,6 +19,9 @@ pub(crate) use lengths::{
 mod members;
 #[path = "binding-missing.rs"]
 pub(crate) mod missing;
+#[path = "binding-records.rs"]
+mod records;
+use records::Fields;
 #[path = "binding-stops.rs"]
 pub(crate) mod stops;
 #[path = "binding-styles.rs"]
@@ -415,13 +418,14 @@ pub(crate) fn subtree_inputs(
 enum Version<'a> {
     Full,
     Text,
+    Visit { text: bool },
     Membership(&'a [String]),
     Resource,
 }
 
 impl Version<'_> {
     fn is_view(self) -> bool {
-        matches!(self, Self::Full | Self::Text)
+        matches!(self, Self::Full | Self::Text | Self::Visit { .. })
     }
 }
 
@@ -656,7 +660,7 @@ fn version_inputs(
     let mut comparisons = BTreeMap::new();
     let mut choices = Vec::new();
     let mut pending = codes;
-    let mut derives = BTreeMap::new();
+    let mut derives = BTreeMap::<u32, Option<(String, Fields)>>::new();
     let mut seen = BTreeSet::new();
     while let Some(code) = pending.pop() {
         if !seen.insert((code.offset, code.len)) {
@@ -691,9 +695,10 @@ fn version_inputs(
                     .peek()
                     .filter(|next| next.op == Opcode::Field)
                     .map(|next| next.args[0]);
-                if let Some((_, prior)) = derives.get_mut(&id) {
-                    if *prior != field {
-                        *prior = None;
+                if let Some(prior) = derives.get_mut(&id) {
+                    if let Some((_, fields)) = prior {
+                        let ty = plan.derives[id as usize].ty;
+                        fields.read(plan, ty, field, kind == Version::Full);
                     }
                     continue;
                 }
@@ -709,11 +714,11 @@ fn version_inputs(
                     }
                     None
                 } else if kind != Version::Resource || effects.resource {
-                    Some(crate::derive::call(plan, id, scope)?)
+                    Some((crate::derive::call(plan, id, scope)?, Fields::new(field)))
                 } else {
                     None
                 };
-                derives.insert(id, (input, field));
+                derives.insert(id, input);
                 continue;
             }
             // A new request can keep the previous answer. Only the value or
@@ -743,8 +748,6 @@ fn version_inputs(
                         record_count(format!("s{index}"), presence);
                         continue;
                     } else {
-                        // Avoid watching unrelated fields. For wide or complete
-                        // projections a single record keeps the key compact.
                         let slot = &plan.slots[id as usize];
                         let root = slot.owner.is_none();
                         let field = ops.next_if(|i| root && i.op == Opcode::Field);
@@ -759,17 +762,11 @@ fn version_inputs(
                                 }
                             }
                         }
-                        let entry = slots.entry(index).or_insert_with(|| Some(BTreeSet::new()));
-                        if let (Some(fields), Some(read)) = (&mut *entry, field) {
-                            fields.insert(read.args[0]);
-                            if fields.len() == 1
-                                || fields.len() <= 3
-                                    && fields.len() < plan.type_(slot.ty).fields.len as usize
-                            {
-                                continue;
-                            }
-                        }
-                        *entry = None;
+                        let key = field.map(|read| read.args[0]);
+                        slots
+                            .entry(index)
+                            .and_modify(|fields: &mut Fields| fields.read(plan, slot.ty, key, true))
+                            .or_insert_with(|| Fields::new(key));
                         continue;
                     }
                 }
@@ -815,39 +812,11 @@ fn version_inputs(
         Some(key) => format!("{value}?.[{key}]"),
         None => value,
     }));
-    if kind == Version::Resource {
-        for (input, _) in derives.values().filter(|(_, field)| field.is_some()) {
-            values.extend(input.iter().cloned());
-        }
+    for (index, fields) in slots {
+        fields.project(format!("s{index}"), scope, kind, false, &mut values);
     }
-    let records = slots
-        .into_iter()
-        .map(|(index, fields)| (format!("s{index}"), fields))
-        .chain(derives.into_values().filter_map(|(input, field)| {
-            let input = input?;
-            // A visit can read another field of the same derived record.
-            let fields = field.map(|key| BTreeSet::from([key]));
-            Some((input, fields))
-        }));
-    for (slot, fields) in records {
-        if let Some(fields) = fields {
-            let narrow = fields.iter().map(|key| format!("{slot}?.[{key}]"));
-            // Keep the covered inputs a suffix of the visible ones. A text
-            // leaf can share its parent's cache if the projections match.
-            let project = match kind {
-                Version::Membership(view) => !view.contains(&slot),
-                Version::Text => scope
-                    .enclosing_kept
-                    .as_deref()
-                    .is_some_and(|parent| narrow.clone().all(|field| parent.contains(&field))),
-                Version::Full | Version::Resource => true,
-            };
-            if project {
-                values.extend(narrow);
-                continue;
-            }
-        }
-        values.insert(slot);
+    for (input, fields) in derives.into_values().flatten() {
+        fields.project(input, scope, kind, true, &mut values);
     }
     for ((index, field), test) in comparisons {
         let slot = format!("s{index}");
@@ -935,7 +904,11 @@ fn visit_inputs(
     };
     let item = scope.item(plan, depth).ok_or("Missing visit scope")?;
     let resources = version_inputs(plan, all.clone(), scope, Version::Resource, false)?.values;
-    let mut deps = version_inputs(plan, all, scope, version, false)?;
+    // Visit guards match the resource calls and individual fields above.
+    let visit_kind = Version::Visit {
+        text: version == Version::Text,
+    };
+    let mut deps = version_inputs(plan, all, scope, visit_kind, false)?;
     if resources.is_empty() {
         return Ok(deps);
     }

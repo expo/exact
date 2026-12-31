@@ -126,3 +126,40 @@ component App:
         );
     }
 }
+
+#[test]
+fn a_list_can_compare_the_fields_it_reads_from_a_checked_record() {
+    let compiled = contract::compile(
+        r#"type Report = { title: string, rows: number[], stamp: number, promo: bool }
+component App:
+  state stamp = 0
+  derive report = Report(title="Sale", rows=[1, 2], stamp=stamp + 1, promo=false)
+  derive title = report.title
+  derive products = report.rows
+  derive all = report
+  derive newest = report.stamp
+  action tick:
+    stamp = stamp + 1
+  view:
+    column:
+      for n in products key=n:
+        button title press=tick
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |ids: &[usize]| {
+        let codes = ids.iter().map(|&i| plan.derives[i].body).collect();
+        inputs(&plan, codes, &Scope::default()).unwrap()
+    };
+    assert_eq!(read(&[1]), ["d0('')?.[0]"]);
+    assert_eq!(read(&[1, 2, 1]), ["(v=>[v[0],v[1]])(d0(''))"]);
+    assert_eq!(read(&[4, 2, 1]), ["(v=>[v[0],v[1],v[2]])(d0(''))"]);
+    assert_eq!(read(&[1, 2, 3]), ["d0('')"]);
+    assert_eq!(read(&[3, 2, 1]), ["d0('')"]);
+    for kind in [Version::Text, Version::Visit { text: false }] {
+        let codes = vec![plan.derives[1].body, plan.derives[2].body];
+        let inputs = version_inputs(&plan, codes, &Scope::default(), kind, false).unwrap();
+        assert_eq!(inputs.values, ["d0('')"]);
+    }
+}
