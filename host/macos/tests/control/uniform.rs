@@ -38,8 +38,9 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
         // The middle of the card, a corner that its clip cuts, the rows, beside them all, a
         // gradient, a picture and a tinted one, the second item of a loop in a drawing, in a colour of
         // the system's, two letters of the platform's fonts, where a box moves to and from, and a part that
-        // is always dark: its ground, a text and a border in it, and a light part in that. The last two are
-        // over the scroller, and a symbol.
+        // is always dark: its ground, a text and a border in it, and a light part in that. The last ones are
+        // over the scroller: a box, and a panel with a scroller, a text field and a box over both. A symbol
+        // is between them.
         let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
         let page = |card, row| {
             let points = [
@@ -60,7 +61,10 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 (114, 60),
                 (130, 100),
                 (80, 100),
-                (190, 80),
+                (175, 25),
+                (175, 90),
+                (220, 90),
+                (175, 115),
             ];
             let colours = [
                 card,
@@ -81,6 +85,9 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 [0; 3],
                 green,
                 green,
+                green,
+                paper,
+                blue,
             ];
             points.into_iter().zip(colours).collect::<Vec<_>>()
         };

@@ -28,7 +28,12 @@ component Drawn:
         box height=24 border="8px solid" border-color="-exact-system-yellow"
         box height=40 color-scheme="light" background-color="-exact-label"
         box height=20 background-color="-exact-background"
-      image "symbol:sf/square.fill" position="absolute" top=60 left=170 width=40 height=40 alt="" color="#00ff00"
+      image "symbol:sf/square.fill" position="absolute" top=5 left=155 width=40 height=40 alt="" color="#00ff00"
+      box position="absolute" top=60 left=160 width=36 height=50 padding="10px 2px 0 32px" background-color="#ff0000":
+        input width=36 height=24 aria-label="Note" value="" background-color="light-dark(#ffffff, #000000)"
+      scroll position="absolute" top=60 left=160 width=30 height=60:
+        box height=100 background-color="#00ff00"
+      box position="absolute" top=110 left=160 width=70 height=10 background-color="#0000ff"
       button testId="open" command="show-modal" commandfor="more":
         text "Open"
       dialog id="more" aria-label="More" testId="more" width=200 height=100:

@@ -54,6 +54,8 @@ struct Surface {
     read: Option<(Read, Scheme)>,
     tiles: Tiles,
     layers: Layers,
+    /// The layer of the view that has the node.
+    whole: Retained<CALayer>,
     /// Where the corner of the part's top is in its layer, in points. None is where the scene has it.
     corner: Option<[f32; 2]>,
     /// Whether the scene changed since `read`, and how the page of it was lowered. None when that
@@ -75,8 +77,8 @@ struct Scroller {
     by: [f32; 2],
     /// How much farther its view goes than the scene says, to the left, top, right and bottom.
     wider: [f32; 4],
-    /// The layer that the view moves its content with.
-    layer: Option<Retained<CALayer>>,
+    /// The layer that the view moves its content with, and that of the whole view.
+    layers: Option<[Retained<CALayer>; 2]>,
 }
 
 impl Scroller {
@@ -122,11 +124,12 @@ pub struct View {
 }
 
 impl Surface {
-    fn open(tiles: Tiles, root: Retained<CALayer>) -> Self {
+    fn open(tiles: Tiles, root: Retained<CALayer>, whole: Retained<CALayer>) -> Self {
         Self {
             read: None,
             tiles,
             layers: Layers::new(root),
+            whole,
             corner: None,
             changed: true,
             lowered: None,
@@ -296,7 +299,7 @@ impl View {
             texts: Texts::default(),
             fonts: None,
             workers: Workers::start(wanted_soon),
-            surfaces: HashMap::from([(PAGE, Surface::open(tiles, root))]),
+            surfaces: HashMap::from([(PAGE, Surface::open(tiles, root.clone(), root))]),
             spare: vec![],
             closing: vec![],
             scrollers: HashMap::new(),
@@ -309,17 +312,17 @@ impl View {
     }
 
     /// Shows the node `top` and what is in it in a layer of its own from now on, and leaves it out
-    /// of the part around it. `moves` says whether the platform turns or scales that layer. Without a
-    /// layer, ends that.
-    pub fn part(&mut self, top: u32, root: Option<Retained<CALayer>>, moves: bool) {
+    /// of the part around it. `moves` says whether the platform turns or scales that layer. The second
+    /// layer is that of the view that has the node. Without layers, ends that.
+    pub fn part(&mut self, top: u32, layers: Option<[Retained<CALayer>; 2]>, moves: bool) {
         if let Some(mut closed) = self.surfaces.remove(&top) {
             closed.layers.clear();
             self.closing.push((closed.layers, closed.tiles));
             self.end_closed();
         }
-        if let Some(root) = root {
+        if let Some([root, whole]) = layers {
             let tiles = self.spare.pop().unwrap_or_else(|| self.gpu.tiles());
-            let mut surface = Surface::open(tiles, root);
+            let mut surface = Surface::open(tiles, root, whole);
             surface.layers.moves = moves;
             self.surfaces.insert(top, surface);
         }
@@ -489,7 +492,7 @@ impl View {
         self.moved = true;
         let scroller = self.scrollers.entry(node).or_default();
         scroller.by = to;
-        if scroller.layer.is_none() {
+        if scroller.layers.is_none() {
             return true;
         }
         let mut surfaces = self.surfaces.values();
@@ -504,9 +507,9 @@ impl View {
 
     /// Shows what a scroller holds in the layer that its view moves, which goes `wider` than the
     /// scene says. Without a layer, moves it itself.
-    pub fn carry(&mut self, node: u32, layer: Option<Retained<CALayer>>, wider: [f32; 4]) {
+    pub fn carry(&mut self, node: u32, layers: Option<[Retained<CALayer>; 2]>, wider: [f32; 4]) {
         let scroller = self.scrollers.entry(node).or_default();
-        scroller.layer = layer;
+        scroller.layers = layers;
         self.surfaces.values_mut().for_each(|it| it.placed = true);
         if scroller.wider != wider {
             scroller.wider = wider;
@@ -677,12 +680,12 @@ impl View {
             return later(&self.gpu);
         }
         let carrier = |node: u32| {
-            let layer = scrollers.get(&node)?.layer.clone()?;
+            let [layer, whole] = scrollers.get(&node)?.layers.clone()?;
             let (x, y, ..) = scene.window_frame(node)?;
-            Some((layer, [x + shift[0], y + shift[1]].map(f64::from)))
+            Some((layer, whole, [x + shift[0], y + shift[1]].map(f64::from)))
         };
-        let root = |node| surfaces.get(node).map(|part| part.layers.root());
-        let parts: Vec<_> = surfaces[&top].apart.iter().map(root).collect();
+        let whole = |node| surfaces.get(node).map(|part| part.whole.clone());
+        let parts: Vec<_> = surfaces[&top].apart.iter().map(whole).collect();
         let surface = surfaces.get_mut(&top).expect("a part that is shown");
         surface.placed = false;
         surface.layers.fit(size, scale.into());
