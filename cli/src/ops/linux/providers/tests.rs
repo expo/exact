@@ -168,6 +168,43 @@ component App:
         let read = "reminders.with_permission(exact_linux::providers::allowed)";
         assert_eq!(main.contains(read), asks, "{main}");
         assert_eq!(main.contains("permission"), asks, "{main}");
+        if asks {
+            // The answer to a question is part of the release too.
+            let host = root.join("linux-sdk/host/linux");
+            let part = host.join("src/providers/reminders.rs");
+            fs::create_dir_all(part.parent().unwrap()).unwrap();
+            fs::write(host.join("src/providers/notifications.rs"), "").unwrap();
+            let missing = sources.bind_standard(&host).unwrap_err();
+            assert!(missing.contains(part.to_str().unwrap()), "{missing}");
+        }
+    }
+}
+
+#[test]
+fn a_refusal_names_the_package_of_an_app_that_only_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = r#"use notificationStatus, NotificationStatus from "@exact/notifications"
+component App:
+  resource permission = notificationStatus() as shape NotificationStatus
+  view:
+    text permission.state
+"#;
+    fs::write(root.join("app.contract"), source).unwrap();
+    for (key, setting) in [
+        ("drawing", r#"{"drawers":["Chart"]}"#),
+        ("updates", r#"{"mode":"nextLaunch"}"#),
+    ] {
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.example.notes","name":"Notes"}},"packages":["@exact/notifications"],"grants":["notifications.deliver"],"host":{{"linux":{{"{key}":{setting}}}}}}}"#
+        );
+        fs::write(root.join("app.json"), manifest).unwrap();
+        let reason = linux::compile(root, false, None).err().expect(key);
+        let remedy = format!("omit host.linux.{key} from app.json.");
+        assert_eq!(
+            reason,
+            format!("To use @exact/notifications on Linux, {remedy}")
+        );
     }
 }
 

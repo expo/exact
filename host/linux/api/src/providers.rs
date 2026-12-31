@@ -183,7 +183,7 @@ impl WindowServices {
         Self {
             features,
             lock,
-            uses: "scheduleLocal, cancelLocal or setAppBadge",
+            uses: "@exact/notifications",
         }
     }
 

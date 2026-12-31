@@ -421,3 +421,19 @@ fn seeded_an_app_reads_the_choice_again_when_its_window_is_in_front() {
     // The question leaves the other call of its turn in place.
     assert_eq!(counts.recv_timeout(Duration::from_secs(20)).unwrap(), 3);
 }
+
+/// The program of an app that only asks has no toasts (`cli/src/ops/windows/providers.rs`).
+#[test]
+fn an_app_that_only_asks_gets_its_answers_without_a_toast_provider() {
+    let source = r#"use notificationStatus, NotificationStatus from "PACKAGE"
+component App:
+  resource permission = notificationStatus() as shape NotificationStatus
+  view:
+    text `Reminders ${permission.state}`
+"#;
+    let unused = badge::Badges(|_: u32| Ok(()), None);
+    let mut page = open_with(Box::new(unused), "/", source, |package| {
+        package.with_permission(|_| Some(false))
+    });
+    page.says("Reminders denied");
+}

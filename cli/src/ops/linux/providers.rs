@@ -130,7 +130,8 @@ impl Sources {
                 let image = (self.image && file == READER).then_some(IMAGE);
                 let paste = (self.paste && file == READER).then_some(PASTE);
                 let portal = (file == LOGIN).then_some(PORTAL);
-                let sources = [Some(source), rich, image, paste, portal];
+                let asks = (self.permission && file == REMINDERS).then_some(PERMISSION);
+                let sources = [Some(source), rich, image, paste, portal, asks];
                 let sources = sources.into_iter().flatten();
                 self.bind(id, sources.map(|source| host.join(source)))?;
             }
@@ -230,6 +231,7 @@ const READER: &str = "src/clipboard.json";
 const NEARBY: &str = "src/nearby.json";
 const LOGIN: &str = "src/login.json";
 const PORTAL: &str = "src/portal.rs";
+const PERMISSION: &str = "src/providers/reminders.rs";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 const IMAGE: &str = "src/desktop/clipboard_read/image.rs";
 const PASTE: &str = "src/desktop/clipboard_read/paste.rs";
@@ -318,12 +320,11 @@ pub(super) fn describe(
 pub(super) fn check_settings(plan: &Plan, drawing: bool) -> Result<(), String> {
     if drawing {
         return Err(
-            "To use scheduleLocal, cancelLocal or setAppBadge on Linux, omit host.linux.drawing from app.json."
-                .into(),
+            "To use @exact/notifications on Linux, omit host.linux.drawing from app.json.".into(),
         );
     }
     if api::services::sends(plan) {
-        return Err("To use scheduleLocal, cancelLocal or setAppBadge on Linux, remove startActivity, updateActivity and endActivity.".into());
+        return Err("To use @exact/notifications on Linux, remove startActivity, updateActivity and endActivity.".into());
     }
     Ok(())
 }

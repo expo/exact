@@ -666,7 +666,7 @@ fn seeded_linux_permission_follows_the_portal_the_server_and_gnome_settings() {
     std::env::set_var("GSETTINGS_BACKEND", "memory");
 
     let dir = tempfile::tempdir().unwrap();
-    let root = &dir.path().join("org.example.my--notes");
+    let root = &dir.path().join("org.example-.my--notes-");
     fs::create_dir(root).unwrap();
     let applications = glib::user_data_dir().join("applications");
     fs::create_dir_all(&applications).unwrap();
@@ -675,11 +675,11 @@ fn seeded_linux_permission_follows_the_portal_the_server_and_gnome_settings() {
         "[Desktop Entry]\nType=Application\nName=Notes\nExec={}\n",
         exe.display()
     );
-    let desktop = applications.join("org.example.my--notes.desktop");
+    let desktop = applications.join("org.example-.my--notes-.desktop");
     fs::write(&desktop, &entry).unwrap();
     let package = exact_pkg_notifications::PACKAGE_ID;
     let manifest = serde_json::json!({
-        "app":{"id":"org.example.my--notes","name":"Notes"},
+        "app":{"id":"org.example-.my--notes-","name":"Notes"},
         "packages":[package], "grants":["notifications.deliver"]
     });
     fs::write(root.join("app.json"), manifest.to_string()).unwrap();
@@ -798,7 +798,7 @@ component App:
 
         let settings = gio::Settings::with_path(
             "org.gnome.desktop.notifications.application",
-            "/org/gnome/desktop/notifications/application/org-example-my-notes/",
+            "/org/gnome/desktop/notifications/application/org-example-my-notes-/",
         );
         settings.set_boolean("enable", false).unwrap();
         // Another desktop does not follow the settings of GNOME.

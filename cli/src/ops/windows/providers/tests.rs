@@ -577,6 +577,36 @@ fn reminders_link_with_the_apps_name_and_icon() {
     assert!(manifest.contains("taskbar-badge") && manifest.contains(r#""reminders""#));
     let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
     assert!(module.contains("Some(Box::new(Reminders("), "{module}");
+
+    // An app that only asks posts no toast, so it carries neither the sender nor its picture.
+    let asks = |source: &str| {
+        source
+            .replacen("use ", "use notificationStatus, NotificationStatus, ", 1)
+            .replacen(
+                "  view:",
+                "  resource permission = notificationStatus() as shape NotificationStatus\n  view:",
+                1,
+            )
+    };
+    let question = "use  from \"@exact/notifications\"\ncomponent App:\n  view:\n    text \"Hi\"\n";
+    let question = asks(question).replace("Status,  from", "Status from");
+    for (source, counts) in [(question, false), (asks(badge), true)] {
+        fs::write(root.join("app.contract"), source).unwrap();
+        let icons = r#""icons":[{"src":"icon.png"}],"#;
+        let (stage, manifest) = link("com.example.notes", icons, false);
+        assert_eq!(manifest.contains("taskbar-badge"), counts);
+        assert!(manifest.contains(r#""reminders""#), "{manifest}");
+        let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+        assert!(module.contains("allowed(ID)"), "{module}");
+        assert_eq!(module.contains("badge::set"), counts, "{module}");
+        assert!(
+            module.contains("Badges(|_: u32| Ok(()), None)") != counts
+                && !module.contains("Toasts")
+                && !module.contains("ICON"),
+            "{module}"
+        );
+        assert!(!stage.files.contains_key("src/reminders/icon.png"));
+    }
 }
 
 fn screenshot_program(read: &str) -> super::super::Package {
