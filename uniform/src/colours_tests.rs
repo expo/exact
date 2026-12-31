@@ -108,6 +108,7 @@ fn every_colour_of_a_node_in_the_other_scheme_is_its_dark_one() {
     };
     let stops = [GREY, BLUE].map(|colour| vec![(0., colour), (1., colour)]);
     let ramp = Gradient {
+        form: exact_painted::Form::Linear,
         line: [0., 0., 0., 1.],
         stops,
     };
@@ -134,9 +135,14 @@ fn every_colour_of_a_node_in_the_other_scheme_is_its_dark_one() {
     // A text without a colour is black on a light page and white on a dark one.
     let expected = [LIME, RED, BLUE, 0xffffffff, 0x000000ff];
     assert_eq!(shown(&drawn), expected);
+    let radial = exact_painted::Gradient {
+        form: exact_painted::Form::Radial,
+        line: [0., 0., 1., 1.],
+        ..ramp.clone()
+    };
     let ramped = Drawing {
         decor: Some(Box::new(Decor {
-            gradient: Some(ramp),
+            gradients: vec![ramp.clone(), radial],
             ..Decor::default()
         })),
         ..boxed(Paint::default())
@@ -145,6 +151,7 @@ fn every_colour_of_a_node_in_the_other_scheme_is_its_dark_one() {
     let ramp = drawn.gradients[0].ramp.mask();
     let rows = ramp.coverage.chunks(ramp.width as usize);
     assert_eq!(rows.map(|row| row[0]).collect::<Vec<_>>(), [0, 0, 255, 255]);
+    assert_eq!(drawn.washes[0].pixels()[..4], [0, 0, 255, 255]);
 
     let mut text = written("I", &FontStyle::default());
     let document = Arc::make_mut(text.glyphs.as_mut().unwrap());

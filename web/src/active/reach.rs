@@ -221,7 +221,7 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
     // Follow initializers only for reached slots. A slot already seeded by a
     // write, mutation or component frame still needs its initializer visited.
     codes.extend(slots.iter().map(|&id| plan.slots[id as usize].init));
-    visit_bodies(plan, codes, |ops, inputs, pending| {
+    visit_bodies(plan, codes, |_, ops, inputs, pending| {
         // Lowering still needs slot numbers in both arms. The route bindings
         // follow just the reads and moves the emitted turn can execute.
         for op in ops {
@@ -254,7 +254,7 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
     plan.facts.bodies.set(bodies);
     // The view also prints the arm that a literal condition never shows. That arm needs its slots
     // and adds nothing to what the page reads or moves.
-    visit_bodies(plan, hidden, |ops, inputs, pending| {
+    visit_bodies(plan, hidden, |_, ops, inputs, pending| {
         for op in ops.iter().filter(|op| op.op == Opcode::LoadSlot) {
             let id = op.args[0] as u32;
             if slots.insert(id) {

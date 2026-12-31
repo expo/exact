@@ -82,8 +82,7 @@ impl Hints {
         if closes {
             self.asked = None;
             let open = std::mem::take(&mut self.open);
-            let bare = Held::default();
-            if open && matches!(input, Input::Stroke("Escape", held, _) if held == bare) {
+            if open && matches!(input, Input::Stroke("Escape", held, _) if held.bare()) {
                 return Input::Tick;
             }
         }

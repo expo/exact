@@ -529,3 +529,33 @@ fn the_lines_of_a_text_have_the_looks_that_its_runs_say() {
     assert_eq!(lines[0].last().map(|ink| ink.node), Some(whole));
     assert_eq!((lines.len(), lines[1]), (2, &[][..]));
 }
+
+#[cfg(exact_inset_clip)]
+#[test]
+fn an_inset_clips_its_own_box_and_what_is_in_it() {
+    use exact_painted::Clip;
+    use exact_scene::{InsetClip, Producer, Side};
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200 padding=10 overflow=\"hidden\":\n      column testId=\"cut\" width=100 height=40 padding=5:\n        column testId=\"inner\" width=50 height=20 background-color=\"#ff0000\"\n      column testId=\"after\" width=30 height=30 background-color=\"#ff0000\"\n",
+    );
+    let mut tables = page.snapshot().tables();
+    let [cut, inner, after] = ["cut", "inner", "after"].map(|name| page.find(name));
+    // The box is 110 by 50. Ten percent of it go at the top, 6 points below and 20 at the left.
+    let row = InsetClip::new(cut, 10., 0., 6., 20., 1);
+    InsetClip::of_mut(&mut tables.sides).insert(cut.into(), (row, String::new()));
+    let mut scene = exact_scene::Snapshot::default();
+    let all = Producer::new(1, 1).unwrap().walked(tables);
+    scene.apply(&all.unwrap().unwrap()).unwrap();
+    let read = read(&scene).unwrap();
+    let of = |node| read.display.iter().find(|d| d.node == node).unwrap();
+    let page = of(after).within;
+    assert!(page.is_some());
+    assert_eq!([cut, inner].map(|node| of(node).within), [Some(cut); 2]);
+    let (x, y, ..) = of(cut).rectangle;
+    let rest = (x + 20., y + 5., 90., 39.);
+    let clips = [cut, inner].map(|node| of(node).clip.clone());
+    assert_eq!(clips, [Clip::Rectangle(rest), Clip::Rectangle(rest)]);
+    let clippers: Vec<_> = read.clippers.iter().map(|c| (c.node, c.within)).collect();
+    assert_eq!(clippers, [(page.unwrap(), None), (cut, page)]);
+    assert_eq!(read.clippers[1].clip, rest);
+}

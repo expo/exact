@@ -36,6 +36,8 @@ mod calls;
 pub use calls::Calls;
 #[cfg(feature = "toggles")]
 pub mod choosing;
+#[cfg(feature = "text-cuts")]
+mod cuts;
 #[cfg(feature = "dialogs")]
 mod dialogs;
 #[cfg(feature = "native-fields")]
@@ -104,26 +106,9 @@ pub(crate) use window::WindowFacts;
 
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
+#[cfg(feature = "slider")]
+pub use pointer::SliderValue;
 pub use pointer::TOUCH_SLOP;
-
-/// Committed form state and the increments used by the keyboard.
-#[cfg(feature = "slider")]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SliderValue {
-    pub value: f64,
-    pub min: f64,
-    pub max: f64,
-    pub small_change: f64,
-    pub large_change: f64,
-}
-
-#[cfg(feature = "slider")]
-impl SliderValue {
-    /// Core snaps accepted values to the step.
-    pub fn accepts(self, value: f64) -> bool {
-        value.is_finite() && (self.min..=self.max).contains(&value)
-    }
-}
 
 /// What a press asks another application to open.
 #[cfg(feature = "web-links")]
@@ -338,6 +323,9 @@ pub struct Host<
     pub(crate) media: Option<Box<Media>>,
     #[cfg(feature = "artwork")]
     pub(crate) artwork: Option<Box<artwork::Artwork>>,
+    /// What the texts were told, in an app with a `truncationchange` action.
+    #[cfg(feature = "text-cuts")]
+    cuts: Option<Box<exact_core_engine::Cuts>>,
     /// The revision applied and not yet presented.
     unshown: Option<u64>,
     awaiting_display: bool,
@@ -1170,7 +1158,7 @@ impl<
             return Ok(self.after());
         }
         if let Some(name) = key.name() {
-            if self.heard(name, Held::default(), repeat, false)? {
+            if self.heard(name, Held::default(), repeat, false, 0)? {
                 return Ok(self.after());
             }
         }
@@ -1197,40 +1185,6 @@ impl<
             Key::Named(_) => {}
         }
         Ok(self.after())
-    }
-
-    /// A shortcut takes priority over keydown unless the focused field is typing.
-    fn heard(&mut self, name: &str, held: Held, repeat: bool, typed: bool) -> Result<bool, String> {
-        if let Some(button) = self.answers(name, held, typed) {
-            if !repeat && self.enabled(button) {
-                self.press(button)?;
-            }
-            return Ok(true);
-        }
-        self.dispatch_key(self.live_focus(), name, held, repeat, 0)
-    }
-
-    /// GTK supplies its own focus and runs the default only if the action allows it.
-    pub(crate) fn dispatch_key(
-        &mut self,
-        focus: Option<u32>,
-        name: &str,
-        held: Held,
-        repeat: bool,
-        locks: u8,
-    ) -> Result<bool, String> {
-        self.prevented = false;
-        let top = self.companion.open_modals.last();
-        let dialog = top.and_then(|id| self.companion.dialog(id));
-        self.engine.dispatch_display_key(
-            focus,
-            dialog,
-            name,
-            Some((held.modifiers(), repeat)),
-            locks,
-        )?;
-        self.settle()?;
-        Ok(self.prevented || self.closed)
     }
 
     fn after(&self) -> After {

@@ -87,6 +87,8 @@ a host that cannot link these providers.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
+- Linux apps without collections can [open at login](#exactlogin-item) with
+  `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
   Use Contract for buttons and text replies.
 
@@ -144,7 +146,7 @@ Check each package's entry for browser requirements.
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/language-model`](#exactlanguage-model) | Stream text from the on-device model | Refused |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
-| [`@exact/login-item`](#exactlogin-item) | Open a Mac or Windows app at login | Refused |
+| [`@exact/login-item`](#exactlogin-item) | Open a Mac, Windows or Linux app at login | Refused |
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
@@ -174,7 +176,7 @@ the iOS, macOS and Android `exitReasons` stream from `@exact/device`, the
 `scan` and `notifications` streams from `@exact/bluetooth`, the iOS
 `callEvents` stream from `@exact/calls`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
-the macOS and Windows `loginItem` stream from `@exact/login-item`, the iOS, macOS and
+the macOS, Windows and Linux `loginItem` stream from `@exact/login-item`, the iOS, macOS and
 Android `promptStreaming` stream from `@exact/language-model`, the iOS, macOS
 and web event `notificationshow`, the iOS, macOS, Android, Linux, Windows and web event
 `notificationclick`, the iOS event `pushmessage` and the Android and web
@@ -2292,7 +2294,10 @@ Run `exact module install login-item` to add `"@exact/login-item"` to
 `packages` in `app.json`. On macOS 13 and later, `loginItem()` reports
 the app's registration at launch, after a change and whenever the app
 becomes active. On Windows it reports the current user's registration when
-the stream opens and after a change in the app. Other hosts refuse the import.
+the stream opens and after a change in the app. On Linux it follows the
+[autostart entry](../docs/site/pages/platforms/linux.md#open-at-login) of the
+app, also when the person changes it in the desktop's settings. Other hosts
+refuse the import.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -2303,7 +2308,7 @@ The [Mac example](../docs/site/pages/platforms/macos.md#add-commands-to-the-menu
 uses two actions that need a press. `setLoginItem(enabled=true)` registers
 the main app and `setLoginItem(enabled=false)` unregisters it. Both return
 a fresh `LoginItem`. A failed request sets the mutation's error.
-`openLoginItemSettings()` opens Login Items in System Settings or Startup apps on Windows.
+`openLoginItemSettings()` opens Login Items in System Settings, Startup apps on Windows or the startup apps of a Linux desktop.
 
 - `status` is `"enabled"`, `"notRegistered"`, `"requiresApproval"` or `"notFound"`.
 - `enabled` is true only for `"enabled"`. A request can succeed and still need approval.

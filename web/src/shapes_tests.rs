@@ -588,6 +588,35 @@ fn inline_lists_share_the_builder_and_keep_their_own_keys() {
 }
 
 #[test]
+fn interned_functions_keep_their_component_prefix_and_arguments() {
+    let mut functions = ViewFunctions::with_prefix("card".into());
+    let name = functions.declare("v", "return v");
+    assert_eq!(functions.declare("v", "return v"), name);
+    assert_ne!(functions.declare("v,k", "return v"), name);
+    assert_eq!(functions.take().matches("function jcard").count(), 2);
+}
+
+#[test]
+fn repeated_symbols_share_their_fixed_fields_but_keep_their_labels() {
+    let source = r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Change" press=flip
+      if on:
+        image "symbol:add" alt="First"
+        image "symbol:add" alt="Second"
+"#;
+    let page = document(&app(source), false);
+    let js = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(js.matches("'data-symbol':").count(), 1);
+    assert!(js.contains("First") && js.contains("Second"));
+    assert!(!page.contains('\0'));
+}
+
+#[test]
 fn a_standalone_row_can_leave_its_siblings_out_of_the_frame() {
     let source = r#"type Screen = { width: number }
 type Shelf = { id: number, rows: number[] }
@@ -619,4 +648,22 @@ component App:
         .replace("for shelf in", "for shelf, bin in")
         .replace("set(item)", "set(item + bin)");
     assert!(emit(&indexed).contains("[k,[undefined,x]]"));
+}
+
+#[test]
+fn a_symbol_used_once_keeps_its_fields_in_its_own_record() {
+    let source = r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Change" press=flip
+      if on:
+        image "symbol:add" alt="Only"
+"#;
+    let page = document(&app(source), false);
+    let js = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(js.matches("'data-symbol':").count(), 1);
+    assert!(js.contains("attrs:{viewBox:"), "{js}");
 }

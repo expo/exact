@@ -232,9 +232,9 @@ pub(super) trait Play {
     fn follow(&self, motions: Vec<(u32, u32)>);
     /// What a gesture calls with the translation it gives its element, also when it ends.
     fn dragged(&self) -> Dragged;
-    /// What gives the uniform renderer the colors that boxes have on the way to those of the page.
+    /// What the uniform renderer asks for what boxes have on the way to what the page has.
     #[cfg(feature = "uniform")]
-    fn tints(&self) -> uniform::Tints;
+    fn plays(&self) -> Rc<dyn uniform::Plays>;
 }
 
 pub(super) type Dragged = Rc<dyn Fn(Target, [f64; 2])>;
@@ -318,6 +318,12 @@ pub(super) struct Moved {
     /// The opacity and the scale at rest that the style sheet draws, because they change under
     /// the pointer.
     styled: [Option<Value>; 2],
+    /// Where the states of elements put what the player brings there.
+    #[cfg(feature = "uniform")]
+    stated: Vec<uniform::End>,
+    /// The opacity at rest.
+    #[cfg(feature = "uniform")]
+    opacity: Value,
     cover: native::Background,
     /// The `can-focus` that the widget gets back when its `visibility` no longer hides it.
     hidden: Option<bool>,
@@ -431,7 +437,10 @@ impl Moved {
             }
             return;
         }
-        self.shown[SLOTS.iter().position(|s| *s == slot).unwrap()] = value;
+        let Some(at) = SLOTS.iter().position(|s| *s == slot) else {
+            return;
+        };
+        self.shown[at] = value;
         match slot {
             Slot::Opacity => {
                 let shown = if self.styled[0] == Some(value) {
@@ -1070,7 +1079,10 @@ impl Player {
         let live = state.boxes.iter().filter(|(_, m)| m.leaving.is_none());
         let keys: Vec<_> = live.map(|(key, _)| *key).collect();
         for key in keys {
-            for slot in SLOTS {
+            let slots = SLOTS.into_iter();
+            #[cfg(feature = "uniform")]
+            let slots = slots.chain(uniform::SIDES);
+            for slot in slots {
                 if let Some(target) = state.engine.target(key, slot).filter(|_| still) {
                     let _ = state.engine.snap(key, slot, target);
                 }
@@ -1143,6 +1155,12 @@ impl Player {
                 leaving: None,
                 paint,
                 styled,
+                #[cfg(feature = "uniform")]
+                stated: before
+                    .as_mut()
+                    .map_or(vec![], |m| std::mem::take(&mut m.stated)),
+                #[cfg(feature = "uniform")]
+                opacity,
                 ink,
                 hidden: before.as_ref().and_then(|m| m.hidden),
                 nest: motion.nest.as_ref().map(|_| {
@@ -1188,6 +1206,8 @@ impl Player {
             if property == Slot::Visibility && visible.is_none() {
                 continue;
             }
+            #[cfg(feature = "uniform")]
+            let value = state.boxes[&key].stated(property).unwrap_or(value);
             let _ = state.engine.observe(Change {
                 node: key,
                 property,
@@ -1195,6 +1215,8 @@ impl Player {
                 velocity: None,
             });
         }
+        #[cfg(feature = "uniform")]
+        state.edge(key);
         if resized {
             let _ = (state.engine).snap(key, Slot::Translate, motion.translate);
         }
@@ -1237,11 +1259,11 @@ impl Play for Rc<Player> {
             size: (c.rect.w, c.rect.h),
             paint: c.background.unwrap_or_default(),
             opacity,
-            ink: (c.kind == Kind::Text)
+            ink: (c.kind == Kind::Text || native::drawn(c) && native::hover::inked(c))
                 .then(|| colour(c.ink.unwrap_or_else(|| inherited(c, widget)))),
             styled: c.hover.as_ref().map_or([None; 2], |h| {
                 [
-                    h.fades().then_some(opacity),
+                    native::hover::fades(c).then_some(opacity),
                     h.scales().then_some(motion.scale),
                 ]
             }),
@@ -1422,9 +1444,8 @@ impl Play for Rc<Player> {
     }
 
     #[cfg(feature = "uniform")]
-    fn tints(&self) -> uniform::Tints {
-        let player = Rc::downgrade(self);
-        Rc::new(move || player.upgrade().map_or(vec![], |player| player.played()))
+    fn plays(&self) -> Rc<dyn uniform::Plays> {
+        Rc::new(Rc::downgrade(self))
     }
 }
 

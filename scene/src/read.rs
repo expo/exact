@@ -75,11 +75,6 @@ impl PartialEq for StackEntry<'_> {
     }
 }
 
-/// One function, so that every plain name shares one compiled walk.
-fn hides_none(_: u32) -> bool {
-    false
-}
-
 impl Snapshot {
     /// Number of live nodes, including those without a platform view.
     #[doc(hidden)]

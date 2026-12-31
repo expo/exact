@@ -114,6 +114,12 @@ const OWN: &[Own] = &[
         size: [200, 192],
         moved: &[],
     },
+    Own {
+        name: "washes",
+        page: "washes",
+        size: [200, 304],
+        moved: &[],
+    },
     fade("fade", &[]),
     fade("fade-end", &[[0; 2], [0, -41]]),
     shade("shade", &[]),
@@ -288,12 +294,13 @@ fn with_scene<R>(plan: exact_plan::Plan, read: impl FnOnce(&Snapshot) -> R) -> R
 }
 
 /// The deviation of the blur of each element, by its `testId`, which is put into the scene as [`CASTS`] are.
-const BLURS: [(&str, f32); 6] = [
+const BLURS: [(&str, f32); 7] = [
     ("cover", 2.),
     ("large", 9.),
     ("faint", 3.),
     ("words", 1.5),
     ("spot", 8.),
+    ("framed", 9.),
     ("list", 4.),
 ];
 
@@ -617,6 +624,7 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     shadows: page.shadows.clone(),
                     borders: page.borders.clone(),
                     shades: page.shades.clone(),
+                    washes: page.washes.clone(),
                     groups: page.groups.clone(),
                     ..Page::default()
                 },

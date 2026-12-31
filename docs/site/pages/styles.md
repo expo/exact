@@ -285,7 +285,8 @@ The action runs once when the text mounts and then each time the answer changes,
 - Put the event on the whole paragraph. An inline run cannot report it.
 - On iOS and macOS, a single line that fits with `-exact-allows-tightening` reports `false`, even when the letters move closer together. It reports `true` when an ellipsis replaces letters.
 - Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off. For a button on the same line, [show the first version that fits](#show-the-first-version-that-fits).
-- Linux and Windows do not report it, and `exact check` refuses it there. Offer the full text always, or in a component for those hosts.
+- Each mounted row of a virtualized list reports for itself, each time it comes into the list and when its answer changes.
+- The web, iOS, macOS, Android, Linux and Windows report it. An iOS app that uses a collection, draws a canvas or declares a game world does not, and `exact check ios` says so.
 
 In a hostless test, widths and line breaks are those of the test's own font, not of a device.
 

@@ -1,6 +1,6 @@
 //! What the uniform renderer needs of the player, whose widgets only have the place of what they show.
 use super::*;
-use uniform::{Look as Shown, Other};
+use uniform::{End, Look as Shown, Other, Plays, SIDES};
 
 impl Motion {
     /// Whether the box is elsewhere than in its place, plays keyframes, or fades or hides by itself.
@@ -23,35 +23,150 @@ impl Motion {
         })
     }
 
-    fn passes(&self, slot: Slot) -> bool {
+    /// Whether its `transition` names the property.
+    pub fn passes(&self, slot: Slot) -> bool {
         (self.transitions.0.iter()).any(|row| row.property.covers(slot))
     }
 }
 
-impl Player {
-    /// The colors that boxes have in place of their own. An opacity there covers what a state gives a
+impl Moved {
+    /// Where the states of elements put it, if a transition goes there.
+    pub(super) fn stated(&self, slot: Slot) -> Option<Value> {
+        self.stated.iter().find(|(of, _)| of.slot == slot)?.1
+    }
+
+    fn side(&self, slot: Slot) -> Option<Value> {
+        let paint = &self.paint;
+        let sides = [
+            paint.top_light,
+            paint.right_light,
+            paint.bottom_light,
+            paint.left_light,
+        ];
+        let side = SIDES.iter().position(|side| *side == slot)?;
+        Some(colour(sides[side]))
+    }
+
+    fn rest(&self, slot: Slot) -> Option<Value> {
+        match slot {
+            Slot::Opacity => Some(self.opacity),
+            Slot::BackgroundColor => Some(colour(self.paint.background_light)),
+            Slot::Color => self.ink,
+            side => self.side(side),
+        }
+    }
+
+    /// What it has in place of what the page has of it. An opacity of one covers what a state gives the
     /// box, as the style sheet does while the player fades it.
-    pub(super) fn played(&self) -> Vec<Shown> {
-        let state = self.state.borrow();
-        let drawn = state.boxes.iter().filter(|(_, m)| m.drawn);
-        let played = drawn.flat_map(|(key, m)| {
-            let [opacity, .., fill, ink] = m.shown;
-            let rest = colour(m.paint.background_light).to_rgba8();
-            let faded = m.styled[0].is_some_and(|rest| rest != opacity);
-            let [fill, ink] = [fill, ink].map(Value::to_rgba8);
-            let inked = m.ink.is_some_and(|rest| rest.to_rgba8() != ink);
-            let both = |colour| [u32::from_be_bytes(colour); 2];
-            let others = [
-                (rest != fill).then_some(Other::Background(both(fill))),
-                inked.then_some(Other::Ink(both(ink))),
-                faded.then_some(Other::Opacity(1.)),
-            ];
-            let node = *key as u32;
-            let look = move |other| Shown::played(node, other);
-            others.into_iter().flatten().map(look)
+    fn played<'a>(&'a self, engine: &'a Engine, key: u64) -> impl Iterator<Item = Shown> + 'a {
+        let [opacity, .., fill, ink] = self.shown;
+        let own = [(Slot::BackgroundColor, fill), (Slot::Color, ink)];
+        let own = own
+            .into_iter()
+            .filter(|(slot, _)| !self.stated.iter().any(|(of, _)| of.slot == *slot));
+        let own = own.filter_map(move |(slot, value)| {
+            let same = self.rest(slot)?.to_rgba8() == value.to_rgba8();
+            (!same).then(|| look(key as u32, slot, value))
         });
+        let stated = self.stated.iter().filter_map(move |(of, end)| {
+            let value = engine.sampled_value(key, of.slot)?;
+            let rests = end.is_none() && self.rest(of.slot) == Some(value);
+            (!rests).then(|| look(of.node, of.slot, value))
+        });
+        let faded = self.styled[0].is_some_and(|rest| rest != opacity);
+        let faded = faded.then(|| Shown::played(key as u32, Other::Opacity(1.)));
+        own.chain(stated).chain(faded)
+    }
+}
+
+fn look(node: u32, slot: Slot, value: Value) -> Shown {
+    let colour = [u32::from_be_bytes(value.to_rgba8()); 2];
+    let other = match slot {
+        Slot::Opacity => Other::Opacity(value.x as f32),
+        Slot::BackgroundColor => Other::Background(colour),
+        Slot::Color => Other::Ink(colour),
+        side => {
+            let side = SIDES.iter().position(|it| *it == side);
+            Other::Border(side.map_or(0, |side| 1 << side), colour)
+        }
+    };
+    Shown::played(node, other)
+}
+
+impl State {
+    /// Takes the sides of a border whose color a transition brings to that of a state.
+    pub(super) fn edge(&mut self, key: u64) {
+        let moved = &self.boxes[&key];
+        for (of, end) in &moved.stated {
+            if let Some(rest) = moved.side(of.slot) {
+                let _ = self.engine.observe(Change {
+                    node: key,
+                    property: of.slot,
+                    value: end.unwrap_or(rest),
+                    velocity: None,
+                });
+            }
+        }
+    }
+}
+
+impl Plays for Weak<Player> {
+    fn played(&self) -> Vec<Shown> {
+        let Some(player) = self.upgrade() else {
+            return vec![];
+        };
+        let state = player.state.borrow();
+        let drawn = state.boxes.iter().filter(|(_, m)| m.drawn);
+        let played = drawn.flat_map(|(key, m)| m.played(&state.engine, *key));
         let mut played: Vec<_> = played.collect();
         played.sort_by_key(|look| look.node);
         played
+    }
+
+    fn turn(&self, ends: &[End]) {
+        let Some(player) = self.upgrade() else { return };
+        let mut borrowed = player.state.borrow_mut();
+        let State { engine, boxes, .. } = &mut *borrowed;
+        let mut turned = false;
+        for &(of, end) in ends {
+            let key = key(of.target);
+            let Some(moved) = boxes.get_mut(&key) else {
+                continue;
+            };
+            let Some(rest) = moved.rest(of.slot) else {
+                continue;
+            };
+            let mut to = |value| {
+                let _ = engine.observe(Change {
+                    node: key,
+                    property: of.slot,
+                    value,
+                    velocity: None,
+                });
+            };
+            let mut stated = moved.stated.iter_mut();
+            match stated.find(|(it, _)| it.slot == of.slot) {
+                Some(known) if *known == (of, end) => continue,
+                // Another caption has taken the place of this one.
+                Some((it, _)) if it.node != of.node && end.is_none() => continue,
+                Some(known) => *known = (of, end),
+                None => {
+                    // A side of a border starts here.
+                    if moved.side(of.slot).is_some() {
+                        to(rest);
+                    }
+                    moved.stated.push((of, end));
+                }
+            }
+            to(end.unwrap_or(rest));
+            if let Some(value) = engine.sampled_value(key, of.slot) {
+                moved.show(of.slot, value);
+            }
+            turned = true;
+        }
+        drop(borrowed);
+        if turned {
+            player.run();
+        }
     }
 }

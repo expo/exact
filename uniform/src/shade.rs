@@ -1,7 +1,7 @@
 //! The shadow of a text, that of all that a box shows, and a blur of what an element shows (LLP
 //! 1172.023.007 D14).
 use crate::{
-    BorderPart, Image, Item, Manner, Outline, Page, Quad, Shadow, Shape, Use,
+    BorderPart, Image, Item, Manner, Outline, Page, Quad, Shadow, Shape, Use, Wash,
     atlas::MaskKey,
     blur::{blur, reach},
     lower::{Fade, Group},
@@ -376,14 +376,26 @@ pub(crate) fn cast_content(
 }
 
 /// Blurs the items of a page from `first` on, which are all that one node draws, or says what of them it does
-/// not blur.
-pub(crate) fn soften(page: &mut Page, first: usize, deviation: f64) -> Result<(), String> {
+/// not blur. Of an image with a border, only the picture is blurred.
+pub(crate) fn soften(
+    page: &mut Page,
+    first: usize,
+    deviation: f64,
+    is_image: bool,
+) -> Result<(), String> {
     let items = page.items.split_off(first);
+    let is_framed = is_image
+        && items.iter().any(|item| match item {
+            Item::Quad(index) => !page.quads[*index as usize].hole.is_empty(),
+            Item::Border(_) => true,
+            _ => false,
+        });
     let mut under = [0; 4];
     let mut at = 0;
     while let [item, after @ ..] = &items[at..] {
         at += 1;
         match item {
+            Item::Quad(_) | Item::Border(_) if is_framed => page.items.push(item.clone()),
             Item::Quad(index) => {
                 let quad = page.quads[*index as usize];
                 if !quad.hole.is_empty() {
@@ -400,12 +412,16 @@ pub(crate) fn soften(page: &mut Page, first: usize, deviation: f64) -> Result<()
                     page.push_shadow(Shadow::blurred(outer, deviation, group, quad.colour));
                 }
             }
+            Item::Image(index) if page.wash(&page.images[*index as usize]).is_some() => {
+                return Err("a blur of a gradient".into());
+            }
             Item::Image(index) => {
                 let Some((image, parts)) = whole_picture(page, &items[at - 1..]) else {
                     continue;
                 };
                 at += parts - 1;
-                let soft = image.blurred(deviation, std::mem::take(&mut under));
+                let under = (!is_framed).then(|| std::mem::take(&mut under));
+                let soft = image.blurred(deviation, under);
                 page.images[*index as usize] = soft.ok_or("a blur of so large a picture")?;
                 page.items.push(item.clone());
             }
@@ -487,7 +503,9 @@ fn parts_of(page: &Page, item: &Item) -> Vec<Part> {
             parts.map(part).collect()
         }
         Item::Image(index) => {
-            vec![Part::of(&page.images[*index as usize].shape, &none, 255)]
+            let image = &page.images[*index as usize];
+            let opacity = page.wash(image).map_or(255, Wash::opacity);
+            vec![Part::of(&image.shape, &none, opacity)]
         }
         Item::Gradient(index) => {
             let gradient = &page.gradients[*index as usize];
@@ -589,8 +607,10 @@ impl Casting<'_> {
             let Some(clips) = self.clips(group, edges) else {
                 continue;
             };
-            if let (Item::Image(index), []) = (item, &clips[..]) {
-                let image = self.page.images[*index as usize];
+            if let (Item::Image(index), []) = (item, &clips[..])
+                && let image = self.page.images[*index as usize]
+                && self.page.wash(&image).is_none()
+            {
                 match images.last_mut().map(|(last, _)| (last.with(&image), last)) {
                     Some((Some(both), last)) => *last = both,
                     _ => images.push((image, opacity)),

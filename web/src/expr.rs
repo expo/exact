@@ -81,6 +81,9 @@ impl Scope {
     }
 }
 
+// Quoted strings escape control characters. NUL already marks shared literals.
+pub(crate) const REPLY_READ: char = '\x02';
+
 #[derive(Clone, Default)]
 pub(crate) struct Scope {
     fn_arity: u16,
@@ -117,6 +120,8 @@ pub(crate) struct Scope {
     pub(crate) instances: bool,
     /// The visit whose own state a request reads, by name.
     pub(crate) visit: Option<&'static str>,
+    /// Mark reads of this mutation's result until its handler has a caller.
+    pub(crate) reply_slot: Option<u32>,
     pub(crate) qualified_keys: bool,
     pub alternatives: bool,
     pub(crate) lazy_conditions: bool,

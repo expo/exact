@@ -117,12 +117,7 @@ pub(super) fn stage(
                 schema.validate().map_err(|errors| errors[0].to_string())?;
                 stage.app_icon(&schema, "exact_windows_app::modules")?;
             } else if local::provider_interface(id) == local::login_item::PACKAGE_ID {
-                let mut schema = local::login_item::provider(plan, id)?;
-                // A press in a tray menu belongs to the person even with the main window hidden.
-                for op in &mut schema.operations {
-                    op.affinity = exact_module_schema::ExecutionAffinity::Pool;
-                    op.requires_foreground = false;
-                }
+                let schema = local::login_item::desktop_provider(plan, id)?;
                 schema.validate().map_err(|errors| errors[0].to_string())?;
                 let mut bindings = schema.clone();
                 bindings.streams = local::login_item::schema().streams;
