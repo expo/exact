@@ -535,6 +535,14 @@ fn seeded_live_queries_require_every_drawer_and_refuse_other_services() {
         "input aria-label=\"Search\" keydown=hear",
     ));
     live::drawing_services(&field, &drawer).unwrap();
+    for event in ["keyup", "keycapture"] {
+        let field = compile(&listener.replace(
+            "button \"Add\" press=increment",
+            &format!("input aria-label=\"Search\" {event}=hear"),
+        ));
+        let why = live::drawing_services(&field, &drawer).unwrap_err();
+        assert!(why.contains(&format!("`{event}`")), "{why}");
+    }
     let turned = source
         .replace("component App:\n", "type Turn = { orientationAngle: number }\ncomponent App:\n  resource at = exactViewport() as shape Turn\n")
         .replace("    column:\n", "    column:\n      text `${at.orientationAngle}`\n");

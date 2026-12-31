@@ -213,6 +213,8 @@ fn a_key_listener_or_tab_stop_requires_presenter_verification() {
     };
     assert!(!verified(""));
     assert!(verified("keydown=key"));
+    assert!(verified("keyup=key"));
+    assert!(verified("keycapture=key"));
     assert!(verified("tabindex=0"));
 }
 

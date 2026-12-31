@@ -169,14 +169,15 @@ pub(super) fn check_services(
         }
     }
     if let Drawers::Linked(providers) = drawers {
-        // A drawing observes only a focused editor's own keys.
+        // A drawing observes only the presses of a focused editor.
         if !providers.is_empty()
-            && p.nodes.iter().any(|node| {
-                node.node_type != NodeType::TextInput as u8
-                    && exact_core_plan::handles(p, &node, exact_plan::EventKind::Key)
-            })
+            && (key_routes(p)
+                || p.nodes.iter().any(|node| {
+                    node.node_type != NodeType::TextInput as u8
+                        && exact_core_plan::handles(p, &node, exact_plan::EventKind::Key)
+                }))
         {
-            return Err(presenter::KEYDOWN_REFUSAL.into());
+            return Err(presenter::DRAWING_KEYS_REFUSAL.into());
         }
         if !providers.is_empty() && exact_core_plan::plan_reads_orientation(p) {
             return Err(presenter::TURN_REFUSAL.into());
