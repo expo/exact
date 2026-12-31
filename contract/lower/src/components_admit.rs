@@ -42,7 +42,7 @@ const BODY_TAGS: &[&str] = &[
 ];
 /// A use can share a body under these parents. Section containers, `ul`, `ol`, `li` and
 /// table cells lower to a `view` whose semantic tag leaves child lowering unchanged. A
-/// `list` that [`reads_rows`] is excepted. A `scroll` is one too if it is a [`plain_scroller`].
+/// `list` that [`reads_rows`] is excepted, and a `scroll` counts if it is a [`plain_scroller`].
 const PLAIN: &[&str] = &[
     "view", "column", "row", "button", "link", "main", "header", "section", "nav", "article",
     "aside", "dialog", "footer", "fieldset", "legend", "list", "ul", "ol", "li", "td", "th",
