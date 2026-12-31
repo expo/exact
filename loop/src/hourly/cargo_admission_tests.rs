@@ -217,7 +217,7 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             125,
         ),
         (
-            &["apple-tool-literal-hatch", "apple-tool-publish-simulator"],
+            &["static-web-lib", "apple-tool-publish-simulator"],
             r#"cargo rustc --help --target-dir "$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release/rust-core""#,
             125,
         ),
@@ -446,6 +446,26 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
         (
             &["session-verify-ignored"],
             "cargo build --help --target-dir target/app-code-check/caltrain/other",
+            125,
+        ),
+        (
+            &["static-web-lib", "cli-dev-ios"],
+            r#"cargo build --help --target-dir "$fixture/.exact/app-code-check/cargo""#,
+            0,
+        ),
+        (
+            &["cli-dev-ios"],
+            r#"cargo build --help --target-dir "$fixture/.exact/dev-ios/run-1/app-code/17.0/cargo""#,
+            0,
+        ),
+        (
+            &["static-web-lib", "cli-dev-ios"],
+            r#"cargo build --help --target-dir "$fixture/.exact/app-code-check/other""#,
+            125,
+        ),
+        (
+            &["static-web-lib", "cli-dev-ios"],
+            r#"cargo build --help --target-dir "$PWD/apps/caltrain/.exact/app-code-check/cargo""#,
             125,
         ),
         (

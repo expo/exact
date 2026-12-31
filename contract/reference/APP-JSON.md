@@ -170,7 +170,7 @@ Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures an
 
 On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
 
-`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust or signed updates is refused too.
+`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust or signed updates is refused too. On Windows, `exact check` refuses [`-exact-exit-animation`](../../docs/site/pages/platforms/windows.md#move-an-awning) with this renderer.
 
 In an app with this setting, `exact check ios` and `exact check macos` refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads). Both attributes work there with the default renderer, and on Android with either.
 
@@ -181,6 +181,7 @@ Leave the key out, or write `"platform"`, for an app that is refused because of 
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
+- **On iOS and macOS:** the curve of `corner-shape="squircle"` and `"-exact-continuous"`. The corners are round.
 - **On iOS and macOS:** the hyphens that `hyphens="auto"` adds. A soft hyphen in the text works.
 - **On iOS and macOS:** the course of a `transition` of a colour or an opacity that a state such as `:hover` sets. These change at once.
 - **On Android:** the course of a `transition` of `stroke-dashoffset` in an `svg`. The dashes change at once.

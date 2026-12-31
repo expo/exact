@@ -124,6 +124,8 @@ pub(super) struct Layer {
     covers: Option<super::fields::Covers>,
     #[cfg(feature = "pages")]
     pages: Vec<super::PageBox>,
+    #[cfg(feature = "desktop-video")]
+    video: Option<super::VideoBox>,
 }
 
 /// The first target of each kind inside a layer or a rounded clip.
@@ -251,6 +253,8 @@ pub(super) fn open(
         covers: out.covers.take(),
         #[cfg(feature = "pages")]
         pages: std::mem::take(&mut out.pages),
+        #[cfg(feature = "desktop-video")]
+        video: out.video.take(),
     };
     native.set_grid(grid);
     from.posed = true;
@@ -346,6 +350,10 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
     {
         out.pages = layer.pages;
     }
+    #[cfg(feature = "desktop-video")]
+    {
+        out.video = layer.video;
+    }
     let Some((_, back)) = layer.back else {
         return;
     };
@@ -358,14 +366,9 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
     if shown.is_empty() {
         return;
     }
-    #[cfg(feature = "native-fields")]
+    #[cfg(any(feature = "native-fields", feature = "desktop-video"))]
     if let Some(layout) = Pose::pixels(layer.grid).inverse() {
-        let drawn = layout.around(shown);
-        if let Some(covers) = &mut out.covers {
-            covers.add(drawn);
-        }
-        #[cfg(feature = "pages")]
-        super::pages::cover(&mut out.pages, drawn);
+        out.cover_native(layout.around(shown));
     }
     let mut words = vec![0; shown.w as usize * shown.h as usize];
     let [a, b, ..] = back.0;

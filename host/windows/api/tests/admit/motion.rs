@@ -440,3 +440,89 @@ fn visibility_belongs_to_a_whole_paragraph_in_the_standard_renderer() {
         "{why:?}"
     );
 }
+
+#[test]
+fn a_refused_exit_names_the_exit_and_its_remedy() {
+    let page = |element: &str| {
+        plan(&format!(
+        "keyframes leave:\n  to opacity=0\ncomponent App:\n  view:\n    column:\n      {element}\n"
+    ))
+    };
+    let exit = r#"-exact-exit-animation="leave 1s""#;
+    let mut invalid = page(&format!("row {exit}"));
+    let at = invalid
+        .strings
+        .iter()
+        .position(|s| s == "leave 1s")
+        .unwrap();
+    invalid.strings.set(at, "missing 1s");
+    let good = page(&format!("row {exit}"));
+    assert_eq!(admit(&good, &App::default()).unwrap(), Runner::Standard);
+    let uniform = App {
+        uniform: true,
+        ..App::default()
+    };
+    let checks = [
+        (
+            refused(&page(&format!("input aria-label=\"a\" {exit}"))),
+            "text field",
+        ),
+        (
+            refused(&page(&format!(
+                "row {exit}:\n        input aria-label=\"a\""
+            ))),
+            "outside",
+        ),
+        (
+            refused(&page(&format!("text:\n        text \"a\" {exit}"))),
+            "paragraph",
+        ),
+        (refused(&invalid), "missing 1s"),
+        (
+            admit(&good, &uniform).unwrap_err()[0].message.clone(),
+            "uniform",
+        ),
+    ];
+    assert!(
+        checks.iter().all(|(why, fix)| why.contains(fix)
+            && why.contains("`-exact-exit-animation`")
+            && !why.contains("`animation`")),
+        "{checks:#?}"
+    );
+}
+
+#[test]
+fn both_animations_on_an_inline_run_get_a_remedy() {
+    let why = refused(&plan(
+        r#"keyframes slide:
+  to translate="20px 0"
+component App:
+  view:
+    text:
+      text "Link" animation="slide 1s" -exact-exit-animation="slide 1s"
+"#,
+    ));
+    assert!(
+        why.contains("`animation`") && why.contains("`-exact-exit-animation`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_lifted_panel_cannot_leave_in_its_parent() {
+    let why = refused(&plan(
+        r#"keyframes leave:
+  to opacity=0
+component App:
+  view:
+    column:
+      button "Open" popovertarget="p"
+      column id="p" popover="auto" -exact-exit-animation="leave 1s":
+        text "Panel"
+"#,
+    ));
+    assert!(
+        why.contains("popover") && why.contains("`-exact-exit-animation`"),
+        "{why:?}"
+    );
+}
