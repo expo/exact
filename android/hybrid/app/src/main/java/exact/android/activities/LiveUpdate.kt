@@ -305,8 +305,10 @@ internal class LiveUpdates(
     private fun tap(id: String, parts: List<Pair<String, Boolean>>, state: JSONObject): PendingIntent {
         val open = checkNotNull(activity.packageManager.getLaunchIntentForPackage(activity.packageName))
         val values = parts.map { (part, field) -> if (field) state.opt(part) as? String ?: "" else part }
-        // No location has an empty or a dot-only segment.
-        if (values.isNotEmpty() && values.none { it in NO_SEGMENT }) {
+        val valid = parts.indices.all { i ->
+            !parts[i].second || (values[i] !in NO_SEGMENT && values[i].none { it == '/' || it == '\\' || it == '\u0000' })
+        }
+        if (values.isNotEmpty() && valid) {
             val path = parts.indices.joinToString("") { if (parts[it].second) Uri.encode(values[it]) else values[it] }
             open.setAction(Intent.ACTION_VIEW).setData(Uri.parse("https://localhost$path"))
         }

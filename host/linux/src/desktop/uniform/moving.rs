@@ -202,7 +202,9 @@ impl Part {
     /// How it shows now, or none while it is hidden.
     fn pose(&self, states: &[(State, u32)], played: &[Look]) -> Option<Pose> {
         let widget = self.widget.upgrade().filter(|w| w.is_mapped())?;
-        let (a, b, c, d, x, y) = widget.compute_transform(&widget.parent()?)?.to_2d()?;
+        // The style sheet scales the button that an element with `aria-actions` holds.
+        let front = native::front(&widget);
+        let (a, b, c, d, x, y) = front.compute_transform(&widget.parent()?)?.to_2d()?;
         let (left, top) = self.moving.rest;
         let to = [a, b, c, d, x - f64::from(left), y - f64::from(top)];
         // The style sheet has an opacity that a state changes, and the widget has any other.
@@ -235,7 +237,7 @@ impl Part {
         if wide <= 0. || high <= 0. {
             return None;
         }
-        let to = widget.compute_transform(stage)?;
+        let to = native::front(&widget).compute_transform(stage)?;
         let [x, y] = self.at;
         let seen = to.transform_bounds(&Rect::new(left - x, top - y, wide, high));
         let [across, down] = [stage.width(), stage.height()].map(|side| side as f32);

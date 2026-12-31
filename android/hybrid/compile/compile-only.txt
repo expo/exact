@@ -66,6 +66,7 @@ HapticsStubKt.class
 HintSizeStubKt.class
 HitSlopStubKt.class
 HoverLookStubKt.class
+IconBackStubKt.class
 ImageBlurStubKt.class
 ImageEventsStubKt.class
 ImageFadeStubKt.class

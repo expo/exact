@@ -135,7 +135,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         native_tables, needs_date_picker, open_url_required, presentation, share_required,
         show_file_required, vocab::StyleId,
     };
-    if exact_core_plan::visibility::declared(plan) {
+    if exact_core_plan::visibility::declared(plan) || exact_core_plan::visibility::fades(plan) {
         if let Some(issue) = link::android_presenter_refusals(plan)
             .find(|r| r.key.starts_with("host.android.visibility"))
         {

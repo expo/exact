@@ -25,6 +25,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
         "DisplayCornerStubKt.class",
         "ScreenTurnStubKt.class",
         "PointersStubKt.class",
+        "IconBackStubKt.class",
         "ReminderClicksStubKt.class",
         "ElementActionsStubKt.class",
         "EventFactsStubKt.class",

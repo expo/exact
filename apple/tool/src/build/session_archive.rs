@@ -20,6 +20,7 @@ pub(super) struct SessionArchive {
     pub route_results: bool,
     pub send_keys: bool,
     pub skipped_lists: bool,
+    pub code_shapes: bool,
     pub file_drops: bool,
     pub link_moves: bool,
     pub drag_results: bool,
@@ -33,6 +34,7 @@ pub(super) struct SessionArchive {
     pub app_code: bool,
     pub app_services: exact_library_build::ServicesNeed,
     pub app_direct: bool,
+    pub delivery_check: bool,
     pub update_script: bool,
     pub app_http: bool,
     pub app_upload: bool,
@@ -150,6 +152,8 @@ impl SessionArchive {
             route_results: plan.has_route_results(),
             send_keys: plan.has_send_keys(),
             skipped_lists: plan.has_skipped_lists(),
+            // An edit can make bodies long enough to share.
+            code_shapes: development_app.is_some() || plan.shares_code_shapes(),
             file_drops: crate::selection::file_drops(plan),
             link_moves: crate::selection::link_moves(plan),
             drag_results: crate::selection::drag_results(plan),
@@ -161,6 +165,7 @@ impl SessionArchive {
             app_code,
             app_services: exact_library_build::ServicesNeed::default(),
             app_direct: false,
+            delivery_check: false,
             update_script: false,
             app_http: false,
             app_upload: false,
@@ -269,6 +274,7 @@ impl SessionArchive {
             self.shared_answers,
             self.send_keys,
             self.skipped_lists,
+            self.code_shapes,
         ]);
         if self.date_styles {
             dir.push_str("-dates");
@@ -281,6 +287,9 @@ impl SessionArchive {
         }
         if self.skipped_lists {
             dir.push_str("-skipped-lists");
+        }
+        if self.code_shapes {
+            dir.push_str("-code-shapes");
         }
         if self.functions {
             dir.push_str("-functions");
@@ -392,6 +401,7 @@ impl SessionArchive {
                 "exact_background_layers",
             ),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
+            (self.delivery_check, "-delivery", "exact_delivery_check"),
             (self.update_script, "-update-script", "exact_update_script"),
             (self.app_code, "-app-code", "exact_app_library"),
             (self.app_services.timers, "-timers", "exact_app_timers"),

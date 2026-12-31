@@ -145,6 +145,8 @@ pub fn render_app_dts(functions: &[DirectFunction]) -> String {
                 let name = serde_json::to_string(&schema.name).unwrap();
                 write!(out, "import(\"exact:table\").Table<{row_ty}, {name}>").unwrap();
             }
+            DirectReturn::Unit => out.push_str("void"),
+            DirectReturn::String => out.push_str("string"),
         }
         out.push_str(";\n");
     }

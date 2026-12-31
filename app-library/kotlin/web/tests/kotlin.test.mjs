@@ -26,6 +26,7 @@ describe.if(HAS_KOTLIN)('Kotlin/Wasm Careless SDK limits', () => {
     careless = await buildKotlinWasm(
       [
         'app-library/kotlin/fixture/src/Careless.kt',
+        'app-library/kotlin/fixture/src/Rules.kt',
         'app-library/kotlin/fixture/src/CarelessWasm.kt',
       ],
       'careless_kotlin',
@@ -494,6 +495,36 @@ window.measure = async (url, kind) => {
   afterAll(async () => {
     await browser?.close();
     server?.stop(true);
+  });
+
+  test('a page that stays open reuses the memory of what it has sent', async () => {
+    let memory;
+    const session = openSession({
+      instantiate(imports) {
+        const instance = fixtures.kotlin.library.instantiate(imports);
+        memory = instance.exports.memory;
+        return instance;
+      },
+    });
+    let size = 1;
+    const postAtOnce = async (rounds) => {
+      for (let i = 0; i < rounds; i++) {
+        const asks = [];
+        for (let j = 0; j < 4; j++) {
+          size = (size * 48271) % 2147483647;
+          asks.push(session.ask('addNote', [text('a'.repeat(1 + (size % 20_000)))]));
+        }
+        for (let j = 0; j < 4; j++) {
+          const [token] = await session.sent();
+          session.replies.give(token, okReply(200, '{}'));
+        }
+        await Promise.all(asks);
+      }
+      return memory.buffer.byteLength;
+    };
+    const settled = await postAtOnce(200);
+    expect(await postAtOnce(600)).toBe(settled);
+    session.close();
   });
 
   test('measures Rust, C, and Kotlin/Wasm in real Chrome', async () => {

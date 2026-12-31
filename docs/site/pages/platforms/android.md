@@ -71,6 +71,16 @@ After an edit, build and install again. The first build from a source checkout c
 
 From a source checkout on Windows, `exact build android` builds a test-signed `arm64-v8a` development APK (`--profile direct`) for plain Contract apps: views, text, bundled images, buttons, keyed rows, text inputs with local state, declared sounds and `event_streams`. Run `exact build android --plan` first to check the Android SDK, NDK Clang for `host.android.minSdkVersion` (default 29), `KOTLIN_HOME` and plan compatibility before compiling.
 
+Exact keeps your Windows test key in `%LOCALAPPDATA%\exact\android\debug.keystore`. Builds from different folders use the same key, including builds with a host pack. To check that two builds can update the same installation, run this command in each app folder with the Android SDK build tools on your path. The signer certificate’s SHA-256 digest should match.
+
+```powershell
+apksigner verify --print-certs .exact/build/android/app.apk
+```
+
+Keep `exact` and `android` as ordinary folders under `%LOCALAPPDATA%`. Exact refuses links and junctions there. Your account must own the key file. In **Properties → Security → Advanced**, check that inheritance is disabled and the only permission entry grants your account at least Read access.
+
+If Exact refuses the key, it leaves the file in place. Check its permissions or restore the original file. If you lose the key or the installed app used a temporary key, back up the app’s data before uninstalling it. Android requires an uninstall to switch keys.
+
 To package an APK on Windows from a prepared Android host stage, pass `--host-pack <dir>` (Windows only, with `--profile direct` and without `--release`). The stage provides `unsigned.apk`, `unstripped/libexact_android.so` and either `dex/classes.dex`, `app-classes.jar` with `kotlin-stdlib.jar`, or `kotlin/ExactActivity.kt` (the Kotlin form needs `KOTLIN_HOME` and a JDK with `jar.exe`). Add `--link-resources` to relink the manifest, `app.plan` and bundled images for a plain Contract app with text or images after text or image edits; layout, style, action or minimum-SDK changes require restaging the host. An installed Windows toolchain with an `android-builder` part uses its prebuilt hosts for matching plain apps without local Rust or `KOTLIN_HOME`.
 
 Windows Android builds refuse the following (build on macOS or Linux instead):
@@ -165,7 +175,7 @@ tap save
 
 ## Diagnose a style refusal
 
-For `animation` and `-exact-exit-animation`, check and build require a complete literal or a [choice between complete strings](../motion.md#play-a-sequence-with-keyframes). For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`.
+For `animation` and `-exact-exit-animation`, check and build require a complete literal or a [choice between complete strings](../motion.md#play-a-sequence-with-keyframes). For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. For [visibility stops](../motion.md#hide-a-panel-after-it-has-closed), use one literal animation. A tooltip can fade out and hide without a separate timer.
 
 For `background-image`, write a complete gradient such as `background-image="linear-gradient(red, blue)"`. To switch gradients, [put a complete literal in each arm of a condition](../styles.md#layer-gradients-behind-a-container). Check and build refuse an interpolated angle, a computed string and a `match`.
 

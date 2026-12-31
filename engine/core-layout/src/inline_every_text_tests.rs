@@ -621,18 +621,24 @@ fn a_trimmed_text_ends_at_the_edges_of_its_letters() {
     let trim = |which| (P::TEXT_BOX_TRIM, V::Keyword(which));
     let [text, alphabetic] = [1, 4].map(|edge| (P::TEXT_BOX_EDGE, V::Keyword(edge)));
     let two = "One two three";
+    // AppKit has whole pixels above the baseline: 13, and 6 where the letters are half as large.
+    let [above, half_above] = match cfg!(exact_host_appkit) {
+        true => [13., 6.],
+        false => [12.8, 6.4],
+    };
     check(two, &[], 0., 60.);
     check(two, &[trim(1), text], -7., 53.);
     check(two, &[trim(2), text], 0., 53.);
     check(two, &[trim(3), text], -7., 46.);
-    check(two, &[trim(3), alphabetic], -7., 42.8);
+    check(two, &[trim(3), alphabetic], -7., 30. + above);
     let clamp = (P::LINE_CLAMP, V::Integer(1));
     check(two, &[trim(3), text, clamp], -7., 16.);
     let nowrap = (P::WHITE_SPACE, V::Keyword(2));
     let fit = (P::TEXT_FIT, V::Factor(50_f32.to_bits()));
     let half = (P::WIDTH, V::Length(24 * 64));
     // Half as large, and the line is as high as it was.
-    check("One", &[trim(3), alphabetic, nowrap, fit, half], -11., 6.4);
+    let rules = [trim(3), alphabetic, nowrap, fit, half];
+    check("One", &rules, -11., half_above);
 }
 
 #[test]
@@ -676,5 +682,46 @@ fn a_trimmed_text_that_changes_has_the_lines_of_a_new_one() {
             .turn(|t| t.set_style_value(slot, P::WIDTH, Some(rule)))
             .unwrap();
         assert_eq!(shown(&session, slot), new(long, width), "{width}");
+    }
+}
+
+/// A size of 0 is a size (CSS Fonts 4 §2.5), also for the runs of a text.
+#[test]
+fn a_run_can_have_the_size_zero() {
+    let size = |points: i32| V::Length(points * 64);
+    let page = |points: i32, measured: bool| {
+        let (mut session, root) = if measured {
+            let mut session = exact_core::CoreSession::new(1);
+            session.set_layout_driver(Some(crate::drivers::driver_all_tier2()));
+            let space = Constraints::new(165 * 64, 600 * 64);
+            let root = session
+                .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])));
+            (session, root.unwrap())
+        } else {
+            label_session_with(Every)
+        };
+        let text = label(&mut session, root, "", [(P::FONT_SIZE, size(points))]);
+        let runs = session.turn(|t| {
+            let space = Constraints::default();
+            t.layout_node("ab", Some(text), LayoutKind::Text, space, text_site([]))?;
+            let own = text_site([(P::FONT_SIZE, size(16))]);
+            t.layout_node("cd", Some(text), LayoutKind::Text, space, own)
+        });
+        runs.unwrap();
+        (session, text)
+    };
+    let shows = |session: &exact_core::CoreSession, text| {
+        let rect = session.layout_output(text).unwrap().rect;
+        (rect, session.glyph_lines(text))
+    };
+    for measured in [false, true] {
+        let (mut kept, text) = page(16, measured);
+        for points in [0, 16, 0] {
+            let to = Some(StyleOperand::Value(size(points)));
+            kept.turn(|t| t.set_style_value(text, P::FONT_SIZE, to))
+                .unwrap();
+            let (new, of_new) = page(points, measured);
+            assert_eq!(shows(&kept, text), shows(&new, of_new), "{points}");
+        }
     }
 }

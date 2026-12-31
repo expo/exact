@@ -1,6 +1,6 @@
 //! The launcher aliases in the staged manifest and in a packaged one.
 
-use super::run_generated_calls;
+use super::run_with_doubles;
 use crate::native_views::{app_icon, channels, stage_android_native_views};
 use contract::LauncherIcons;
 use std::collections::{HashMap, HashSet};
@@ -39,7 +39,16 @@ fn launcher_aliases_keep_the_firebase_notification_icon() {
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn through_generated_calls() {
-    run_generated_calls("app-icon", "settings", "exact.android.AppIconTestKt");
+    let back = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../hybrid/app/src/main/java/exact/android/icons/IconBack.kt"
+    );
+    run_with_doubles(
+        "app-icon",
+        "settings",
+        "exact.android.AppIconTestKt",
+        &["android", back],
+    );
 }
 
 #[test]
@@ -158,11 +167,22 @@ fn a_packaged_manifest_has_the_aliases_that_the_app_lists() {
     let png: &[u8] = b"";
     let files = ["paper", "night"].map(|n| format!("res/mipmap-anydpi-v26/exact_app_icon_{n}.xml"));
     let entries: HashMap<&str, &[u8]> = files.iter().map(|f| (f.as_str(), png)).collect();
-    let dex = HashSet::from([LAUNCHER.to_owned()]);
+    let handler = "exact.android.IconActivity";
+    let stub = "exact.android.IconBackStubKt";
+    let dex = HashSet::from([LAUNCHER.to_owned(), handler.to_owned()]);
     let icons = icons();
     let good = packaged();
     // The other checks see the app's activity with the launcher entry.
     let plain = tree(&filter());
+    for class in [stub, handler] {
+        let leaked = HashSet::from([class.to_owned()]);
+        assert!(
+            app_icon::check(&plain, None, &entries, &leaked).is_err(),
+            "{class}"
+        );
+    }
+    let missing = HashSet::from([LAUNCHER.to_owned()]);
+    assert!(app_icon::check(&good, None, &entries, &missing).is_err());
     for icons in [Some(&icons), None] {
         let checked = app_icon::check(&good, icons, &entries, &dex).unwrap();
         assert_eq!(checked.as_deref(), Some(&*plain));

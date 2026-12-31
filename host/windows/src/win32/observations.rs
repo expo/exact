@@ -118,6 +118,7 @@ pub(super) fn publish<C: crate::Sources>(
     delivered: Option<usize>,
     bitmap: bool,
     held: Option<usize>,
+    changes: &[[u32; 3]],
 ) -> Result<bool, String> {
     let host = &display.host;
     let Some(frame) = host.presented().filter(|_| !host.stale()) else {
@@ -212,7 +213,16 @@ pub(super) fn publish<C: crate::Sources>(
         .targets
         .version
         .load(std::sync::atomic::Ordering::Acquire);
+    // SAFETY: Both queries borrow the window for the duration of this call.
+    let (visible, minimized) = unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+        (
+            IsWindowVisible(window as _) != 0,
+            IsIconic(window as _) != 0,
+        )
+    };
     let shown = serde_json::json!({
+        "page": crate::authored::page(host, display.view.shown, &covers, visible, minimized, changes),
         "window": window,
         "delivered": delivered,
         "hold": HOLD,

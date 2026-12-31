@@ -16,6 +16,7 @@ macro_rules! reject_if {
 
 mod activity;
 pub mod app_code;
+pub mod app_code_aars;
 mod build;
 mod canvas_capture;
 pub use canvas_capture::canvas_capture;

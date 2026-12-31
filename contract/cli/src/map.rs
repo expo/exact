@@ -72,6 +72,7 @@ pub struct SourceMap {
     graph_base: std::sync::Arc<crate::sources::GraphBase>,
     event_streams: Result<Vec<(String, crate::EventStream)>, String>,
     wrote_notfound: bool,
+    language_routes: std::collections::BTreeSet<String>,
     declared_modals: Vec<String>,
     /// See [`contract_lower::walks_visits`].
     pub(crate) walks_visits: bool,
@@ -302,6 +303,13 @@ impl SourceMap {
             sources: sources.into(),
             wrote_notfound: contract_syntax::implicit_notfound(&file),
             walks_visits: contract_lower::walks_visits(&file),
+            language_routes: file
+                .routes
+                .iter()
+                .flat_map(|table| &table.rows)
+                .filter(|row| row.fields.iter().any(|field| field.name == "lang"))
+                .map(|row| row.name.clone())
+                .collect(),
             declared_modals: file
                 .routes
                 .iter()
@@ -510,6 +518,16 @@ impl SourceMap {
     /// over the app's files merged.
     pub fn wrote_notfound(&self) -> bool {
         self.wrote_notfound
+    }
+
+    /// All links on a site with path languages open separate documents.
+    pub fn language_documents(&self) -> bool {
+        !self.language_routes.is_empty()
+    }
+
+    /// Whether the single parameter listed by `pages=` selects the document language.
+    pub fn language_route(&self, name: &str) -> bool {
+        self.language_routes.contains(name)
     }
 
     /// Routes written with `modal`, before stack normalization infers it from a column.
