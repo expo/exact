@@ -812,6 +812,14 @@ published('a path choice checks the segment after choosing the first matching pr
       expect(await page.getByTestId('address').textContent()).toBe(path);
       expect(await page.getByTestId('url').textContent()).toBe(path);
     }
+    for (const value of ['a/b', 'a\\b', 'a\0b', '%2F']) {
+      await page.getByLabel('Segment').fill(value);
+      await press(page, 'Red');
+      const path = value === '%2F' ? '/red/%252F' : '/gold/%EF%BF%BD';
+      expect(new URL(page.url()).pathname).toBe(path);
+      expect(await page.getByTestId('address').textContent()).toBe(path);
+    }
+    await press(page, 'Half');
     await page.getByLabel('Segment').evaluate(field => {
       field.value = '\ud800';
       field.dispatchEvent(new Event('input', {bubbles: true}));
@@ -832,8 +840,9 @@ for (const browser of ['chromium', 'firefox', 'webkit']) {
   published(`a refused href clears only the link in ${browser}`, `href-trap-${browser}`, `routes nav:
   home "/"
     chat "/chat/:id"
+    lookup "/lookup" ?id: string identity
 component App:
-  state id = ""
+  state id = "a/b"
   action change(value: string):
     id = value
   view:
@@ -847,14 +856,18 @@ component App:
         text "Chat"
       button "Restore" press=change("東京")
       button "Clear" press=change("")
+      link "Lookup" href=path("lookup", id=id) testId="lookup"
+      button "Backslash" press=change("a\\\\b")
+      button "Nul" press=change("a\\u0000b")
       text top(nav).url testId="address"
 `, '/', async page => {
     const inline = await page.getByTestId('inline').elementHandle();
     expect(await inline.evaluate(node => node.localName)).toBe('a');
     const other = page.getByTestId('other');
     const chat = page.getByTestId('chat');
-    for (const button of [null, 'Clear']) {
+    for (const [button, encoded] of [[null, 'a%2Fb'], ['Clear', ''], ['Backslash', 'a%5Cb'], ['Nul', 'a%00b']]) {
       if (button) await press(page, button);
+      if (encoded) expect(await page.getByTestId('lookup').getAttribute('href')).toBe('/lookup?id=' + encoded);
       expect(await chat.textContent()).toBe('Chat');
       expect(await inline.getAttribute('href')).toBeNull();
       expect(await inline.getAttribute('role')).toBeNull();

@@ -123,16 +123,14 @@ fn report(value: &str) -> Option<(EventKind, &str, Value)> {
         "redirect"
     } else if state & 64 != 0 {
         "push"
+    } else if state & 8 != 0 {
+        "form"
     } else if cfg!(exact_android_frame_forms)
         && source
             .get(.."data:text/html".len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:text/html"))
     {
-        if state & 8 != 0 {
-            "form"
-        } else {
-            "push"
-        }
+        "push"
     } else {
         ""
     };

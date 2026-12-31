@@ -288,7 +288,7 @@ internal class ExactFrameHost(
         // Eight lines that the engine reads in `input/frames.rs`.
         private fun send(kind: Int, error: String = "", message: String = "", destination: String = "") {
             val navigation = when (kind) {
-                FrameDocument.FORM -> if (FRAME_FORMS) 8 else 0
+                FrameDocument.FORM -> 8
                 FrameDocument.AUTOMATIC -> 16
                 FrameDocument.REDIRECT -> 32
                 FrameDocument.PRESS -> 64

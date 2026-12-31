@@ -17,7 +17,7 @@ pub(super) fn builtin_types() -> HashSet<String> {
 pub(super) fn compiler_call(name: &str) -> bool {
     exact_plan::Stdlib::from_name(name).is_some()
         || STATUS_CALLS.contains(&name)
-        || matches!(name, "path" | "t" | "formatId" | "localId")
+        || matches!(name, "path" | "t" | "formatId" | "localId" | "operation")
 }
 
 /// A file's own top-level names, by namespace, in source order.

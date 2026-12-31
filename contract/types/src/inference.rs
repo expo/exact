@@ -76,6 +76,9 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             );
         }
         Expr::Ident(name, span) => match scope.lookup(name) {
+            Some(_) if name.strip_prefix("@operation:").is_some_and(|target| !matches!(scope.lookup(target), Some((Ref::Mutation(_), _)))) => {
+                return err("type-operation-argument", "Name an unshadowed kept mutation in `operation(…)`.", *span);
+            }
             Some(_) if shapes.collections.as_ref().is_some_and(|c| c.reads.contains(span)) => {
                 return err(
                     "type-collection-window",
@@ -85,6 +88,9 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             }
             Some((_, t)) => t.clone(),
             None => {
+                if let Some(target) = name.strip_prefix("@operation:") {
+                    return err("type-operation-argument", format!("`{target}` is not a kept mutation. Add `keep` to its mutation or remove `operation({target})`."), *span);
+                }
                 if let Some((ty, _)) = shapes.data(name) {
                     return Ok(ty.clone());
                 }

@@ -2771,9 +2771,9 @@ output = '''{"type":"object","required":["update","sequence"],"properties":{"upd
 verb = "push"
 summary = "Check, stage or publish local updates."
 description = """
-Use --against to build and sign a Mac update from source. Mobile decoding stays pending."""
+Use --against to check an iOS plan and its capabilities or sign a Mac update."""
 handler = "crate::ops::release::push"
-hosts = ["macos"]
+hosts = ["ios", "macos"]
 without_host = "uses app.json or prepared files"
 flags = [
   { name = "check", help = "Check only." },
@@ -2781,12 +2781,12 @@ flags = [
   { name = "stage", help = "Stage a signed update." },
 ]
 args = [
-  { name = "against", type = "string", required = false, omit_if_absent = true, help = "Shipped .app or its delivery.json." },
+  { name = "against", type = "string", required = false, omit_if_absent = true, help = "iOS --check RECORD_SHA256:EXECUTABLE or Mac .app." },
   { name = "keys", type = "string", required = false, omit_if_absent = true, help = "Release keys folder." },
   { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Next sequence." },
   { name = "commit", type = "string", required = false, omit_if_absent = true, help = "Source revision." },
   { name = "set", type = "path", required = false, help = "Release set JSON." },
-  { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Check expressions and selected styles for RECORD_SHA256:EXECUTABLE." },
+  { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Prepared iOS update. Use RECORD_SHA256:EXECUTABLE." },
   { name = "fleet-sha256", type = "string", required = false, help = "Require the entire pinned fleet." },
   { name = "profile", type = "string", required = false, help = "Policy check or direct for Mac." },
   { name = "bootstrap", type = "path", required = false, help = "Binary delivery.json." },
@@ -2799,12 +2799,13 @@ side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["push.update-refused", "push.unavailable", "push.evolution-refused"]
-refused = '{ "type":"object","required":["ios_expressions","ios_styles"],"properties":{"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_styles":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]}}}} }'
+refused = '{ "type":"object","required":["ios_expressions","ios_styles"],"properties":{"ios_admission":{"type":"object","required":["status"],"properties":{"status":{"enum":["refused"]}}},"ios_kinds":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_styles":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]}}}} }'
 output = '''
 {
   "type": "object",
   "additionalProperties": false,
   "anyOf": [
+    {"required":["state","target","bootstrap_sha256","plan_decoding","ios_expressions","ios_styles","ios_kinds"]},
     {"required":["state","target","bootstrap_sha256","bootstrap_provenance","plan_decoding","recovery","release","manifest_sha256","manifest_bytes","comparison"]},
     {"required":["profile","admitted","published","verdict"]},
     {"required":["state","target","manifest_sha256","manifest_bytes","bootstrap_provenance","plan_decoding","sequence"]},
@@ -2821,6 +2822,7 @@ output = '''
     "plan_decoding": { "enum": ["pending", "passed"] },
     "saved_states": { "enum": ["checked", "not checked"] },
     "ios_expressions": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
+    "ios_kinds": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
     "ios_styles": { "type": "object", "required":["status"], "properties":{"status":{"enum":["partial","not checked"]}} },
     "recovery": { "type": "object" },
     "release": { "type": ["object", "null"] },

@@ -497,6 +497,20 @@ impl<'a> Resolver<'a> {
         // or inject call writes another component's slots, which no slot
         // of this one is.
         let (called, _) = contract_syntax::inline::calls::expand_file(self.file);
+        for source in &self.file.sources {
+            let at = self
+                .graph
+                .define("source", &source.name, names.name(source.span), None, None);
+            if let Some(((_, written), _)) = self
+                .file
+                .vnext()
+                .into_iter()
+                .flat_map(|v| &v.api_aliases)
+                .find(|(_, lowered)| **lowered == source.name)
+            {
+                self.graph.definitions[at].name = written.clone();
+            }
+        }
         for font in &self.file.fonts {
             self.graph
                 .define("font", &font.name, names.name(font.span), None, None);
@@ -581,7 +595,10 @@ impl<'a> Resolver<'a> {
                 self.graph.define("prop", "style", span, cn, None);
             }
             for (kind, bindings) in [("state", &c.states), ("derive", &c.derives)] {
-                for b in bindings.iter().filter(|b| !dial_word(&b.name)) {
+                for b in bindings
+                    .iter()
+                    .filter(|b| !dial_word(&b.name) && !b.name.starts_with("@operation:"))
+                {
                     self.graph
                         .define(kind, &b.name, names.name(b.span), cn, None);
                 }
@@ -985,8 +1002,16 @@ impl<'a> Resolver<'a> {
             }
             for m in &c.mutations {
                 self.ty(&m.shape);
+                if let Some(owner) = m.keep.as_ref().and_then(|k| k.owner.as_ref()) {
+                    self.expr(owner);
+                }
                 for (name, span) in &m.refreshes {
                     self.target(&["resource"], name, *span);
+                }
+                if let Some(close) = &m.closes {
+                    if let Some(&at) = self.file.names.sources.get(&close.span) {
+                        self.graph.source(&close.source, at);
+                    }
                 }
                 if let Some((name, span)) = &m.then {
                     self.name(name, self.file.names.name(*span));
@@ -1335,7 +1360,10 @@ impl<'a> Resolver<'a> {
     }
     fn expr(&mut self, expr: &Expr) {
         match expr {
-            Expr::Ident(name, span) => self.name(name, *span),
+            Expr::Ident(name, span) => match name.strip_prefix("@operation:") {
+                Some(mutation) => self.target(&["mutation"], mutation, *span),
+                None => self.name(name, *span),
+            },
             Expr::Member(base, field, span) => {
                 // Even when a query reuses an authored viewport, the field
                 // read spans the media feature (e.g. `max-width`).
