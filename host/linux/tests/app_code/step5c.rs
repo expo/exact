@@ -740,3 +740,123 @@ pub fn run_step5c_desktop_session(build_host: BuildHost, contract_target: &'stat
         eprintln!("desktop step5c OK: {contract_target}/{lang}");
     }
 }
+
+/// Verifies `app.ts` beside `app.rs` using services (`timers` + `files`) AND a package
+/// (`@exact/clipboard`) through the single desktop opener (`AppCode::open_file`, A.1/A.2/C).
+#[cfg(feature = "app-code-services")]
+pub fn run_app_ts_and_package_with_services(build_host: BuildHost, contract_target: &'static str) {
+    use crate::exact_linux::app_code::{AppIdentity, ScriptWithAppCode};
+    use exact_js_ts_build::{calls, PublicEnv};
+
+    let release = cfg!(not(debug_assertions));
+    let (work_root, app_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let app = app_dir.path();
+    let app_id = "dev.exact.combo.ts.pkg.svc";
+    let manifest = serde_json::json!({
+        "app": { "id": app_id, "name": "TsPkgSvc" },
+        "grants": []
+    });
+    std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        "component App:\n  resource tsVal = tsGreeting() as shape string else empty()\n  resource rsVal = rsPkgAndSvc() as shape string else empty()\n  view:\n    column:\n      text tsVal testId=\"ts\"\n      text rsVal testId=\"rs\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.ts"),
+        "export function tsGreeting(): string { return \"ts-beside-rs\"; }\n",
+    )
+    .unwrap();
+    const PKG_SCOPE: &str = "@exact";
+    let rs_src = format!(
+        r#"use exact_app::{{files, packages, timers, Error}};
+use std::time::Duration;
+
+#[derive(Default)]
+struct ComboApp;
+
+exact_app::export!(ComboApp: rsPkgAndSvc);
+
+impl ComboApp {{
+    async fn rs_pkg_and_svc(&self) -> Result<String, Error> {{
+        timers::sleep(Duration::from_millis(5)).await;
+        files::private::write("combo.txt", b"svc-files-ok").await?;
+        let raw = files::private::read("combo.txt").await?.unwrap_or_default();
+        let file = String::from_utf8(raw).unwrap_or_default();
+        let pkg = packages::call(
+            "{PKG_SCOPE}/clipboard",
+            "writeHtml",
+            exact_app::__private::Value::List(vec![]),
+            vec![],
+        )
+        .await?;
+        let pkg_s = match pkg {{
+            exact_app::__private::Value::String(s) => s,
+            other => format!("{{other:?}}"),
+        }};
+        Ok(format!("pkg={{pkg_s}}:file={{file}}"))
+    }}
+}}
+"#
+    );
+    std::fs::write(app.join("app.rs"), rs_src).unwrap();
+
+    let contract::PortCompiled::Ordinary(plan, map) = contract::CompileSession::new()
+        .compile_path_ported_for_target(&app.join("app.contract"), contract_target)
+        .unwrap()
+    else {
+        panic!("expected ordinary plan");
+    };
+    let plans = contract::app_code_plans(app, Some(&plan), Some(contract_target)).unwrap();
+    let lib_path = work_root.path().join(format!(
+        "combo_ts_pkg_svc{}",
+        if cfg!(windows) { ".dll" } else { ".so" }
+    ));
+    build_shared(
+        app,
+        &workspace_root(),
+        &work_root.path().join("build-combo"),
+        build_host,
+        exact_toolchain_api::TARGET,
+        &manifest,
+        Some(&plans),
+        release,
+        &lib_path,
+    )
+    .expect("build_shared combo app");
+
+    let owned = contract::CompiledOwned {
+        sources: vec!["rsPkgAndSvc".into()],
+        tables: Vec::new(),
+        functions: Vec::new(),
+    };
+    let decls = contract::typescript_exporting(&plan, None, &owned).unwrap();
+    let env = PublicEnv::for_app(map.app_settings().unwrap(), map.api_bases().keys().cloned());
+    let ibc = calls::compile(app, &decls, &["tsGreeting".to_owned()], release, &env)
+        .expect("compile app.ts");
+
+    let identity = AppIdentity::new(app_id, false);
+    let expected_file =
+        crate::exact_linux::app_code_services::app_data_dir(&identity).join("private/combo.txt");
+    let _ = std::fs::remove_file(&expected_file);
+
+    let app_code = AppCode::open_file(&lib_path, None, &plan, false, identity).unwrap();
+    app_code.set_package_host(Arc::new(MockDesktopPackages::new(
+        contract_target,
+        Arc::new(AtomicBool::new(false)),
+    )));
+    let carrier = ScriptWithAppCode::open(app_code, plan.clone(), ibc, ()).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut host = Host::boot(plan, "/", carrier, (), (800, 600)).unwrap();
+    host.wake_with(Box::new(move || {
+        let _ = tx.send(());
+    }));
+    let want_rs = format!("pkg={contract_target}-html:file=svc-files-ok");
+    wait_until(&mut host, &rx, "app.ts + package + services combo", |h| {
+        h.text("ts").as_deref() == Some("ts-beside-rs")
+            && h.text("rs").as_deref() == Some(want_rs.as_str())
+    });
+    assert_eq!(std::fs::read(&expected_file).unwrap(), b"svc-files-ok");
+    let _ = std::fs::remove_file(&expected_file);
+    eprintln!("desktop app.ts + package + services OK: {contract_target} (release={release})");
+}

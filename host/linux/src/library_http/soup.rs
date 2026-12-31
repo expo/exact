@@ -1080,7 +1080,7 @@ pub(super) fn pump_upload_demand(shared: &Arc<Shared>, id: u64, gen: u64) {
                     credit_outstanding,
                     eof,
                     ..
-                } if !*eof && pending_wants.len() < 2 => {
+                } if !*eof && pending_wants.len() < 4 => {
                     let inflight = queued.saturating_add(*credit_outstanding);
                     // Wait for libsoup to read chunk 1 before pulling chunk 2 (#17).
                     let allow = if sent == 0 {

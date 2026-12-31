@@ -253,3 +253,9 @@ impl WinRsApp {
 fn windows_app_rs_combines_with_rust_queries() {
     suite::run_queries_combine(exact_library_build::Host::Windows, "windows");
 }
+
+#[cfg(feature = "app-code-services")]
+#[test]
+fn windows_app_ts_and_package_compose_with_services() {
+    step5c::run_app_ts_and_package_with_services(exact_library_build::Host::Windows, "windows");
+}

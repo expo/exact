@@ -74,9 +74,10 @@ fn take_read_buf(e: &mut InFlight) -> Vec<u8> {
     let mut buf = e
         .read_buf
         .take()
-        .unwrap_or_else(|| vec![0u8; e.read_buf_target]);
-    if buf.len() != e.read_buf_target {
-        buf.resize(e.read_buf_target, 0);
+        .unwrap_or_else(|| Vec::with_capacity(e.read_buf_target));
+    buf.clear();
+    if buf.capacity() < e.read_buf_target {
+        buf.reserve(e.read_buf_target - buf.capacity());
     }
     buf
 }
@@ -114,7 +115,8 @@ fn begin_read_async_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64) {
         if e.read_in_flight || e.disk_in_flight || e.timed_out || e.stream.is_null() {
             return;
         }
-        let buf = take_read_buf(e);
+        let mut buf = take_read_buf(e);
+        buf.resize(e.read_buf_target, 0);
         e.read_in_flight = true;
         let refs = unsafe {
             (
@@ -189,7 +191,7 @@ fn process_read_bytes(
         return Some(DataStep::Finish(rem, ev));
     }
     e.received_bytes = e.received_bytes.saturating_add(filled as u64);
-    if filled == buf.len() && e.read_buf_target < STREAM_READ_BUF {
+    if filled == e.read_buf_target && e.read_buf_target < STREAM_READ_BUF {
         e.read_buf_target = (e.read_buf_target * 4).min(STREAM_READ_BUF);
     }
     let (expected, received) = (e.expected_len, e.received_bytes);
@@ -219,12 +221,11 @@ fn process_read_bytes(
         } => {
             let mut bytes = if filled <= 4096 {
                 let copy = buf[..filled].to_vec();
+                buf.clear();
                 e.read_buf = Some(buf);
                 copy
             } else {
-                let mut owned = buf;
-                owned.truncate(filled);
-                owned
+                buf
             };
             if let Some(mut prev) = pending_eof_chunk.take() {
                 prev.extend_from_slice(&bytes);
@@ -362,7 +363,7 @@ fn drive_pollable_read_inner(shared: &Arc<Shared>, id: u64, gen: u64) {
     let api = shared.api;
     let mut chunks = 0usize;
     loop {
-        let (sr, cr, mut buf) = {
+        let (sr, cr, mut buf, target) = {
             let mut w = worker_cell(shared).borrow_mut();
             let Some(e) = w.get_gen_mut(id, gen) else {
                 return;
@@ -379,24 +380,26 @@ fn drive_pollable_read_inner(shared: &Arc<Shared>, id: u64, gen: u64) {
                 e.disarm_read_src(api);
                 return;
             }
+            let target = e.read_buf_target;
             let buf = take_read_buf(e);
             unsafe {
                 (
                     GObj(api, (api.g_object_ref)(e.stream)),
                     GObj(api, (api.g_object_ref)(e.cancellable)),
                     buf,
+                    target,
                 )
             }
         };
 
         let (mut filled, mut hit_eof, mut hit_wb, mut io_err) = (0usize, false, false, None);
-        while filled < buf.len() {
+        while filled < target {
             let mut err = ptr::null_mut();
             let n = unsafe {
                 (api.g_pollable_input_stream_read_nonblocking)(
                     sr.1,
                     buf.as_mut_ptr().add(filled).cast(),
-                    buf.len() - filled,
+                    target - filled,
                     cr.1,
                     &mut err,
                 )
@@ -415,6 +418,7 @@ fn drive_pollable_read_inner(shared: &Arc<Shared>, id: u64, gen: u64) {
                 break;
             }
         }
+        unsafe { buf.set_len(filled) };
         drop((sr, cr));
 
         if let Some((kind, detail)) = io_err {
@@ -892,7 +896,9 @@ unsafe extern "C" fn on_read_done(
     if n == 0 {
         return finish_eof_outside_borrow(&shared, cb.id, cb.gen);
     }
-    let Some(step) = process_read_bytes(&shared, cb.id, cb.gen, cb.buf, n as usize, false) else {
+    let mut buf = cb.buf;
+    buf.truncate(n as usize);
+    let Some(step) = process_read_bytes(&shared, cb.id, cb.gen, buf, n as usize, false) else {
         return;
     };
     match step {
