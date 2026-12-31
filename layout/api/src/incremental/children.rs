@@ -584,13 +584,8 @@ impl SavedChildren<'_> {
             if state.arena.with(placed.fragment, |f| f.node) != key {
                 return None;
             }
-            // The edit inside can have made the row follow the height of the scroll container.
-            if self.mark.scroll.is_some()
-                && (self.tree.hints(key).unproven_natural_height != 0
-                    || self.tree.deps(key).reads_basis(1, false))
-            {
-                return None;
-            }
+            // No row here began to read the height of its parent: that queues the parent, and
+            // the row counts as edited.
             let recorded = (state.caches.observation(&key))
                 .filter(|obs| obs.parent() == Some(self.node))
                 .filter(|obs| obs.parent_run == self.mark.serial);

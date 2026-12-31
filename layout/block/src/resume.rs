@@ -156,7 +156,7 @@ pub(crate) fn child_fits(f: &ChildSummary, m: LayoutSides, x: U, inner_w: U, lef
 pub(crate) enum ResumeStep {
     Continue,
     Ask(Question),
-    Done(ChildList, U, Baselines, Option<ScrollContent>),
+    Done(ChildList, U, Baselines),
     Abort,
     Error(UnitDiagnostic),
 }
@@ -169,11 +169,14 @@ pub(crate) trait Resuming {
         ctx: &StepContext<'_>,
         metrics: &Metrics,
         space: &ConstraintSpace,
+        scroll: Option<&mut ScrollContent>,
     ) -> ResumeStep;
     fn receive(
         &mut self,
         ctx: &StepContext<'_>,
         metrics: &Metrics,
+        space: &ConstraintSpace,
+        scroll: Option<&mut ScrollContent>,
         answer: FrameAnswer,
     ) -> ResumeStep;
 }
@@ -187,9 +190,7 @@ pub(crate) struct Resume {
     pending: MarginStrut,
     /// State saved for the child currently being asked.
     asking: Option<AskingChild>,
-    /// Of a scroll container: what its rows extend it to, and whether they read percentage heights
-    /// as in quirks mode.
-    scroll: Option<ScrollContent>,
+    /// Whether the rows read percentage heights as in quirks mode.
     quirks: bool,
 }
 
@@ -199,7 +200,29 @@ struct AskingChild {
     strut: MarginStrut,
     bfc: bool,
     base: U,
-    space: ConstraintSpace,
+}
+
+impl AskingChild {
+    fn space(&self, inner_w: U, metrics: &Metrics, space: &ConstraintSpace) -> ConstraintSpace {
+        let avail_w = (inner_w - self.m.left - self.m.right).max(Z);
+        let inner_h = metrics.child_block_basis(space);
+        ConstraintSpace {
+            available: [
+                Available::Definite(avail_w),
+                inner_h.map_or(Available::MaxContent, Available::Definite),
+            ],
+            percent_basis: [Some(inner_w), inner_h],
+            new_formatting_context: self.bfc,
+            margin_strut: if self.bfc {
+                MarginStrut::default()
+            } else {
+                self.strut
+            },
+            writing: Writing::default(),
+            env: space.env,
+            ..Default::default()
+        }
+    }
 }
 
 fn has_edge_baselines(
@@ -340,19 +363,22 @@ impl Resume {
         let sep = ctx.tree.parent(ctx.node).is_none()
             || space.new_formatting_context
             || super::separate(parent);
-        let scroll = match ctx.scroll {
-            None if container(&metrics, parent, space, sep) => None,
-            Some(_) if scroll_container(ctx.tree, ctx.node, &metrics, parent, space) => ctx.scroll,
-            _ => return None,
+        let scrolls = ctx.scroll.is_some();
+        let resumes = if scrolls {
+            scroll_container(ctx.tree, ctx.node, &metrics, parent, space)
+        } else {
+            container(&metrics, parent, space, sep)
         };
+        if !resumes {
+            return None;
+        }
         let list = ctx.children;
         let children = ctx.tree.children(ctx.node);
         if ctx.first > list.len() || children.is_empty() {
             return None;
         }
         let same_len = children.len() == list.len();
-        if same_len && scroll.is_none() && !has_edge_baselines(ctx.arena, ctx.tree, children, &list)
-        {
+        if same_len && !scrolls && !has_edge_baselines(ctx.arena, ctx.tree, children, &list) {
             return None;
         }
         let end = if same_len { ctx.end } else { children.len() };
@@ -360,7 +386,7 @@ impl Resume {
         let (cursor, pending) = if let Some(prev_i) = ctx.first.checked_sub(1) {
             let prev_style = ctx.tree.style(*children.get(prev_i)?);
             let prev = list.get(prev_i)?;
-            flow_after(ctx.arena, prev, prev_style, inner_w, calc, scroll.is_some())?
+            flow_after(ctx.arena, prev, prev_style, inner_w, calc, scrolls)?
         } else {
             (
                 LayoutSum::ZERO.add_unit(metrics.start.y),
@@ -375,12 +401,16 @@ impl Resume {
             cursor,
             pending,
             asking: None,
-            scroll,
             quirks,
         })
     }
 
-    fn finish_layout(&mut self, ctx: &StepContext<'_>, metrics: &Metrics) -> ResumeStep {
+    fn finish_layout(
+        &mut self,
+        ctx: &StepContext<'_>,
+        metrics: &Metrics,
+        scroll: Option<&mut ScrollContent>,
+    ) -> ResumeStep {
         let children = ctx.tree.children(ctx.node);
         let len = children.len();
         let Some(last) = self.list.get(len - 1) else {
@@ -388,7 +418,7 @@ impl Resume {
         };
         let last_style = ctx.tree.style(children[len - 1]);
         let calc = ctx.tree.calc_table();
-        let scrolls = self.scroll.is_some();
+        let scrolls = scroll.is_some();
         let Some((cursor, pending)) = metrics
             .inner(0)
             .and_then(|inner_w| flow_after(ctx.arena, last, last_style, inner_w, calc, scrolls))
@@ -406,7 +436,7 @@ impl Resume {
         let Some(baselines) = baselines else {
             return ResumeStep::Abort;
         };
-        if let Some(content) = &mut self.scroll {
+        if let Some(content) = scroll {
             // No row reaches below the last one, unless their offsets saturate.
             let end = end_cur.add_unit(metrics.padding.bottom);
             if end.saturate_to_unit() == U::MAX {
@@ -415,13 +445,14 @@ impl Resume {
             content.include_block_flow_end(end);
         }
         let list = core::mem::take(&mut self.list);
-        ResumeStep::Done(list, height, baselines, self.scroll)
+        ResumeStep::Done(list, height, baselines)
     }
 
     fn place_and_advance(
         &mut self,
         ctx: &StepContext<'_>,
         metrics: &Metrics,
+        scroll: Option<&mut ScrollContent>,
         cs: &BoxStyle,
         id: FragmentId,
         m: LayoutSides,
@@ -454,7 +485,7 @@ impl Resume {
             fragment: id,
             offset: point(x, offset_y),
         };
-        if let Some(content) = &mut self.scroll {
+        if let Some(content) = scroll {
             let size = ctx.arena.with(id, |f| f.size);
             content.include_flow(placed.offset, size, m, metrics.padding, [false; 2]);
         }
@@ -476,15 +507,16 @@ impl Resuming for Resume {
         ctx: &StepContext<'_>,
         metrics: &Metrics,
         space: &ConstraintSpace,
+        mut scroll: Option<&mut ScrollContent>,
     ) -> ResumeStep {
         let children = ctx.tree.children(ctx.node);
         let len = children.len();
         if self.index == len {
-            return self.finish_layout(ctx, metrics);
+            return self.finish_layout(ctx, metrics, scroll);
         }
         let key = children[self.index];
         let cs = ctx.tree.style(key);
-        let scrolls = self.scroll.is_some();
+        let scrolls = scroll.is_some();
         if !reusable_row(cs, scrolls) {
             return ResumeStep::Abort;
         }
@@ -533,7 +565,7 @@ impl Resuming for Resume {
                 // 4-condition early stop: same length, non-self-collapsing, identical
                 // incoming margin strut, and identical block offset -> untouched tail stands.
                 if self.index > 0 && offset_y == old.offset.y {
-                    return self.finish_layout(ctx, metrics);
+                    return self.finish_layout(ctx, metrics, scroll);
                 }
                 let x = metrics.start.x + m.left;
                 let placed = PlacedChild {
@@ -558,8 +590,9 @@ impl Resuming for Resume {
                         .space(ctx.arena.with(fragment, |f| f.key.0))
                         .margin_strut
                         == strut;
+                let row = scroll.as_deref_mut();
                 if strut_matches
-                    && self.place_and_advance(ctx, metrics, cs, fragment, m, strut, bfc, base)
+                    && self.place_and_advance(ctx, metrics, row, cs, fragment, m, strut, bfc, base)
                 {
                     return ResumeStep::Continue;
                 }
@@ -570,28 +603,15 @@ impl Resuming for Resume {
         if fits && !button_width_ok(cs) {
             return ResumeStep::Abort;
         }
-        let avail_w = (inner_w - m.left - m.right).max(Z);
-        let inner_h = metrics.child_block_basis(space);
-        let child_space = ConstraintSpace {
-            available: [
-                Available::Definite(avail_w),
-                inner_h.map_or(Available::MaxContent, Available::Definite),
-            ],
-            percent_basis: [Some(inner_w), inner_h],
-            new_formatting_context: bfc,
-            margin_strut: if bfc { MarginStrut::default() } else { strut },
-            writing: Writing::default(),
-            env: space.env,
-            ..Default::default()
-        };
-        self.asking = Some(AskingChild {
+        let ask = AskingChild {
             node: key,
             m,
             strut,
             bfc,
             base,
-            space: child_space,
-        });
+        };
+        let child_space = ask.space(inner_w, metrics, space);
+        self.asking = Some(ask);
         ResumeStep::Ask(if fits {
             let known = HeightKnown::First;
             super::MeasuredBlockFrame::width_question(ctx, key, &child_space, known, true)
@@ -608,32 +628,40 @@ impl Resuming for Resume {
         &mut self,
         ctx: &StepContext<'_>,
         metrics: &Metrics,
+        space: &ConstraintSpace,
+        scroll: Option<&mut ScrollContent>,
         answer: FrameAnswer,
     ) -> ResumeStep {
-        let Some(mut ask) = self.asking.take() else {
+        let Some(ask) = self.asking.take() else {
             return ResumeStep::Abort;
         };
         let cs = ctx.tree.style(ask.node);
         let id = match answer {
             FrameAnswer::Layout(id) => id,
             FrameAnswer::Intrinsic(sizes) => {
-                let own = match Metrics::new(cs, &ask.space, ctx.tree.calc_table()) {
+                let Some(inner_w) = metrics.inner(0) else {
+                    return ResumeStep::Abort;
+                };
+                let mut child_space = ask.space(inner_w, metrics, space);
+                let own = match Metrics::new(cs, &child_space, ctx.tree.calc_table()) {
                     Ok(own) => own,
                     Err(e) => return ResumeStep::Error(e),
                 };
-                let width = own.clamp(0, sizes.fit(ask.space.available[0]));
-                ask.space.fixed[0] = Some((width, Definite(true)));
-                ask.space.available[0] = Available::Definite(width);
+                let width = own.clamp(0, sizes.fit(child_space.available[0]));
+                child_space.fixed[0] = Some((width, Definite(true)));
+                child_space.available[0] = Available::Definite(width);
                 let question = Question {
                     node: ask.node,
                     solver: super::solver(cs),
-                    kind: QuestionKind::Layout(ask.space),
+                    kind: QuestionKind::Layout(child_space),
                 };
                 self.asking = Some(ask);
                 return ResumeStep::Ask(question);
             }
         };
-        if !self.place_and_advance(ctx, metrics, cs, id, ask.m, ask.strut, ask.bfc, ask.base) {
+        if !self.place_and_advance(
+            ctx, metrics, scroll, cs, id, ask.m, ask.strut, ask.bfc, ask.base,
+        ) {
             return ResumeStep::Abort;
         }
         ResumeStep::Continue
@@ -659,11 +687,15 @@ impl super::MeasuredBlockFrame {
             self.baselines = baselines;
             return true;
         }
-        let resumed = saved
-            .placements()
-            .and_then(|ctx| Resume::new(ctx, &self.space, self.quirks_percentage_heights));
-        if let Some(resume) = resumed {
-            self.extras().resume = Some(Box::new(resume));
+        let resumed = saved.placements().and_then(|ctx| {
+            let scroll = ctx.scroll;
+            let resume = Resume::new(ctx, &self.space, self.quirks_percentage_heights)?;
+            Some((resume, scroll))
+        });
+        if let Some((resume, scroll)) = resumed {
+            let ex = self.extras();
+            ex.scroll_content = scroll;
+            ex.resume = Some(Box::new(resume));
             true
         } else {
             false
@@ -673,12 +705,14 @@ impl super::MeasuredBlockFrame {
     #[cold]
     #[inline(never)]
     pub(crate) fn step_resume(&mut self, ctx: &StepContext<'_>, answering: bool) -> FrameStep {
-        let mut resume = self.extras().resume.take().unwrap();
+        let ex = self.extras.as_deref_mut().unwrap();
+        let mut resume = ex.resume.take().unwrap();
+        let scroll = ex.scroll_content.as_mut();
         let step = if answering {
             let answer = ctx.child.unwrap().expect("resumed block child answer");
-            resume.receive(ctx, &self.metrics, answer)
+            resume.receive(ctx, &self.metrics, &self.space, scroll, answer)
         } else {
-            resume.step(ctx, &self.metrics, &self.space)
+            resume.step(ctx, &self.metrics, &self.space, scroll)
         };
         match step {
             ResumeStep::Continue => {
@@ -691,8 +725,7 @@ impl super::MeasuredBlockFrame {
                 self.phase = super::Phase::ResumeAnswer;
                 FrameStep::Ask(q)
             }
-            ResumeStep::Done(children, height, baselines, scroll) => {
-                self.extras().scroll_content = scroll;
+            ResumeStep::Done(children, height, baselines) => {
                 self.children = children;
                 self.height = height;
                 self.baselines = baselines;
@@ -705,6 +738,9 @@ impl super::MeasuredBlockFrame {
             ResumeStep::Error(e) => e.into(),
             ResumeStep::Abort => {
                 drop(resume);
+                if let Some(content) = self.scroll_content_mut() {
+                    *content = ScrollContent::default();
+                }
                 self.children = ChildList::with_hint(ctx.tree.children(ctx.node).len());
                 self.index = 0;
                 self.cursor = LayoutSum::ZERO.add_unit(self.metrics.start.y);
@@ -734,4 +770,12 @@ fn a_measured_block_frame_has_no_raw_text_cursor() {
     let raw_bytes = std::mem::size_of_val(&*raw);
     println!("block frame: measured {measured_bytes} B, raw {raw_bytes} B");
     assert!(measured_bytes < raw_bytes);
+}
+
+/// The limit is what a plain block needs. A scroll container or a button adds nothing to it.
+#[test]
+fn a_resumed_block_holds_no_scroll_state() {
+    let bytes = std::mem::size_of::<Resume>();
+    println!("resumed block: {bytes} B");
+    assert!(bytes <= 144);
 }

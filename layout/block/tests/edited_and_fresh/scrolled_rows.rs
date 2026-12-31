@@ -188,6 +188,38 @@ fn a_scroller_gets_another_height_after_edits_of_its_rows() {
     }
 }
 
+/// Rows that keep their size while their texts change are laid out alone. They stay when another row
+/// is edited, whether they are 70 high or hold a box of half their height, which is automatic.
+#[test]
+fn rows_that_were_laid_out_alone_stay_after_an_edit_of_another() {
+    let mut least = style(Display::Block);
+    least.min_size[1] = px(70.);
+    let half = sized(LengthValue::Auto, LengthValue::Percent(0.5));
+    for (row, half) in [(least, None), (style(Display::Block), Some(half))] {
+        let edited = |rows: usize| {
+            let row = || {
+                let texts = [1, 9].map(|words| text(style(Display::Block), words));
+                let half = half.clone().map(|half| node(half, vec![]));
+                node(row.clone(), texts.into_iter().chain(half).collect())
+            };
+            let each = 3 + usize::from(half.is_some());
+            let text = |row: usize, at, words| Edit::Text(3 + each * row + at, words);
+            let list = node(placed(320., 60.), (0..rows).map(|_| row()).collect());
+            let edits = [
+                // One text takes the line that the other loses.
+                Edit::AtOnce(vec![text(3, 0, 9), text(3, 1, 1)]),
+                text(rows - 1, 0, 40),
+                port_height(90.),
+                text(2, 0, 40),
+            ];
+            let beside = super::text(style(Display::Block), 1);
+            let [work, _] = assert_fresh(node(window(200.), vec![list, beside]), &edits);
+            work[2]
+        };
+        assert_eq!(edited(FEW), edited(100));
+    }
+}
+
 /// A list this long does not keep its rows at another height, but it does after an edit.
 #[test]
 fn a_list_of_thousands_of_rows_is_edited_and_gets_another_height() {
@@ -228,45 +260,82 @@ fn random_rows(seed: u64) {
         raised.margin[0] = px(-4.);
         let half = sized(LengthValue::Auto, LengthValue::Percent(0.5));
         let hidden = style(Display::None);
-        let plain = [flex(FlexDirection::Row), sticky, relative, limited];
+        let mut least = style(Display::Block);
+        least.min_size[1] = px(70.);
+        let plain = [flex(FlexDirection::Row), sticky, relative, limited, least];
         let unusual = [raised, half, hidden];
         let common = core::iter::repeat_n(kinds(), 3).flatten();
         common.chain(plain).chain(unusual).collect()
     };
     let row = |random: &mut Random| {
         // The unusual ones come with an edit.
-        let s = styles[random.below(13)].clone();
+        let s = styles[random.below(14)].clone();
         node(s, vec![text(style(Display::Block), random.of(&[1, 2, 9]))])
     };
     let ports = [placed(320., 60.), placed(200., 60.)];
     let count = 6 + random.below(40);
+    // Of each row, and its text if it has one.
+    let mut rows: Vec<_> = (0..count).map(|at| [2 + 2 * at, 3 + 2 * at]).collect();
+    let mut next = 3 + 2 * count;
     let list = (0..count).map(|_| row(&mut random)).collect();
     let root = node(
         window(200.),
         vec![node(ports[0].clone(), list), text(style(Display::Block), 1)],
     );
-    let mut removed = vec![];
-    let edits: Vec<_> = (0..10)
-        .map(|_| {
-            let at = random.below(count);
-            match random.below(22) {
-                20 | 21 => port_height(random.of(&[30., 60., 90.])),
-                0 => Edit::Style(1, ports[random.below(2)].clone()),
-                1 | 2 => Edit::Style(2 + 2 * at, styles[random.below(styles.len())].clone()),
-                3 => Edit::Move(2 + 2 * at, 1, random.below(count)),
-                4 => Edit::Undone(vec![words(at, random.of(&[1, 9, 20]))]),
-                5 if !removed.contains(&at) => {
-                    removed.push(at);
-                    Edit::Style(3 + 2 * at, sized(px(20.), px(8.)))
+    let mut restyled = vec![];
+    let mut edits = vec![];
+    for _ in 0..12 {
+        let at = random.below(rows.len());
+        let [row, inside] = rows[at];
+        let words = |row: [usize; 2], words| Edit::Text(row[1], words);
+        edits.push(match random.below(26) {
+            20 | 21 => port_height(random.of(&[30., 60., 90.])),
+            22 | 23 => {
+                // At the end, or moved from there.
+                let s = styles[random.below(14)].clone();
+                let mut added = vec![Edit::Add(1, s), Edit::Add(next, sized(px(20.), px(9.)))];
+                if random.below(2) == 0 {
+                    added.push(Edit::Move(next, 1, at));
+                    rows.insert(at, [next, next + 1]);
+                } else {
+                    rows.push([next, next + 1]);
                 }
-                6 | 7 => {
-                    let other = random.below(count);
-                    Edit::AtOnce(vec![words(at, 9), words(other, 3)])
-                }
-                _ => words(at, random.of(&[1, 1, 2, 3, 9, 20])),
+                restyled.push(next + 1);
+                next += 2;
+                Edit::AtOnce(added)
             }
-        })
-        .collect();
+            24 | 25 if rows.len() > 3 => {
+                rows.remove(at);
+                Edit::AtOnce(vec![Edit::Remove(inside), Edit::Remove(row)])
+            }
+            0 => Edit::Style(1, ports[random.below(2)].clone()),
+            1 | 2 => Edit::Style(row, styles[random.below(styles.len())].clone()),
+            3 => {
+                let to = random.below(rows.len());
+                let moved = rows.remove(at);
+                rows.insert(to, moved);
+                Edit::Move(row, 1, to)
+            }
+            _ if restyled.contains(&inside) => {
+                let height = random.of(&[8., 9., 30.]);
+                Edit::Style(inside, sized(px(20.), px(height)))
+            }
+            4 => Edit::Undone(vec![words(rows[at], random.of(&[1, 9, 20]))]),
+            5 => {
+                restyled.push(inside);
+                Edit::Style(inside, sized(px(20.), px(8.)))
+            }
+            6 | 7 => {
+                let other = rows[random.below(rows.len())];
+                if restyled.contains(&other[1]) {
+                    words(rows[at], 9)
+                } else {
+                    Edit::AtOnce(vec![words(rows[at], 9), words(other, 3)])
+                }
+            }
+            _ => words(rows[at], random.of(&[1, 1, 2, 3, 9, 20])),
+        });
+    }
     std::println!("seed {seed}, {count} rows");
     assert_fresh(root, &edits);
 }
