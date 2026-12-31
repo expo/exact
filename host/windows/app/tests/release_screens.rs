@@ -100,6 +100,8 @@ mod authored {
             .join(display.image.strip_prefix("app:/data/").unwrap());
         assert_eq!(fs::read(&file).unwrap(), bytes);
         let reader = fs::File::open(&file).unwrap();
+        #[cfg(windows)]
+        assert!(fs::OpenOptions::new().write(true).open(&file).is_err());
         #[cfg(not(windows))]
         fs::remove_file(&file).unwrap();
         assert!(provider.release().unwrap());

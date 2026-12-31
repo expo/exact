@@ -172,6 +172,7 @@ pub(super) fn stage(
             let schema = local::load(root, id, Target::Windows)?;
             let host = "exact_windows_app::modules";
             if testing && schema.package_id == "local/screen-capture" {
+                local::install::check_display_fixture(&schema)?;
                 stage.place(
                     &schema,
                     vec![

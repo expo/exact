@@ -1279,6 +1279,13 @@ component App:
 }
 
 #[test]
+fn display_fits_only_a_call_the_app_uses() {
+    let app = reader();
+    let package = super::super::compile_for(&app.path().join("app"), false, true).unwrap();
+    assert!(package.display_calls.is_empty());
+}
+
+#[test]
 fn only_the_installed_app_can_read_the_desktop() {
     let app = reader();
     let root = &app.path().join("app");
@@ -1310,5 +1317,29 @@ component App:
         let source = String::from_utf8_lossy(&stage.files["src/provider0/implementation.rs"]);
         assert_eq!(source.contains("BitBlt"), !testing);
         assert_eq!(source.contains("display.png"), testing);
+        let calls = package.display_calls;
+        if testing {
+            assert!(
+                calls.contains("snap") && calls.contains("captureScreens"),
+                "{calls:?}"
+            );
+        } else {
+            assert!(calls.is_empty());
+        }
     }
+
+    let contract = root.join("modules/screen-capture/module.contract");
+    let original = fs::read_to_string(&contract).unwrap();
+    fs::write(
+        &contract,
+        original.replace("  async releaseScreens() -> bool", ""),
+    )
+    .unwrap();
+    let refusal = super::super::compile_for(root, false, true)
+        .err()
+        .expect("trimmed interface");
+    assert!(
+        refusal.contains("screen-capture/module.contract"),
+        "{refusal}"
+    );
 }

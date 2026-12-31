@@ -41,11 +41,17 @@ impl Provider {
         fs::create_dir_all(folder).map_err(|e| e.to_string())?;
         #[cfg(windows)]
         {
-            use super::api::windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+            use super::api::windows_sys::Win32::{
+                Foundation::GENERIC_WRITE,
+                Storage::FileSystem::{
+                    DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_DELETE, FILE_SHARE_READ,
+                },
+            };
             use std::{io::Write, os::windows::fs::OpenOptionsExt};
             let mut still = fs::OpenOptions::new()
                 .create_new(true)
-                .write(true)
+                .access_mode(GENERIC_WRITE | DELETE)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
                 .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
                 .open(file)
                 .map_err(|e| e.to_string())?;

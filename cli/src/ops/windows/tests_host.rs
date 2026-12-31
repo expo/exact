@@ -24,7 +24,13 @@ pub(in crate::ops) fn publish(root: &Path, dir: &Path) -> Result<WindowsStart, U
     let package = compile_for(root, false, true)?;
     let (exe, _) = package.host(root, package.tool(false)?, false, dir, false)?;
     fs::write(dir.join(PACKAGE), package.bytes).map_err(|e| e.to_string())?;
+    let calls = package.display_calls;
     Ok(Box::new(move |display| {
+        let display = match display {
+            Some((name, path)) if calls.contains(name) => Some(path),
+            Some((name, _)) => return Err(format!("Cannot answer {name:?}. Use captureScreens from local/screen-capture in the app and name that call in the test.")),
+            None => None,
+        };
         Ok(Box::new(
             Window::open(&exe, display).map_err(|e| e.to_string())?,
         ))

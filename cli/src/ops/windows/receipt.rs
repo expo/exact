@@ -8,15 +8,50 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) fn display_calls(
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+) -> std::collections::BTreeSet<String> {
+    let mut calls = std::collections::BTreeSet::new();
+    if !plan.modules.iter().any(|row| {
+        plan.str(row.package) == "local/screen-capture"
+            && plan.str(row.declared) == "captureScreens"
+    }) {
+        return calls;
+    }
+    calls.insert("captureScreens".into());
+    // The plan keeps the declared name. Each source can import it under a different alias.
+    for (_, text) in map
+        .compiled_sources()
+        .filter(|(_, text)| text.contains("captureScreens"))
+    {
+        let Ok(file) = contract_syntax::parse(text) else {
+            continue;
+        };
+        for import in file
+            .uses
+            .iter()
+            .filter(|u| u.path == "local/screen-capture")
+        {
+            for name in &import.names {
+                if name.name == "captureScreens" {
+                    calls.insert(name.local().into());
+                }
+            }
+        }
+    }
+    calls
+}
+
 pub(super) fn prepare_display(path: &Path, directory: &Path) -> io::Result<()> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    const LIMIT: u64 = 64 * 1024 * 1024;
+    const LIMIT: u64 = 32 * 1024 * 1024;
     fs::File::open(path)?
         .take(LIMIT + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > LIMIT {
-        return Err(io::Error::other("Use a display PNG up to 64 MiB."));
+        return Err(io::Error::other("Use a display PNG up to 32 MiB."));
     }
     let invalid = |e: png::DecodingError| {
         io::Error::other(format!("Use a display PNG for {} ({e}).", path.display()))
@@ -24,6 +59,13 @@ pub(super) fn prepare_display(path: &Path, directory: &Path) -> io::Result<()> {
     let mut reader = png::Decoder::new(io::Cursor::new(&bytes))
         .read_info()
         .map_err(invalid)?;
+    // Match the Windows picture loader and its WIC decoder.
+    let (width, height) = reader.info().size();
+    if width > 8192 || height > 8192 || width * height > 1 << 24 {
+        return Err(io::Error::other(
+            "Use a display PNG up to 8192 pixels per side and 16,777,216 pixels in total.",
+        ));
+    }
     let size = reader
         .output_buffer_size()
         .filter(|n| *n <= 128 * 1024 * 1024)
@@ -481,6 +523,25 @@ mod tests {
         fs::write(&path, &bytes).unwrap();
         prepare_display(&path, dir.path()).unwrap();
         assert_eq!(fs::read(display).unwrap(), bytes);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(33 << 20)
+            .unwrap();
+        assert!(prepare_display(&path, dir.path()).is_err());
+    }
+
+    #[test]
+    fn display_fits_the_windows_picture_decoder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.png");
+        png::Encoder::new(fs::File::create(&path).unwrap(), 8193, 1)
+            .write_header()
+            .unwrap()
+            .write_image_data(&[0; 8193])
+            .unwrap();
+        assert!(prepare_display(&path, dir.path()).is_err());
     }
 
     #[test]

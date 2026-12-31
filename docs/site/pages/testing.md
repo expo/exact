@@ -990,7 +990,7 @@ On Windows, run `exact test windows` in the app folder. Each test without `on` o
 
 If a step cannot find its target, the failure lists up to 12 painted test IDs in order and counts any others. It also tells you if the target is mounted without a visible box and gives the last failed app call’s message, if any. Password fields stay out of the list.
 
-For an overlay that calls [`captureScreens()`](platforms/windows.md#take-a-picture-of-every-display), put a PNG beside the test file. Give the answer first so the app can capture at startup.
+For an overlay that calls [`captureScreens()`](platforms/windows.md#take-a-picture-of-every-display), put a PNG beside the test file. Give the answer first so the app can capture at startup. Use the installed `local/screen-capture` interface. The test can name `captureScreens` or the alias the app uses for it. The PNG can be up to 32 MiB, with at most 8192 pixels per side and 16,777,216 pixels in total.
 
 ```contract-test
 test "Select part of the display" on windows:

@@ -29,6 +29,8 @@ pub(super) fn observe<C: Sources>(
 
 pub(super) type Missing<'a> = std::collections::BTreeMap<&'a str, &'static str>;
 
+const MULTIPLE: &str = "no visible box for any matching element";
+
 pub(super) fn mounted<C: Sources>(host: &crate::Host<C>) -> Missing<'_> {
     let scene = host.snapshot();
     let mut missing = Missing::new();
@@ -41,14 +43,14 @@ pub(super) fn mounted<C: Sources>(host: &crate::Host<C>) -> Missing<'_> {
         }
         let hidden = std::iter::successors(Some(node), |&n| scene.parent(n))
             .any(|n| scene.display_none(n) || host.hides(n));
-        missing.insert(
-            id,
-            if hidden {
+        missing
+            .entry(id)
+            .and_modify(|reason| *reason = MULTIPLE)
+            .or_insert(if hidden {
                 "hidden"
             } else {
                 "without a painted box"
-            },
-        );
+            });
     }
     missing
 }
@@ -57,6 +59,9 @@ pub(super) fn fragment(missing: &mut Missing<'_>, id: &str, visible: bool, empty
     if visible {
         missing.remove(id);
     } else if let Some(reason) = missing.get_mut(id) {
+        if *reason == MULTIPLE {
+            return;
+        }
         *reason = if empty { "zero-sized" } else { "clipped" };
     }
 }
@@ -130,6 +135,26 @@ mod tests {
         let mut page = Display::boot(plan, (100, 100), 96).unwrap();
         page.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
         assert_eq!(mounted(&page.host)["stage"], "hidden");
+    }
+
+    #[test]
+    fn duplicate_targets_have_a_common_reason() {
+        let plan = contract::compile(
+            r#"component App:
+  view:
+    column:
+      button "One" testId="stage" display="none"
+      button "Two" testId="stage"
+"#,
+        )
+        .unwrap();
+        let mut page = Display::boot(plan, (100, 100), 96).unwrap();
+        page.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
+        let mut missing = mounted(&page.host);
+        fragment(&mut missing, "stage", false, false);
+        assert_eq!(missing["stage"], "no visible box for any matching element");
+        fragment(&mut missing, "stage", true, false);
+        assert!(missing.is_empty());
     }
 
     #[test]

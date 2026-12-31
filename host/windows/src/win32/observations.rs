@@ -146,7 +146,7 @@ pub(super) fn publish<C: crate::Sources>(
                 &mut unpainted,
                 id,
                 !bounds.is_empty(),
-                place.rect.is_empty(),
+                place.rect.is_empty() || !shown.is_empty(),
             );
         }
         if bounds.is_empty() {

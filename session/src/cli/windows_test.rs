@@ -36,7 +36,7 @@ pub trait WindowsTestHost {
     fn screenshot(&mut self, id: &str, rect: [u32; 4]) -> Result<Shot, Problem>;
 }
 
-pub type Start = Box<dyn Fn(Option<&Path>) -> Result<Box<dyn WindowsTestHost>, String>>;
+pub type Start = Box<dyn Fn(Option<(&str, &Path)>) -> Result<Box<dyn WindowsTestHost>, String>>;
 pub(super) type Publish = fn(&Path, &Path) -> Result<Start, Unpublished>;
 
 pub fn windows_test(request: &Request, publish: Publish) -> Outcome {
@@ -44,7 +44,7 @@ pub fn windows_test(request: &Request, publish: Publish) -> Outcome {
 }
 
 enum Action<'a> {
-    Display(String),
+    Display(&'a str, String),
     Input(&'a str, WindowsInput<'a>),
     Check(&'a str, &'a Step),
     Screenshot(&'a str, [u32; 4], &'a str, Option<u8>),
@@ -63,7 +63,7 @@ impl<'a> Action<'a> {
         screenshots: &mut BTreeMap<&'a str, Shot>,
     ) -> Result<(), Problem> {
         match self {
-            Self::Display(_) => Ok(()), // Supplied before launch.
+            Self::Display(..) => Ok(()), // Supplied before launch.
             Self::Input(id, input) => {
                 let verb = match input {
                     WindowsInput::Tap => "tap",
@@ -154,18 +154,17 @@ fn admit(
     }
     test.steps.iter().enumerate().map(|(index, step)| {
         match step {
-            Step::AnswerCall { source, body, span } if source == "captureScreens" => {
+            Step::AnswerCall { source, body, span } => {
                 #[derive(serde::Deserialize)]
                 #[serde(deny_unknown_fields)]
                 struct Display {
                     image: String,
                 }
-                const HELP: &str = r#"Put `answer call "captureScreens" with {"image":"display.png"}` first in the test."#;
                 if index != 0 {
-                    return Err((*span, HELP.into()));
+                    return Err((*span, format!("Put the answer for {source:?} first so captureScreens can run at startup.")));
                 }
-                let display: Display = serde_json::from_str(body).map_err(|_| (*span, HELP.to_owned()))?;
-                Ok(Action::Display(display.image))
+                let display: Display = serde_json::from_str(body).map_err(|_| (*span, format!(r#"Windows tests can answer only captureScreens. Give {source:?} a PNG beside the test, for example `with {{"image":"display.png"}}`."#)))?;
+                Ok(Action::Display(source, display.image))
             }
             _ => action(step),
         }
@@ -281,7 +280,7 @@ pub(super) fn run(
                 continue;
             }
         };
-        let display = if let Some(Action::Display(image)) = steps.first() {
+        let display = if let Some(Action::Display(source, image)) = steps.first() {
             let Some(path) = case
                 .root
                 .canonicalize()
@@ -294,7 +293,7 @@ pub(super) fn run(
                 ));
                 continue;
             };
-            Some(path)
+            Some((*source, path))
         } else {
             None
         };
@@ -303,8 +302,9 @@ pub(super) fn run(
         let mut window = match published
             .as_ref()
             .map_err(Clone::clone)
-            .and_then(|(start, _)| start(display.as_deref()))
-        {
+            .and_then(|(start, _)| {
+                start(display.as_ref().map(|(name, path)| (*name, path.as_path())))
+            }) {
             Ok(window) => window,
             Err(why) => {
                 result.unknown = Some((test.span, why));
@@ -350,7 +350,7 @@ mod tests {
         let rows = run(
             |_, _| {
                 Ok(Box::new(|path| {
-                    assert_eq!(std::fs::read(path.unwrap()).unwrap(), b"fixture");
+                    assert_eq!(std::fs::read(path.unwrap().1).unwrap(), b"fixture");
                     Ok(Box::new(Meter(0)))
                 }))
             },
@@ -360,6 +360,10 @@ mod tests {
         );
         assert_eq!(rows[0].0.unknown, None);
         assert_eq!(rows[0].1, ["drag stage"]);
+        if let Step::AnswerCall { source, .. } = &mut test.steps[0] {
+            *source = "snap".into();
+        }
+        assert!(admit(&test).is_ok());
         test.steps.reverse();
         assert!(admit(&test).is_err());
     }
