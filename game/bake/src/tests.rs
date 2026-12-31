@@ -1051,7 +1051,9 @@ fn an_unused_shading_alias_bakes_one_form() {
 fn every_target_refuses_what_the_shading_alias_may_not_declare() {
     let source = "alias shading = f32;
         @vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(shading(i))); }";
-    for name in ["vulkan", "gles", "macos", "ios", "ios-sim"] {
+    for name in [
+        "vulkan", "gles", "macos", "ios", "ios-sim", "tvos", "tvos-sim",
+    ] {
         let variants = TargetKind::parse(name).unwrap().half_variants();
         let half = shading("tint", source, variants).unwrap();
         assert_eq!(half.is_some(), variants, "{name}");
@@ -1063,5 +1065,23 @@ fn every_target_refuses_what_the_shading_alias_may_not_declare() {
             let reason = shading("tint", &format!("{bad}{source}"), variants).unwrap_err();
             assert!(reason.contains("tint"), "{name}: {reason}");
         }
+    }
+}
+
+#[test]
+fn tvos_bakes_for_the_selected_metal_runtime() {
+    for (name, metal, device) in [
+        ("tvos", MetalTarget::Tvos, true),
+        ("tvos-sim", MetalTarget::TvosSimulator, false),
+    ] {
+        let target = TargetKind::parse(name).unwrap();
+        assert_eq!(target.name(), name);
+        assert_eq!(target.metal_target(), Some(metal));
+        assert_eq!(target.target_format(), Format::Bgra8Unorm);
+        assert_eq!(
+            target.capabilities().contains(Capabilities::BASE_INSTANCE),
+            device
+        );
+        assert_eq!(target.half_variants(), device);
     }
 }

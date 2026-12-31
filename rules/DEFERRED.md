@@ -34,11 +34,10 @@ than the beta still needs that reason answered.
 
 ## Platforms
 
-- **tvOS app host.** It follows the beta. Keep shared code compiling
-  where it compiles today. The owner waiver of 2026-12-13 permits only the
-  tvOS scorekeeper to use the shared runtime without a shipping app,
-  plus its focused checks. Other work and checks specific to this host remain deferred.
-  The macOS and Windows waivers below cover staged app-host work.
+- **tvOS app host.** The owner waiver of 2026-12-23 releases the requested
+  Apple TV game host, its Contract HUD, controller and remote input, distribution
+  and focused checks. The scorekeeper trial also uses the shared runtime.
+  Other tvOS app work remains deferred.
   - **watchOS companion app.** `exact build ios` embeds it. The owner waivers of
     2026-12-23, for this app and for requested improvements, cover the rest of
     [LLP 1126.002 §4](../llp/1126.002-the-watch-app-and-its-live-driver.rfc.md#4-stages)
