@@ -2,13 +2,14 @@
 //! Prepare once alongside the static publication. A `None` answer leaves the
 //! request with the static host, including guards that need browser state.
 use crate::{census::Census, native_route, output, plan::Plan, projection, route_documents};
-use crate::{control_emission::pick, snapshot};
+use crate::{control_emission::pick, request_answers::app_read, snapshot};
 use exact_core_engine::{style_snapshot::RequestPlan, Capability, CoreEngine};
 use exact_core_route::{RouteTables, Routes};
 use exact_diag::Diagnostic;
-use exact_engine_api::{Calls, Engine, Reply, Verdict, Work};
+use exact_engine_api::{Call, Calls, Engine, Reply, Verdict, Work};
+pub use exact_engine_api::{CallFailure, CallFailureKind};
 use exact_plan::{RenderPolicy, Value};
-use serde_json::json;
+use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::path::Path;
@@ -21,6 +22,10 @@ use transport::Budget;
 #[path = "request_document.rs"]
 mod interactive;
 use interactive::{Answers, Recipe, Shell};
+#[path = "request_public.rs"]
+mod public;
+use public::Asked;
+pub use public::{Ask, Resolve};
 pub use transport::{Get, Limits, Upstream};
 
 #[derive(Debug)]
@@ -30,8 +35,8 @@ pub struct Answer {
     pub html: String,
     /// For server diagnostics only. Never include this in the response body.
     pub refusal: Option<String>,
-    /// The resources that the browser fetches: their answer is too long for the document, or their
-    /// request needs a value that only the browser has.
+    /// The resources that the browser asks for: their answer is too long for the document, their
+    /// request needs a value that only the browser has, or no host answers their `app.ts` source.
     pub left_out: BTreeSet<String>,
 }
 
@@ -107,6 +112,12 @@ pub struct Server {
 
 /// Compile, admit and project the ordinary release once. Serve its files alongside this renderer.
 pub fn prepare(app: &Path) -> Result<Server, Vec<Diagnostic>> {
+    prepare_public(app, &[])
+}
+
+/// Prepare as [`prepare`] does, for a host that answers the named sources of `app.ts` itself with
+/// [`render_public`]. Name only sources whose answer any visitor may read.
+pub fn prepare_public(app: &Path, sources: &[&str]) -> Result<Server, Vec<Diagnostic>> {
     let build = crate::Build {
         app: app.into(),
         out: Default::default(),
@@ -114,7 +125,7 @@ pub fn prepare(app: &Path) -> Result<Server, Vec<Diagnostic>> {
         fragment: None,
     };
     let mut census = Census::default();
-    census.prepare_requests = true;
+    census.prepare_requests = Some(sources.iter().map(|name| name.to_string()).collect());
     let prepared = crate::prepare_recorded(&build, &mut census)?;
     Ok(*prepared.server.expect("request preparation selected"))
 }
@@ -137,7 +148,7 @@ pub fn render_compiled<R: Read>(
     limits: Limits,
     fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
 ) -> Option<Answer> {
-    server.respond(url, limits, fetch, Instant::now, false)
+    server.respond(url, limits, fetch, None, Instant::now, false)
 }
 
 /// Render the page as [`render_compiled`] does, with the scripts of the published page and the
@@ -148,7 +159,19 @@ pub fn render_interactive<R: Read>(
     limits: Limits,
     fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
 ) -> Option<Answer> {
-    server.respond(url, limits, fetch, Instant::now, true)
+    server.respond(url, limits, fetch, None, Instant::now, true)
+}
+
+/// Render the page as [`render_interactive`] does. `resolve` answers the sources that
+/// [`prepare_public`] named, under the same limits, and can run on several threads at once.
+pub fn render_public<R: Read>(
+    server: &Server,
+    url: &str,
+    limits: Limits,
+    fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
+    resolve: impl Fn(Ask<'_>) -> Result<Json, CallFailure> + Sync,
+) -> Option<Answer> {
+    server.respond(url, limits, fetch, Some(&resolve), Instant::now, true)
 }
 
 impl Server {
@@ -175,7 +198,9 @@ impl Server {
         } else {
             String::new()
         };
-        let recipe = Recipe::new(plan, census, shared, files);
+        let public = census.prepare_requests.clone().unwrap_or_default();
+        public::check(plan, &public).map_err(projection::unsupported)?;
+        let recipe = Recipe::new(plan, census, shared, files, public);
         let mut policies = BTreeMap::new();
         let mut interactive = BTreeMap::new();
         // The one document of a client shell has the markup of its root page.
@@ -256,10 +281,12 @@ impl Server {
         url: &str,
         limits: Limits,
         fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
+        resolve: Option<&Resolve<'_>>,
         now: impl Fn() -> Instant + Sync,
         interactive: bool,
     ) -> Option<Answer> {
         let mut budget = Budget::new(limits, &now);
+        budget.resolve = resolve;
         let routes = Routes::sharing(self.routes.clone());
         let missing = || Answer::document(404, self.missing.clone());
         if url.contains('#') || url.bytes().any(|b| b.is_ascii_control()) {
@@ -294,7 +321,7 @@ impl Server {
             engine
                 .open(&canonical)
                 .map_err(|e| Answer::refused(e.to_string()))?;
-            let mut answers = shell.map(|_| Answers::new(&self.recipe));
+            let mut answers = shell.map(|_| Answers::new(&self.recipe, resolve.is_some()));
             settle(
                 &mut engine,
                 &canonical,
@@ -401,20 +428,27 @@ fn browser_source(plan: &exact_plan::Plan, resource: &exact_plan::ResourcesRow) 
         || plan.fetch_named(name).is_none()
 }
 
-/// Whether the request of a resource, or whether it asks at all, depends on the window or the
-/// clock of the reader. A guard cannot read such a resource: its resources take no argument.
-fn needs_browser(plan: &Plan, resource: &exact_plan::ResourcesRow) -> bool {
+/// Whether the browser asks for a resource: a source of `app.ts` that is not `public`, or one whose
+/// request depends on such a source or on the window or the clock of the reader. A guard cannot read
+/// such a resource: its resources take no argument.
+fn needs_browser(
+    plan: &Plan,
+    resource: &exact_plan::ResourcesRow,
+    public: &BTreeSet<String>,
+) -> bool {
+    let private = |row| app_read(plan, row) && !public.contains(plan.str(row.source));
+    if private(resource) {
+        return true;
+    }
     if (plan.fetch_named(plan.str(resource.source))).is_some_and(|f| plan.answers_picture(f)) {
         return true;
     }
-    let codes = resource.args.iter().chain(resource.gate.iter());
-    let mut codes: Vec<_> = codes.map(|arg| plan.arg(arg).expr).collect();
-    if let Some((list, key)) = plan.resource_each(resource) {
-        codes.extend([list, key]);
-    }
+    let codes = crate::active::resource_inputs(plan, resource).collect();
     plan.any_instruction(codes, |read| {
-        crate::active::reads_resource(read.op)
-            && crate::resource::sources::platform(plan, &plan.resources[read.args[0] as usize])
+        crate::active::reads_resource(read.op) && {
+            let row = &plan.resources[read.args[0] as usize];
+            crate::resource::sources::platform(plan, row) || private(row)
+        }
     })
 }
 
@@ -485,7 +519,8 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) ->
         }
     }
     for resource in &plan.resources {
-        let settles = interactive && crate::resource::sources::platform(plan, resource);
+        let settles = interactive
+            && (crate::resource::sources::platform(plan, resource) || app_read(plan, resource));
         if browser_source(plan, resource) && !settles {
             return Policy::Refuse(format!(
                 "Serve the published shell for {}()",
@@ -525,7 +560,35 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) ->
     Policy::Render(inputs, css.into_boxed_str())
 }
 
-type Request = Work<Capability>;
+/// Work that the engine has released: a GET, or a read of a public source.
+enum Request {
+    Get(Work<Capability>),
+    Ask(Asked),
+}
+
+impl Request {
+    fn capability(&self) -> &Capability {
+        match self {
+            Self::Get(work) => &work.capability,
+            Self::Ask(asked) => &asked.capability,
+        }
+    }
+
+    fn target(&self) -> &str {
+        match self {
+            Self::Get(work) => &work.target,
+            Self::Ask(asked) => &asked.target,
+        }
+    }
+
+    /// What names the answer among those of its resource: the URL, or the arguments as JSON.
+    fn address(&self) -> &str {
+        match self {
+            Self::Get(work) => &work.url,
+            Self::Ask(asked) => &asked.key,
+        }
+    }
+}
 
 fn settle<R: Read>(
     engine: &mut CoreEngine,
@@ -541,20 +604,24 @@ fn settle<R: Read>(
         if destination != canonical {
             return Err(Answer::redirect(302, destination));
         }
-        if !engine.take_calls().is_empty() {
+        let calls = engine.take_calls();
+        let mut work: Vec<_> = engine.take_work().into_iter().map(Request::Get).collect();
+        if let Some(answers) = answers.as_mut() {
+            work.retain(|request| !answers.needs_browser(request.target()));
+            for call in calls {
+                if !answers.needs_browser(&call.target) {
+                    let asked = Asked::new(engine.plan(), call).map_err(Answer::refused)?;
+                    work.push(Request::Ask(asked));
+                }
+            }
+        } else if !calls.is_empty() {
             return Err(Answer::refused("Serve the published shell for app calls"));
         }
-        let mut work = engine.take_work();
-        if let Some(answers) = answers.as_mut() {
-            work.retain(|request| !answers.needs_browser(&request.target));
-        }
-        deferred.retain(|w| engine.accepts_reply(&w.capability));
+        deferred.retain(|w| engine.accepts_reply(w.capability()));
         work.append(&mut deferred);
         let held = engine.slot_by_name("@route_hold") == Some(&Value::Bool(true));
         if held {
-            (work, deferred) = work
-                .into_iter()
-                .partition(|w| inputs.contains(w.target.as_str()));
+            (work, deferred) = work.into_iter().partition(|w| inputs.contains(w.target()));
             if work.is_empty() {
                 return Err(Answer::refused("The route guard has no remaining input"));
             }
@@ -567,7 +634,7 @@ fn settle<R: Read>(
             answers.waves += 1;
         }
         for (request, reply) in work.iter().zip(replies) {
-            if !engine.accepts_reply(&request.capability) {
+            if !engine.accepts_reply(request.capability()) {
                 continue;
             }
             // The page shows the value that the browser starts with. A guard cannot wait for it.
@@ -592,11 +659,17 @@ fn settle<R: Read>(
 }
 
 fn deliver(engine: &mut CoreEngine, request: &Request, reply: Reply) -> Result<(), Answer> {
-    let verdict = engine.deliver(&request.capability, reply);
+    let reply = match (request, reply) {
+        (Request::Ask(asked), Reply::Response { body, .. }) => {
+            asked.reply(engine.plan(), &body).map_err(Answer::refused)?
+        }
+        (_, reply) => reply,
+    };
+    let verdict = engine.deliver(request.capability(), reply);
     if verdict != Verdict::Accepted {
         return Err(Answer::refused(format!(
             "Reply to {} refused. {verdict:?}",
-            request.target
+            request.target()
         )));
     }
     Ok(())
@@ -609,3 +682,7 @@ mod regressions_tests;
 #[cfg(test)]
 #[path = "request_document_tests.rs"]
 mod interactive_tests;
+
+#[cfg(test)]
+#[path = "request_public_tests.rs"]
+mod public_tests;

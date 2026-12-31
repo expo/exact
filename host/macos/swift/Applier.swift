@@ -755,7 +755,7 @@ extension SessionView {
       if !title.isEmpty, window.title != title { window.title = title }
     }
     syncMacSubtitles(self, snapshot)
-    refreshMacSelectionGroup(self)
+    refreshMacPageSelection(self)
     if retiring.count >= 64 { compactSessionTables(floor: 128) }
     if idleTrim != nil || retiring.count >= 32 || !retiredViews.isEmpty { scheduleMacIdleTrim() }
   }
@@ -1454,7 +1454,6 @@ struct MacUpdateFonts {
 // An app with a heading links the concrete overload.
 @inline(__always) private func headMacText<T>(_: T, _: Snapshot, _: UInt32) {}
 
-@inline(__always) private func refreshMacSelectionGroup<T>(_: T) {}
 @inline(__always) private func refreshSliderLists<T>(_: T, _: Snapshot, _: Set<UInt32>, _: Bool) {}
 @inline(__always) private func applyMacTextShadow<T>(_: T, _: ExactSceneNode, _: Snapshot) {}
 @inline(__always) private func applyMacAccessSet<T>(_: T, _: Snapshot, _: UInt32) {}

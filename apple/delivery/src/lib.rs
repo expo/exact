@@ -634,9 +634,8 @@ fn host_clock() -> Option<u64> {
 /// # Safety
 /// The handle is exclusive, the digest is readable and the callback may
 /// borrow the plan only for the call. It must not reenter the host.
-#[cfg(target_os = "macos")]
 #[no_mangle]
-pub unsafe extern "C" fn exact_delivery_check_mac_plan(
+pub unsafe extern "C" fn exact_delivery_check_plan(
     raw: *mut c_void,
     sequence: u64,
     manifest_hex: *const u8,
@@ -654,14 +653,19 @@ pub unsafe extern "C" fn exact_delivery_check_mac_plan(
     holder
         .perform(|session, _refusals| {
             let store = session.store();
-            let result = store.staged_asset(id, "plan.bin").and_then(|plan| {
+            let name = if cfg!(target_os = "macos") {
+                "plan.bin"
+            } else {
+                "hello.plan"
+            };
+            let result = store.staged_asset(id, name).and_then(|plan| {
                 let bytes = plan.as_ref();
                 if accepts(bytes.as_ptr(), bytes.len()) {
                     return Ok(());
                 }
                 store.reject_staged(id)?;
                 Err(exact_delivery::Error::Envelope(
-                    "the installed Mac app cannot open the update plan".into(),
+                    "the installed app cannot open the update plan".into(),
                 ))
             });
             #[cfg(feature = "refusals")]

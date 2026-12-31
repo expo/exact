@@ -307,6 +307,17 @@ impl ScrollContent {
         Some(())
     }
 
+    /// For rows laid out in place of some of these. They are included next, and then the end of the
+    /// flow. `None` where a row reaches past `edge`, the end of the scrollport: it may be one of
+    /// those replaced.
+    pub(crate) fn without_end(self, edge: U) -> Option<Self> {
+        let [left, top, right, _] = self.bounds;
+        (right <= raw(edge)).then_some(Self {
+            bounds: [left, top, right, i64::MIN],
+            ..Self::default()
+        })
+    }
+
     pub fn shift_block(&mut self, shift: U) {
         let edges = &mut self.bounds;
         edges[1] = edges[1].saturating_add(raw(shift));

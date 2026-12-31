@@ -404,6 +404,10 @@ fn admission_names_a_selection_that_the_engine_does_not_link() {
 #[path = "selection_tests.rs"]
 mod selection_tests;
 
+#[cfg(all(exact_host_appkit, exact_list_text))]
+#[path = "words_tests.rs"]
+mod words_tests;
+
 fn pinned(source: &str, session: u64) -> (Session, SlotId) {
     let mut links = crate::tests::DYNAMIC.in_column(crate::StyleColumn::Ios);
     links.native = Some(&crate::native_tables::NativeTables::UIKIT_TEST);

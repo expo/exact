@@ -634,7 +634,7 @@ fn build_window_fixture(
         links = root.join("Links.swift");
         fs::write(&links, source).unwrap();
     }
-    if let Some((right, wrong)) = buttons::faces::seed(name) {
+    if let Some((right, wrong)) = buttons::faces::seed(name).or_else(|| mail::seed(name)) {
         let source = fs::read_to_string(&links).unwrap();
         assert!(source.contains(right), "{name} seeds nothing");
         links = root.join("Links.swift");
@@ -783,6 +783,7 @@ private let macSendSplitWidth = ";
     }
     if selected.transport {
         compile.arg(ws.join("apple/transport/Carrier.swift"));
+        compile.arg(ws.join("apple/transport/RequestProof.swift"));
     }
     if selected.worker_engine {
         compile.args(["-D", "TEST_WORKER_ENGINE"]);

@@ -682,6 +682,28 @@ Back and Forward within the same document use the reader's saved position instea
 
 On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
 
+Each path argument fills one segment. It cannot be empty, equal `.` or `..`, or contain `/`, `\` or NUL. Pass the original text to `path()`. For example, `"%2F"` becomes `%252F` in the address and comes back as the three characters `%2F`.
+
+If the slash separates two names, give each its own parameter. To keep the whole ID, put it in a query and mark it `identity` so changing the ID starts a new visit.
+
+```contract
+routes nav:
+  home "/"
+  repo "/repo/:owner/:name"
+  note "/note" ?id: string identity
+
+component App:
+  view:
+    column:
+      link "Open project" href=path("repo", "team", "notes")
+      link "Open note" href=path("note", id="team/notes")
+      text top(nav).url
+```
+
+The links open `/repo/team/notes` and `/note?id=team%2Fnotes`. On the note page, `searchParam(top(nav), "id")` returns `"team/notes"`.
+
+`exact check` catches an invalid literal. If an ID from a server cannot fill a path segment, a link that uses it in `href` keeps its label and loses its destination until the ID changes. In an action, a refused `path()` rolls back the action.
+
 ### Step from one item to the next
 
 A "Next" button on a page can change the page in place. Both of these leave the list under the new page:
