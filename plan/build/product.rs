@@ -28,6 +28,8 @@ pub struct Selection {
     pub surface_colors: bool,
     pub restoration_state: bool,
     pub skipped_lists: bool,
+    pub kept_mutations: bool,
+    pub code_shapes: bool,
 }
 
 impl Selection {
@@ -59,6 +61,8 @@ impl Selection {
             surface_colors: links.contains(code_links::SURFACE_COLORS),
             restoration_state: links.contains(code_links::RESTORATION_STATE),
             skipped_lists: links.contains(code_links::SKIPPED_LISTS),
+            kept_mutations: links.contains(code_links::KEPT_MUTATIONS),
+            code_shapes: links.contains(code_links::CODE_SHAPES),
         }
     }
 }
@@ -123,6 +127,15 @@ pub fn selected(plan: &str) -> Selection {
     if selection.skipped_lists {
         println!("cargo:rustc-cfg=exact_skipped_lists");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_kept_mutations)");
+    if selection.kept_mutations {
+        println!("cargo:rustc-cfg=exact_kept_mutations");
+    }
+    // Shapes are read in parts, as pages are.
+    println!("cargo:rustc-check-cfg=cfg(exact_code_shapes)");
+    if selection.code_shapes && !selection.flat {
+        println!("cargo:rustc-cfg=exact_code_shapes");
+    }
     if selection.surface_colors {
         println!("cargo:rustc-cfg=exact_surface_colors");
     }
@@ -151,9 +164,11 @@ fn readers(plan: &str) -> Selection {
         route_results: code.route_results,
         send_keys: code.send_keys,
         skipped_lists: code.skipped_lists,
+        code_shapes: code.code_shapes,
         dials: code.dials,
         surface_colors: false,
         restoration_state: std::env::var_os("CARGO_CFG_EXACT_RESTORATION_STATE").is_some(),
+        kept_mutations: std::env::var_os("CARGO_CFG_EXACT_KEPT_MUTATIONS").is_some(),
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -179,6 +194,7 @@ fn readers(plan: &str) -> Selection {
         let send_keys = general && std::env::var_os("CARGO_CFG_EXACT_NO_SEND_KEYS").is_none();
         let skipped_lists =
             general && std::env::var_os("CARGO_CFG_EXACT_NO_SKIPPED_LISTS").is_none();
+        let code_shapes = general && std::env::var_os("CARGO_CFG_EXACT_NO_CODE_SHAPES").is_none();
         let code = Archive {
             paged: true,
             defaults,
@@ -196,6 +212,7 @@ fn readers(plan: &str) -> Selection {
             shared_answers,
             send_keys,
             skipped_lists,
+            code_shapes,
             shared_derives: true,
             run_room: true,
             font_leading: true,
@@ -214,6 +231,10 @@ fn readers(plan: &str) -> Selection {
         };
         return Selection {
             surface_colors: general,
+            kept_mutations: general
+                && (std::env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+                    || std::env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
+                    || std::env::var_os("CARGO_CFG_EXACT_KEPT_MUTATIONS").is_some()),
             restoration_state: general
                 && (std::env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                     || std::env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()

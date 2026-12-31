@@ -852,6 +852,18 @@ pub(crate) fn check_build(
             Err(vec![sources.resolve(auth_required(name, span))])
         });
     };
+    if let Some(m) = file
+        .components
+        .iter()
+        .flat_map(|c| &c.mutations)
+        .find(|m| m.keep.as_ref().is_some_and(|k| k.owner.is_none()))
+    {
+        return Err(vec![refusal(
+            "type-keep-owner-required",
+            "This app has sign-in. Add `for` with the account's string identity to `keep`.".into(),
+            m.keep.as_ref().unwrap().span,
+        )]);
+    }
     let implicit = auth.secret_grant();
     let implicit = grants::parse(&implicit).expect("the manifest validates the secret grant");
     let explicit = std::cell::LazyCell::new(|| crate::grants::kept_names(root));

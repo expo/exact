@@ -132,7 +132,9 @@ final class SessionView: UIView {
     reply?()
   }
   func platformFont(_ id: UInt32) -> UIFont {
-    UIFont.systemFont(ofSize: CGFloat(snapshot?.font(id) ?? 16))
+    let size = CGFloat(snapshot?.font(id) ?? 16)
+    if snapshot?.styles[id]?.family == 8 { return UIFont(name: "ArialMT", size: size)! }
+    return UIFont.systemFont(ofSize: size)
   }
   func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor {
     UIColor(
@@ -954,6 +956,7 @@ struct TextAreaProbeMain {
     checkNormalizationEvents()
     checkInputMode(window, secure: true)
     checkPromptCommit(window)
+    checkHintSizes(window)
     print("S2_TEXTAREA_SIM_PASSED")
     exit(0)
   }

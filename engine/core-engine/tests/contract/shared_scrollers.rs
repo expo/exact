@@ -22,7 +22,7 @@ fn page(body: &str, first: &str) -> String {
     log = `${{log}}${{id}} `
   view:
     column width=300 height=600:
-      text `${{log}}${{items.length}}`
+      text `${{log}}${{items.length}}` testId="result"
       button "Flip" press=flip testId="flip" appearance="none"
       Feed(end=end):
 {}      Feed(end=!end):
@@ -75,13 +75,15 @@ fn shown(scene: &Snapshot) -> Vec<String> {
     shown
 }
 
-/// What every row of the scene says, in a fixed order and without the numbers of its nodes.
+/// Compare every scene row except the numbers assigned to nodes and plan declarations.
+/// Two copies of a row have distinct sites where two mounts share one.
 fn rows(scene: &Snapshot) -> Vec<String> {
     let numbers = |line: &str| {
         let line = line.trim_end_matches([',', '(', ' ', ':']);
         line.parse::<u32>().is_ok()
             || line.starts_with("generation: ")
             || line.starts_with("node: ")
+            || line.starts_with("site: ")
     };
     let scene = format!("{scene:#?}");
     let lines = scene.lines().map(str::trim).filter(|line| !numbers(line));
@@ -135,7 +137,17 @@ fn a_shared_scroller_draws_its_children_as_a_copied_one_does() {
     };
     let arms = both("list height=70:\n  children\n  view height=1");
     let scroll = "scroll max-height=90:\n  column:\n    children";
+    let delete = r#"for item in items key=item:
+  row delete=pick(item) testId=`del-${item}`:
+    text item"#;
     for (body, first, cells) in [
+        (LIST, delete, true),
+        ("scroll height=90:\n  children", delete, false),
+        (
+            "list height=90 listStyle=\"none\":\n  children",
+            delete,
+            false,
+        ),
         (LIST, ROWS, true),
         (LIST, SWIPES, true),
         (LIST, PLACED, true),
@@ -175,6 +187,15 @@ fn a_shared_scroller_draws_its_children_as_a_copied_one_does() {
                     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
                     assert_eq!(engine.run(), Verdict::Accepted);
                     present(&mut engine, &mut scene);
+                    seen.push(shown(&scene));
+                }
+                if first == delete {
+                    let node = find(&mut engine, "del-y-delete").unwrap();
+                    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                    assert_eq!(engine.run(), Verdict::Accepted);
+                    present(&mut engine, &mut scene);
+                    let result = find(&mut engine, "result").unwrap();
+                    assert_eq!(scene.row::<Text>(result).unwrap().1, "y 4");
                     seen.push(shown(&scene));
                 }
                 if first == ROWS {
@@ -408,27 +429,8 @@ fn a_child_with_a_position_is_checked_at_each_place() {
     }
 }
 
-#[test]
-fn shared_virtual_lists_scroll_independently() {
-    let source = r#"component App:
-  state focus = ""
-  action hear(key: string, event: KeyboardEvent):
-    focus = event.target
-  view:
-    column width=300 height=400 testId="page" keydown=hear:
-      text focus testId="focus"
-      Feed(id="a")
-      Feed(id="b")
-component Feed(id: string):
-  state selected = -1
-  action pick(item: number):
-    selected = item
-  view:
-    list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
-      for item in range(100) key=item:
-        button id=`${id}-${item}` press=pick(item) height=30 appearance="none" testId=`${id}-${item}`:
-          text `${item} ${selected}`
-"#;
+/// Scroll two calls of one body, press and focus in them, and compare each step with copies.
+fn scrolls_apart(source: &str) {
     let [shared, copied] = both_forms(source);
     assert_eq!(missing(&shared), missing(&copied));
     let [ours, theirs] = [&shared, &copied].map(|plan| {
@@ -476,6 +478,81 @@ component Feed(id: string):
     });
     assert_eq!(ours, theirs);
     assert_eq!(shared.component_uses.len(), 2);
+}
+
+#[test]
+fn shared_virtual_lists_scroll_independently() {
+    let source = r#"component App:
+  state focus = ""
+  action hear(key: string, event: KeyboardEvent):
+    focus = event.target
+  view:
+    column width=300 height=400 testId="page" keydown=hear:
+      text focus testId="focus"
+      Feed(id="a")
+      Feed(id="b")
+component Feed(id: string):
+  state selected = -1
+  action pick(item: number):
+    selected = item
+  view:
+    list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
+      for item in range(100) key=item:
+        button id=`${id}-${item}` press=pick(item) height=30 appearance="none" testId=`${id}-${item}`:
+          text `${item} ${selected}`
+"#;
+    scrolls_apart(source);
+}
+
+/// Each call gives the list rows of its own, with their own keys, height and state around them.
+#[test]
+fn shared_virtual_lists_draw_the_rows_of_each_call() {
+    let source = r#"component App:
+  state focus = ""
+  state picked = ""
+  state items = range(60)
+  action hear(key: string, event: KeyboardEvent):
+    focus = event.target
+  action pick(id: string):
+    picked = `${picked}${id} `
+    items = items.filter((item) => item != 2)
+  view:
+    column width=300 height=400 testId="page" keydown=hear:
+      text focus testId="focus"
+      text picked
+      Feed(id="a", title="Inbox"):
+        for item in range(100) key=`mail-${item}`:
+          button id=`a-${item}` press=pick(`a-${item}`) height=30 appearance="none" testId=`a-${item}`:
+            text `${item} of ${items.length}`
+      Feed(id="b", title="Sent"):
+        for item, at in items key=item:
+          row height=30 testId=`row-${item}`:
+            Label(text=`${at}: ${item}`)
+            button id=`b-${item}` press=pick(`b-${item}`) height=24 appearance="none" testId=`b-${item}`:
+              text picked
+component Label(text: string):
+  view:
+    text text
+component Feed(id: string, title: string):
+  slot
+  state opened = 0
+  action open:
+    opened = opened + 1
+  view:
+    column:
+      button press=open appearance="none" testId=`${id}-title`:
+        text `${title} ${opened}`
+      list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
+        children
+"#;
+    scrolls_apart(source);
+    let filling = source.replace(
+        "    column:\n      button press=open",
+        "    column height=120:\n      button press=open",
+    );
+    let filling = filling.replace("testId=id height=90", "testId=id flex=1 min-height=0");
+    assert_ne!(filling, source);
+    scrolls_apart(&filling);
 }
 
 /// A header above each feed and a composer below it change the height that is left for the feed.
@@ -604,5 +681,48 @@ component Feed(id: string, h: {ty}):
         assert_eq!(ours, theirs, "{source}");
         // Each step but the last few changes what the page shows.
         assert!(ours.windows(2).filter(|pair| pair[0] != pair[1]).count() >= 5);
+    }
+}
+
+#[test]
+fn shared_sections_preserve_row_insets_and_separators() {
+    let section = "section:\n          text \"One\"";
+    let mixed = page("list height=90:\n  children", "text \"A\"")
+        .replace("        text \"c\"", &format!("        {section}"))
+        .replace("        text \"d\"", &format!("        {section}"));
+    for style in ["none", "grouped", "inset-grouped", "plain"] {
+        let grouped = format!(
+            r#"component App:
+  view:
+    column:
+      Feed(label="One")
+      Feed(label="Two")
+component Feed(label: string):
+  view:
+    list listStyle="{style}" height=120:
+      section:
+        text label
+        text "Last"
+"#
+        );
+        let source = if style == "none" { &mixed } else { &grouped };
+        let [shared, copied] = both_forms(source);
+        assert_eq!(
+            shared.component_uses.len(),
+            if style == "none" { 4 } else { 2 }
+        );
+        assert_eq!(missing(&shared), missing(&copied));
+        for column in [StyleColumn::Ios, StyleColumn::Web] {
+            let [ours, theirs] = [&shared, &copied].map(|plan| {
+                let mut inputs = host(VIEWPORT);
+                inputs.column = column;
+                let mut engine = exact_core_engine::CoreEngine::new(plan, 1, inputs).unwrap();
+                engine.open("/").unwrap();
+                let mut scene = Snapshot::default();
+                present(&mut engine, &mut scene);
+                (shown(&scene), rows(&scene))
+            });
+            assert_eq!(ours, theirs, "{column:?} {style}");
+        }
     }
 }

@@ -1369,3 +1369,20 @@ fn duplicate_source_names_keep_the_first_declared_request() {
     let set = Set::derive(&plan);
     assert_eq!(set.rows[0].url, "https://x.example/first");
 }
+
+#[test]
+fn a_graphql_fragment_name_does_not_make_a_mutation() {
+    assert!(!exact_plan::launch_set::is_mutation_graphql_document(
+        "{ ...mutation } fragment mutation on Query { id }"
+    ));
+}
+
+#[test]
+fn a_graphql_operation_name_does_not_change_its_kind() {
+    assert!(exact_plan::launch_set::is_mutation_graphql_document(
+        "mutation query { close }"
+    ));
+    assert!(exact_plan::launch_set::is_readonly_graphql_document(
+        "query mutation { item }"
+    ));
+}

@@ -1283,6 +1283,32 @@ mod pickers;
 mod search;
 
 #[test]
+fn placeholder_size_selects_the_field_reader_and_reaches_the_scene() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    for (style, size) in [
+        ("", 0),
+        (":\n      ::placeholder:\n        font-size=16", 16),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    textarea aria-label=\"Notes\" testId=\"note\"{style}\n"
+        );
+        std::fs::write(&path, source).unwrap();
+        let plan = contract::CompileSession::for_target(Some("ios"))
+            .compile_path(&path)
+            .unwrap();
+        let mask = exact_core_plan::native_tables::selection_for_native(&plan, true);
+        assert_eq!(mask & 1 != 0, size != 0);
+        let (_, scene, nodes) = mount(plan, &["note"]);
+        let row = scene.row::<exact_scene::FieldHints>(nodes[0]);
+        assert_eq!(
+            row.map_or(0, |(hint, _)| hint.editor_events >> 9 & 127),
+            size
+        );
+    }
+}
+
+#[test]
 fn grapheme_boundary_keeps_the_utf16_budget_per_field() {
     let plan = contract::compile(r#"component App:
   state draft = ""

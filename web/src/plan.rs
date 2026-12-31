@@ -432,7 +432,7 @@ pub(crate) struct Facts {
     pub(crate) mode_literals: RefCell<BTreeMap<(u32, u32), Option<String>>>,
     pub(crate) mode_tuples: RefCell<BTreeMap<u32, crate::mode::Tuples>>,
     pub(crate) window_pins: OnceCell<bool>,
-    pub(crate) list_windows: OnceCell<BTreeMap<usize, crate::list_window::Window>>,
+    pub(crate) list_windows: OnceCell<crate::list_window::Windows>,
     pub(crate) window_regions: OnceCell<BTreeSet<usize>>,
     pub(crate) outlet_key: OnceCell<Option<exact_plan::Code>>,
     pub(crate) ink_boundaries: OnceCell<Result<Arc<Vec<crate::mode::Ink>>, String>>,
@@ -1200,12 +1200,13 @@ impl<'p> Plan<'p> {
         &self,
         url: &str,
         locale: &exact_plan::LocalesRow,
+        ordinals: bool,
     ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let locale = exact_plan::Value::str(self.str(locale.name));
         let slots: Vec<_> = crate::texts::writes(self)
             .map(|id| (self.str(self.slots[id as usize].name), locale.clone()))
             .collect();
-        self.settle(url, &slots, false)
+        self.settle(url, &slots, ordinals)
     }
 
     fn settle(

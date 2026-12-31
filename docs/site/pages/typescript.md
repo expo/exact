@@ -594,8 +594,12 @@ component App:
       if connection.code != 0:
         text `Connecting again. ${connection.reason}` role="status"
       text `Messages: ${list.length}` testId="messages"
-      button "Send" press=post
+      button "Send" press=post testId="send"
+      if failed(sent):
+        text "Could not send" testId="failure"
 ```
+
+To exercise this app without a deployment, [answer the client in an app test](testing.md#test-a-convex-deployment). You can write from another client, refuse a write or drop the connection before the reply.
 
 - **`client.live(query, args)` follows a query.** If the resource has another shape than the answer, pass a function that converts it, as in `client.live(api.todos.list, {}, (todos) => todos.map(({ _id, text }) => ({ id: _id, text })))`.
 - **`client.mutation(mutation, args)` ends once the lists on screen show the write.** The client sends a write again after a drop, under the same number, so Convex runs it once.
@@ -868,7 +872,7 @@ component App:
     every(250, look)
   view:
     column gap=8 padding=16:
-      input type="file" accept="image/*" change=receive aria-label="Picture"
+      input type="file" accept="image/*" change=receive aria-label="Picture" testId="picture"
       if pending(attached):
         text `Sending ${percent}%` role="status"
       elif failed(attached):
@@ -944,7 +948,7 @@ component App:
       else:
         input value=username input=setUsername autocomplete="username" placeholder="Name" aria-label="Name"
         input type="password" value=password input=setPassword placeholder="Password" aria-label="Password"
-        button "Sign in" press=enter disabled=pending(entered)
+        button "Sign in" press=enter disabled=pending(entered) testId="enter"
         if account.refused == "SESSION_ENDED":
           text "The sign-in ended. Sign in again." role="status"
         elif account.refused == "TOKEN_REFUSED":

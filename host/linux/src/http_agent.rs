@@ -134,7 +134,8 @@ pub(crate) fn agent() -> ureq::Agent {
     configured(config.build())
 }
 
-// Redirects must stay disabled: a later setup failure cannot prove the first request unsent.
+// Automatic redirects would let a later setup failure mark the first request unsent.
+// Only a plain picture follows redirects, one request at a time in `reads::still`.
 // ureq propagates a failed call without replaying it.
 // https://docs.rs/ureq/3.5.2/src/ureq/run.rs.html
 pub(crate) fn configured(config: ureq::config::Config) -> ureq::Agent {

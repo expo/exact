@@ -202,6 +202,7 @@ members = [
     "engine/origin-start",
     "engine/origin-state",
     "engine/list-index",
+    "engine/kept",
     "engine/scroll-placement",
     "store/collection-host",
     "store/conformance",

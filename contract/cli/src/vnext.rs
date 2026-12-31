@@ -680,7 +680,7 @@ fn collect_why_matches(
                 "props": file.prop_names(c).collect::<Vec<_>>(),
                 "injects": c.injects.iter().map(|p| &p.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
                 "provides": c.provides.iter().map(|b| &b.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
-                "states": c.states.iter().map(|b| &b.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
+                "states": c.states.iter().map(|b| &b.name).filter(|n| !dial_word(n) && !n.starts_with("@operation:")).collect::<Vec<_>>(),
                 "derives": c.derives.iter().map(|b| &b.name).filter(|n| !dial_word(n)).collect::<Vec<_>>(),
                 "resources": c.resources.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
                 "mutations": c.mutations.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
@@ -763,7 +763,12 @@ fn collect_why_matches(
                 matches.push(item);
             }
         }
-        for (si, st) in c.states.iter().enumerate() {
+        for (si, st) in c
+            .states
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| !b.name.starts_with("@operation:"))
+        {
             if st.name == query || format!("{}.{}", c.name, st.name) == query {
                 let writers: Vec<String> = c
                     .actions

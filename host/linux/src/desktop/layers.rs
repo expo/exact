@@ -502,7 +502,7 @@ impl Display {
             let mut child = menu.and_then(|n| n.container().first_child());
             while let Some(w) = child {
                 child = w.next_sibling();
-                let Some(button) = w.downcast_ref::<Button>() else {
+                let Some(button) = native::button(&w) else {
                     continue;
                 };
                 if let Some(label) = button.child().and_downcast::<Label>() {
@@ -510,10 +510,10 @@ impl Display {
                     layout.set_width(-1);
                     width = width.max(layout.pixel_size().0 + 24);
                 }
-                buttons.push(button.clone());
+                buttons.push(w.clone());
                 if w.is_sensitive() {
                     items.push((
-                        w.clone(),
+                        button.clone().upcast(),
                         w.accessible_role() == gtk4::AccessibleRole::MenuItem,
                     ));
                 }

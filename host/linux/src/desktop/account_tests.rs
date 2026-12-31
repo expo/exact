@@ -1005,8 +1005,11 @@ fn seeded_collection_commands_expire_with_the_account() {
             ..save
         };
         let key = commands::Chord::authored("Control+S").unwrap();
-        assert!(list.commands.owns(save, Some(&key)));
+        assert!(!list.commands.owns(save, Some(&key)), "an empty draft");
+        send(Action::Presented(list.receipt.id));
         send(Action::Edit(field, 1, "Elm".into()));
+        let typed = wait_for(input, pages, |f| f.commands.owns(save, Some(&key)));
+        send(Action::Presented(typed.receipt.id));
         send(Action::Command(old, Some(key.clone())));
         send(Action::Command(old, None));
         send(Action::Size(520, 440));

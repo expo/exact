@@ -1,5 +1,5 @@
 use super::*;
-use layers::tests::{in_app, Hand};
+use layers::tests::{in_app, labelled, Hand};
 use std::time::Duration;
 
 fn shown(name: &str, source: &str, hand: impl std::future::Future<Output = ()> + 'static) {
@@ -99,6 +99,45 @@ fn tab_finishes_a_column_before_the_next_on_gtk() {
         hand.click("1", "Four").await;
         hand.focused("Right 2").await;
         press(&hand, &[("Tab", "Shown last")]).await;
+        hand.0.close();
+    });
+}
+
+/// A button with `aria-actions` holds the button that has the focus. GTK itself would go from the card
+/// to the control beside it.
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn tab_leaves_a_card_with_actions_for_the_next_in_its_column_on_gtk() {
+    const CARDS: &str = r##"component App:
+  state plays = 0
+  action play:
+    plays = plays + 1
+  view:
+    row gap=8:
+      column width=140:
+        button "First"
+        button press=play aria-actions="share":
+          box width=20 height=20 background-color="#0a62d6"
+          text "Card"
+        button "Below"
+      column width=140:
+        button "Share" id="share" press=play
+        button "Beside" height=80
+"##;
+    let name = "places::tests::tab_leaves_a_card_with_actions_for_the_next_in_its_column_on_gtk";
+    shown(name, CARDS, async {
+        let hand = Hand::opened("First").await;
+        hand.click("1", "First").await;
+        hand.focused("First").await;
+        for (key, next) in [("Tab", "Below"), ("shift+Tab", "First")] {
+            hand.key(key).await;
+            hand.eventually(|window| {
+                let focus = GtkWindowExt::focus(window);
+                focus.is_some_and(|w| w.is::<Button>() && labelled(&w, "Card").is_some())
+            })
+            .await;
+            press(&hand, &[(key, next)]).await;
+        }
         hand.0.close();
     });
 }

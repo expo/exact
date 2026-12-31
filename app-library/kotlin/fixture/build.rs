@@ -82,6 +82,7 @@ fn main() {
         fixture_src.join("NotesUnsafeBench.kt"),
         fixture_src.join("Careless.kt"),
         fixture_src.join("CarelessJvm.kt"),
+        fixture_src.join("Rules.kt"),
     ];
     for src in notes_sources.iter().chain(test_sources.iter()) {
         println!("cargo::rerun-if-changed={}", src.display());

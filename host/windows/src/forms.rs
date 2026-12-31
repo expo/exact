@@ -386,9 +386,7 @@ impl Forms {
         if !fits(&text, several) || text.encode_utf16().count() > limit {
             return Ok(());
         }
-        let meta = host.companion().nodes.get(&node);
-        let prefs = meta.and_then(|m| m.preferences.as_ref());
-        if prefs.is_some_and(|p| p.read_only) {
+        if !host.accepts_text(node) {
             return Ok(());
         }
         form.written(|ledger| ledger.replace(&text));
@@ -438,13 +436,18 @@ impl Forms {
         let node = sent.field.node;
         // An answer that arrived first can have written the field.
         self.read(host);
-        let Some(form) = self
-            .fields
-            .get_mut(&node)
-            .filter(|f| f.field == sent.field && f.ledger.fresh(&sent))
-        else {
+        let form = self.fields.get_mut(&node);
+        let Some(form) = form.filter(|f| f.field == sent.field) else {
             return Ok(());
         };
+        // The page can lock the field while the edit is on its way.
+        if !host.accepts_text(node) {
+            form.ledger.reject(&sent);
+            return Ok(());
+        }
+        if !form.ledger.fresh(&sent) {
+            return Ok(());
+        }
         // The editor keeps the author's limit, which can change before this arrives.
         let several = multiline(host, node);
         if !fits(&sent.text, several) || sent.text.encode_utf16().count() > MOST {

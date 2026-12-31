@@ -622,7 +622,7 @@ fn android_visibility_requires_a_target_on_each_box_sharing_a_transition() {
 }
 
 #[test]
-fn apple_visibility_keyframes_select_the_column_without_a_binding() {
+fn visibility_keyframes_select_the_column_without_a_binding() {
     let source = r#"keyframes fadeAway:
   from opacity=1 visibility="visible"
   to opacity=0 visibility="hidden"
@@ -633,25 +633,104 @@ component Repro:
       text "x" animation="fadeAway 600ms both"
 "#;
     let plan = contract::compile(source).unwrap();
-    assert!(crate::emit_android(&plan).is_err());
+    let plain = contract::compile(
+        &source
+            .replace(" visibility=\"hidden\"", "")
+            .replace(" visibility=\"visible\"", ""),
+    )
+    .unwrap();
+    for query in ["--has-visibility", "--has-reduced-motion"] {
+        assert_eq!(super::answer(&plan, query), Some(true), "{query}");
+        assert_eq!(super::answer(&plain, query), Some(false), "{query}");
+    }
+    let links = crate::emit_android(&plan).unwrap();
+    assert!(links.contains("with_canvas_visibility"));
+    assert!(links.contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
+    assert!(links.contains(exact_plan::code_links::VISIBILITY_MOTION));
+    assert!(links.contains(exact_plan::code_links::LIVE_TIME));
+    assert!(!crate::emit_android(&plain)
+        .unwrap()
+        .contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
     for emit in [crate::emit_uikit, crate::emit_appkit] {
         let links = emit(&plan, false, false, true, false).unwrap();
         assert!(links.contains("with_apple_visibility"));
         assert!(links.contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
-        let plain = contract::compile(
-            &source
-                .replace(" visibility=\"hidden\"", "")
-                .replace(" visibility=\"visible\"", ""),
-        )
-        .unwrap();
         let mut links = emit(&plain, false, false, true, false).unwrap();
         assert!(!links.contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
         crate::enable_plan_updates(&mut links);
         assert!(links.contains(exact_plan::code_links::VISIBILITY_KEYFRAMES));
-        for bad in ["both paused", "both infinite", "both steps(2)"] {
-            let refused = contract::compile(&source.replace("both", bad)).unwrap();
+    }
+    for bad in ["both paused", "both infinite", "both steps(2)"] {
+        let refused = contract::compile(&source.replace("both", bad)).unwrap();
+        for emit in [crate::emit_uikit, crate::emit_appkit] {
             assert!(emit(&refused, false, false, true, false).is_err());
         }
+        assert!(crate::emit_android(&refused).is_err());
     }
-    assert!(!crate::canvas_visibility(&plan));
+    for child in [
+        r#"text "Stays" visibility="visible""#,
+        r#"input aria-label="Name""#,
+    ] {
+        let panel = source.replace(r#"text "x""#, "column");
+        let nested = format!("{}:\n        {child}\n", panel.trim_end());
+        let refused = contract::compile(&nested).unwrap();
+        assert!(crate::emit_android(&refused)
+            .unwrap_err()
+            .contains("visibility"));
+    }
+}
+
+#[test]
+fn android_only_restricts_content_when_a_stop_can_hide_it() {
+    for body in [
+        r#"column animation="stay 600ms both":
+        input aria-label="Name""#,
+        r#"text:
+        text "x" animation="stay 600ms both""#,
+    ] {
+        for stop in ["visible", "hidden"] {
+            let plan = contract::compile(&format!(
+                r#"keyframes stay:
+  from visibility="visible"
+  50% visibility="{stop}"
+  to visibility="visible"
+component App:
+  view:
+    column:
+      {body}
+"#
+            ))
+            .unwrap();
+            let result = crate::emit_android(&plan);
+            if stop == "visible" {
+                result.unwrap();
+            } else {
+                assert!(result.unwrap_err().contains("visibility"));
+            }
+        }
+    }
+}
+
+#[test]
+fn android_refuses_visibility_keyframes_inside_a_drawing() {
+    for part in [
+        r#"rect width=30 height=30 animation="hide 600ms both""#,
+        r#"g animation="hide 600ms both":
+          rect width=30 height=30"#,
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes hide:
+  from visibility="visible"
+  to visibility="hidden"
+component App:
+  view:
+    column:
+      svg width=48 height=48 viewBox="0 0 48 48":
+        {part}
+"#
+        ))
+        .unwrap();
+        let error = crate::emit_android(&plan).unwrap_err();
+        assert!(error.contains("value.style.animation"), "{part}: {error}");
+    }
 }

@@ -34,19 +34,24 @@ impl LateShaper {
     }
 }
 
+/// The metrics of a font as lines use them.
+fn line_metrics(shaper: &mut dyn Shaper, font: FontId) -> FontMetrics {
+    let mut m = shaper.metrics(font);
+    // As a browser does. On a 1x display a fractional height can round down and cut a descender.
+    if cfg!(exact_host_appkit) {
+        for extent in [&mut m.ascent, &mut m.descent, &mut m.line_gap] {
+            *extent = (*extent + 0.5) as u32 as f32;
+        }
+    }
+    m
+}
+
 impl Shaper for LateShaper {
     fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
         self.with_shaper(|s| s.borrow_mut().shape(req))
     }
     fn metrics(&mut self, font: FontId) -> FontMetrics {
-        let mut m = self.with_shaper(|s| s.borrow_mut().metrics(font));
-        // As a browser does. On a 1x display a fractional height can round down and cut a descender.
-        if cfg!(exact_host_appkit) {
-            for extent in [&mut m.ascent, &mut m.descent, &mut m.line_gap] {
-                *extent = (*extent + 0.5) as u32 as f32;
-            }
-        }
-        m
+        self.with_shaper(|s| line_metrics(&mut *s.borrow_mut(), font))
     }
     fn primary(&mut self, style: &FontStyle) -> FontId {
         self.with_shaper(|s| s.borrow_mut().primary(style))
@@ -410,7 +415,7 @@ fn trimmed(shaper: &mut dyn Shaper, style: TextStyle, typo: &TypographyRows) -> 
         return style;
     }
     let font = shaper.primary(&style.font);
-    let metrics = shaper.metrics(font);
+    let metrics = line_metrics(shaper, font);
     let over = match edge {
         2 | 5 => shaper.cap_height(font),
         3 | 6 => metrics.x_height,
