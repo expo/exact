@@ -31,8 +31,16 @@ final class Observe: XCTestCase {
   }
 
   @MainActor func answer(_ button: String) {
-    app.alerts.buttons[button].tap()
+    let choice = app.alerts.buttons[button]
+    XCTAssertTrue(choice.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    choice.tap()
     XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
+    // UIKit can show a gesture lesson after the first shake on a new device.
+    if app.staticTexts["Double-tap with three fingers."].exists {
+      app.buttons["OK"].tap()
+    } else if app.pageIndicators.firstMatch.exists && app.buttons["Continue"].exists {
+      app.buttons["Continue"].tap()
+    }
   }
 
   @MainActor func testShake() {
@@ -49,7 +57,9 @@ final class Observe: XCTestCase {
     answer("Grade again")
     expect("Score 2")
     // The field undoes its own typing.
-    app.textFields["Answer"].tap()
+    let field = app.textFields["Answer"]
+    XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    field.tap()
     app.typeText("ab")
     shake("Undo Typing")
     answer("Undo")
