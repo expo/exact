@@ -315,6 +315,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         })
     }
 
+    /// The first and last rows that a list with `keep-mounted` mounts for its port. A kept row can
+    /// stand apart from them.
+    pub fn port_rows(&self, id: SlotId) -> Option<[SlotId; 2]> {
+        #[cfg(not(exact_list_pins))]
+        {
+            let _ = id;
+            None
+        }
+        #[cfg(exact_list_pins)]
+        {
+            let list = self.list(id)?;
+            list.options.policy.as_ref()?.pins.as_ref()?;
+            let rows = list.window_mounts();
+            Some([rows.first()?.slot?, rows.last()?.slot?])
+        }
+    }
+
     /// The reading row's cumulative displacement across keyed edits and measurements.
     pub fn list_shift(&self, id: SlotId) -> Option<f64> {
         self.list(id).map(|list| list.anchor_shift)

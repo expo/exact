@@ -278,6 +278,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.list_shift(id)
     }
 
+    /// The first and last rows that a list with `keep-mounted` mounts for its port.
+    #[cfg(not(exact_core_no_std))]
+    pub fn port_rows(&self, node: u32) -> Option<[u32; 2]> {
+        let (session, id) = self.mounted_node(node)?;
+        let [first, last] = session
+            .port_rows(id)?
+            .map(|row| self.view.numbers.held(row));
+        first.zip(last).map(Into::into)
+    }
+
     /// Resolve a keyed row in the current scene, including an enclosing row
     /// when the same list occurs more than once. A list on the open screen comes before one on
     /// a covered screen. Returns the list, the top and bottom of the row, and the offsets that

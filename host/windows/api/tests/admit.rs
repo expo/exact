@@ -251,6 +251,7 @@ fn a_list_can_leave_its_rows_to_the_author() {
     for list in [
         "list listStyle=\"none\" gap=8 height=90",
         "list listStyle=\"none\" virtualized=true estimated-item-height=20 height=90",
+        "list listStyle=\"none\" virtualized=true keep-mounted=[4] display=\"flex\" estimated-item-width=20 height=90",
         "list listStyle=\"none\" virtualized=true display=\"flex\" estimated-item-width=20 height=90",
     ] {
         let rows = "for i in range(9) key=i:\n          text `${i}` width=20 height=20";

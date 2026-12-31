@@ -346,6 +346,18 @@ fn has_placement(host: AdmissionHost) -> bool {
     }
 }
 
+/// Whether the host is a window on Linux or Windows.
+fn desktop_window(host: AdmissionHost, links: &crate::Links) -> bool {
+    host == AdmissionHost::Gtk || host == AdmissionHost::Portable && links.windows_display()
+}
+
+/// Whether a list can keep the rows that it names mounted outside its window.
+fn has_pins(host: AdmissionHost, links: &crate::Links) -> bool {
+    cfg!(exact_list_pins)
+        && (matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+            || desktop_window(host, links))
+}
+
 /// Whether this build can window a horizontal list.
 pub const ACROSS: bool = exact_list_index::GAPS;
 
@@ -385,12 +397,9 @@ fn window_gap<'a>(
     end: bool,
 ) -> impl Fn(&BindingsRow) -> Option<&'static str> + 'a {
     let across = runs_across(p, id);
-    #[cfg(not(exact_core_product))]
-    let desktop =
-        host == AdmissionHost::Gtk || host == AdmissionHost::Portable && links.windows_display();
     let presents = match host {
         #[cfg(not(exact_core_product))]
-        _ if desktop => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
+        _ if desktop_window(host, links) => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
         _ => has_placement(host),
     };
     let windows_across = ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()));
@@ -956,7 +965,7 @@ pub(super) fn inspect<const SELECT: u32>(
     let list = n.node_type == NodeType::List as u8;
     let virtualized = list && enabled(p, id);
     if virtualized
-        && (!cfg!(exact_list_pins) || !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
+        && !has_pins(host, &links)
         && bindings(p, id).any(|b| b.is_prop(PropId::KeepMounted))
     {
         count("list.keep-mounted".into(), AdmissionSite::Node(id));
