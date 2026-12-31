@@ -59,7 +59,7 @@ private func sharePagePan(_: some UIScrollView, _: CGPoint, _ hit: UIView?, _: U
 
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
-  var hasClipMask = false, givesList = false
+  var hasClipMask = false
   #if BOX_PAINT && SCROLL
     fileprivate var portBorder: CGFloat = 0
 

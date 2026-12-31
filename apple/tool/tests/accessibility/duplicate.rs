@@ -381,7 +381,6 @@ final class SessionView: UIView {
   }
 }
 
-final class SceneScroll: UIScrollView { var givesList = false }
 final class SceneContent: UIView {
   weak var host: SessionView?
   @available(iOS 17.0, *)
