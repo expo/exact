@@ -788,8 +788,11 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
 {SPLIT_HOST}{{container:exact-split{names}/inline-size;min-inline-size:0}}"
         ));
         if resizable {
+            // A tab's placeholder inherits the host offset. Its children and
+            // the contents of each visit need none of the pane dimensions.
             style.push_str(
-                "[data-route-split-rail]{position:absolute;inset:0;pointer-events:none;z-index:2}\
+                "[data-exact-visit]>*,[data-route-split-empty]>*{--exact-col-offset:initial;--exact-col-width:initial;--exact-detail-offset:initial}\
+[data-route-split-rail]{position:absolute;inset:0;pointer-events:none;z-index:2}\
 [data-route-split-sep]{position:absolute;top:0;bottom:0;inline-size:8px;margin-inline-start:-4px;cursor:col-resize;pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none}\
 [data-route-split-sep]:focus-visible{outline:2px solid currentColor;outline-offset:-2px}",
             );

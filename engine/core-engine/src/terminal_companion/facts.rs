@@ -726,6 +726,45 @@ pub(super) fn button_style(set: Columns<'_>) -> u8 {
     carried::style_index(set, PropId::ButtonStyle, exact_schema::BUTTON_STYLES) as u8
 }
 
+pub(super) fn popover(
+    plan: &Plan,
+    site: u32,
+    row: &TextNode,
+    columns: Columns<'_>,
+    windows: bool,
+) -> Option<Box<terminal_menus::Popover>> {
+    let (target, hide) = menu_action(columns)?;
+    let root = windows && target.is_none();
+    let menu = root && row.properties.has_role_token("menu");
+    let area = plan
+        .node(exact_plan::NodesId(site))
+        .bindings
+        .iter()
+        .find_map(|id| {
+            let binding = plan.binding(id);
+            if !binding.is_style(exact_schema::StyleId::PositionArea) {
+                return None;
+            }
+            exact_schema::PositionArea::from_name(binding.direct_text(plan)?.trim())
+        });
+    Some(Box::new(terminal_menus::Popover {
+        system_menu: menu,
+        panel: (root && !menu && !row.properties.has_role_token("tooltip")).then(|| {
+            terminal_menus::Panel {
+                manual: text(columns, PropId::Popover).as_deref() == Some("manual"),
+                anchored: columns
+                    .is_some_and(|set| set.get(PropId::PositionAnchor as u16).is_some()),
+                default_surface: carried_bool(columns, PropId::DefaultSurface),
+            }
+        }),
+        site,
+        target,
+        hide,
+        anchor: None,
+        area: area.unwrap_or_default(),
+    }))
+}
+
 pub(super) fn menu_action(columns: Columns<'_>) -> Option<(Option<String>, bool)> {
     let set = columns?;
     let text = |key| carried::column_text(set, key);

@@ -187,7 +187,7 @@ fn a_movie_through_generated_calls() {
         .replace("component App:", "component App:\n  state lens = \"\"\n  action report(info: CameraReport):\n    lens = info.settings.facingMode ?? \"unknown\"")
         .replace("  action begin:", "  mutation shot as shape string\n  action capture:\n    send shot = takeStillPhoto()\n  action begin:")
         .replace("press=begin", "press=begin\n      button \"Photo\" press=capture")
-        .replace("column:", "column:\n      camera-view settingschange=report width=320 height=240");
+        .replace("column:", "column:\n      camera-view frameRate=60 settingschange=report width=320 height=240");
     std::fs::write(source, preview).unwrap();
     let plain = dir.path().join("plain");
     stage_package(&app, &plain);
@@ -242,6 +242,8 @@ fn still_camera_links_only_the_view_and_shutter() {
     assert!(!staged.join("MoviePreview.kt").exists());
     assert!(!staged.join("SharedTake.kt").exists());
     assert!(!staged.join("CameraReport.kt").exists());
+    assert!(!preview.contains("frameRate") && !preview.contains("setRate"));
+    assert!(!staged.join("PreviewRate.kt").exists());
     assert!(!staged.join("RecordingFormats.kt").exists());
     assert!(!staged.join("StillPhoto.kt").exists());
     assert!(!staged.join("VideoProvider.kt").exists());
@@ -326,7 +328,7 @@ component App:
     value = next
   view:
     column:
-      camera-preview height=320
+      camera-preview frameRate=60 height=320
       settings-panel height=40 settingschange=update
       text value
 "#,
@@ -334,5 +336,6 @@ component App:
     .unwrap();
     let out = dir.path().join("out");
     stage_package(&app, &out);
+    assert!(out.join("PreviewRate.kt").exists());
     assert!(!out.join("CameraReport.kt").exists());
 }

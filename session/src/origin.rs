@@ -741,13 +741,14 @@ pub(crate) fn rendered(app: &Path, app_id: &str, refused: StartRefused) -> Strin
 /// `.shells/app.json`, which the compile reads in its place, does not count.
 fn authored_id(app: &Path) -> Result<Option<String>, String> {
     let path = app.join("app.json");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+    let mut json: serde_json::Value = match std::fs::read(&path) {
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => serde_json::Value::Null,
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    let json: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    contract::apply_variant(&mut json)?;
     let id = json.pointer("/app/id").and_then(serde_json::Value::as_str);
     Ok(id.filter(|id| !id.is_empty()).map(str::to_owned))
 }
