@@ -96,6 +96,11 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a light title must keep the bar clear at the top",
         ),
         (
+            " && entry.presentation != ScenePresentation.fullscreen.rawValue",
+            "",
+            "a fullscreen page changed its opaque bar",
+        ),
+        (
             "opaque && entry.modal_group != 0",
             "opaque",
             "a page outside a sheet coloured its bar",

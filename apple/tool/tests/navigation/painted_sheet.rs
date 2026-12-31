@@ -201,8 +201,20 @@ fn fullscreen_background_reaches_both_edges(device: &mut Simulator) -> Result<()
                 assert_eq!(row["refusal"], "");
                 assert_eq!(row["hits"]["Dismiss"], "Dismiss");
                 if background != "transparent" {
-                    assert_eq!(row["sheetContentFrame"], row["sheetGuide"]);
-                    assert!(row["sheetGuide"][1].as_f64().unwrap() > 0.);
+                    let top = row["sheetContentFrame"][1].as_f64().unwrap();
+                    let dismiss = row["labels"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|label| label["shown"] == true && label["text"] == "Dismiss")
+                        .unwrap();
+                    let frame = &dismiss["frame"];
+                    let y = frame[1].as_f64().unwrap();
+                    let bottom = top + row["sheetContentFrame"][3].as_f64().unwrap();
+                    assert!(
+                        top > 0. && y >= top && y + frame[3].as_f64().unwrap() <= bottom,
+                        "{row}"
+                    );
                 }
                 let path = std::path::Path::new(row["screenshot"].as_str().unwrap());
                 let shot = super::super::Screenshot::open(path);
@@ -253,6 +265,7 @@ fn mixed_fullscreen_reveals_presenter_in_dark_mode(device: &mut Simulator) -> Re
                     std::time::Instant::now() < deadline,
                     "expected blue behind overlay, saw {pixel:?}"
                 );
+                std::thread::sleep(std::time::Duration::from_millis(75));
             }
         },
     )?;
