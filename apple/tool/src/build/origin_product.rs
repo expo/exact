@@ -313,6 +313,7 @@ pub(super) fn account_archive<'a>(
         touch_facts: hooks.touch_facts,
         context_events: hooks.context_events,
         apple_backdrop: hooks.apple_backdrop,
+        backdrop_colour: hooks.backdrop_colour,
         popover_side: hooks.popover_side,
         popover_anchor: hooks.popover_anchor,
         popover_rect: hooks.popover_rect,
@@ -379,6 +380,9 @@ pub(super) fn command(
     if catalogue != "rust" {
         directory.as_mut_os_string().push(format!("-{catalogue}"));
     }
+    if hooks.account_windows {
+        directory.as_mut_os_string().push("-windows");
+    }
     if hooks.app_modules {
         directory.as_mut_os_string().push("-app-modules");
     }
@@ -399,6 +403,11 @@ pub(super) fn command(
             hooks.apple_backdrop,
             "-apple-backdrop",
             "exact_apple_backdrop",
+        ),
+        (
+            hooks.backdrop_colour,
+            "-backdrop-colour",
+            "exact_backdrop_colour",
         ),
         (hooks.popover_side, "-popover-side", "exact_popover_side"),
         (
@@ -559,6 +568,9 @@ pub(super) fn command(
         args.extend(strings(&["--features", "startup-probe"]));
     }
     args.extend(strings(selected.collection.features()));
+    if hooks.account_windows {
+        args.extend(strings(&["--features", "windows"]));
+    }
     if hooks.app_modules {
         args.extend(strings(&["--features", "app-modules"]));
     }
@@ -648,6 +660,31 @@ pub fn origin_session_links(header: &mut String, swift: &mut String, clock: bool
     }
 }
 
+pub(super) fn navigation(header: &mut String, registry: &mut String, windows: bool) {
+    header.push_str("bool exact_origin_view_back(void *);\n\
+        int32_t exact_origin_view_attach_inspector(void *, uint64_t, ExactContentOwnerId, bool);\n\
+        bool exact_origin_view_traverse(void *, ExactSceneAcknowledgement, uint32_t, uint64_t, uint64_t);\n\
+        bool exact_origin_view_dismiss_modal(void *, uint64_t, uint32_t);\n\
+        int32_t exact_origin_view_set_modal_bounds(void *, uint32_t, float, float);\n\
+        const uint8_t *exact_origin_view_url(void *, size_t *);\n");
+    for entry in [
+        "back",
+        "attach_inspector",
+        "traverse",
+        "dismiss_modal",
+        "set_modal_bounds",
+        "url",
+    ] {
+        registry.push_str(&format!(
+            "let exact_session_{entry} = exact_origin_view_{entry}\n"
+        ));
+    }
+    if windows {
+        header.push_str("void *exact_origin_view_join(void *, uint64_t, float, float, float, ExactStyledMeasure);\n\
+            uint32_t exact_origin_view_take_window_intent(void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *);\n");
+    }
+}
+
 pub(super) fn startup(
     header: &mut String,
     swift: &mut String,
@@ -669,7 +706,7 @@ pub(super) fn startup(
 }
 "#;
     }
-    *swift += r#"@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass { OriginStartup.self }
+    *swift += r#"@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass { originSceneDelegate(OriginStartup.self) }
 @inline(__always) func defersAppSession(_: SessionView.Type) -> Bool { true }
 func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { preconditionFailure("mount a certified origin session") }
 let exact_session_scroll_quiet = exact_origin_view_scroll_quiet

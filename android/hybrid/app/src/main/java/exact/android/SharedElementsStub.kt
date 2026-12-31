@@ -23,6 +23,7 @@ internal object SharedElementsStub {
     fun follow(canvas: ExactCanvasView, renewed: Boolean) {}
     fun without(scene: SceneState, above: Int, beneath: Int, picture: () -> Unit) = picture()
     fun hides(node: SceneNode) = false
+    fun forEachHidden(scene: SceneState, visit: (Int) -> Unit) {}
     fun opacity(id: Int) = 1f
     fun faded(id: Int, transform: GestureController.TransformState?) = transform
     fun drawPicture(canvas: Canvas, node: SceneNode, picture: Bitmap, w: Float, h: Float, density: Float) = false

@@ -199,6 +199,7 @@ pub fn failure_kind_from_wire(kind: u32) -> FailureKind {
         1 => FailureKind::Refused,
         2 => FailureKind::Timeout,
         3 => FailureKind::Decode,
+        4 => FailureKind::Unsent,
         _ => FailureKind::Network,
     }
 }

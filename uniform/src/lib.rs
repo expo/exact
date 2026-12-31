@@ -30,6 +30,7 @@ mod render;
 mod rest;
 mod rows;
 mod rules;
+mod run_boxes;
 mod runs;
 mod said;
 mod shade;
@@ -42,7 +43,7 @@ mod whole;
 mod workers;
 
 pub use again::{Again, Stand, Stood, again};
-pub use atlas::forget_letters;
+pub use atlas::{Lettering, forget_letters};
 pub use border::{Border, Covering, Part as BorderPart, Pattern};
 pub use bytes::Bytes;
 pub use colours::{Colours, Use, in_scene};

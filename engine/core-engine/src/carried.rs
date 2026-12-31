@@ -30,6 +30,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let start = core::mem::replace(read, journal.len());
         journal.get(start..).unwrap_or(journal).to_vec()
     }
+    /// A fixed hint size in logical pixels, absent when the editor sets the size.
+    pub fn placeholder_size(&self, node: u32) -> Option<u8> {
+        let properties = self.properties(node)?;
+        let set = properties.carried()?;
+        column_text(set.as_ref(), PropId::Dataset)?
+            .with_str(exact_core_plan::native_tables::placeholder_size)
+    }
+
     pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
         let reader = self.session.as_ref()?.reader();
         let id = self
@@ -123,7 +131,7 @@ pub(super) fn number(set: &dyn Set, key: PropId) -> Option<f64> {
 /// (LLP 1172.015 E2). A place is 0 where the author wrote none. A total can be 0, and is -1
 /// where the author does not know it.
 #[cfg(any(exact_access_sets, not(exact_core_no_std)))]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WidgetFacts {
     pub position: i32,
     pub size: Option<i32>,
@@ -134,6 +142,9 @@ pub struct WidgetFacts {
     pub multiselectable: Option<bool>,
     pub read_only: Option<bool>,
     pub role_description: Option<String>,
+    /// Only for a window whose host has no native scene.
+    #[cfg(not(exact_core_no_std))]
+    pub spin: Option<Box<SpinFacts>>,
 }
 
 #[cfg(any(exact_access_sets, not(exact_core_no_std)))]
@@ -163,6 +174,8 @@ impl WidgetFacts {
             role_description: column_text(set, PropId::AccessibilityRoleDescription)
                 .and_then(|text| text.try_string().ok())
                 .filter(|text| !text.trim().is_empty()),
+            #[cfg(not(exact_core_no_std))]
+            spin: None,
         };
         (facts != Self::default()).then_some(facts)
     }
@@ -293,6 +306,11 @@ mod payloads;
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 pub(super) use payloads::*;
 
+#[cfg(not(exact_core_no_std))]
+mod spin;
+#[cfg(not(exact_core_no_std))]
+pub use spin::{spin_to, SpinFacts};
+
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 pub(super) fn style_index(set: Option<&dyn Set>, key: PropId, names: &[&str]) -> u32 {
     set.and_then(|s| column_text(s, key))
@@ -391,9 +409,14 @@ fn box_list(p: &exact_core_plan::paint::PaintInputs<'_>) -> Option<(u32, [f32; 6
     if let Some(list) = p.transform_list {
         return Some(match list.matrix {
             BoxMatrix::Affine(m) => (1, m.map(f32::from_bits)),
-            BoxMatrix::Tilt(angle, inverse) => {
-                (2, [angle, inverse, 0, 0, 0, 0].map(f32::from_bits))
-            }
+            BoxMatrix::Tilt {
+                about_x,
+                degrees,
+                inverse,
+            } => (
+                if about_x { 3 } else { 2 },
+                [degrees, inverse, 0, 0, 0, 0].map(f32::from_bits),
+            ),
         });
     }
     p.animations

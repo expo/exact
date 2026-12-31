@@ -121,13 +121,34 @@ struct Runs {
     rooms: Vec<(SlotId, [i32; 2])>,
 }
 
+/// The box that a percentage reads is not known yet, so it counts as nothing.
+#[cfg(exact_run_room)]
+fn room_units(length: crate::style_ir::StyleValue) -> i32 {
+    length.length(0).ok().flatten().unwrap_or(0).max(0)
+}
+
+/// The border and the padding of an element in a paragraph before its texts, and those after them, in
+/// 1/64 points. An image has its width before it.
+#[cfg(exact_run_room)]
+pub fn run_room(kind: LayoutKind, style: &ComputedStyle) -> [[i32; 2]; 2] {
+    if kind == LayoutKind::Image {
+        return [[0, room_units(style.width)], [0; 2]];
+    }
+    let border = style.layout_border();
+    let [left, right] =
+        [3, 1].map(|side| [(border[side] * 64.) as i32, room_units(style.padding[side])]);
+    match style.direction {
+        crate::style_ir::Direction::Rtl => [right, left],
+        _ => [left, right],
+    }
+}
+
 #[cfg(exact_run_room)]
 impl Runs {
     /// Puts the horizontal border and padding of `element` before the first and after the last of
     /// its texts, which are the runs from `start` (CSS 2.2 §8.6). An image is one text with its
     /// own width before it.
     fn pad(&mut self, element: SlotId, start: usize, style: &ComputedStyle, kind: LayoutKind) {
-        use crate::style_ir::{Direction, StyleValue};
         self.rooms.resize(self.list.len(), (element, [0; 2]));
         let own = start..self.list.len();
         let shown = |i: &usize| !self.list[*i].text.is_empty();
@@ -145,43 +166,34 @@ impl Runs {
         let Some((first, last)) = found else {
             return;
         };
-        // The box that a percentage reads is not known yet, so it counts as nothing.
-        let units = |length: StyleValue| length.length(0).ok().flatten().unwrap_or(0).max(0);
-        let border = style.layout_border();
-        let [left, right] =
-            [3, 1].map(|side| units(style.padding[side]) + (border[side] * 64.) as i32);
-        let rtl = style.direction == Direction::Rtl;
-        let (before, after) = match kind {
-            LayoutKind::Image => {
-                // Pango shapes the joiner as a rectangle. Its em is the image height, which an
-                // image has only after its styles.
-                #[cfg(target_os = "linux")]
-                if units(style.height) > 0 {
-                    self.list[first].size = points(units(style.height));
-                }
-                (units(style.width), 0)
-            }
-            _ if rtl => (right, left),
-            _ => (left, right),
-        };
+        // Pango shapes the joiner as a rectangle. Its em is the image height, which an image has only
+        // after its styles.
+        #[cfg(target_os = "linux")]
+        if kind == LayoutKind::Image && room_units(style.height) > 0 {
+            self.list[first].size = points(room_units(style.height));
+        }
+        let [before, after] = run_room(kind, style).map(|[border, padding]| border + padding);
         for (i, side, units) in [(first, 0, before), (last, 1, after)] {
-            self.rooms[i].1[side] += if PLACES_ROOM { units } else { 0 };
+            self.rooms[i].1[side] += if places_room() { units } else { 0 };
             self.list[i].room[side] += points(units);
         }
     }
 }
 
-/// Hosts that measure the room with the text and place it on the same line.
-#[cfg(exact_run_room)]
-const PLACES_ROOM: bool = cfg!(any(
-    test,
-    target_os = "linux",
-    exact_host_appkit,
-    all(
-        target_os = "ios",
-        not(any(exact_apple_canvas, exact_android_canvas))
-    )
-));
+/// Whether the host measures the room with the text and places it on the same line.
+#[cfg(all(exact_run_room, not(test)))]
+fn places_room() -> bool {
+    cfg!(any(
+        target_os = "linux",
+        exact_host_appkit,
+        all(
+            target_os = "ios",
+            not(any(exact_apple_canvas, exact_android_canvas))
+        )
+    ))
+}
+#[cfg(all(exact_run_room, test))]
+use tests::places_room;
 
 /// The text that a host measures for a run with room beside it, in points. Unicode reserves this
 /// character for a program's own use. A line without words gets a joiner without width, so that
@@ -191,10 +203,48 @@ pub(super) fn with_room([before, after]: [f32; 2], mut text: &str) -> String {
     if text.is_empty() {
         text = ["\u{2060}", "\u{FEFF}"][usize::from(cfg!(target_os = "linux"))];
     }
-    if !PLACES_ROOM {
+    if !places_room() {
         return text.into();
     }
     alloc::format!("\u{FDD0}{before} {after}\u{FDD0}{text}")
+}
+
+impl crate::CoreSession {
+    /// Where the elements that `paints` picks stand on the lines of a paragraph, an outer element
+    /// before the ones in it. The list is empty without such an element, or where the host breaks
+    /// the lines.
+    pub fn run_fragments(
+        &self,
+        paragraph: SlotId,
+        paints: &dyn Fn(SlotId) -> bool,
+    ) -> Result<driver::PlacedRuns, CoreFault> {
+        let mut runs = Vec::new();
+        let (layout, driver) = (&self.layout, self.layout_links.driver.as_deref());
+        layout.find_runs(paragraph, paints, &mut None, &mut runs)?;
+        let Some(driver) = driver.filter(|_| !runs.is_empty()) else {
+            return Ok(Default::default());
+        };
+        runs.clear();
+        // An element is around those in it, so the driver also needs the others with room beside them.
+        #[cfg(exact_run_room)]
+        let picks = &|id| paints(id) || layout.has_room(id);
+        #[cfg(not(exact_run_room))]
+        let picks = paints;
+        layout.find_runs(paragraph, picks, &mut Some(0), &mut runs)?;
+        #[cfg_attr(not(exact_run_room), allow(unused_mut))]
+        let mut placed = driver.run_fragments(paragraph, &runs).unwrap_or_default();
+        #[cfg(exact_run_room)]
+        placed.retain(|(id, _)| paints(*id) && layout.is_text(*id));
+        Ok(placed)
+    }
+}
+
+/// A light and a dark colour, and whether anything gives the text a colour. The two colours of a
+/// text that has none can be those of one that is always black.
+type Ink = (u32, u32, bool);
+
+fn ink(style: &ComputedStyle) -> Ink {
+    (style.color, style.dark, style.text.colour())
 }
 
 impl LayoutSeam {
@@ -294,6 +344,17 @@ impl LayoutSeam {
         Ok(row.text.with_str(|text| read(text, &style)))
     }
 
+    #[cfg(exact_run_room)]
+    pub(super) fn has_room(&self, id: SlotId) -> bool {
+        let row = self.rows.get(id);
+        row.is_some_and(|row| run_room(row.kind, &row.style.get()) != [[0; 2]; 2])
+    }
+
+    #[cfg(exact_run_room)]
+    pub(super) fn is_text(&self, id: SlotId) -> bool {
+        self.rows.get(id).is_some_and(|row| is_text_slot(row.kind))
+    }
+
     /// The elements in a paragraph that `paints` picks, in tree order, each with the numbers of its
     /// texts among those that `collect_descendant_runs` finds. `None` for `next` counts no texts,
     /// which reads no Markdown.
@@ -310,7 +371,7 @@ impl LayoutSeam {
             if !makes_runs(row) {
                 continue;
             }
-            let picked = (is_text_slot(row.kind) && paints(child)).then_some(out.len());
+            let picked = paints(child).then_some(out.len());
             if picked.is_some() {
                 out.push((child, next.unwrap_or(0)..0));
             }
@@ -338,7 +399,7 @@ impl LayoutSeam {
     fn collect_descendant_runs(
         &self,
         slot: SlotId,
-        para_color: u32,
+        para_ink: Ink,
         out: &mut Runs,
     ) -> Result<(), CoreFault> {
         let mut cur = self.rows.get(slot).and_then(|r| r.first.get());
@@ -351,10 +412,10 @@ impl LayoutSeam {
                 #[cfg(exact_run_room)]
                 let start = out.list.len();
                 if row.first.is_some() && !row.formatted_time {
-                    self.collect_descendant_runs(child, para_color, out)?;
+                    self.collect_descendant_runs(child, para_ink, out)?;
                 } else if row.kind != LayoutKind::AbsentText {
                     let style = row.style.get();
-                    let color_rgba = if style.color != para_color {
+                    let color_rgba = if ink(&style) != para_ink {
                         style.color
                     } else {
                         0
@@ -463,10 +524,10 @@ impl LayoutSeam {
             }
             return Ok(());
         }
-        let para_color = prow.style.get().color;
+        let para_ink = ink(&prow.style.get());
         let mut runs = Runs::default();
         if prow.first.is_some() && !prow.formatted_time {
-            self.collect_descendant_runs(para, para_color, &mut runs)?;
+            self.collect_descendant_runs(para, para_ink, &mut runs)?;
         }
         #[cfg(exact_run_room)]
         {

@@ -174,8 +174,11 @@ pub(crate) fn runtime(
     // It holds the others, so it comes last.
     let script = select_template(&script, "forgets", forgets);
     let script = crate::events::compact_script(&script);
+    let reader = optional(records, || {
+        crate::events::compact_script(include_str!("web-persist-record.js"))
+    });
     Ok(format!(
-        "const {prefix}PERSIST_SLOTS=[{}];\n{script}",
+        "const {prefix}PERSIST_SLOTS=[{}];\n{reader}{script}",
         rows.join(",")
     ))
 }

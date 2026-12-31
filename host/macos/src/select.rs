@@ -94,6 +94,7 @@ macro_rules! selection_flags {
             pub reader_loads: Vec<usize>,
             pub reader_navigations: Vec<usize>,
             pub reader_taps: Vec<usize>,
+            pub reader_automatic: Vec<usize>,
             pub reader_losses: Vec<usize>,
             pub reader_messages: Vec<usize>,
             pub reader_closes: Vec<usize>,
@@ -170,6 +171,7 @@ macro_rules! selection_flags {
                     reader_loads: crate::reader::listeners($plan, Load),
                     reader_navigations: crate::reader::listeners($plan, Navigate),
                     reader_taps: exact_apple_tool::build::reader::tapped_links($plan),
+                    reader_automatic: exact_apple_tool::build::reader::automatic_links($plan),
                     reader_losses: crate::reader::listeners($plan, Navigateerror),
                     reader_messages: crate::reader::listeners($plan, Message),
                     reader_closes: crate::reader::listeners($plan, Close),
@@ -346,6 +348,7 @@ selection_flags! {
         image_fade: true from exact_core_plan::image_fade(plan),
         box_edges: true from selection::box_edges(plan),
         apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
+        backdrop_colour: true from exact_core_plan::backdrops::names_colour(plan, "macos"),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
         modal_panels: true from selection::modal_panels(plan),
@@ -422,7 +425,7 @@ selection_flags! {
         show_picker: true from exact_core_plan::uses_show_picker(plan),
         file_picker: true from selection::native(plan, "File"),
         file_folders: true from exact_core_plan::folder_input(plan),
-        file_photos: true from exact_core_plan::photo_inputs(plan),
+        file_photos: true from exact_core_plan::photo_inputs(plan, false),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
         file_error: true [hint] from exact_core_plan::file_inputs(plan)
@@ -508,6 +511,7 @@ selection_flags! {
         reveal_following: true from !plan.reveal_actions().is_empty(),
         scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop])
             || exact_core_plan::lists::has_scroll_from_end(plan),
+        smooth_positions: true derived(base.scroll_positions && has_style(plan, StyleId::ScrollBehavior)),
         scroll_geometry: true [hint] from selection::geometry_scroll(plan),
         // A reveal that names an action is answered even where nothing scrolls.
         scroll: true => "macosHasScroll" from selection::native(plan, "Scroll")
@@ -1311,6 +1315,7 @@ pub(crate) fn select_with_modules(
     s.archive_plan.title_segments &= s.native_hints;
     // The row, its reader and the drawing file need the dialog host and the native tables.
     s.archive_plan.apple_backdrop &= s.dialogs && s.native_hints;
+    s.archive_plan.backdrop_colour &= s.archive_plan.apple_backdrop;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
         s.nav_chrome = controls.action

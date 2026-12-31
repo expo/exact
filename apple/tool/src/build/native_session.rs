@@ -444,6 +444,7 @@ impl Host {
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
         self.hooks.select_event_fields(plan, false);
         self.hooks.box_transforms = exact_core_link::plan_uses_box_lists(plan);
+        self.hooks.box_tilts = exact_core_link::plan_uses_box_tilts(plan);
         self.hooks.list_transitions =
             self.hooks.box_transforms && exact_core_plan::presentation::uses_list_transition(plan);
         let mut sources = Vec::new();
@@ -468,6 +469,8 @@ impl Host {
         }
 
         let hooks = &mut self.hooks;
+        hooks.backdrop_colour =
+            hooks.apple_backdrop && exact_core_plan::backdrops::names_colour(plan, "ios");
         hooks.layout_pan = swift_hooks::layout_pan(plan).or(hooks.layout_pan);
         hooks.tap_positions = plan.uses_tap_positions();
         // An embedded host can receive its first swipe after the seed plan.
@@ -562,6 +565,7 @@ impl Host {
                 (commands.share_files, "exact_share_files"),
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
+                (hooks.backdrop_colour, "exact_backdrop_colour"),
                 (hooks.box_transforms, "exact_box_transforms"),
                 (hooks.list_transitions, "exact_list_transitions"),
                 (hooks.popover_side, "exact_popover_side"),
@@ -625,6 +629,7 @@ impl Host {
         let vertical = selection::vertical_text(plan);
         if hooks.box_transforms {
             files.group("transform", &["BoxList", "ListHit"]);
+            files.swift(hooks.box_tilts, "tilt/BoxTilt");
             files.swift(hooks.list_transitions, "transform/ListTransition");
         }
         let display_corner = exact_core_plan::uses_display_corner(plan);

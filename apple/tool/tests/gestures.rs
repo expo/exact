@@ -338,6 +338,7 @@ fn drag_test_on(
     let product = build::build_app_core_from(options, app, &source)?;
     let observer = concat!(
         include_str!("gestures/Drags.swift"),
+        include_str!("gestures/TouchDirections.swift"),
         include_str!("gestures/RowGrip.swift"),
         include_str!("gestures/ListModifiers.swift")
     )
@@ -620,4 +621,48 @@ fn apple_gestures_commit_and_two_way_sync_in_uikit() -> Result<()> {
     eprintln!("UIKit gestures XCTest: {:.2?}", started.elapsed());
     result?;
     deleted
+}
+
+#[test]
+#[ignore = "measures a dragged card on an owned iPhone and iPad"]
+fn tilt_in_a_list() -> Result<()> {
+    use exact_apple_tool::simulator::simctl;
+    let source = root().join("apple/tool/tests/gestures/tilt/app.contract");
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "tilt-list",
+        &source,
+    )?;
+    let observer = concat!(
+        include_str!("gestures/Drags.swift"),
+        include_str!("gestures/tilt/Observe.swift")
+    )
+    .replace("PRODUCT_IDENTIFIER", &product.identifier);
+    for create in [Simulator::fresh_named, Simulator::pad] {
+        let mut device = create(&format!("f3-tilt-box-ios-lists-{}", std::process::id()))?;
+        device.install(&product)?;
+        for (setting, label) in [("NO", "Full"), ("YES", "Reduced")] {
+            simctl(&[
+                "spawn",
+                &device.id,
+                "defaults",
+                "write",
+                "com.apple.Accessibility",
+                "ReduceMotionEnabled",
+                "-bool",
+                setting,
+            ])?;
+            ui::run_xctest(
+                &device,
+                "testTilt",
+                &observer.replace("MOTION_SETTING", label),
+            )?;
+        }
+        device.delete()?;
+    }
+    Ok(())
 }

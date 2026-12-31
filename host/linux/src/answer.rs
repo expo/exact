@@ -50,6 +50,13 @@ pub(crate) struct Read {
 }
 
 impl Mail {
+    #[cfg(feature = "reminder-clicks")]
+    pub(crate) fn launch_clicks(mail: &[Self]) -> usize {
+        mail.iter()
+            .filter(|m| matches!(m, Self::Reminder(_) | Self::ReminderClick(_)))
+            .count()
+    }
+
     fn streamed(&self) -> bool {
         #[cfg(feature = "event-streams")]
         if let Self::Streamed(..) = self {
@@ -128,7 +135,7 @@ impl Mailbox {
         held(&self.mail).push(mail);
     }
 
-    #[cfg(any(feature = "app-code", feature = "data-actor"))]
+    #[cfg(any(feature = "app-code", feature = "data-actor", feature = "services"))]
     pub(crate) fn wake(&self) {
         if let Some(wake) = held(&self.wake).as_ref() {
             wake();
@@ -350,10 +357,18 @@ const _: fn() = || {
 fn a_reminder_click_alone_has_the_press() {
     let mail = Mailbox::default();
     mail.put(Mail::Typed(None));
+    mail.put(Mail::Reminder(None));
     mail.put(Mail::ReminderClick(Box::new(serde_json::Value::Null)));
     mail.put(Mail::Typed(None));
-    assert!(matches!(&mail.take(true)[..], [Mail::Typed(None)]));
-    assert!(matches!(&mail.take(true)[..], [Mail::ReminderClick(_)]));
+    let first = mail.take(true);
+    assert!(matches!(
+        &first[..],
+        [Mail::Typed(None), Mail::Reminder(None)]
+    ));
+    assert_eq!(Mail::launch_clicks(&first), 1);
+    let next = mail.take(true);
+    assert!(matches!(&next[..], [Mail::ReminderClick(_)]));
+    assert_eq!(Mail::launch_clicks(&next), 1);
     assert!(matches!(&mail.take(true)[..], [Mail::Typed(None)]));
 }
 

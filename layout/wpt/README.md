@@ -15,12 +15,12 @@ git -C "$EXACT_WPT_DIR" remote add wpt https://github.com/web-platform-tests/wpt
 git -C "$EXACT_WPT_DIR" fetch --depth=1 --filter=blob:none wpt "$(head -n 1 layout/wpt/manifest.txt)"
 git -C "$EXACT_WPT_DIR" sparse-checkout set resources fonts css/support css/CSS2 \
     css/css-flexbox css/css-grid css/css-sizing css/css-position css/css-align \
-    css/css-box css/css-display css/css-values css/css-text css/css-anchor-position
+    css/css-box css/css-display css/css-values css/css-text css/css-anchor-position css/css-multicol
 git -C "$EXACT_WPT_DIR" checkout --detach FETCH_HEAD
 ```
 
 To extend a sparse checkout at the same revision, run
-`git -C "$EXACT_WPT_DIR" sparse-checkout add css/css-text css/css-anchor-position`.
+`git -C "$EXACT_WPT_DIR" sparse-checkout add css/css-text css/css-anchor-position css/css-multicol`.
 
 The manifest pins the Git commit and SHA-256 of every selected file. For
 each file in bytewise path order, the digest reads the UTF-8 relative path,
@@ -230,6 +230,9 @@ refuse lost matches by name, and the ordinary replay names new matches.
   overflow. With `content-visibility: hidden` the box skips those contents.
   See [intrinsic sizing](containment.md) for blocks, controls, columns,
   flex items and replaced elements.
+- **[Balanced columns](containment.md#balanced-columns).** Keep each
+  size-contained block whole. Check the height of the column set and
+  local offsets of blocks separated by forced column breaks.
 - **Empty controls.** A default text `input`, `textarea` or `button` can be
   measured alone in a fixed-size, top-aligned inline block directly inside
   an unstyled body. Both sizes and their limits must use pixels or `stretch`,

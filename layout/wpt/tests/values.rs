@@ -584,6 +584,7 @@ pub fn expand(name: &str, value: &str) -> Result<Declarations, String> {
         "font" => out = font_parts(value).ok_or_else(bad)?,
         "columns" => {
             let (width, count) = match seq.as_slice() {
+                [count] if column_count(count) => ("auto", *count),
                 [a, b] if column_width(a) && column_count(b) => (*a, *b),
                 [a, b] if column_count(a) && column_width(b) => (*b, *a),
                 _ => return Err(bad()),
@@ -877,8 +878,9 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
             true
         }
         "margin-trim" => margin_trim(value).is_ok(),
-        "column-width" => column_width(value),
+        "column-width" => value == "auto" || column_width(value),
         "column-count" => column_count(value),
+        "break-after" => value == "column",
         "contain" => matches!(value, "none" | "size" | "strict"),
         "content-visibility" => value == "hidden",
         "contain-intrinsic-width" | "contain-intrinsic-height" => {
@@ -967,6 +969,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
             value == "normal" || number(value).is_some_and(|n| n >= 0.) || dim(value, false)
         }
         "white-space" => one_of(value, "normal nowrap pre pre-wrap pre-line break-spaces"),
+        "text-wrap-mode" => one_of(value, "wrap nowrap"),
         "unicode-bidi" => one_of(
             value,
             "normal embed isolate bidi-override isolate-override plaintext",

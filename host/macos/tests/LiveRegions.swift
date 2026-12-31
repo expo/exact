@@ -9,6 +9,7 @@ struct Revision {
   var roles: [Role] = []
 }
 final class SessionView: NSView {
+  let assistance = (voiceOver: false, switchControl: false)
   var snapshot: Snapshot?
   var closed: UInt32?
   var modal: UInt32?

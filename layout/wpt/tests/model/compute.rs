@@ -208,6 +208,20 @@ pub(super) fn compute(
             .or_else(|| parent.map(|style| style.text_align))
             .filter(|align| name != "table" || !align.legacy())
             .unwrap_or(TextAlign::Start);
+        if get("text-wrap-mode").is_some()
+            && (display != Display::InlineBlock
+                || get("white-space").is_some()
+                || element.children.is_empty()
+                || !element.children.iter().all(|child| match child {
+                    Child::Element(i) => {
+                        let child = &doc.elements[*i];
+                        child.name == "img" && !child.attrs.contains_key("src")
+                    }
+                    Child::Text(_) => false,
+                }))
+        {
+            return Err("text-wrap-mode".into());
+        }
         let hidden = display == Display::None || parent.is_some_and(|p| p.hidden);
         let mut css = String::new();
         let mut emit = |name: &str, value: &str| {
@@ -314,8 +328,12 @@ pub(super) fn compute(
             Display::Block | Display::FlowRoot | Display::InlineBlock
         );
         let in_flow_flex_item = flex_parent && !positioned && display != Display::None;
-        let size_containment =
-            containment::resolve(&rules, display, in_flow_flex_item, intrinsic_box)?;
+        let column_part = columns::part(parent, &rules)?;
+        let size_containment = if column_part.is_some() {
+            (get("contain") == Some("size")).then(SizeContainment::default)
+        } else {
+            containment::resolve(&rules, display, in_flow_flex_item, intrinsic_box)?
+        };
         let flex_column = matches!(get("flex-direction"), Some("column" | "column-reverse"));
         for (name, value) in &rules {
             if name == "anchor-name" || value.starts_with("anchor-size(") {
@@ -584,7 +602,9 @@ pub(super) fn compute(
                         _ => position.to_owned(),
                     }
                 }
-                "flex-grow" | "flex-shrink" | "order" | "aspect-ratio" => value.clone(),
+                "flex-grow" | "flex-shrink" | "order" | "aspect-ratio" | "text-wrap-mode" => {
+                    value.clone()
+                }
                 "top" | "right" | "bottom" | "left" => units.translate_length(value, true)?,
                 _ if name.starts_with("margin-") => units.translate_length(value, true)?,
                 // An absolutely positioned box has a definite percentage
@@ -693,6 +713,7 @@ pub(super) fn compute(
             hypothetical_inline: hypothetical_inline.is_some(),
             margin_trim,
             size_containment,
+            column_part,
             flex_item_keywords,
             basis_keyword,
             size_keywords,

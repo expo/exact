@@ -1,13 +1,15 @@
-//! One connection to the address admitted by the HTTP carrier.
-use std::io::{Read, Write};
+//! Only one of the checked connections carries the request.
+use socket2::{Domain, Socket, Type};
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::{fd::AsRawFd, unix::net::UnixStream};
+use std::time::{Duration, Instant};
 
-pub(super) fn listen(scheme: &str, host: &str, ip: IpAddr) -> std::io::Result<(TcpListener, bool)> {
+pub(super) fn listen(scheme: &str, host: &str, ip: IpAddr) -> io::Result<(TcpListener, bool)> {
     let host = host.trim_end_matches('.');
     let plain = scheme == "http";
     if !plain && cfg!(target_os = "macos") && host == "localhost" {
-        return Err(std::io::Error::other(
+        return Err(io::Error::other(
             "For HTTPS to localhost on macOS, grant and use a loopback IP",
         ));
     }
@@ -23,32 +25,110 @@ pub(super) fn listen(scheme: &str, host: &str, ip: IpAddr) -> std::io::Result<(T
     Ok((TcpListener::bind((bind, 0))?, direct))
 }
 
-pub(super) fn wait(socket: &impl AsRawFd, events: i16, stop: &UnixStream) -> std::io::Result<()> {
-    let poll = |fd, events| libc::pollfd {
-        fd,
+fn descriptor(socket: &impl AsRawFd, events: i16) -> libc::pollfd {
+    libc::pollfd {
+        fd: socket.as_raw_fd(),
         events,
         revents: 0,
-    };
-    let mut fds = [
-        poll(socket.as_raw_fd(), events),
-        poll(stop.as_raw_fd(), libc::POLLIN),
-    ];
-    // Both descriptors stay borrowed until poll returns. Cancellation wins a tie.
-    let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, 30_000) };
-    if ready > 0 && fds[1].revents == 0 {
+    }
+}
+
+// The first descriptor is always cancellation. It wins a tie.
+fn poll(fds: &mut [libc::pollfd], timeout: Duration) -> io::Result<bool> {
+    let millis = timeout.as_millis().max(1) as i32;
+    // All descriptors stay borrowed until poll returns.
+    let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, millis) };
+    if ready < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if fds[0].revents != 0 {
+        return Err(io::Error::other("HTTP relay interrupted"));
+    }
+    Ok(ready > 0)
+}
+
+const LIMIT: Duration = Duration::from_secs(30);
+
+pub(super) fn wait(socket: &impl AsRawFd, events: i16, stop: &UnixStream) -> io::Result<()> {
+    let mut fds = [descriptor(stop, libc::POLLIN), descriptor(socket, events)];
+    if poll(&mut fds, LIMIT)? {
         Ok(())
     } else {
-        Err(std::io::Error::other("HTTP relay interrupted"))
+        Err(io::ErrorKind::TimedOut.into())
+    }
+}
+
+fn start(target: SocketAddr) -> io::Result<Socket> {
+    let socket = Socket::new(Domain::for_address(target), Type::STREAM, None)?;
+    socket.set_nonblocking(true)?;
+    match socket.connect(&target.into()) {
+        Ok(()) => Ok(socket),
+        Err(e) if e.raw_os_error() == Some(libc::EINPROGRESS) => Ok(socket),
+        Err(e) => Err(e),
+    }
+}
+
+// Stagger TCP attempts under one deadline (RFC 8305 §5). Dropping the rest
+// before returning the winner keeps even a POST out of every other socket.
+fn connect(targets: &[SocketAddr], stop: &UnixStream) -> io::Result<TcpStream> {
+    let mut next = targets.iter();
+    let mut pending = Vec::new();
+    let mut fds = vec![descriptor(stop, libc::POLLIN)];
+    let mut due = Instant::now();
+    let deadline = due + LIMIT;
+    let mut last = io::ErrorKind::InvalidInput.into();
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        if now >= due {
+            if let Some(&target) = next.next() {
+                match start(target) {
+                    Ok(socket) => {
+                        pending.push(socket);
+                        due = now + Duration::from_millis(250);
+                    }
+                    Err(e) => {
+                        last = e;
+                        due = now + Duration::from_millis(10);
+                    }
+                }
+            }
+        }
+        if next.len() == 0 {
+            if pending.is_empty() {
+                return Err(last);
+            }
+            due = deadline;
+        }
+        fds.truncate(1);
+        fds.extend(pending.iter().map(|s| descriptor(s, libc::POLLOUT)));
+        if !poll(&mut fds, due.min(deadline).saturating_duration_since(now))? {
+            continue;
+        }
+        for i in (0..pending.len()).rev() {
+            if fds[i + 1].revents == 0 {
+                continue;
+            }
+            let socket = pending.remove(i);
+            if let Some(e) = socket.take_error()? {
+                last = e;
+                due = due.min(Instant::now() + Duration::from_millis(10));
+            } else {
+                socket.set_nonblocking(false)?;
+                return Ok(socket.into());
+            }
+        }
     }
 }
 
 pub(super) fn forward(
     listener: TcpListener,
-    target: SocketAddr,
+    targets: &[SocketAddr],
     direct: bool,
     stop: UnixStream,
-) -> std::io::Result<()> {
-    use socket2::{Domain, Socket, Type};
+) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     wait(&listener, libc::POLLIN, &stop)?;
     let (mut client, _) = listener.accept()?;
@@ -57,19 +137,7 @@ pub(super) fn forward(
     if !direct {
         handshake(&mut client, &stop)?;
     }
-    let socket = Socket::new(Domain::for_address(target), Type::STREAM, None)?;
-    socket.set_nonblocking(true)?;
-    if let Err(error) = socket.connect(&target.into()) {
-        if error.raw_os_error() != Some(libc::EINPROGRESS) {
-            return Err(error);
-        }
-        wait(&socket, libc::POLLOUT, &stop)?;
-        if let Some(error) = socket.take_error()? {
-            return Err(error);
-        }
-    }
-    socket.set_nonblocking(false)?;
-    let upstream: TcpStream = socket.into();
+    let upstream = connect(targets, &stop)?;
     if !direct {
         client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])?;
     }
@@ -80,32 +148,32 @@ pub(super) fn forward(
 }
 
 // Consume the SOCKS5 destination (RFC 1928). Only the carrier chooses the peer.
-fn handshake(client: &mut TcpStream, stop: &UnixStream) -> std::io::Result<()> {
+fn handshake(client: &mut TcpStream, stop: &UnixStream) -> io::Result<()> {
     let byte = || {
         wait(client, libc::POLLIN, stop)?;
         let mut b = [0];
         (&*client).read_exact(&mut b)?;
-        Ok::<_, std::io::Error>(b[0])
+        Ok::<_, io::Error>(b[0])
     };
     if byte()? != 5 {
-        return Err(std::io::ErrorKind::InvalidData.into());
+        return Err(io::ErrorKind::InvalidData.into());
     }
     let mut anonymous = false;
     for _ in 0..byte()? {
         anonymous |= byte()? == 0;
     }
     if !anonymous {
-        return Err(std::io::ErrorKind::InvalidData.into());
+        return Err(io::ErrorKind::InvalidData.into());
     }
     (&*client).write_all(&[5, 0])?;
     if [byte()?, byte()?, byte()?] != [5, 1, 0] {
-        return Err(std::io::ErrorKind::InvalidData.into());
+        return Err(io::ErrorKind::InvalidData.into());
     }
     let address: usize = match byte()? {
         1 => 4,
         4 => 16,
         3 => byte()?.into(),
-        _ => return Err(std::io::ErrorKind::InvalidData.into()),
+        _ => return Err(io::ErrorKind::InvalidData.into()),
     };
     for _ in 0..address + 2 {
         byte()?;
@@ -115,7 +183,7 @@ fn handshake(client: &mut TcpStream, stop: &UnixStream) -> std::io::Result<()> {
 
 /// Either direction ending ends the hop: URLSession closes its side when the task ends.
 fn copy_then_close(mut from: TcpStream, mut to: TcpStream) {
-    let _ = std::io::copy(&mut from, &mut to);
+    let _ = io::copy(&mut from, &mut to);
     let _ = from.shutdown(Shutdown::Both);
     let _ = to.shutdown(Shutdown::Both);
 }

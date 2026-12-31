@@ -306,6 +306,16 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if clock(app, plan) {
         protocol.push_str("-clock");
     }
+    if super::frames::decides(plan) {
+        protocol.push_str("-decides");
+    }
+    if plan
+        .nodes
+        .iter()
+        .any(|node| exact_core_link::reader::reports_all(plan, &node))
+    {
+        protocol.push_str("-automatic");
+    }
     protocol
 }
 
@@ -535,6 +545,16 @@ impl Provider {
         }
     }
 
+    /// Whether the presenter keeps the client of `dataActor` for its window.
+    #[cfg(feature = "data-actor")]
+    pub fn keeps_client(self) -> bool {
+        #[cfg(feature = "providers")]
+        if self == Self::Providers {
+            return true;
+        }
+        matches!(self, Self::ScriptActor | Self::OriginScriptActor)
+    }
+
     /// Whether the presenter links an outbound HTTP client for app code or `app.ts`.
     #[cfg(any(feature = "script", feature = "app-code"))]
     pub fn app_http(self) -> bool {
@@ -545,7 +565,7 @@ impl Provider {
             | Self::MotionWindow(MotionWindow::ScriptHttp)
             | Self::DataTransfer(DataWindow::ScriptHttp) => true,
             #[cfg(feature = "data-actor")]
-            Self::ScriptActor => true,
+            Self::ScriptActor | Self::OriginScriptActor => true,
             #[cfg(feature = "app-code")]
             Self::AppCodeHttp => true,
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -605,6 +625,8 @@ impl Provider {
             Self::ScriptHttp => Self::Script,
             #[cfg(feature = "data-actor")]
             Self::ScriptActor => Self::Script,
+            #[cfg(feature = "data-actor")]
+            Self::OriginScriptActor => Self::Origin,
             #[cfg(feature = "app-code")]
             Self::AppCodeHttp => Self::AppCode,
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -793,6 +815,8 @@ impl Provider {
             Self::ScriptHttp => "script-http-v1",
             #[cfg(feature = "data-actor")]
             Self::ScriptActor => "script-actor-v1",
+            #[cfg(feature = "data-actor")]
+            Self::OriginScriptActor => "origin-script-actor-v1",
             #[cfg(feature = "app-code")]
             Self::AppCode => "app-code-v1",
             #[cfg(feature = "app-code")]
@@ -870,6 +894,8 @@ impl Provider {
             Self::ScriptHttp => "exact-linux-script-http",
             #[cfg(feature = "data-actor")]
             Self::ScriptActor => "exact-linux-script-actor",
+            #[cfg(feature = "data-actor")]
+            Self::OriginScriptActor => "exact-linux-origin-script-actor",
             #[cfg(feature = "app-code")]
             Self::AppCode => "exact-linux-app-code",
             #[cfg(feature = "app-code")]
@@ -940,16 +966,16 @@ impl App {
             Some(Payload::Queries(_)) => return live::provider(self, plan),
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
+                #[cfg(feature = "data-actor")]
+                if !self.data_actor.is_empty() {
+                    return Provider::ScriptActor;
+                }
                 #[cfg(feature = "app-code")]
                 if let Some(code) = &self.app_code {
                     return match code.http || super::script::sends(module) {
                         true => Provider::ScriptAppCodeHttp,
                         false => Provider::ScriptAppCode,
                     };
-                }
-                #[cfg(feature = "data-actor")]
-                if !self.data_actor.is_empty() {
-                    return Provider::ScriptActor;
                 }
                 let motion = interactions(plan, false).motion;
                 let window = match super::script::sends(module) {
@@ -965,10 +991,14 @@ impl App {
             }
             #[cfg(feature = "script")]
             Some(Payload::DeviceScript(_, module)) => {
+                #[cfg(feature = "data-actor")]
+                if !self.data_actor.is_empty() {
+                    return Provider::OriginScriptActor;
+                }
                 return match super::script::sends(module) {
                     true => Provider::OriginScriptHttp,
                     false => Provider::OriginScript,
-                }
+                };
             }
             Some(Payload::Device(_)) if super::motion::used(plan) => {
                 return MotionWindow::Origin.presenter(true)

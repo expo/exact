@@ -59,13 +59,21 @@ pub fn hears_pan(plan: &Plan) -> bool {
 
 /// A native pan reads its dataset when a condition or a start band governs recognition.
 pub fn conditional_pan(plan: &Plan) -> bool {
-    ["exact-pan", "exact-pan-start"].into_iter().any(|key| {
-        plan.strings.iter().any(|s| s == key)
-            && crate::native_tables::listeners(plan, EventKind::Pan).any(|(_, node)| {
-                dataset_key::<false>(plan, &node, key, None) != Some(DatasetKey::Absent)
-            })
-    })
+    let reads = |node: &NodesRow, key| {
+        dataset_key::<false>(plan, node, key, None) != Some(DatasetKey::Absent)
+    };
+    hears_pan(plan)
+        && (plan.strings.iter().any(|s| s == "exact-pan")
+            && crate::native_tables::listeners(plan, EventKind::Pan)
+                .any(|(_, node)| reads(&node, "exact-pan"))
+            || plan.strings.iter().any(|s| s == PAN_START)
+                && plan.nodes.iter().any(|node| reads(&node, PAN_START)))
 }
+
+const PAN_START: &str = "exact-pan-start";
+
+/// The bits of [`pan_start`] for `none`: a side without a length.
+pub const PAN_STOP: u32 = 1 << 6;
 
 pub(crate) fn owns_drag(plan: &Plan, node: &NodesRow) -> bool {
     may_have_gesture(plan, node)
@@ -822,6 +830,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     let selection = crate::uses_selection_group(plan, uikit);
     let grouped = host == AdmissionHost::UIKit && has_grouped_rows(plan);
     let canvas = host.presenter() == AdmissionHost::AndroidCanvas;
+    let stops_pan = hears_pan(plan) && plan.strings.iter().any(|s| s == PAN_START);
     let mut photos = Vec::new();
     for (i, node) in plan.nodes.iter().enumerate() {
         // A part of a drawing has no box to present.
@@ -955,6 +964,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             if hears(EventKind::Pancancel) {
                 row.touch |= 16;
             }
+        } else if stops_pan
+            && dataset_key::<false>(plan, &node, PAN_START, None) != Some(DatasetKey::Absent)
+        {
+            // The engine reads whether the value is `none` now.
+            row.touch |= PAN_STOP;
         }
         if selection {
             let id = NodesId(i as u32);
@@ -1255,12 +1269,15 @@ fn pan_policy(open: u32) -> u32 {
 }
 
 /// Bits 6 and 7 of the transform's touch policy name the physical side. The high
-/// 22 bits carry a positive length rounded to 14 fraction bits. Zero means auto.
+/// 22 bits carry a positive length rounded to 14 fraction bits. Zero means auto. Bit 6 without a
+/// length is `none`: a pan around the element does not start in it.
 pub fn pan_start(dataset: &str, rtl: bool) -> u32 {
-    let Some(value) = exact_core_eval::native_props::string_property(dataset, "exact-pan-start")
-    else {
+    let Some(value) = exact_core_eval::native_props::string_property(dataset, PAN_START) else {
         return 0;
     };
+    if value == "none" {
+        return PAN_STOP;
+    }
     let Some((side, length)) = value.split_once(' ') else {
         return 0;
     };

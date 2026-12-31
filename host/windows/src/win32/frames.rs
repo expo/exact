@@ -4,7 +4,7 @@
 //! it can deliver other messages, so nothing here stays borrowed across one.
 use super::{forms::cut, keys, modifiers, Display, Message, Port, Sender, Targets};
 use crate::{
-    frames::{Content, Heard, Measured, Shown, Web},
+    frames::{Content, Heard, Measured, Shown, Start, Web},
     Input,
 };
 use display::{
@@ -998,8 +998,18 @@ impl Open {
                 let link = uri.starts_with("https://")
                     || uri.starts_with("http://")
                     || uri == "about:blank";
-                if let Some(open) = open.upgrade().filter(|_| link) {
-                    open.navigation.set(Some(number));
+                match open.upgrade().filter(|_| link) {
+                    Some(open) if open.asks() => {
+                        // An error below leaves the page where it is.
+                        args.SetCancel(true)?;
+                        if let Some(kind) = open.turns(&args, &uri)? {
+                            open.decides(kind, &uri);
+                            return Ok(());
+                        }
+                        open.navigation.set(Some(number));
+                    }
+                    Some(open) => open.navigation.set(Some(number)),
+                    None => (),
                 }
                 link
             } else {
@@ -1014,8 +1024,8 @@ impl Open {
             }
             let mut pressed = Default::default();
             args.IsUserInitiated(&mut pressed)?;
-            if !stays && pressed.as_bool() {
-                open.presses(uri, forms);
+            if !stays {
+                open.attempted(uri, forms, pressed.as_bool());
             }
             Ok(())
         }));
@@ -1053,7 +1063,10 @@ impl Open {
             let uri = take_pwstr(uri);
             args.IsUserInitiated(&mut pressed)?;
             if let Some(open) = open.upgrade().filter(|_| pressed.as_bool()) {
-                open.presses(uri, forms);
+                match web && open.asks() {
+                    true => open.decides("push", &uri),
+                    false => open.attempted(uri, forms, true),
+                }
             }
             Ok(())
         }));

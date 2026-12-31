@@ -13,6 +13,9 @@ use window::isolated;
 struct Host {
     limit: Cell<Option<usize>>,
     edits: RefCell<Vec<Edit>>,
+    /// Each paste, with the number of edits before it, and whether it is over.
+    #[cfg(feature = "forms")]
+    pastes: RefCell<Vec<(String, usize, bool)>>,
 }
 
 impl FieldHost for Host {
@@ -24,6 +27,18 @@ impl FieldHost for Host {
     }
     fn edit(&self, edit: Edit) -> Result<()> {
         self.edits.borrow_mut().push(edit);
+        Ok(())
+    }
+    #[cfg(feature = "forms")]
+    fn pasting(&self, copied: super::super::super::Copied) {
+        let edits = self.edits.borrow().len();
+        self.pastes.borrow_mut().push((copied.text, edits, false));
+    }
+    #[cfg(feature = "forms")]
+    fn pasted(&self, _: Field) -> Result<()> {
+        if let Some(paste) = self.pastes.borrow_mut().last_mut() {
+            paste.2 = true;
+        }
         Ok(())
     }
     fn submit(&self, _: Field, _: u64, _: u64) -> Result<()> {
@@ -252,6 +267,53 @@ fn a_press_or_a_key_in_a_field_without_room_for_text_leaves_the_caret() -> Resul
             field.handle(&*host, WM_KEYDOWN, WPARAM(key.0.into()), LPARAM(1))?;
         }
         assert_eq!(field.store().selection(), 3..3);
+        field.handle(&*host, WM_KILLFOCUS, WPARAM(0), LPARAM(0))?;
+        DestroyWindow(field.hwnd)?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "forms")]
+#[test]
+#[ignore = "requires a private Windows desktop"]
+fn a_paste_is_dropped_if_the_field_changes_while_the_clipboard_is_read() -> Result<()> {
+    unsafe {
+        let parent = window::window()?;
+        window::show(parent.0)?;
+        let host = Rc::new(Host::default());
+        let field = editor(parent.0, &host)?;
+        let store = field.store();
+        let enter = || -> Result<()> {
+            SetFocus(Some(field.hwnd))?;
+            field.handle(&*host, WM_SETFOCUS, WPARAM(0), LPARAM(0))?;
+            store.select_span(3..7)
+        };
+        let copied = || {
+            Ok(Some(super::super::super::Copied {
+                text: "x".into(),
+                html: None,
+            }))
+        };
+        enter()?;
+        field.paste_with(&*host, || {
+            store.select_span(0..0)?;
+            copied()
+        })?;
+        enter()?;
+        field.paste_with(&*host, || {
+            SetFocus(Some(parent.0))?;
+            field.handle(&*host, WM_KILLFOCUS, WPARAM(0), LPARAM(0))?;
+            copied()
+        })?;
+        assert_eq!(store.value()?, "🚆 café");
+        assert!(host.edits.borrow().is_empty());
+        assert!(host.pastes.borrow().is_empty());
+
+        enter()?;
+        field.paste_with(&*host, copied)?;
+        assert_eq!(store.value()?, "🚆 x");
+        assert_eq!(host.edits.borrow().len(), 1);
+        assert_eq!(*host.pastes.borrow(), [("x".to_owned(), 0, true)]);
         field.handle(&*host, WM_KILLFOCUS, WPARAM(0), LPARAM(0))?;
         DestroyWindow(field.hwnd)?;
     }

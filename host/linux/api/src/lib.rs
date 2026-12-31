@@ -214,6 +214,9 @@ pub enum Provider {
     /// As `OriginScript`, for an app.ts that sends requests.
     #[cfg(feature = "script")]
     OriginScriptHttp,
+    /// As `OriginScript`, for an app.ts whose `dataActor` keeps a client.
+    #[cfg(feature = "data-actor")]
+    OriginScriptActor,
     OriginCommands,
     Motion,
     MotionWindow(MotionWindow),
@@ -423,13 +426,6 @@ pub fn symbol(source: &str) -> Option<&'static str> {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Gesture {
-    Drag,
-    /// Recognizers that need every contact.
-    Photo,
-}
-
 mod refusal;
 use refusal::{desktop_cursor, plain_border, BORDER_REPAIR, CURSOR_REPAIR};
 pub use refusal::{navigation_split, Refusal, Refusals};
@@ -492,8 +488,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     #[cfg(feature = "data-actor")]
-    if !app.data_actor.is_empty() && presenter != Provider::ScriptActor {
-        return Err("A Linux window keeps the client of `dataActor` only for an app whose app.ts answers every source. Remove `dataActor` from app.json for this Linux app.".into());
+    if !app.data_actor.is_empty() {
+        if !presenter.keeps_client() {
+            return Err("This Linux window has no place for the client of `dataActor`. Remove `dataActor` from app.json for this Linux app.".into());
+        }
+        script::names_sources(app, p)?;
     }
     streams::admit(app, presenter)?;
     if cfg!(not(feature = "wall-clock")) && clock(app, p) {
@@ -1014,6 +1013,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             .filter(|&id| exact_core_plan::BindingKey::is_prop(&p.binding(id), PropId::Rows))
             .map(|id| id.0),
     );
+    checked_bindings.extend(exact_core_plan::spin_values(p).map(|id| id.0));
     let admit_binding = |index: usize, b: exact_plan::BindingsRow| -> Result<(), String> {
         if checked_bindings.contains(&(index as u32)) {
             return Ok(());
@@ -1371,6 +1371,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | IntersectMargin
                 ) && prop.widget_aria().is_none()
                 {
+                    if let Some(why) = exact_core_plan::spin_value_refusal(&b, "Linux") {
+                        return Err(why);
+                    }
                     let name = prop.name();
                     return Err(format!(
                         "Linux does not support the property `{name}`. Remove it from the Linux entry."
