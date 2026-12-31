@@ -266,6 +266,7 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         let inputs = age::project(plan, credentials)
             .map(|(_, text)| text)
             .into_iter()
+            .chain(shared.into_iter().flatten().map(|(_, text)| *text))
             .chain([age::MANIFEST, age::KOTLIN]);
         linked.push((
             local::age_range::android(plan, id)?,

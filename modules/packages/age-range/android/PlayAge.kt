@@ -16,7 +16,7 @@ private fun absent(status: String) = PlayAgeSignals(
     status = status, lowerBound = null, upperBound = null, significantChangeStatus = null,
 )
 
-internal fun playFailure(code: Int) = absent(when (code) {
+private fun playFailure(code: Int) = absent(when (code) {
     ErrorCode.PLAY_SERVICES_NOT_FOUND -> "playServicesMissing"
     ErrorCode.PLAY_SERVICES_VERSION_OUTDATED -> "playServicesOutdated"
     ErrorCode.PLAY_STORE_NOT_FOUND -> "playStoreMissing"
@@ -88,5 +88,9 @@ internal suspend fun requestPlayAgeSignals(context: ExactModuleContext, mandator
         }
     } catch (error: AgeSignalsException) {
         return playFailure(error.errorCode)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        return absent("failed")
     }
 }

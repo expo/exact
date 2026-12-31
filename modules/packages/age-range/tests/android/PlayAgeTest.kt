@@ -10,7 +10,6 @@ import com.google.android.play.agesignals.model.SignificantChangeStatus as Chang
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
-import exact.modules.exact_age_range.playFailure
 import kotlin.coroutines.*
 
 fun main() {
@@ -51,6 +50,8 @@ fun main() {
     access(Access.SHARED)
     fake.setNextAgeSignalsResult(AgeSignalsResult.builder().build())
     send("unknown")
+    fake.setNextAgeSignalsResult(AgeSignalsResult.builder().setSignificantChangeStatus(Change.PENDING).build())
+    send("unknown", approval = "pending")
     fake.setNextAgeSignalsResult(AgeSignalsResult.builder().setAgeLower(18).build())
     val required = ApplicableAgeFeaturesResult.builder().setFeatures(setOf(ApplicableAgeFeature.MANDATORY_SHARING)).build()
     fake.setNextApplicableAgeFeaturesResult(required)
@@ -63,7 +64,24 @@ fun main() {
     for ((code, name) in mapOf(
         -1 to "unavailable", -2 to "playStoreMissing", -3 to "networkError",
         -4 to "playServicesMissing", -6 to "playStoreOutdated", -7 to "playServicesOutdated", -100 to "failed",
-    )) check(playFailure(code).status == name)
+    )) {
+        fake.setNextAgeSignalsException(AgeSignalsException(code))
+        send(name)
+    }
+    val paused = object : FakeAgeSignalsManager() {
+        override fun getApplicableAgeFeatures(request: ApplicableAgeFeaturesRequest) =
+            super.getApplicableAgeFeatures(request).also { context.onPause() }
+        override fun requestAgeSignalsAccess(request: AgeSignalsAccessRequest) = error("Paused call presented")
+    }
+    paused.setNextApplicableAgeFeaturesResult(required)
+    activity.manager = paused
+    send("unavailable", mandatory = true)
+    context.onResume()
+    activity.manager = object : FakeAgeSignalsManager() {
+        override fun requestAgeSignalsAccess(request: AgeSignalsAccessRequest) =
+            com.google.android.gms.tasks.Tasks.forException<AgeSignalsAccessResult>(IllegalStateException())
+    }
+    send("failed")
 
     val pending = TaskCompletionSource<ApplicableAgeFeaturesResult>()
     val delayed = object : FakeAgeSignalsManager() {

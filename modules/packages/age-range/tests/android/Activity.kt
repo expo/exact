@@ -3,7 +3,7 @@ package android.app
 import android.content.Context
 import com.google.android.play.agesignals.testing.FakeAgeSignalsManager
 
-class Activity(val manager: FakeAgeSignalsManager = FakeAgeSignalsManager()) : Context() {
+class Activity(var manager: FakeAgeSignalsManager = FakeAgeSignalsManager()) : Context() {
     val applicationContext = this
     val isFinishing = false
     val isDestroyed = false

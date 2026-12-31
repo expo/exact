@@ -17,20 +17,40 @@ fn only_link_when_called_and_share_play_services() {
     ) {
         return;
     }
-    for (maps, keys) in [
-        (false, Some("signal")),
-        (false, Some("immediate")),
-        (true, None),
-        (true, Some("immediate")),
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/age-range/tests/play");
+    let dir = tempfile::tempdir().unwrap();
+    let offline = dir.path().join("offline");
+    crate::native_views::stage_or_check(
+        &super::android_plan(&fixture),
+        &fixture,
+        Some(&offline),
+        None,
+        true,
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(offline.join("AndroidManifest.xml")).unwrap();
+    assert!(!manifest.contains("android.permission.INTERNET"));
+    assert!(!manifest.contains("android.permission.ACCESS_NETWORK_STATE"));
+    assert!(offline.join("PlayAge.kt").exists());
+
+    for (maps, keys, push, readers) in [
+        (false, Some("signal"), false, false),
+        (false, Some("immediate"), false, false),
+        (true, None, false, false),
+        (true, Some("signal"), false, false),
+        (true, Some("signal"), true, false),
+        (true, None, true, true),
+        (true, Some("immediate"), false, false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let app = dir.path().join("app");
-        super::language_model::write_packages(&app, false, maps, false, keys);
-        if keys == Some("signal") {
-            check_stage(&app, &dir.path().join("without"), false);
+        super::language_model::write_readers(&app, readers, maps, push, keys, readers);
+        if !maps && keys == Some("signal") {
+            check_stage(&app, &dir.path().join("without"), false, false);
         }
         add_age_request(&app);
-        check_stage(&app, &dir.path().join("with"), true);
+        check_stage(&app, &dir.path().join("with"), true, readers);
     }
 }
 
@@ -61,11 +81,32 @@ fn add_age_request(app: &std::path::Path) {
     std::fs::write(app.join("app.contract"), with_age).unwrap();
 }
 
-fn check_stage(app: &std::path::Path, out: &std::path::Path, used: bool) {
+fn check_stage(app: &std::path::Path, out: &std::path::Path, used: bool, readers: bool) {
     stage_package(app, out);
-    let jars = std::fs::read_to_string(out.join("ExactLibraries.json")).unwrap();
-    assert_eq!(jars.contains("com.google.android.play:age-signals"), used);
+    let modules = super::language_model::pinned_modules(out);
+    assert_eq!(
+        modules.contains("com.google.android.play:age-signals"),
+        used
+    );
     assert_eq!(out.join("PlayAge.kt").exists(), used);
-    assert!(jars.contains("com.google.android.gms:play-services-tasks"));
-    assert!(!jars.contains("com.google.mlkit:"));
+    assert!(modules.contains("com.google.android.gms:play-services-tasks"));
+    assert_eq!(
+        modules.iter().any(|id| id.starts_with("com.google.mlkit:")),
+        readers
+    );
+}
+
+#[test]
+fn release_pins_shared_age_dependencies() {
+    let digest = |maps| {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        super::language_model::write_packages(&app, false, maps, false, Some("immediate"));
+        add_age_request(&app);
+        crate::native_views::inspect(&app, &super::android_plan(&app))
+            .unwrap()
+            .implementations["@exact/age-range"]
+            .clone()
+    };
+    assert_ne!(digest(false), digest(true));
 }

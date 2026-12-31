@@ -427,6 +427,10 @@ component AppleAge:
           text "Ready"
 ```
 
+| Android operation | Arguments | Result | Grant |
+|---|---|---|---|
+| `requestPlayAgeSignals` | `mandatoryOnly: bool` | `PlayAgeSignals` | `device.age-range` |
+
 With `mandatoryOnly=true`, the call returns `notRequired` without asking
 for access if Play reports no mandatory sharing. With `false`, Play may
 show a consent dialog. `notShared` includes a declined request and a
@@ -435,7 +439,11 @@ needs to visit the Play Store. `unknown` means Play supplied no usable
 range or access status. Only `shared` carries `lowerBound` and an optional
 inclusive `upperBound`. The separate `significantChangeStatus` is
 `approved`, `pending` or `declined` when Play supplies a decision or
-reports that one is pending.
+reports that one is pending, even if the range is unknown.
+
+An Android `--offline` build can still ask the Play Store for age signals.
+The app has no network permissions, but the Play Store may need a
+connection to answer.
 
 Handle `networkError`, `playServicesMissing`, `playServicesOutdated`,
 `playStoreMissing`, `playStoreOutdated`, `unavailable` and `failed` separately
@@ -450,7 +458,7 @@ On iOS, build a standalone app with Xcode 27 or later. Enable
 [Declared Age Range](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.declared-age-range)
 for the App ID and regenerate the provisioning profile.
 
-| Operation | Arguments | Result | Grant |
+| iOS operation | Arguments | Result | Grant |
 |---|---|---|---|
 | `isEligibleForAgeFeatures` | none | `AgeEligibility` | `device.age-range` |
 | `requiredRegulatoryFeatures` | none | `AgeRequirements` | `device.age-range` |
