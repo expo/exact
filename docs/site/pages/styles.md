@@ -160,7 +160,8 @@ component App:
 ```
 
 - Without `max-width`, a text in a box with `align-items="flex-start"` is as wide as its longest word. A text that its box stretches, as a `column` does by default, needs no `max-width`. In a `row`, give the text `min-width=0`.
-- Without `overflow-wrap`, the word runs past the edge of the text on the web. iOS and macOS break it there.
+- Without `overflow-wrap`, the word runs past the edge of the text on the web. iOS, macOS and Android break it there.
+- On the web and Android, `overflow-wrap="break-word"` on the root covers every text of the app. iOS refuses it there, so an app that also runs on iOS writes it on each `text` that can hold a long word.
 - `overflow-wrap="anywhere"` needs neither `max-width` nor `min-width`. `exact dev macos` compiles another host for it, which takes a few minutes the first time.
 
 ### Change a style with the width of the window
