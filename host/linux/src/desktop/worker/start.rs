@@ -194,6 +194,8 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
         return Ok(());
     };
     #[cfg(feature = "app-code-life")]
+    let mut calls = calls;
+    #[cfg(feature = "app-code-life")]
     {
         #[cfg(feature = "tray")]
         let starts_hidden = channels.entry.at_login() && api::status_item(&plan);

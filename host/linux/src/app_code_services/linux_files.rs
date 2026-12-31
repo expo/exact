@@ -798,7 +798,7 @@ mod tests {
         for (path, id) in [
             ("/run/user/1000/doc/1a2b/a.txt", Some("1a2b")),
             ("/run/flatpak/doc/1a2b/a.txt", Some("1a2b")),
-            ("/home/ada/doc/notes/a.txt", None),
+            ("/srv/doc/notes/a.txt", None),
             ("/usr/share/doc/bash/README", None),
         ] {
             assert_eq!(extract_portal_doc_id(Path::new(path)).as_deref(), id);

@@ -207,7 +207,7 @@ define_soup_api! {
     gio: g_input_stream_read_finish: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut *mut GError) -> isize,
     #[cfg(test)]
     gio: g_input_stream_read: unsafe extern "C" fn(*mut c_void, *mut c_void, usize, *mut c_void, *mut *mut GError) -> isize,
-    #[cfg(all(test, feature = "http-tls"))]
+    #[cfg(test)]
     gio: g_unix_input_stream_new: unsafe extern "C" fn(c_int, c_int) -> *mut c_void,
     gio: g_tls_file_database_new: unsafe extern "C" fn(*const c_char, *mut *mut GError) -> *mut c_void,
     soup: soup_session_new_with_options: unsafe extern "C" fn(*const c_char, ...) -> *mut c_void,
