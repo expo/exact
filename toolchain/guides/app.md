@@ -163,9 +163,9 @@ the shipped app. It names the features and kinds that the app lacks, and says
 if the update needs expression code that the app lacks. The installed app also
 refuses such an update and keeps its current release.
 
-The Mac check can miss a style value that the app does not read. A Mac
-release built with the setting checks the staged plan at launch and falls
-back to the last good release on that same launch if the engine refuses it.
+The Mac check also compares the style values in the update with the readers
+in the shipped app. The app checks the downloaded plan with its own engine
+before selecting the update. A refusal keeps the running release selected.
 
 The setting adds the parts of the evaluator the app does not already use.
 These arm64 iPhone measurements isolate that cost by leaving out the box
@@ -311,7 +311,8 @@ with `"target": "macos-arm64"` and an origin ending in `/update.json`.
 Use a separate origin directory and release keys for each native build.
 To change text and calculations later, [allow new expressions](#let-updates-use-new-expressions)
 before you ship. Keep the original `delivery.json` in the app source and
-save the shipped `.app` or its `Contents/Resources/delivery.json`.
+save the shipped `.app`. If you keep just the build records, keep
+`Contents/Resources/delivery.json` and `Contents/Resources/plan.bin` together.
 
 After editing Contract or TypeScript, run these commands from the app
 directory with a CLI built from source on a Mac. Here the shipped release
@@ -352,10 +353,31 @@ also covers expressions:
   remove an expression.
 
 The check and the installed app refuse an update that lists a feature, kind or
-expression that the shipped app's list lacks. The list does not name style
-values. With [the setting for new expressions](#let-updates-use-new-expressions),
-the installed app checks the plan before opening a window. A refusal restores
-the last good release on that launch.
+expression that the shipped app's list lacks. The signer applies the style
+rules of `exact check macos` and checks which values the shipped app can read.
+For values that need generated code, it verifies the shipped `plan.bin`
+against the digest in `delivery.json` and compares the two plans' style cases.
+
+For example, ship the following view with
+[the setting for new expressions](#let-updates-use-new-expressions).
+
+```contract
+component App:
+  state count = 1
+  view:
+    column padding-top=24:
+      text (count == 1 ? "Today" : "Away")
+```
+
+Change the condition to `count > 0 && count < 3` and the padding to
+`padding-top="env(safe-area-inset-top)"`. The check accepts both changes.
+Try `padding-top="calc(33.333% + 8px)"` instead. The shipped app lacks that
+calculation. The refusal names the element and `padding-top`. Use a value
+the app can read or ship a new executable.
+
+A Mac app built with this check also validates the downloaded plan before
+selecting it. It quarantines an incompatible revision and keeps the current
+plan and bytecode. Publish a correction at a higher sequence.
 
 An app with its own `font-family` lists names the digest
 of its font table, so it refuses an update with another one. The list also

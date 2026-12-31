@@ -195,7 +195,7 @@ macro_rules! selection_flags {
                     text_size_limit: _,
                     // The shared text session is a build choice. Development hosts
                     // and releases with signed updates keep the general readers.
-                    text_root: _, uikit: _, quick: _,
+                    text_root: _, uikit: _, quick: _, mac_updates: _,
                     // `mac_reader` selects the reader of this host.
                     reader: _,
                     queries, mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*

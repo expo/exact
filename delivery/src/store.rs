@@ -468,6 +468,24 @@ impl Delivery {
         Ok(asset)
     }
 
+    /// Quarantine a stage the host could not open. A concurrent activation
+    /// or a newer download must keep its selection and its boot attempt.
+    pub fn reject_staged(&self, id: ReleaseId) -> Result<()> {
+        let (_lock, mut boot, _) = self.lock_boot(None)?;
+        self.blob_checkpoint(id)?;
+        if boot.selection() == ActiveRelease::Staged(id) {
+            return Err(Error::StaleRelease);
+        }
+        self.check_quarantine(boot.quarantine, id)?;
+        boot.quarantine = boot.quarantine.checked_add(1).ok_or(Error::LaunchRecord)?;
+        let refusal = QuarantinedRelease {
+            release: id,
+            reason: "incompatible".into(),
+        };
+        record::write(&self.quarantine_path(boot.quarantine), &refusal)?;
+        self.write_boot(&boot)
+    }
+
     pub fn missing_blobs(&self, id: ReleaseId) -> Result<Vec<Blob>> {
         let (stage, _, _, _) = self.blob_checkpoint(id)?;
         let missing =

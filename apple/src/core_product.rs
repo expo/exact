@@ -396,7 +396,16 @@ pub unsafe extern "C" fn exact_apple_check_update(
         }
         let bytes = core::slice::from_raw_parts(bytes, len);
         let input = decode::<INSPECTION_TABLES>(bytes, false)?;
-        let admitted = Admission::new(input, LINKS.in_column(COLUMN))?;
+        let links = LINKS.in_column(COLUMN);
+        if cfg!(exact_check_update) {
+            return links
+                .admit_update::<{ LINKS.data.is_some() }, { LINKS.selection() }>(
+                    exact_core_plan::AdmissionHost::AppKit,
+                    input.plan(),
+                )
+                .map(drop);
+        }
+        let admitted = Admission::new(input, links)?;
         // A canvas uses the same archive for every plan. Its Swift host selects the views.
         if count != 0 {
             let own = core::slice::from_raw_parts(kinds, count);

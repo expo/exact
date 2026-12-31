@@ -5,6 +5,9 @@ import Foundation
 @inline(__always) private func deliverySessionRefusal<T>(_ plan: T) -> String? { nil }
 @inline(__always) private func deliveryScriptRefusal<T>(_ plan: T, _ script: () -> Data?) -> String?
 { nil }
+@inline(__always) private func deliveryAdmitsStage<T>(
+  _ host: T, _ sequence: UInt64, _ digest: UnsafeBufferPointer<UInt8>
+) -> Bool { true }
 @inline(__always) private func deliveryPlanFiles<T>(_: T) -> [String] { [] }
 
 /// Coordinates cancellation from `DeliveryHost.close()` into any active `BoundedDeliveryFetcher`.
@@ -696,7 +699,8 @@ public final class DeliveryHost: @unchecked Sendable {
     var m = manifestSha256
     try runBool { h in
       m.withUTF8 { mp in
-        exact_delivery_activate(h, sequence, mp.baseAddress, mp.count)
+        deliveryAdmitsStage(h, sequence, mp)
+          && exact_delivery_activate(h, sequence, mp.baseAddress, mp.count)
       }
     }
   }
