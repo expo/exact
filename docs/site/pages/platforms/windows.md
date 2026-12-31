@@ -1002,13 +1002,13 @@ This crate decodes the whole photo. A decoder that can reduce it as it reads can
 
 The same provider can open a photo directly from the server, the package or a file input. Keep the `picture` resource above so the app includes the provider. Add this state and action to the component, then put the images and file input inside its `main`.
 
-```contract
+```text
   state shot = ""
   action picked(files: Picked[]):
     shot = files.at(0)?.path ?? ""
 ```
 
-```contract
+```text
       image "https://photos.example/IMG_0002.heic" width=400 height=300 alt="On the server"
       image "assets/photo.heic" width=40 height=30 alt="In the package"
       input type="file" change=picked aria-label="Open"
