@@ -112,6 +112,20 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
     if allow_derive && ops[0].op == Opcode::LoadDerive {
         use Opcode as Op;
         let (end, body) = ops[1..].split_last()?;
+        // A potentially refusing read leaves its transitive inputs in the
+        // binding key. The derive already checks them at this same read.
+        if body.is_empty() && end.op == Op::Return && !plan.facts.test_hooks {
+            let id = ops[0].args[0] as u32;
+            let derive = &plan.derives[id as usize];
+            if matches!(
+                plan.type_(derive.ty).kind,
+                TypeKind::String | TypeKind::Bool
+            ) && !crate::expr::capture_thunk(plan, derive)
+                && crate::derive::read_may_refuse(plan, id)
+            {
+                return Some(());
+            }
+        }
         // A label can read a scalar field from the row's cached item.
         // A computed record may do work of its own, so keep its label cache.
         if body.first().is_some_and(|field| field.op == Op::Field) {
