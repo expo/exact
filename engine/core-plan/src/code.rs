@@ -1387,3 +1387,13 @@ pub(crate) fn word_domain<const REJECT_NUMBERS: bool>(
     })
     .is_some()
 }
+
+/// Whether a binding can take a matching word, including values outside a closed set.
+pub fn any_word(p: &Plan, b: &BindingsRow, pred: impl Fn(&str) -> bool) -> bool {
+    if let Some(val) = crate::literal_value(p, b) {
+        return val.as_str().is_some_and(pred);
+    }
+    let mut active = false;
+    let closed = crate::closed_words(p, b, |w| active |= pred(w));
+    !closed || active
+}

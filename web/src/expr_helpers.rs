@@ -128,6 +128,11 @@ helpers! {
     ),
     Range => range_source(false, false),
     RangeLimit => range_source(false, true),
+    // Short lists and infrequent probes cost less to scan than to hash.
+    Membership => concat!(
+        "function $membership(a){let n=0,s;",
+        "return x=>a.length<64||n++<16?a.includes(x):(s??=new Set(a)).has(x)}"
+    ),
     // A development page stops where the native hosts stop. It counts each outermost
     // list call with what its callback does, so it never stops at work that they accept.
     ListSteps => include_str!("list-steps.js"),

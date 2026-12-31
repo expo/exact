@@ -127,3 +127,19 @@ fn a_held_patch_claims_only_the_children_its_parent_lists() {
         if(first!==b||second!==again||gone.size!==2)throw Error('kept an element without a row');"
     ));
 }
+
+#[test]
+fn only_a_departure_needs_the_parent_getter() {
+    crate::tests::run_js(&format!(
+        r#"let gone, Node;
+const stay = null{};
+isLeaving({{}});
+gone = new Map();
+isLeaving({{}});
+Node = class {{ get parentNode() {{ return this.parent }} }};
+const parent = new Node();
+gone.set(parent, null);
+if (!isLeaving({{parent, parentNode: null}})) throw Error('hidden getter');"#,
+        super::STEPS
+    ));
+}

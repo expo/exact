@@ -250,6 +250,36 @@ export const sections: NavSection[] = [
         description: 'Write app logic in Rust: answer resources, send requests, keep state, use crates and call Rust from TypeScript.',
       },
       {
+        route: 'c',
+        path: '/docs/learn/c',
+        source: 'site/pages/c.md',
+        description: 'Write app logic in C11: answer resources, read and build tables in place, send concurrent requests and call C from TypeScript.',
+      },
+      {
+        route: 'cpp',
+        path: '/docs/learn/cpp',
+        source: 'site/pages/cpp.md',
+        description: 'Write app logic in C++20: use coroutines, RAII tables, strict JSON and direct functions from TypeScript.',
+      },
+      {
+        route: 'zig',
+        path: '/docs/learn/zig',
+        source: 'site/pages/zig.md',
+        description: 'Write app logic in Zig 0.15.2: use explicit allocators, zero-copy tables, strict JSON and direct functions from TypeScript.',
+      },
+      {
+        route: 'laserS',
+        path: '/docs/learn/laser-s',
+        source: 'site/pages/laser-s.md',
+        description: 'Write app logic in Laser S: checked slices and arithmetic, single-owner lists, zero-copy tables, strict JSON and direct functions from TypeScript.',
+      },
+      {
+        route: 'blood',
+        path: '/docs/learn/blood',
+        source: 'site/pages/blood.md',
+        description: 'Write app logic in Blood 0.0.28: algebraic effects, checked failure rows, zero-copy tables, strict JSON and direct functions from TypeScript.',
+      },
+      {
         route: 'forma',
         path: '/docs/learn/forma',
         source: 'site/pages/forma.md',
