@@ -121,6 +121,10 @@ unsafe extern "C" {
     fn sigemptyset(set: *mut [u64; 16]) -> c_int;
     fn sigaddset(set: *mut [u64; 16], signum: c_int) -> c_int;
     fn pthread_sigmask(how: c_int, set: *const [u64; 16], oldset: *mut [u64; 16]) -> c_int;
+    #[cfg(all(test, feature = "http-tls"))]
+    fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
+    #[cfg(all(test, feature = "http-tls"))]
+    fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
 }
 
 macro_rules! define_soup_api {
@@ -203,6 +207,8 @@ define_soup_api! {
     gio: g_input_stream_read_finish: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut *mut GError) -> isize,
     #[cfg(test)]
     gio: g_input_stream_read: unsafe extern "C" fn(*mut c_void, *mut c_void, usize, *mut c_void, *mut *mut GError) -> isize,
+    #[cfg(all(test, feature = "http-tls"))]
+    gio: g_unix_input_stream_new: unsafe extern "C" fn(c_int, c_int) -> *mut c_void,
     gio: g_tls_file_database_new: unsafe extern "C" fn(*const c_char, *mut *mut GError) -> *mut c_void,
     soup: soup_session_new_with_options: unsafe extern "C" fn(*const c_char, ...) -> *mut c_void,
     soup: soup_session_abort: unsafe extern "C" fn(*mut c_void),
@@ -272,6 +278,24 @@ pub(super) fn block_sigpipe_on_current_thread() {
         let _ = sigaddset(&mut set, SIGPIPE);
         let _ = pthread_sigmask(SIG_BLOCK, &set, ptr::null_mut());
     }
+}
+
+#[cfg(all(test, feature = "http-tls"))]
+pub(super) fn create_nonblocking_pipe(
+    size: c_int,
+) -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    const O_NONBLOCK: c_int = 0x800;
+    const O_CLOEXEC: c_int = 0x80000;
+    const F_SETPIPE_SZ: c_int = 1031;
+    let mut fds = [-1 as c_int; 2];
+    if unsafe { pipe2(fds.as_mut_ptr(), O_NONBLOCK | O_CLOEXEC) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let reader = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+    let writer = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+    let _ = unsafe { fcntl(fds[1], F_SETPIPE_SZ, size) };
+    Ok((reader, writer))
 }
 
 fn decode_http_field(bytes: &[u8]) -> String {
