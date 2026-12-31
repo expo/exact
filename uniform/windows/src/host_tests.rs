@@ -4,9 +4,6 @@ use exact_uniform::{
     Bytes, Encoded, Group, Look, Other, Picture, Pose, Quad, Shape, Sheet, State, To,
 };
 
-#[path = "../../../gpu/measurements/readback.rs"]
-mod readback;
-
 const SIZE: Size = Size {
     width: 600,
     height: 300,
@@ -25,27 +22,14 @@ fn look_in(
     scrolled: &dyn Fn(u32) -> [i32; 2],
 ) -> (impl Fn(usize, usize) -> u32 + use<>, usize) {
     host.screens += 1;
-    let texture = Handle::new(host.screens, 1);
-    let desc = TextureDesc {
-        size: SIZE,
-        format: FORMAT,
-        usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
-        samples: SampleCount::One,
-        layers: 0,
-    };
-    let view = Command::CreateTextureView(Handle::new(host.screens, 1), texture);
-    let made = [Command::CreateTexture(texture, desc), view];
-    let drawn = host.draw((SIZE, 1.), stages, turned, scrolled, host.screens);
-    let (mut frame, lacks) = drawn.unwrap();
+    let into = host.screens;
+    let drawn = host.draw((SIZE, 1.), stages, turned, scrolled, into);
+    let (frame, lacks) = drawn.unwrap();
     assert!(lacks.iter().all(|(_, lacks)| lacks.is_empty()));
-    frame.commands.splice(0..0, made);
-    let read = Command::ReadTexture { texture, into: 1 };
-    frame.commands.push(read);
     let passes = frame.commands.iter();
     let passes = passes.filter(|it| matches!(it, Command::BeginRenderPass(_)));
     let passes = passes.count();
-    let id = SubmissionId(1 << 40 | u64::from(host.screens));
-    let pixels = readback::run(&mut host.device, id, &frame);
+    let pixels = host.read(SIZE, frame, into).unwrap();
     let shown = move |x, y| {
         let at = (y * SIZE.width as usize + x) * 4;
         u32::from_be_bytes([0, pixels[at], pixels[at + 1], pixels[at + 2]])
@@ -178,8 +162,10 @@ fn a_page_shows_the_states_of_its_elements_until_they_end() {
             played: played.to_vec(),
         };
         view.update(update).unwrap();
-        let (host, stages, _) = view.parts();
-        look(host, stages)(50, 50)
+        let (width, pixels) = view.picture().unwrap().unwrap();
+        assert_eq!((width, pixels.len()), (600, 600 * 300 * 4));
+        let at = (50 * 600 + 50) * 4;
+        u32::from_be_bytes([0, pixels[at], pixels[at + 1], pixels[at + 2]])
     };
     let red = || {
         let mut page = page([0., 0., 100., 100.], [255, 0, 0]);

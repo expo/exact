@@ -2,6 +2,7 @@
 //! records; decoding adds JSON shape validation and declared-field projection.
 use super::{quote, transactional, Checked};
 use crate::active::events::replace_once;
+use crate::app_data::esm;
 use crate::control_emission::{choose, pick};
 use crate::diagnostic::reject_if;
 use crate::events::Template;
@@ -187,6 +188,7 @@ fn decode_reply(
         page: bool,
         app: Option<&'a str>,
         tables: std::collections::BTreeMap<String, usize>,
+        readers: std::collections::BTreeMap<u32, (usize, String)>,
     }
     fn at(
         plan: &Plan,
@@ -202,6 +204,19 @@ fn decode_reply(
             strict, page, app, ..
         } = *reply;
         let row = plan.type_(ty);
+        // Every nested list reader takes v. A list bound can put the field path
+        // in its error message, and a deeper use must check the nesting limit.
+        let share =
+            repeated && app.is_some() && !page && path.is_none() && row.kind == TypeKind::Record;
+        if share {
+            if let Some((_, reader)) = reply
+                .readers
+                .get(&ty.0)
+                .filter(|(checked, _)| depth <= *checked)
+            {
+                return Ok(reader.clone());
+            }
+        }
         let many = repeated || row.kind == TypeKind::List;
         let mut child =
             |ty, v: &str, path: Option<&str>| at(plan, ty, v, path, depth + 1, many, reply);
@@ -357,6 +372,9 @@ fn decode_reply(
             }
             Form::Refused(why) => return Err(why.into()),
         };
+        if share {
+            reply.readers.insert(ty.0, (depth, decoded.clone()));
+        }
         Ok(if page && row.kind == TypeKind::String {
             format!("text({decoded})")
         } else {
@@ -368,6 +386,7 @@ fn decode_reply(
         page,
         app,
         tables: Default::default(),
+        readers: Default::default(),
     };
     let path = (!plan.list_maxima.is_empty()).then_some(path).flatten();
     let decoded = at(plan, ty, value, path, 0, false, &mut reply)?;
@@ -722,11 +741,29 @@ pub(crate) fn wire(
         let app_families = plan
             .resources
             .iter()
-            .any(|r| !r.each.is_empty() && crate::app_data::esm::resource(plan, &r));
+            .any(|r| !r.each.is_empty() && esm::resource(plan, r));
         if app_families {
+            if plan
+                .resources
+                .iter()
+                .any(|r| !r.each.is_empty() && esm::reuse_inputs(plan, r))
+            {
+                // A new member has no previous inputs. Restoring a refused turn
+                // restores both the inputs and the encoded request signature.
+                gates.patch(
+                    "args=f.args(item),",
+                    concat!(
+                        "raw=f.args(item);",
+                        "if(f.encodeArgs){const previous=row.previousArgs;",
+                        "row.previousArgs=enabled?raw:null;",
+                        "if(enabled?row.enabled&&!forced.has(family)&&cacheEqual(raw,previous):row.enabled===false)return index;}",
+                        "const args=f.encodeArgs?f.encodeArgs(raw):raw,"
+                    ),
+                )?;
+            }
             let request =
                 "row.active=enabled?{resource:index,request:f.request(args),forced:force}:null;";
-            let id = crate::app_data::esm::request_id(plan);
+            let id = esm::request_id(plan);
             let launch = format!(
                 "row.seq={id};if(enabled)$appPending.push([index,row.seq,f.source,args,null]);"
             );
@@ -1331,13 +1368,14 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             "v".to_owned(),
             ",origin:'module'".to_owned(),
         )
-    } else if crate::app_data::esm::resource(plan, row) {
-        (
-            crate::app_data::esm::arguments(plan, row)?,
-            "appMember:true".to_owned(),
-            "v".to_owned(),
-            String::new(),
-        )
+    } else if esm::resource(plan, row) {
+        let (args, carrier) = if esm::reuse_inputs(plan, row) {
+            let (raw, encoded) = esm::split_arguments(plan, row)?;
+            (raw, format!("appMember:true,encodeArgs:args=>[{encoded}]"))
+        } else {
+            (esm::arguments(plan, row)?, "appMember:true".to_owned())
+        };
+        (args, carrier, "v".to_owned(), String::new())
     } else {
         let source = fetch_index(plan, plan.str(row.source)).ok_or(UNDECLARED)?;
         if plan.fetches[source].params.len != row.args.len {

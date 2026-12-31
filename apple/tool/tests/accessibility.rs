@@ -536,6 +536,16 @@ fn list_actions_return_to_the_surviving_row() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "asks the native scroll delegate for the status on the iOS simulator"]
+fn scroll_status_follows_the_destination() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("scroll-status")?,
+        serde_json::json!([{"statuses": ["", "March 2027", "February", ""], "row": "July"}])
+    );
+    Ok(())
+}
+
 /// Runs the checks of one fixture in its app, and gives what they recorded.
 fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
     let product = build::build_app_core_from(

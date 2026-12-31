@@ -28,15 +28,28 @@ test('keyed rows reconcile without rescanning or retaining old orders',()=>{
   run();
   expect(resources.filter(row=>row.free===0)).toHaveLength(1);
 
-  // A turn with the same answers need not read inside a record.
-  let fields=0;
+  // After the removal, the last answer must survive another member's failure.
+  const family=resources[0];
+  const last=resources[family.members.at(-1)],first=resources[family.members[0]];
+  let fields=0,passes=0;
+  family.entries=()=>{passes++;return ids.map(id=>[id,id])};
   const answer=[1];
   Object.defineProperty(answer,0,{get(){fields++;return 1}});
-  resources[1].value=answer;
+  last.value=answer;
   run();
+  expect(passes).toBe(2);
   fields=0;
+  passes=0;
+  first.failed=true;
+  first.failure=['offline'];
   run();
-  expect(resources[0].value.at(-1)).toBe(answer);
+  expect(passes).toBe(2);
+  expect(family.failure).toBe(first.failure);
+  expect(family.value.at(-1)).toBe(answer);
+  expect(fields).toBe(0);
+  passes=0;
+  run();
+  expect(passes).toBe(1);
   expect(fields).toBe(0);
 });
 
