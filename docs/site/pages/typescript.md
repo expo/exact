@@ -1463,13 +1463,18 @@ In an app with no `app.ts` (and on iOS, no collection), `exact check ios --relea
 
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there. Set it to the folder that holds `esbuild-0.28.2-tsc-7.0.2`, with `bin/exact-ts-build` beside it for Android.
 
-To check types with another program than the pinned `tsc`, set `EXACT_TS_CHECKER` to its path or to its name on `PATH`. `EXACT_TS_CHECKER=bun` runs `bun check` and needs Bun 1.4.5 or later. On Windows, a name finds only an `.exe` file. Set `EXACT_TS_BUNDLER=bun` to run `bun build` for native bundles. The bundler setting accepts only lowercase `bun` and looks it up on `PATH`. Each setting replaces only its own tool. For example, with Bun on `PATH`, you can run Words without installing either `tsc` or esbuild.
+To check types with another program than the pinned `tsc`, set `EXACT_TS_CHECKER` to its path or to its name on `PATH`. `EXACT_TS_CHECKER=bun` runs `bun check` and needs Bun 1.4.5 or later. On Windows, a name finds only an `.exe` file. Set `EXACT_TS_BUNDLER=bun` to bundle `app.ts` with `bun build` instead of esbuild on every host and on the web. It needs Bun 1.4.5 or later, accepts only lowercase `bun` and looks it up on `PATH`. Each setting replaces only its own tool. For example, with Bun on `PATH`, you can run Words without installing either `tsc` or esbuild.
 
 ```sh
 EXACT_TS_CHECKER=bun EXACT_TS_BUNDLER=bun target/debug/exact test words
 ```
 
-Keep esbuild for session actors, the fetch reader and web bundles that need adapters or trusted browser sources. Convex signature generation needs `tsc` to emit declarations. A web build whose toolchain includes TypeScript uses that copy and ignores both variables.
+With Bun, two things differ:
+
+- Bun keeps modern syntax as you wrote it, such as `??=` and private fields. esbuild rewrites it for ES2020.
+- Bun cannot bundle the web code of a module: a provider in `modules/<name>/web`, its `image-decoder`, or the map and barcode scanner that Exact supplies. The build of such a web app stops and names the module. Unset `EXACT_TS_BUNDLER` for it.
+
+A web build whose toolchain includes TypeScript uses that copy and ignores both variables.
 
 Without the tools, `exact check ios` and `exact check android` still check the Contract and grants. They warn that they skipped `app.ts` and exit 0 if there are no errors. `exact check android` also warns when `bin/exact-ts-build` is missing, because the build needs it. With `--strict`, these warnings fail the check. An app with `dataActor` requires the tools even without `--strict`.
 

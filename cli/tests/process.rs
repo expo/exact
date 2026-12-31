@@ -16,6 +16,8 @@ mod android_updates;
 #[cfg(unix)]
 #[path = "process/app_folder.rs"]
 mod app_folder;
+#[path = "process/bundlers.rs"]
+mod bundlers;
 #[cfg(unix)]
 #[path = "process/element_actions.rs"]
 mod element_actions;

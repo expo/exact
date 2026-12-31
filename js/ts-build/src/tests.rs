@@ -1154,7 +1154,7 @@ fn seeded_bun_validates_each_pass_before_using_its_imports() {
         grants: Default::default(),
         mode: BuildMode::Release,
     };
-    let mut snapshot = snapshot::copy(&req).unwrap();
+    let snapshot = snapshot::copy(&req).unwrap();
     let tools = Tools {
         bundler: "bun".into(),
         checker: "bun".into(),
@@ -1203,15 +1203,4 @@ fn seeded_bun_validates_each_pass_before_using_its_imports() {
         let error = run(&snapshot, source, extra, map).unwrap_err();
         assert!(error.message.contains(reason), "{reason}: {error}");
     }
-    snapshot.work.reader = true;
-    assert!(run(&snapshot, "", "", true)
-        .unwrap_err()
-        .message
-        .contains("esbuild"));
-    snapshot.work.reader = false;
-    fs::write(snapshot.path().join(ACTOR_GLOBALS), "").unwrap();
-    assert!(run(&snapshot, "", "", true)
-        .unwrap_err()
-        .message
-        .contains("esbuild"));
 }

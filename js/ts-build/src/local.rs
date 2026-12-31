@@ -356,6 +356,7 @@ pub fn bundle_local_esm(
 ) -> Result<String, BuildError> {
     let mut snapshot = crate::snapshot::copy(req)?;
     let stage = crate::web::check_snapshot_with_direct(tools, req, &mut snapshot, None, direct)?;
+    let bun = tools.bundles_with_bun();
     // Only bundle the modules the browser compiler has admitted and linked.
     let linked = tempfile::tempdir_in(&stage)?;
     for (i, js) in modules.iter().enumerate() {
@@ -364,7 +365,7 @@ pub fn bundle_local_esm(
             let map = inputs
                 .get(i)
                 .ok_or_else(|| bundle_error("missing browser input map"))?;
-            crate::maps::stage(&path, js, map)?;
+            crate::maps::stage(&path, js, map, bun)?;
         } else {
             fs::write(path, js)?;
         }
@@ -379,39 +380,69 @@ pub fn bundle_local_esm(
             fs::write(file, module(&schema, true, false))?;
         }
     }
-    let mut command = std::process::Command::new(tools.bundler());
-    if maps.is_some() {
+    let mut command;
+    let mut result = "";
+    if bun {
+        // Bun's iife has no name for its exports.
+        let source = "import * as app from \"./m0.mjs\"; __exactApp = app;";
+        fs::write(linked.path().join("__exact_local.mjs"), source)?;
+        result = "let __exactApp;";
+        let mode = "process.env.NODE_ENV=\"production\"".to_owned();
+        command = crate::bun::build(tools.bundler(), linked.path(), [mode])?;
         command.args([
-            "--sourcemap=external",
-            "--sources-content=false",
-            "--outfile=app.mjs",
+            "./__exact_local.mjs",
+            "--outdir=.",
+            "--entry-naming=app.mjs",
         ]);
-    }
-    let out = command
-        .current_dir(linked.path())
-        .args([
+    } else {
+        command = std::process::Command::new(tools.bundler());
+        command.args([
             "./m0.mjs",
             "--bundle",
             "--global-name=__exactApp",
             "--format=iife",
-            "--minify",
             "--platform=browser",
             "--target=es2020",
             "--tsconfig-raw={}",
-        ])
+            "--outfile=app.mjs",
+        ]);
+        if maps.is_some() {
+            command.arg("--sources-content=false");
+        }
+    }
+    if maps.is_some() {
+        command.arg("--sourcemap=external");
+    }
+    let out = command
+        .current_dir(linked.path())
+        .arg("--minify")
         .env_remove("NODE_PATH")
         .output()
         .map_err(|error| crate::cannot_start(tools.bundler(), error))?;
     if !out.status.success() {
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }
-    let bundle = if let Some(inputs) = maps {
-        crate::maps::compose(&linked.path().join("app.mjs.map"), inputs, false)?;
-        fs::read_to_string(linked.path().join("app.mjs"))?
-    } else {
-        String::from_utf8(out.stdout).map_err(|e| bundle_error(e.to_string()))?
+    let bundle = fs::read_to_string(linked.path().join("app.mjs"))?;
+    let bundle = match bun {
+        true => crate::bun::without_debug_id(&bundle),
+        false => &bundle,
     };
-    Ok(format!(
-        "export function bind(__exactNativeCall){{\n{bundle}\nreturn __exactApp;\n}}\n"
-    ))
+    if let Some(inputs) = maps {
+        crate::maps::compose(&linked.path().join("app.mjs.map"), inputs, false, bun)?;
+    }
+    let source = format!(
+        "export function bind(__exactNativeCall){{{result}\n{bundle}\nreturn __exactApp;\n}}\n"
+    );
+    if bun {
+        // esbuild refuses an `await` outside a function in this form. Bun leaves it in the text.
+        let arena = oxc_allocator::Allocator::default();
+        let ty = oxc_span::SourceType::mjs();
+        let parsed = oxc_parser::Parser::new(&arena, &source, ty).parse();
+        if let Some(error) = parsed.diagnostics.first() {
+            return Err(bundle_error(format!(
+                "An app.ts that calls a package cannot import a module at run time or await outside a function: {error}"
+            )));
+        }
+    }
+    Ok(source)
 }
