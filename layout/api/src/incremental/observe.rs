@@ -311,6 +311,7 @@ impl ObservedEntry {
 /// Inline-2 question list: single- and two-question nodes pay zero heap allocations
 /// before spilling to `Vec`.
 #[derive(Clone, Default)]
+#[cfg_attr(debug_assertions, derive(Debug, PartialEq))]
 pub(crate) enum ObservedQuestions {
     #[default]
     Empty,
@@ -435,6 +436,7 @@ impl ObservedQuestions {
 }
 
 #[derive(Clone)]
+#[cfg_attr(debug_assertions, derive(Debug, PartialEq))]
 pub(crate) struct ObservedNode {
     parent_raw: NodeKey,
     pub(crate) parent_epoch: Epoch,
@@ -663,6 +665,24 @@ impl ObservedNode {
                     || run >= caller.run
                     || self.missed == Missed::Later),
             later: run > caller.run || self.missed == Missed::Later,
+        }
+    }
+    /// The record of a box that has none, by a parent that asked only for this layout of it, in the
+    /// space that the layout names. It holds the layout twice: in its question, and as accepted.
+    pub(crate) fn first(
+        (parent, parent_epoch, parent_run): (NodeKey, Epoch, u64),
+        (solver, run_serial): (Solver, u64),
+        layout: FragmentId,
+    ) -> Self {
+        let asked = ObservedEntry::Box(CacheKind::Layout, solver, Asked::OWN, layout);
+        Self {
+            parent_raw: parent,
+            parent_epoch,
+            parent_run,
+            run_serial,
+            questions: ObservedQuestions::One(asked),
+            accepted_raw: layout,
+            ..Default::default()
         }
     }
     fn miss(&mut self, stands: bool) {

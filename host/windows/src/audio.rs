@@ -39,12 +39,20 @@ impl Admission {
         !*changing && captured == version.load(std::sync::atomic::Ordering::Acquire) && send()
     }
 
-    /// Called after each successful display turn, including an unchanged frame.
-    /// Refuse new commands while draining earlier input for a due update and
-    /// through the local tick which presents that update.
-    pub fn next(&self, state: &mut State, idle: impl FnOnce() -> bool) -> Option<AudioEvent> {
+    /// Keep commands out until every player has checked the same display turn.
+    pub fn turn(&self) -> Turn<'_> {
         let mut changing = self.changing.lock().unwrap();
-        *changing = state.due();
+        *changing = false;
+        Turn(changing)
+    }
+}
+
+pub struct Turn<'a>(std::sync::MutexGuard<'a, bool>);
+
+impl Turn<'_> {
+    /// A due update keeps commands out through the tick that presents it.
+    pub fn next(&mut self, state: &mut State, idle: impl FnOnce() -> bool) -> Option<AudioEvent> {
+        *self.0 |= state.due();
         state.take_event(idle())
     }
 }
@@ -209,6 +217,8 @@ pub struct State {
     pub minimized: bool,
     /// The size of the video's box in pixels.
     pub room: (u32, u32),
+    #[cfg(feature = "video-feed")]
+    pub best: Option<bool>,
     picture: Option<display::Picture>,
     pub target: Target,
     pub clear_picture: bool,
@@ -510,7 +520,12 @@ impl State {
     }
 
     pub fn take_frame(&mut self, key: &str) -> Option<display::Picture> {
-        if self.track.as_ref()?.source != key {
+        let track = self.track.as_ref()?;
+        #[cfg(feature = "video-feed")]
+        if key.starts_with("\0video/") && display::paint::video_key(track) == key {
+            return self.picture.take();
+        }
+        if track.source != key {
             return None;
         }
         self.picture.take()
@@ -678,7 +693,7 @@ impl State {
 
     /// The clip has ended or failed. Returns whether the worker has to finish it.
     pub fn stop(&mut self, load: u64, event: AudioEvent) -> bool {
-        if self.load != load || self.finished {
+        if self.load != load || self.finished || self.stopped.is_some() {
             return false;
         }
         // Bounds can arrive after MediaOpened. The timeline owns the end

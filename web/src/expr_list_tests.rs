@@ -284,8 +284,127 @@ component App:
     }
 }
 
+#[test]
+fn find_compares_one_field_and_skips_the_rest_of_the_rows() {
+    let raw = contract::compile(
+        r#"enum Phase = Open | Closed
+component Lookup:
+  state rows = [Phase.Closed, Phase.Open]
+  state active = false
+  derive hit = rows.find(row => row == Phase.Open)
+  derive others = rows.filter(row => row != Phase.Open)
+  derive chosen = rows.filter(row => row == (active ? Phase.Open : Phase.Closed))
+  view:
+    text others.length.toString()
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let read = |i: usize| crate::expr::expr(&plan, plan.derives[i].body).unwrap();
+    let (hit, others, chosen) = (read(0), read(1), read(2));
+    assert!(!hit.contains("equal(") && !others.contains("equal("));
+    assert_eq!(chosen.matches("s1").count(), 1, "test the condition once");
+    crate::tests::run_js(&format!(
+        r#"{equal}
+        const closed = ["Closed"], open = ["Open"], s0 = [closed, open, open];
+        for (const s1 of [true, false]) {{
+            const selected = {chosen};
+            if (selected.length !== (s1 ? 2 : 1) || selected[0] !== (s1 ? open : closed))
+                throw Error("conditional record");
+        }}
+        if ({others}.length !== 1) throw Error("other phases");
+        Object.defineProperty(s0, 2, {{ get() {{ throw Error("read past match"); }} }});
+        if ({hit} !== open) throw Error("first open");"#,
+        equal = crate::derive::equality(),
+    ));
+}
+
+#[test]
+fn filter_presence_skips_only_unobservable_tail_rows() {
+    let lower = |expr: &str, development| lookup(expr, "hit.toString()", development);
+    let mut probe = String::new();
+    for (test, hit) in [
+        ("isEmpty()", false),
+        ("length == 0", false),
+        ("length != 0", true),
+        ("length > 0", true),
+    ] {
+        let expr = format!("rows.filter(x => x == 2).{test}");
+        let js = lower(&expr, false);
+        probe.push_str(&format!("check(s0 => {js}, {hit});\n"));
+    }
+    crate::tests::run_js(&format!(
+        r#"function check(query, hit) {{
+            const rows = [1, 2, 2];
+            Object.defineProperty(rows, 2, {{get() {{ throw Error("scanned past match") }} }});
+            if (query(rows) !== hit || query([1]) !== !hit || query([]) !== !hit)
+                throw Error("presence");
+        }}
+        {probe}"#
+    ));
+    assert!(lower("rows.filter(x => x == 2).length > 0", true).contains("$each("));
+    for expr in [
+        "rows.filter(x => 10 / x > 1).isEmpty()",
+        "rows.filter(x => x == 2).length == 1",
+        "(rows.length == 2 ? rows : rows.filter(x => x == 2)).length > 0",
+        "(rows.length == 2 ? 3 : rows.filter(x => x == 2).length) > 0",
+    ] {
+        assert!(lower(expr, false).contains(".filter("), "{expr}");
+    }
+}
+
+#[test]
+fn counted_filtered_lookups_keep_the_last_predicate_and_the_projection_budget() {
+    use crate::{expr, plan::Plan};
+    let source = r#"type Row = { id: number, price: number }
+component App:
+  state rows: Row[] = []
+  state result = 0
+  action select:
+    let items = rows.concat(rows.slice(0, 0))
+    let firstPrice = items.filter(x => x.id > 0).map(x => x.price).at(0) ?? -1
+    let lastId = match items.filter(x => x.id > 0).at(-1) { case some(x) => x.id, case none => -1 }
+    result = firstPrice + lastId
+  view:
+    button press=select:
+      text result.toString()
+"#;
+    let page = build(source).unwrap();
+    assert_eq!(page.matches("$pick($step,").count(), 2);
+    let raw = contract::compile(source).unwrap();
+    let plan = Plan::new(&raw);
+    let mut scope = expr::Scope::default();
+    scope.turns = true;
+    let js = expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert_eq!(js.matches("$pick(").count(), 2, "{js}");
+    let helpers = plan
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&plan, false, true)
+        .unwrap();
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+function choose(s0) {{
+    let result;
+    const finite = v => v, write = (_, n) => result = n;
+    {js}
+    return result;
+}}
+if (choose([]) !== -2 || choose([[0, 1], [2, 9], [7, 3]]) !== 16) throw Error("order");
+const rows = Array(16384).fill([1, 5]);
+if (choose(rows) !== 6) throw Error("limit");
+rows.push(rows[0]);
+try {{ choose(rows); throw Error("missed projection"); }}
+catch(e) {{ if (e.message !== "IterationLimit") throw e; }}
+"#
+    ));
+}
+
 fn lookup(expr: &str, text: &str, development: bool) -> String {
-    let source = format!("component Lookup:\n  state rows = [4, 2, 2]\n  derive hit = {expr}\n  view:\n    text {text}\n");
+    let source = format!(
+        "component Lookup:\n  state rows = [4, 2, 2]\n  derive hit = {expr}\n  view:\n    text {text}\n"
+    );
     let raw = contract::compile(&source).unwrap();
     let mut plan = crate::plan::Plan::new(&raw);
     plan.facts.development = development;

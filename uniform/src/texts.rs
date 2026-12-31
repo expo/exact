@@ -8,7 +8,7 @@ use exact_scene::{
 use std::{cell::RefCell, sync::Arc};
 
 /// After how many reads the lines that none of them had are forgotten.
-const KEPT: u32 = 64;
+const KEPT: u32 = 256;
 
 /// Reads scene after scene, and keeps the lines of the texts, most of which stay as they are.
 #[derive(Default)]

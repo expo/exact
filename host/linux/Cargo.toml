@@ -186,6 +186,8 @@ web-links = ["exact-core-engine/web-links", "exact-linux-api?/web-links"]
 kept-window = ["exact-core-engine/kept-window"]
 # `requestFullscreen()` and `exitFullscreen()` for a window that can fill its display.
 full-screen = ["exact-core-engine/full-screen"]
+# `truncationchange` in a window that paints itself.
+text-cuts = ["exact-core-engine/text-cuts"]
 # `pointerdown`, `pointermove` and `pointerup` in a window that paints itself (LLP 1271.005 D12).
 windows-cursor = ["pointer-events", "exact-core-engine/windows-cursor"]
 pointer-events = ["pointing", "slider", "exact-core-engine/pointer-events"]
@@ -211,6 +213,7 @@ tray = ["desktop", "status-item", "kept-window", "exact-linux-api/tray"]
 orientation = ["desktop", "dep:x11rb"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
 desktop-video = ["desktop-audio"]
+video-feed = ["desktop-video", "artwork", "exact-core-engine/gtk-video"]
 slider = ["exact-core-engine/painted-range"]
 # One Tab stop, arrow keys and focus recovery in toolbars and grids, for a window that paints itself
 # (LLP 1271.002 D9).
@@ -267,6 +270,8 @@ reminders = ["services", "dep:exact-linux-api"]
 # A click on a reminder brings back the window at the reminder's page.
 reminder-clicks = ["reminders", "kept-window"]
 nearby = ["providers"]
+# Open the app at login, and follow that setting.
+login-item = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
 providers = ["desktop", "provider-images", "dep:exact-fs", "dep:qrcodegen"]
 provider-images = ["services", "exact-linux-api/providers"]
@@ -280,7 +285,7 @@ query-needs = ["queries", "dep:exact-secrets"]
 # The same over the desktop keyring.
 query-secrets = ["query-needs", "exact-secrets/linux-service"]
 # The files of the app for the live queries.
-query-files = ["queries", "exact-engine-carrier/files"]
+query-files = ["queries", "exact-engine-carrier/files", "exact-linux-api/saved-pictures", "dep:exact-fs"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]
 query-clock = ["wall-clock", "queries", "exact-linux-api/query-clock"]
 # Transitions, animations, transforms and gestures in the window with commands of an app with live

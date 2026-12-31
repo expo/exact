@@ -959,11 +959,7 @@ component Scan:
     diagnostics(&build(&reporting), 0);
     let report = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
     contract::check_plan_target(&report, "android", None, &file).unwrap();
-    let errors = contract::check_plan_target(&report, "ios", None, &file).unwrap_err();
-    assert!(
-        errors.iter().any(|e| e.message.contains("settingschange")),
-        "{errors:?}"
-    );
+    contract::check_plan_target(&report, "ios", None, &file).unwrap();
     diagnostics(
         &build(&shared.replace(
             "camera-view facingMode",
@@ -977,11 +973,11 @@ component Scan:
         "{mac:?}"
     );
     let rated = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
-    for target in ["android", "web"] {
+    for target in ["android", "web", "ios"] {
         contract::check_plan_target(&rated, target, None, &file).unwrap();
     }
-    for target in ["ios", "macos"] {
-        let errors = contract::check_plan_target(&rated, target, None, &file).unwrap_err();
+    {
+        let errors = contract::check_plan_target(&rated, "macos", None, &file).unwrap_err();
         assert!(
             errors.iter().any(|e| e.message.contains("frameRate")),
             "{errors:?}"

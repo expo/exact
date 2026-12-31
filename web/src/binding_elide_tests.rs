@@ -248,6 +248,8 @@ component App:
         text (available ? product.name : "Sold")
         text (available ? "" : product.price)
         text (available ? product.price : label)
+        let status = badge(product.name == label)
+        text status
 "##,
     )
     .unwrap();
@@ -261,14 +263,20 @@ component App:
             .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(elides(&scope, false), [false; 10]);
+    assert_eq!(elides(&scope, false), [false; 11]);
     plan.facts.derive_cache.set(true);
-    assert_eq!(elides(&Scope::default(), false), [false; 10]);
-    assert_eq!(elides(&scope, true), [false; 10]);
+    assert_eq!(elides(&Scope::default(), false), [false; 11]);
+    assert_eq!(elides(&scope, true), [false; 11]);
     assert_eq!(
         elides(&scope, false),
-        [true, true, true, true, false, true, true, true, true, false]
+        [true, true, true, true, false, true, true, true, true, false, false]
     );
+    let mut row = Scope::at_arm(&plan, plan.derives.last().unwrap().owner);
+    row.flat = true;
+    row.enclosing_kept = Some("[s0,s1,items]".into());
+    let code = plan.bindings.iter().last().unwrap().expr;
+    assert!(elide_value_binding(&plan, code, &row, false).unwrap());
+    assert!(!elide_value_binding(&plan, code, &row, true).unwrap());
 }
 
 #[test]
@@ -326,6 +334,69 @@ component Badge(total: number):
     assert_eq!(decisions(&scope, true), [false; 13]);
     scope.visit = Some("visit");
     assert_eq!(decisions(&scope, false), [false; 13]);
+}
+
+#[test]
+fn a_row_keeps_the_record_without_caching_each_label() {
+    let compiled = contract::compile(
+        r#"type Product = { title: string, price: number, tags: string[] }
+component App:
+  state selected = ["sale"]
+  view:
+    column:
+      for item in [Product(title="Hat", price=5, tags=["sale"])] key=item.title:
+        let product = item
+        text product.title
+        text product.price.toString()
+        text (product.tags == selected ? "Yes" : "No")
+        let quote = Product(title=product.title, price=1 / product.price, tags=selected)
+        text quote.price.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.flat = true;
+    let fields = |dev| {
+        plan.bindings
+            .iter()
+            .filter(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_kernel_style::PropId::Text as u16
+            })
+            .map(|b| elide_value_binding(&plan, b.expr, &scope, dev).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fields(false), [false; 4]);
+    plan.facts.derive_cache.set(true);
+    assert_eq!(fields(true), [false; 4]);
+    assert_eq!(fields(false), [true, true, false, false]);
+}
+
+#[test]
+fn a_viewport_elsewhere_does_not_give_a_prefix_label_its_own_cache() {
+    let compiled = contract::compile(
+        r#"type Screen = { width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state mode = "sale"
+  derive label = mode.startsWith("sa") ? "Sale" : "Open"
+  action edit(text: string):
+    mode = text
+  view:
+    column:
+      text `${screen.width}`
+      input aria-label="Mode" input=edit value=mode
+      text label
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.enclosing_kept = Some(r#"[s0.startsWith("sa")]"#.into());
+    let code = plan.derives[0].body;
+    assert!(elide_value_binding(&plan, code, &scope, false).unwrap());
+    assert!(!elide_value_binding(&plan, code, &scope, true).unwrap());
 }
 
 #[test]

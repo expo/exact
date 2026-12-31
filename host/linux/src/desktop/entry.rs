@@ -184,6 +184,12 @@ pub(super) fn print_protocol(provider: api::Provider) {
 
 /// The protocol of `provider`, with the optional parts that this build links.
 pub(super) fn protocol(provider: api::Provider) -> String {
+    linked(provider.protocol(), Some(provider))
+}
+
+/// `protocol` with the optional parts that this build links. The parts of one kind of window
+/// come from its `provider`.
+pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> String {
     let tray = cfg!(feature = "tray").then_some(api::TRAY);
     let reader = cfg!(feature = "reader").then_some(api::READER);
     let links = cfg!(feature = "web-links").then_some(api::LINKS);
@@ -214,9 +220,9 @@ pub(super) fn protocol(provider: api::Provider) -> String {
         .chain(clock)
         .chain(secrets)
         .chain(files)
-        .chain(beside_queries(provider))
+        .chain(provider.into_iter().flat_map(beside_queries))
         .collect();
-    format!("{}{linked}", provider.protocol())
+    protocol + &linked
 }
 
 /// The parts of the window with commands of an app with live queries.
@@ -226,9 +232,10 @@ fn beside_queries(provider: api::Provider) -> impl Iterator<Item = &'static str>
         cfg!(feature = "reads").then_some(api::live::READS),
         cfg!(feature = "sends").then_some(api::live::SENDS),
         cfg!(feature = "query-motion").then_some(api::live::MOTION),
+        cfg!(feature = "transfers").then_some(api::live::TRANSFERS),
     ];
     #[cfg(not(feature = "query-clock"))]
-    let parts = [None; 3];
+    let parts = [None; 4];
     parts
         .into_iter()
         .flatten()
@@ -259,16 +266,26 @@ fn verify_queries(
 pub(super) fn package_for<const MOTION: bool>(
     provider: api::Provider,
 ) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let app = std::env::current_exe().map_err(|e| e.to_string())?;
+    let args = std::env::args_os().skip(1).collect();
+    package_at::<MOTION>(provider, args, app.with_file_name("app.exact"))
+}
+
+fn package_at<const MOTION: bool>(
+    provider: api::Provider,
+    #[cfg_attr(not(feature = "login-item"), allow(unused_mut))] mut args: Vec<OsString>,
+    path: std::path::PathBuf,
+) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
+    #[cfg(feature = "login-item")]
+    if crate::providers::login::starts(&args) {
+        args.remove(0);
+    }
     let (entry, args) = LaunchUrl::split(&args)?;
     if args.len() == 1 && args[0] == "--protocol" {
         print_protocol(provider);
         return Ok(None);
     }
     let dev = args.len() == 1 && args[0] == "--dev";
-    let path = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name("app.exact");
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if args.len() == 1 && args[0] == "--verify" {
         #[cfg(feature = "queries")]

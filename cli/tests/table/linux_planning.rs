@@ -424,7 +424,7 @@ fn seeded_linux_theme_icons_require_the_svg_loader() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn a_uniform_linux_app_has_its_own_program_and_asks_for_a_vulkan_driver() {
-    let source = b"component App:\n  view:\n    text \"Ready\"\n";
+    let source = b"component App:\n  view:\n    box width=20 height=20 translate=\"4px 0\" transition=\"translate 1s\"\n";
     for (renderer, mode) in [("platform", "local-stamp"), ("uniform", "local-cargo")] {
         let manifest = format!(
             r#"{{"app":{{"id":"org.example.alike","name":"Alike"}},"renderer":"{renderer}"}}"#

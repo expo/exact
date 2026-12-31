@@ -1165,6 +1165,7 @@ impl Display {
                 return self.field(engine, t, FieldAction::Intersect { inside, ratio });
             }
             Action::Resize(t) => return self.field(engine, t, FieldAction::Resize),
+            Action::Truncation(t) => return self.field(engine, t, FieldAction::Truncation),
             #[cfg(feature = "context-menus")]
             Action::Dismiss(_, _, depth) => {
                 self.menus.dismiss(depth);
