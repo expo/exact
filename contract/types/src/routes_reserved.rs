@@ -105,6 +105,19 @@ impl<'a> Pattern<'a> {
     }
 }
 
+/// The name of a route in a refusal, with both places of a route from a mounted fragment.
+pub fn origin(route: &RouteDecl) -> String {
+    route.mount.map_or_else(
+        || route.name.clone(),
+        |at| {
+            format!(
+                "{} (declared at {} and mounted at {at})",
+                route.name, route.span
+            )
+        },
+    )
+}
+
 /// Diagnose the first offending pair without changing the row name in the
 /// lookup error, which locates the later declaration in the source file.
 pub fn conflict(file: &File, table: &exact_route::Table, later: &str) -> Option<String> {
@@ -136,12 +149,6 @@ pub fn conflict(file: &File, table: &exact_route::Table, later: &str) -> Option<
         for (j, first) in rows[..i].iter().enumerate().filter(|(_, r)| !r.notfound) {
             let a = Pattern::route(first, pages(j));
             let b = Pattern::route(row, pages(i));
-            let origin = |r: &RouteDecl| {
-                r.mount.map_or_else(
-                    || r.name.clone(),
-                    |at| format!("{} (declared at {} and mounted at {at})", r.name, r.span),
-                )
-            };
             let open = pages(i).is_none() && pages(j).is_none();
             let Some(url) = a.shared_url(&b, file) else {
                 let taken = |by: &Pattern<'_>, from: &Pattern<'_>| {

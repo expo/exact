@@ -51,16 +51,23 @@ component App:
     let shape = "/new/x is an address of fresh, but number comes first and has the same shape.";
     assert!(why.starts_with(shape), "{why}");
     assert!(why.ends_with("Declare fresh first."), "{why}");
-    let listed = r#"second "/studio/:slug" render=build pages=["search", "other"]"#;
-    let first = r#"first "/:id: uint/search""#;
-    let why = check(&format!("{first}\n  {listed}")).unwrap().message;
-    assert!(
-        why.starts_with(
-            "/studio/search is an address of second, but first comes first and has the same shape."
-        ),
-        "{why}"
-    );
-    assert_eq!(check(&format!("{listed}\n  {first}")), None);
+    for pages in [r#"["search"]"#, r#"["search", "other"]"#] {
+        let listed = format!(r#"second "/studio/:slug" render=build pages={pages}"#);
+        let first = r#"first "/:id: uint/search""#;
+        let error = check(&format!("{first}\n  {listed}")).unwrap();
+        let shape =
+            "/studio/search is an address of second, but first comes first and has the same shape.";
+        assert_eq!(error.id, "route-pages-collision");
+        assert!(error.message.starts_with(shape), "{error:?}");
+        assert_eq!(check(&format!("{listed}\n  {first}")), None);
+        let mounted =
+            "fragment Steps():\n    first \"search\"\n  shelf \"/:id: uint\":\n    Steps()";
+        let why = check(&format!("{mounted}\n  {listed}")).unwrap().message;
+        assert!(
+            why.contains("shelf.first (declared at 4:5 and mounted at 6:5) comes first"),
+            "{why}"
+        );
+    }
     // `01` is no `uint`, so neither shape takes an address of the other.
     let zero = "zero \"/:id: uint/01\"\n  fresh \"/new/:n: uint\"";
     assert_eq!(check(zero), None);

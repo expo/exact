@@ -226,14 +226,13 @@ pub(crate) fn eval_route_pages(
         for route in &mut table.routes {
             route.allowed_values = out.get(&route.name).cloned();
         }
-        contract_types::routes::check_table(file, &table)
-            .map_err(|e| vec![CompileError::from(e)])?;
-        // A partially shadowed list passes the table check because some pages still open.
+        // The table check accepts a list that an earlier route takes only in part, and cannot name
+        // the page when it takes the whole list.
         let index = table.pattern_index(|| {});
         for (owner, url, span) in page_owners.into_values() {
             if let Some(i) = index.lookup(&url, || {}) {
-                let first = &table.routes[i].name;
-                if first != owner {
+                let row = &routes.rows[i];
+                if row.name != owner {
                     use exact_route::loc::{decode_url, parts};
                     let matches =
                         parts(&table.routes[i].pattern)
@@ -242,11 +241,12 @@ pub(crate) fn eval_route_pages(
                                 !part.starts_with(':')
                                     || contract_types::routes::capture_admits(
                                         file,
-                                        first,
+                                        &row.name,
                                         part,
                                         &decode_url(value, false),
                                     )
                             });
+                    let first = contract_types::routes::origin(row);
                     let why = if matches {
                         format!("{first} and {owner} both match {url}.")
                     } else {
@@ -260,6 +260,8 @@ pub(crate) fn eval_route_pages(
                 }
             }
         }
+        contract_types::routes::check_table(file, &table)
+            .map_err(|e| vec![CompileError::from(e)])?;
         Ok(Some(out))
     } else {
         Err(errors)

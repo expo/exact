@@ -878,6 +878,8 @@ component App:
   await page.getByRole('link', {name: 'Fees'}).click();
   await heading(page, 'payments-fees');
   expect(new URL(page.url()).pathname).toBe('/en/docs/payments-fees');
+  const built = await page.request.get(page.url());
+  expect(await built.text()).toContain('payments-fees</h1>');
   await page.reload();
   await heading(page, 'payments-fees');
   for (const [path, owner] of [['/studio/art', 'studio'], ['/someone/art', 'profileArt']]) {
