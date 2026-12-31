@@ -1258,7 +1258,9 @@ fn seeded_workspace_link_respects_mounts_and_member_boundaries() {
         "import { PRICE_TIERS } from '@workspace/env/.generated/pricing.generated'",
     )
     .unwrap();
-    fs::write(env.join("package.json"), r#"{"name":"@workspace/env"}"#).unwrap();
+    let exports =
+        r#"{"exports":{"./.generated/pricing.generated":"./.generated/pricing.generated.ts"}}"#;
+    fs::write(env.join("package.json"), exports).unwrap();
     symlink("../../common/env", scope.join("env")).unwrap();
     let table = env.join(".generated/pricing.generated.ts");
     fs::write(&table, "export const PRICE_TIERS = [19]").unwrap();
@@ -1282,7 +1284,18 @@ fn seeded_workspace_link_respects_mounts_and_member_boundaries() {
     refused();
     mount(r#","tables":"../../common/env/.generated""#);
     let rel = "node_modules/@workspace/env/.generated/pricing.generated.ts";
-    assert!(stage().unwrap().path().join(rel).is_file());
+    let staged = stage().unwrap();
+    assert!(staged.path().join(rel).is_file());
+    let package = staged.path().join("node_modules/@workspace/env");
+    assert_eq!(
+        fs::read_to_string(package.join("package.json")).unwrap(),
+        exports
+    );
+
+    fs::write(helpers.join("other.ts"), "export {}").unwrap();
+    symlink("../helpers/other.ts", env.join("other.ts")).unwrap();
+    fs::write(&table, "import '../other'").unwrap();
+    refused();
     fs::write(env.join("private.ts"), "export {}").unwrap();
     fs::write(&table, "import '../private'").unwrap();
     refused();

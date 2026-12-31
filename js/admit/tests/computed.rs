@@ -252,6 +252,20 @@ fn seeded_deferred_browser_reads_throw_only_when_reached() {
             assert!(code.contains(&format!("may not read `{name}`")), "{code}");
         }
     }
+    let methods = r#"
+        const read = () => globalThis.document.cookie;
+        const page = { read() { return globalThis["document"].cookie } };
+        class Page { read() { return globalThis.document.cookie } }
+    "#;
+    let (_, report) = Bundle::confined_stateless(methods)
+        .unwrap()
+        .admit_segment(0..methods.len(), AppAuthored, Default::default())
+        .unwrap();
+    assert_eq!(report.admitted_traps.len(), 3);
+    assert!(
+        report.admitted_traps.iter().all(|trap| trap.in_function),
+        "{report:?}"
+    );
     for src in [
         "const url = window.location",
         "(() => document.cookie)()",

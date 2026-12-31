@@ -5,12 +5,9 @@ use exact_module_schema::local::linked::includes;
 impl Stager<'_> {
     pub(super) fn admits_link(&mut self, rel: &Path, file: &Path) -> bool {
         let mounts = &self.work.mounts.0;
-        if mounts.values().any(|root| file.starts_with(root)) {
-            return true;
-        }
-
+        let mounted = || mounts.values().any(|root| file.starts_with(root));
         let Some((name, scoped)) = PackageRoots::package_parts(rel) else {
-            return false;
+            return mounted();
         };
         let mut package = Path::new("node_modules").join(name);
         if let Some(part) = scoped {
@@ -28,6 +25,9 @@ impl Stager<'_> {
         };
         if !file.starts_with(&root) {
             return false;
+        }
+        if mounted() {
+            return true;
         }
         // A mount may name just the generated tables. Resolution still needs
         // the package's own manifest, including its exports map.

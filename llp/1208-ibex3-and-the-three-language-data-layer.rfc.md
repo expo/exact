@@ -106,9 +106,10 @@ The native realm exposes `btoa` and `atob` as functions with one required argume
 Stage a linked TypeScript source when its canonical path falls within a
 declared `typescript.sources` folder. A package link may also select a
 member listed in the `workspaces` of a `package.json` above the app and
-package. Check each target against the member root. For a mount of a
-subdirectory, stage the package's own manifest so the bundler can enforce
-`exports`. Keep the import path in the snapshot.
+package. In either case, a file reached through a package link must stay
+inside that package's canonical root. For a mount of a subdirectory,
+stage the package's own manifest so the bundler can enforce `exports`.
+Keep the import path in the snapshot.
 
 Before admission, compare the native bundle with the compiler’s source byte limit. Allow for the whitespace removed from the export list. Check the final source again because rewriting a browser or dependency read into a trap can increase its size. A refusal reports the byte count, the limit and the three largest contributing modules by emitted bytes. For a refused read in a mapped dependency, name the package and the source location (LLP 1192 D3).
 

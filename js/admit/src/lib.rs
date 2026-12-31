@@ -823,13 +823,14 @@ fn inspect(
                     })
             };
             if name_str == "globalThis" {
-                let (sym, end, trap) = match static_member_after(&tokens, i) {
+                let (sym, next, end, trap) = match static_member_after(&tokens, i) {
                     Some((m, next, e)) => (
                         format!("globalThis.{m}"),
+                        next,
                         e,
                         deferred_browser(&m) && !is_assignment_target(&tokens, i, next),
                     ),
-                    None => ("globalThis".into(), tok.end, false),
+                    None => ("globalThis".into(), i + 1, tok.end, false),
                 };
                 let probe = sym == "globalThis.crypto"
                     && bundle.locals().crypto_probes.contains(&(base + tok.start));
@@ -858,12 +859,12 @@ fn inspect(
                     line: tok.line,
                     byte_start: tok.start,
                     byte_end: end,
-                    in_function: in_fn,
+                    in_function: trap || in_fn,
                     shorthand_key: false,
                     disposition,
                     reason,
                 });
-                i += 1;
+                i = next;
                 continue;
             }
 

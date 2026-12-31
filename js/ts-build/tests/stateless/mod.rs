@@ -506,3 +506,55 @@ fn seeded_lazy_app_dispatch_checks_the_loaded_module_in_confined_bytecode() {
     let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
     assert!(manifest["runtime_keys"]["app"].as_u64().unwrap() >= 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn seeded_mounted_package_keeps_its_exports() {
+    use std::{fs, os::unix::fs::symlink};
+    if resolve_tools_or_skip("mounted package exports").is_none() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    let package = root.path().join("env");
+    fs::create_dir_all(package.join(".generated")).unwrap();
+    fs::create_dir_all(app.join("node_modules")).unwrap();
+    symlink("../../env", app.join("node_modules/env")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"typescript":{"sources":{"tables":"../env/.generated"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"exports":{"./prices":"./.generated/table.ts"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join(".generated/table.ts"),
+        "export const price = 19",
+    )
+    .unwrap();
+    let build = |path: &str| {
+        fs::write(
+            app.join("app.ts"),
+            format!("import {{price}} from '{path}'; export function run() {{ return price }}"),
+        )
+        .unwrap();
+        run_driver(serde_json::json!({
+            "app_dir": app, "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): number }",
+            "dev": true, "skip_typecheck": true, "stateless_native": true
+        }))
+    };
+    let hidden = build("env/.generated/table").unwrap_err();
+    assert_eq!(hidden["code"], "contract-ts-bundle", "{hidden}");
+    assert!(
+        hidden["message"]
+            .as_str()
+            .unwrap()
+            .contains("env/.generated/table"),
+        "{hidden}"
+    );
+    build("env/prices").unwrap();
+}
