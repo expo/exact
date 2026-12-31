@@ -10,7 +10,9 @@ use crate::components_admit_sites::{
     Selection, SiteFilter, UseContexts, ID_REFS,
 };
 use crate::components_empty;
-use crate::components_frames::{action_prop_params, is_scroller, Signatures, SVG_INNER_TAGS};
+use crate::components_frames::{
+    action_prop_params, is_scroller, plain_scroller, Signatures, SVG_INNER_TAGS,
+};
 use crate::components_inputs::{expanded_input_refusals, shared_inputs, text_menu_needs_caller};
 use crate::components_slots::{self, Scrolled};
 use crate::labelled_by::untyped;
@@ -40,7 +42,7 @@ const BODY_TAGS: &[&str] = &[
 ];
 /// A use can share a body under these parents. Section containers, `ul`, `ol`, `li` and
 /// table cells lower to a `view` whose semantic tag leaves child lowering unchanged. A
-/// `list` that [`reads_rows`] is excepted.
+/// `list` that [`reads_rows`] is excepted. A `scroll` is one too if it is a [`plain_scroller`].
 const PLAIN: &[&str] = &[
     "view", "column", "row", "button", "link", "main", "header", "section", "nav", "article",
     "aside", "dialog", "footer", "fieldset", "legend", "list", "ul", "ol", "li", "td", "th",
@@ -353,7 +355,9 @@ fn use_contexts<'a>(
                 let merges = attrs.iter().filter(|a| a.name == "a11y-merge");
                 let bad_a11y_merge = merges.clone().any(|a| !matches!(a.value, Expr::Bool(..)));
                 let dialog = tag == "dialog";
-                at.plain = PLAIN.contains(&tag.as_str()) && !bad_button && !reads_rows(tag, attrs);
+                at.plain = !bad_button
+                    && !reads_rows(tag, attrs)
+                    && (PLAIN.contains(&tag.as_str()) || tag == "scroll" && plain_scroller(attrs));
                 at.popover = contract_syntax::inline::is_popover(attrs);
                 at.merged |= merges
                     .clone()

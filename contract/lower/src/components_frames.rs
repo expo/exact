@@ -347,7 +347,7 @@ fn framed_scroller(attrs: &[Attr]) -> Result<(), &'static str> {
 
 /// Whether a scroller lowers alike whatever it holds. A zoom, a swipe and a clip margin read the
 /// elements directly inside it.
-fn plain_scroller(attrs: &[Attr]) -> bool {
+pub(crate) fn plain_scroller(attrs: &[Attr]) -> bool {
     !attrs.iter().any(|a| {
         matches!(
             a.name.as_str(),

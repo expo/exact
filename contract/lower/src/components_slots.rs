@@ -61,9 +61,8 @@ impl<'a> Scrolled<'a> {
 }
 
 /// Whether one lowering of the `children` of `c` fits every scroller that holds them: they are the
-/// platform's rows at each place or at none. Only a web build may share such a body: a native host
-/// finds the list of a row in the plan, where the `children` of a call have no parent, and would
-/// omit the row's padding and layout checks.
+/// platform's rows at each place or at none. A native host gives a declaration one inset, which it
+/// reads from the first place (`Plan::layout_parents`).
 pub(crate) fn one_scroller(
     c: &Component,
     components: &[Component],
