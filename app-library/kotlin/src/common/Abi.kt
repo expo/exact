@@ -179,6 +179,7 @@ internal object Abi {
     const val NET_ERR_HTTP_STATUS = 7
     const val NET_ERR_INVALID_INPUT = 8
     const val NET_ERR_PROTOCOL = 9
+    const val NET_ERR_UNSENT = 10
 
     const val TRANSFER_EVENT_PROGRESS = 1
     const val TRANSFER_EVENT_COMPLETED = 2

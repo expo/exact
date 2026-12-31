@@ -91,6 +91,7 @@ impl super::SwiftHooks {
         self.layout_pan = if shared_input {
             Some(LayoutPan {
                 axis: true,
+                disabled_boundary: true,
                 selection: true,
             })
         } else {

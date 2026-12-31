@@ -326,7 +326,7 @@ fn an_action_finds_the_elements_under_a_point() {
   tap "own"
   expect state one == "card" // wrong
 test "scrolled":
-  tap "box" drag 0 -40
+  tap "box" drag 0 -80
   tap "row"
   expect state all == "row-b long box page"
   tap "mark"
@@ -337,7 +337,7 @@ test "popover":
   tap "tip"
   expect state one == "tip"
 test "popover of a scrolled box":
-  tap "box" drag 0 -40
+  tap "box" drag 0 -80
   tap "flip"
   expect state one == "open"
   tap "note"

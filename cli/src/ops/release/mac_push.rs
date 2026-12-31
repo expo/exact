@@ -42,7 +42,7 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
         request.string("commit"),
         request.string("out"),
     ) {
-        (true, None, None, None, None) if !request.flag("publish") => None,
+        (true, None, None, None, _) if !request.flag("publish") => None,
         (false, Some(keys), Some(seq), Some(commit), Some(out)) if !out.trim().is_empty() => {
             Some((keys, seq as u64, commit, request.cwd.join(out)))
         }
@@ -76,6 +76,16 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
     .map_err(|e| e.to_string())?;
     let manifest = mac_manifest(&installed, &resources)
         .map_err(|e| format!("{e}. Remove the change or ship a new executable."))?;
+    let embedded = exact_delivery::prepare::mac_embedded_plan(&against, &installed)?;
+    let candidate = fs::read(resources.join("plan.bin"))?;
+    let origin = request.string("out").map(|out| request.cwd.join(out));
+    let (mut saved_states, _) = exact_delivery::prepare::mac_saved_states(
+        origin.as_deref().unwrap_or(_temp.path()),
+        &installed,
+        &embedded,
+        (&manifest, &candidate),
+        super::push::PLAN_NEEDS,
+    )?;
     let json = serde_json::to_string(&manifest)?;
     let length = json.len();
     let digest = exact_trust::sha256_hex(json.as_bytes());
@@ -91,14 +101,24 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
         }
         let bytes = serde_json::to_vec(&installed)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-        publish_mac(&origin, &resources, &installed, seq, &manifest, || {
-            signer::sign_manifest(&keys, &bytes, json, seq, revision, now)
-                .map_err(|e| std::io::Error::other(e.to_string()).into())
-        })?;
+        saved_states = publish_mac(
+            &origin,
+            &resources,
+            &installed,
+            &embedded,
+            seq,
+            &manifest,
+            super::push::PLAN_NEEDS,
+            || {
+                signer::sign_manifest(&keys, &bytes, json, seq, revision, now)
+                    .map_err(|e| std::io::Error::other(e.to_string()).into())
+            },
+        )?;
         Some(seq)
     } else {
         None
     };
+    let saved = saved_states;
     let state = if sequence.is_some() {
         "published"
     } else {
@@ -107,8 +127,10 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
     Ok(Outcome::new(
         json!({
             "state":state, "target":MAC_TARGET, "sequence":sequence, "manifest_sha256":digest,
-            "manifest_bytes":length, "bootstrap_provenance":"unverified", "plan_decoding":"pending"
+            "manifest_bytes":length, "bootstrap_provenance":"unverified", "plan_decoding":"pending", "saved_states":saved
         }),
-        format!("{state} Mac update {digest}. Plan decoding pending."),
+        format!(
+            "{state} Mac update {digest}. Plan decoding pending. Saved states compared: {saved}."
+        ),
     ))
 }

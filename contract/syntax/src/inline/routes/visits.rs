@@ -88,14 +88,14 @@ pub(in crate::inline) fn visit_inputs(
     inputs
 }
 
-/// List of all active `Entry` visits currently on route `route_name`.
+/// List of all active `Entry` visits currently on one of the routes `names`, which share an arm.
 /// When `file` declares settled route guards, returns `[]` while `@route_hold` is true
 /// so lifted visit-owned `resources.each` fire 0 protected requests during `Hold`
 /// (`LLP 1212.001` D2).
 pub(in crate::inline) fn route_visits_expr(
     file: &File,
     routes: &RoutesDecl,
-    route_name: &str,
+    names: &[String],
     span: Span,
 ) -> Expr {
     let tabbed = routes.rows.iter().any(|r| r.tab);
@@ -130,16 +130,10 @@ pub(in crate::inline) fn route_visits_expr(
             span,
         )
     };
-    let name_eq = Expr::Binary(
-        BinOp::Eq,
-        Box::new(Expr::Member(
-            Box::new(Expr::Ident("@re".into(), span)),
-            "name".into(),
-            span,
-        )),
-        Box::new(Expr::Str(route_name.into(), span)),
-        span,
-    );
+    let rows: Vec<_> = (routes.rows.iter())
+        .filter(|row| names.contains(&row.name))
+        .collect();
+    let name_eq = visits_any("@re", &rows, span);
     let pred = if settled_guards {
         Expr::Binary(
             BinOp::And,
@@ -150,8 +144,8 @@ pub(in crate::inline) fn route_visits_expr(
     } else {
         name_eq
     };
-    let row = routes.rows.iter().find(|row| row.name == route_name);
-    let pred = match row.and_then(|row| not_refused(file, routes, row, "@re")) {
+    // Routes that share an arm share their guards.
+    let pred = match not_refused(file, routes, rows[0], "@re") {
         Some(asked) => Expr::Binary(BinOp::And, Box::new(pred), Box::new(asked), span),
         None => pred,
     };

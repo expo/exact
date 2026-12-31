@@ -808,10 +808,7 @@ fn sign_out_during_a_socket_turn_discards_the_unsent_messages() {
                 "  resource account =",
                 "  resource status = visit(draftText) as shape number else empty()\n",
             ),
-            (
-                "      if !signedIn && !pending",
-                "      text status.toString()\n",
-            ),
+            ("      if signedIn:", "      text status.toString()\n"),
         ],
     );
     let url = format!("ws://127.0.0.1:{}", world.port);

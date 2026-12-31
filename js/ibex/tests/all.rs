@@ -37,6 +37,8 @@ mod ota_fuzz_and_profiles;
 mod pair_c_and_containment;
 #[path = "sdk_matrix_15.rs"]
 mod sdk_matrix_15;
+#[path = "skipped_lists.rs"]
+mod skipped_lists;
 #[path = "slab_wire.rs"]
 mod slab_wire;
 #[path = "web_events_and_bounds.rs"]

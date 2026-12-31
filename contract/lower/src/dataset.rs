@@ -423,7 +423,8 @@ pub const EDITOR_FIND: &str = "-exact-find";
 pub const BLOCK_HANDLES: &str = "-exact-block-handles";
 /// Reserved dataset key for the editor upgrade.
 pub const BLOCK_HANDLES_KEY: &str = "exact-block-handles";
-/// The part of an element's box where its layout pan can start.
+/// The part of an element's box where its layout pan can start. On an element inside that box,
+/// `none` keeps the pan from starting there.
 pub const PAN_START: &str = "-exact-pan-start";
 /// Reserved dataset key for the start of a layout pan.
 pub const PAN_START_KEY: &str = "exact-pan-start";
@@ -582,7 +583,7 @@ pub fn part_value(property: &str, value: &str) -> bool {
         "font-size" => hint_size(value).is_some(),
         BLOCK_HANDLES | EDITOR_FIND => value == "true",
         MAXLENGTH_BOUNDARY => value == "grapheme",
-        PAN_START => value == "auto" || pan_start_band(value),
+        PAN_START => pan_start_inside(value) || pan_start_band(value),
         FRAME_SIZING => matches!(value, "auto" | "content-height"),
         "transition" => {
             use exact_motion::{Property, TimingFunction, TransitionProperty, Transitions};
@@ -617,6 +618,16 @@ pub fn part_value(property: &str, value: &str) -> bool {
             }),
         _ => false,
     }
+}
+
+/// Whether a `pan` around the element can start in it.
+fn pan_start_inside(value: &str) -> bool {
+    matches!(value, "auto" | "none")
+}
+
+/// Whether every choice of `value` is one that an element without a `pan` can have.
+pub(crate) fn bounds_outer_pan(value: &Expr) -> bool {
+    literals(value, pan_start_inside)
 }
 
 /// A side of the box, a space and a positive length in pixels.
@@ -692,20 +703,37 @@ impl Lowerer<'_> {
     }
 
     pub(crate) fn check_hint_size(&mut self, attr: &Attr, from_class: bool) -> Option<Attr> {
-        let (id, message) = if !self.cx.web_target || self.profile == crate::Profile::Terminal {
-            ("lower-attr-tag", "`::placeholder font-size` requires the web. Remove it to use the field's font size.")
+        let android = self.cx.android_target;
+        let (id, message) = if !(android || self.cx.web_target)
+            || self.profile == crate::Profile::Terminal
+        {
+            ("lower-attr-tag", "`::placeholder font-size` requires the web or Android. Remove it to use the field's font size.")
         } else {
             let mut resolved = attr.clone();
             if self
                 .resolve_hint_size(&mut resolved.value, from_class)
                 .is_some()
             {
-                return Some(resolved);
+                if !android {
+                    return Some(resolved);
+                }
+                let pixels = match &resolved.value {
+                    Expr::Number(n, _) => Some(*n),
+                    Expr::Str(s, _) => s.strip_suffix("px").and_then(|v| v.parse().ok()),
+                    _ => None,
+                };
+                if let Some(size) = pixels.filter(|n| (1.0..=127.0).contains(n) && n.fract() == 0.0)
+                {
+                    resolved.value = Expr::Str(size.to_string(), attr.span);
+                    return Some(resolved);
+                }
             }
-            (
-                "lower-attr-value",
-                r#"Set `::placeholder font-size` to a size such as 16 or "0.9rem", a length token with one value across modes and platforms, or a choice such as (compact ? 14 : 16)."#,
-            )
+            let remedy = if android {
+                "On Android, set `::placeholder font-size` to a fixed whole number from 1 to 127, such as 16."
+            } else {
+                r#"Set `::placeholder font-size` to a size such as 16 or "0.9rem", a length token with one value across modes and platforms, or a choice such as (compact ? 14 : 16)."#
+            };
+            ("lower-attr-value", remedy)
         };
         let error = LowerError {
             id,
@@ -913,7 +941,15 @@ impl Lowerer<'_> {
                 if !literals(&a.value, |start| part_value(PAN_START, start)) {
                     self.errors.push(LowerError {
                         id: "lower-attr-value",
-                        message: r#"Set `-exact-pan-start` to `auto` or to a side and a positive length in px, as in "inline-start 20px". The sides are left, right, top, bottom, inline-start and inline-end. Write a literal or a choice between literals."#.into(),
+                        message: r#"Set `-exact-pan-start` to `auto` or to a side and a positive length in px, as in "inline-start 20px". The sides are left, right, top, bottom, inline-start and inline-end. On an element inside the one with `pan`, `none` keeps the pan from starting there. Write a literal or a choice between literals."#.into(),
+                        span: a.span,
+                    });
+                } else if attrs.iter().any(|a| a.name == "pan")
+                    && !literals(&a.value, |start| start != "none")
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: "`-exact-pan-start=\"none\"` goes on an element inside the one with `pan`. To turn off the pan of this element, write `pan=(off ? none : action)`.".into(),
                         span: a.span,
                     });
                 } else if !literals(&a.value, |start| start == "auto") {
@@ -966,6 +1002,16 @@ impl Lowerer<'_> {
                 continue;
             }
             if a.name == HINT_SIZE {
+                if self.cx.android_target
+                    && (tag == "textarea" || attrs.iter().any(|a| a.name == "-exact-text-axis"))
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message: "On Android, use `::placeholder font-size` on a single-line text input. Remove it to use the field’s size.".into(),
+                        span: a.span,
+                    });
+                    continue;
+                }
                 if let Some(message) = crate::fields::placeholder_refusal(&a.name, tag, attrs) {
                     self.errors.push(LowerError {
                         id: "lower-attr-tag",

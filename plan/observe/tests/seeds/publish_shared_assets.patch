@@ -1,0 +1,11 @@
+--- a/delivery/src/prepare.rs
++++ b/delivery/src/prepare.rs
+@@ -63,7 +63,7 @@
+ ) -> Result<bool> {
+     let mut checked = true;
+     let mut found = false;
+-    for name in crate::plan_asset_names(next.1).filter(|name| prior.1.assets.contains_key(*name)) {
++    for name in crate::plan_asset_names(next.1).take(1).filter(|name| prior.1.assets.contains_key(*name)) {
+         found = true;
+         let latest = newest
+             .filter(|(_, m)| m.assets.contains_key(name))

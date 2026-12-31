@@ -926,15 +926,7 @@ impl Pieces<'_, '_> {
             let child = self.ctx.arena.borrow(placed.fragment);
             let style = self.ctx.tree.style(child.node);
             crate::include_baselines(baselines, &child, style, placed.offset.y);
-            let rect = child.overflow_for_parent(style);
-            overflow = union(
-                overflow,
-                LayoutRect {
-                    x: rect.x + placed.offset.x,
-                    y: rect.y + placed.offset.y,
-                    ..rect
-                },
-            );
+            overflow = crate::include_overflow(overflow, &child, style, placed.offset);
         }
         overflow
     }

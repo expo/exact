@@ -316,12 +316,17 @@ pub(crate) fn lookup_for(
         "handlers.event.intersect" if !appkit && host != crate::AdmissionHost::UIKit => None,
         "handlers.event.toggle"
             if !appkit
+                && !windows_fields
                 && host != crate::AdmissionHost::UIKit
                 && !(canvas && crate::SWIPE_TOGGLES) =>
         {
             None
         }
-        "command.showPopover" | "command.togglePopover" | "command.hidePopover" if !apple => None,
+        "command.showPopover" | "command.togglePopover" | "command.hidePopover"
+            if !apple && !windows_fields =>
+        {
+            None
+        }
         "style.symbol_effect"
         | "style.symbol_scale"
         | "style.symbol_color_rendering_mode"
