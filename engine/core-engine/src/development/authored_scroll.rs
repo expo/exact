@@ -64,7 +64,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         id: SlotId,
         document: f64,
     ) -> f64 {
+        let bottom = f64::from(Self::authored_bottom_inset(session, id));
+        // Layout reports zero travel for every document that fits. As in scrollMetrics,
+        // measure the unused space before applying a positive inset.
+        let document = if document == 0. && bottom > 0. {
+            let Some(port) = session.core().scroll_port(id) else {
+                return 0.;
+            };
+            Self::children_end(session, id, &port, false) + f64::from(port.padding[2])
+                - f64::from(port.height)
+        } else {
+            document
+        };
+        (document + bottom).max(0.)
+    }
+
+    pub(crate) fn authored_bottom_inset(session: &Session<DATA, SELECT>, id: SlotId) -> f32 {
         use exact_schema::safe_area::{inset_value, InsetValue};
+        let core = session.core();
+        if !core
+            .computed_style(id)
+            .is_some_and(|style| style.scrollable_axes(core.is_scroller(id))[1])
+        {
+            return 0.;
+        }
         let reader = session.reader();
         reader
             .with_row(id, |row| {
@@ -77,9 +100,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     _ => 0.,
                 };
                 let (bar, _) = publication::bottom_bar::reservation(&reader, row);
-                (document + f64::from(bottom + bar)).max(0.)
+                bottom + bar
             })
-            .unwrap_or(document)
+            .unwrap_or_default()
     }
 
     pub(super) fn apply_authored_offsets(&mut self) {
@@ -207,8 +230,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Move each scroller to a `scrollLeft` or `scrollTop` request that is new since it
     /// was last applied, and keep every offset inside its scroller's settled range, as a
-    /// platform does when content shrinks. A scroller has one scrolling axis here, and
-    /// only that axis's request moves it. A request that keeps its value moves nothing,
+    /// platform does when content shrinks. A request that keeps its value moves nothing,
     /// no move reports a `scroll`, and a request is forgotten with its scroller.
     ///
     /// A scroller with no settled scroll bounds, such as one that is not displayed, keeps
@@ -258,19 +280,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 (false, (_, down)) => (1, Self::authored_bottom(session, id, down)),
             };
             let offset = view.numbers.scroll_offset(id);
-            let requested = asked[axis]
-                .filter(|bits| applied.is_none_or(|applied| applied[axis] != Some(*bits)))
-                .map(f64::from_bits)
-                .filter(|request| request.is_finite())
-                // An offset is a distance from the start, and `scrollLeft` counts down to the left.
+            let requested = |axis: usize| {
+                asked[axis]
+                    .filter(|bits| applied.is_none_or(|applied| applied[axis] != Some(*bits)))
+                    .map(f64::from_bits)
+                    .filter(|request| request.is_finite())
+            };
+            // The native report axis follows layout. An inset can supply vertical
+            // travel even when that axis stays horizontal.
+            if horizontal && bounds.travel().1 == 0. {
+                if let Some(top) = requested(1) {
+                    let end = Self::authored_bottom(session, id, bounds.travel().1);
+                    let down = top.clamp(0., end);
+                    if down != view.numbers.crossed(id) {
+                        axes.insert(id, Drag::new(horizontal, bounds.travel().1, down, end));
+                        view.numbers.cross(id, down);
+                        moved = true;
+                    }
+                }
+            }
+            let next = requested(axis)
                 .map(|request| {
                     if horizontal && left {
                         -request
                     } else {
                         request
                     }
-                });
-            let next = requested.unwrap_or(offset).clamp(0., maximum);
+                })
+                .unwrap_or(offset)
+                .clamp(0., maximum);
             if next != offset {
                 axes.insert(id, Drag::new(horizontal, bounds.travel().1, next, maximum));
                 view.numbers.remember_offset(id, next);

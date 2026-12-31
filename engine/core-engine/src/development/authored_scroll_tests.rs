@@ -1371,3 +1371,81 @@ fn a_changed_bottom_margin_preserves_an_interior_offset_and_clamps_a_request() {
     assert_eq!(travelled(&mut engine, "books"), [0., 120.]);
     assert_eq!(scroll(&mut engine, "books", ScrollMotion::End), 180.);
 }
+
+#[test]
+fn bottom_inset_uses_free_space_before_adding_travel() {
+    let (_dir, mut engine) = open(
+        r#"component App:
+  view:
+    column:
+      scroll testId="fits" height=300 scrollTop=500 -exact-scroll-content-inset="0 0 80px":
+        column height=220 flex-shrink=0
+      scroll testId="over" height=300 -exact-scroll-content-inset="0 0 100px":
+        column height=220 flex-shrink=0
+"#,
+        true,
+    );
+    assert_eq!(travelled(&mut engine, "fits"), [0., 0.]);
+    assert_eq!(scroll(&mut engine, "over", ScrollMotion::End), 20.);
+}
+
+#[test]
+fn bottom_inset_cannot_enable_a_clipped_axis() {
+    for overflow in ["hidden", "clip"] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      scroll testId="books" height=300 overflow="{overflow}" scrollTop=500 -exact-scroll-content-inset="0 0 80px":
+        column height=300 flex-shrink=0
+"#
+        );
+        let (_dir, mut engine) = open(&source, true);
+        assert_eq!(travelled(&mut engine, "books"), [0., 0.]);
+    }
+}
+
+#[test]
+fn bottom_inset_metrics_match_the_settled_offset() {
+    let (_dir, mut engine) = open(
+        r#"component App:
+  state seen = ""
+  action read:
+    seen = (match scrollMetrics("books") { case some(m) => `${m.scrollTop} ${m.clientHeight} ${m.scrollHeight}`, case none => "none" })
+  view:
+    column:
+      button "Read" testId="read" press=read
+      text seen testId="log"
+      scroll id="books" testId="books" height=300 -exact-scroll-content-inset="0 0 80px":
+        column height=500 flex-shrink=0
+"#,
+        true,
+    );
+    scroll(&mut engine, "books", ScrollMotion::End);
+    press(&mut engine, "read");
+    assert_eq!(log(&mut engine), "280 220 500");
+}
+
+#[test]
+fn bottom_inset_can_supply_the_second_axis() {
+    let (_dir, mut engine) = open(
+        r#"component App:
+  view:
+    column:
+      scroll testId="books" width=200 height=300 overflow="auto" scrollTop=500 -exact-scroll-content-inset="0 0 80px":
+        column width=400 height=300 flex-shrink=0
+"#,
+        true,
+    );
+    assert_eq!(travelled(&mut engine, "books"), [0., 80.]);
+    let books = node(&mut engine, "books");
+    assert_eq!(engine.test_scroll_horizontal(books), Some(true));
+    run(
+        &mut engine,
+        Event::Pan {
+            node: books,
+            by: [-60., 20.],
+        },
+    );
+    assert_eq!(travelled(&mut engine, "books"), [60., 60.]);
+}
