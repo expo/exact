@@ -15,13 +15,13 @@ pub(crate) fn followed(to: &str) -> (&'static str, &str) {
 }
 
 /// A `FrameNavigation`. `state` says whether the page can go back, can go forward and is loading.
-pub(crate) fn navigation(kind: &str, state: [bool; 3], texts: [&str; 5]) -> Value {
+pub(crate) fn navigation(request: u64, kind: &str, state: [bool; 3], texts: [&str; 5]) -> Value {
     let [url, destination, title, error, message] = texts.map(Value::str);
     let [back, forward, loading] = state.map(Value::Bool);
     Value::record(vec![
         url,
         destination,
-        Value::Number(0.),
+        Value::Number(request as f64),
         Value::str(kind),
         title,
         Value::list(vec![]),
@@ -119,6 +119,6 @@ fn report(value: &str) -> Option<(EventKind, &str, Value)> {
     }
     let event = *exact_core_plan::FRAME_EVENTS.get(row)?;
     let state = [1, 2, 4].map(|bit| state & bit != 0);
-    let record = navigation("", state, [url, destination, title, error, message]);
+    let record = navigation(0, "", state, [url, destination, title, error, message]);
     Some((event, source, record))
 }

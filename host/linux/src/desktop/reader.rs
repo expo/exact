@@ -745,8 +745,9 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
             if scripts {
                 listen(&webkit, &content, owner, "null", false)?;
             }
-            if links {
-                webkit.add_script(&content, &asks::form_steps(), WORLD);
+            let forms = links.then(asks::Forms::new);
+            if let Some(forms) = forms {
+                webkit.add_script(&content, &forms.script(""), WORLD);
             }
             let network = app.network(&webkit, false)?;
             let guest = Guest {
@@ -754,7 +755,7 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
                 ..Guest::new(network, &content, &policy)
             };
             let view = prepare(&webkit, owner, guest)?;
-            navigation(&webkit, &view, owner, "about:blank".into());
+            navigation(&webkit, &view, owner, "about:blank".into(), forms);
             view.set_can_focus(scripts);
             // Standards mode keeps body metrics independent of the old viewport.
             webkit.load_html(
@@ -777,7 +778,7 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
             let view = prepare(&webkit, owner, guest)?;
             let load = owner.upgrade()?;
             load.watch(&webkit, &view, content);
-            navigation(&webkit, &view, owner, String::new());
+            navigation(&webkit, &view, owner, String::new(), None);
             webkit.load(&view, &load.site.asked());
         }
         #[cfg(feature = "guest-trial")]
@@ -960,7 +961,13 @@ fn secure(address: &str) -> bool {
 
 /// The page stays at its own address. A link that the person presses opens in their browser when
 /// it leads elsewhere.
-fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: String) {
+fn navigation(
+    webkit: &Rc<WebKit>,
+    view: &Widget,
+    owner: &Weak<Load>,
+    expected: String,
+    forms: Option<asks::Forms>,
+) {
     let first = Cell::new(true);
     let (webkit, owner) = (webkit.clone(), owner.clone());
     let (opens, window) = (webkit.clone(), owner.clone());
@@ -1017,15 +1024,17 @@ fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: 
             return allow(false);
         }
         let web = origin(&step.address).is_some();
-        let links = matches!(load.page, Some(Page::Document { links: true, .. }));
-        if let Some(form) = asks::sent(&step.address).filter(|_| step.gesture && links) {
-            load.presses(form);
-            return allow(false);
+        if step.gesture && !step.link {
+            if let Some(form) = forms.and_then(|f| f.sent(&step.address)) {
+                load.presses(form);
+                return allow(false);
+            }
         }
         if step.gesture && step.link && web && !(load.web() && home(&step.address)) {
-            match links {
-                true => load.presses(step.address),
-                false => (load.app.browse)(&step.address),
+            if forms.is_some() {
+                load.presses(step.address);
+            } else {
+                (load.app.browse)(&step.address);
             }
             return allow(false);
         }

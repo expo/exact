@@ -2272,7 +2272,7 @@ component App
 | `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, and on Linux also when a link of the page that is still there takes the place of the new one, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
 | `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. A web page follows the link without waiting for the action. A message can stay, as below. |
 
-Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. There, `navigationType` tells a link from a [form](#know-when-a-form-in-a-message-is-sent). All three platforms leave the other fields empty.
+Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. For these documents, `navigationType` tells a link from a [form](#know-when-a-form-in-a-message-is-sent). On a web page, all three platforms leave `navigationType` empty.
 
 To choose what the links of a message do, use a `data:text/html` source with `sandbox=""` and call `preventDefault()` before any branch in the `navigate=` action. The message then stays visible on Android, iOS, macOS, Windows and Linux, and the action can open a link in the browser.
 
@@ -2425,7 +2425,7 @@ component App
       text last
 ```
 
-On iOS and macOS, the form must target the same frame, and with `sandbox="allow-scripts"`, Return alone does not count as a tap or click. On Windows and Linux, a form with `target="_blank"` reports too, and so does Enter in a field.
+On iOS and macOS, the form must target the same frame, and with `sandbox="allow-scripts"`, Return alone does not count as a tap or click. On Windows and Linux, a form with `target="_blank"` reports too, and so does Enter in a field. A handler that only stops propagation still allows the report. Use `event.preventDefault()` in the document’s `submit` handler to cancel the submission. In a script, use `requestSubmit()` to run that handler. Calling `form.submit()` skips it.
 
 #### Link to a place in a message
 

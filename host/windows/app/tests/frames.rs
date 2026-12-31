@@ -540,12 +540,6 @@ fn seeded_the_app_takes_the_links_and_the_messages_of_a_document_with_scripts() 
     });
     let chapter = shown(&mut app, "chapter");
     assert!(chapter.listens && chapter.scripts);
-    assert_eq!(
-        html(&chapter)
-            .matches(r#"addEventListener("submit""#)
-            .count(),
-        1
-    );
     hear(&mut app, Heard::Said(chapter.document, "turned".into()));
     assert!(says(&mut app, "Said turned"));
     let link = pressed("https://pages.test/open");

@@ -4,30 +4,16 @@ use exact_plan::EventKind;
 /// forms count from one. Request zero says that the document's process ended.
 #[cfg(any(exact_reader_links, exact_reader_lost))]
 pub(super) fn reader_navigation(request: u64, value: &str) -> (EventKind, exact_plan::Value) {
-    use exact_plan::Value;
+    use super::frames;
     #[cfg(exact_reader_lost)]
     if request == 0 {
         let texts = ["about:blank", "", "", value, "the document's process ended"];
-        let record = crate::input::frames::navigation("", [false; 3], texts);
+        let record = frames::navigation(0, "", [false; 3], texts);
         return (EventKind::Navigateerror, record);
     }
-    let (kind, destination) = crate::input::frames::followed(value);
-    let record = Value::record(vec![
-        Value::str("about:blank"),
-        Value::str(destination),
-        Value::Number(request as f64),
-        Value::str(kind),
-        Value::str(""),
-        Value::list(vec![]),
-        Value::Bool(false),
-        Value::Bool(false),
-        Value::Bool(false),
-        Value::Bool(false),
-        Value::str(""),
-        Value::str(""),
-        Value::str(""),
-        Value::Bool(false),
-    ]);
+    let (kind, destination) = frames::followed(value);
+    let texts = ["about:blank", destination, "", "", ""];
+    let record = frames::navigation(request, kind, [false; 3], texts);
     (EventKind::Navigate, record)
 }
 

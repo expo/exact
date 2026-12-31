@@ -361,7 +361,12 @@ fn fixed_products_refuse_unlinked_readers() {
     }
     for (packages, flags, count) in [
         (&["exact-core-plan", "exact-core-fetch", "exact-core-layout"][..], "", 8),
-        (&["exact-core-engine", "exact-scene"][..], "--cfg exact_native --cfg exact_dialogs", 3),
+        // A reader may report a press without reporting a process exit.
+        (
+            &["exact-core-engine", "exact-scene"][..],
+            "--cfg exact_native --cfg exact_dialogs --cfg exact_reader_links",
+            3,
+        ),
     ] {
         let out = Command::new("cargo")
             .current_dir(repo_root())

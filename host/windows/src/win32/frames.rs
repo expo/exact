@@ -8,7 +8,7 @@ use crate::{
     Input,
 };
 use display::{
-    host::pages::{Ask, At},
+    host::pages::{Ask, At, Forms},
     keys::chord_matches,
 };
 use std::{
@@ -50,6 +50,31 @@ const WAITING: usize = 64;
 /// document.
 const NO_CALLS: PCWSTR =
     w!("delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection");
+
+// Chromium also announces the GET with its fields, or opens a new window for
+// the form. Give that step a non-web address. Restore the action before reading
+// it in formdata, or on the next turn if a handler cancelled the submission.
+// A submit handler can choose a different address before the browser reads it.
+const FORMS: &str = r#"
+  const button = pending.button;
+  const el = button || form, name = button ? "formaction" : "action";
+  let before;
+  const redirect = () => {
+    before = read(el, name);
+    Element.prototype.setAttribute.call(el, name, "data:,");
+  };
+  redirect();
+  const changes = new MutationObserver(() => {
+    changes.disconnect();
+    redirect();
+  });
+  changes.observe(el, {attributeFilter: [name]});
+  pending.restore = () => {
+    changes.disconnect();
+    if (read(el, name) !== "data:,") return;
+    if (before === null) Element.prototype.removeAttribute.call(el, name);
+    else Element.prototype.setAttribute.call(el, name, before);
+  };"#;
 
 /// The width that the document has and the height that it needs, in pixels. A scroll bar
 /// would take a part of that width.
@@ -514,6 +539,9 @@ impl Open {
             }
         }
         if last.document != next.document {
+            if last.listens != next.listens && !self.web.get() && self.view().is_some() {
+                self.lost.set(true);
+            }
             self.address.take();
             self.fresh.set(true);
             self.tale.forget();
@@ -841,7 +869,8 @@ impl Open {
     unsafe fn attach(self: &Rc<Self>, controller: ICoreWebView2Controller) -> Result<()> {
         let web = matches!(self.shown.borrow().content, Content::Web(_));
         self.web.set(web);
-        let view = self.restrict(&controller, web);
+        let forms = (!web && self.shown.borrow().listens).then(Forms::new);
+        let view = self.restrict(&controller, web, forms);
         // The next load can replace this web view.
         self.asked.set(false);
         self.tale.clearing.set(0);
@@ -863,12 +892,53 @@ impl Open {
         let ready = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
             move |result, _| {
                 if let Some(open) = open.upgrade() {
-                    open.check(result.and_then(|()| open.arrived(true)));
+                    open.check(result.and_then(|()| match forms {
+                        Some(forms) => open.observe_forms(forms),
+                        None => open.arrived(true),
+                    }));
                 }
                 Ok(())
             },
         ));
         view.AddScriptToExecuteOnDocumentCreated(NO_CALLS, &ready)
+    }
+
+    /// The isolated world runs even when the document cannot run its own scripts.
+    unsafe fn observe_forms(self: &Rc<Self>, forms: Forms) -> Result<()> {
+        let Some((_, view)) = self.view() else {
+            return Ok(());
+        };
+        let params = serde_json::json!({
+            "worldName": "exact.forms",
+            "source": forms.script(FORMS),
+        });
+        let frame = Rc::downgrade(self);
+        let ready = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |done, _| {
+            if let Some(open) = frame.upgrade() {
+                open.check(done.and_then(|()| open.arrived(true)));
+            }
+            Ok(())
+        }));
+        let frame = Rc::downgrade(self);
+        let enabled =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |done, _| {
+                let Some(open) = frame.upgrade() else {
+                    return Ok(());
+                };
+                let Some((_, view)) = open.view() else {
+                    return Ok(());
+                };
+                let add = || {
+                    view.CallDevToolsProtocolMethod(
+                        w!("Page.addScriptToEvaluateOnNewDocument"),
+                        &HSTRING::from(params.to_string()),
+                        &ready,
+                    )
+                };
+                open.check(done.and_then(|()| add()));
+                Ok(())
+            }));
+        view.CallDevToolsProtocolMethod(w!("Page.enable"), w!("{}"), &enabled)
     }
 
     /// The `sandbox`: a document of the app leads nowhere else and a page of the web only to
@@ -877,6 +947,7 @@ impl Open {
         self: &Rc<Self>,
         controller: &ICoreWebView2Controller,
         web: bool,
+        forms: Option<Forms>,
     ) -> Result<ICoreWebView2> {
         let engine = self.engine.upgrade();
         let host = engine.as_ref().and_then(|e| e.web.as_ref());
@@ -927,7 +998,7 @@ impl Open {
             let mut pressed = Default::default();
             args.IsUserInitiated(&mut pressed)?;
             if !stays && pressed.as_bool() {
-                return open.presses(uri);
+                open.presses(uri, forms);
             }
             Ok(())
         }));
@@ -964,10 +1035,10 @@ impl Open {
             args.Uri(&mut uri)?;
             let uri = take_pwstr(uri);
             args.IsUserInitiated(&mut pressed)?;
-            match open.upgrade().filter(|_| pressed.as_bool()) {
-                Some(open) => open.presses(uri),
-                None => Ok(()),
+            if let Some(open) = open.upgrade().filter(|_| pressed.as_bool()) {
+                open.presses(uri, forms);
             }
+            Ok(())
         }));
         view.add_NewWindowRequested(&opens, &mut token)?;
         let asks = PermissionRequestedEventHandler::create(Box::new(|_, args| {

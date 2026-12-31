@@ -1,5 +1,5 @@
 component App:
-  state mail = "data:text/html,<meta http-equiv='refresh' content='0;url=https://pages.test/two?refresh'><a href='https://pages.test/two'>Same</a> <a href='https://pages.test/two?window' target='_blank'>Window</a> <a href='nosuch:page'>Elsewhere</a> <a href='%23place'>Place</a><form action='https://pages.test/two?list=1'><input name='reply' value='secret' aria-label='Reply'><button>Send</button></form><form action='https://pages.test/wrong' method='post' target='_blank'><button formaction='https://pages.test/two?order'>Order</button></form><p id='place'>Place in the mail"
+  state mail = "data:text/html,<meta http-equiv='refresh' content='0;url=https://pages.test/two?refresh'><a href='https://pages.test/two'>Same</a> <a href='https://form.invalid/%23https://pages.test/two?window' target='_blank'>Window</a> <a href='nosuch:page'>Elsewhere</a> <a href='%23place'>Place</a><form action='https://pages.test/two?list=1'><input name='reply' value='secret' aria-label='Reply'><button>Send</button><input type='submit' formaction='https://pages.test/two?second' value='Save'></form><form action='https://pages.test/wrong' method='post' target='_blank'><button formaction='https://pages.test/two?order'>Order</button></form><p id='place'>Place in the mail"
   state links = 0
   state link = "none"
   state loads = 0

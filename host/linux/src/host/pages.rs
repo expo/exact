@@ -1,9 +1,6 @@
 //! The documents of each `iframe`, for a window that shows them in web views (LLP 1271.009).
-pub use super::asks::{form_steps, sent, Ask, Told};
-use super::{
-    asks::{ADDRESS, SENT},
-    Host,
-};
+pub use super::asks::{Ask, Forms, Told};
+use super::Host;
 use crate::{keys::parse_chord, Calls, Http, Rect};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use exact_core_plan::{node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
@@ -75,26 +72,6 @@ impl Page {
             )
         })
     }
-}
-
-/// The script that finds the form behind a step to `to` in a document where no listener runs. It
-/// gives an address as [`form_steps`] does, or null for a link.
-pub fn form_of(to: &str) -> String {
-    format!(
-        r#"(() => {{
-{ADDRESS}
-const to = {to:?}, at = document.activeElement, bare = url => url.split(/[?#]/)[0];
-if (!at?.form && [...document.links].some(link => link.href === to)) return null;
-const sends = control => control.type === "submit" || control.type === "image";
-for (const control of [at, ...[...document.forms].flatMap(form => [...form.elements])]) {{
-  if (!control?.form) continue;
-  const button = sends(control) ? control : [...control.form.elements].find(sends);
-  const found = address(control.form, button);
-  if (found && bare(found) === bare(to)) return "{SENT}" + found;
-}}
-return null;
-}})()"#
-    )
 }
 
 /// The document in a `data:text/html` address.

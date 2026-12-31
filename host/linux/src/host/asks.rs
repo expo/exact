@@ -31,53 +31,87 @@ pub struct Told {
     pub back: bool,
     pub forward: bool,
     pub loading: bool,
-    /// The link that the person follows, or what [`sent`] gives for a form.
+    /// The link that the person follows, or the address of a form after `form\n`.
     pub destination: String,
     /// The name of the error, and what a person can read of it.
     pub error: &'static str,
     pub message: String,
 }
 
-/// Where a document goes in place of sending a form, with the form's own address behind it. No
-/// server can have this name (RFC 6761, 6.4), and the window refuses the step.
-pub(super) const SENT: &str = "https://form.invalid/#";
+/// A private address for each web view. The browser refuses the step, but still tells
+/// the host whether the person asked for it. A link to another address stays a link.
+#[derive(Clone, Copy)]
+pub struct Forms(u64);
 
-/// The address of a form, or of the button that sends it, without what it would send. It is empty
-/// for a form that goes to no web page.
-pub(super) const ADDRESS: &str = r#"const address = (form, button) => {
-  const read = (from, name) => from && Element.prototype.getAttribute.call(from, name);
-  const given = name => read(button, "form" + name) ?? read(form, name) ?? "";
-  if (given("method").toLowerCase() === "dialog") return "";
-  try {
-    const to = new URL(given("action"), document.baseURI);
-    return /^https?:$/.test(to.protocol) ? to.href : "";
-  } catch { return ""; }
-};"#;
+impl Forms {
+    pub fn new() -> Self {
+        use std::hash::{BuildHasher, RandomState};
+        Self(RandomState::new().hash_one("form"))
+    }
 
-/// The script that makes a step to [`SENT`] of each form that the document sends. The browser
-/// then says whether a person asked for it, as for a link. It listens after the document's own
-/// scripts, which can keep a form.
-pub fn form_steps() -> String {
-    format!(
-        r#"(() => {{
-{ADDRESS}
-addEventListener("DOMContentLoaded", () => addEventListener("submit", event => {{
-  if (!event.isTrusted || event.defaultPrevented) return;
-  const to = address(event.target, event.submitter);
-  if (!to) return;
-  event.preventDefault();
-  location = "{SENT}" + to;
-}}));
+    /// Only the isolated script for this view knows which steps report forms.
+    pub fn sent(self, address: &str) -> Option<String> {
+        let (tag, action) = address
+            .strip_prefix("https://form.invalid/")?
+            .split_once('#')?;
+        let web = action.starts_with("https://") || action.starts_with("http://");
+        (web && tag == self.0.to_string()).then(|| format!("form\n{action}"))
+    }
+
+    /// Capture before a handler can stop propagation. A cancelled submit builds no
+    /// form data. Ignore FormData that a handler constructs during the submit itself.
+    pub fn script(self, before: &str) -> String {
+        let tag = self.0;
+        format!(
+            r#"(() => {{
+const read = (el, name) => el && Element.prototype.getAttribute.call(el, name);
+const sending = new WeakMap();
+addEventListener("submit", event => {{
+  if (!event.isTrusted) return;
+  const form = event.target;
+  sending.get(form)?.restore?.();
+  const pending = {{event, button: event.submitter}};
+  sending.set(form, pending);{before}
+  setTimeout(() => {{
+    if (sending.get(form) !== pending) return;
+    sending.delete(form);
+    pending.restore?.();
+  }}, 0);
+}}, true);
+addEventListener("formdata", data => {{
+  const form = data.target, pending = sending.get(form);
+  if (!pending || pending.event.eventPhase || pending.event.defaultPrevented) return;
+  sending.delete(form);
+  pending.restore?.();
+  const method = read(pending.button, "formmethod") ?? read(form, "method");
+  if (method?.toLowerCase() === "dialog") return;
+  const action = read(pending.button, "formaction") ?? read(form, "action");
+  if (!action) return;
+  let url;
+  try {{ url = new URL(action, document.baseURI); }} catch {{ return; }}
+  if (/^https?:$/.test(url.protocol)) location = "https://form.invalid/{tag}#" + url.href;
+}}, true);
 }})()"#
-    )
+        )
+    }
 }
 
-/// The [`Told::destination`] of a form, if a step comes from one. The engine tells it from a link
-/// by its first line.
-pub fn sent(address: &str) -> Option<String> {
-    let to = address.strip_prefix(SENT)?;
-    let web = to.starts_with("https://") || to.starts_with("http://");
-    web.then(|| format!("form\n{to}"))
+#[test]
+fn only_a_form_of_this_view_reports_its_action() {
+    let forms = Forms(42);
+    let to = "https://example.com/send?list=1#draft";
+    assert_eq!(
+        forms.sent(&format!("https://form.invalid/42#{to}")),
+        Some(format!("form\n{to}"))
+    );
+    for address in [
+        format!("https://form.invalid/#{to}"),
+        format!("https://form.invalid/41#{to}"),
+        format!("https://form.invalid/42?reply=text#{to}"),
+        "https://form.invalid/42#file:///draft".into(),
+    ] {
+        assert_eq!(forms.sent(&address), None);
+    }
 }
 
 impl Told {
