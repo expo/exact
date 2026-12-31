@@ -33,7 +33,7 @@ This document collects what standards, platforms, research and working code say,
 
 | Interruption | Built | Designed, not built | Found in neither |
 |---|---|---|---|
-| Connection drops | Six kinds of failure. `Unsent` proves no server has the request; a lost write reports `unknown`. `exact verify` fails each request, and delivers replies late, twice and out of order | A durable operation with the outcome `unknown` (LLP 1172.000 E13) | An Apple mapping that proves a request was not sent |
+| Connection drops | Six kinds of failure. `Unsent` proves no server has the request; a lost write reports `unknown`. `exact verify` fails each request, and delivers replies late, twice and out of order | A durable operation with the outcome `unknown` (LLP 1172.000 E13) | — |
 | The system ends the app | `persist`. On Android, a write waits until `persist` values are on disk. Screens return on iOS and Android | An outbox, outcomes that survive a relaunch, and tests that end the app suddenly (LLP 1172.009 E15, LLP 1209.000 D1 and §3) | A case in `exact verify` that ends the app in the middle of a write |
 | Update, then rollback | Return to the last good release after two failed launches. Publishing checks collections and shared `persist` states in both directions | Migrations (LLP 1172.014 E4) | — |
 | Sign-out | Late replies are dropped. Collections and, in some apps, `persist` values are kept per account | Waiting writes are kept, and counted for the person before sign-out (LLP 1209.000 D1) | — |
@@ -41,7 +41,7 @@ This document collects what standards, platforms, research and working code say,
 
 Two facts in the code matter most:
 
-- `FailureKind` in `engine/api/src/lib.rs` has `Network`, `Timeout`, `Refused`, `Status`, `Decode` and `Unsent`. `Unsent` requires proof that no server has the request: none received all of it, or the only server that did refused it with 401. `Network` leaves the write unknown. The web, Linux, Windows and the terminal give this proof, and Android gives it for mutations declared in Contract, but not for a failed TLS handshake. A host that cannot reports `Network`.
+- `FailureKind` in `engine/api/src/lib.rs` has `Network`, `Timeout`, `Refused`, `Status`, `Decode` and `Unsent`. `Unsent` requires proof that no server has the request: none received all of it, or the only server that did refused it with 401. `Network` leaves the write unknown. Each host reports `Unsent` where it has this proof and else `Network`. Android has it for mutations declared in Contract, but not for a failed TLS handshake. Apple platforms never have it for a `GET`.
 - A `persist` record reads fields by name, including nested records. New fields take defaults, `none` or `[]`; an unreadable value starts from the declared value ([Data](../docs/site/pages/data.md)). Preparation compares both plans and refuses a shared state that either release cannot read. An installed host built before this rule still needs an equal shape.
 
 ## Not sent, or unknown
@@ -80,6 +80,10 @@ A connectivity API cannot stand in for this table. Apple says to attempt the con
 A device test closes a kept connection under each request (`android/hybrid/tests/writes_once.rs`). With a body that can be rewound, `HttpEngine` on API 36 delivers a `POST` twice and reports one success. It also repeats an empty write that declares a length of 0, so such a write from Contract goes out in chunks.
 
 The engine marks the requests of mutations, because the method does not tell a write from a read: a GraphQL read is a `POST`. A read may still be repeated, which hides a connection that closed while the phone was idle. A write in that case now fails, and the app cannot tell whether the server took it.
+
+On Apple platforms the same server (`apple/tests/failed_write.rs`) receives each `POST`, `PUT` and `DELETE` once, from Contract, `app.ts` and compiled app code, with its body as bytes, a file or a stream. `URLSession` repeats a `GET` whatever its headers say, so a write needs a method of its own.
+
+On Linux and Windows a failed request is not sent again (`host/linux/src/http_tests.rs`).
 
 `fetch` has no option that turns this off, so on the web the key described next is the only protection.
 
@@ -278,7 +282,7 @@ The first is true only if the server honours the key, so the test server needs a
 
 In order of value for effort:
 
-1. **Never let a transport repeat a write.** Android's transports [no longer do](#the-transport-repeats-writes). `URLSession` may still repeat a `PUT` or a `DELETE`, and a browser may repeat a write. Test the other hosts with the same server, which closes a kept connection after reading the request.
+1. **Never let a transport repeat a write.** The transports of Android, Apple platforms, Linux and Windows [send it once](#the-transport-repeats-writes). Each host tests this with a server that reads the request and closes the connection. A browser may still repeat a write.
 2. **Map host failures to `Unsent` only with proof**, using the table above. A mutation reports `unknown` whenever a host cannot tell. Each later step depends on this.
 3. **Keep `persist` state through an update.** Named reads and the plan comparison cover compatible record changes. Migrations remain unbuilt.
 4. **Build the durable operation** of LLP 1172.000 E13 as a word that an author can write. The author declares the write, how to ask what became of it, how long its key lasts, and whether success may be shown early. Exact makes the key, saves the record, sends, asks again after a relaunch, and exposes the states in the table under [What the person sees](#what-the-person-sees).
@@ -314,7 +318,6 @@ Exact cannot supply the server's half. A key that the server ignores protects no
 - Reddit refuses automated reading, so its posts are not cited. Papers that exist only as PDF were read through their abstracts or web pages.
 - Vendors describe their own products, and nobody here measured those claims.
 - We found no public account of a phone release that could not be rolled back because of data on the device. We also found no figure for how often an order ends in "unknown". Exact would have to measure that.
-- The table of what each failure proves names no error codes for `URLSession` or `HttpEngine`. Each host must be mapped and tested.
 
 ## Open questions
 

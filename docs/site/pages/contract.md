@@ -1993,6 +1993,7 @@ For a mutation over a declared HTTP source, only Exact's own `offline`, with an 
 - Say "We could not confirm that this was saved", not that it failed.
 - `refreshes` asks at once, so its answer can show the state from before the write landed. It is not proof either way.
 - Send again only if the server ignores a repeat. Put an id in the request that stays the same each time you send that write, and have the server skip an id it has seen.
+- Give a write its own method. Apple platforms and browsers may send a `GET` again by themselves, also with an `X-HTTP-Method-Override` header.
 - A late reply never reaches a newer send.
 - In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or after a lost connection. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 

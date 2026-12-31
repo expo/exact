@@ -493,6 +493,7 @@ pub unsafe extern "C" fn exact_account_origin_answered(
         },
         (Err(_), _) => Answer::Failed {
             kind: match status {
+                -5 => FailureKind::Unsent,
                 -4 => FailureKind::Decode,
                 -2 => FailureKind::Timeout,
                 -3 => FailureKind::Refused,

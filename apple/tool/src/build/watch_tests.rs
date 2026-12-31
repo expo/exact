@@ -894,6 +894,10 @@ impl App {{
             .to_str()
             .unwrap(),
         root()
+            .join("apple/transport/RequestProof.swift")
+            .to_str()
+            .unwrap(),
+        root()
             .join("apple/native-views/LibraryHttpTransfers.swift")
             .to_str()
             .unwrap(),
@@ -1019,6 +1023,10 @@ impl App {{
             .unwrap(),
         root()
             .join("apple/native-views/LibraryHttp.swift")
+            .to_str()
+            .unwrap(),
+        root()
+            .join("apple/transport/RequestProof.swift")
             .to_str()
             .unwrap(),
         widget_work.join("Scene.swift").to_str().unwrap(),
