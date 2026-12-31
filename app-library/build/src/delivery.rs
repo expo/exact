@@ -6,7 +6,10 @@
 //! source signature/type it exports, or any `exact:app`/`exact:table` direct function changes the
 //! digest and refuses the update until a new binary ships.
 
-use crate::{capabilities, cargo_toml, code_config, detect_all, direct, grants, Language};
+use crate::{
+    capabilities, cargo_toml, code_config, detect_all, direct, grants, kotlin, kotlin_maven, swift,
+    swift_pkg, Language,
+};
 use exact_plan::{Plan, TypeKind, TypesId, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -149,8 +152,25 @@ pub fn delivery_digest(
                 }
             }
             Language::Swift | Language::Kotlin => {
-                feed(lang.file_name().as_bytes());
-                feed(text.as_bytes());
+                let mut files = BTreeMap::new();
+                let settings = if *lang == Language::Swift {
+                    collect_swift_inputs(app, &app_canon, main_file, &mut files)?;
+                    manifest.pointer("/code/swift")
+                } else {
+                    collect_kotlin_inputs(app, &app_canon, main_file, &mut files)?;
+                    manifest.pointer("/code/kotlin")
+                };
+                feed(
+                    settings
+                        .map(ToString::to_string)
+                        .unwrap_or_default()
+                        .as_bytes(),
+                );
+                feed(&(files.len() as u64).to_le_bytes());
+                for (rel, bytes) in &files {
+                    feed(rel.as_bytes());
+                    feed(bytes);
+                }
             }
         }
     }
@@ -190,6 +210,67 @@ pub fn delivery_digest(
     }
 
     Ok(Some(format!("{:x}", hash.finalize())))
+}
+
+/// Helper files, `Package.swift`, its lock file and every file of a local package. A remote
+/// package is pinned by its settings and the lock file.
+fn collect_swift_inputs(
+    app: &Path,
+    app_canon: &Path,
+    main_file: &Path,
+    files: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    for target in CONFIG_TARGETS.iter().filter(|t| t.contains("-apple-")) {
+        let cfg = swift_pkg::load_swift_config(app, target)?;
+        for path in swift::collect_swift_sources(app, main_file, &cfg)?
+            .iter()
+            .chain(&cfg.watch)
+        {
+            insert_input(app_canon, path, files)?;
+        }
+        for package in &cfg.packages {
+            if let swift_pkg::SwiftPackageDep::Local { path, .. } = package {
+                collect_dir_all(&display_rel(app_canon, path), path, path, files)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Helper files, local archives and the lock file, which pins every downloaded package.
+fn collect_kotlin_inputs(
+    app: &Path,
+    app_canon: &Path,
+    main_file: &Path,
+    files: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    for target in ["", "aarch64-linux-android", "wasm32-unknown-unknown"] {
+        let cfg = kotlin_maven::load_kotlin_config(app, target)?;
+        for path in kotlin::collect_kotlin_sources(app, main_file, &cfg)?
+            .iter()
+            .chain(&cfg.local_jars)
+        {
+            insert_input(app_canon, path, files)?;
+        }
+    }
+    let lock = app.join(kotlin_maven::LOCK_FILE);
+    if lock.is_file() {
+        insert_input(app_canon, &lock, files)?;
+    }
+    Ok(())
+}
+
+/// Adds one input. `app.json` is left out: its settings and grants are read on their own, and the
+/// rest of it may change in an update.
+fn insert_input(
+    app_canon: &Path,
+    path: &Path,
+    out: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    if path.file_name().is_some_and(|name| name == "app.json") || !path.is_file() {
+        return Ok(());
+    }
+    insert_file(app_canon, path, out)
 }
 
 fn collect_code_config(
@@ -252,13 +333,21 @@ fn insert_file(
     Ok(())
 }
 
+/// Names `path` relative to the app, with `..` for a file outside it, so that every checkout of
+/// one commit gives the same digest.
 fn display_rel(root: &Path, path: &Path) -> String {
     let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    canon
-        .strip_prefix(root)
-        .unwrap_or(&canon)
-        .to_string_lossy()
-        .replace('\\', "/")
+    let shared = root
+        .components()
+        .zip(canon.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = root.components().skip(shared).map(|_| "..".to_owned());
+    let down = canon
+        .components()
+        .skip(shared)
+        .map(|part| part.as_os_str().to_string_lossy().into_owned());
+    up.chain(down).collect::<Vec<_>>().join("/")
 }
 
 fn collect_dir_all(
@@ -276,7 +365,7 @@ fn collect_dir_all(
         if path.is_dir() {
             if matches!(
                 path.file_name().and_then(|n| n.to_str()),
-                Some("target" | ".git" | ".exact")
+                Some("target" | ".git" | ".exact" | ".build")
             ) {
                 continue;
             }
@@ -394,9 +483,7 @@ fn collect_rust_modules(
         };
         if let Some(child) = candidate {
             let canon = child.canonicalize().unwrap_or(child);
-            if canon.starts_with(app_root) {
-                collect_rust_modules(app_root, &canon, out)?;
-            }
+            collect_rust_modules(app_root, &canon, out)?;
         }
     }
     Ok(())
@@ -432,9 +519,7 @@ fn collect_c_includes(
         let candidate = dir.join(inc);
         if candidate.is_file() {
             let canon = candidate.canonicalize().unwrap_or(candidate);
-            if canon.starts_with(app_root) {
-                collect_c_includes(app_root, &canon, out)?;
-            }
+            collect_c_includes(app_root, &canon, out)?;
         }
     }
     Ok(())
@@ -466,9 +551,7 @@ fn collect_zig_imports(
             let candidate = dir.join(spec);
             if candidate.is_file() {
                 let canon = candidate.canonicalize().unwrap_or(candidate);
-                if canon.starts_with(app_root) {
-                    collect_zig_imports(app_root, &canon, out)?;
-                }
+                collect_zig_imports(app_root, &canon, out)?;
             }
         }
     }
@@ -628,5 +711,79 @@ mod tests {
         fs::write(app.join("app.zig"), zig.replace("z1", "z2")).unwrap();
         let d_zig = delivery_digest(app, &plan, &manifest).unwrap().unwrap();
         assert_ne!(d0, d_zig, "editing app.zig in mixed app must change digest");
+    }
+
+    #[test]
+    fn digest_covers_helper_files_and_packages_of_swift_and_kotlin() {
+        for (main, helper, package, setting) in [
+            (
+                "app.swift",
+                "Help.swift",
+                "pkg/Sources/P/p.swift",
+                json!({"swift": {"packages": ["pkg"]}}),
+            ),
+            (
+                "app.kt",
+                "Help.kt",
+                "kotlin.lock.json",
+                json!({"kotlin": {"flags": ["-Xa"]}}),
+            ),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let app = temp.path();
+            let write = |name: &str, text: &str| {
+                let path = app.join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            };
+            write(
+                main,
+                if main == "app.kt" {
+                    "class N { suspend fun f(): String = \"a\" }\nval exactApp = exactExport(::N, \"f\")\n"
+                } else {
+                    "final class N { func f() async throws -> String { \"a\" } }\nlet exactApp = exactExport(N.self, \"f\")\n"
+                },
+            );
+            write(helper, "// one\n");
+            write("pkg/Package.swift", "// swift-tools-version: 6.0\n");
+            write(package, "{\"a\": 1}\n");
+            let manifest = json!({ "app": { "id": "dev.exact.h", "name": "H" }, "code": setting });
+            write("app.json", &manifest.to_string());
+            let plan = plan_with_source("f", exact_plan::TypeKind::String, None);
+            let digest = |m: &serde_json::Value| delivery_digest(app, &plan, m).unwrap().unwrap();
+
+            let first = digest(&manifest);
+            write(helper, "// two\n");
+            assert_ne!(first, digest(&manifest), "{helper}");
+            write(helper, "// one\n");
+            write(package, "{\"a\": 2}\n");
+            assert_ne!(first, digest(&manifest), "{package}");
+            write(package, "{\"a\": 1}\n");
+            assert_eq!(first, digest(&manifest));
+            let mut other = manifest.clone();
+            other["code"] = json!({});
+            assert_ne!(first, digest(&other), "{main} settings");
+        }
+    }
+
+    #[test]
+    fn digest_is_the_same_in_every_checkout() {
+        let digest = |header: &str| {
+            let temp = tempfile::tempdir().unwrap();
+            let app = temp.path().join("apps/one");
+            fs::create_dir_all(&app).unwrap();
+            fs::create_dir_all(temp.path().join("shared")).unwrap();
+            fs::write(temp.path().join("shared/shared.h"), header).unwrap();
+            fs::write(
+                app.join("app.c"),
+                "#include \"exact_app.h\"\n#include \"../../shared/shared.h\"\nEXACT_EXPORT(App, f);\n",
+            )
+            .unwrap();
+            let manifest = json!({ "app": { "id": "dev.exact.s", "name": "S" } });
+            let plan = plan_with_source("f", exact_plan::TypeKind::String, None);
+            delivery_digest(&app, &plan, &manifest).unwrap().unwrap()
+        };
+        assert_eq!(digest("// one\n"), digest("// one\n"));
+        assert_ne!(digest("// one\n"), digest("// two\n"));
     }
 }
