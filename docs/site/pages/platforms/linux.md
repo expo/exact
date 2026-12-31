@@ -313,12 +313,13 @@ Call `showPopover` with the `id` of the panel. `source` is the `id` of the eleme
 
 ```contract
 component App:
-  state step = 0
+  state place = "inbox"
   state touring = false
-  derive steps = ["inbox", "search", "archive"]
   action next:
-    step = touring ? (step + 1) % 3 : step
-    showPopover("tour", source=steps[step])
+    let after = place == "inbox" ? "search" : place == "search" ? "archive" : "inbox"
+    let to = touring ? after : place
+    place = to
+    showPopover("tour", source=to)
   action stop:
     hidePopover("tour")
   action told(e: ToggleEvent):
@@ -326,11 +327,11 @@ component App:
   view:
     column padding=16 gap=12 align-items="flex-start":
       row gap=16:
-        for name in steps key=name:
+        for name in ["inbox", "search", "archive"] key=name:
           text name id=name
       button (touring ? "Next" : "Start the tour") press=next testId="next"
       column id="tour" popover="manual" toggle=told padding=12 gap=8 testId="tour":
-        text `This is ${steps[step]}` testId="here"
+        text `This is ${place}` testId="here"
         button "Stop" press=stop testId="stop"
 ```
 
