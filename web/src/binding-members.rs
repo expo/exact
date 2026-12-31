@@ -1,4 +1,5 @@
 //! Covered views observe membership without evaluating their DOM bindings.
+use crate::resource::range_rows::{pass_index, simple_key};
 use crate::{
     expr::{lower, Scope},
     plan::Plan,
@@ -234,17 +235,20 @@ pub(super) fn tree(
                     args = args.key_arguments(plan, "items");
                 }
                 let key = crate::resource::key_expr(plan, region.key, &args)?;
-                let (subject, row) = if let Some(x) = x {
+                let direct = indexed && scope.flat && pass_index(plan);
+                let field =
+                    simple_key(&key, if named { "v" } else { "items[0]" }).filter(|_| direct);
+                let (subject, row) = if let Some(x) = x.filter(|_| !direct) {
                     (format!("{subject}.map((v,i)=>[v,i])"), format!("[{v},{x}]"))
                 } else {
                     (subject, v.clone())
                 };
                 let key = if named {
-                    key
+                    &key
                 } else if joined && key == "items[0]" {
-                    v
+                    &v
                 } else {
-                    frame(Some(&key), "v", "x")
+                    &frame(Some(&key), "v", "x")
                 };
                 // Extend the encoded path once. A leaf needs no child frame.
                 let owner = if nested {
@@ -266,12 +270,17 @@ pub(super) fn tree(
                         }
                     }
                 };
-                let read = if indexed {
+                let position = if direct { ",_,x" } else { "" };
+                let read = if let Some(path) = field {
+                    format!("v=>v{path}")
+                } else if direct {
+                    format!("(v{position})=>{key}")
+                } else if indexed {
                     format!("({row})=>{key}")
                 } else {
                     format!("{row}=>{key}")
                 };
-                format!("each({subject},{read},({row},key)=>{emit})")
+                format!("each({subject},{read},({row},key{position})=>{emit})")
             }
         };
         rows.push(format!("...{value}"));

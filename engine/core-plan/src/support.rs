@@ -264,7 +264,8 @@ pub(crate) fn lookup_for(
             K::Str,
         )),
         "prop.decorations"
-            if FIELD_PAINT && (apple_canvas || host == crate::AdmissionHost::Gtk) =>
+            if FIELD_PAINT
+                && (apple_canvas || windows_fields || host == crate::AdmissionHost::Gtk) =>
         {
             Some(Column(crate::vocab::PropId::Decorations as u16, K::Str))
         }
