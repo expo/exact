@@ -165,9 +165,24 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
     {
         return None;
     }
+    let at = scope.frame_offset(plan, depth);
     let value = match plan.facts.outer_item_reads.borrow().get(&(group, row)) {
         None => "undefined".into(),
         Some(fields) if fields.contains(&None) => return None,
+        // Keep each field at its original offset. Through index 11 even a
+        // literal with only the last field filled is shorter than the map.
+        Some(fields) if fields.last()? < &Some(12) => {
+            let mut values = Vec::new();
+            for &i in fields.iter().flatten() {
+                values.resize_with(i as usize, || "0".to_owned());
+                values.push(format!("v[{i}]"));
+            }
+            let record = format!("[{}]", values.join(","));
+            if at == 0 {
+                return Some(format!(",items.map((v,i)=>i?v:{record})"));
+            }
+            record
+        }
         Some(fields) => {
             let used = fields
                 .iter()
@@ -178,7 +193,6 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
             format!("v.map((x,j)=>{used}?x:undefined)")
         }
     };
-    let at = scope.frame_offset(plan, depth);
     Some(format!(",items.map((v,i)=>i==={at}?{value}:v)"))
 }
 

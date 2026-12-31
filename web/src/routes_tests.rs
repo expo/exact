@@ -795,7 +795,7 @@ component App:
     assert_eq!(omitted(&two_lists), Some(0));
     for read in ["group.rows.length", "group.tags.length"] {
         let js = emit(&two_lists.replace("change(i)", &format!("change({read})")));
-        assert!(!js.contains("items.map((v,i)=>i==="), "{read}");
+        assert!(!js.contains("items.map((v,i)=>"), "{read}");
     }
     let stored = independent.replace(
         "derive groups = [Group(id=n, rows=range(n))]",
@@ -823,7 +823,7 @@ component App:
         .replace("group.id + 1", "group.rows")
         .replace("change(i)", "change(item)");
     assert_eq!(omitted(&alias), Some(0));
-    let projected = "v.map((x,j)=>j===0?x:undefined)";
+    let projected = "items.map((v,i)=>i?v:[v[0]])";
     assert!(emit(&source.replace("change(i)", "change(group.id)")).contains(projected));
     assert!(emit(&filtered.replace("change(i)", "change(group.id)")).contains(projected));
     // A range that counts to a field reads no list of the group.
@@ -839,7 +839,7 @@ component App:
     let list = named
         .replace("label = group.id", "label = group.rows")
         .replace("change(label)", "change(label.length)");
-    assert!(!emit(&list).contains("items.map((v,i)=>i==="));
+    assert!(!emit(&list).contains("items.map((v,i)=>"));
     // Comparing the selection with a label must not add the list to the inputs.
     for (names, id) in [("", "group.id"), ("let id = group.id", "id")] {
         let rows = format!(
@@ -853,11 +853,11 @@ component App:
         assert!(js.contains("[0]===s0"), "{id}: {js}");
         assert!(js.contains(projected), "{id}: {js}");
     }
-    assert!(emit(&between.replace("key=item", "key=(item + group.id)")).contains(projected));
+    assert!(emit(&between.replace("key=item", "key=(item + group.id)")).contains("i===2?[v[0]]:v)"));
     let pair = source
         .replace("rows: number[]", "rows: number[], size: number")
         .replace("rows=range(n)", "rows=range(n), size=n");
-    let both = "v.map((x,j)=>j===0||j===2?x:undefined)";
+    let both = "[v[0],0,v[2]]";
     let direct = pair
         .replace("change(i)", "change(group.size)")
         .replace("\"Choose\"", "`${group.id}`");
@@ -872,15 +872,15 @@ component App:
     assert!(emit(&price).contains(both));
     for tax in ["group.rows.length", "group.rows.filter(x => x > 0).length"] {
         let full = price.replace("tax = group.size", &format!("tax = {tax}"));
-        assert!(!emit(&full).contains("items.map((v,i)=>i==="), "{tax}");
+        assert!(!emit(&full).contains("items.map((v,i)=>"), "{tax}");
     }
     let long = price.replace("base * 10", &format!("base{}", " + 1".repeat(32)));
-    assert!(!emit(&long).contains("items.map((v,i)=>i==="));
+    assert!(!emit(&long).contains("items.map((v,i)=>"));
     assert!(emit(&independent.replace("change(i)", "change(group.id)")).contains(projected));
     for read in ["group.rows.length", "group.id + group.rows.length"] {
         for input in [source, &independent, &filtered] {
             let js = emit(&input.replace("change(i)", &format!("change({read})")));
-            assert!(!js.contains("items.map((v,i)=>i==="), "{read}");
+            assert!(!js.contains("items.map((v,i)=>"), "{read}");
         }
     }
     for (from, to) in [
