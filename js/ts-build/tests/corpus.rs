@@ -138,7 +138,12 @@ fn corpus_web_fixture_and_repo_fixture_build_identically() {
     )
     .expect("web-fixture must build");
 
-    assert_eq!(built.manifest.ecmascript_edition, TARGET_ECMASCRIPT_EDITION);
+    let edition = if built.manifest.tools.bundler.name == "bun" {
+        "esnext"
+    } else {
+        TARGET_ECMASCRIPT_EDITION
+    };
+    assert_eq!(built.manifest.ecmascript_edition, edition);
     assert_eq!(built.manifest.exports, vec!["countLetters"]);
     assert!(!built.manifest.uses_intl);
     assert_eq!(built.manifest.modules.len(), 1);
@@ -930,7 +935,11 @@ fn corpus_bun_checks_and_bundles_without_installed_tools() {
         "app_dir": dir, "contract_dts": dts, "sources": sources,
         "dev": false, "skip_typecheck": false, "source_map": true
     });
+    // A bundler that walks above the snapshot will read this unrelated config.
+    std::fs::write(empty.path().join("tsconfig.json"), "broken {").unwrap();
     let mut driver = Command::new(env!("CARGO_BIN_EXE_exact-ts-build"))
+        .env("TMPDIR", empty.path())
+        .env("TMP", empty.path())
         .env(TOOLS_DIR_ENV, empty.path())
         .env("EXACT_TS_CHECKER", "bun")
         .env("EXACT_TS_BUNDLER", "bun")
@@ -946,6 +955,8 @@ fn corpus_bun_checks_and_bundles_without_installed_tools() {
     let [_, manifest, ibc, map] = result.unwrap();
     assert!(!ibc.is_empty());
     let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(manifest["ecmascript_edition"], "esnext");
+    assert!(!map.contains("sourcesContent"));
     let tools = &manifest["tools"];
     assert_eq!(tools["bundler"]["name"], "bun");
     assert_eq!(tools["bundler"]["version"], version.trim());

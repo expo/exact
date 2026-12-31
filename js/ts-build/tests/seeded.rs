@@ -363,20 +363,23 @@ fn seeded_checker_variable_names_a_program_on_path() {
     });
     fs::write(&request, json.to_string()).unwrap();
 
-    let run = |checker: &str| {
+    let run = |checker: &str, bundler: &str| {
         let out = Command::new(driver)
             .env(TOOLS_DIR_ENV, dir.path())
             .env(CHECKER_ENV, checker)
-            .env_remove("EXACT_TS_BUNDLER")
+            .env("EXACT_TS_BUNDLER", bundler)
             .env("PATH", &programs)
             .stdin(fs::File::open(&request).unwrap())
             .output()
             .unwrap();
         String::from_utf8(out.stdout).unwrap()
     };
-    let found = run(&name);
+    let invalid = run(&name, "Bun");
+    assert!(invalid.contains("Unknown TypeScript bundler"), "{invalid}");
+    assert!(invalid.contains(TOOLS_DIR_ENV), "{invalid}");
+    let found = run(&name, "");
     assert!(found.contains("Bun 1.4.5 or later"), "{found}");
-    let missing = run("absent");
+    let missing = run("absent", "");
     assert!(
         missing.contains("no TypeScript checker at `absent`"),
         "{missing}"

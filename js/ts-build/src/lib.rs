@@ -68,7 +68,7 @@ impl Tools {
 
     pub fn resolve() -> Result<Self, BuildError> {
         let bad = |reason: &str| {
-            let remedy = "Set EXACT_TS_BUNDLER=bun with bun on PATH or unset it to use esbuild.";
+            let remedy = "Set EXACT_TS_BUNDLER=bun with bun on PATH or unset it to use esbuild from EXACT_TS_TOOLS_DIR or the cache.";
             BuildError::new("contract-ts-tools-missing", format!("{reason}. {remedy}"))
         };
         match env::var(BUNDLER_ENV).as_deref() {
@@ -87,11 +87,18 @@ impl Tools {
     }
 
     fn with_environment_checker(bundler: PathBuf) -> Result<Self, BuildError> {
-        let checker = match env::var(CHECKER_ENV).ok().filter(|v| !v.is_empty()) {
-            Some(checker) => check::find(Path::new(&checker))?,
-            None => Self::tsc(&Self::directory()?)?,
-        };
-        Ok(Self { bundler, checker })
+        Ok(Self {
+            bundler,
+            checker: Self::resolve_checker()?,
+        })
+    }
+
+    /// Static web checks the linked modules without running a native bundler.
+    pub fn resolve_checker() -> Result<PathBuf, BuildError> {
+        match env::var(CHECKER_ENV).ok().filter(|v| !v.is_empty()) {
+            Some(checker) => check::find(Path::new(&checker)),
+            None => Self::tsc(&Self::directory()?),
+        }
     }
 
     fn directory() -> Result<PathBuf, BuildError> {
@@ -964,9 +971,19 @@ fn run_bundler(
         if snapshot.work.reader || stage.join(ACTOR_GLOBALS).is_file() {
             return Err(bundle_error("Session actors and the fetch reader need injected globals. Unset EXACT_TS_BUNDLER to use esbuild."));
         }
+        // Bun omits maps from its metafile. A second pass must supply its own files.
+        for name in [BUNDLE_FILENAME, MAP, "meta.json"] {
+            match fs::remove_file(stage.join(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        // Keep a parent tsconfig from changing resolution or class field semantics.
+        fs::write(stage.join("tsconfig.json"), "{}")?;
         command
             .args([
                 "build",
+                "--tsconfig-override=tsconfig.json",
                 "--no-macros",
                 "--env=disable",
                 "--target=browser",
@@ -1071,6 +1088,11 @@ fn run_bundler(
         let source = out.read_source(stage, exact_js_ibex_compile::max_bundle_source_bytes())?;
         let arena = oxc_allocator::Allocator::default();
         let parsed = oxc_parser::Parser::new(&arena, &source, oxc_span::SourceType::mjs()).parse();
+        if let Some(error) = parsed.diagnostics.first() {
+            return Err(bundle_error(format!(
+                "invalid JavaScript from Bun: {error}"
+            )));
+        }
         if !parsed.module_record.dynamic_imports.is_empty() {
             return Err(bundle_error(
                 "forbidden dynamic import in the native bundle",
@@ -1278,7 +1300,13 @@ fn bundle(
         .collect();
     let manifest = BundleManifest {
         format_version: 1,
-        ecmascript_edition: TARGET_ECMASCRIPT_EDITION.into(),
+        // Bun targets an environment and preserves modern syntax for Ibex admission.
+        ecmascript_edition: if check::is_bun(&tools.bundler) {
+            "esnext"
+        } else {
+            TARGET_ECMASCRIPT_EDITION
+        }
+        .into(),
         exports,
         export_range: bundle_mjs.export().map(|clause| clause.range.clone()),
         modules,
