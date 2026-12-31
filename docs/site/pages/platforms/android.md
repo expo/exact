@@ -195,6 +195,16 @@ If your app posts [messaging notifications](https://developer.android.com/traini
 
 Exact writes the service, its filter and the Android Auto descriptor. Leave them out of your manifests. The service returns no binder. Your app still posts `MessagingStyle` notifications and handles their reply and mark-as-read actions. The screen shows messages received during the current drive.
 
+## Receive a share
+
+To take links and text from the share sheet of other apps, declare [`share_target`](../../../@main/contract/reference/APP-JSON.md#receiving-a-share-on-android) in `app.json`. The same declaration serves the web and iOS. To send the app what a browser sends, replace `org.example.shelf` with the app's package:
+
+```sh
+adb shell "am start -a android.intent.action.SEND -t text/plain \
+  -n org.example.shelf/exact.modules.exact_share.ShareTarget \
+  --es android.intent.extra.SUBJECT 'A page' --es android.intent.extra.TEXT 'https://example.org/'"
+```
+
 ## What Android shows
 
 Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, lists, images and vector graphics. These use Android's own views and services:

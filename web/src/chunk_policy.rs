@@ -254,7 +254,7 @@ pub struct ChunkCapabilities {
 }
 
 /// The workers that the providers of an app's own modules can start.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Workers {
     /// From a file of `modules/web`.
     pub own: bool,

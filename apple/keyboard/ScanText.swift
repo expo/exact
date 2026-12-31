@@ -71,11 +71,16 @@ extension SessionView {
 
   func cameraCommandAvailable(_ id: UInt32, _ sender: UIView) -> Bool {
     guard let scene = snapshot, scene.editorAction(id) == .scan else { return true }
-    guard let target = scene.selectionEditor(before: id),
-      let editor = views[target] as? TextInputView, textInputPermitsEdit(editor)
-    else { return false }
-    return editor.canPerformAction(
-      #selector(UIResponder.captureTextFromCamera(_:)), withSender: sender)
+    let target = scene.selectionEditor(before: id).flatMap { views[$0] as? TextInputView }
+    let isAvailable = target.map {
+      textInputPermitsEdit($0)
+        && $0.canPerformAction(
+          #selector(UIResponder.captureTextFromCamera(_:)), withSender: sender)
+    }
+    #if UNIFORM
+      UniformPages.of(self)?.state(.off, id, isAvailable != true, scales: false)
+    #endif
+    return isAvailable == true
   }
 
   func retireScan(_ editor: TextInputView) {

@@ -516,6 +516,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             continue;
         }
+        #[cfg(feature = "shell")]
+        if !host.stale() && !due && reports.next().is_some() && host.report_rests()? {
+            continue;
+        }
         if !host.stale() && !due && reports.next().is_some() && host.report_cuts()? {
             continue;
         }

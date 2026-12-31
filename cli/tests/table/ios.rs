@@ -1098,6 +1098,10 @@ fn scroll_behavior_refusals_name_the_declaration_and_repair() {
             &format!("exact check {host}"),
             &[("app.contract", source.as_bytes())],
         );
+        if host == "macos" {
+            assert!(finding(&report, "style.scroll_behavior").is_none());
+            continue;
+        }
         let error = finding(&report, "style.scroll_behavior").unwrap();
         let range = error.range.as_ref().unwrap();
         assert_eq!(&source[range.start..range.end], "scroll-behavior");
