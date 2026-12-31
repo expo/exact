@@ -338,27 +338,28 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   if(port===node&&'onscrollend' in node){
     const cancel=()=>{travel=null;/*loose{*/if(state.marks)state.jump=0;/*}else{*//*}loose*/};
     const early={...options,capture:true};
-    // After a press in a row that takes no focus, the key goes to the page or another element
-    // around the list, and the browser still moves this list.
-    addEventListener('pointerdown',event=>{pressed=event.composedPath();},early);
+    // After a press in a row that takes no focus, the key goes to the page, and the browser still
+    // moves this list.
+    addEventListener('pointerdown',event=>{pressed=event.composedPath();cancel();},early);
     addEventListener('keydown',event=>{
       if(!event.isTrusted)return;
       cancel();
       let path=event.composedPath();
       const {key}=event,from=node.scrollTop;
       if(event.metaKey||event.ctrlKey||event.altKey||event.shiftKey||path[0].closest(fields))return;
-      if(!path.includes(node)&&pressed.includes(path[0]))path=pressed;
+      if(path[0]===document.body)path=pressed;
       const at=path.indexOf(node);
       // A scroller in the row takes the key.
       if(at<0||path.slice(0,at).some(e=>e.scrollHeight>e.clientHeight&&/auto|scroll/.test(getComputedStyle(e).overflowY)))return;
       // A list that has not moved by then does not have the key, and its next scroll has another cause.
-      if(key==='End'?from+state.height+1<state.total:key==='Home'&&from>0)travel={event,from,late:event.timeStamp+500};
+      if(key==='End'?from+node.clientHeight+1<node.scrollHeight:key==='Home'&&from>0)travel={event,from,late:event.timeStamp+500};
     },early);
-    for(const name of ['blur','wheel','pointerdown','touchstart'])node.addEventListener(name,cancel,options);
+    for(const name of ['blur','wheel','touchstart'])node.addEventListener(name,cancel,options);
   }
   /*}else{*//*}end-keys*/
   scrollTarget.addEventListener('scrollend',()=>{
-    /*end-keys{*/if(travel)travel.done=true;/*}else{*//*}end-keys*/
+    /*end-keys{*/// The end of an earlier scroll can come after the key.
+    if(travel&&node.scrollTop!==travel.from)travel.done=true;/*}else{*//*}end-keys*/
     state.scrolling=false;/*loose{*/
     if(state.marks&&!state.exact)windowSettle(state);/*}else{*//*}loose*/
     queue();

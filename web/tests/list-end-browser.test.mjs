@@ -93,6 +93,7 @@ const apps = {
   'follow-short': thread('scrollFollowEnd=true', measured, 3),
   tall: controls(uneven),
   'tall-padded': controls(uneven, 'padding-top=12 padding-bottom=20'),
+  'tall-deep': controls(uneven, 'padding-top=200 padding-bottom=20'),
   'tall-snapping': controls(uneven + ' scroll-snap-align="start"', 'scroll-snap-type="y mandatory" padding-top=12 padding-bottom=20'),
   // A column gives this list its height, and a reply gives it its rows.
   late: thread('scroll-start="end"', measured, 0).replace('height=port', 'flex=1 min-height=0'),
@@ -424,11 +425,56 @@ test('a field and a scroller in a row keep the End key', () => open('tall', 'rel
   }
 }));
 
-// Another list has the key, or the browser gives the key another meaning.
-for (const [id, key, name] of [['other', 'End', 'another list has the focus'], ['list', 'Shift+End', 'Shift is held']])
+test('End reaches the last row from a place where only the padding seems to be left', () => open('tall-deep', 'release', async page => {
+  // This listener runs before the list's own, so the list hears the key before it measures the rows there.
+  await page.addInitScript(() => addEventListener('keydown', () => {
+    const list = document.querySelector('[data-testid=list]');
+    list.scrollTop = list.scrollHeight - list.clientHeight - 215;
+  }, true));
+  await page.reload();
+  await frames(page);
+  await aims[2](page);
+  await go(page, 'End');
+  atEnd(await read(page), 999, 20);
+}));
+
+test('a press outside the list ends the way to its last row', () => open('tall', 'release', async page => {
+  await page.getByTestId('reply-1').focus();
+  await page.evaluate(() => {
+    const list = document.querySelector('[data-testid=list]');
+    document.querySelector('[data-testid=older]').addEventListener('click', event => {
+      event.stopImmediatePropagation();
+      list.addEventListener('scrollend', () => { window.ended = true; }, { once: true });
+      list.scrollTop = 1500;
+    }, true);
+  });
+  const { x, y } = await page.getByTestId('older').boundingBox();
+  await page.mouse.move(x + 5, y + 5);
+  await page.keyboard.press('End');
+  await moves(page, async () => {
+    await page.mouse.click(x + 5, y + 5);
+    await page.waitForFunction(() => window.ended);
+    await frames(page);
+  });
+  // The browser can carry its own scroll on, but it stops before the last rows.
+  expect((await read(page)).rows.at(-1).key).toBeLessThan(990);
+}));
+
+/** Focuses an element around the list by a click in a row. The browser then scrolls no list. */
+const around = async page => {
+  await page.evaluate(() => { document.querySelector('main').tabIndex = -1; });
+  await page.getByTestId('list').getByText('Message 1', { exact: true }).click();
+};
+// Another element has the key, or the browser gives the key another meaning.
+for (const [id, key, name, focus] of [
+  ['other', 'End', 'another list has the focus'],
+  ['list', 'End', 'an element around the list has the focus', around],
+  ['list', 'Shift+End', 'Shift is held'],
+])
   test(`a script that scrolls a list keeps its place when End is pressed and ${name}`, () => open('pair', 'release', async page => {
     await page.getByTestId('other-reply-1').click();
     await page.getByTestId('reply-1').focus();
+    await focus?.(page);
     await page.evaluate(id => addEventListener('keydown', ({ key }) => {
       if (key === 'End') document.querySelector(`[data-testid=${id}]`).scrollTop = 1500;
     }), id);
