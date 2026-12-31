@@ -358,3 +358,127 @@ fn a_list_returns_to_its_place_after_a_resize() {
         }
     }
 }
+
+/// Rows of three heights, none of them the estimate.
+const LONG: &str = r#"component App:
+  action start:
+    scrollIntoView("rows", 700, block="start")
+  action center:
+    scrollIntoView("rows", 700, block="center")
+  action end:
+    scrollIntoView("rows", 700, block="end")
+  action nearest:
+    scrollIntoView("rows", 700, block="nearest")
+  action last:
+    scrollIntoView("rows", 999, block="end")
+  view:
+    column width=390:
+      row:
+        button "Start" press=start testId="start"
+        button "Center" press=center testId="center"
+        button "End" press=end testId="end"
+        button "Nearest" press=nearest testId="nearest"
+        button "Last" press=last testId="last"
+      list id="rows" virtualized=true listStyle="none" height=300 estimated-item-height=40:
+        for i in range(1000) key=i:
+          button testId=`row-${i}` width="100%" height=(i % 3 == 0 ? 110 : i % 3 == 1 ? 25 : 60) flex-shrink=0:
+            text `Row ${i}`
+"#;
+
+#[test]
+fn a_key_brings_a_row_that_was_never_measured_into_view() {
+    // Row 700 is 25 high, in a list of 300.
+    for (block, top) in [
+        ("start", 0),
+        ("center", 137),
+        ("end", 275),
+        ("nearest", 275),
+    ] {
+        let mut display = open(LONG);
+        assert_eq!(display.host.find("row-700"), None);
+        let [_, list, ..] = bounds(&display, "rows");
+        click(&mut display, block);
+        let (y, _) = within(&display, "row-700", list);
+        assert!((y - top).abs() <= 1, "{block}: {y}");
+        // From further down, the nearest edge is the top one.
+        click(&mut display, "last");
+        assert_eq!(within(&display, "row-999", list).1, 300);
+        click(&mut display, "nearest");
+        assert_eq!(within(&display, "row-700", list).0, 0);
+    }
+}
+
+#[test]
+fn a_key_brings_a_far_card_of_a_strip_into_view() {
+    let source = STRIP
+        .replace(
+            "  action add:",
+            "  action seek:\n    scrollIntoView(\"shelf\", 700, inline=\"start\")\n  action add:",
+        )
+        .replace(
+            "      list id",
+            "        button \"Seek\" press=seek testId=\"seek\"\n      list id",
+        );
+    let mut display = open(&source);
+    click(&mut display, "seek");
+    let (first, _, x) = cards(&display);
+    assert_eq!((first, x), (700, 0));
+}
+
+/// Where a control starts and ends in the port of the list, which is at `list`.
+fn within(display: &Display<Standard>, row: &str, list: i32) -> (i32, i32) {
+    let node = display.host.find(row).expect("the row is mounted");
+    let shown = display.host.presented().unwrap();
+    let rect = shown.controls.iter().find(|c| c.node == node).unwrap().rect;
+    (rect.y - list, rect.y + rect.h - list)
+}
+
+#[test]
+fn a_new_last_row_is_shown_by_the_action_that_adds_it() {
+    let mut display = open(
+        r#"component App:
+  state count = 500
+  action send:
+    let last = count
+    count = last + 1
+    scrollIntoView("rows", last, block="end")
+  view:
+    column width=390:
+      button "Send" press=send testId="send"
+      list id="rows" virtualized=true listStyle="none" height=300 estimated-item-height=40:
+        for i in range(count) key=i:
+          button testId=`row-${i}` width="100%" height=(i % 3 == 0 ? 110 : 60) flex-shrink=0:
+            text `Row ${i}`
+"#,
+    );
+    let [_, list, ..] = bounds(&display, "rows");
+    for row in ["row-500", "row-501"] {
+        click(&mut display, "send");
+        assert_eq!(within(&display, row, list).1, 300, "{row}");
+    }
+}
+
+#[test]
+fn a_key_brings_a_row_of_a_far_section_into_view() {
+    let mut display = open(
+        r#"component App:
+  action go:
+    scrollIntoView("rows", "s40-r7", block="start")
+  view:
+    column width=390:
+      button "Go" press=go testId="go"
+      list id="rows" virtualized=true listStyle="inset-grouped" height=300 estimated-item-height=600:
+        for g in range(60) key=`s${g}`:
+          section:
+            header:
+              text `Group ${g}`
+            for r in range(20) key=`s${g}-r${r}`:
+              button testId=`s${g}-r${r}` press=go:
+                text `Row ${r}`
+"#,
+    );
+    let [_, list, ..] = bounds(&display, "rows");
+    click(&mut display, "go");
+    let (top, bottom) = within(&display, "s40-r7", list);
+    assert!((0..=1).contains(&top) && bottom > 20, "{top} {bottom}");
+}
