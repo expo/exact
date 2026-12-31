@@ -171,7 +171,12 @@ pub(super) fn app_module(
         // `app_code::check_android` already reports the malformed export line.
         return None;
     }
-    let message = check_module(ctx.plan, ctx.map, release, bundles).err()?;
+    let message = if ctx.host == "android" {
+        exact_apple_tool::build::actor::check_android_module(ctx.plan, ctx.map, release)
+    } else {
+        check_module(ctx.plan, ctx.map, release, bundles)
+    }
+    .err()?;
     Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
 
