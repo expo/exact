@@ -468,3 +468,47 @@ fn inline_reads_share_printing_and_keep_every_use() {
     assert!(errors.is_empty());
     assert_eq!(expanded, js);
 }
+
+#[test]
+fn menu_target_lookup_leaves_unrelated_row_conditions_shared() {
+    let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},"web_mounted_references":true}"#;
+    // Each step reads the previous step twice. The prefix rules out a
+    // reserved ID but leaves "sort" possible until the condition is checked.
+    let depth = 8;
+    let mut source = String::from(
+        "component App:
+  state active = true
+  state reverse = false
+  derive g0 = active && !reverse
+",
+    );
+    for i in 1..=depth {
+        source += &format!(
+            "  derive g{i} = reverse ? (g{0} && active) : (g{0} || !active)\n",
+            i - 1
+        );
+    }
+    source += &format!(
+        r#"  action handle(key: string):
+    reverse = key == "x"
+  action flip:
+    active = !active
+  view:
+    column:
+      button "Sort" popovertarget="sort" keyup=handle
+      column id="sort" role="menu" popover="auto":
+        button "Name" role="menuitem" press=flip
+        button "Date" role="menuitem" press=flip
+      for item in ["a", "b"] key=item:
+        text "Choice" id=("s" + (g{depth} ? "ale-" : "tock-") + item)
+"#
+    );
+    PRINTS.set(0);
+    let (dir, result) = crate::tests::build_app(manifest, &source, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+    assert!(html.contains(r#" data-exact-keyup="""#));
+    let prints = PRINTS.get();
+    eprintln!("{prints} inline expansions");
+    assert!(prints <= 2 * (depth + 1), "{prints} inline expansions");
+}

@@ -10627,7 +10627,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-typescript-unsupported`
 
 ```text
-The watch entry cannot run `app.ts` to answer `…`. Move this call to the phone or use Contract state or bundled data on the watch.
+The watch entry cannot run `app.ts` to answer `…`. Export it from `watchos.ts` or use Contract state or bundled data on the watch.
 The … entry does not support TypeScript data modules. Build the main app without `--entry` to use `app.ts`.
 ```
 

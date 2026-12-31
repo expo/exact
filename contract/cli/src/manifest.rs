@@ -989,7 +989,7 @@ fn validate_placement_policy(value: &serde_json::Value) -> Result<(), String> {
                 for (platform, policy) in platforms {
                     if !matches!(
                         platform.as_str(),
-                        "web" | "ios" | "macos" | "linux" | "android" | "windows"
+                        "web" | "ios" | "watchos" | "macos" | "linux" | "android" | "windows"
                     ) {
                         return Err(format!("unknown placement platform: {platform}"));
                     }

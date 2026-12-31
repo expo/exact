@@ -626,6 +626,7 @@ fn version_inputs(
     };
     let mut slots = BTreeMap::new();
     let mut comparisons = BTreeMap::new();
+    let mut labels = BTreeMap::new();
     let mut choices = Vec::new();
     let mut lookups = Vec::new();
     // Rows at different depths can share one body, where its index names a different row for each.
@@ -661,6 +662,15 @@ fn version_inputs(
                 if let Some(count) = count.filter(|_| crate::derive::validates(plan, id)) {
                     record_count(crate::derive::call(plan, id, scope)?, count);
                     continue;
+                }
+                // A single label test needs only the result of the comparison.
+                // A second label or a direct read keeps the full value.
+                if !callback && count.is_none() {
+                    if let Some(label) = comparisons::derived_label(plan, id, kind, &mut ops) {
+                        if *labels.entry(id).or_insert(label) == label {
+                            continue;
+                        }
+                    }
                 }
                 let field = ops
                     .next_if(|next| next.op == Opcode::Field)
@@ -829,6 +839,8 @@ fn version_inputs(
     for (index, fields) in slots {
         fields.project(format!("s{index}"), scope, kind, false, &mut values);
     }
+    labels.retain(|id, _| !derives.contains_key(id));
+    comparisons::project_labels(plan, scope, kind, labels, &mut values, &mut choices)?;
     for record in derives.into_values().flatten() {
         record.project(plan, scope, kind, &mut values);
     }
@@ -889,7 +901,7 @@ fn version_inputs(
     Ok(VersionInputs { values, router })
 }
 
-fn node_inputs<'a>(plan: &'a Plan<'_>, site: NodesId) -> impl Iterator<Item = Code> + 'a {
+pub(crate) fn node_inputs<'a>(plan: &'a Plan, site: NodesId) -> impl Iterator<Item = Code> + 'a {
     binding_inputs(plan, site).chain(other_inputs(plan, site))
 }
 

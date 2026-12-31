@@ -609,6 +609,11 @@ pub fn button_role(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ButtonRole)
 }
 
+/// Whether an alert overrides AppKit's handling of Quit.
+pub fn alert_quit(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::PreventsAppTermination)
+}
+
 /// Whether an alert asks for the platform's caution symbol.
 pub fn critical_alert(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Severity)

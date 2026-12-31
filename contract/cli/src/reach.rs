@@ -43,7 +43,10 @@ pub(crate) fn from_manifest(
     if !manifest.declared {
         return Ok(());
     }
-    if sources.watch_entry && app_root.join("app.ts").is_file() {
+    if sources.watch_entry
+        && app_root.join("app.ts").is_file()
+        && !app_root.join("watchos.ts").is_file()
+    {
         crate::watch::check_app_sources(file, plan, sources)?;
     }
     let actor = manifest.data_actor();
