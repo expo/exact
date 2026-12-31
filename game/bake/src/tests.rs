@@ -300,7 +300,7 @@ fn seeded_missing_or_wrong_version_spirv_val_fails_closed() {
     }
 }
 
-/// W1 seed 2(e): Metal bundle compiled for IosSimulator where Ios is requested must be refused.
+/// W1 seed 2(e): A Metal library must match the requested SDK.
 #[test]
 fn seeded_metal_target_and_resealed_vertex_kind_mismatches_are_refused() {
     let wgsl = "
@@ -349,10 +349,13 @@ fn seeded_metal_target_and_resealed_vertex_kind_mismatches_are_refused() {
         translator_version: exact_gpu_manifest::SHADER_TRANSLATOR.into(),
         compiler_version: "Apple metal version 32023.155".into(),
     };
-    let sealed = |reflection| {
+    let sealed = |target, reflection| {
         let variant = BakedMetalVariant::new(
             Vec::new(),
-            abi.clone(),
+            MetalAbi {
+                target,
+                ..abi.clone()
+            },
             reflection,
             stages.clone(),
             vec![mtlb_listing(&[("vs_", 0)])],
@@ -361,29 +364,24 @@ fn seeded_metal_target_and_resealed_vertex_kind_mismatches_are_refused() {
         bytes.extend(encode_metal_manifest(&[variant]).unwrap());
         bytes
     };
-    let bundle = sealed(reflection.clone());
-
-    // Control: matching target (IosSimulator) succeeds.
-    verify_bundle_with_captured(
-        "synthetic",
-        &bundle,
-        &captured,
-        TargetKind::MetalIosSimulator,
-        None,
-    )
-    .expect("matching IosSimulator target verifies");
-
-    // Seed: requesting Ios refuses the IosSimulator bundle.
-    let err =
-        verify_bundle_with_captured("synthetic", &bundle, &captured, TargetKind::MetalIos, None)
-            .expect_err("IosSimulator bundle must be refused when Ios is requested");
-    assert!(err.contains("Metal library target mismatch"), "{err}");
+    use TargetKind::{MetalIos, MetalIosSimulator, MetalTvos, MetalTvosSimulator};
+    for (sdk, matching, wrong) in [
+        (MetalTarget::IosSimulator, MetalIosSimulator, MetalIos),
+        (MetalTarget::Tvos, MetalTvos, MetalTvosSimulator),
+        (MetalTarget::TvosSimulator, MetalTvosSimulator, MetalTvos),
+    ] {
+        let bundle = sealed(sdk, reflection.clone());
+        verify_bundle_with_captured("synthetic", &bundle, &captured, matching, None).unwrap();
+        let err = verify_bundle_with_captured("synthetic", &bundle, &captured, wrong, None)
+            .expect_err("a library for the other SDK must be refused");
+        assert!(err.contains("Metal library target mismatch"), "{err}");
+    }
 
     // Neither integer kind is served by the empty layout, so the stage list still fits.
     reflection.entries[1].vertex_inputs[0].kind = ScalarKind::Sint;
     let err = verify_bundle_with_captured(
         "synthetic",
-        &sealed(reflection),
+        &sealed(MetalTarget::IosSimulator, reflection),
         &captured,
         TargetKind::MetalIosSimulator,
         None,

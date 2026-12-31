@@ -466,3 +466,14 @@ theme
         }
     }
 }
+
+#[test]
+fn tvos_surface_libraries_match_the_world_sdk() {
+    for (name, expected) in [("tvos", "Tvos"), ("tvos-sim", "TvosSimulator")] {
+        let Target::Metal(platform) = bake_target(name).unwrap() else {
+            panic!("expected Metal for {name}");
+        };
+        assert_eq!(platform, expected);
+    }
+    assert!(bake_target("unknown").is_err());
+}

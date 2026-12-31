@@ -1366,16 +1366,27 @@ fn chronobounce_tvos_world_objects_match_their_sdk() {
         ("aarch64-apple-tvos-sim", "TVOSSIMULATOR"),
         ("aarch64-apple-tvos", "TVOS"),
     ] {
+        let out = dir.path().join(target);
         let (object, _) = crate::build::build_target_world_archive_with_options(
             &root().join("apps/chronobounce"),
             &surface::Given::default(),
             target,
-            dir.path(),
+            &out,
             false,
             false,
         )
         .unwrap()
         .unwrap();
+        let bundle = fs::read(
+            out.join("world-table")
+                .join(world_audit::shader_bundle_filename(0)),
+        )
+        .unwrap();
+        let bytes = fs::read(&object).unwrap();
+        assert!(
+            !world_audit::find_embedded_ranges(&bytes, &[bundle]).is_empty(),
+            "{target}"
+        );
         let info = xcrun(&["vtool", "-show-build"], &[&object]).unwrap();
         assert!(
             info.lines()
