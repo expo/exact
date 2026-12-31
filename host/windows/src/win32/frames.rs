@@ -1063,7 +1063,7 @@ impl Open {
             let uri = take_pwstr(uri);
             args.IsUserInitiated(&mut pressed)?;
             if let Some(open) = open.upgrade().filter(|_| pressed.as_bool()) {
-                match open.asks() {
+                match web && open.asks() {
                     true => open.decides("push", &uri),
                     false => open.presses(uri, forms),
                 }

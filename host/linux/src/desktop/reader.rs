@@ -957,12 +957,9 @@ fn navigation(
             return allow(false);
         }
         // The page can go back to a site where the app has taken it before.
-        if step.history && !home(&step.address) && load.recalls(&webkit, &step.address) {
+        let back = step.history && !asks && !home(&step.address);
+        if back && load.recalls(&webkit, &step.address) {
             load.leaves(&webkit, &step.address, true);
-        }
-        // Of an app that decides, the rule stops every page. This one is there with its consent.
-        if step.history && asks && !load.site.opens() && load.recalls(&webkit, &step.address) {
-            load.lift(&webkit, &step.address);
         }
         if load.site.opens() {
             let ours = load.site.asks_for(&step);

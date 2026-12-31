@@ -186,6 +186,7 @@ impl Open {
         let (mut pressed, mut redirected) = Default::default();
         args.IsUserInitiated(&mut pressed)?;
         args.IsRedirected(&mut redirected)?;
+        // An older runtime does not say what kind it is. The app then decides about a reload too.
         let mut kind = COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
         if let Ok(args) = args.cast::<ICoreWebView2NavigationStartingEventArgs3>() {
             args.NavigationKind(&mut kind)?;

@@ -90,6 +90,10 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
             0,
         ),
         (
+            r#""https://example.invalid/" sandbox="" navigate=stopped"#.into(),
+            0,
+        ),
+        (
             r#""https://example.invalid/" sandbox="allow-scripts allow-same-origin""#.into(),
             0,
         ),
@@ -100,8 +104,13 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
     ] {
         let plan = moving(&handlers, handlers.contains("https:"));
         let app = describe(root, &plan, false).unwrap_or_else(|e| panic!("{handlers}: {e}"));
+        let package = encode(&app, &plan).unwrap();
+        // A presenter that cannot stop a web page refuses the marked package.
+        let decides = handlers.contains("https:") && handlers.contains("navigate=stopped");
+        let marked = package.windows(8).any(|text| text == b"-decides");
+        assert_eq!(marked, decides, "{handlers}");
         // The files travel with the app.
-        let (app, _) = decode(&encode(&app, &plan).unwrap()).unwrap();
+        let (app, _) = decode(&package).unwrap();
         let shipped: Vec<_> = app.images.documents.into_values().collect();
         assert_eq!(shipped, vec!["<p>Draft</p>"; files], "{handlers}");
     }

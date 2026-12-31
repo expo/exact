@@ -16,6 +16,9 @@ const PAGE: &str = r##"<body style="margin:0"><style>a,form,button{display:block
 <a href="#place">Place</a>
 <iframe hidden src="/inner"></iframe><div style="height:2000px"></div><p id="place">Place"##;
 
+/// A frame that a message moves.
+const FRAME: &str = "<script>onmessage = ({ data }) => data === 'back' ? history.back() : data ? location = data : location.reload()</script>";
+
 /// Serve `PAGE` at every path but `/turn`, which leads to `/end` through `/twice`, and note the
 /// method and path of each request.
 fn server() -> (String, Arc<Mutex<Vec<String>>>) {
@@ -39,10 +42,18 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
                 }
                 let head = String::from_utf8_lossy(&head);
                 let line = head.lines().next().unwrap().replace(" HTTP/1.1", "");
+                let nest;
                 let (status, body) = match line.as_str() {
                     "GET /turn" => ("302 Found\r\nLocation: /twice", ""),
                     "GET /twice" => ("302 Found\r\nLocation: /end", ""),
                     "GET /inner" => ("200 OK", r#"<script>location = "/moved"</script>"#),
+                    "GET /frame" | "GET /other" => ("200 OK", FRAME),
+                    // The second is a page in itself. WebKit leaves out the next one.
+                    "GET /host" | "GET /nest" => {
+                        let inner = line.replace("GET /host", "/frame").replace("GET ", "");
+                        nest = format!(r#"{FRAME}<form action="{inner}" method="post"></form><iframe src="{inner}"></iframe>"#);
+                        ("200 OK", &*nest)
+                    }
                     "GET /moved" => ("200 OK", "Inside"),
                     "GET /refresh" => (
                         "200 OK",
@@ -247,5 +258,70 @@ fn seeded_an_app_decides_about_each_step_of_a_web_page() {
         arrives!("/end", "", &["GET /end"]);
         tab.window.destroy();
         assert_eq!(opened.get(), 0, "the browser opened something");
+    });
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
+fn seeded_a_frame_in_a_page_takes_no_step_for_it() {
+    let (home, asked) = server();
+    glib::MainContext::default().block_on(async {
+        // The history holds the address of the frame.
+        let mut tab = Tab::open(Rc::new(App::new(None)), &format!("{home}/frame"), asks());
+        let mut trail = Vec::new();
+        for (page, frame) in [("/host", "/frame"), ("/nest", "/nest")] {
+            for steps in [
+                &[("frames[0].postMessage('', '*')", frame)][..],
+                &[
+                    ("frames[0].postMessage('/other', '*')", "/other"),
+                    ("frames[0].postMessage('back', '*')", frame),
+                ],
+            ] {
+                let loaded = |trail: &[String]| trail.iter().any(|l| l.starts_with("navigates"));
+                until("the page before", || {
+                    told(&tab, &mut trail);
+                    loaded(&trail)
+                })
+                .await;
+                trail.clear();
+                tab.mount.ask(Ask::Navigate(format!("{home}{page}")));
+                until(page, || {
+                    told(&tab, &mut trail);
+                    loaded(&trail)
+                })
+                .await;
+                for (script, request) in steps {
+                    asked.lock().unwrap().clear();
+                    tab.run(script).await;
+                    let request = format!("GET {request}");
+                    until(script, || asked.lock().unwrap().contains(&request)).await;
+                }
+                // The page still asks, also for the address of the frame.
+                for (script, to) in [
+                    ("location = '/link'", "/link"),
+                    ("document.forms[0].submit()", frame),
+                ] {
+                    glib::timeout_future(Duration::from_millis(300)).await;
+                    told(&tab, &mut trail);
+                    trail.clear();
+                    asked.lock().unwrap().clear();
+                    tab.run(script).await;
+                    until(script, || {
+                        told(&tab, &mut trail);
+                        !trail.is_empty()
+                    })
+                    .await;
+                    glib::timeout_future(Duration::from_millis(300)).await;
+                    told(&tab, &mut trail);
+                    let step = format!("{home}{to}");
+                    assert!(trail[0].starts_with("navigate "), "{trail:?}");
+                    assert!(trail.len() == 1 && trail[0].ends_with(&step), "{trail:?}");
+                    assert_eq!(asked.lock().unwrap().split_off(0), [""; 0], "{script}");
+                    assert_eq!(tab.address(), format!("{home}{page}"));
+                }
+                tab.mount.ask(Ask::Reload { whole: false });
+            }
+        }
+        tab.window.destroy();
     });
 }

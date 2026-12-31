@@ -146,22 +146,28 @@ pub const STARTED: i32 = 0;
 pub const COMMITTED: i32 = 2;
 pub const FINISHED: i32 = 3;
 
+/// The kind of a step to a page of the history, which can be the one that is there.
+pub const BACK: &str = "";
+
 /// The address that a decision is about, and how the page came to ask.
 pub struct Step {
     pub address: String,
     pub gesture: bool,
     pub link: bool,
-    /// It goes through the history, or loads the page again.
+    /// It goes through the history.
     pub history: bool,
+    /// It loads the page again.
+    pub again: bool,
     pub form: bool,
     pub redirect: bool,
     pub get: bool,
 }
 
 impl Step {
-    /// The `navigationType` for an app that decides.
+    /// The `navigationType` for an app that decides, or `BACK` for a page that it has allowed.
     pub fn kind(&self) -> &'static str {
         match self {
+            Self { history: true, .. } | Self { again: true, .. } => BACK,
             Self { redirect: true, .. } => "redirect",
             Self { gesture: false, .. } => "automatic",
             Self { form: true, .. } => "form",
@@ -497,7 +503,8 @@ impl WebKit {
             address: address.unwrap_or_default(),
             gesture: from_glib((self.webkit_navigation_action_is_user_gesture)(action)),
             link: kind == LINK_CLICKED,
-            history: matches!(kind, BACK_FORWARD | RELOAD),
+            history: kind == BACK_FORWARD,
+            again: kind == RELOAD,
             form: kind == FORM_SUBMITTED,
             redirect: from_glib((self.webkit_navigation_action_is_redirect)(action)),
             get: method.is_none_or(|method| method == "GET"),

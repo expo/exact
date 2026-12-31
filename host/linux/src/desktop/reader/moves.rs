@@ -132,6 +132,16 @@ pub(super) fn within(from: &str, to: &str) -> bool {
     to.contains('#') && from.split('#').next() == to.split('#').next()
 }
 
+/// The nearest entry of the history at this address, and how far away it is.
+fn nearest(webkit: &WebKit, view: &Widget, address: &str) -> Option<(i32, glib::Object)> {
+    let ways = [-1, 1].into_iter().filter_map(|way| {
+        let mut entries = (0..).map_while(|n| Some((n, webkit.entry(view, n * way)?)));
+        let (n, (entry, _)) = entries.find(|(_, (_, to))| to == address)?;
+        Some((n, entry))
+    });
+    ways.min_by_key(|(n, _)| *n)
+}
+
 /// Whether WebKit is about to load a page, or does.
 fn loads(view: &Widget) -> bool {
     view.property("is-loading")
@@ -229,14 +239,31 @@ impl Load {
     /// Whether the history has a page at this address. While WebKit asks for a step there, it can
     /// already be the current entry.
     pub(super) fn recalls(&self, webkit: &WebKit, address: &str) -> bool {
-        let Some(view) = self.view() else {
-            return false;
-        };
-        let has = |way: i32| {
-            let mut entries = (0..).map_while(|n| webkit.entry(&view, n * way));
-            entries.any(|(_, to)| to == address)
-        };
-        has(-1) || has(1)
+        self.view()
+            .is_some_and(|view| nearest(webkit, &view, address).is_some())
+    }
+
+    /// The page goes to one that the app has allowed before. The rule has stopped the step, since
+    /// only that tells it from the step of a frame.
+    fn goes_back(self: &Rc<Self>, webkit: &Rc<WebKit>, address: String) {
+        let (webkit, owner) = (webkit.clone(), Rc::downgrade(self));
+        // WebKit still ends the step that it has stopped.
+        glib::spawn_future_local(async move {
+            let load = owner.upgrade()?;
+            let view = load.view().filter(|_| !load.site.opens())?;
+            match nearest(&webkit, &view, &address) {
+                Some((0, _)) => {
+                    load.lift(&webkit, &address);
+                    webkit.reload(&view, false);
+                }
+                Some((_, entry)) => {
+                    load.lift(&webkit, &address);
+                    webkit.traverse(&view, &entry);
+                }
+                None => load.presses(format!("automatic\n{address}")),
+            }
+            Some(())
+        });
     }
 
     /// The page that is there stays, since the one of the app has not come.
@@ -423,8 +450,10 @@ impl Load {
                 // The page tried to leave its site.
                 self.moves.busy.set(false);
                 if self.asks() {
-                    let kind = self.moves.kind(&address);
-                    self.presses(format!("{kind}\n{address}"));
+                    match self.moves.kind(&address) {
+                        webkit::BACK => self.goes_back(webkit, address),
+                        kind => self.presses(format!("{kind}\n{address}")),
+                    }
                 }
                 return;
             }
