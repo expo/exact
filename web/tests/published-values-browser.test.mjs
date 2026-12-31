@@ -1272,10 +1272,16 @@ component App:
       input placeholder="Author" aria-label="Author" font-size=14:
         ::placeholder:
           font-size="calc(50% + 1rem)"
+      input placeholder="Zero" aria-label="Zero" font-size=14:
+        ::placeholder:
+          font-size="0"
 `, '/', async page => {
     for (const root of [20, 24]) {
       await page.evaluate(size => document.documentElement.style.fontSize = size + 'px', root);
-      for (const [label, hint, body] of [['Search', 16, root], ['Notes', root * 0.75, root], ['Title', root, 14], ['Author', root + 7, 14]]) {
+      for (const [label, hint, body] of [
+        ['Search', 16, root], ['Notes', root * 0.75, root], ['Title', root, 14],
+        ['Author', root + 7, 14], ['Zero', 0, 14],
+      ]) {
         const field = page.getByLabel(label, {exact: true});
         const read = () => field.evaluate(el => [
           getComputedStyle(el, '::placeholder').fontSize, getComputedStyle(el).fontSize,
@@ -1293,3 +1299,28 @@ component App:
     }
   }, [], {}, engine);
 }
+
+test('WebKit updates the hint size inside a shadow root with a fixed editor size', async () => {
+  const {site} = publish('hint-embed', `component App:
+  view:
+    input placeholder="Author" aria-label="Author" font-size=14:
+      ::placeholder:
+        font-size="calc(50% + 1rem)"
+`, '--embed');
+  const browser = await suiteBrowser('webkit'), page = await browser.newPage();
+  try {
+    await page.route('https://site.example/**', route => route.request().url().endsWith('.js')
+      ? route.fulfill({path: join(site, 'index.js')})
+      : route.fulfill({contentType: 'text/html', body: '<!doctype html><div id="mount"></div>'}));
+    await page.goto('https://site.example/');
+    await page.evaluate(async () => { (await import('/index.js')).mount(document.querySelector('#mount')); });
+    const field = page.getByLabel('Author');
+    for (const root of [20, 24]) {
+      await page.evaluate(size => document.documentElement.style.fontSize = size + 'px', root);
+      expect(await field.evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el, '::placeholder').fontSize]))
+        .toEqual(['14px', root + 7 + 'px']);
+    }
+  } finally {
+    await browser.close();
+  }
+}, 120000);

@@ -659,6 +659,14 @@ fn placeholder_size_requires_a_web_target() {
     }
 }
 
+fn web_errors(path: &std::path::Path, source: String) -> Vec<contract::CompileError> {
+    std::fs::write(path, source).unwrap();
+    contract::compile_web_source(path, None, false)
+        .0
+        .err()
+        .unwrap_or_default()
+}
+
 #[test]
 fn placeholder_size_requires_a_literal_the_browser_can_use() {
     let dir = crate::folder::Folder::new();
@@ -682,11 +690,7 @@ fn placeholder_size_requires_a_literal_the_browser_can_use() {
             "",
             &format!("input\n  ::placeholder\n    font-size={value}"),
         );
-        std::fs::write(&path, src).unwrap();
-        let errors = contract::compile_web_source(&path, None, false)
-            .0
-            .err()
-            .unwrap_or_default();
+        let errors = web_errors(&path, src);
         if !errors.iter().any(|e| {
             e.id == "lower-attr-value" && e.message.contains("literal `::placeholder font-size`")
         }) {
@@ -694,4 +698,30 @@ fn placeholder_size_requires_a_literal_the_browser_can_use() {
         }
     }
     assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn an_unused_hint_style_still_checks_its_target_and_size() {
+    let style = |value: &str| format!("style Hint\n  ::placeholder\n    font-size={value}\n");
+    let dir = crate::folder::Folder::new();
+    let errors = web_errors(&dir.join("app.contract"), app(&style(r#""bad""#), "input"));
+    assert!(
+        errors.iter().any(|e| e.id == "lower-attr-value"),
+        "{errors:?}"
+    );
+    let error = contract::compile(&app(&style("16"), "input")).unwrap_err();
+    assert!(error.message.contains("requires the web"), "{error:?}");
+}
+
+#[test]
+fn a_colour_picker_has_no_hint_to_resize() {
+    let dir = crate::folder::Folder::new();
+    let body = "input type=\"color\"\n  ::placeholder\n    font-size=16";
+    let errors = web_errors(&dir.join("app.contract"), app("", body));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.id == "lower-attr-tag" && e.message.contains("text field")),
+        "{errors:?}"
+    );
 }

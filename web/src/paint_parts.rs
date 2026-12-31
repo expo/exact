@@ -71,18 +71,12 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
         )?;
         let mut rules = plan.facts.part_rules.borrow_mut();
         let field = format!("[{name}=\"{value}\"]");
-        // WebKit can keep the old rem size on a pseudo-element when the field's font
-        // stays fixed. Compute the length on the field so a root resize reaches the hint.
-        let size = if size.contains("rem") {
-            rules.insert(
-                r#"@property --exact-hint-size{syntax:"<length-percentage>";inherits:true;initial-value:0px}"#
-                    .into(),
-            );
-            rules.insert(format!("{field}{{--exact-hint-size:{size}}}"));
-            "var(--exact-hint-size)"
-        } else {
-            &size
-        };
+        // WebKit refreshes a fixed-size field's hint on a root resize only if an
+        // inherited length changes on the field. Table spacing has no effect on a
+        // text control and works in shadow roots, where @property is ignored.
+        if size.contains("rem") {
+            rules.insert(format!("{field}{{border-spacing:1rem}}"));
+        }
         rules.insert(format!("{field}::placeholder{{font-size:{size}}}"));
         return Ok(());
     }
