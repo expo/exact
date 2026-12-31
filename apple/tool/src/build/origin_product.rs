@@ -101,6 +101,10 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.app_code, "exact_app_library"),
         (plan.app_code && plan.app_http, "exact_app_http"),
         (
+            plan.app_code && plan.app_services.sockets,
+            "exact_app_sockets",
+        ),
+        (
             plan.app_code && plan.app_services.timers,
             "exact_app_timers",
         ),

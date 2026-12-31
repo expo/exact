@@ -48,8 +48,10 @@ internal object LibrarySocketsNative {
     external fun release(poolCtx: Long)
 }
 
+internal fun createLibrarySocketsFactory(): Any? = LibrarySocketsFactory()
+
 internal fun installLibrarySockets(handle: Long, context: Context) {
-    LibrarySocketsNative.install(handle, LibrarySocketsFactory())
+    LibrarySocketsNative.install(handle, createLibrarySocketsFactory() as LibrarySocketsFactory)
 }
 
 internal typealias LibrarySocketsEvent =

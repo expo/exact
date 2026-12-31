@@ -1405,6 +1405,8 @@ mod http_cookies;
 pub mod ibex_carrier;
 #[cfg(exact_app_secrets)]
 pub mod kept_secrets;
+#[cfg(any(test, exact_app_library))]
+mod library_factory;
 #[cfg(all(exact_app_library, exact_app_http))]
 mod library_http;
 #[cfg(any(

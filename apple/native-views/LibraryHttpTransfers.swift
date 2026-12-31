@@ -3,6 +3,8 @@ import ObjectiveC
 
 #if canImport(UIKit)
   import UIKit
+#elseif canImport(AppKit)
+  import AppKit
 #endif
 
 // Background URLSession transfer manager surviving suspension and relaunch for compiled app code
@@ -73,18 +75,23 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
     var responseBodyBase64: String?
   }
 
+  private struct Listener {
+    let context: UnsafeMutableRawPointer?
+    let onUpdate: OnUpdate?
+    let release: Release?
+  }
+
   let identifier: String
   private let lock = NSLock()
-  /// Held while the listener runs and while it is replaced or released, so its context outlives
+  /// Held while listeners run and while they are removed or released, so each context outlives
   /// every call into it. Taken before `lock`.
   private let listenerLock = NSLock()
   private let containerRoot: String
   private let storeDirURL: URL
   private let storeURL: URL
   private let reconcileGroup = DispatchGroup()
-  private var context: UnsafeMutableRawPointer?
-  private var onUpdate: OnUpdate?
-  private var releaseContext: Release?
+  private var listeners: [UInt64: Listener] = [:]
+  private var nextListenerId: UInt64 = 1
   private var session: URLSession!
   private var records: [String: StoredRecord] = [:]
   private var startedAfterInit: Set<String> = []
@@ -110,9 +117,10 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     Self.excludeFromBackup(dir)
     self.storeURL = dir.appendingPathComponent("exact-bg-transfers.json")
-    self.context = context
-    self.onUpdate = onUpdate
-    self.releaseContext = release
+    if onUpdate != nil || release != nil {
+      self.listeners[1] = Listener(context: context, onUpdate: onUpdate, release: release)
+      self.nextListenerId = 2
+    }
     super.init()
 
     let now = Self.nowEpochMs()
@@ -273,24 +281,24 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
     lock.unlock()
   }
 
-  /// Rebinds the C listener callback when an existing manager (e.g. opened by a cold background
-  /// launch) is adopted by a newly opened session, releasing the previous listener context.
-  func rebindListener(
+  /// Attaches an additional C listener (e.g. a windowless background task running alongside an
+  /// open window) without disturbing existing listeners, returning the handle token to release.
+  func addListener(
     context newCtx: UnsafeMutableRawPointer?,
     onUpdate newUpdate: OnUpdate?,
     release newRelease: Release?
-  ) {
+  ) -> UInt64 {
     listenerLock.lock()
     defer { listenerLock.unlock() }
     lock.lock()
-    let oldCtx = self.context
-    let oldRelease = self.releaseContext
-    self.context = newCtx
-    self.onUpdate = newUpdate
-    self.releaseContext = newRelease
+    let id = nextListenerId
+    nextListenerId &+= 1
+    if newUpdate != nil || newRelease != nil {
+      listeners[id] = Listener(context: newCtx, onUpdate: newUpdate, release: newRelease)
+    }
     ownerRefs += 1
     lock.unlock()
-    if let oldRelease { oldRelease(oldCtx) }
+    return id
   }
 
   private func persistLocked() {
@@ -306,12 +314,14 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
     listenerLock.lock()
     defer { listenerLock.unlock() }
     lock.lock()
-    let cb = onUpdate
-    let ctx = context
+    let active = Array(listeners.values)
     lock.unlock()
-    guard let cb else { return }
+    guard !active.isEmpty else { return }
     data.withUnsafeBytes { raw in
-      cb(ctx, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
+      let base = raw.bindMemory(to: UInt8.self).baseAddress
+      for listener in active {
+        listener.onUpdate?(listener.context, base, raw.count)
+      }
     }
   }
 
@@ -472,24 +482,21 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
     return true
   }
 
-  func releaseOwner() {
+  func releaseOwner(listenerId: UInt64? = nil) {
     listenerLock.lock()
     defer { listenerLock.unlock() }
     lock.lock()
+    let removed = listenerId.flatMap { listeners.removeValue(forKey: $0) }
     ownerRefs -= 1
     let shouldInvalidate = ownerRefs <= 0
     if !shouldInvalidate {
-      let oldCtx = context
-      let oldRelease = releaseContext
-      context = nil
-      onUpdate = nil
-      releaseContext = nil
       lock.unlock()
-      if let oldRelease { oldRelease(oldCtx) }
+      if let rel = removed?.release { rel(removed?.context) }
       return
     }
     let sess = session
     lock.unlock()
+    if let rel = removed?.release { rel(removed?.context) }
     sess?.finishTasksAndInvalidate()
   }
 
@@ -697,15 +704,14 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
     lock.lock()
     let shouldRelease = !released
     released = true
-    let ctx = context
-    let rel = releaseContext
-    context = nil
-    onUpdate = nil
-    releaseContext = nil
+    let remaining = Array(listeners.values)
+    listeners.removeAll()
     self.session = nil
     lock.unlock()
-    if shouldRelease, let rel {
-      rel(ctx)
+    if shouldRelease {
+      for listener in remaining {
+        listener.release?(listener.context)
+      }
     }
   }
 }
@@ -840,6 +846,16 @@ func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? {
   )
 }
 
+private final class LibraryTransferHandle {
+  let manager: LibraryBackgroundTransferManager
+  let listenerId: UInt64
+
+  init(manager: LibraryBackgroundTransferManager, listenerId: UInt64) {
+    self.manager = manager
+    self.listenerId = listenerId
+  }
+}
+
 private func currentTransfersHost() -> ExactLibraryTransfersHost? {
   #if canImport(UIKit)
     if Thread.isMainThread {
@@ -850,6 +866,17 @@ private func currentTransfersHost() -> ExactLibraryTransfersHost? {
     var host: ExactLibraryTransfersHost?
     DispatchQueue.main.sync {
       host = UIApplication.shared.delegate.map { ExactLibraryTransfersHost.attached(to: $0) }
+    }
+    return host
+  #elseif canImport(AppKit)
+    if Thread.isMainThread {
+      return MainActor.assumeIsolated {
+        NSApp?.delegate.map { ExactLibraryTransfersHost.attached(to: $0) }
+      }
+    }
+    var host: ExactLibraryTransfersHost?
+    DispatchQueue.main.sync {
+      host = NSApp?.delegate.map { ExactLibraryTransfersHost.attached(to: $0) }
     }
     return host
   #else
@@ -875,15 +902,16 @@ func openLibraryTransfers(
     : defaultLibraryTransferStoreDir()
 
   if let host = currentTransfersHost(), let existing = host.existing(for: identifier) {
-    existing.rebindListener(context: context, onUpdate: onUpdate, release: release)
-    return Unmanaged.passRetained(existing).toOpaque()
+    let token = existing.addListener(context: context, onUpdate: onUpdate, release: release)
+    return Unmanaged.passRetained(LibraryTransferHandle(manager: existing, listenerId: token))
+      .toOpaque()
   }
 
   let mgr = LibraryBackgroundTransferManager(
     identifier: identifier, storeDir: storeDir, context: context,
     onUpdate: onUpdate, release: release)
   currentTransfersHost()?.register(mgr)
-  return Unmanaged.passRetained(mgr).toOpaque()
+  return Unmanaged.passRetained(LibraryTransferHandle(manager: mgr, listenerId: 1)).toOpaque()
 }
 
 func startLibraryTransfer(
@@ -893,7 +921,7 @@ func startLibraryTransfer(
   _ outCb: (@convention(c) (UnsafeMutableRawPointer?, Bool, UnsafePointer<UInt8>?, Int) -> Void)?
 ) {
   guard let mgrPtr, let outCb else { return }
-  let mgr = Unmanaged<LibraryBackgroundTransferManager>.fromOpaque(mgrPtr).takeUnretainedValue()
+  let mgr = Unmanaged<LibraryTransferHandle>.fromOpaque(mgrPtr).takeUnretainedValue().manager
   let buf = UnsafeBufferPointer(start: specPtr, count: specLen)
   var at = 0
   guard let id = readString(buf, &at),
@@ -936,7 +964,7 @@ func listLibraryTransfers(
   _ outCb: (@convention(c) (UnsafeMutableRawPointer?, Bool, UnsafePointer<UInt8>?, Int) -> Void)?
 ) {
   guard let mgrPtr, let outCb else { return }
-  let mgr = Unmanaged<LibraryBackgroundTransferManager>.fromOpaque(mgrPtr).takeUnretainedValue()
+  let mgr = Unmanaged<LibraryTransferHandle>.fromOpaque(mgrPtr).takeUnretainedValue().manager
   let json = mgr.listJSON()
   json.withUnsafeBytes { raw in
     outCb(outCtx, true, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
@@ -950,7 +978,7 @@ func statusLibraryTransfer(
   _ outCb: (@convention(c) (UnsafeMutableRawPointer?, Bool, UnsafePointer<UInt8>?, Int) -> Void)?
 ) {
   guard let mgrPtr, let outCb else { return }
-  let mgr = Unmanaged<LibraryBackgroundTransferManager>.fromOpaque(mgrPtr).takeUnretainedValue()
+  let mgr = Unmanaged<LibraryTransferHandle>.fromOpaque(mgrPtr).takeUnretainedValue().manager
   let id = String(decoding: UnsafeBufferPointer(start: idPtr, count: idLen), as: UTF8.self)
   if let json = mgr.statusJSON(id: id) {
     json.withUnsafeBytes { raw in
@@ -966,7 +994,7 @@ func cancelLibraryTransfer(
   _ idPtr: UnsafePointer<UInt8>?, _ idLen: Int
 ) -> Bool {
   guard let mgrPtr else { return false }
-  let mgr = Unmanaged<LibraryBackgroundTransferManager>.fromOpaque(mgrPtr).takeUnretainedValue()
+  let mgr = Unmanaged<LibraryTransferHandle>.fromOpaque(mgrPtr).takeUnretainedValue().manager
   let id = String(decoding: UnsafeBufferPointer(start: idPtr, count: idLen), as: UTF8.self)
   return mgr.cancel(id: id)
 }
@@ -976,12 +1004,13 @@ func forgetLibraryTransfer(
   _ idPtr: UnsafePointer<UInt8>?, _ idLen: Int
 ) -> Bool {
   guard let mgrPtr else { return false }
-  let mgr = Unmanaged<LibraryBackgroundTransferManager>.fromOpaque(mgrPtr).takeUnretainedValue()
+  let mgr = Unmanaged<LibraryTransferHandle>.fromOpaque(mgrPtr).takeUnretainedValue().manager
   let id = String(decoding: UnsafeBufferPointer(start: idPtr, count: idLen), as: UTF8.self)
   return mgr.forget(id: id)
 }
 
 func closeLibraryTransfers(_ mgrPtr: UnsafeMutableRawPointer?) {
   guard let mgrPtr else { return }
-  Unmanaged<LibraryBackgroundTransferManager>.fromOpaque(mgrPtr).takeRetainedValue().releaseOwner()
+  let handle = Unmanaged<LibraryTransferHandle>.fromOpaque(mgrPtr).takeRetainedValue()
+  handle.manager.releaseOwner(listenerId: handle.listenerId)
 }
