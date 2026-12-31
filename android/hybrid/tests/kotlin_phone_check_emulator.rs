@@ -1,10 +1,13 @@
 //! Builds a standalone release Android APK (`dev.exact.appcode`) written in Kotlin (`app.kt`)
-//! with direct functions called from `app.ts`, a real Maven AAR package (`okhttp:5.5.1`) plus
-//! `kotlinx.coroutines`, Android system frameworks (`android.os.Build`, `android.util.Base64`,
-//! `androidContext()`), concurrent HTTP requests, 4,096-row `List<T>` tables, and every Exact
-//! service (`timers`, `life`, `secrets` + hardware keys, `files` + `blocking` + `watch`,
-//! `background`). Leaves the verified release APK in `target/phone-check/android/` and verifies
-//! all 11 `PHONE <check> OK:` lines on a freshly created and deleted arm64-v8a Android emulator.
+//! with direct functions (`Table`/record/`Unit`/`String`/`DirectError`) called from `app.ts`, a
+//! real Maven AAR package (`okhttp:5.5.1`) plus `kotlinx.coroutines`, Android system frameworks
+//! (`android.os.Build`, `android.util.Base64`, `androidContext()`), concurrent HTTP, 4,096-row
+//! `List<T>` tables, Step 5a services (`timers`, `life`, `secrets` + hardware keys, `files` +
+//! `blocking` + `watch`, `background`), Step 5b networking (`http_stream`, `http_upload`,
+//! `http_transfer`, `websocket`, `tcp_udp`), and Step 5c services (`packages`, `platform`,
+//! `streams`, `refresh`). Leaves the verified release APK in `target/phone-check/android/` and
+//! verifies all 20 `PHONE <check> OK:` lines on a freshly created and deleted arm64-v8a Android
+//! emulator.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -260,14 +263,29 @@ type DirectSummary = {
   count: number,
 }
 
+type Price = {
+  amount: number,
+  currency: string,
+}
+
 type ProbeLine = {
   id: string,
   line: string,
 }
 
 component App:
+  state streamIds: string[] = ["a", "bb"]
   resource directCheck = checkDirect(50) as shape string else empty()
   resource auto = runAuto(directCheck) as shape ProbeLine[] else empty()
+  resource livePrice = streamPrice() as shape Price
+  resource liveTicks = streamTicks() as shape number
+  resource liveRows = streamRows() as shape Order[] else empty()
+  resource liveBytes = streamBytes() as shape string else empty()
+  resource liveCounts = streamCount(id) for id in streamIds as shape number
+  resource liveSilent = streamSilent() as shape number
+  resource streamsCheck = checkStreams(`${livePrice.amount}:${livePrice.currency}|${liveTicks}|${liveRows.length}|${liveBytes}|${liveCounts.join(",")}|${failed(liveSilent)}`) as shape string else empty()
+  resource refreshVal = readRefresh() as shape string else empty()
+  resource done = reportAllDone(auto.length, streamsCheck, refreshVal) as shape string else empty()
   mutation bgRefreshOut as shape string
   mutation bgProcessOut as shape string
   action runBgRefresh:
@@ -278,11 +296,12 @@ component App:
     scroll width="100%" height="100%":
       column gap=8 padding=16:
         text "Exact Kotlin App Code Phone Check"
+        text done
         for row in auto key=row.id:
           text row.line
 "#;
 
-const APP_TS: &str = r#"import { summarizeDirect } from "exact:app";
+const APP_TS: &str = r#"import { summarizeDirect, pingDirect, greetDirect, checkDirectErr } from "exact:app";
 import { table } from "exact:table";
 
 export function checkDirect(least: number): string {
@@ -293,10 +312,26 @@ export function checkDirect(least: number): string {
     { price: 60, quantity: 3, active: true, name: "beta" },
   ]);
   const out = summarizeDirect(orders, least);
-  if (out.amount !== 290 || out.count !== 2) {
-    return `WRONG: amount=${out.amount} count=${out.count}`;
+  const voidVal = pingDirect(3);
+  const g1 = greetDirect("héllo");
+  const g2 = greetDirect("");
+  let caught = false;
+  try {
+    checkDirectErr(-1);
+  } catch {
+    caught = true;
   }
-  return `amount=${out.amount} count=${out.count}`;
+  if (
+    out.amount !== 290 ||
+    out.count !== 2 ||
+    voidVal !== undefined ||
+    g1 !== "hi:héllo" ||
+    g2 !== "" ||
+    !caught
+  ) {
+    return `WRONG: amount=${out.amount} count=${out.count} void=${typeof voidVal} g1=${g1} g2len=${g2.length} caught=${caught}`;
+  }
+  return `amount=${out.amount} count=${out.count} void=ok greet=${g1} err=${caught}`;
 }
 "#;
 
@@ -309,8 +344,13 @@ const APP_JSON: &str = r#"{
   "host": {
     "android": { "minSdkVersion": 29 }
   },
+  "packages": ["@exact/device"],
+  "permissions": {
+    "android.permission.ACCESS_NETWORK_STATE": "Read network connectivity state for device package checks."
+  },
   "grants": [
     "net.fetch http://127.0.0.1:18421",
+    "net.websocket ws://127.0.0.1:18424",
     "secret.keep phone_secret",
     "secret.keep enclave_key",
     "secret.keep peer_key",
@@ -334,14 +374,23 @@ const APP_JSON: &str = r#"{
 
 const APP_KT: &str = r#"import android.content.Context
 import android.os.Build
+import android.os.Looper
 import android.util.Base64
 import android.util.Log
 import exact.app.*
+import exact.packages.Device
 import exact.types.*
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket as JvmSocket
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -361,6 +410,14 @@ fun summarizeDirect(orders: Rows<Order>, least: Double): DirectSummary {
     return DirectSummary(amount = amount, count = count)
 }
 
+fun pingDirect(n: Double) {}
+
+fun greetDirect(name: String): String = if (name.isEmpty()) "" else "hi:$name"
+
+fun checkDirectErr(x: Double) {
+    if (x < 0.0) throw DirectError(7)
+}
+
 private fun emit(line: String) {
     Log.i("EXACT_PHONE", line)
 }
@@ -371,22 +428,122 @@ private fun record(name: String, detail: String, ok: Boolean): ProbeLine {
     return ProbeLine(id = name, line = line)
 }
 
-private fun startLoopbackServer(port: Int, count: Int): ServerSocket {
+private data class ParsedHttp(val path: String, val headers: Map<String, String>, val body: ByteArray)
+
+private fun readExactBytes(inp: InputStream, count: Int): ByteArray? {
+    val buf = ByteArray(count)
+    var off = 0
+    while (off < count) {
+        val n = inp.read(buf, off, count - off)
+        if (n <= 0) return null
+        off += n
+    }
+    return buf
+}
+
+private fun readLineCrlf(inp: InputStream): String? {
+    val out = ByteArrayOutputStream()
+    var prev = -1
+    while (true) {
+        val b = inp.read()
+        if (b < 0) return if (out.size() == 0) null else out.toString("UTF-8")
+        if (prev == '\r'.code && b == '\n'.code) {
+            val bytes = out.toByteArray()
+            return String(bytes, 0, bytes.size - 1, Charsets.UTF_8)
+        }
+        out.write(b)
+        prev = b
+    }
+}
+
+private fun readHttpRequest(inp: InputStream): ParsedHttp? {
+    val first = readLineCrlf(inp) ?: return null
+    val parts = first.split(' ')
+    val path = if (parts.size >= 2) parts[1] else "/"
+    val headers = HashMap<String, String>()
+    while (true) {
+        val line = readLineCrlf(inp) ?: break
+        if (line.isEmpty()) break
+        val idx = line.indexOf(':')
+        if (idx > 0) {
+            headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+        }
+    }
+    val te = headers["transfer-encoding"]?.lowercase() ?: ""
+    val body: ByteArray = if (te.contains("chunked")) {
+        val decoded = ByteArrayOutputStream()
+        while (true) {
+            val szLine = readLineCrlf(inp) ?: break
+            val sz = szLine.substringBefore(';').trim().toIntOrNull(16) ?: 0
+            if (sz == 0) {
+                readLineCrlf(inp)
+                break
+            }
+            val chunk = readExactBytes(inp, sz) ?: break
+            decoded.write(chunk)
+            readLineCrlf(inp)
+        }
+        decoded.toByteArray()
+    } else {
+        val cl = headers["content-length"]?.toIntOrNull() ?: 0
+        if (cl > 0) readExactBytes(inp, cl) ?: ByteArray(0) else ByteArray(0)
+    }
+    return ParsedHttp(path, headers, body)
+}
+
+private fun startLoopbackHttpServer(port: Int): ServerSocket {
     val server = ServerSocket()
     server.reuseAddress = true
-    server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 32)
+    server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 64)
     val t = Thread {
-        val reply = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".toByteArray()
         try {
-            for (i in 0 until count) {
+            while (!server.isClosed) {
                 val sock = server.accept()
                 val worker = Thread {
                     try {
-                        val buf = ByteArray(1024)
-                        sock.getInputStream().read(buf)
-                        Thread.sleep(10)
-                        sock.getOutputStream().write(reply)
-                        sock.getOutputStream().flush()
+                        val req = readHttpRequest(sock.getInputStream()) ?: return@Thread
+                        val out = sock.getOutputStream()
+                        when {
+                            req.path.startsWith("/k/") -> {
+                                Thread.sleep(10)
+                                out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".toByteArray())
+                            }
+                            req.path == "/stream" -> {
+                                out.write("HTTP/1.1 200 OK\r\nX-Mode: chunked\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".toByteArray())
+                                out.flush()
+                                for (part in listOf("alpha-", "beta-", "gamma")) {
+                                    val chunk = "${part.length.toString(16)}\r\n$part\r\n"
+                                    out.write(chunk.toByteArray())
+                                    out.flush()
+                                    Thread.sleep(5)
+                                }
+                                out.write("0\r\n\r\n".toByteArray())
+                            }
+                            req.path == "/stream-up" -> {
+                                val text = "stream-ok:${req.body.decodeToString()}"
+                                out.write("HTTP/1.1 201 Created\r\nContent-Length: ${text.toByteArray().size}\r\nConnection: close\r\n\r\n$text".toByteArray())
+                            }
+                            req.path == "/file-up" -> {
+                                val text = "file-ok:${req.body.decodeToString()}"
+                                out.write("HTTP/1.1 200 OK\r\nContent-Length: ${text.toByteArray().size}\r\nConnection: close\r\n\r\n$text".toByteArray())
+                            }
+                            req.path == "/range-up" -> {
+                                val text = "range-ok:${req.body.decodeToString()}"
+                                out.write("HTTP/1.1 200 OK\r\nContent-Length: ${text.toByteArray().size}\r\nConnection: close\r\n\r\n$text".toByteArray())
+                            }
+                            req.path == "/download" -> {
+                                val text = "saved-payload"
+                                out.write("HTTP/1.1 200 OK\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n$text".toByteArray())
+                            }
+                            req.path == "/archive.bin" -> {
+                                val text = "archive-bytes-phone"
+                                out.write("HTTP/1.1 200 OK\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n$text".toByteArray())
+                            }
+                            else -> {
+                                out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            }
+                        }
+                        out.flush()
                     } catch (_: Throwable) {
                     } finally {
                         try { sock.close() } catch (_: Throwable) {}
@@ -396,8 +553,75 @@ private fun startLoopbackServer(port: Int, count: Int): ServerSocket {
                 worker.start()
             }
         } catch (_: Throwable) {
-        } finally {
-            try { server.close() } catch (_: Throwable) {}
+        }
+    }
+    t.isDaemon = true
+    t.start()
+    return server
+}
+
+private fun startLoopbackWsServer(port: Int): ServerSocket {
+    val server = ServerSocket()
+    server.reuseAddress = true
+    server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 4)
+    val t = Thread {
+        try {
+            server.use { srv ->
+                srv.accept().use { sock ->
+                    val inp = sock.getInputStream()
+                    val out = sock.getOutputStream()
+                    val req = readHttpRequest(inp) ?: return@use
+                    val key = req.headers["sec-websocket-key"] ?: return@use
+                    val sha = MessageDigest.getInstance("SHA-1")
+                        .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray())
+                    val accept = Base64.encodeToString(sha, Base64.NO_WRAP)
+                    out.write(
+                        ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                            "Sec-WebSocket-Accept: $accept\r\nSec-WebSocket-Protocol: chat.v1\r\n\r\n").toByteArray()
+                    )
+                    out.flush()
+                    fun sendFrame(opcode: Int, payload: ByteArray) {
+                        out.write(0x80 or opcode)
+                        if (payload.size < 126) {
+                            out.write(payload.size)
+                        } else {
+                            out.write(126)
+                            out.write((payload.size ushr 8) and 0xff)
+                            out.write(payload.size and 0xff)
+                        }
+                        out.write(payload)
+                        out.flush()
+                    }
+                    fun readFrame(): Pair<Int, ByteArray>? {
+                        val hdr = readExactBytes(inp, 2) ?: return null
+                        val op = hdr[0].toInt() and 0x0f
+                        val masked = (hdr[1].toInt() and 0x80) != 0
+                        var len = hdr[1].toInt() and 0x7f
+                        if (len == 126) {
+                            val ext = readExactBytes(inp, 2) ?: return null
+                            len = ((ext[0].toInt() and 0xff) shl 8) or (ext[1].toInt() and 0xff)
+                        }
+                        val mask = if (masked) (readExactBytes(inp, 4) ?: return null) else ByteArray(4)
+                        val payload = if (len == 0) ByteArray(0) else (readExactBytes(inp, len) ?: return null)
+                        if (masked) {
+                            for (i in payload.indices) {
+                                payload[i] = (payload[i].toInt() xor mask[i and 3].toInt()).toByte()
+                            }
+                        }
+                        return Pair(op, payload)
+                    }
+                    sendFrame(0x1, "hi-1".toByteArray())
+                    val m = readFrame()
+                    if (m != null && m.first == 0x1) {
+                        sendFrame(0x1, ("echo:" + m.second.decodeToString()).toByteArray())
+                    }
+                    val c = readFrame()
+                    if (c != null && c.first == 0x8) {
+                        sendFrame(0x8, c.second)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
         }
     }
     t.isDaemon = true
@@ -408,6 +632,13 @@ private fun startLoopbackServer(port: Int, count: Int): ServerSocket {
 class App {
     private var cached: Table<ProbeLine>? = null
     private var keptOrders: Table<Order>? = null
+    private var priceFeed: Stream<Price>? = null
+    private var httpServer: ServerSocket? = null
+    private var refreshCount: Int = 1
+    private var autoPassedCount: Int = 0
+    private var reportedStreams = false
+    private var reportedRefresh = false
+    private var reportedAllDone = false
 
     suspend fun bgRefresh(): String {
         Files.Private.write("bg-log.txt", "refresh@${nowMs()}")
@@ -419,11 +650,81 @@ class App {
         return "bg-process-ok"
     }
 
+    suspend fun streamPrice(out: Stream<Price>) {
+        out.send(Price(amount = 10.0, currency = "USD"))
+        sleepMs(5L)
+        out.send(Price(amount = 30.0, currency = "USD"))
+        priceFeed = out.keepOpen()
+    }
+
+    suspend fun streamTicks(out: EveryStream<Double>) {
+        for (n in 1..5) {
+            out.send(n.toDouble())
+        }
+        out.close()
+    }
+
+    suspend fun streamRows(out: Stream<Table<Order>>) {
+        val b = TableBuilder(Order, 2)
+        b.push(Order(price = 10.0, quantity = 1.0, active = true, name = "alpha"))
+        b.push(Order(price = 20.0, quantity = 2.0, active = true, name = "beta"))
+        out.send(b.finish())
+        out.close()
+    }
+
+    suspend fun streamBytes(out: Stream<Bytes>) {
+        out.send(Bytes("stream-bytes-ok"))
+        out.close()
+    }
+
+    suspend fun streamCount(id: String, out: EveryStream<Double>) {
+        for (n in 1..(id.length + 2)) {
+            out.send(n.toDouble())
+        }
+    }
+
+    suspend fun streamSilent(out: Stream<Double>) {}
+
+    fun checkStreams(summary: String): String {
+        if (summary == "30:USD|5|2|c3RyZWFtLWJ5dGVzLW9r|3,4|true") {
+            if (!reportedStreams) {
+                reportedStreams = true
+                record("streams", summary, true)
+            }
+            return "ok"
+        }
+        return ""
+    }
+
+    fun readRefresh(): String {
+        if (refreshCount >= 2 && !reportedRefresh) {
+            reportedRefresh = true
+            record("refresh", "count=$refreshCount", true)
+        }
+        return "count:$refreshCount"
+    }
+
+    fun reportAllDone(autoLen: Double, streamsStatus: String, refreshStatus: String): String {
+        if (autoLen.toInt() == 18 && streamsStatus == "ok" && refreshStatus == "count:2") {
+            if (!reportedAllDone) {
+                reportedAllDone = true
+                val totalPassed = autoPassedCount + 2
+                emit("PHONE ALL_DONE OK: $totalPassed/20")
+            }
+            return "done"
+        }
+        return "running"
+    }
+
     suspend fun runAuto(directCheck: String): Table<ProbeLine> {
         if (directCheck.isEmpty()) return Table.empty(ProbeLine)
         cached?.let { return it }
 
-        val lines = ArrayList<ProbeLine>(11)
+        if (httpServer == null) {
+            httpServer = startLoopbackHttpServer(18421)
+        }
+
+        val lines = ArrayList<ProbeLine>(18)
         lines.add(probeTables())
         lines.add(probeConcurrent())
         lines.add(record("direct", directCheck, ok = !directCheck.startsWith("WRONG:")))
@@ -435,9 +736,26 @@ class App {
         lines.add(probeEnclave())
         lines.add(probeFiles())
         lines.add(probeBackground())
+        lines.add(probeHttpStream())
+        lines.add(probeHttpUpload())
+        lines.add(probeHttpTransfer())
+        lines.add(probeWebSocket())
+        lines.add(probeTcpUdp())
+        lines.add(probePackages())
+        lines.add(probePlatform())
 
-        val passed = lines.count { it.line.contains(" OK: ") }
-        emit("PHONE ALL_DONE OK: $passed/${lines.size}")
+        autoPassedCount = lines.count { it.line.contains(" OK: ") }
+
+        // Trigger refresh from a background OS thread using Refresher.
+        refreshCount = 2
+        val handle = refresher()
+        val refresherThread = Thread {
+            Thread.sleep(10)
+            handle.refresh("readRefresh")
+        }
+        refresherThread.isDaemon = true
+        refresherThread.start()
+
         val out = Table.fromList(ProbeLine, lines)
         cached = out
         return out
@@ -480,19 +798,14 @@ class App {
 
     private suspend fun probeConcurrent(): ProbeLine = try {
         val n = 12
-        val server = startLoopbackServer(18421, n)
         val t0 = ExactInstant.now()
-        val okCount = try {
-            coroutineScope {
-                (0 until n).map { i ->
-                    async {
-                        val reply = Http.get("http://127.0.0.1:18421/k/$i").send()
-                        reply.status == 200 && reply.text() == "ok"
-                    }
-                }.awaitAll().count { it }
-            }
-        } finally {
-            try { server.close() } catch (_: Throwable) {}
+        val okCount = coroutineScope {
+            (0 until n).map { i ->
+                async {
+                    val reply = Http.get("http://127.0.0.1:18421/k/$i").send()
+                    reply.status == 200 && reply.text() == "ok"
+                }
+            }.awaitAll().count { it }
         }
         val elapsedMs = t0.elapsedMilliseconds()
         record("concurrent", "in_flight=$n ok=$okCount/$n elapsed=${elapsedMs}ms", okCount == n)
@@ -640,13 +953,231 @@ class App {
     } catch (t: Throwable) {
         record("background", "${t.javaClass.simpleName}: ${t.message}", false)
     }
+
+    private suspend fun probeHttpStream(): ProbeLine = try {
+        val reply = Http.get("http://127.0.0.1:18421/stream").open()
+        val mode = reply.header("x-mode") ?: ""
+        val sb = StringBuilder()
+        var chunks = 0
+        reply.use { r ->
+            while (true) {
+                val part = r.chunk() ?: break
+                chunks += 1
+                sb.append(part.decodeToString())
+            }
+        }
+        val body = sb.toString()
+        val ok = reply.status == 200 && mode == "chunked" && body == "alpha-beta-gamma" && chunks >= 1
+        record("http_stream", "status=${reply.status} mode=$mode chunks=$chunks body=$body", ok)
+    } catch (t: Throwable) {
+        record("http_stream", "${t.javaClass.simpleName}: ${t.message}", false)
+    }
+
+    private suspend fun probeHttpUpload(): ProbeLine = try {
+        val dirs = Files.dirs()
+        val (tx, body) = Http.bodyChannel()
+        spawn {
+            tx.use {
+                it.send("{\"part\":\"A-")
+                it.send("B\"}")
+            }
+        }
+        var progressEvents = 0
+        val r1 = Http.post("http://127.0.0.1:18421/stream-up")
+            .bodyStream(body)
+            .onProgress { progressEvents += 1 }
+            .send()
+        val t1 = r1.text()
+
+        val upFile = File(dirs.data, "phone-up.txt")
+        blocking { upFile.writeText("{\"v\":123456}") }
+        val r2 = Http.put("http://127.0.0.1:18421/file-up").bodyFile(upFile.absolutePath).send()
+        val t2 = r2.text()
+
+        val r3 = Http.put("http://127.0.0.1:18421/range-up")
+            .bodyFileRange(upFile.absolutePath, 5L, 6L)
+            .send()
+        val t3 = r3.text()
+
+        val dlFile = File(dirs.data, "phone-saved.txt")
+        val saved = Http.get("http://127.0.0.1:18421/download").saveToFile(dlFile.absolutePath)
+        val dlText = blocking { dlFile.readText() }
+        val ok = r1.status == 201 && t1 == "stream-ok:{\"part\":\"A-B\"}" &&
+            r2.status == 200 && t2 == "file-ok:{\"v\":123456}" &&
+            r3.status == 200 && t3 == "range-ok:123456" &&
+            saved.status == 200 && saved.bytesWritten == 13L && dlText == "saved-payload"
+        record("http_upload", "stream=${r1.status} file=$t2 range=$t3 saved=${saved.bytesWritten}B progress=$progressEvents", ok)
+    } catch (t: Throwable) {
+        record("http_upload", "${t.javaClass.simpleName}: ${t.message}", false)
+    }
+
+    private suspend fun probeHttpTransfer(): ProbeLine = try {
+        val dirs = Files.dirs()
+        val dest = File(dirs.data, "bg-archive.bin")
+        var finalStatus = 0
+        var finalBytes = 0L
+        Http.transferEvents().use { events ->
+            val info = Http.backgroundDownload("http://127.0.0.1:18421/archive.bin", dest.absolutePath)
+                .id("bg-phone-1")
+                .start()
+            if (info.state == Http.TransferState.COMPLETED) {
+                finalStatus = info.status ?: 200
+                finalBytes = info.bytesDone
+            } else {
+                val res = withTimeout(20000.milliseconds) {
+                    var donePair: Pair<Int, Long>? = null
+                    while (donePair == null) {
+                        val ev = events.next() ?: throw ExactError.code("E_TRANSFER", "transfer stream ended")
+                        when (ev) {
+                            is Http.TransferEvent.Completed -> if (ev.id == "bg-phone-1") {
+                                donePair = Pair(ev.status, ev.bytesDone)
+                            }
+                            is Http.TransferEvent.Failed -> if (ev.id == "bg-phone-1") {
+                                throw ExactError.code("E_TRANSFER", ev.message)
+                            }
+                            else -> {}
+                        }
+                    }
+                    donePair
+                }
+                finalStatus = res.first
+                finalBytes = res.second
+            }
+        }
+        val hasBg = Http.backgroundTransfers().any { it.id == "bg-phone-1" }
+        val content = blocking { dest.readText() }
+        val forgot = Http.forgetBackgroundTransfer("bg-phone-1")
+        val ok = finalStatus == 200 && finalBytes == 19L && hasBg && content == "archive-bytes-phone" && forgot
+        record("http_transfer", "id=bg-phone-1 status=$finalStatus bytes=$finalBytes body=$content forgot=$forgot", ok)
+    } catch (t: Throwable) {
+        val snap = runCatching {
+            Http.backgroundTransfer("bg-phone-1")?.let {
+                " state=${it.state} status=${it.status} bytes=${it.bytesDone}/${it.bytesTotal} err=${it.error}"
+            } ?: " snap=null"
+        }.getOrDefault("")
+        record("http_transfer", "${t.javaClass.simpleName}: ${t.message}$snap", false)
+    }
+
+    private suspend fun probeWebSocket(): ProbeLine = try {
+        startLoopbackWsServer(18424)
+        val sock = Socket.connect("ws://127.0.0.1:18424/live")
+            .protocol("chat.v1")
+            .open()
+        val proto = sock.protocol
+        val (tx, rx) = sock.split()
+        val first = (rx.recv() as? Socket.Message.Text)?.text ?: ""
+        tx.sendText("ping-from-app")
+        val second = (rx.recv() as? Socket.Message.Text)?.text ?: ""
+        val closed = tx.close(4001, "done")
+        val ok = proto == "chat.v1" && first == "hi-1" && second == "echo:ping-from-app" &&
+            closed.code == 4001 && closed.reason == "done" && closed.clean
+        record("websocket", "proto=$proto first=$first second=$second close=${closed.code}:${closed.reason}:clean=${closed.clean}", ok)
+    } catch (t: Throwable) {
+        record("websocket", "${t.javaClass.simpleName}: ${t.message}", false)
+    }
+
+    private suspend fun probeTcpUdp(): ProbeLine = try {
+        val tcp = blocking {
+            val loopback = InetAddress.getLoopbackAddress()
+            val srv = ServerSocket(0, 2, loopback)
+            val port = srv.localPort
+            val served = AtomicReference("")
+            val w = Thread {
+                srv.use { s ->
+                    s.accept().use { c ->
+                        val b = ByteArray(64)
+                        val n = c.getInputStream().read(b)
+                        if (n > 0) {
+                            val reply = "echo:" + String(b, 0, n, Charsets.UTF_8)
+                            c.getOutputStream().write(reply.toByteArray())
+                            c.getOutputStream().flush()
+                            served.set(reply)
+                        }
+                    }
+                }
+            }
+            w.start()
+            val got = JvmSocket(loopback, port).use { c ->
+                c.getOutputStream().write("hello-tcp".toByteArray())
+                c.getOutputStream().flush()
+                val b = ByteArray(64)
+                val n = c.getInputStream().read(b)
+                if (n > 0) String(b, 0, n, Charsets.UTF_8) else ""
+            }
+            w.join()
+            if (got == served.get()) got else "mismatch"
+        }
+        val udp = blocking {
+            val loopback = InetAddress.getLoopbackAddress()
+            DatagramSocket(0, loopback).use { srv ->
+                DatagramSocket(0, loopback).use { cli ->
+                    val msg = "hello-udp".toByteArray()
+                    cli.send(DatagramPacket(msg, msg.size, loopback, srv.localPort))
+                    val rx = ByteArray(64)
+                    val p = DatagramPacket(rx, rx.size)
+                    srv.receive(p)
+                    val out = ("udp:" + String(p.data, 0, p.length, Charsets.UTF_8)).toByteArray()
+                    srv.send(DatagramPacket(out, out.size, p.address, p.port))
+                    val rp = DatagramPacket(rx, rx.size)
+                    cli.receive(rp)
+                    String(rp.data, 0, rp.length, Charsets.UTF_8)
+                }
+            }
+        }
+        val ok = tcp == "echo:hello-tcp" && udp == "udp:hello-udp"
+        record("tcp_udp", "tcp=$tcp udp=$udp", ok)
+    } catch (t: Throwable) {
+        record("tcp_udp", "${t.javaClass.simpleName}: ${t.message}", false)
+    }
+
+    private suspend fun probePackages(): ProbeLine = try {
+        val (info, net) = coroutineScope {
+            val a = async { Device.getInfo() }
+            val b = async { Device.getNetwork() }
+            Pair(a.await(), b.await())
+        }
+        val ok = info.os.isNotEmpty() && info.arch.isNotEmpty() && info.logicalCpus >= 1.0 &&
+            net.connection.rawValue.isNotEmpty()
+        record("packages", "os=${info.os} arch=${info.arch} cpus=${info.logicalCpus.toInt()} net=${net.connection.rawValue}", ok)
+    } catch (t: Throwable) {
+        record("packages", "${t.javaClass.simpleName}: ${t.message}", false)
+    }
+
+    private suspend fun probePlatform(): ProbeLine = try {
+        val res = Platform.mainThread { handles ->
+            val onMain = Looper.myLooper() == Looper.getMainLooper()
+            val isAndroid = handles.kind == PlatformKind.ANDROID
+            val hasApp = handles.application != null
+            val hasAct = handles.activity != null
+            val ok = onMain && isAndroid && hasApp && hasAct
+            Pair(ok, "main=$onMain kind=${handles.kind} app=$hasApp act=$hasAct")
+        }
+        record("platform", res.second, res.first)
+    } catch (t: Throwable) {
+        record("platform", "${t.javaClass.simpleName}: ${t.message}", false)
+    }
 }
 
-val exactApp = exactExport(::App, "runAuto", "bgRefresh", "bgProcess", direct = listOf("summarizeDirect"))
+val exactApp = exactExport(
+    ::App,
+    "runAuto",
+    "bgRefresh",
+    "bgProcess",
+    "streamPrice",
+    "streamTicks",
+    "streamRows",
+    "streamBytes",
+    "streamCount",
+    "streamSilent",
+    "checkStreams",
+    "readRefresh",
+    "reportAllDone",
+    direct = listOf("summarizeDirect", "pingDirect", "greetDirect", "checkDirectErr"),
+)
 "#;
 
 #[test]
-#[ignore = "builds standalone release Kotlin Android APK (dev.exact.appcode) in target/phone-check/android and verifies all 11 checks on a fresh emulator"]
+#[ignore = "builds standalone release Kotlin Android APK (dev.exact.appcode) in target/phone-check/android and verifies all 20 checks on a fresh emulator"]
 fn kotlin_standalone_release_phone_check_on_android_emulator() {
     let root = repo_root();
     let status = Command::new("cargo")
@@ -783,6 +1314,15 @@ fn kotlin_standalone_release_phone_check_on_android_emulator() {
         "enclave",
         "files",
         "background",
+        "http_stream",
+        "http_upload",
+        "http_transfer",
+        "websocket",
+        "tcp_udp",
+        "packages",
+        "platform",
+        "streams",
+        "refresh",
     ];
     let pkg_id = "dev.exact.appcode";
     let emu = OwnedEmulator::boot_fresh();
@@ -797,7 +1337,7 @@ fn kotlin_standalone_release_phone_check_on_android_emulator() {
     );
     assert!(sok, "am start failed:\n{sout}\n{serr}");
 
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(90);
     let mut results: BTreeMap<String, String> = BTreeMap::new();
     let mut done = false;
     while Instant::now() < deadline {
@@ -826,15 +1366,47 @@ fn kotlin_standalone_release_phone_check_on_android_emulator() {
         }
         thread::sleep(Duration::from_millis(500));
     }
+    let all_ok = done
+        && expected_checks.iter().all(|check| {
+            results
+                .get(*check)
+                .is_some_and(|line| line.starts_with(&format!("PHONE {check} OK:")))
+        });
+    if !all_ok {
+        let (_, jobs, _) = adb(&emu.serial, &["shell", "dumpsys", "jobscheduler"]);
+        for line in jobs.lines() {
+            if line.contains(pkg_id) || line.contains("LibraryTransfer") || line.contains("5452") {
+                eprintln!("[jobscheduler] {line}");
+            }
+        }
+        let (_, conn, _) = adb(&emu.serial, &["shell", "dumpsys", "connectivity"]);
+        for line in conn.lines().take(35) {
+            eprintln!("[connectivity] {line}");
+        }
+        let (_, errs, _) = adb(&emu.serial, &["logcat", "-d", "*:W"]);
+        for line in errs.lines() {
+            if line.contains(pkg_id)
+                || line.contains("LibraryTransfer")
+                || line.contains("JobScheduler")
+                || line.contains("EXACT_PHONE")
+            {
+                eprintln!("[logcat:W] {line}");
+            }
+        }
+    }
     let _ = adb(&emu.serial, &["shell", "am", "force-stop", pkg_id]);
     let _ = adb(&emu.serial, &["uninstall", pkg_id]);
 
+    for check in expected_checks {
+        if let Some(line) = results.get(check) {
+            println!("{line}");
+        }
+    }
     assert!(done, "did not observe PHONE ALL_DONE; got: {results:?}");
     for check in expected_checks {
         let line = results
             .get(check)
             .unwrap_or_else(|| panic!("missing PHONE {check} line; got: {results:?}"));
-        println!("{line}");
         assert!(
             line.starts_with(&format!("PHONE {check} OK:")),
             "check {check} failed on Android emulator: {line}"
