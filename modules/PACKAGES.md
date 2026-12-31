@@ -88,8 +88,8 @@ a host that cannot link these providers.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
-- Linux apps without collections can [open at login](#exactlogin-item) with
-  `@exact/login-item`.
+- Linux apps, also those with collections, can [open at login](#exactlogin-item)
+  with `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
   Use Contract for buttons and text replies.
 
@@ -2410,6 +2410,11 @@ a fresh `LoginItem`. A failed request sets the mutation's error.
 - `status` is `"enabled"`, `"notRegistered"`, `"requiresApproval"` or `"notFound"`.
 - `enabled` is true only for `"enabled"`. A request can succeed and still need approval.
 - `launchedAtLogin` tells whether the system opened this app at login. Changing the setting leaves this value alone.
+
+On Windows and Linux, an app with a status item starts at login without its
+window, and the item opens it. On Linux the window
+[opens by itself](../docs/site/pages/platforms/linux.md#open-at-login) if no
+panel shows the item.
 
 ### `@exact/local-network`
 

@@ -39,6 +39,7 @@ struct ExactSceneMeasureRun {
 typealias ExactSceneResolvedStyle = ExactSceneTextStyle
 
 struct ExactSceneMeasureParagraph {
+  var direction: UInt32 = 0
   var trim: UInt32 = 0
   var edge: UInt32 = 0
   var strut = ExactSceneTextStyle()

@@ -544,7 +544,8 @@ pub(super) fn plan_refusals(
         }
     }
     if exact_core_plan::uses_show_picker(plan)
-        && (is_origin || !exact_core_plan::file_picker_targets(plan, inactive_site))
+        && (is_origin
+            || !exact_core_plan::picker_targets(plan, exact_core_plan::file_input, inactive_site))
     {
         out.push(keyed(
             "command.showPicker",

@@ -61,6 +61,7 @@ enum Arrival {
         target: Target,
         input: Event,
     },
+    Back(f64),
     /// A scroll report that arrived behind waiting input.
     Scroll {
         at: f64,
@@ -189,9 +190,10 @@ impl Presentation {
     #[cfg(any(test, feature = "timer"))]
     fn arrive(&mut self, arrival: Arrival) -> bool {
         let clocked = match &arrival {
-            Arrival::Input { at, .. } | Arrival::Scroll { at, .. } | Arrival::Wake(at) => {
-                self.clock_to(*at)
-            }
+            Arrival::Input { at, .. }
+            | Arrival::Scroll { at, .. }
+            | Arrival::Back(at)
+            | Arrival::Wake(at) => self.clock_to(*at),
             #[cfg(test)]
             Arrival::Interval(by_ms) => self.post_clock(*by_ms),
         };
@@ -201,6 +203,7 @@ impl Presentation {
                 self.post_input(target, input) && self.run_engine()
             }
             Arrival::Scroll { record, value, .. } => self.post_scroll(record, value),
+            Arrival::Back(_) => self.post_back() && self.run_engine(),
             Arrival::Wake(_) => true,
             #[cfg(test)]
             Arrival::Interval(_) => true,
@@ -283,6 +286,14 @@ impl Presentation {
             return true;
         }
         self.post_input(target, input)
+    }
+
+    fn post_back(&mut self) -> bool {
+        self.verdict(
+            "go back in this window",
+            |engine| engine.post(Event::Back),
+            &[Verdict::Queued],
+        )
     }
 
     fn post_input(&mut self, target: Target, input: Event) -> bool {
@@ -620,6 +631,15 @@ entry!(exact_origin_view_run(s) -> bool { s.settle() });
 
 #[cfg(not(any(test, feature = "timer")))]
 entry!(exact_origin_view_run(s) -> bool { s.run_engine() });
+
+entry!(exact_origin_view_back(s) -> bool {
+    #[cfg(any(test, feature = "timer"))]
+    if let Some(at) = s.arrival() {
+        s.clock.waiting.push_back(Arrival::Back(at));
+        return true;
+    }
+    s.post_back()
+});
 
 entry!(exact_origin_view_take_delivery_check(s) -> bool {
     s.started.engine.0.take_delivery_check()

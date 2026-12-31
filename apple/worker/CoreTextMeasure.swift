@@ -185,7 +185,9 @@ final class WorkerCoreTextMeasurer {
     _ offer: Float
   ) -> ExactSceneMetrics {
     if let vertical = workerVertical(self, runs, paragraph, bytes, offer) { return vertical }
-    let metrics = fullLines(runs, paragraph, bytes, offer)
+    let metrics = measureLeading(paragraph, resolveFont(paragraph.strut)) { p in
+      fullLines(runs, p, bytes, offer)
+    }
     return trimWorkerMetrics(paragraph, metrics, resolveFont(paragraph.strut))
   }
 
@@ -565,6 +567,10 @@ func measureWorkerCoreText(
 ) -> (metrics: ExactSceneMetrics, advance: CGFloat?)? { nil }
 @inline(__always) private func hashSectionBreaks<T>(_: inout Hasher, _: T) {}
 @inline(__always) private func sectionWorkerFont<T>(_: T, _: CGFloat) -> CTFont? { nil }
+@inline(__always) private func measureLeading<P>(
+  _ p: P, _: @autoclosure () -> CTFont, _ measure: (P) -> ExactSceneMetrics
+) -> ExactSceneMetrics { measure(p) }
+
 @inline(__always) private func trimWorkerMetrics<P>(
   _: P, _ metrics: ExactSceneMetrics, _: @autoclosure () -> CTFont
 ) -> ExactSceneMetrics { metrics }

@@ -133,8 +133,10 @@ impl Runs {
         };
         let ends =
             |run: &dyn Fn(&usize) -> bool| Some((own.clone().find(run)?, own.clone().rfind(run)?));
-        let (Some((first, last)), true) = (ends(&stays).or_else(|| ends(&shown)), PLACES_ROOM)
-        else {
+        let found = ends(&stays)
+            .or_else(|| ends(&shown))
+            .or_else(|| ends(&|_| true));
+        let Some((first, last)) = found else {
             return;
         };
         // The box that a percentage reads is not known yet, so it counts as nothing.
@@ -157,7 +159,7 @@ impl Runs {
             _ => (left, right),
         };
         for (i, side, units) in [(first, 0, before), (last, 1, after)] {
-            self.rooms[i].1[side] += units;
+            self.rooms[i].1[side] += if PLACES_ROOM { units } else { 0 };
             self.list[i].room[side] += points(units);
         }
     }
@@ -176,9 +178,16 @@ const PLACES_ROOM: bool = cfg!(any(
 ));
 
 /// The text that a host measures for a run with room beside it, in points. Unicode reserves this
-/// character for a program's own use.
+/// character for a program's own use. A line without words gets a joiner without width, so that
+/// each host measures one. On Linux the word joiner is an image.
 #[cfg(exact_run_room)]
-pub(super) fn with_room([before, after]: [f32; 2], text: &str) -> String {
+pub(super) fn with_room([before, after]: [f32; 2], mut text: &str) -> String {
+    if text.is_empty() {
+        text = ["\u{2060}", "\u{FEFF}"][usize::from(cfg!(target_os = "linux"))];
+    }
+    if !PLACES_ROOM {
+        return text.into();
+    }
     alloc::format!("\u{FDD0}{before} {after}\u{FDD0}{text}")
 }
 
