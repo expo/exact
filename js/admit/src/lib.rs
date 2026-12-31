@@ -177,6 +177,20 @@ impl<'a> Bundle<'a> {
 const INTL_UNAVAILABLE: &str = "Native app.ts calls have no Intl provider. Return the raw value \
     and use formatNumber or formatDate in Contract, or format it with an app helper.";
 
+fn intl_remedy(symbol: &str) -> &'static str {
+    match symbol {
+        "Intl.Locale" => {
+            "This carrier cannot infer likely regions. Use Intl.Locale in a \
+                bundled app on iOS or macOS, or import a direct function from exact:app."
+        }
+        "Intl.DisplayNames" => {
+            "For localized names, import a direct function from exact:app. \
+                On iOS and macOS, see the language picker in the Swift guide."
+        }
+        _ => INTL_UNAVAILABLE,
+    }
+}
+
 /// Standalone app entries have neither a trap rewriter nor an Intl provider.
 pub fn check_standalone(src: &str, grants: GrantedCapabilities) -> Result<(), Finding> {
     // The compiler reads app.ts as TypeScript even when a generic call would
