@@ -91,16 +91,19 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
 pub(super) fn row_field(plan: &Plan, body: Code) -> bool {
     use Opcode::{Eq, Field, Ge, Gt, Le, LoadDerive, Lt, Ne, Number, Return, Str};
     let mut ops = instructions(plan.code(body)).map(Result::unwrap);
-    if !plan.facts.derive_cache.get() || !ops.next().is_some_and(|i| i.op == LoadDerive) {
+    if !plan.facts.derive_cache.get() {
         return false;
     }
+    let Some(source) = ops.next().filter(|i| i.op == LoadDerive) else {
+        return false;
+    };
     let mut tail = ops.peekable();
     let field = tail.next_if(|i| i.op == Field).is_some();
     while tail.next_if(|i| i.op == Field).is_some() {}
+    let mut text = false;
     if let Some(literal) = tail.next_if(|i| matches!(i.op, Str | Number | Opcode::None)) {
-        if literal.op == Str
-            && (!field || plan.str(exact_plan::StrId(literal.args[0] as u32)).len() > 32)
-        {
+        text = literal.op == Str;
+        if text && plan.str(exact_plan::StrId(literal.args[0] as u32)).len() > 32 {
             return false;
         }
         if !tail.next().is_some_and(|i| {
@@ -121,7 +124,13 @@ pub(super) fn row_field(plan: &Plan, body: Code) -> bool {
             return false;
         }
     }
-    tail.next().is_some_and(|i| i.op == Return)
-        && tail.next().is_none()
-        && !effects(plan, body).instance
+    if !tail.next().is_some_and(|i| i.op == Return) || tail.next().is_some() {
+        return false;
+    }
+    // An eager source registers its own local slots on every read.
+    let local = effects(plan, body).instance;
+    if text && (!field || local) {
+        return super::eager_input(plan, source.args[0] as u32);
+    }
+    !local
 }

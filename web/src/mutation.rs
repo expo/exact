@@ -389,13 +389,39 @@ pub(crate) fn script(
     }
     let mut early_equality = js[initial..].contains("equal(");
     use std::fmt::Write;
-    for pre in ["const read=()=>[", "],restore=v=>{["] {
-        js.push_str(pre);
-        for s in 0..reached.len() {
-            let _ = write!(js, "{}s{s}", if s > 0 { "," } else { "" });
-        }
+    js.push_str("const read=()=>[");
+    let start = js.len();
+    for i in 0..reached.len() {
+        let _ = write!(js, "{}s{i}", if i > 0 { "," } else { "" });
     }
-    js.push_str("]=v}");
+    let values = start..js.len();
+    // Row defaults never change. Only session slots need setters for edits
+    // and rollback. Pages with mutations already stage their writes together.
+    let session = || {
+        reached
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| plan.slots[**id as usize].owner.is_none())
+    };
+    let sparse = instances
+        && !cold
+        && plan.mutations.is_empty()
+        && plan.direct_local_defaults()
+        && session().count() * 4 <= reached.len();
+    if sparse {
+        js.push_str("],$setSlot=[");
+        let mut next = 0;
+        for (i, _) in session() {
+            js.extend(std::iter::repeat_n(',', i - next));
+            let _ = write!(js, "v=>s{i}=v,");
+            next = i + 1;
+        }
+        js.push_str("],restore=v=>$setSlot.forEach((set,i)=>set(v[i]))");
+    } else {
+        js.push_str("],restore=v=>{[");
+        js.extend_from_within(values);
+        js.push_str("]=v}");
+    }
     if !plan.mutations.is_empty() {
         js.push_str(",writes=[");
         for (i, id) in reached.iter().enumerate() {
@@ -425,7 +451,11 @@ pub(crate) fn script(
         js.push_str(&helpers);
     }
     let write_start = js.len();
-    js.push_str(crate::tx_opt::apply_write(plan, development));
+    js.push_str(if sparse {
+        "function applyWrite(i,v){$setSlot[i](v);}"
+    } else {
+        crate::tx_opt::apply_write(plan, development)
+    });
     let write_span = write_start..js.len();
     let direct = routed && !launch && crate::routes::requests::scalar_reads(plan);
     reply_source |= crate::tx_opt::emit_source_tables(

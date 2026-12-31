@@ -584,8 +584,10 @@ impl Lowerer<'_> {
             }
         }
         if let Some(target) = target {
+            // What Exact's own look adds is not the author's to remove.
             let refused = parts
                 .iter()
+                .filter(|(_, row, _)| row.written)
                 .find_map(|(state, row, _)| Some((refused_target(target, state, &row.name)?, row)));
             if let Some((why, row)) = refused {
                 return err("lower-state-target", why, row.span);

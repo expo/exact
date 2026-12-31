@@ -108,9 +108,24 @@ pub struct Faded {
     pub around: Option<Arc<Faded>>,
 }
 
-/// A background whose colour changes along a line, over the paint's own.
+/// How a gradient's colours lie about its line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Form {
+    /// Across it.
+    #[default]
+    Linear,
+    /// Across it, and again beyond both ends.
+    Repeating,
+    /// In ellipses around its start. It ends as far right and down of that as the last one reaches.
+    Radial,
+    /// Around its start, clockwise from the direction in which it ends.
+    Conic,
+}
+
+/// A background of several colours, over the paint's own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gradient {
+    pub form: Form,
     /// Where the line starts and ends, each right and down, in parts of the node's rectangle.
     pub line: [f32; 4],
     /// Each colour and how far along the line it stands, in the scene's light and dark column.
@@ -165,7 +180,8 @@ pub struct Ink {
 /// What a box has beside its colours, its border and its text. Few boxes do.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Decor {
-    pub gradient: Option<Gradient>,
+    /// The last is nearest the reader.
+    pub gradients: Vec<Gradient>,
     /// The first is nearest the reader.
     pub shadows: Vec<Shadow>,
     /// That of its text.
@@ -691,7 +707,6 @@ fn effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
             !own && s.row::<KeyframeAnim>(node).is_some(),
             "an animation",
         ),
-        (layered(s, node), "a radial gradient or one over another"),
         (s.row::<Material>(node).is_some(), "a material"),
         (
             !own && s.row::<Transform>(node).is_some_and(|(row, _)| moved(row)),
@@ -713,21 +728,49 @@ fn moved(row: &exact_scene::Transform) -> bool {
 }
 
 #[cfg(exact_native)]
-fn gradient(s: &Snapshot, node: u32) -> Option<Gradient> {
-    let (row, _) = s.row::<exact_scene::LinearGradient>(node)?;
-    let stops = [&row.light, &row.dark].map(|ramp| {
-        let stops = ramp.stops.iter().take(ramp.count as usize);
-        stops.map(|stop| (stop.at, stop.rgba)).collect()
-    });
+fn gradients(s: &Snapshot, node: u32) -> Vec<Gradient> {
+    let Some((row, _)) = s.row::<exact_scene::LinearGradient>(node) else {
+        return vec![];
+    };
+    let gradient = |form, line, ramps: [&exact_scene::GradientRamp; 2]| Gradient {
+        form,
+        line,
+        stops: ramps.map(|ramp| {
+            let stops = ramp.stops.iter().take(ramp.count as usize);
+            stops.map(|stop| (stop.at, stop.rgba)).collect()
+        }),
+    };
     let line = [row.start_x, row.start_y, row.end_x, row.end_y];
-    Some(Gradient { line, stops })
+    let ramps = [&row.light, &row.dark];
+    #[cfg(not(exact_background_layers))]
+    return vec![gradient(Form::Linear, line, ramps)];
+    #[cfg(exact_background_layers)]
+    {
+        // The bit of a layer, counted up from the bottom one.
+        let form = |layer: usize| {
+            let is = |forms: u32| forms >> layer & 1 != 0;
+            match (is(row.radial), is(row.conic), is(row.repeating)) {
+                (true, ..) => Form::Radial,
+                (_, true, _) => Form::Conic,
+                (.., true) => Form::Repeating,
+                _ => Form::Linear,
+            }
+        };
+        let above = row.above.iter().take(row.above_count as usize);
+        let above = above.enumerate().map(|(nth, layer)| {
+            let line = [layer.start_x, layer.start_y, layer.end_x, layer.end_y];
+            gradient(form(nth + 1), line, [&layer.light, &layer.dark])
+        });
+        let bottom = gradient(form(0), line, ramps);
+        std::iter::once(bottom).chain(above).collect()
+    }
 }
 
 /// What a node has beside its colours, and the shadows of all that it shows.
 #[cfg(exact_native)]
 fn decor(s: &Snapshot, node: u32) -> (Option<Decor>, Vec<Cast>) {
     let mut decor = Decor {
-        gradient: gradient(s, node),
+        gradients: gradients(s, node),
         blur: s
             .row::<exact_scene::ForegroundBlur>(node)
             .map_or(0., |(row, _)| row.radius),
@@ -762,18 +805,6 @@ fn decor(s: &Snapshot, node: u32) -> (Option<Decor>, Vec<Cast>) {
 #[cfg(not(exact_native))]
 fn decor(_: &Snapshot, _: u32) -> (Option<Decor>, Vec<Cast>) {
     (None, vec![])
-}
-
-/// Whether a background has more to it than [`Gradient`] holds.
-#[cfg(all(exact_native, exact_background_layers))]
-fn layered(s: &Snapshot, node: u32) -> bool {
-    s.row::<exact_scene::LinearGradient>(node)
-        .is_some_and(|(row, _)| (row.radial | row.conic | row.repeating | row.above_count) != 0)
-}
-
-#[cfg(all(exact_native, not(exact_background_layers)))]
-fn layered(_: &Snapshot, _: u32) -> bool {
-    false
 }
 
 #[cfg(exact_native)]

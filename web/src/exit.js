@@ -108,7 +108,7 @@ function captureExit(node,effects,lost,leaving){
   copy.setAttribute('aria-hidden','true');
   for(const element of exitNodes(copy)){
     for(const attr of element.getAttributeNames()){
-      if(/^data-(destructive|exact-(layout|control|mode|ink|material|blur|own-ink))$/.test(attr))continue;
+      if(/^data-(destructive|exact-(layout|control-\d+|mode|ink|material|blur|own-ink))$/.test(attr))continue;
       if(attr.startsWith('data-')||['id','name','form','autofocus'].includes(attr))element.removeAttribute(attr);
     }
   }

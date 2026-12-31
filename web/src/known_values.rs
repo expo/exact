@@ -498,21 +498,34 @@ impl Body {
             (Opcode::JumpIfNone, Value::Option(value)) => Some(value.is_some()),
             _ => None,
         };
+        let same_literal = || {
+            if jump != at + 2 || end != other + 1 {
+                return false;
+            }
+            let (a, b) = (self.ops[at + 1], self.ops[other]);
+            matches!(
+                a.op,
+                Opcode::Bool | Opcode::Str | Opcode::Number | Opcode::None
+            ) && a.op == b.op
+                && a.args == b.args
+                && a.number.to_bits() == b.number.to_bits()
+        };
         let taken = match &self.stack[base] {
             Entry::Known(value, _) => test(value),
             Entry::Input(values, _) => {
                 let first = test(&values[0]);
                 first.filter(|_| values.iter().all(|value| test(value) == first))
             }
-            // A plain read cannot refuse. If either answer gives the same
-            // boolean, as in flag && false, the page need not read the flag.
-            Entry::Live(Some(0))
+            // A plain read cannot refuse. Keep earlier operands and their checks.
+            Entry::Live(Some(start))
                 if i.op == Opcode::JumpIfFalse
-                    && matches!(&self.ops[at + 1..end], [yes, jump, no]
-                        if jump.op == Opcode::Jump && yes.op == Opcode::Bool && no.op == Opcode::Bool
-                            && yes.args[0] == no.args[0]) =>
+                    && matches!(self.items[*start], Item::Op(_))
+                    && self.items[*start + 1..]
+                        .iter()
+                        .all(|item| matches!(item, Item::Op(op) if op.op == Opcode::Field))
+                    && same_literal() =>
             {
-                self.items.fill_with(|| Item::Gone);
+                self.items[*start..].fill_with(|| Item::Gone);
                 Some(true)
             }
             Entry::Live(_) => None,

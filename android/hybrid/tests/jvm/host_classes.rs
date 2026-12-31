@@ -80,6 +80,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "ScrollZoomHost.class",
             "PressHost.class",
             "PressFeedback.class",
+            "AnimationStartKt.class",
             "KeyframesNative.class",
             "HoverHost.class",
             "HoverLayout.class",

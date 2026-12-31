@@ -451,9 +451,15 @@ fn a_plan_that_keeps_every_side_is_not_checked_twice() {
         ("`${1 + 1} ${again}`", false),
         ("(1 + 1 == 2 ? again : s)", true),
         ("known", true),
+        ("(flag ? 1 : 1).toString()", true),
+        ("(flag ? 0 : -0).toString()", false),
+        (r#"`${s} ${flag ? "x" : "x"}`"#, true),
+        (r#"(flag ? "x" : "x")"#, true),
+        (r#"(flag ? "x" : "y")"#, false),
+        (r#"(1 / n > 0 ? "x" : "x")"#, false),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  state s = \"x\"\n  derive known = \"k\"\n  derive first = s + \"!\"\n  derive again = first\n  view:\n    column:\n      text {text}\n"
+            "component App:\n  state s = \"x\"\n  state flag = true\n  state n = 0\n  derive known = \"k\"\n  derive first = s + \"!\"\n  derive again = first\n  view:\n    column:\n      text {text}\n"
         ))
         .unwrap();
         assert_eq!(decides(&plan), checked, "{text}");
