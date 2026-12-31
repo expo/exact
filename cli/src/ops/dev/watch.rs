@@ -583,6 +583,13 @@ fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
     None
 }
 
+/// The files that a change to the app's directory can touch.
+pub(super) fn files(app: &Path) -> BTreeSet<PathBuf> {
+    let mut entries = Vec::new();
+    walk(app, &mut entries, None);
+    entries.into_iter().map(|(path, _)| path).collect()
+}
+
 fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>) {
     let Ok(read) = fs::read_dir(dir) else { return };
     for entry in read.flatten() {

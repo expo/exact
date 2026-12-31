@@ -296,6 +296,13 @@ after each save. Use it to watch which files a route loads. If a route in
 does not load separately, the browser shows the reason. Tests and `exact open`
 need the ordinary development pages, and offline storage stays off.
 
+### Start the preview again
+
+If nothing changed since the last run, `exact dev` serves the site of that run
+at once and prints `from the last run`. It builds the app behind it and reloads
+the page only if the result differs. After an edit, or with another value for a
+setting in `app.json`, the first page waits for the build.
+
 ### Preview through a reverse proxy
 
 By default, `exact dev web` prints and opens a `http://127.0.0.1:<port>/`
@@ -620,13 +627,16 @@ command or a module operation that can need a press, and warns in the
 console. An `async` operation of a `local/*` module needs none.
 
 Direct comparisons such as `if top(nav).name == "item":` let the build
-identify a route's view without rendering it. A derived condition can
-leave that view in the shared script. An app with fewer than eight routes
-splits only if it sends data or a request reads the route. A guard is asked
-before its page's view loads, so the browser requests no view that a guard
-refuses. The file of that view stays public. The first page of a tab loads
-when the tab first shows. A list that shows every tab at once needs all of
-them at the start.
+identify a route's view without rendering it. In a client shell a condition
+can also read the name through a `derive`, or test the state beside it, as in
+`page == "item" && open`. The view is separate if the condition fails on every
+other route, whatever the state. With a document per route, a condition that
+also tests the state can leave the view in the shared script. An app with
+fewer than eight routes splits only if it sends data or a request reads the
+route. A guard is asked before its page's view loads, so the browser requests
+no view that a guard refuses. The file of that view stays public. The first
+page of a tab loads when the tab first shows. A list that shows every tab at
+once needs all of them at the start.
 
 A client shell with cookie or browser sign-in can split too. If a guard
 refuses the open page after the login changes, that page closes at once. The

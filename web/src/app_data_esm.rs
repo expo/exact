@@ -23,13 +23,13 @@ use admit::{
 
 const MAX_ESM_BYTES: usize = 256 * 1024;
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct AppModule {
     /// Emitted asset path (e.g. `"assets/app.<hash12>.mjs"`) when an ESM carrier is active.
     pub(crate) asset_path: String,
     /// Local names backed by app.ts, app.rs or a typed package operation.
     pub(crate) exports: BTreeSet<String>,
-    pub(super) assets: BTreeMap<String, Vec<u8>>,
+    pub(crate) assets: BTreeMap<String, Vec<u8>>,
     /// The standalone entry includes app.ts.
     pub(crate) typescript: bool,
     pub(crate) local_imports: bool,

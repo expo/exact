@@ -1,0 +1,175 @@
+use crate::{Build, DevSession};
+use std::{collections::BTreeMap, fs, path::Path};
+
+type Files = BTreeMap<String, Vec<u8>>;
+
+const MANIFEST: &str = r#"{"app":{"id":"org.exact.fixture.edit","name":"Edit"}}"#;
+const BUNDLED: &str =
+    r#"{"app":{"id":"org.exact.fixture.edit","name":"Edit"},"modules":["app-sources"]}"#;
+const PAGE: &str = r#"component App:
+  state name = "Ada"
+  resource hello = greet(name) as shape string else empty()
+  view:
+    column:
+      text "Waiting"
+      text hello
+"#;
+
+fn greet(word: &str) -> String {
+    format!("export async function greet(name: string) {{ return `{word} ${{name}}` }}\n")
+}
+
+/// Routes whose documents share one script, which holds the module's address.
+fn routed() -> String {
+    let mut rows = String::new();
+    for i in 0..400 {
+        rows += &format!(
+            "      row padding={}:\n        button press=bump:\n          text `Row {i} ${{n + {i}}}`\n",
+            i % 9
+        );
+    }
+    format!(
+        "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n  terms \"/terms\" render=build\ncomponent App:\n  state n = 0\n  resource hello = greet(\"Ada\") as shape string else empty()\n  action bump:\n    n = n + 1\n  view:\n    column:\n      text hello\n      text top(nav).name\n{rows}"
+    )
+}
+
+fn read(dir: &Path, prefix: &str, files: &mut Files) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = format!("{prefix}{}", path.file_name().unwrap().to_str().unwrap());
+        if path.is_dir() {
+            read(&path, &format!("{name}/"), files);
+        } else {
+            files.insert(name, fs::read(path).unwrap());
+        }
+    }
+}
+
+struct App {
+    temp: tempfile::TempDir,
+    session: DevSession,
+    builds: usize,
+}
+
+impl App {
+    fn new(manifest: &str, contract: &str, app: &str) -> Self {
+        let new = Self {
+            temp: tempfile::tempdir().unwrap(),
+            session: DevSession::default(),
+            builds: 0,
+        };
+        fs::create_dir(new.temp.path().join("app")).unwrap();
+        new.write("app.json", manifest);
+        new.write("app.contract", contract);
+        new.write("app.ts", app);
+        new
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.temp.path().join("app").join(name), text).unwrap();
+    }
+
+    fn built(&mut self, session: Option<&mut DevSession>) -> Files {
+        self.builds += 1;
+        let out = self.temp.path().join(format!("site-{}", self.builds));
+        let options = Build {
+            app: self.temp.path().join("app"),
+            out: out.clone(),
+            development: true,
+            fragment: None,
+        };
+        let session = session.unwrap_or(&mut self.session);
+        let result = crate::build_dev(&options, session);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let mut files = Files::new();
+        read(&out, "", &mut files);
+        files
+    }
+
+    /// Build in the session, which must publish what a build without one does, and tell whether
+    /// it reused the last site.
+    fn build(&mut self) -> (Files, bool) {
+        let before = self.session.sites_reused();
+        let files = self.built(None);
+        let reused = self.session.sites_reused() > before;
+        let whole = self.built(Some(&mut DevSession::default()));
+        let names = |files: &Files| files.keys().cloned().collect::<Vec<_>>();
+        assert_eq!(names(&files), names(&whole));
+        for (name, bytes) in &files {
+            assert!(*bytes == whole[name], "{name} differs");
+        }
+        (files, reused)
+    }
+}
+
+#[test]
+fn a_save_of_app_ts_publishes_the_same_files_as_a_whole_build() {
+    for (manifest, contract) in [
+        (MANIFEST, PAGE.to_owned()),
+        (MANIFEST, routed()),
+        (BUNDLED, PAGE.to_owned()),
+        (BUNDLED, routed()),
+    ] {
+        let mut app = App::new(manifest, &contract, &greet("Hello"));
+        let (first, reused) = app.build();
+        assert!(!reused);
+        // Each edit starts from the site of the one before.
+        for word in ["Welcome", "Good day"] {
+            app.write("app.ts", &greet(word));
+            let (edited, reused) = app.build();
+            assert!(reused && edited != first, "{word}");
+        }
+        app.write("app.ts", &greet("Hello"));
+        assert!(app.build() == (first, true));
+    }
+}
+
+#[test]
+fn a_shared_script_and_its_name_follow_the_module() {
+    let shared = |files: &Files| {
+        let scripts = files.keys().filter(|name| name.starts_with("regions/"));
+        scripts.cloned().collect::<Vec<_>>()
+    };
+    let mut app = App::new(BUNDLED, &routed(), &greet("Hello"));
+    let before = shared(&app.build().0);
+    app.write("app.ts", &greet("Welcome"));
+    let (files, reused) = app.build();
+    let after = shared(&files);
+    assert!(
+        reused && !before.is_empty() && before != after,
+        "{before:?}"
+    );
+}
+
+#[test]
+fn a_lazy_chunk_with_a_new_name_needs_no_projection() {
+    let source =
+        "export async function greet(name: string) { return (await import('./word')).word + name }\n";
+    let mut app = App::new(BUNDLED, PAGE, source);
+    app.write("word.ts", "export const word = 'Hello '\n");
+    let names = |files: Files| files.into_keys().collect::<Vec<_>>();
+    let before = names(app.build().0);
+    app.write("word.ts", "export const word = 'Welcome '\n");
+    let (files, reused) = app.build();
+    assert!(reused && names(files) != before);
+}
+
+#[test]
+fn any_other_change_builds_the_whole_site() {
+    let mut app = App::new(MANIFEST, PAGE, &greet("Hello"));
+    app.build();
+    // The page and the module change together.
+    app.write("app.ts", &greet("Welcome"));
+    app.write("app.contract", &PAGE.replace("Waiting", "One moment"));
+    assert!(!app.build().1);
+    app.write("app.ts", &greet("Good day"));
+    app.write("app.json", &MANIFEST.replace("\"Edit\"}", "\"Edited\"}"));
+    assert!(!app.build().1);
+    // Code that evaluates text needs more of the page's policy.
+    let mut app = App::new(BUNDLED, PAGE, &greet("Hello"));
+    app.build();
+    let evaluates =
+        "export async function greet(name: string) { return String(eval('1')) + name }\n";
+    app.write("app.ts", evaluates);
+    assert!(!app.build().1);
+}

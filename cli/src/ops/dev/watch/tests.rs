@@ -113,7 +113,7 @@ fn discovered_imports_follow_edits_refusals_and_removed_edges() {
         );
     }
     let mut inputs = InputWatch::new(&app);
-    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
     let publish = |watch: &mut InputWatch, server: &mut DevServer| {
         let outcome = server.rebuild();
         // As if every input changed after the build began.
