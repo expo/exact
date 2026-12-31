@@ -202,7 +202,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
 | [`screenshots`](https://exact.expo.dev/docs/platforms/windows#save-an-existing-screenshot) | Windows | `fs.read` for the source and `fs.write screenshots:/` | None |
 | `shortcut-holds` | macOS | `device.global-shortcuts` | None |
-| `speech` | iOS, macOS, Android | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription`, Android `RECORD_AUDIO` |
+| `speech` | iOS, macOS, Android, web | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription`, Android `RECORD_AUDIO` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`kv-storage`](#keep-drafts-and-preferences) | iOS, macOS, Android, web | `storage.files` | None |
@@ -324,15 +324,48 @@ call fails or the user declines.
   In the [commands example](https://github.com/expo/exact/blob/main/modules/schema/src/local/install/speech/commands.contract),
   press **Listen**, say “play again” and press **Stop**. Call
   `startListening(locale="en-US")` from a press. A refusal of microphone
-  access returns `false`. Apple requires on-device recognition for the
-  locale. Android uses the on-device recognizer when available on Android
-  12 or later. Otherwise the [system recognizer](https://developer.android.com/reference/android/speech/SpeechRecognizer)
-  may send audio to its provider. With no recognizer Android returns `false`.
+  access returns `false`. So does a device or browser with no recognizer,
+  except on Apple hosts, where the call fails.
+
+  To know before the press, read `speechAvailability` into a resource. It
+  asks for no permission. `"unavailable"` means that this device or browser
+  has no recognizer, as in Firefox. On Android, and in a browser without
+  `SpeechRecognition.available()`, `"available"` does not cover the language.
+
+  ```contract
+  use speechAvailability, startListening from "local/speech"
+
+  component App:
+    resource recognizer = speechAvailability(locale="en-US") as shape string else empty()
+    mutation started as shape bool
+    action listen:
+      send started = startListening(locale="en-US")
+    view:
+      button "Listen" press=listen disabled=(recognizer == "unavailable")
+  ```
+
+  Apple hosts recognize speech only on the device. Android uses the
+  on-device recognizer when available on Android 12 or later. Otherwise the
+  [system recognizer](https://developer.android.com/reference/android/speech/SpeechRecognizer)
+  may send audio to its provider. A browser may also
+  [send the sound to a server](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition).
+  Chrome does so by default, so tell people before they press.
+
+  To keep the sound on the device, pass `processLocally=true` to both calls.
+  Where the device cannot do it, `speechAvailability` answers `"unavailable"`
+  and `startListening` returns `false`, or fails on Apple hosts. Neither falls
+  back to a server. In a browser the first answer can be `"downloadable"` or
+  `"downloading"`. Then `startListening` first asks the browser to install the
+  language, which can take a while, and returns once it listens. It returns
+  `false` if the installation fails or `stopListening()` ends the wait.
 
   After a successful start, `stopListening()` waits up to five seconds for
-  the final words. On Android it returns the latest result even if the
-  recognizer stopped early, or an empty string if it heard nothing.
-  Leaving the foreground or closing the Android session ends the take.
+  the final words. On Android and the web the recognizer can stop by itself
+  at the end of a phrase. The call then returns what it heard, or an empty
+  string if it heard nothing. On the web the call fails if the browser's
+  speech service failed before it heard a word.
+  Leaving the foreground or closing the Android session ends the take. On the
+  web, hiding or leaving the page ends it.
   Stop before navigating away from a practice screen.
 
   Use one microphone at a time. Finish `closeMicrophone()` before listening
@@ -2957,6 +2990,53 @@ gets a value on every host: after `prop paused: boolean = false`, `props.paused`
 is a `Bool` in Swift, not an Optional. For a prop that can be absent, declare
 `prop note: option<string> = null`, which Swift reads as `String?`.
 
+### Open one of the app's own files
+
+A Rust source or `app.ts` names a file such as `app:/data/pages/1.pdf`. Pass
+that path to the module as a `string` and turn it into a file there. Exact
+keeps `app:/data/` in this folder:
+
+| Provider | Folder of `app:/data/` |
+|---|---|
+| Swift on iOS | `Library/Application Support/data` in the app's container |
+| Swift on macOS | `Library/Application Support/<app ID>/data` in the person's home folder |
+| Kotlin on Android | `data` in the app's `filesDir` |
+| Rust in `linux/lib.rs` or `windows/lib.rs` | `context.app_data_dir()?` |
+
+In Swift:
+
+```swift
+import Foundation
+
+func appFile(_ path: String) -> URL? {
+  let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+  guard path.hasPrefix("app:/data/"), !parts.contains("..") else { return nil }
+  var folder = URL.applicationSupportDirectory
+  #if os(macOS)
+    guard let id = Bundle.main.bundleIdentifier else { return nil }
+    folder.append(path: id)
+  #endif
+  return folder.appending(path: "data/" + path.dropFirst("app:/data/".count))
+}
+```
+
+In Kotlin:
+
+```kotlin
+import android.content.Context
+import java.io.File
+
+fun appFile(app: Context, path: String): File? {
+    if (!path.startsWith("app:/data/") || ".." in path.split("/")) return null
+    return File(app.filesDir, "data/" + path.removePrefix("app:/data/"))
+}
+```
+
+Pass `context.androidContext` as `app`. The file may not exist yet, so handle a
+failed read. On iOS and macOS, the path of a
+[picked file](#read-a-picked-file-in-place) starts with `app:/tmp/picked/` and
+needs `withFile` instead.
+
 ### Read a picked file in place
 
 On iOS and macOS, pass the selected `Picked.path` to a Swift provider. This input
@@ -3903,6 +3983,77 @@ export function implementation() {
   return { ...module, due: (_, context) => module.due({ now: Date.now() }, context) };
 }
 ```
+
+### Decode pictures on the web
+
+A module can read a picture format that the browser cannot, such as HEIC outside
+Safari. Export `decode` from `web/image-decoder.mjs`, `.js` or `.ts`, beside the
+module's `web/index`. An `image` then shows such a picture from the network, from
+`assets/` or from a file that the person chose. It keeps its `alt`, `object-fit`,
+`placeholder`, `load` and `error`.
+
+Here is a small format to try. The file has the text `DOT`, then the red, green
+and blue of one colour. Put this in `modules/dots/web/image-decoder.mjs`:
+
+```js
+export async function decode(file) {
+  if (String.fromCharCode(...file.subarray(0, 3)) !== "DOT") return null;
+  if (file.length < 6) throw new Error("the dot ends early");
+  const width = 40, height = 30, data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < data.length; i += 4) data.set([...file.subarray(3, 6), 255], i);
+  return { width, height, data, natural: { width: 4000, height: 3000 } };
+}
+```
+
+The page names the picture as usual, and uses a function of the module somewhere:
+
+```contract
+use name from "local/dots"
+
+component App:
+  resource label = name() as shape string else empty()
+  view:
+    main:
+      image "https://photos.example/blue.dot" alt="A blue dot" width=100 height=75
+      text label
+```
+
+- **What `decode` gets.** The bytes of the file, as a `Uint8Array`. It runs in a
+  worker of its own, one picture at a time. If the address changes during a
+  decode, the page stops the worker and starts a new one when needed.
+- **What it returns.** An `ImageBitmap`, or an object with `width`, `height` and
+  `data`: the whole upright picture, four bytes per pixel in RGBA order, straight
+  alpha and sRGB colour, top row first. An `ImageData` is such an object. If you
+  reduce the picture, keep the exact aspect ratio and give the original size
+  as `natural` for layout and `load`. For example, 4000 by 3000 can become
+  400 by 300. Omit `natural` to use the decoded size.
+  Return `null` for a format that the decoder does not know.
+  Throw an error for a damaged file. The `error` action then runs with `"error"`,
+  and the browser console has your message.
+- **When it runs.** After the browser has refused the picture. It never gets a
+  JPEG, PNG, GIF, WebP or SVG. The page loads the decoder for the first picture
+  that needs it, so other pages do not request it.
+- **More than one decoder.** The page asks the modules in the alphabetical order
+  of their names until one returns something other than `null`.
+- **Pictures from another site.** The page's script requests the file again, so
+  that server has to send `Access-Control-Allow-Origin`, and the request carries
+  no cookies to it. If `app.json` lists origins in `host.web.csp`, the origins in
+  `img-src` are enough.
+- **Limits.** A file can have 8 MiB. A decoded picture can have 16 megapixels and
+  8192 pixels on a side.
+- **WebAssembly.** Import the file and fetch its address, as in
+  `import address from "./codec.wasm"` and
+  `fetch(new URL(address, import.meta.url))`. Start and await the load inside
+  `decode` so a failure reaches `error`. The file cannot use top-level `await`
+  or import `exact:rust` or `exact:modules`. If your server sends a
+  `Content-Security-Policy` header on the worker script, allow
+  `'wasm-unsafe-eval'` in that script's `script-src`. The page does not need
+  that permission for the decoder.
+
+The decoder does not read a background picture, a `placeholder`, a marker of a map
+or a [`source` that answers `Image`](https://exact.expo.dev/docs/learn/contract-for-humans/resources-and-mutations#show-a-picture-that-needs-a-header).
+Linux and Windows call [`IMAGE_DECODER`](https://exact.expo.dev/docs/platforms/linux#show-a-picture-that-a-module-saved)
+of the module's Rust provider instead.
 
 ### Answer while other calls run
 

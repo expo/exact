@@ -263,11 +263,27 @@ impl crate::SourceMap {
     }
 }
 
-/// Kept secret names declared as literal data-module grants.
+/// Kept secret names declared as literal data-module grants or in `app.json` `grants`.
 pub fn kept_names(root: &Path) -> Vec<String> {
-    exact_data_seam::grants::parse(&literal_grants(root).unwrap_or_default())
-        .map(|grants| grants.secrets().map(str::to_owned).collect())
-        .unwrap_or_default()
+    let mut names: Vec<String> =
+        exact_data_seam::grants::parse(&literal_grants(root).unwrap_or_default())
+            .map(|grants| grants.secrets().map(str::to_owned).collect())
+            .unwrap_or_default();
+    if let Ok(manifest) = crate::Manifest::read(root) {
+        if let Some(lines) = manifest.json["grants"].as_array() {
+            for line in lines.iter().filter_map(|v| v.as_str()) {
+                let mut parts = line.split_whitespace();
+                if parts.next() == Some("secret.keep") {
+                    if let Some(name) = parts.next() {
+                        if !names.iter().any(|n| n == name) {
+                            names.push(name.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    names
 }
 
 /// The warnings for `file` in the app at `root`.

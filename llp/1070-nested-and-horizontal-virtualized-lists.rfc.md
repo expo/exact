@@ -99,7 +99,7 @@ Some lists keep all their items in the page, where `content-visibility` skips
 those out of view:
 
 - a list with `scroll-snap-type` whose items do not meet the conditions of H7
-- an item whose width, margin or padding is a percentage, except a width of `100%` that meets the conditions of H7
+- an item whose width, margin or padding is a percentage, except a width of `100%` in a pager (H7)
 - an item that grows, has a `flex-basis` or aligns to a shared baseline
 - an item with an `order` or an automatic margin, which moves its siblings. The
   test runner builds every item of a strip with an `order` too.
@@ -156,35 +156,65 @@ the plain one links keyed reveals, and an app that uses one gets such a program.
 Snap targets come from the mounted items, and a strip with `reorderdrop` reports
 `list.window-axis`.
 
-## H7. Snapping strips and pagers on the web
+## H7. Snapping lists and pagers on the web
 
 A browser [stops a snapping scroll](https://drafts.csswg.org/css-scroll-snap-1/#snap-concepts)
 only at an element that exists, and chooses where a fling ends when the finger
-lifts. So the strip holds an empty element, a mark, with the item's
+lifts. So the list holds an empty element, a mark, with the item's
 `scroll-snap-align`, `scroll-snap-stop` and scroll margins at the place of each
-item near the reader. Marks reach at least 6,000 pixels each way, past the end of
-an ordinary fling. The first and last items always have one, and a script that
-scrolls the strip, with `scrollTo` or `scrollBy`, first puts marks at its destination.
+item near the reader. Marks reach at least 8,000 pixels each way, past the end of
+the fastest fling. The first and last items always have one, and a script that
+scrolls the list, with `scrollTo`, `scroll` or `scrollBy` or by writing the offset,
+first puts marks at its destination.
+A mark is as long as its slot, so its scroll margins leave out the item's margins.
+Strips and vertical lists share this code, which `ACROSS` turns as in H5.
 
 A mark belongs to the key of its item. The browser stays on the mark when the item
 is built or removed, and follows it when a resize or an insertion moves it.
 `scrollsnapchange` names the item, not the mark.
 
-When a resize gives the items another width, the item at rest keeps its place at
-the start, center or end of the strip. The browser has moved the offset by the time
-the page learns the new width, so the window uses the offset of its last band. A
-script that scrolls the strip first lets the window take in new items and widths.
-
-The place of an item has to be known before it is built. The window takes a
-snapping strip only if every item has the same width:
+The items of a list are exact if they all have the same length along it:
 
 - a number of points
-- a computed number that `estimated-item-width` repeats
-- `100%`, which the page reads from the list, also without `scroll-snap-type`
+- a computed number that the size estimate repeats
+- `100%`, which the page reads from the list. A strip takes it without
+  `scroll-snap-type` too. A vertical list has to have a height of its own.
 
-The item has no horizontal margin, minimum or maximum width. With horizontal
-padding, a border or a `border-style` it has `box-sizing="border-box"`, because a
-content box is wider than its `width`. Its snap styles do not depend on state, its
-scroll margins are in pixels, and no element inside it has a `scroll-snap-align`.
-A strip whose items have no `scroll-snap-align` or the value `none`, or whose
-`scroll-snap-type` is `none`, is a plain strip without marks.
+An exact item has no margin, minimum or maximum along the list. With padding, a
+border or a `border-style` there it has `box-sizing="border-box"`, because a content
+box is longer than its `width` or `height`. The page measures no exact item. When a
+resize gives exact items another length, the item at rest keeps its place at the
+start, center or end of the list. The browser has moved the offset by the time the
+page learns the new length, so the window uses the offset of its last band. A script
+that scrolls the list first lets the window take in new items and lengths.
+
+Other items are measured, and their marks move with the index. Two rules keep a
+scroll on its items while that happens:
+
+- A write to the offset ends a running scroll at the nearest item. So a correction
+  during a scroll moves the content instead (`windowSlip`), and one write at rest
+  returns it to its place.
+- The browser chose the end from the estimates and stops there, which can be between
+  two items by then. At `scrollend` the window asks for that same offset again, and
+  the browser moves on to the nearest item (`windowSettle`). It asks once for each
+  offset, because Firefox answers with another `scrollend`.
+
+Unless `scroll-snap-stop="always"` ends it sooner, a fling ends within half an
+estimated item of its natural end, plus the error of the estimates of any items that
+it passed unmeasured. A browser without `scrollend`
+corrects the offset at once.
+
+The list keeps all its items in the page if the snap styles of an item depend on
+state, if its margins or scroll margins are not in pixels, if an element inside it
+has a `scroll-snap-align`, if its items are sections, or if an item of `100%` is not
+exact. Three more lists keep them, because slots would draw their items elsewhere:
+
+- a vertical list whose items have a margin on both sides. A block layout keeps only
+  the larger of the two margins between items.
+- a vertical list with a margin inside an item that [collapses](https://www.w3.org/TR/CSS22/box.html#collapsing-margins)
+  through the item. A slot stops that margin, and the item then rests beside its mark.
+- a strip of measured items in an app built with `--embed` or `--fragment`. The page
+  around the app can run from right to left, and slots run from the left.
+
+A list whose items have no `scroll-snap-align` or the value `none`, or whose
+`scroll-snap-type` is `none`, has no marks.

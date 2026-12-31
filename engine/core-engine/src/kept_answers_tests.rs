@@ -1200,3 +1200,21 @@ fn only_a_get_asks_whether_the_stored_answer_still_holds() {
         "{headers:?}"
     );
 }
+
+#[test]
+fn a_development_log_names_the_header_that_turns_keep_off_once() {
+    let mut app = board(1, b"");
+    answer(&mut app.engine, "/open", KEEP, OPENED);
+    assert_eq!(app.engine.next_limit(), None);
+    let page = r#"{"kind":"Page","rows":[]}"#;
+    for logged in [
+        Some("`keep` stores no answer of `jobs.list`, because the server sent `Cache-Control: private, no-store`. Change that header, or remove `keep`."),
+        None,
+    ] {
+        answer(&mut app.engine, "/jobs", "private, no-store", page);
+        assert_eq!(app.engine.next_limit().as_deref(), logged);
+        assert_eq!(app.engine.next_limit(), None);
+        app.press(0);
+        app.press(0);
+    }
+}

@@ -11,6 +11,7 @@ import Speech
   func request(_: Grant, for _: CallContext) async throws -> Bool { true }
 }
 struct CallContext {}
+struct LocalSpeech_SpeechAvailabilityArgs { let locale: String }
 struct LocalSpeech_StartListeningArgs { let locale = "ja-JP" }
 struct LocalSpeech_StopListeningArgs {}
 enum ModuleCallError: Error {
@@ -59,7 +60,7 @@ struct Words {
   func cancel() { cancelled = true }
 }
 @MainActor struct SFSpeechRecognizer {
-  init?(locale: Locale) {}
+  init?(locale: Locale) { if locale.identifier == "tlh" { return nil } }
   let isAvailable = true
   let supportsOnDeviceRecognition = true
   nonisolated static func requestAuthorization(
@@ -85,6 +86,11 @@ extension SpeechModule {
   @MainActor static func main() async throws {
     let module = SpeechModule()
     let context = CallContext()
+    for (locale, expected) in [("ja-JP", "available"), ("tlh", "unavailable")] {
+      let answer = try await module.speechAvailability(
+        context: context, args: .init(locale: locale))
+      precondition(answer == expected)
+    }
     func start() async throws -> SFSpeechRecognitionTask {
       let started = try await module.startListening(context: context, args: .init())
       precondition(started && !module.take!.request.ended)

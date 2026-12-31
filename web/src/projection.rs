@@ -151,6 +151,13 @@ impl Page {
         (self.has_inline_script, self.fixed_script) = (other, true);
     }
 
+    /// The same for a script that runs before the page's elements. It leaves the root.
+    pub(crate) fn open_with(&mut self, source: &str) {
+        let script = format!("<script>{source}document.currentScript?.remove();</script>");
+        self.html.insert_str(0, &script);
+        self.fixed_script = true;
+    }
+
     fn region_site(&mut self, site: NodesId, suffix: &str) {
         self.region_sites
             .entry(site)
@@ -539,6 +546,7 @@ pub(crate) fn project_plan<'p>(
     );
     // The cold doors write only scripts.
     page.has_inline_script |= page.html.len() > before;
+    crate::image_decoder::publish(plan, &mut page, context.census);
     let tail = page.html.len();
     if props::fills_slider(&plan.facts.part_rules.borrow()) {
         let fragment = context.census.fragment.as_deref();

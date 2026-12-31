@@ -312,19 +312,16 @@ fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
         .unwrap_err(),
         no_canvas("app.rs")
     );
-    assert_eq!(
-        check_ios(
-            dir.path(),
-            &plan,
-            &with_manifest(serde_json::json!({
-                "background_tasks": [{"id": "sync", "kind": "refresh", "handler": "sync"}]
-            })),
-            false,
-            false
-        )
-        .unwrap_err(),
-        no_background_tasks("app.rs")
-    );
+    assert!(check_ios(
+        dir.path(),
+        &plan,
+        &with_manifest(serde_json::json!({
+            "background_tasks": [{"id": "sync", "kind": "refresh", "handler": "notes"}]
+        })),
+        false,
+        false
+    )
+    .is_ok());
 
     fs::write(dir.path().join("delivery.json"), "{}").unwrap();
     assert_eq!(
