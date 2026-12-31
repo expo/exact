@@ -385,6 +385,7 @@ paths = [
     "tools",
     "trust/tests",
     "vector/tests",
+    "web/src/build_inputs.rs",
     "web/src/lib.rs",
     "web/src/routes.rs",
     "web/src/tests.rs",

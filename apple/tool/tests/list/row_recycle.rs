@@ -75,6 +75,9 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
         swift_dir.join("Applier.swift"),
         swift_dir.join("ApplierApply.swift"),
         swift_dir.join("ApplierMount.swift"),
+        root().join("apple/list-placement/PageReuse.swift"),
+        swift_dir.join("Typography.swift"),
+        swift_dir.join("TextMeasurement.swift"),
         swift_dir.join("ApplierTake.swift"),
         swift_dir.join("Reports.swift"),
         root().join("apple/hover/Hover.swift"),
@@ -84,6 +87,7 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
     let fixtures = root().join("apple/tool/tests/list/row_recycle");
     let cases = [
         ("", ""),
+        ("pager", ""),
         ("no-recycle", ""),
         ("field-pair", ""),
         ("", "press"),
@@ -117,6 +121,9 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
             "xcrun.py anchor check failed for mode={mode:?} seed={seed:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        if mode == "pager" {
+            continue;
+        }
         let reports = fs::read_to_string(scratch.join("row-recycle-probe/Reports.swift"))
             .map_err(|e| e.to_string())?;
         let (_, reset) = reports

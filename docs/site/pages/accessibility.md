@@ -650,7 +650,7 @@ With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS an
 - Use the attribute on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role. Put the named button beside a merged box, not inside it: on iOS and Android, a box that holds a visible button is not a single stop. Keep the button visible for everyone else.
 - A test runs the action by its name, as in the example below. `exact press "sentence" --action "Listen"` does it in an app that you opened with `exact open`, `exact press web` in the browser, `exact press ios` in the iOS simulator, and `exact press android` in [the app in front on an Android device](platforms/android.md#press-by-testid).
 - Browsers are still adding support, so a web reader may have only the button. On Windows 11, an app names the buttons in the same UI Automation property as Chromium browsers. A reader that does not know the property, and any reader on Windows 10, has only the button.
-- On Linux, the element cannot be a `summary` or have a `press` or `href` of its own, because GTK reports nothing but the click of a button. `exact check` names the line. Put the attribute on the `text` or the merged box beside the button. Linux gives the actions in no fixed order, and on a `text` they are among GTK's own, such as `clipboard.copy`.
+- A `button`, a `link` or a `summary` keeps its own press beside the actions. On Linux that press is the action `click`. Linux gives the actions in no fixed order, and on a `text` they are among GTK's own, such as `clipboard.copy`.
 
 ```contract-test
 test "Listen from the sentence":

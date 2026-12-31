@@ -539,7 +539,7 @@ impl Moved {
         if !cover.is_empty() {
             cover.push_str("transition: none;");
         }
-        self.cover.cover(&self.widget, cover);
+        self.cover.cover(native::front(&self.widget), cover);
     }
 
     /// The scale that the style sheet does not draw.
@@ -1396,7 +1396,9 @@ impl Play for Rc<Player> {
                     ends.1.cut(*key);
                 }
                 moved.empty(false, true);
-                moved.cover.cover(&moved.widget, String::new());
+                moved
+                    .cover
+                    .cover(native::front(&moved.widget), String::new());
                 // The frame has set what a screen reader reads.
                 if let Some(can) = moved.hidden {
                     moved.take_focus(can);

@@ -178,6 +178,14 @@ impl Sdk {
 // Java 21 loses characters outside the system code page in arguments. AAPT can
 // silently omit the payload even when only its working directory has such a name.
 pub(crate) fn tool_path(path: &Path) -> Result<PathBuf> {
+    #[cfg(all(test, unix))]
+    if !path.as_os_str().is_ascii() {
+        assert!(
+            path.exists(),
+            "GetShortPathNameW needs an existing path: {}",
+            path.display()
+        );
+    }
     #[cfg(windows)]
     if !path.as_os_str().is_ascii() {
         use std::os::windows::ffi::{OsStrExt, OsStringExt};

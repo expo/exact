@@ -160,7 +160,7 @@ extension SessionView {
     case .layer:
       #if APPEARANCE
         if views[id] != nil { removePresentation(id, hold: hold) }
-        let item = layers[id] ?? takePooledLayer() ?? CALayer()
+        let item = layers[id] ?? returningLayer(self, id) ?? takePooledLayer() ?? CALayer()
         suppressLayerActions(item)
         layers[id] = item
       #else
@@ -206,33 +206,36 @@ extension SessionView {
       let view: UIView
       if let held = views[id] {
         view = held
-      } else if let pooled = takePooledView(type) {
-        (view, views[id], pooled.tag) = (pooled, pooled, Int(id))
-        worked("created", id)
-        if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
       } else {
-        view = makeControlView(self, type) ?? type.init()
-        if n.flags & SceneFlag.pressable != 0 && !isSystemPicker(self, view) {
-          (view as? UIControl)?.addTarget(self, action: #selector(press), for: .touchUpInside)
-        }
-        installEditor(self, view)
-        #if APPEARANCE
-          (view as? SceneScroll)?.host = self
-          (view as? SceneBox)?.host = self
-          view.isOpaque = false
-          if !(view is UILabel) && !(view is UIImageView) && !(view is SceneBox)
-            && !(view is SceneScroll)
-          {
-            view.contentMode = .redraw
+        let returning = returningView(self, id, type)
+        if returning == nil, let pooled = takePooledView(type) {
+          (view, views[id], pooled.tag) = (pooled, pooled, Int(id))
+          worked("created", id)
+          if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
+        } else {
+          view = returning ?? makeControlView(self, type) ?? type.init()
+          if n.flags & SceneFlag.pressable != 0 && !isSystemPicker(self, view) {
+            (view as? UIControl)?.addTarget(self, action: #selector(press), for: .touchUpInside)
           }
-        #endif
-        #if REPORTS || SNAP
-          if !(view is UITextView) { (view as? UIScrollView)?.delegate = self }
-        #endif
-        if let label = view as? UILabel { (label.numberOfLines, label.textColor) = (0, .label) }
-        worked("created", id)
-        if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
-        (views[id], view.tag) = (view, Int(id))
+          installEditor(self, view)
+          #if APPEARANCE
+            (view as? SceneScroll)?.host = self
+            (view as? SceneBox)?.host = self
+            view.isOpaque = false
+            if !(view is UILabel) && !(view is UIImageView) && !(view is SceneBox)
+              && !(view is SceneScroll)
+            {
+              view.contentMode = .redraw
+            }
+          #endif
+          #if REPORTS || SNAP
+            if !(view is UITextView) { (view as? UIScrollView)?.delegate = self }
+          #endif
+          if let label = view as? UILabel { (label.numberOfLines, label.textColor) = (0, .label) }
+          worked("created", id)
+          if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
+          (views[id], view.tag) = (view, Int(id))
+        }
       }
       registerStatusBarPort(self, view)
       applyBoxEdges(view, boxEdges(snapshot, id))
@@ -627,3 +630,9 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func detachTemplate<T>(_: T, _: UInt32) -> Bool { false }
 
 @MainActor private func bindFocusEffect<T>(_: T, _: UIView, _: UInt32) {}
+
+@inline(__always) private func returningView(_: some UIView, _: UInt32, _: UIView.Type) -> UIView? {
+  nil
+}
+
+@inline(__always) private func returningLayer(_: some UIView, _: UInt32) -> CALayer? { nil }
