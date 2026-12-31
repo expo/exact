@@ -178,14 +178,15 @@ pub(crate) type Signatures<'a> = BTreeMap<&'a str, Vec<Ty>>;
 
 /// Return whether the body needs a frame, and what each retained use must bind its bare
 /// `action` props to. `draws` tells that the host can draw an `svg` that reads the call, and
-/// `scrolled` that a scroller of the body can hold its `children`.
+/// `scrolled` that a scroller of the body can hold its `children`, and `placed` that the host can
+/// read them at one place.
 pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     (types, ct): (&Types, &ComponentTypes),
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
-    (keyed, strict, draws, scrolled): (bool, bool, bool, bool),
+    (keyed, strict, draws, scrolled, placed): (bool, bool, bool, bool, bool),
     tied: &BTreeSet<&str>,
     views: &BTreeMap<String, crate::DeclaredView>,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
@@ -306,6 +307,7 @@ pub(crate) fn framed_candidate<'a>(
             }
             // The caller lowers `children`, and shapes need the `svg` around them.
             Node::Children { .. } if in_svg => return Err("svg-children"),
+            Node::Children { .. } if !placed => return Err("scrolled-children"),
             Node::Use { .. } | Node::Children { .. } | Node::WithStyle { .. } => {
                 saw_framed_feature = true;
             }

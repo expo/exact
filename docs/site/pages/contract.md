@@ -882,7 +882,7 @@ component Panel(title: string):
         children
 ```
 
-A build for any platform holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`.
+A build for any platform holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if only one of them is in a `list` or if they are in different elements of the same `list`.
 
 ### Let a disclosure decide when to show its body
 

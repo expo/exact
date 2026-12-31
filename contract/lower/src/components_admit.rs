@@ -14,7 +14,7 @@ use crate::components_frames::{
     action_prop_params, is_scroller, plain_scroller, Signatures, SVG_INNER_TAGS,
 };
 use crate::components_inputs::{expanded_input_refusals, shared_inputs, text_menu_needs_caller};
-use crate::components_slots::{self, Scrolled};
+use crate::components_slots::{one_place, one_scroller, Scrolled};
 use crate::labelled_by::untyped;
 use contract_syntax::{inline::calls, is_scroll_document, Attr, Component, Expr, File, Node, Span};
 use contract_types::Checked;
@@ -837,7 +837,8 @@ pub(crate) fn prepare_with_expanded_tier(
                     keyed.contains(c.name.as_str()),
                     strict,
                     draws(c),
-                    components_slots::one_scroller(c, &file.components, &style_map),
+                    one_scroller(c, &file.components, &style_map),
+                    options.web_target || one_place(c, &file.components, &style_map),
                 ),
                 &around.tied,
                 &options.declared_views,

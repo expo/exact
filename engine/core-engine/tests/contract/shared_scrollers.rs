@@ -247,3 +247,76 @@ fn each_host_refuses_what_it_refuses_in_a_copied_call() {
     ];
     assert_eq!(refused, rules.map(|rule| format!("list.{rule}")).into());
 }
+
+/// A list with no width of its own in a row needs rows with a width, at each call by itself.
+#[test]
+fn a_shared_list_has_the_width_that_each_call_gives_it() {
+    let list = |rows: &str| format!("component Feed:\n  slot\n  view:\n    list {rows}\n");
+    let feed = list("height=90:\n      children");
+    let sized = feed
+        .replace("Feed:", "Feed(w: number):")
+        .replace("90:", "90 width=w:");
+    let outer = "component Outer:\n  slot\n  view:\n    row:\n      Feed():\n        children\n";
+    let boxed = list("height=90:\n      view height=40 width=30:\n        children");
+    let flex = list("height=90 flex-grow=1 flex-basis=0 min-width=0:\n      children");
+    let two = |first: &str, second: &str| format!("    column:\n{first}{second}");
+    let row = |call: &str, child: &str| format!("      row:\n        {call}:\n          {child}\n");
+    let column = |call: &str| format!("      column:\n        {call}:\n          text \"b\"\n");
+    let outers = |child: &str| {
+        let call = format!("      Outer():\n        {child}\n");
+        two(&call, &call) + "      Feed():\n        text \"c\"\n"
+    };
+    let panes = "    row width=300 height=600:\n      Feed():\n        text \"a\"\n      Feed():\n        text \"b\"\n";
+    let wide = "view width=9 height=4";
+    let each = "for item in items key=item:\n            text item";
+    for (name, view, components, narrow) in [
+        (
+            "a call without children",
+            two("      row:\n        Feed()\n", &column("Feed()")),
+            feed.clone(),
+            false,
+        ),
+        (
+            "narrow rows through another component",
+            outers("text \"a\""),
+            feed.clone() + outer,
+            true,
+        ),
+        (
+            "wide rows through another component",
+            outers(wide),
+            feed.clone() + outer,
+            false,
+        ),
+        (
+            "rows in a box with a width",
+            two(&row("Feed()", each), &column("Feed()")),
+            boxed,
+            false,
+        ),
+        ("two panes that share a row", panes.into(), flex, false),
+        (
+            "a width from each call",
+            two(&row("Feed(w=100)", "text \"a\""), &column("Feed(w=60)")),
+            sized.clone(),
+            false,
+        ),
+        (
+            "no width from one call",
+            two(&row("Feed(w=100)", "text \"a\""), &column("Feed(w=0)")),
+            sized,
+            true,
+        ),
+    ] {
+        let source =
+            format!("component App:\n  state items = [\"x\"]\n  view:\n{view}{components}");
+        let [shared, copied] = both_forms(&source);
+        assert!(shared.component_uses.len() >= 2, "{name}");
+        assert!(copied.component_uses.is_empty(), "{name}");
+        let refused = missing(&shared);
+        assert_eq!(refused, missing(&copied), "{name}");
+        for host in refused {
+            assert_eq!(host.contains("list.eager-cross-size"), narrow, "{name}");
+        }
+    }
+}

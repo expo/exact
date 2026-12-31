@@ -476,7 +476,8 @@ fn refusals(source: &str) -> [Option<Vec<(String, String, contract_syntax::Span)
 }
 
 /// `Outer` has no list of its own: one arm hands its `children` to the list of `Inner`. Both forms
-/// lower the children by the checks of a row, so they refuse and draw the same.
+/// lower the children by the checks of a row, so they refuse and draw the same. A native host
+/// gives the children one inset, so it copies `Outer`.
 #[test]
 fn children_that_are_rows_through_a_component_in_one_arm_share_its_body() {
     let page = |child: &str| {
@@ -523,12 +524,42 @@ component Inner:
     let source = page("button \"a\" press=tap");
     let (shared, inline) = lowered_for(&source, true);
     assert_eq!(uses(&shared), [("Inner", 3), ("Outer", 3)]);
+    let native = lowered_for(&source, false).0;
+    assert!(uses(&native).iter().all(|(name, _)| *name != "Outer"));
     let plans = (Outcome::Accepted(shared), Outcome::Accepted(inline));
     assert!(compare("forwarded", plans, &[]).unwrap() > 0);
     let hover = "view aria-label=\"a\" role=\"group\":\n          :hover:\n            background-color=\"red\"";
     let [shared, inline] = refusals(&page(hover));
     assert_eq!(shared, inline);
     assert!(shared.is_some());
+}
+
+/// A native host checks the rows of a list by the first element there that holds the `children`.
+#[test]
+fn a_native_build_shares_a_list_that_holds_its_children_in_one_element() {
+    let list = |look: &str, then: &str, other: &str| {
+        format!("list height=90{look}:\n  if end:\n    {then}\n  else:\n    {other}")
+    };
+    let fixed = "view height=40:\n      children";
+    let auto = "view:\n      children";
+    let none = " listStyle=\"none\"";
+    let arms = format!(
+        "if end:\n  list height=90:\n    {}\nelse:\n  list height=90:\n    {}",
+        fixed.replace('\n', "\n  "),
+        auto.replace('\n', "\n  ")
+    );
+    for (body, shared) in [
+        (list(none, fixed, auto), false),
+        (list("", auto, fixed), false),
+        (list("", "children", "children"), true),
+        (arms, true),
+    ] {
+        let mut source = boxes(&body, "text \"one\"");
+        source.truncate(source.find("test \"").unwrap());
+        let plan = lowered_for(&source, false).0;
+        let kept = uses(&plan).iter().any(|(name, _)| *name == "Box");
+        assert_eq!(kept, shared, "{body}");
+    }
 }
 
 /// A row of the platform's list takes no hover look of its own, also through a call.

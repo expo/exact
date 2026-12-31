@@ -61,15 +61,33 @@ impl<'a> Scrolled<'a> {
 }
 
 /// Whether one lowering of the `children` of `c` fits every scroller that holds them: they are the
-/// platform's rows at each place or at none. A native host gives a declaration one inset, which it
-/// reads from the first place (`Plan::layout_parents`).
+/// platform's rows at each place or at none.
 pub(crate) fn one_scroller(
     c: &Component,
     components: &[Component],
     styles: &BTreeMap<&str, &[Attr]>,
 ) -> bool {
-    let places = places(c, components, &|name| styles.get(name).copied());
+    alike(&places(c, components, &|name| styles.get(name).copied()))
+}
+
+fn alike(places: &BTreeSet<Place>) -> bool {
     places.iter().all(|place| place.rows) || !places.iter().any(|place| place.rows)
+}
+
+/// Whether a native host can read the `children` of `c` at one place. It gives a declaration one
+/// inset, from the first place (`Plan::layout_parents`), and checks the rows of a list by the
+/// first element there that holds them.
+pub(crate) fn one_place(
+    c: &Component,
+    components: &[Component],
+    styles: &BTreeMap<&str, &[Attr]>,
+) -> bool {
+    let places = places(c, components, &|name| styles.get(name).copied());
+    let mut held = BTreeMap::new();
+    let mut once = |place: &Place| {
+        (place.list).is_none_or(|list| *held.entry(list).or_insert(place.element) == place.element)
+    };
+    alike(&places) && places.iter().all(&mut once)
 }
 
 fn draws(nodes: &[Node]) -> bool {
@@ -83,6 +101,9 @@ pub(crate) struct Place<'n> {
     tag: Option<&'n str>,
     /// Whether it is a list with the platform's rows.
     pub(crate) rows: bool,
+    /// The element itself, and the outermost list around the place.
+    element: Option<*const Node>,
+    list: Option<*const Node>,
 }
 
 /// Each place where `c` draws its `children`, also through a component that it calls.
@@ -95,6 +116,8 @@ pub(crate) fn places<'n, 's>(
     let outside = Place {
         tag: None,
         rows: false,
+        element: None,
+        list: None,
     };
     let calls = &mut vec![c.name.as_str()];
     visit(&c.view, outside, components, style, calls, &mut found);
@@ -138,6 +161,8 @@ fn visit<'n, 's>(
                 let place = Place {
                     tag: Some(tag),
                     rows: crate::cells::rows(tag, &all, children, false),
+                    element: Some(node),
+                    list: place.list.or((tag == "list").then_some(node)),
                 };
                 visit(children, place, components, style, calls, found);
             }
