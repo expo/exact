@@ -25,7 +25,8 @@
                           pv-list-rev pv-list-append))
   (import exact_slab :only (Table make-Table Table-kind Table-slab-h Table-exact-h Table-ptr Table-len
                             Table-schema-id Table-stride Table-has-null Table-row-count
-                            Table-rows-off Table-pool-off Table-pool-len slab-table-release))
+                            Table-rows-off Table-pool-off Table-pool-len
+                            Table-rows-ptr Table-pool-ptr slab-table-release))
   (import exact_app :only (make-AppError Ok Err make-Clock LifeEvent make-LifeEvent make-LifeTask
                            make-SvcReply FileChange make-FileChange
                            make-PkgReply make-PkgEvent
@@ -81,7 +82,8 @@
                                          (Table-schema-id tbl) (Table-stride tbl)
                                          (Table-has-null tbl) (Table-row-count tbl)
                                          (Table-rows-off tbl) (Table-pool-off tbl)
-                                         (Table-pool-len tbl))))
+                                         (Table-pool-len tbl)
+                                         (Table-rows-ptr tbl) (Table-pool-ptr tbl))))
               (if (not (null cur))
                 (progn
                   (if (not (= sh 0)) (plat-slab-retain sh) nil)

@@ -378,7 +378,7 @@ fn emit_alien_direct_fn(
                          {ind}    -3"
                     );
                     ind.push_str("    ");
-                    call_args.push(format!("(make-{record}Rows {pv})"));
+                    call_args.push(format!("({record}-rows-from-raw {pv})"));
                     closes += 2;
                 }
             }

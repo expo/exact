@@ -13,6 +13,7 @@ pub mod codegen;
 pub mod codegen_alien;
 mod codegen_alien_entry;
 pub mod codegen_alien_packages;
+mod codegen_alien_table;
 pub mod codegen_blood;
 pub mod codegen_c;
 pub mod codegen_cpp;
