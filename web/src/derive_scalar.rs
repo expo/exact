@@ -109,3 +109,33 @@ pub(super) fn forwarded_resource(plan: &Plan, id: u32) -> Option<String> {
     }
     None
 }
+
+// A row index can turn a read of global state into a row-dependent input.
+// Share only plain slot names, after projection and removal of covered fields.
+pub(super) fn group_slots(plan: &Plan, id: u32, deps: &mut Vec<String>) {
+    const WIDTH: usize = 32;
+    if deps.len() < WIDTH
+        || !plan.facts.release_single_session
+        || plan.facts.tx_split
+        || plan.facts.development
+        || plan.facts.test_hooks
+        || effects(plan, plan.derives[id as usize].body).instance
+    {
+        return;
+    }
+    let slot = |s: &str| {
+        s.strip_prefix('s')
+            .is_some_and(|n| n.parse::<u32>().is_ok())
+    };
+    let reads: Vec<_> = deps
+        .iter()
+        .filter(|s| slot(s))
+        .map(String::as_str)
+        .collect();
+    if reads.len() >= WIDTH {
+        crate::expr::Helper::SlotGroup.require(plan);
+        let group = format!("$readSlots({id},()=>[{}])", reads.join(","));
+        deps.retain(|s| !slot(s));
+        deps.push(group);
+    }
+}

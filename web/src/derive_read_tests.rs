@@ -1086,3 +1086,50 @@ if(!listed(true)||listed(false))throw Error('stale');
         ));
     }
 }
+
+#[test]
+fn wide_slot_reads_are_shared_only_during_a_view() {
+    let states: String = (0..32).map(|i| format!("  state count{i} = 0\n")).collect();
+    let sum = (0..32)
+        .map(|i| format!("count{i}"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let app = contract::compile(&format!(
+        r#"component App:
+{states}  state fees = [1, 3]
+  view:
+    column:
+      for item, i in [1, 2] key=item:
+        let total = item + {sum} + (fees.at(i) ?? 0)
+        text total.toString()
+"#
+    ))
+    .unwrap();
+    let mut plan = Plan::new(&app);
+    plan.facts.release_single_session = true;
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    define(&plan, 0).unwrap();
+    let bindings: String = (0..32).map(|i| format!("let s{i}=0;")).collect();
+    crate::tests::run_js(&format!(
+        r#"{bindings}let s32=[1,3];{}{}
+function check(ok){{if(!ok)throw Error('unexpected slot value')}}
+function read(a,b){{
+  check(d0('a',[1,0])===a && d0('b',[2,1])===b);
+  const inputs=k=>deriveCache.get('d|0|'+k).inputs;
+  const shared=inputs('a').find(Array.isArray);
+  check(shared?.length===32 && inputs('b').includes(shared));
+}}
+$withSlots(()=>read(2,5));
+s31=5;
+try{{$withSlots(()=>{{read(7,10);throw 1}})}}catch(e){{check(e===1)}}
+s0=7;
+check(d0('a',[1,0])===14);
+s31=1;
+s32=[4,2];
+$withSlots(()=>read(13,12));
+"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
+}

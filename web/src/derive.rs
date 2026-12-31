@@ -1071,7 +1071,10 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             "$input".to_owned()
         } else {
             // Each declaration has a fixed input count. Only two or more need a tuple.
-            let deps = inputs(plan, d.body, &declared)?;
+            let mut deps = inputs(plan, d.body, &declared)?;
+            if frames {
+                scalar::group_slots(plan, id, &mut deps);
+            }
             match deps.len() {
                 0 => "0".into(),
                 1 => deps.into_iter().next().unwrap(),
