@@ -183,7 +183,7 @@ impl WindowServices {
         Self {
             features,
             lock,
-            uses: "@exact/notifications",
+            uses: NOTIFICATIONS,
         }
     }
 
