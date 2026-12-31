@@ -34,10 +34,13 @@ pub(super) fn exercise_inspector(worker: bool) {
 #[test]
 #[ignore = "moves an AppKit inspector divider and reopens the route"]
 fn inspector_column_widths() {
-    let source = include_str!("inspector.contract").replace(
-        r#"info "/detail/info" detents"#,
-        r#"info "/detail/info" inspector width=320 minPane=260 maxPane=420 detents"#,
-    );
+    let source = include_str!("inspector.contract")
+        .replace(r#"home "/":"#, r#"home "/" split width=220 minWidth=460:"#)
+        .replace(r#" navigationSplit="split""#, "")
+        .replace(
+            r#"info "/detail/info" detents"#,
+            r#"info "/detail/info" inspector width=320 minPane=260 maxPane=420 detents"#,
+        );
     let window = include_str!("InspectorWindow.swift");
     exercise_list_fixture(
         false,

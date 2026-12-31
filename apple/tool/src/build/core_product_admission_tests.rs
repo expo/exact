@@ -185,3 +185,25 @@ fn core_products_admit_session_transport_shown_and_inputs_and_refuse_companions(
         "{vec_img_tier2:?}"
     );
 }
+
+#[test]
+fn shared_hosts_refuse_inspector_widths() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/" split:
+    detail "/detail":
+      info "/info" inspector width=320
+component App:
+  view:
+    text "Home"
+"#,
+    )
+    .unwrap();
+    for own in [Own::DynamicCore, Own::Seed] {
+        let mut shared = Selected::of(&BuildAction::LinkOwn(own));
+        let error = shared
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap_err();
+        assert!(error.to_string().contains("inspector widths"), "{error}");
+    }
+}

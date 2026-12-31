@@ -1302,7 +1302,7 @@ pub use exact_core_plan::route_sheets;
 pub fn inspector_widths(plan: &Plan) -> String {
     use std::fmt::Write;
     let mut out = String::new();
-    if !plan.route_inspector_widths.is_empty() {
+    if !plan.route_inspector_widths.is_empty() && attached_inspectors(plan) {
         out.push_str("func inspectorWidth(_ host: SessionView, _ route: UInt32) -> (width: CGFloat, min: CGFloat, max: CGFloat)? {\n  switch route {\n");
         for r in &plan.route_inspector_widths {
             writeln!(

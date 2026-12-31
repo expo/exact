@@ -114,7 +114,8 @@ private final class MacInspector {
     _ route: UInt32
   ) -> Bool {
     guard frame.width > 0 && frame.height > 0 else { return false }
-    if split == nil {
+    let attaching = split == nil
+    if attaching {
       self.host = host
       let controller = NSSplitViewController()
       controller.splitView.isVertical = true
@@ -133,7 +134,9 @@ private final class MacInspector {
           ? NSSplitViewItem(viewController: child)
           : NSSplitViewItem(inspectorWithViewController: child)
         item.canCollapse = false
-        if !panes.isEmpty, let spec {
+        if panes.isEmpty, spec != nil {
+          item.minimumThickness = 1
+        } else if let spec {
           item.maximumThickness = max(spec.max, item.minimumThickness)
           item.minimumThickness = spec.min
           item.maximumThickness = spec.max
@@ -152,12 +155,7 @@ private final class MacInspector {
       split = controller
       if let spec {
         sizedRoute = route
-        controller.view.layoutSubtreeIfNeeded()
-        let divider = controller.splitView
-        let width = min(spec.max, max(spec.min, widths[route] ?? spec.width))
-        // AppKit can overlay the divider instead of reserving its thickness.
-        let available = panes[0].bounds.width + panes[1].bounds.width
-        divider.setPosition(available - width, ofDividerAt: 0)
+        if widths[route] == nil { widths[route] = spec.width }
       }
     }
     guard let split else { return false }
@@ -166,7 +164,15 @@ private final class MacInspector {
     {
       return false
     }
+    let resizing = split.view.frame.width != frame.width
+    if resizing { rememberWidth() }
     if split.view.frame != frame { split.view.frame = frame }
+    if attaching || resizing, let route = sizedRoute, let width = widths[route] {
+      split.view.layoutSubtreeIfNeeded()
+      // AppKit can overlay the divider instead of reserving its thickness.
+      let available = panes[0].bounds.width + panes[1].bounds.width
+      split.splitView.setPosition(max(1, available - width), ofDividerAt: 0)
+    }
     split.view.layoutSubtreeIfNeeded()
     return split.splitViewItems.allSatisfy {
       !$0.isCollapsed && $0.viewController.view.bounds.width > 0
@@ -193,10 +199,19 @@ private final class MacInspector {
     }
   }
 
-  func retire() {
-    if let route = sizedRoute, let pane = panes.last, pane.bounds.width > 0 {
-      widths[route] = pane.bounds.width
+  private func rememberWidth() {
+    // At the detail minimum the window can force the divider off the user's position.
+    guard let route = sizedRoute, let items = split?.splitViewItems,
+      panes[0].bounds.width > items[0].minimumThickness
+    else { return }
+    let width = panes[1].bounds.width
+    if width >= items[1].minimumThickness && width <= items[1].maximumThickness {
+      widths[route] = width
     }
+  }
+
+  func retire() {
+    rememberWidth()
     sizedRoute = nil
     size = nil
     observations.removeAll()

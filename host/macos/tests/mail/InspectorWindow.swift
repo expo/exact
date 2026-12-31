@@ -65,8 +65,14 @@ extension ExactMacAppDelegate {
       until("resize displaced inspector") {
         pane.convert(pane.bounds, to: host).maxX == host.bounds.maxX && pane.bounds.width == 285
       }
+      resize(sidebar + 280)
+      until("narrowing the window displaced the detail") {
+        attached() && pane.bounds.width >= 260 && pane.bounds.width < 280
+          && view("home")?.bounds.width == sidebar
+      }
       press("close-panel")
       until("detail lost on close") { view("panel") == nil && view("detail")?.window === window }
+      resize(900)
       press("inspect")
       until("inspector did not restore 285 points") {
         attached() && view("panel")?.superview?.bounds.width == 285

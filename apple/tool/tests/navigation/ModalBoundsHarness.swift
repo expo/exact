@@ -120,13 +120,37 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         host.modalEntryController(info).view.backgroundColor = .systemGroupedBackground
         let attached = syncInspector(host, snap.entries)
         check(attached == info.visit && !split.isCollapsed, "missing initial inspector")
-        let panel = host.controllers[info.visit]
+        let firstPanel = host.controllers[info.visit]
         check(
           split.minimumInspectorColumnWidth == 260 && split.maximumInspectorColumnWidth == 420
-            && panel?.navigationController?.view.bounds.width == 320, "inspector column width")
+            && firstPanel?.navigationController?.view.bounds.width == 320, "inspector column width")
         split.preferredInspectorColumnWidth = 360
         split.view.layoutIfNeeded()
-        check(panel?.navigationController?.view.bounds.width == 360, "inspector resize")
+        check(firstPanel?.navigationController?.view.bounds.width == 360, "inspector resize")
+        var narrow = info
+        narrow.route = 4
+        narrow.visit = 4
+        snap.entries = [gallery, detail, narrow]
+        host.entryByNode[20] = narrow
+        check(
+          syncInspector(host, snap.entries) == narrow.visit
+            && split.minimumInspectorColumnWidth == 200 && split.maximumInspectorColumnWidth == 250
+            && host.controllers[narrow.visit]?.navigationController?.view.bounds.width == 220,
+          "narrow inspector range")
+        snap.entries = [gallery, detail]
+        host.entryByNode[20] = nil
+        _ = syncInspector(host, snap.entries)
+        check(mountedInspector(host) == nil, "inspector did not close")
+        info.visit = 5
+        snap.entries = [gallery, detail, info]
+        host.entryByNode[20] = info
+        host.modalEntryController(info).view.backgroundColor = .systemGroupedBackground
+        let panel = host.controllers[info.visit]
+        check(
+          syncInspector(host, snap.entries) == info.visit
+            && split.minimumInspectorColumnWidth == 260 && split.maximumInspectorColumnWidth == 420
+            && panel?.navigationController?.view.bounds.width == 360,
+          "inspector resize lost on reopen")
         var pending = info
         pending.modal_group = sheet.modal_group
         check(
@@ -1392,10 +1416,4 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     _ = window
     writeReport(failures: failures)
   }
-}
-
-func inspectorWidth(_: SessionView, _ route: UInt32) -> (
-  width: CGFloat, min: CGFloat, max: CGFloat
-)? {
-  route == 2 ? (320, 260, 420) : nil
 }

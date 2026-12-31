@@ -374,6 +374,12 @@ fn inspector_widths_are_independent_of_splits_and_sheet_stops() {
             assert!(errors[0].message.contains("minPane"));
         }
     }
+    for field in ["minWidth=0", r#"minWidth="wide""#] {
+        let error =
+            contract::compile(&source.replace("minPane=260 maxPane=420", field)).unwrap_err();
+        assert_eq!(error.span.line, 4);
+        assert_eq!(error.id, "route-split-field");
+    }
     for bad in [
         "minPane=421 maxPane=420",
         "minPane=330 maxPane=420",

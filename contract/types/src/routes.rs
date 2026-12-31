@@ -397,9 +397,6 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             split_min_panes[row_idx] = Some(eff_min_pane);
         } else {
             let inspector = row.presentation.as_deref() == Some("inspector");
-            if inspector {
-                sheets::pane_widths(row, "inspector")?;
-            }
             for field in &row.fields {
                 if matches!(field.name.as_str(), "minWidth" | "empty")
                     || !inspector && matches!(field.name.as_str(), "minPane" | "maxPane")
@@ -413,6 +410,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                         field.span,
                     );
                 }
+            }
+            if inspector {
+                sheets::pane_widths(row, "inspector")?;
             }
         }
         sheets::check(row)?;
