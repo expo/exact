@@ -540,7 +540,9 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_primary)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_text)");
     if opens_any_plan() {
+        println!("cargo:rustc-cfg=exact_list_text");
         println!("cargo:rustc-cfg=exact_list_selection");
         println!("cargo:rustc-cfg=exact_list_primary");
     }

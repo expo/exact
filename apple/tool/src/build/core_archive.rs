@@ -738,6 +738,8 @@ pub struct CoreArchivePlan {
     pub list_pins: bool,
     pub list_selection: bool,
     pub list_primary: bool,
+    /// One text selection goes through the rows of a list on AppKit.
+    pub list_text: bool,
     pub selection_events: bool,
     pub scroll_drags: bool,
     pub snap_changes: bool,
@@ -1197,6 +1199,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.list_pins, "exact_list_pins"),
         (plan.list_selection, "exact_list_selection"),
         (plan.list_primary, "exact_list_primary"),
+        (mac && plan.list_text, "exact_list_text"),
         (plan.pane_choice, "exact_pane_choice"),
         (plan.confirm_leave, "exact_leave_reply"),
         (plan.range_frames, "exact_range_frames"),
