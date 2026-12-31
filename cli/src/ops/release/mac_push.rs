@@ -62,6 +62,12 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
     {
         return Err("build the Mac update from a source checkout with the original delivery.json in the app".into());
     }
+    contract::delivery_bootstrap(&request.cwd, &fs::read(&against)?).map_err(|e| {
+        format!(
+            "{} is from another build of the app. {e} Set EXACT_VARIANT to the variant of that release, or unset it for the app itself.",
+            against.display()
+        )
+    })?;
     let (_temp, resources) = exact_macos::build::update_candidate(
         &request.cwd,
         &against,

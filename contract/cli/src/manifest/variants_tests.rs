@@ -44,7 +44,7 @@ fn a_variant_changes_the_identity_and_what_is_named_after_it() {
     expected.as_object_mut().unwrap().remove("variants");
     for (at, value) in [
         ("/app/id", json!("com.example.notes.dev-1")),
-        ("/id", json!("com.example.notes.dev-1")),
+        ("/id", json!("/com.example.notes?variant=dev")),
         ("/app/name", json!("Notes Dev")),
         ("/name", json!("Notes Dev")),
         ("/short_name", json!("Notes Dev")),
@@ -74,6 +74,39 @@ fn a_variant_changes_the_identity_and_what_is_named_after_it() {
     let ios = expected["host"]["ios"].as_object_mut().unwrap();
     ios.remove("icon");
     assert_eq!(dev, expected);
+}
+
+/// An absent `id` is the start URL (https://www.w3.org/TR/appmanifest/#id-member).
+#[test]
+fn the_web_id_of_a_variant_is_a_path_of_the_same_origin() {
+    for (id, start, expected) in [
+        (None, None, "/"),
+        (None, Some("/"), "/"),
+        (None, Some("/notes"), "/notes"),
+        (None, Some("/?mode=app"), "/"),
+        (Some(""), Some("/notes"), "/notes"),
+        (Some("/notes"), Some("/"), "/notes"),
+        (Some("/notes?from=https://a.example/b#top"), None, "/notes"),
+        (Some("org.example.notes"), None, "/org.example.notes"),
+        (Some("https://notes.example/app/?mode=app"), None, "/app/"),
+        (Some("https://notes.example?mode=app"), None, "/"),
+    ] {
+        let mut json = json!({
+            "app": { "id": "org.example.notes", "name": "Notes" },
+            "variants": { "dev": { "idSuffix": ".dev", "name": "Notes Dev" } }
+        });
+        for (key, value) in [("id", id), ("start_url", start)] {
+            if let Some(value) = value {
+                json[key] = json!(value);
+            }
+        }
+        apply(&mut json, Some("dev")).unwrap();
+        assert_eq!(
+            json["id"],
+            format!("{expected}?variant=dev"),
+            "{id:?} {start:?}"
+        );
+    }
 }
 
 #[test]

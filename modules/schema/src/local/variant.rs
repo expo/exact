@@ -118,10 +118,8 @@ pub fn apply(json: &mut Value, name: Option<&str>) -> Result<(), String> {
             }
         }
     }
-    if json.get("id").is_none() {
-        json["id"] = json.get("start_url").unwrap_or(&json["app"]["id"]).clone();
-    }
-    for at in ["/app/id", "/host/ios/bundleId", "/id"] {
+    json["id"] = format!("{}?variant={name}", web_path(json)).into();
+    for at in ["/app/id", "/host/ios/bundleId"] {
         if let Some(Value::String(id)) = json.pointer_mut(at) {
             id.push_str(suffix);
         }
@@ -160,6 +158,24 @@ pub fn apply(json: &mut Value, name: Option<&str>) -> Result<(), String> {
         entry["value"] = value.clone();
     }
     Ok(())
+}
+
+/// The path of the web manifest's `id`. Without one, a browser takes the start URL
+/// (<https://www.w3.org/TR/appmanifest/#id-member>).
+fn web_path(json: &Value) -> String {
+    let id = ["id", "start_url"]
+        .into_iter()
+        .filter_map(|key| json.get(key)?.as_str())
+        .find(|id| !id.is_empty())
+        .unwrap_or("/");
+    let path = id.split(['?', '#']).next().unwrap_or_default();
+    let path = match path.split_once("//") {
+        Some((scheme, rest)) if scheme.is_empty() || scheme.ends_with(':') => {
+            rest.split_once('/').map_or("", |(_, path)| path)
+        }
+        _ => path.trim_start_matches('/'),
+    };
+    format!("/{path}")
 }
 
 /// Command startup and every rebuild must agree even if the declaration disappears.

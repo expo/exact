@@ -214,7 +214,10 @@ fn both_builds_of_a_page_stand_beside_each_other() {
     let dev = built(&["build", "web", "--variant", "dev"]);
     let app = built(&["build", "web"]);
     // The second build leaves the first in place.
-    assert_eq!(identity(&dev), (json!("/notes.dev"), json!("Notes Dev")));
+    assert_eq!(
+        identity(&dev),
+        (json!("/notes?variant=dev"), json!("Notes Dev"))
+    );
     assert_eq!(identity(&app), (json!("/notes"), json!("Notes")));
 
     let before = files_of(&app);
@@ -435,4 +438,106 @@ fn signed_updates_require_distinct_domains_and_keys() {
         let (passed, out) = exact_with("dev", &dir.0, &["build", "web"]);
         assert_eq!(passed, expected, "{out}");
     }
+}
+
+/// An update for a shipped Mac app carries the build that `EXACT_VARIANT` chooses.
+#[test]
+fn a_mac_update_goes_only_to_the_build_it_was_made_from() {
+    let dir = notes(HI);
+    for (name, id, seed) in [("app", "", 7), ("dev", ".dev", 8)] {
+        let own = stream(&format!("org.example.notes{id}"), seed, "macos-arm64");
+        let mut shipped: Value = serde_json::from_str(&own).unwrap();
+        shipped["linked_capabilities"] = json!(["host.macos.v1"]);
+        let file = if id.is_empty() {
+            "delivery.json"
+        } else {
+            "delivery.dev.json"
+        };
+        std::fs::write(dir.0.join(file), own).unwrap();
+        std::fs::write(
+            dir.0.join(format!("{name}-shipped.json")),
+            shipped.to_string(),
+        )
+        .unwrap();
+    }
+    for (variant, against) in [("", "app"), ("dev", "dev"), ("", "dev"), ("dev", "app")] {
+        let own = (variant == "dev") == (against == "dev");
+        // On a Mac the matching update goes on to a build.
+        if own && cfg!(target_os = "macos") {
+            continue;
+        }
+        let shipped = format!("{against}-shipped.json");
+        let line = ["push", "macos", "--against", &shipped, "--check"];
+        let (passed, out) = exact_with(variant, &dir.0, &line);
+        let why = out["findings"][0]["message"].as_str().unwrap();
+        assert!(!passed);
+        let other = why.contains("EXACT_VARIANT");
+        assert_eq!(other, !own, "{variant:?} against {against}: {why}");
+        assert_eq!(why.contains("on macOS"), own, "{why}");
+    }
+}
+
+/// The page that people have open outlives the declaration, but not a mistake elsewhere.
+#[test]
+fn exact_dev_keeps_the_last_page_while_its_variant_is_undeclared() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    struct Running(std::process::Child);
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let dir = notes(HI);
+    let mut dev = Running(
+        Command::new(env!("CARGO_BIN_EXE_exact"))
+            .args(["dev", "web", "--variant", "dev", "--port", "0"])
+            .arg("--no-interactive")
+            .current_dir(&dir.0)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let (send, lines) = std::sync::mpsc::channel();
+    let stderr = dev.0.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let _ = send.send(line);
+        }
+    });
+    let wait = |text: &str| loop {
+        let line = lines.recv_timeout(std::time::Duration::from_secs(60));
+        let line = line.unwrap_or_else(|e| panic!("{e}: {text}"));
+        if line.contains(text) {
+            return line;
+        }
+    };
+    let serving = wait("serving http://");
+    let host = serving.split("http://").nth(1).unwrap();
+    let host = host.trim_end_matches('/').to_owned();
+    let shown = || {
+        let mut page = std::net::TcpStream::connect(&host).unwrap();
+        let ask = "GET /__exact_dev/version HTTP/1.1";
+        write!(page, "{ask}\r\nHost: {host}\r\nConnection: close\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        page.read_to_string(&mut answer).unwrap();
+        answer.split("\r\n\r\n").nth(1).unwrap().to_owned()
+    };
+    wait("built (");
+    let good = shown();
+
+    let file = dir.0.join("app.json");
+    std::fs::write(&file, PLAIN).unwrap();
+    wait("app.json declares no variant `dev`");
+    assert_eq!(shown(), good);
+
+    let mut mistaken = manifest();
+    mistaken["display"] = json!("sideways");
+    std::fs::write(&file, mistaken.to_string()).unwrap();
+    wait("display");
+    assert_ne!(shown(), good, "the page shows the mistake");
+
+    std::fs::write(&file, manifest().to_string()).unwrap();
+    wait("built (");
 }
