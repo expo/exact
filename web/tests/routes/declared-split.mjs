@@ -1247,7 +1247,7 @@ export function declaredSplitTests({ test, afterAll }) {
   }, 45_000);
 
   declaredSplitWorkTests({
-    test, fixtures, serve, frames, resizeAndPaint, site: (...path) => join(root, ...path),
+    test, fixtures, serve, frames, resizeAndPaint, homeTest, site: (...path) => join(root, ...path),
   });
 
   for (const cover of ['hidden', 'inert', 'visibility']) {

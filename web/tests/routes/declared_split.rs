@@ -13,6 +13,17 @@ fn publish(app: &Path, development: bool) -> std::path::PathBuf {
     out
 }
 
+fn pages(app: &Path, source: &str, route: &str) -> [String; 2] {
+    app_at(app, source);
+    [false, true].map(|dev| fs::read_to_string(publish(app, dev).join(route)).unwrap())
+}
+
+fn release(source: &str, route: &str) -> String {
+    let app = tempfile::tempdir().unwrap();
+    app_at(app.path(), source);
+    fs::read_to_string(publish(app.path(), false).join(route)).unwrap()
+}
+
 fn pane<'a>(html: &'a str, test_id: &str) -> &'a str {
     let test = format!("data-testid=\"{test_id}\"");
     let index = html.find(&test).expect(&test);
@@ -37,10 +48,7 @@ fn declared_split_has_separate_top_markup() {
     let temp = tempfile::tempdir().unwrap();
     let requested = std::env::var_os("EXACT_DECLARED_SPLIT_SITE").map(std::path::PathBuf::from);
     let directory = requested.as_deref().unwrap_or_else(|| temp.path());
-    app_at(directory, CONTRACT);
-    for development in [false, true] {
-        let out = publish(directory, development);
-        let html = fs::read_to_string(out.join("first/index.html")).unwrap();
+    for html in pages(directory, CONTRACT, "first/index.html") {
         assert_top(&html);
         assert!(
             html.contains("[data-route-top=false]"),
@@ -73,10 +81,7 @@ fn only_inert_ancestors_change_split_scroll_capture() {
     for (site, saved) in [("button press=first", false), ("scroll height=170", true)] {
         let source = CONTRACT.replacen(site, &format!(r#"{site} inert=(label=="updated")"#), 1);
         assert_ne!(source, CONTRACT);
-        let app = tempfile::tempdir().unwrap();
-        app_at(app.path(), &source);
-        let out = publish(app.path(), false);
-        let page = fs::read_to_string(out.join("first/index.html")).unwrap();
+        let page = release(&source, "first/index.html");
         assert_eq!(page.contains("routeScrollers(null,true)"), saved, "{site}");
     }
 }
@@ -92,11 +97,8 @@ fn declared_split_byte_record() {
     assert_eq!(CONTRACT.matches(width).count(), 1);
     let comparable = CONTRACT.replacen(modal, "", 1);
     fixture(directory, "price-split", &comparable);
-    fixture(
-        directory,
-        "price-unsplit",
-        &comparable.replacen(width, "", 1),
-    );
+    let unsplit = comparable.replacen(width, "", 1);
+    fixture(directory, "price-unsplit", &unsplit);
 
     let measured = measure(directory, "");
     if requested.is_some() {
@@ -705,10 +707,7 @@ fn law(rows: usize, scroll: bool, tabs: bool) -> String {
 #[test]
 #[should_panic(expected = "cold list carries the non-top fact")]
 fn seeded_split_covered_list_cannot_be_top() {
-    let temp = tempfile::tempdir().unwrap();
-    app_at(temp.path(), CONTRACT);
-    let out = publish(temp.path(), false);
-    let html = fs::read_to_string(out.join("first/index.html")).unwrap();
+    let html = release(CONTRACT, "first/index.html");
     assert_top(&html);
     let list = pane(&html, "list");
     let anchor = "data-route-top=\"false\"";
@@ -754,9 +753,11 @@ fn assert_width_refused(source: &str) {
             result.exit_code, 0,
             "a detail's width cannot select split support"
         );
-        assert!(result.findings.iter().any(|finding| finding
-            .message
-            .contains("navigationSplit belongs on the stack's root visit pane")));
+        assert!(result.findings.iter().any(|finding| {
+            finding
+                .message
+                .contains("navigationSplit belongs on the stack's root visit pane")
+        }));
         assert!(!out.exists(), "a refused split publishes nothing");
     }
 }
@@ -764,10 +765,7 @@ fn assert_width_refused(source: &str) {
 #[test]
 fn a_static_split_publishes_its_cold_list() {
     let temp = tempfile::tempdir().unwrap();
-    let app = temp.path();
-    app_at(app, STATIC_SPLIT);
-    for development in [false, true] {
-        let html = fs::read_to_string(publish(app, development).join("detail/index.html")).unwrap();
+    for html in pages(temp.path(), STATIC_SPLIT, "detail/index.html") {
         assert!(pane(&html, "list").contains("data-route-list=\"280\""));
         assert!(html.contains("@media (min-width:900px)"));
     }
@@ -813,10 +811,7 @@ fn published_pushing_list_requires_a_declared_split() {
     for (name, declaration) in [("plain", ""), ("seed", " navigationSplit=320")] {
         let app = temp.path().join(name);
         let source = PUSHING_LIST.replacen(anchor, &format!("{declaration}{anchor}"), 1);
-        app_at(&app, &source);
-        for development in [false, true] {
-            let out = publish(&app, development);
-            let html = fs::read_to_string(out.join("detail/index.html")).unwrap();
+        for html in pages(&app, &source, "detail/index.html") {
             let split = !declaration.is_empty();
             assert_eq!(has_published_split(&html), (split, split), "{name}");
         }
@@ -843,10 +838,7 @@ fn cold_form_uses_the_visited_routes_width_and_first_detent() {
         by_url = by_url.replace(from, to);
     }
     for (key, source) in [("id", &source), ("url", &by_url)] {
-        let app = temp.path().join(key);
-        app_at(&app, source);
-        for dev in [false, true] {
-            let html = fs::read_to_string(publish(&app, dev).join("sheet/index.html")).unwrap();
+        for html in pages(&temp.path().join(key), source, "sheet/index.html") {
             let sheet = pane(&html, "sheet");
             assert!(
                 sheet.contains(r#"data-sheet-placement="leading""#),
@@ -865,7 +857,6 @@ fn cold_form_uses_the_visited_routes_width_and_first_detent() {
 
 #[test]
 fn declared_sheets_use_the_dialog_backdrop() {
-    let temp = tempfile::tempdir().unwrap();
     let dialogs = CONTRACT
         .replace(r#"sheet "/sheet""#, r#"sheet "/sheet" modal"#)
         .replace(r#" navigationPresentation="modal""#, "");
@@ -874,9 +865,7 @@ fn declared_sheets_use_the_dialog_backdrop() {
         r#"testId="sheet" navigationPresentation=(label == "updated" ? "modal" : "")"#,
     );
     for (name, source) in [("mixed", mixed), ("dialogs", dialogs)] {
-        let app = temp.path().join(name);
-        app_at(&app, &source);
-        let page = fs::read_to_string(publish(&app, false).join("index.html")).unwrap();
+        let page = release(&source, "index.html");
         assert!(page.contains("dialog[data-route-sheet]::backdrop"));
         assert_eq!(page.contains(":has(>[data-route-modal]"), name == "mixed");
     }
@@ -904,17 +893,14 @@ fn only_the_sheet_route_can_replace_its_column_attributes() {
     }
     assert!(exact_static_web::check_source(&entry, &column).is_empty());
     let plain = CONTRACT.replace(r#" navigationPresentation="modal""#, "");
-    for (name, source) in [("column", column), ("plain", plain)] {
-        let app = temp.path().join(name);
-        app_at(&app, &source);
-        let page = fs::read_to_string(publish(&app, false).join("index.html")).unwrap();
+    for source in [column, plain] {
+        let page = release(&source, "index.html");
         assert!(!page.contains("routeSheet") && !page.contains("data-sheet-resize"));
     }
 }
 
 #[test]
 fn placed_sheet_without_a_width_uses_local_insets() {
-    let temp = tempfile::tempdir().unwrap();
     let source = CONTRACT
         .replace(
             r#"sheet "/sheet""#,
@@ -924,8 +910,7 @@ fn placed_sheet_without_a_width_uses_local_insets() {
             r#"testId="sheet-heading""#,
             r#"testId="sheet-heading" padding-top="var(--exact-safe-area-inset-top)""#,
         );
-    app_at(temp.path(), &source);
-    let html = fs::read_to_string(publish(temp.path(), false).join("sheet/index.html")).unwrap();
+    let html = release(&source, "sheet/index.html");
     let local = html
         .contains("[data-sheet-placement],[navigationdetent])){--exact-safe-area-inset-top:0px");
     let fallback = html.contains("var(--sheet-width,35rem)");
@@ -952,11 +937,8 @@ fn sheet_local_insets_require_both_a_detent_and_a_reader() {
                 source = source.replace(r#"testId="sheet-heading""#,
                     r#"testId="sheet-heading" padding-top="var(--exact-safe-area-corners-inset-top)" padding-left="var(--exact-safe-area-inset-start)""#);
             }
-            fixture(temp.path(), &name, &source);
-            for mode in ["dev", "release"] {
-                let html =
-                    fs::read_to_string(temp.path().join(&name).join(mode).join("sheet/index.html"))
-                        .unwrap();
+            let app = temp.path().join(name);
+            for html in pages(&app, &source, "sheet/index.html") {
                 let alias = "--exact-safe-area-corners-inset-top:var(--exact-safe-area-inset-top)";
                 assert_eq!(
                     html.matches(alias).count(),
@@ -979,22 +961,20 @@ fn sheet_local_insets_require_both_a_detent_and_a_reader() {
     }
 }
 
-#[test]
-fn font_size_alone_establishes_a_split_container() {
+fn first_pages(name: &str, source: &str) -> [String; 2] {
     let temp = tempfile::tempdir().unwrap();
     let requested = std::env::var_os("EXACT_DECLARED_SPLIT_SITE").map(std::path::PathBuf::from);
-    let directory = requested
-        .as_deref()
-        .unwrap_or_else(|| temp.path())
-        .join("font");
+    let root = requested.as_deref().unwrap_or_else(|| temp.path());
+    pages(&root.join(name), source, "first/index.html")
+}
+
+#[test]
+fn font_size_alone_establishes_a_split_container() {
     let source = CONTRACT.replace(
         r#"text "Detail extent" height=900 min-height=900"#,
         r#"text "東京駅" font-size="clamp(28px, 15cqw, 96px)" testId="word""#,
     );
-    app_at(&directory, &source);
-    for development in [false, true] {
-        let out = publish(&directory, development);
-        let html = fs::read_to_string(out.join("first/index.html")).unwrap();
+    for html in first_pages("font", &source) {
         assert!(html.contains("15cqw"));
         assert!(html.contains("container-type:inline-size"));
     }
@@ -1002,17 +982,8 @@ fn font_size_alone_establishes_a_split_container() {
 
 #[test]
 fn container_units_use_the_open_split_column() {
-    let temp = tempfile::tempdir().unwrap();
-    let requested = std::env::var_os("EXACT_DECLARED_SPLIT_SITE").map(std::path::PathBuf::from);
-    let directory = requested
-        .as_deref()
-        .unwrap_or_else(|| temp.path())
-        .join("container");
     let source=CONTRACT.replace("            scroll height=170", "            column width=\"50cqw\" height=\"calc(10cqh - env(safe-area-inset-top) / 2)\" testId=`photo-${visit.name}`\n            scroll height=170");
-    app_at(&directory, &source);
-    for development in [false, true] {
-        let out = publish(&directory, development);
-        let html = fs::read_to_string(out.join("first/index.html")).unwrap();
+    for html in first_pages("container", &source) {
         assert!(html.contains("50cqw") && html.contains("10cqh"));
         assert!(
             html.contains("container-type:inline-size"),

@@ -5,7 +5,41 @@ import { once } from '../support/differential.mjs';
 
 const profiles = ['dev', 'release'];
 
-export function declaredSplitWorkTests({ test, fixtures, serve, site, frames, resizeAndPaint }) {
+export function declaredSplitWorkTests({ test, fixtures, serve, site, frames, resizeAndPaint, homeTest }) {
+  for (const count of [1, 2]) homeTest('', 980, `keeps a wheel movement before Back commits (${count})`, async page => {
+    await page.getByTestId('first-link').click();
+    await frames(page);
+    const key = await page.evaluate(() => navigation.currentEntry.key);
+    const pane = page.getByTestId('pane-first').getByTestId('detail-scroll');
+    await pane.evaluate(node => { node.scrollTop = 210; });
+    await page.getByTestId('more').click();
+    await frames(page);
+    if (count === 2) {
+      await page.getByTestId('first-link').click();
+      await frames(page);
+    }
+    const resume = await page.evaluateHandle(() => {
+      const hold = Promise.withResolvers();
+      navigation.addEventListener('navigate', event => {
+        event.intercept({ precommitHandler: () => hold.promise });
+      }, { once: true });
+      return () => hold.resolve();
+    });
+    const back = () => page.locator('[data-route-top=true]').getByTestId('back').evaluate(node => node.click());
+    await back();
+    await page.waitForFunction(() => navigation.transition?.navigationType === 'traverse');
+    if (count === 2) await back();
+    await pane.evaluate(node => {
+      node.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+      node.scrollTop = 330;
+    });
+    await resume.evaluate(commit => commit());
+    await page.waitForFunction(key => navigation.currentEntry.key === key, key);
+    await frames(page);
+    assert.equal(new URL(page.url()).pathname, '/first');
+    assert.equal(await pane.evaluate(node => node.scrollTop), 330);
+  });
+
   async function tabResetWork(browser, rows, width, profile, seed = false) {
     const name = 'retained-tab-' + rows;
     await fixtures(name);
