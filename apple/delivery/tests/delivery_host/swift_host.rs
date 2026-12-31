@@ -129,7 +129,15 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     let swift_host = dir.join("DeliveryHost.swift");
     fs::write(
         &swift_host,
-        source.replace("exact_delivery_report_unhealthy(", "reportWithReopenFault("),
+        source
+            .replace("exact_delivery_report_unhealthy(", "reportWithReopenFault(")
+            .replace("810...990", "1...1")
+            .replace("NWPathMonitor()", "TestPath()")
+            .replace(
+                "ProcessInfo.processInfo.isLowPowerModeEnabled",
+                "path.lowPower",
+            )
+            + SCHEDULE_TEST,
     )
     .unwrap();
     let cache = manifest.join("../../target/swift-cache");
@@ -209,8 +217,8 @@ fn seeded_swift_host_mutations_are_refused() {
     for (name, from, to, refused) in [
         (
             "deinit_waits_on_its_queue",
-            "  deinit {\n",
-            "  deinit {\n    close()\n",
+            "  deinit {\n    cancelGate.cancelAll()",
+            "  deinit {\n    close()\n    cancelGate.cancelAll()",
             None,
         ),
         (
@@ -299,6 +307,54 @@ fn seeded_swift_host_mutations_are_refused() {
     }
 }
 
+// Keep network and power changes local to this launch, even on an offline test machine.
+const SCHEDULE_TEST: &str = r#"
+private final class TestPath {
+  enum Status { case satisfied, unsatisfied }
+  var status = Status.satisfied
+  var lowPower = false
+  var pathUpdateHandler: ((TestPath) -> Void)?
+  func start(queue: DispatchQueue) { pathUpdateHandler?(self) }
+  func cancel() {}
+}
+
+extension MacDeliverySchedule {
+  static func verifySchedule() -> Bool {
+    let queue = DispatchQueue(label: "Schedule test")
+    let calls = Box()
+    let schedule = queue.sync {
+      let schedule = MacDeliverySchedule(queue: queue) { calls.sequence += 1 }
+      schedule.timer.setEventHandler {}
+      return schedule
+    }
+    func wake() {
+      NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+    }
+    return withExtendedLifetime(schedule) {
+      queue.sync {
+        schedule.path.status = .unsatisfied
+        schedule.path.pathUpdateHandler?(schedule.path)
+      }
+      wake()
+      guard queue.sync(execute: { calls.sequence == 1 }) else { return false }
+      queue.sync {
+        schedule.path.lowPower = true
+        schedule.path.status = .satisfied
+        schedule.path.pathUpdateHandler?(schedule.path)
+      }
+      wake()
+      guard queue.sync(execute: { calls.sequence == 1 }) else { return false }
+      queue.sync { schedule.path.lowPower = false }
+      NotificationCenter.default.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+      guard queue.sync(execute: { calls.sequence == 2 }) else { return false }
+      wake()
+      return queue.sync { calls.sequence == 3 }
+    }
+  }
+}
+func verifySchedule() -> Bool { MacDeliverySchedule.verifySchedule() }
+"#;
+
 /// Drives the Swift host through the C ABI: forged and redirected updates refused, the
 /// post-first-pixel origin check streaming v2, a failed plan read falling back, deinit on the
 /// host's own queue, and two crash marks (one through a handle retained past close) rolling back.
@@ -351,12 +407,13 @@ public func exactSwiftVerifyDelivery(
   _ nowSec: UInt64,
   _ outPtr: UnsafeMutablePointer<UInt8>, _ outCap: Int
 ) -> Int {
+  guard verifySchedule() else { return -87 }
   let cfg = Data(bytes: cfgPtr, count: cfgLen)
   let urlStr = String(decoding: UnsafeBufferPointer(start: urlPtr, count: urlLen), as: UTF8.self)
   let redirStr = String(decoding: UnsafeBufferPointer(start: redirPtr, count: redirLen), as: UTF8.self)
   let forged = Data(bytes: forgedPtr, count: forgedLen)
   guard let url = URL(string: urlStr), let redir = URL(string: redirStr),
-    let host1 = try? DeliveryHost(configJSON: cfg, origin: url)
+    let host1 = try? DeliveryHost(configJSON: cfg, origin: url.deletingLastPathComponent().appendingPathComponent("live.json"))
   else { return -1 }
   do { try host1.applyUpdate(bundleJSON: forged, nowUnixSeconds: nowSec); host1.close(); return -2 } catch {
     if !error.localizedDescription.contains("InsufficientSignatures") { host1.close(); return -22 }
@@ -372,16 +429,20 @@ public func exactSwiftVerifyDelivery(
     _ = try? host1.fetchAndApplyUpdateSync(from: base.appendingPathComponent("absent"), nowUnixSeconds: nowSec)
     guard host1.refusal() == ("content", 2) else { return -84 }
   #endif
-  // First pixel starts one background check of the configured origin, which streams v2.
-  let box = Box()
+  // The origin publishes v2 after the initial check. Keep the same launch open.
+  let missing = DispatchSemaphore(value: 0)
   let updated = DispatchSemaphore(value: 0)
   host1.onUpdate = { result in
-    if case .success(let sequence) = result { box.sequence = sequence }
-    updated.signal()
+    switch result {
+    case .failure: missing.signal()
+    case .success(2): updated.signal()
+    default: break
+    }
   }
   host1.notifyFirstPixelAndScheduleHealth()
   host1.notifyFirstPixelAndScheduleHealth()
-  guard updated.wait(timeout: .now() + 20) == .success, box.sequence == 2 else { host1.close(); return -3 }
+  guard missing.wait(timeout: .now() + 20) == .success else { host1.close(); return -3 }
+  guard updated.wait(timeout: .now() + 10) == .success else { host1.close(); return -86 }
   #if EXACT_UPDATE_REFUSALS
     guard host1.refusal() == ("", 0) else { return -85 }
   #endif
@@ -429,6 +490,7 @@ public func exactSwiftVerifyDelivery(
   // Releasing the last reference from a block on the host's own queue must not wait on it.
   let released = DispatchSemaphore(value: 0)
   // Only `box` and that block hold the host, so the block's end runs deinit on the queue.
+  let box = Box()
   box.host = try? DeliveryHost(configJSON: cfg)
   guard (try? box.host?.suspend()) != nil else { return -7 }
   box.host?.onError = { _ in
