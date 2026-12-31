@@ -726,14 +726,7 @@ pub(super) fn link(
             app_code,
             app_code_loaded: app_code && simulator && development,
             app_services: own.config.app_services,
-            app_group: manifest
-                .json
-                .pointer("/host/ios/appGroups/0")
-                .and_then(|v| {
-                    v.as_str()
-                        .or_else(|| v.get("id").and_then(|id| id.as_str()))
-                })
-                .map(str::to_owned),
+            app_group: swift_hooks::app_group_id(&manifest.json),
             secret_unlocks: own.config.app_secrets && own.packages.local_auth(),
             rust_queries: own.config.queries.is_some(),
             app_http,

@@ -1,6 +1,9 @@
 //! A bottom bar and its scroller share a layout parent, even inside a sheet.
 use super::*;
-use exact_core::scene_delta::{PendingChange, ReaderProjection};
+#[cfg(exact_native)]
+use exact_core::scene_delta::PendingChange;
+use exact_core::scene_delta::ReaderProjection;
+#[cfg(exact_native)]
 use exact_scene::ScrollPolicy;
 
 fn bar<R>(row: &TextNode, read: impl FnOnce(&str, f32) -> R) -> Option<R> {
@@ -22,16 +25,11 @@ fn siblings(reader: &ReaderProjection, row: &TextNode) -> impl Iterator<Item = S
     (0..order.len()).filter_map(move |i| order.get(i).filter(|&s| s != id))
 }
 
-/// Fold the reservation into the same row as explicit margins. Overlapping
-/// bars occupy one band. Only the document needs the gap after its last row.
-pub(super) fn reserve(
-    reader: &ReaderProjection,
-    port: &TextNode,
-    node: u32,
-    sides: &mut exact_scene::Sides,
-) {
+/// Overlapping bars occupy one band. Only the document needs the gap after
+/// its last row, so measure the content and indicator reservations separately.
+pub(crate) fn reservation(reader: &ReaderProjection, port: &TextNode) -> (f32, f32) {
     let Some(id) = port.properties.string(StringProperty::Id) else {
-        return;
+        return (0., 0.);
     };
     let (mut content, mut track) = (0f32, 0f32);
     for slot in siblings(reader, port) {
@@ -53,6 +51,17 @@ pub(super) fn reserve(
             });
         });
     }
+    (content, track)
+}
+
+#[cfg(exact_native)]
+pub(super) fn reserve(
+    reader: &ReaderProjection,
+    port: &TextNode,
+    node: u32,
+    sides: &mut exact_scene::Sides,
+) {
+    let (content, track) = reservation(reader, port);
     if track > 0. {
         let (policy, _) = sides.scroll_policies.entry(node.into()).or_insert_with(|| {
             (
@@ -70,6 +79,7 @@ pub(super) fn reserve(
 
 /// A mounted bar can change targets without moving either port. A former
 /// target still has a policy in the last scene, even if it has no margins.
+#[cfg(exact_native)]
 pub(crate) fn refresh(
     reader: &ReaderProjection,
     numbers: &NodeNumbers,

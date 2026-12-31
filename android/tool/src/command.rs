@@ -114,6 +114,8 @@ fn command(args: Vec<OsString>) -> Result<()> {
             println!("keeps_secrets={}", u8::from(info.services.secrets));
             println!("uses_files={}", u8::from(info.services.files));
             println!("has_background={}", u8::from(info.services.background));
+            println!("uses_sockets={}", u8::from(info.services.sockets));
+            println!("uses_transfers={}", u8::from(info.services.transfers));
         }
         [command, app_dir, work_dir, target, api_level, mode, out_so, rest @ ..]
             if command == "build-app-code" =>

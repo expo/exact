@@ -360,8 +360,9 @@ fn compiled_library_answers_background_task_and_live_activity_press_without_ibex
 #[cfg(exact_app_http)]
 #[test]
 fn compiled_live_activity_press_sends_granted_http_and_refuses_ungranted() {
-    type Complete =
-        unsafe extern "C" fn(*mut c_void, u64, bool, u16, *const u8, usize, *const u8, usize);
+    type OnEvent = unsafe extern "C" fn(*mut c_void, u64, u8, u16, *const u8, usize, u64);
+    const HEAD: u8 = 1;
+    const CHUNK: u8 = 2;
     type Release = unsafe extern "C" fn(*mut c_void);
 
     #[derive(Default)]
@@ -392,12 +393,12 @@ fn compiled_live_activity_press_sends_granted_http_and_refuses_ungranted() {
 
     struct StubPool {
         ctx: *mut c_void,
-        deliver: Complete,
+        deliver: OnEvent,
         done: Release,
     }
     unsafe extern "C" fn open_pool(
         ctx: *mut c_void,
-        deliver: Complete,
+        deliver: OnEvent,
         done: Release,
     ) -> *mut c_void {
         Box::into_raw(Box::new(StubPool { ctx, deliver, done })).cast()
@@ -405,26 +406,32 @@ fn compiled_live_activity_press_sends_granted_http_and_refuses_ungranted() {
     unsafe extern "C" fn start_hop(
         pool: *mut c_void,
         id: u64,
-        _url: *const u8,
-        _url_len: usize,
-        _req: *const u8,
-        _req_len: usize,
-        _flags: u8,
+        _head: *const u8,
+        _head_len: usize,
+        _body_kind: u8,
+        _body: *const u8,
+        _body_len: usize,
+        _body_start: u64,
+        _body_size: i64,
+        _dest_kind: u8,
+        _dest: *const u8,
+        _dest_len: usize,
+        _timeout_kind: u8,
         _timeout_ms: u64,
     ) {
         let p = &*(pool as *const StubPool);
         let body = b"ok-from-press";
-        let headers: &[u8] = &[];
-        (p.deliver)(
-            p.ctx,
-            id,
-            true,
-            200,
-            headers.as_ptr(),
-            headers.len(),
-            body.as_ptr(),
-            body.len(),
-        );
+        (p.deliver)(p.ctx, id, HEAD, 200, std::ptr::null(), 0, 0);
+        (p.deliver)(p.ctx, id, CHUNK, 0, body.as_ptr(), body.len(), 1);
+    }
+    unsafe extern "C" fn read_next(_pool: *mut c_void, _id: u64) {}
+    unsafe extern "C" fn push_body(
+        _pool: *mut c_void,
+        _id: u64,
+        _bytes: *const u8,
+        _len: usize,
+        _eof: bool,
+    ) {
     }
     unsafe extern "C" fn cancel_hop(_pool: *mut c_void, _id: u64) {}
     unsafe extern "C" fn close_pool(pool: *mut c_void) {
@@ -446,6 +453,8 @@ fn compiled_live_activity_press_sends_granted_http_and_refuses_ungranted() {
     let http_hooks = ExactAppleHttpHooks {
         open: open_pool,
         start: start_hop,
+        read_next,
+        push_body,
         cancel: cancel_hop,
         close: close_pool,
     };

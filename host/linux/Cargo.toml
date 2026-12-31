@@ -47,6 +47,7 @@ exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-library-session = { path = "../../app-library/session", optional = true }
 exact-service-http = { path = "../../services/http", optional = true }
+exact-service-sockets = { path = "../../services/sockets", optional = true }
 exact-service-secrets = { path = "../../services/secrets", optional = true }
 sha2 = { version = "0.10", optional = true }
 exact-js-value = { path = "../../js/value", optional = true }
@@ -320,8 +321,18 @@ plant-trial = ["world-trial"]
 script-worker = ["dep:base64", "dep:exact-js-ibex", "dep:exact-service-http"]
 # Compiled app code (`app.rs`, `app.c`) loaded as a shared library (LLP 1279).
 app-code = ["dep:exact-library-session", "dep:sha2", "exact-linux-api?/app-code"]
-# Outbound HTTP for compiled app code under `net.fetch` grants, without a JavaScript engine.
-app-code-http = ["app-code", "exact-library-session/http", "dep:exact-service-http"]
+# Outbound HTTP, background transfers, and WebSockets for compiled app code (zero JS engine).
+app-code-http = [
+    "app-code",
+    "exact-library-session/http",
+    "exact-library-session/sockets",
+    "dep:exact-service-http",
+    "dep:exact-service-sockets",
+    "dep:ring",
+    "dep:rustls",
+    "dep:rustls-platform-verifier",
+    "dep:url",
+]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
 app-code-direct = ["app-code", "script-worker", "exact-js-ibex/direct", "exact-linux-api?/script-app-code"]
 # Send what app.ts asks of `exact:http` (LLP 1209.001 D1).

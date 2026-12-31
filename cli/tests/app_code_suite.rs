@@ -16,6 +16,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "app_code_suite_services.rs"]
+mod services;
+
 const SUITE_LANGUAGES: &[&str] = &[
     "ts", "rust", "c", "cpp", "zig", "laser", "blood", "swift", "kotlin",
 ];
@@ -178,47 +181,6 @@ fn assert_all_tests_passed(env: &exact_op::Envelope, label: &str) {
 #[test]
 fn capability_suite_matches_table_and_has_no_missing_or_orphan_programs() {
     check_suite_layout(&suite_root()).expect("suite layout matches capabilities.toml");
-}
-
-#[test]
-fn seeded_suite_completeness_refuses_missing_and_orphan_programs() {
-    let copy_suite = || {
-        let tmp = tempfile::tempdir().unwrap();
-        for cap in capabilities::CAPABILITIES.iter().filter(|c| c.suite) {
-            let dst = tmp.path().join(cap.id);
-            fs::create_dir_all(&dst).unwrap();
-            let src = suite_root().join(cap.id);
-            for name in SHARED_FILES {
-                fs::copy(src.join(name), dst.join(name)).unwrap();
-            }
-            for &lang in SUITE_LANGUAGES {
-                let file = lang_file(lang);
-                fs::copy(src.join(file), dst.join(file)).unwrap();
-            }
-        }
-        tmp
-    };
-
-    // Seed 1: missing program for a table cell.
-    let missing = copy_suite();
-    fs::remove_file(missing.path().join("resource/app.c")).unwrap();
-    let err = check_suite_layout(missing.path()).unwrap_err();
-    assert!(err.contains("resource") && err.contains("app.c"), "{err}");
-
-    // Seed 2: orphan program with no cell in the table.
-    let orphan = copy_suite();
-    fs::write(orphan.path().join("resource/app.py"), "# orphan\n").unwrap();
-    let err = check_suite_layout(orphan.path()).unwrap_err();
-    assert!(
-        err.contains("app.py") && err.contains("no matching cell"),
-        "{err}"
-    );
-
-    // Seed 3: orphan capability folder with no suite = true row.
-    let extra = copy_suite();
-    fs::create_dir_all(extra.path().join("unknown_cap")).unwrap();
-    let err = check_suite_layout(extra.path()).unwrap_err();
-    assert!(err.contains("unknown_cap"), "{err}");
 }
 
 pub(crate) fn run_suite_for_languages(requested: &[&str]) {
@@ -440,6 +402,10 @@ fn seeded_mistakes_fail_each_suite_row() {
             "`${idSum}:0:ok`",
         ),
     ];
+    assert_seeded_mistakes_caught(cases);
+}
+
+fn assert_seeded_mistakes_caught(cases: &[(&str, &str, &str, &str)]) {
     for &(cap, lang, from, to) in cases {
         let file_name = lang_file(lang);
         if exact_library_build::Language::ALL
