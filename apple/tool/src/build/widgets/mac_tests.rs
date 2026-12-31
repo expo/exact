@@ -149,6 +149,7 @@ fn mac_static_widget_needs_no_app_intent_sources_or_metadata() {
     let dir = tempfile::tempdir().unwrap();
     let (args, choices) = static_widget(dir.path());
     assert!(!choices);
+    assert!(!args.iter().any(|arg| arg.ends_with("WidgetProgress.swift")));
     assert!(!args.iter().any(|arg| arg.ends_with("WidgetChoices.swift")
         || arg.ends_with("WidgetRows.swift")
         || arg.ends_with(".swiftconstvalues")));

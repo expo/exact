@@ -416,7 +416,7 @@ component FastActivity
     view slot="compactTrailing"
       link `${left} h` href="/fast" font-size=10 line-height=12px
     view slot="minimal"
-      text "m"
+      progress value=left max=4 width=58 height=58 border-radius="50%" aria-label="Fast"
     view slot="expanded"
       view slot="leading"
         button name="stop" value=(note ?? "none") font-size=10 line-height=12px
@@ -589,6 +589,7 @@ fn the_extension_knows_the_shape_and_the_public_placements_of_an_activity() {
 #[cfg(target_os = "macos")]
 const PROBE: &str = r##"
 import UIKit
+import SwiftUI
 @main struct Probe {
   static func main() {
     let plan = try! Data(contentsOf: URL(fileURLWithPath: "\(plans)/fast.plan"))
@@ -602,6 +603,20 @@ import UIKit
       }
     }
     precondition(drawing.items(CGSize(width: 190, height: 200))![0].frame.width == 190)
+    let ring = try! widgetFrame(
+      plan: plan, props: #"{"note":"Eat","left":1}"#, size: CGSize(width: 58, height: 58),
+      body: 17, date: Date(), place: 3).last!
+    precondition(ring.name == "Fast" && ring.frame.size == CGSize(width: 58, height: 58))
+    let image = ImageRenderer(content: WidgetItemView(item: ring, date: Date())).cgImage!
+    let canvas = CGContext(data: nil, width: 58, height: 58, bitsPerComponent: 8, bytesPerRow: 58,
+      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)!
+    canvas.draw(image, in: ring.frame)
+    let pixels = canvas.data!.assumingMemoryBound(to: UInt8.self)
+    let top = (0..<58 * 14).filter { pixels[$0] > 0 }.count
+    let bottom = (44 * 58..<58 * 58).filter { pixels[$0] > 0 }.count
+    if top == 0 || bottom == 0 || pixels[29 * 58 + 29] != 0 {
+      print("Expected a ring, saw \(top) and \(bottom) pixels, center \(pixels[29 * 58 + 29])")
+    }
     draw("card", nil, nil)
     var intent = Choices_card()
     intent.choice_note = .v_c2_b0C
@@ -636,7 +651,7 @@ import UIKit
           line += " \(picture.symbol ? "symbol" : "picture") \(picture.source) \(light)"
           line += " fit \(picture.style?.fit ?? 0) '\(item.name)'"
         }
-        if let progress = item.progress { line += " done \(progress)" }
+        if let progress = item.progress { line += " done \(progress.fraction)" }
         print(line + (item.heading ? " heading" : "") + (item.hidden ? " hidden" : ""))
       }
     } catch {
