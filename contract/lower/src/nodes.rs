@@ -466,7 +466,7 @@ impl Lowerer<'_> {
         };
         let expanded = boxed.as_deref().unwrap_or(expanded);
         if let Some(a) = (boxed.iter().flatten()).find(|a| a.name == "transform") {
-            self.note_transform(&a.value, a.span);
+            self.note_transform(&a.value, a.span, *span);
         }
         self.check_svg(tag, parent_tag, expanded)?;
         let vertical =
@@ -1185,7 +1185,15 @@ impl Lowerer<'_> {
                 }
             }
         }
-        self.data_row(tag, expanded, scope, locals, &mut bindings, &mut origins);
+        self.data_row(
+            tag,
+            expanded,
+            class_len,
+            scope,
+            locals,
+            &mut bindings,
+            &mut origins,
+        );
         // Two bindings for one row — a style's and the node's own, a
         // tag's fixed row and an attribute — the last one wins.
         let competing = crate::class::dedup_bindings(

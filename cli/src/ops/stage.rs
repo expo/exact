@@ -48,13 +48,12 @@ impl Surfaces {
     }
 }
 
-/// Checks compiled app code (`app.rs`, `app.c`, refusing `app.swift`/`app.kt` and unsupported
-/// combinations) for a desktop host. Shared by Linux and Windows.
+/// Checks compiled app code for a desktop host, refusing `app.swift` and `app.kt`. Shared by
+/// Linux and Windows.
 pub(super) fn check_app_code(
     root: &Path,
     host: exact_library_build::Host,
     plan: &exact_plan::Plan,
-    collection: bool,
 ) -> Result<Option<exact_library_build::DesktopAppCode>, String> {
     let manifest = match std::fs::read(root.join("app.json")) {
         Ok(raw) => serde_json::from_slice::<serde_json::Value>(&raw)
@@ -62,13 +61,7 @@ pub(super) fn check_app_code(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
         Err(e) => return Err(format!("app.json: {e}")),
     };
-    exact_library_build::check_desktop(
-        root,
-        host,
-        &manifest,
-        &exact_core_plan::app_sources(plan),
-        collection,
-    )
+    exact_library_build::check_desktop(root, host, &manifest, &exact_core_plan::app_sources(plan))
 }
 
 /// Builds `app.rs` or `app.c` into the desktop shared library at `out_lib`, returning watched

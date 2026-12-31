@@ -658,6 +658,7 @@ fn a_hyphenated_name_no_built_in_has_says_so_before_the_module_note() {
 
 #[test]
 fn the_host_commands_are_listed_and_answer_by_name() {
+    assert!(stdout(&vocab(&["cancelClose"])).contains("beforeunload"));
     let all = stdout(&vocab(&["--all"]));
     assert!(all.contains("host commands ("), "{all}");
     assert!(all.contains("setRootFontSize"), "{all}");
@@ -1092,7 +1093,8 @@ fn placeholder_answers_with_its_block() {
     for name in ["::placeholder", "placeholder-color"] {
         let out = stdout(&vocab(&[name]));
         assert!(out.contains("::placeholder (a concept)"), "{name}: {out}");
-        assert!(out.contains("admits `color` alone"), "{name}: {out}");
+        assert!(out.contains("font-size=16"), "{name}: {out}");
+        assert!(out.contains("across modes and platforms"), "{name}: {out}");
         assert!(!out.contains("native module"), "{name}: {out}");
     }
     let all: Value = serde_json::from_str(&stdout(&vocab(&["--json"]))).unwrap();

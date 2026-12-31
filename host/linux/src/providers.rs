@@ -152,6 +152,8 @@ pub(crate) mod login;
 mod nearby;
 #[cfg(feature = "notifications")]
 pub(crate) mod notifications;
+#[cfg(feature = "notifications")]
+pub use notifications::allowed;
 #[cfg(all(test, feature = "notifications"))]
 mod portal_tests;
 #[cfg(feature = "reminders")]
@@ -179,6 +181,8 @@ struct Export {
     /// The fields that hold bytes.
     bytes: Vec<String>,
     present: bool,
+    /// The call is admitted only while the window is in front.
+    in_front: bool,
     /// The window reads and writes the clipboard. Nothing shows, so it holds no presentation's place.
     reads_clipboard: bool,
     result: Shape,
@@ -623,9 +627,11 @@ impl Services {
         Ok(supervisor)
     }
 
+    /// Whether a call works only while the window is in front. A view command reaches its view
+    /// only then.
     #[cfg(feature = "providers")]
-    pub(crate) fn commands_views(&self) -> bool {
-        !self.methods.is_empty()
+    pub(crate) fn needs_focus(&self) -> bool {
+        !self.methods.is_empty() || self.gate.exports.values().any(|export| export.in_front)
     }
 
     /// The numbers that the app puts on its icon, oldest first.
@@ -752,6 +758,7 @@ impl Services {
                         // The number on the icon needs the main thread only where the toolkit shows it.
                         present: op.affinity == ExecutionAffinity::Main
                             && *package != NOTIFICATIONS,
+                        in_front: op.requires_foreground,
                         reads_clipboard: target == Target::Linux
                             && *package == clipboard::PACKAGE_ID,
                         result: Shape::from_plan(plan, result.ty)?,

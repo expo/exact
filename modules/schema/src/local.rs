@@ -713,7 +713,6 @@ impl ModuleSchema {
             return Some(reason);
         }
         Some(match slice {
-            "status" | "permission" => "Use iOS, macOS, Android or the web to check or request permission. Linux and Windows show a reminder without a prompt.",
             "settings" => "Remove notificationSettings() or use iOS, macOS or Android.",
             "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android, Linux and Windows support it.",
             "badge" => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
@@ -832,6 +831,13 @@ pub const SUBSCRIBE: &str = "subscribePush";
 pub const PUSH_SUBSCRIPTION: &str = "pushSubscription";
 pub const STATUS: &str = "notificationStatus";
 pub const REQUEST_PERMISSION: &str = "requestNotificationPermission";
+
+/// Whether the app that this schema was selected for reads or requests permission.
+pub fn asks_permission(schema: &ModuleSchema) -> bool {
+    let mut calls = schema.operations.iter();
+    calls.any(|op| matches!(&*op.name, STATUS | REQUEST_PERMISSION))
+}
+
 const UNSUBSCRIBE: &str = "unsubscribePush";
 const NOTIFICATION_SETTINGS: &str = "notificationSettings";
 const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
@@ -1104,16 +1110,17 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (vision::PACKAGE_ID | dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
         }
-        (NOTIFICATIONS, "local", SCHEDULE) | (NOTIFICATIONS, "dismiss", CANCEL) => {
+        (NOTIFICATIONS, "local", SCHEDULE)
+        | (NOTIFICATIONS, "dismiss", CANCEL)
+        | (NOTIFICATIONS, "status", STATUS)
+        | (NOTIFICATIONS, "permission", REQUEST_PERMISSION) => {
             matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
         (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE | PUSH_SUBSCRIPTION) => {
             matches!(target, "ios" | "android")
         }
         (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
-        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS)
-        | (NOTIFICATIONS, "status", STATUS)
-        | (NOTIFICATIONS, "permission", REQUEST_PERMISSION) => {
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => {
             matches!(target, "ios" | "macos" | "android")
         }
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {

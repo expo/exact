@@ -267,6 +267,7 @@ paths = [
     "host/linux/src/desktop/updates/live.rs",
     "host/linux/src/desktop/vulkan.rs",
     "host/linux/src/desktop/worker.rs",
+    "host/linux/src/desktop/worker/start.rs",
     "host/linux/src/lib.rs",
     "host/linux/tests",
     "host/linux/trials/gtk/artwork.rs",

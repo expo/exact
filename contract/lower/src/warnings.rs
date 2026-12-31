@@ -51,7 +51,6 @@ mod screens;
 mod scroll_bound;
 mod shared_then;
 mod shared_twice;
-mod signed_out_answer;
 mod sounds;
 mod stale_answer;
 mod states;
@@ -290,7 +289,6 @@ pub(crate) fn with_text_styles(
         // The web publisher refuses such a record.
         surfaces::unknown(checked, &mut out);
     }
-    signed_out_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);
     saved_size::check(checked, &mut out);
     row_motion::check(&root.view, &checked.file.styles, &mut out);

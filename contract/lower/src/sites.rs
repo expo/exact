@@ -282,6 +282,10 @@ pub struct Sites {
     pub compact_group: Option<Span>,
     /// First editable navigation title.
     pub title_editor: Option<Span>,
+    /// First command in the navigation title's menu.
+    pub title_menu: Option<Span>,
+    /// First header with a user arrangement.
+    pub bar_customization: Option<Span>,
     /// First button reserved for a navigation item’s trailing edge or overflow.
     pub bar_placement: Option<Span>,
     /// First priority on a button in the iOS bottom toolbar.
@@ -304,6 +308,10 @@ pub struct Sites {
     pub picker_suggestions: Option<Span>,
     /// First element that says where VoiceOver's touch starts.
     pub activation_point: Option<Span>,
+    /// First element naming drag destinations for VoiceOver.
+    pub drop_points: Option<Span>,
+    /// First element naming drag sources for VoiceOver.
+    pub drag_points: Option<Span>,
     /// First button designated for Magic Tap.
     pub magic_tap: Option<Span>,
     /// First button designated for accessibility Escape.
@@ -336,6 +344,8 @@ pub struct Sites {
     pub button_role: Option<Span>,
     /// First native button that shows a spinner.
     pub button_spinner: Option<Span>,
+    /// First alert with an explicit Quit policy.
+    pub alert_quit: Option<Span>,
     /// First alert with a severity.
     pub severity: Option<Span>,
     /// First picture in an alert.

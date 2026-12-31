@@ -82,11 +82,13 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.view_timeline_inset", VIEW_TIMELINE_HINT),
         ("style.timeline_scope", TIMELINE_HINT),
         ("style.drag_timeline", TIMELINE_HINT),
+        ("value.style.animation", "Use a named keyframes rule. On Android, remove `visibility` from the stops. On iOS and macOS, animate visibility once from visible to hidden on a page box, as in `fadeAway 600ms both`. Remove other animations, `visibility`, `transition` and any `motion(..., then=...)` wait on that box."),
         ("value.style.visibility", VISIBILITY_HINT),
         ("value.style.transition", TRANSITION_HINT),
         ("value.style.rotate_axis", ROTATION_HINT),
         ("value.style.rotate", ROTATION_HINT),
         ("value.style.transform_origin", SCALE_ORIGIN_HINT),
+        ("value.style.transform", "Put the `transform` of an `svg` on a `box` around it. On a `g` or a shape inside the `svg`, write a literal `transform`."),
         ("value.style.control_size", CONTROL_SIZE_HINT),
         ("value.style.shadow_pair", "UIKit draws one alpha shadow per element. To combine filter and text-shadow, put the shadow on an element around it."),
         ("value.style.shadow_clip", "UIKit clips drop-shadow() and text-shadow when overflow is hidden or clip. Keep overflow visible or put the shadow on an element around it."),
@@ -434,7 +436,7 @@ pub(crate) enum Unlinked {
     AccountCollection,
 }
 
-fn links_incoming_calls(plan: &Plan) -> bool {
+pub(crate) fn links_incoming_calls(plan: &Plan) -> bool {
     local::calls(plan)
         .any(|row| modules::provider_interface(plan.str(row.package)) == modules::calls::PACKAGE_ID)
 }
@@ -477,10 +479,10 @@ fn unlinked_providers(
     let calls = local::calls(plan).filter(|row| {
         let id = modules::provider_interface(plan.str(row.package));
         match session {
-            Unlinked::AccountCollection => false,
+            Unlinked::AccountCollection if transport.is_none() => false,
             Unlinked::Drawers => true,
             Unlinked::Collection if unresolved => false,
-            Unlinked::Collection => transport
+            Unlinked::Collection | Unlinked::AccountCollection => transport
                 .is_none_or(|transport| id != modules::calls::PACKAGE_ID && id != transport),
         }
     });

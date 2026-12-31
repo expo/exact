@@ -241,3 +241,50 @@ fn check_service_grants_names_every_missing_grant_and_setting() {
     check_service_grants(dir.path(), &bg_full, Some(Host::Ios)).unwrap();
     check_service_grants(dir.path(), &bg_full, Some(Host::Android)).unwrap();
 }
+
+#[test]
+fn services_need_detects_transfers_ignores_non_src_dirs_and_handles_c_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = serde_json::json!({});
+
+    // Unrelated directory outside `src/` must not trigger service detection.
+    fs::create_dir_all(dir.path().join("other")).unwrap();
+    fs::write(
+        dir.path().join("other/unused.rs"),
+        "fn f() { let _ = exact_app::http::background_download(\"u\", \"p\"); }",
+    )
+    .unwrap();
+    fs::write(dir.path().join("app.rs"), "exact_app::export!(A: ping);\n").unwrap();
+    let need = services_need(dir.path(), &empty);
+    assert!(!need.transfers);
+
+    // Inside `src/`, background transfer calls set `need.transfers`.
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join("src/dl.rs"),
+        "async fn f() { let _ = exact_app::http::forget_background_transfer(\"id\").await; }",
+    )
+    .unwrap();
+    let need = services_need(dir.path(), &empty);
+    assert!(need.transfers);
+
+    // C non-nested block comment: `/* /* */` ends at the first `*/`, so real code after it is seen.
+    let c_dir = tempfile::tempdir().unwrap();
+    fs::write(
+        c_dir.path().join("app.c"),
+        "/* /* */ void f(void) { exact_http_get(\"https://a.test\"); }\n",
+    )
+    .unwrap();
+    let err = check_service_grants(c_dir.path(), &empty, None).unwrap_err();
+    assert!(err.contains("net.fetch"), "{err}");
+
+    // Triple-quoted strings and Rust `cr#"..."#` strings are stripped.
+    assert!(
+        !strip_comments_and_strings_for("let s = cr#\"http::get(\"x\")\"#;", true)
+            .contains("http::get")
+    );
+    assert!(
+        !strip_comments_and_strings_for("let s = \"\"\"http::get(\"x\")\"\"\";", true)
+            .contains("http::get")
+    );
+}

@@ -73,6 +73,12 @@ const OWN: &[Own] = &[
         moved: &[],
     },
     Own {
+        name: "paint",
+        page: "paint",
+        size: [200, 82],
+        moved: &[],
+    },
+    Own {
         name: "button",
         page: "button",
         size: [280, 204],
@@ -214,21 +220,27 @@ fn own(name: &str) -> Option<&'static Own> {
 }
 
 fn list(name: &str) -> Listed {
-    plan_list(plan(name)).unwrap()
+    let (plan, vectors) = plan(name);
+    (with_scene(plan, exact_painted::read).unwrap(), vectors)
 }
 
-fn plan(name: &str) -> exact_plan::Plan {
+/// A page for the engine, and the drawings of its vectors.
+fn plan(name: &str) -> (exact_plan::Plan, Vectors) {
     let path = match own(name) {
         Some(own) => directory("tests/pages").join(own.page),
         None => directory("../../painted/tests/pixels").join(name),
     };
     let app = path.join("app.contract");
-    let plan = if app.exists() {
-        contract::compile_path(&app)
-    } else {
-        contract::compile(&std::fs::read_to_string(path.with_extension("contract")).unwrap())
-    };
-    plan.unwrap()
+    if app.exists() {
+        let plan = contract::compile_path(&app).unwrap();
+        let vectors = vectors(&plan).unwrap();
+        return (plan, vectors);
+    }
+    let page = std::fs::read_to_string(path.with_extension("contract")).unwrap();
+    let vectors = vectors(&contract::compile(&page).unwrap()).unwrap();
+    // The engine here is a Mac app's, which takes no gradient. The drawing has all that is in its `svg`.
+    let page = page.split("        defs:").next().unwrap();
+    (contract::compile(page).unwrap(), vectors)
 }
 
 /// A page's display list, and the drawings of its vectors.
@@ -324,7 +336,7 @@ const CASTS: [(&str, bool, [f32; 3], u32); 14] = [
 ];
 
 fn vectors(plan: &exact_plan::Plan) -> Result<Vectors, String> {
-    let (records, refused) = lower_catalogue(plan, None, Catalogue::Desktop);
+    let (records, refused) = lower_catalogue(plan, None, Catalogue::Uikit);
     if let Some(refused) = refused.first() {
         return Err(format!("{}; fix: {}", refused.what, refused.fix));
     }
@@ -559,6 +571,42 @@ fn every_device_draws_the_stored_picture() {
     });
 }
 
+/// A page whose texts are kept is drawn as the page of all its letters is, the first time and again.
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn a_page_of_kept_texts_is_the_page() {
+    let mut kept = 0;
+    each(all(), |screen, name, scale| {
+        let size = size(name, scale);
+        let listed @ (list, vectors) = &list(name);
+        let page = page(listed, scale);
+        let scrolled = scrolled(name, &page, scale);
+        let whole = screen.draw(size, PAGE, &page, &pictures(), &scrolled);
+        let manner = Manner {
+            scheme: Scheme::Light,
+            scale: scale as f32,
+            by: [0.; 2],
+            looks: &[],
+            lines: &[],
+            colours: Colours::default(),
+        };
+        for _ in 0..2 {
+            let (page, refused) =
+                lower_rest(&list.display, &list.clippers, &named(), vectors, manner);
+            assert_eq!(refused, [""; 0]);
+            kept += page.texts.len();
+            let drawn = screen.draw(size, PAGE, &page, &pictures(), &scrolled);
+            let differing = differing(&drawn, &whole, size[0], 0);
+            if let Some(first) = differing.first() {
+                let count = differing.len();
+                return Err(format!("{count} pixels differ, first at {first:?}"));
+            }
+        }
+        Ok(())
+    });
+    assert!(kept > 0);
+}
+
 /// Coverage is the same number on every device. White over black shows it: that blend has
 /// nothing to round.
 #[test]
@@ -610,6 +658,7 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     frames[0].push(item);
                     frames.swap(0, 1);
                 }
+                Item::Letters(_) => unreachable!("`lower` gives each letter by itself"),
             }
         }
         for items in frames {
@@ -688,8 +737,7 @@ fn a_frame_of_several_pages_is_the_page() {
     let mut count = 0;
     for own in OWN {
         let size = own.size.map(|side| side * 2);
-        let plan = plan(own.name);
-        let vectors = vectors(&plan).unwrap();
+        let (plan, vectors) = plan(own.name);
         with_scene(plan, |scene| {
             let of = |top, apart: &[u32]| {
                 let read = read_part(
@@ -824,10 +872,10 @@ fn each_colour_of_the_platforms_is_the_hosts() {
         lower_rest(&read.display, &read.clippers, &named(), &vectors, manner)
     });
     assert_eq!(refused, [""; 0]);
-    let colours = page.items.iter().map(|item| match item {
-        Item::Quad(index) => page.quads[*index as usize].colour,
-        Item::Glyph(glyph) => glyph.colour,
-        Item::Image(index) => page.images[*index as usize].tint.unwrap(),
+    let colours = page.items.iter().flat_map(|item| match item {
+        Item::Quad(index) => vec![page.quads[*index as usize].colour],
+        Item::Letters(index) => page.texts[*index as usize].letters.colours(),
+        Item::Image(index) => vec![page.images[*index as usize].tint.unwrap()],
         other => panic!("no colour: {other:?}"),
     });
     let mut colours: Vec<_> = colours.map(u32::from_be_bytes).collect();

@@ -3,6 +3,8 @@
   "magic_bytes": [69, 88, 75, 65],
   "version": 1,
   "timeline_version": 2,
+  "exit_address_flag": 128,
+  "exit_address": "With this bit in exit_count, the exit tracks are followed by a u32 byte count and the opaque occurrence address.",
   "max_linear_stops": 64,
   "max_steps": 1024,
   "max_anims": 8,

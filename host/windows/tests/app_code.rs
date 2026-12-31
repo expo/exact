@@ -56,3 +56,8 @@ fn windows_session_runs_app_rs_and_app_c_end_to_end() {
         },
     );
 }
+
+#[test]
+fn windows_app_rs_combines_with_rust_queries() {
+    suite::run_queries_combine(exact_library_build::Host::Windows, "windows");
+}

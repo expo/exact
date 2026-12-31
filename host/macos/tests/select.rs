@@ -965,11 +965,17 @@ fn only_a_plan_that_cuts_a_line_in_its_middle_says_so() {
 #[test]
 fn only_a_plan_with_room_between_lines_links_it() {
     let config = MacosAppConfig::defaults_for("Room");
-    for (height, room) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
+    for (height, room, leading) in [
+        ("1.5", false, false),
+        ("\"-exact-gap(4px)\"", true, false),
+        ("\"-exact-tight\"", false, true),
+        ("\"-exact-loose\"", false, true),
+    ] {
         let source = format!("component App:\n  view:\n    text \"One\" line-height={height}\n");
         let plan = contract::compile(&source).unwrap();
         let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
-        assert_eq!(links.contains("func lineRoom("), room, "{height}");
+        assert_eq!(links.contains("func lineBits("), room, "{height}");
+        assert_eq!(links.contains("func fontLine("), leading, "{height}");
     }
 }
 
@@ -1065,9 +1071,13 @@ fn dialog_owner_does_not_require_a_router_or_programmatic_commands() {
 }
 
 #[test]
-fn only_a_critical_alert_links_the_reader_of_its_severity() {
+fn alerts_link_only_the_requested_severity_and_quit_policy() {
     let config = MacosAppConfig::defaults_for("Quit");
-    for (word, critical) in [("", false), (r#"-exact-severity="critical""#, true)] {
+    for (word, critical, quit) in [
+        ("", false, false),
+        (r#"-exact-severity="critical""#, true, false),
+        ("-exact-prevents-app-termination=false", false, true),
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   view:
@@ -1081,6 +1091,11 @@ fn only_a_critical_alert_links_the_reader_of_its_severity() {
         .unwrap();
         for release in [false, true] {
             let (_, swift) = emit_links(&select_for_plan(&plan, &config, release));
+            assert_eq!(
+                swift.contains("preventsApplicationTerminationWhenModal"),
+                quit,
+                "{word}"
+            );
             assert_eq!(swift.contains("critical: (snapshot"), critical, "{word}");
         }
     }

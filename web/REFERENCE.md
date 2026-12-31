@@ -205,6 +205,33 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
+The app loads its own files from the folder of `index.js`: the pictures, videos,
+sounds and icons of `assets/`, its app code, and its modules with their
+WebAssembly, workers and
+[picture decoders](../modules/AUTHORING.md#decode-pictures-on-the-web). That can be
+another folder than the page's, such as one for each version, or another origin:
+
+```html
+<main id="shop"></main>
+<script type="module">
+  import { mount } from "https://cdn.example/shop/v2/index.js";
+  mount(document.getElementById("shop"));
+</script>
+```
+
+In this example, `image "assets/hero.png"` loads from
+`https://cdn.example/shop/v2/assets/`. An address that the app writes in full, such
+as `https://photos.example/hero.png`, stays as it is, and a path such as
+`/photos/hero.png` starts at the root of the page's origin. Copy the whole output
+folder, and keep `index.js` in it. If a bundler puts `index.js` into a script in
+another folder, copy the other files there. The build refuses an app that declares
+fonts of its own. A game in `worlds` loads from the root of the page's origin, or
+from below its [`url_prefix`](AUTHORING.md).
+
+Another origin has to send `Access-Control-Allow-Origin` with these files. A
+module that starts a worker with `new Worker` needs one that the page's own origin
+serves, because browsers refuse a worker script from another origin.
+
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to
 handle the link yourself.
@@ -260,6 +287,14 @@ Largest page: index.html, 718.3 kB, 125.1 kB compressed
 The compressed size is that of Brotli at quality 5, as a server sends it that
 compresses each reply. With `--json`, the numbers are bytes in
 `result.largest_page`. Files that the page loads are not in them.
+
+### Preview the release build
+
+`exact dev web --release` serves the pages of a release build and reloads them
+after each save. Use it to watch which files a route loads. If a route in
+[`web_routes.separate`](../contract/reference/APP-JSON.md#routes-that-load-separately)
+does not load separately, the browser shows the reason. Tests and `exact open`
+need the ordinary development pages, and offline storage stays off.
 
 ### Preview through a reverse proxy
 
@@ -673,11 +708,12 @@ routes nav:
 `newNote` could never open, so `exact check` refuses it. Keep the same route
 for links you have already published.
 
-You can include static pages if no two patterns with captures overlap. For
-example, `/shop/bookmarks` before `/shop/:category` can coexist with
-`/guide/:slug` and its list of pages.
+A route with `pages=` claims only the URLs its list produces. For example,
+`/en/docs/:slug` with `pages=["auctions", "payments-fees"]` builds two pages
+even when `/studio/:id` and `/:username/art` both match `/studio/art`.
+If another pattern matches a listed URL, put the page list before that pattern.
 
-For two patterns with captures to share URLs, omit static pages and use only
+For two open patterns with captures to share URLs, use only
 ASCII letters, digits and `-._~` in every literal segment in the table. The path
 parameters of both patterns must have type `string`. Find
 the first position where one pattern has a literal and the other has a capture.

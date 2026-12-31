@@ -142,6 +142,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
+        P::PreventsAppTermination => NotYet("Remove `-exact-prevents-app-termination` outside macOS."),
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
         P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
         P::ConfirmLeave => NotYet("Replace `-exact-confirm-leave` with a pending move in root state and apply it on Discard."),
@@ -351,7 +352,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Start | P::End |
         P::Partition | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
-        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
+        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityDropPoints | P::AccessibilityDragPoints | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
@@ -414,6 +415,10 @@ pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool
         _ => false,
     }
 }
+
+pub(crate) const SKIP_OFFSETS: &str = "if(name==='scrollLeft'||name==='scrollTop')continue;";
+pub(crate) const PLACE_OFFSETS: &str = "if(row.offsets)scrollOffsets(node,row.attrs);";
+
 /// Compare with the last request, since user scrolling changes the DOM value. The browser places
 /// a page that it reloads or opens at a part, also when the first patch meets the printed box
 /// without an adoption, and a covered page moves no window.
@@ -428,10 +433,18 @@ pub(crate) fn scroll_offsets(plan: &Plan) -> String {
     crate::page_scroll::select(plan, "page", source)
 }
 
-pub(crate) fn offsets(plan: &Plan) -> bool {
+fn bound_offset(binding: &exact_plan::BindingsRow) -> bool {
     use crate::grouped::is_prop;
-    plan.view_bindings()
-        .any(|b| is_prop(&b, PropId::ScrollTop) || is_prop(&b, PropId::ScrollLeft))
+    is_prop(binding, PropId::ScrollTop) || is_prop(binding, PropId::ScrollLeft)
+}
+
+pub(crate) fn offsets(plan: &Plan) -> bool {
+    plan.view_bindings().any(|b| bound_offset(&b))
+}
+
+/// Whether this box has a bound offset.
+pub(crate) fn moves(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    crate::plan::bindings(plan, node).any(|b| bound_offset(&b))
 }
 
 fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRow) -> bool {
@@ -706,6 +719,17 @@ fn expression(
         return Ok(routes::link(plan, code, value).0);
     }
     let (name, printer) = row(id, tag, namespace)?;
+    if id == PropId::ImageSource
+        && tag == "img"
+        && !plan.facts.asset_urls.is_empty()
+        && !exact_plan::bytecode::is_literal(plan, plan.code(code))
+        && serde_json::from_str::<String>(value).is_err()
+    {
+        // Keep the authored spelling beside the published URL. Only a change of spelling
+        // can retry the same file. Repainting a row after an error must not retry it again.
+        let url = plan.facts.live_rows.borrow_mut().image("$source");
+        return Ok(format!("...($source=>({{$source,src:{url}}}))({value})"));
+    }
     let value = if matches!(printer, Printer::Presence | Printer::InversePresence) {
         let (yes, no) = if printer == Printer::Presence {
             ("\"\"", "null")
@@ -1339,6 +1363,36 @@ pub(crate) fn attribute_at(
     Ok(out)
 }
 
+// A deferred image can report complete before the browser selects a source. WebKit
+// needs the failed source removed before it will fetch the same URL again.
+pub(crate) fn image_writer(direct: bool) -> String {
+    // A direct binding starts with its slot value. A cold patch keeps the published
+    // row without visiting its attributes. Other patches learn the spelling on first use.
+    let (url, previous) = if direct {
+        ("=$image(v)", "n._source")
+    } else {
+        ("", "n._source??n._row?.attrs?.$source")
+    };
+    format!(
+        "function image(n,v,u{url}){{const s=n.getAttribute('src'),p={previous};n._source=v;\
+         if(s!==u||p!=null&&p!==v&&n.complete&&!n.naturalWidth&&n.currentSrc){{\
+         if(s===u)n.removeAttribute('src');n.setAttribute('src',u)}}}}"
+    )
+}
+
+pub(crate) fn image_aliases(plan: &Plan) -> bool {
+    // An opening page also writes the images of the routes it can mount.
+    !plan.facts.asset_urls.is_empty()
+        && plan.view_nodes().any(|(site, node)| {
+            node.node_type == NodeType::Image as u8
+                && crate::plan::first_prop(plan, &node, PropId::ImageSource).is_some_and(|b| {
+                    !exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+                        && !artwork::dynamic(plan, &node)
+                        && artwork::address(plan, site, b.expr)
+                })
+        })
+}
+
 pub(crate) fn image_runtime(plan: &Plan) -> String {
     let blob = plan.facts.modules.enabled() || plan.has_pictures();
     asset_runtime(
@@ -1375,10 +1429,11 @@ fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str, blob: bo
     }
     let urls = serde_json::to_string(&*plan.facts.asset_urls).unwrap();
     let table = crate::sanitize::escape_inline_script(&urls);
+    let root = crate::embed_build::root(plan);
     let guard = base.replacen(
         "return s;}",
         &format!(
-            "const p=s.replace(/^\\/?(\\.\\/)*/,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
+            "const p=s.replace(/^\\/?(\\.\\/)*/,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'{root}'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
         ),
         1,
     );

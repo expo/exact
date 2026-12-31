@@ -52,6 +52,7 @@ impl Inner {
 
 #[cfg_attr(test, derive(Default))]
 pub(super) struct Pictures<'a> {
+    pub previous: u64,
     pub palette: paint::Palette,
     /// The presenter composes every box itself, so none is painted into the ground.
     pub whole: bool,
@@ -143,6 +144,7 @@ pub(super) fn project<const MOTION: bool>(
     routed: bool,
     parts: &HashMap<u32, exact_core_engine::ReorderPart>,
     Pictures {
+        previous,
         palette,
         whole,
         #[cfg(feature = "commands")]
@@ -166,6 +168,7 @@ pub(super) fn project<const MOTION: bool>(
     let active = visits.active;
     let scene = host.view.snapshot;
     let companion = host.view.companion;
+    let skip = MOTION && crate::skip_transitions(companion, previous);
     #[cfg(all(feature = "commands", feature = "origin"))]
     let addresses = std::cell::OnceCell::new();
     for meta in companion.nodes.values() {
@@ -302,8 +305,9 @@ pub(super) fn project<const MOTION: bool>(
             in_dialog = true;
             if top == Some(node) {
                 let motion = meta.motion.take().filter(|_| MOTION);
-                let motion = motion
-                    .map(|m| motion::Motion::read(*m, host.engine.plan(), scene, companion, node));
+                let motion = motion.map(|m| {
+                    motion::Motion::read(*m, host.engine.plan(), scene, companion, node, skip)
+                });
                 dialog = Some(Modal {
                     target: Target {
                         visit: active,
@@ -1019,7 +1023,7 @@ pub(super) fn project<const MOTION: bool>(
             style,
             meta,
             motion: match motion
-                .map(|m| motion::Motion::read(*m, host.engine.plan(), scene, companion, node))
+                .map(|m| motion::Motion::read(*m, host.engine.plan(), scene, companion, node, skip))
             {
                 Some(Ok(motion)) => Some(motion.place(scene, companion, node)),
                 Some(Err(why)) => {
@@ -1069,6 +1073,8 @@ pub(super) fn project<const MOTION: bool>(
         },
         batch.then_some(&mut *fills),
         &|id| effects.get(id),
+        #[cfg(feature = "motion-ends")]
+        &[],
         None,
         Default::default(),
     );

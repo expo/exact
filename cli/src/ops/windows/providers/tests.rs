@@ -525,6 +525,7 @@ fn reminders_link_with_the_apps_name_and_icon() {
     ] {
         assert!(module.contains(part), "{part} in {module}");
     }
+    assert!(!module.contains("permission"), "{module}");
     assert_eq!(stage.files["src/reminders/icon.png"], icon);
     let schema: exact_module_schema::ModuleSchema =
         serde_json::from_slice(&stage.files["src/reminders/schema.json"]).unwrap();
@@ -543,6 +544,17 @@ fn reminders_link_with_the_apps_name_and_icon() {
     let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
     let sender = format!("ID: &str = \"{}-dev\"", &long[..124]);
     assert!(module.contains(&sender), "{module}");
+    // Only an app that asks links the read of the person's choice.
+    let asking = section.split("```contract\n").nth(2).unwrap();
+    let asking = asking.split("```").next().unwrap();
+    fs::write(root.join("app.contract"), asking).unwrap();
+    let (stage, _) = link("com.example.notes", "", true);
+    let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+    assert!(
+        module.contains(".map(|package| package.with_permission(|_| allowed(ID)))"),
+        "{module}"
+    );
+
     let badge = guide_block("use setAppBadge, clearAppBadge");
     fs::write(root.join("app.contract"), badge).unwrap();
     let (stage, manifest) = link("com.example.notes", "", false);
@@ -565,6 +577,36 @@ fn reminders_link_with_the_apps_name_and_icon() {
     assert!(manifest.contains("taskbar-badge") && manifest.contains(r#""reminders""#));
     let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
     assert!(module.contains("Some(Box::new(Reminders("), "{module}");
+
+    // An app that only asks posts no toast, so it carries neither the sender nor its picture.
+    let asks = |source: &str| {
+        source
+            .replacen("use ", "use notificationStatus, NotificationStatus, ", 1)
+            .replacen(
+                "  view:",
+                "  resource permission = notificationStatus() as shape NotificationStatus\n  view:",
+                1,
+            )
+    };
+    let question = "use  from \"@exact/notifications\"\ncomponent App:\n  view:\n    text \"Hi\"\n";
+    let question = asks(question).replace("Status,  from", "Status from");
+    for (source, counts) in [(question, false), (asks(badge), true)] {
+        fs::write(root.join("app.contract"), source).unwrap();
+        let icons = r#""icons":[{"src":"icon.png"}],"#;
+        let (stage, manifest) = link("com.example.notes", icons, false);
+        assert_eq!(manifest.contains("taskbar-badge"), counts);
+        assert!(manifest.contains(r#""reminders""#), "{manifest}");
+        let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+        assert!(module.contains("allowed(ID)"), "{module}");
+        assert_eq!(module.contains("badge::set"), counts, "{module}");
+        assert!(
+            module.contains("Badges(|_: u32| Ok(()), None)") != counts
+                && !module.contains("Toasts")
+                && !module.contains("ICON"),
+            "{module}"
+        );
+        assert!(!stage.files.contains_key("src/reminders/icon.png"));
+    }
 }
 
 fn screenshot_program(read: &str) -> super::super::Package {
@@ -940,7 +982,7 @@ fn reader_rebuilds_for_workspace_edits() {
         inputs.rebuild(false, |_| builds += 1);
         let after = super::super::compile(&app, true).unwrap();
         let (_, plan) = before.modules.unwrap();
-        let changed = super::verify_providers(&app, &plan, &before.app).is_err();
+        let changed = super::verify_providers(&app, &plan, &before.app, before.testing).is_err();
         assert_eq!(
             (builds, before.app.providers != after.app.providers, changed),
             (1, true, true),
@@ -1138,6 +1180,171 @@ fn seeded_only_a_program_that_runs_typescript_needs_clang() {
 }
 
 #[test]
+fn app_rs_combines_with_rust_queries_surfaces_and_modules_on_windows() {
+    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("logic/src")).unwrap();
+    std::fs::create_dir_all(root.join("data/src")).unwrap();
+    std::fs::write(
+        root.join("data/Cargo.toml"),
+        format!(
+            "[package]\nname = \"combo-data\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nexact-data-seam = {{ path = {:?} }}\n",
+            sdk.join("data/seam")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("data/src/lib.rs"),
+        "#[derive(Default)]\npub struct Reader;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("logic/Cargo.toml"),
+        format!(
+            "[package]\nname = \"combo-logic\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\ncombo-data = {{ path = \"../data\" }}\nexact-logic-abi = {{ path = {:?} }}\n",
+            sdk.join("logic/abi")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("logic/src/lib.rs"),
+        "exact_logic_abi::export!(combo_data::Reader, combo_data::Reader::default());\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.win.combo","name":"WinCombo"},"rust":{"module":{"package":"combo-logic"}},"surfaces":{"meter":"meter::Meter"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.contract"),
+        r#"component App:
+  resource a = fromRs() as shape string
+  resource b = fromModule() as shape string
+  view:
+    column:
+      text a
+      text b
+      canvas surface=meter width=100 height=40
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.rs"),
+        r#"use exact_app::Error;
+#[derive(Default)]
+struct App;
+exact_app::export!(App: fromRs);
+impl App {
+    async fn from_rs(&self) -> Result<String, Error> { Ok("rs".into()) }
+}
+"#,
+    )
+    .unwrap();
+    let package = super::super::compile(root, false).unwrap();
+    assert!(package.app.app_code.is_some());
+    assert!(!package.app.script);
+    let (stage, _plan) = package.modules.as_ref().unwrap();
+    let (_, query_names) = stage.queries.as_ref().unwrap();
+    assert_eq!(query_names, &vec!["fromModule".to_owned()]);
+    let (generated, manifest) = super::program_for(
+        (stage, false, false, Some((false, false))),
+        sdk,
+        package.runner,
+        package.app.providers.as_deref().unwrap(),
+        &[],
+        Some(([0; 32], false)),
+    )
+    .unwrap();
+    assert!(manifest.contains("\"queries\""), "{manifest}");
+    assert!(manifest.contains("\"app-code\""), "{manifest}");
+    assert!(manifest.contains("\"surfaces\""), "{manifest}");
+    let main = String::from_utf8_lossy(&generated.files["src/main.rs"]);
+    assert!(main.contains("[\"fromModule\"]"), "{main}");
+    assert!(!main.contains("\"fromRs\""), "{main}");
+}
+
+#[test]
+fn multi_language_compiled_apps_combine_on_windows_and_refuse_laser() {
+    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    for (file, code) in [
+        ("app.cpp", "EXACT_EXPORT(App, fromLang);\n"),
+        ("app.zig", "pub const exact_sources = .{\"fromLang\"};\n"),
+        ("app.blood", "pub const EXACT_SOURCES: str = \"fromLang\"\n"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("logic/src")).unwrap();
+        std::fs::create_dir_all(root.join("data/src")).unwrap();
+        std::fs::write(
+            root.join("data/Cargo.toml"),
+            format!(
+                "[package]\nname = \"combo-data\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nexact-data-seam = {{ path = {:?} }}\n",
+                sdk.join("data/seam")
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("data/src/lib.rs"),
+            "#[derive(Default)]\npub struct Reader;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("logic/Cargo.toml"),
+            format!(
+                "[package]\nname = \"combo-logic\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\ncombo-data = {{ path = \"../data\" }}\nexact-logic-abi = {{ path = {:?} }}\n",
+                sdk.join("logic/abi")
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("logic/src/lib.rs"),
+            "exact_logic_abi::export!(combo_data::Reader, combo_data::Reader::default());\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"dev.exact.win.mix","name":"WinMix"},"rust":{"module":{"package":"combo-logic"}},"surfaces":{"meter":"meter::Meter"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("app.contract"),
+            "component App:\n  resource a = fromLang() as shape string\n  resource b = fromModule() as shape string\n  view:\n    column:\n      text a\n      text b\n      canvas surface=meter width=100 height=40\n",
+        )
+        .unwrap();
+        std::fs::write(root.join(file), code).unwrap();
+        let package = super::super::compile(root, false).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert!(package.app.app_code.is_some(), "{file}");
+        let (stage, _) = package.modules.as_ref().unwrap();
+        let (_, query_names) = stage.queries.as_ref().unwrap();
+        assert_eq!(query_names, &vec!["fromModule".to_owned()], "{file}");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.win.lsr","name":"WinLsr"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.contract"),
+        "component App:\n  resource a = fromLang() as shape string\n  view:\n    text a\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("app.lsr"), "const EXACT_SOURCES = \"fromLang\"\n").unwrap();
+    let err = super::super::compile(root, false)
+        .err()
+        .expect("app.lsr must be refused on Windows");
+    assert!(err.contains("Laser S") && err.contains("Windows"), "{err}");
+}
+
+#[test]
 fn a_packaged_picture_requires_a_decoder_in_the_built_library() {
     let root = tempfile::tempdir().unwrap();
     let name = "assets/photo.jxl";
@@ -1200,80 +1407,4 @@ fn clipboard_text_guide_links_only_the_text_reader() {
     assert!(!manifest.contains("clipboard-read-image"));
 }
 
-#[test]
-fn clipboard_guide_pastes_at_the_selection_and_copies_both_formats() {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
-    let formats_only = r#"use clipboardKinds, ClipboardKinds from "@exact/clipboard"
-component App:
-  resource kinds = clipboardKinds() as shape ClipboardKinds
-  view:
-    column:
-      if kinds.text:
-        text "There is text to paste"
-"#;
-    for (source, grants, read, rich, kinds) in [
-        (
-            guide_block("use readText, ClipboardText, clipboardKinds"),
-            &["clipboard.read"][..],
-            true,
-            false,
-            true,
-        ),
-        (
-            guide_block("use writeHtml, writeUrl from"),
-            &["clipboard.write"],
-            false,
-            true,
-            false,
-        ),
-        (
-            guide_block("use clipboardKinds, ClipboardKinds, writeUrl"),
-            &["clipboard.write", "clipboard.read"],
-            true,
-            true,
-            true,
-        ),
-        (formats_only, &[], false, false, true),
-    ] {
-        let manifest = serde_json::json!({"app":{"id":"dev.exact.copy","name":"Copy"},"packages":["@exact/clipboard"],"grants":grants});
-        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-        fs::write(root.join("app.contract"), source).unwrap();
-        let package = super::super::compile(root, false).unwrap();
-        let (stage, _) = package.modules.unwrap();
-        assert_eq!(
-            (
-                stage.clipboard_read_text,
-                stage.clipboard_rich,
-                stage.clipboard_kinds
-            ),
-            (read, rich, kinds)
-        );
-        assert!(!stage.clipboard_read_image && !stage.clipboard_write_image);
-    }
-}
-
-#[test]
-fn clipboard_plain_copy_uses_the_standard_runner() {
-    let app = tempfile::tempdir().unwrap();
-    fs::write(
-        app.path().join("app.json"),
-        include_bytes!("../../../../../modules/packages/clipboard/tests/sensitive/app.json"),
-    )
-    .unwrap();
-    fs::write(
-        app.path().join("app.contract"),
-        r#"use writeText as put from "@exact/clipboard"
-component App:
-  action copy:
-    put(text="Tea")
-  view:
-    button "Copy" press=copy
-"#,
-    )
-    .unwrap();
-    let package = super::super::compile(app.path(), false).unwrap();
-    assert_eq!(package.runner, super::api::Runner::Standard);
-    assert!(package.modules.is_none());
-    assert!(package.app.providers.is_none());
-}
+mod packages;

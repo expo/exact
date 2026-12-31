@@ -63,17 +63,17 @@ pub(crate) fn placeholder_refusal(name: &str, tag: &str, control: Option<&str>) 
     let field = control == Some("field") || tag == "textarea";
     (name.starts_with("::placeholder ") && !field).then(|| {
         let what = control.filter(|_| tag == "input").map_or(format!("`{tag}`"), |c| format!("an `input` of type `{c}`"));
-        format!("`::placeholder` colours a text field's placeholder (an `input` of a text type, a `textarea`); {what} has none")
+        format!("`::placeholder` styles a text field's hint. Use a text `input` or a `textarea`. {what} has no placeholder")
     })
 }
 
 /// What an author may write for a placeholder's colour, and what to write
-/// (LLP 1104 D3): CSS's `::placeholder` block, and `color` alone in it.
+/// (LLP 1104 D3): CSS's `::placeholder` block, and `color` in it.
 pub(crate) fn placeholder_hint(name: &str) -> Option<String> {
     const BLOCK: &str = "`::placeholder` on its own line under the field (or in a `style`), then `color=\"#6b7280\"` indented beneath it, CSS's `::placeholder { color }`";
     if let Some(property) = name.strip_prefix("::placeholder ") {
         return Some(format!(
-            "; `::placeholder` admits only `color` for now, not `{property}`"
+            "; `::placeholder` does not take `{property}`. Use `color` for the hint, `font-size` on the web, or style the field itself"
         ));
     }
     matches!(

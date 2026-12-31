@@ -235,7 +235,9 @@ component App:
         assert!(html.contains(&format!(
             r#"mask="url(/{asset}) center/var(--exact-mask-size) no-repeat""#
         )));
-        assert!(html.contains(&format!(r#"<image href="/{asset}" crossorigin="""#)));
+        // Only the second badge can turn off its tint.
+        let original = format!(r#"<image href="/{asset}" crossorigin="""#);
+        assert_eq!(html.matches(&original).count(), 1);
         assert!(!html.contains("<circle"));
     }
     options.out = dir.path().join("refused");
@@ -734,7 +736,7 @@ fn images_keep_their_own_choices() {
     .unwrap();
     let mut plan = Plan::new(&compiled);
     plan.facts.data_symbols = true;
-    let badge = template("assets/badge.svg", (8, 8));
+    let badge = template("/assets/badge.svg", (8, 8));
     let names = ["stamp", "seal"].map(|name| (name.to_owned(), badge.clone()));
     plan.facts.templates = std::sync::Arc::new(names.into());
     let images: Vec<_> = plan

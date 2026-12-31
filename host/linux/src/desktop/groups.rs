@@ -52,13 +52,13 @@ impl Facts {
 }
 
 /// A group on display.
-struct Shown {
+pub(super) struct Shown {
     owner: Target,
     keys: GroupKeys,
     rtl: bool,
-    group: Group,
+    pub(super) group: Group,
     /// The widgets of the stops of the group, and those of its hidden members.
-    stops: Vec<Widget>,
+    pub(super) stops: Vec<Widget>,
     hidden: Vec<Widget>,
     /// The member that had the focus last. A group behind a dialog keeps it.
     last: Option<Node>,
@@ -73,17 +73,20 @@ impl Shown {
     fn stop(&self, focus: Option<&Widget>) -> usize {
         let focused = focus.and_then(|f| self.stops.iter().position(|w| w == f));
         let last = || self.last.and_then(|at| self.position(at));
-        focused.or(self.group.entry()).or_else(last).unwrap_or(0)
+        let stop = focused.or(self.group.entry()).or_else(last).unwrap_or(0);
+        // A member can hide after the frame that showed it.
+        let shows = |i: &usize| !native::concealed(&self.stops[*i]);
+        let first = || (0..self.stops.len()).find(shows).unwrap_or(stop);
+        Some(stop).filter(shows).unwrap_or_else(first)
     }
 }
 
 #[derive(Default)]
 pub(super) struct Groups {
-    shown: RefCell<Vec<Shown>>,
+    pub(super) shown: RefCell<Vec<Shown>>,
     /// An action of the app hears the keys first, and gives them to [`Groups::press`].
     pub heard: Cell<bool>,
-    /// Kept once a dialog has opened over the focus or a control has lost it.
-    pub(super) places: RefCell<Option<Box<places::Places>>>,
+    pub(super) places: places::Places,
     #[cfg(test)]
     pub scans: Cell<usize>,
 }
@@ -135,7 +138,7 @@ impl Groups {
         Some(group.stops[group.position(group.last?)?].clone())
     }
 
-    fn show(&self, facts: Facts, widgets: &HashMap<Target, Native>) {
+    pub(super) fn show(&self, facts: Facts, widgets: &HashMap<Target, Native>) {
         let mut shown = self.shown.borrow_mut();
         let mut old = std::mem::take(&mut *shown);
         if facts.owners.is_empty() {
@@ -183,7 +186,7 @@ impl Groups {
         let Some(focus) = GtkWindowExt::focus(window) else {
             return;
         };
-        self.restart();
+        self.places.restart();
         for group in self.shown.borrow_mut().iter_mut() {
             if let Some(at) = group.stops.iter().position(|w| *w == focus) {
                 group.last = Some(node(group.group.stops[at]));
@@ -251,7 +254,7 @@ impl Groups {
     /// for a click and for `focus(id)`. A GtkCheckButton takes the focus without `focusable`.
     ///
     /// GTK moves the focus by the arrows too. One that the group does not use stays on its member.
-    fn moves(&self, window: &Window, direction: DirectionType) -> bool {
+    fn moves(&self, window: &Window, page: &Widget, direction: DirectionType) -> bool {
         let focus = GtkWindowExt::focus(window);
         if !matches!(
             direction,
@@ -261,59 +264,33 @@ impl Groups {
             let mut members = shown.iter().flat_map(|g| g.stops.iter().chain(&g.hidden));
             return focus.is_some_and(|f| members.any(|w| *w == f));
         }
-        let lead = self.lead(window, direction);
+        if self.tab(window, page, direction) {
+            return true;
+        }
         let mut passed = self.passed(window);
         passed.retain(|w| w.can_focus() && Some(w) != focus.as_ref());
-        if passed.is_empty() && lead.is_none() {
+        if passed.is_empty() {
             return false;
         }
         passed.iter().for_each(|w| w.set_can_focus(false));
-        match lead {
-            Some(lead) => lead.search(window, direction),
-            None => {
-                window.child_focus(direction);
-            }
-        }
+        window.child_focus(direction);
         passed.iter().for_each(|w| w.set_can_focus(true));
         true
     }
 }
 
-/// The groups of a window. The first one, or the first place where Tab starts, attaches the keys.
-#[derive(Default)]
+/// The keys that move the focus of a window.
 pub(super) struct Keys {
     pub groups: Rc<Groups>,
-    wired: Option<Wired>,
-}
-
-struct Wired {
     window: Window,
     keys: gtk4::EventControllerKey,
-    signals: [glib::SignalHandlerId; 2],
+    signals: Option<[glib::SignalHandlerId; 2]>,
 }
 
 impl Keys {
-    pub(super) fn show(
-        &mut self,
-        window: &Window,
-        facts: Facts,
-        widgets: &HashMap<Target, Native>,
-    ) {
-        if !facts.owners.is_empty() {
-            self.wire(window);
-        }
-        self.groups.show(facts, widgets);
-    }
-
-    pub(super) fn wire(&mut self, window: &Window) {
-        if self.wired.is_none() {
-            self.wired = Some(Wired::attach(window, &self.groups));
-        }
-    }
-}
-
-impl Wired {
-    fn attach(window: &Window, groups: &Rc<Groups>) -> Self {
+    /// `page` is what holds the page and its dialog in the window.
+    pub(super) fn attach(window: &Window, page: &impl IsA<Widget>) -> Self {
+        let groups = Rc::<Groups>::default();
         let keys = gtk4::EventControllerKey::new();
         // A scroller around a grid takes Control+Home and Control+End.
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -328,29 +305,29 @@ impl Wired {
         });
         window.add_controller(keys.clone());
         let tabs = groups.clone();
+        let page = page.as_ref().downgrade();
         let tab = window.connect_move_focus(move |window, direction| {
-            if tabs.moves(window, direction) {
+            let page = page.upgrade();
+            if page.is_some_and(|page| tabs.moves(window, &page, direction)) {
                 window.stop_signal_emission_by_name("move-focus");
             }
         });
         let focused = groups.clone();
         let focus = window.connect_focus_widget_notify(move |window| focused.remember(window));
         Self {
+            groups,
             window: window.clone(),
             keys,
-            signals: [tab, focus],
+            signals: Some([tab, focus]),
         }
     }
 }
 
 impl Drop for Keys {
     fn drop(&mut self) {
-        let Some(wired) = self.wired.take() else {
-            return;
-        };
-        wired.window.remove_controller(&wired.keys);
-        for signal in wired.signals {
-            wired.window.disconnect(signal);
+        self.window.remove_controller(&self.keys);
+        for signal in self.signals.take().into_iter().flatten() {
+            self.window.disconnect(signal);
         }
     }
 }

@@ -397,6 +397,55 @@ fn scripted_reader_needs_a_message_or_link_handler_and_a_local_source() {
 }
 
 #[test]
+fn editor_find_links_without_a_frame() {
+    let cfg = MacosAppConfig::defaults_for("Note");
+    let dir = tempfile::tempdir().unwrap();
+    for (command, used) in [(r#"openFind("body")"#, true), ("note = \"text\"", false)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state note = ""
+  action search:
+    {command}
+  view:
+    column:
+      textarea id="body" bind=note aria-label="Body" -exact-find=true
+      button "Find" press=search
+"#
+        ))
+        .unwrap();
+        admit_plan(&plan, dir.path(), false).unwrap();
+        for release in [false, true] {
+            let (selected, args) =
+                exact_macos::build::preview_recipe_args(&plan, &cfg, release).unwrap();
+            let (_, swift) = emit_links(&selected);
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_document_commands")),
+                used
+            );
+            assert!(!swift.contains("as? ExactWebViewReader)?.reload()"));
+            assert!(!swift.contains("class FindReader"));
+            let mut world = selected.archive_plan;
+            world.worlds = true;
+            let args =
+                exact_apple_tool::build::core_archive_recipe("out", &world, Some("links.rs"))
+                    .unwrap();
+            assert!(args.iter().any(|a| a.contains("exact_apple_world")));
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_document_commands")),
+                used
+            );
+        }
+        if used {
+            let error = admit_plan(&plan, dir.path(), true).unwrap_err();
+            assert!(error
+                .iter()
+                .any(|e| e.key.as_deref() == Some("command.openFind")
+                    && e.message.contains("standalone")));
+        }
+    }
+}
+
+#[test]
 fn seeded_commands_to_a_document_link_only_where_an_action_has_one() {
     let config = MacosAppConfig::defaults_for("reader");
     for (command, used) in [
@@ -920,4 +969,26 @@ fn a_reader_fetches_only_visible_images_and_drops_cancelled_reads() {
     ] {
         assert!(!run_reader(program, &others, fault), "{fault:?}");
     }
+}
+
+#[test]
+fn dynamic_open_find_needs_a_searchable_target() {
+    let plan = contract::compile(
+        r#"component App:
+  state target = "body"
+  action search:
+    openFind(target)
+  view:
+    button "Find" press=search
+"#,
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let errors = admit_plan(&plan, dir.path(), false).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.key.as_deref() == Some("command.openFind")
+                && e.message.contains("-exact-find"))
+    );
 }

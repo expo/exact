@@ -186,8 +186,8 @@ pub(super) fn select_collection(
     reject_if!(compiled.map.admitted_manifest().is_some_and(|(m, _)| m.frame_health_core()) =>
         at_collection("The iOS collection host cannot collect frame_health. \
             Set frame_health.mode to \"off\" in app.json.".into()));
-    reject_if!(super::app_code::file(&compiled.directory).is_some() =>
-        at_collection(super::app_code::no_collections(super::app_code::file_name_in(&compiled.directory))));
+    super::app_code::detect_all_for(&compiled.directory, super::app_code::Host::Ios)
+        .map_err(at_collection)?;
     let account = super::account_origin::select_for(&compiled.directory, &compiled.plan, true)
         .map_err(at_collection)?;
     let (plan, mut origin) =
@@ -195,7 +195,11 @@ pub(super) fn select_collection(
     if let Some(account) = account {
         origin.account = Some(account.record);
         origin.account_windows = super::publication::supports_multiple_scenes(&plan.0);
-        if super::native_views::local::has_calls(&plan.0) {
+        if crate::admit::links_incoming_calls(&plan.0) {
+            if origin.account_windows {
+                return Err(refusal(source, origin.range, "Account callEvents requires one iOS window. Remove openWindow or remove callEvents.".into()));
+            }
+        } else if super::native_views::local::has_calls(&plan.0) {
             check_files(&plan.0, plan.1.compiled_app_root())
                 .map_err(|why| refusal(source, origin.range.clone(), why))?;
             origin.account_files = true;
@@ -206,13 +210,16 @@ pub(super) fn select_collection(
         origin.account_images = crate::selection::native(&plan.0, "Image");
         if let Some((manifest, _)) = plan.1.admitted_manifest() {
             origin.account_actor = manifest.data_actor();
-            if !origin.account_actor.is_empty() && (origin.account_windows || origin.account_files)
-            {
-                return Err(refusal(source, origin.range, "An iOS account dataActor requires a single window without local/storage. Remove dataActor or use a single window and the account collection.".into()));
+            if !origin.account_actor.is_empty() && origin.account_files {
+                return Err(refusal(source, origin.range, "An iOS account dataActor cannot use local/storage. Remove dataActor or keep records in the account collection.".into()));
             }
         }
-        origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
-            && plan.1.compiled_app_root().join("app.ts").is_file();
+        let compiled_sources =
+            super::app_code::sources(plan.1.compiled_app_root()).unwrap_or_default();
+        let has_ts_source = exact_core_plan::app_source_names(&plan.0)
+            .any(|name| !compiled_sources.iter().any(|s| s == name));
+        origin.account_sources =
+            has_ts_source && plan.1.compiled_app_root().join("app.ts").is_file();
     } else {
         let auth = plan
             .1
@@ -222,7 +229,9 @@ pub(super) fn select_collection(
             .map_err(|why| refusal(source, origin.range.clone(), why))?
             .flatten();
         reject_if!(auth.is_some() || plan.0.account_call().is_some() => origin.account_required(source));
-        if let Some(feature) = unsupported_local(&plan.0, &origin.archive) {
+        let compiled_sources =
+            super::app_code::sources(plan.1.compiled_app_root()).unwrap_or_default();
+        if let Some(feature) = unsupported_local(&plan.0, &origin.archive, &compiled_sources) {
             return Err(refusal(source, origin.range, format!(
                 "A local iOS collection does not support {feature}. Remove the unsupported feature or build without the collection."
             )));
@@ -234,7 +243,11 @@ pub(super) fn select_collection(
     Ok((plan, origin))
 }
 
-fn unsupported_local(plan: &Plan, archive: &OriginArchive) -> Option<&'static str> {
+fn unsupported_local(
+    plan: &Plan,
+    archive: &OriginArchive,
+    compiled_sources: &[String],
+) -> Option<&'static str> {
     if unsupported_dialogs(plan, false) {
         return Some("alerts, dialogs or Back guards");
     }
@@ -276,11 +289,15 @@ fn unsupported_local(plan: &Plan, archive: &OriginArchive) -> Option<&'static st
     if super::images::uses_images(plan) || crate::selection::native(plan, "Svg") {
         return Some("images or vector drawings");
     }
+    let compiled_owns_all = !compiled_sources.is_empty()
+        && exact_core_plan::app_source_names(plan)
+            .all(|name| compiled_sources.iter().any(|own| own == name));
     if !plan.fetches.is_empty()
-        || plan
-            .mutations
-            .iter()
-            .any(|m| plan.str(m.name) != "@local/effects")
+        || (!compiled_owns_all
+            && plan
+                .mutations
+                .iter()
+                .any(|m| plan.str(m.name) != "@local/effects"))
     {
         return Some("HTTP requests");
     }

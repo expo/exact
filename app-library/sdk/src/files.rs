@@ -4,7 +4,7 @@
 //! Native code uses `std::fs` directly inside the paths returned by [`dirs`] and [`open_picked`],
 //! running blocking I/O off the turn thread with [`crate::blocking`].
 
-use crate::{Error, abi, runtime, value::Value};
+use crate::{abi, runtime, value::Value, Error};
 use std::cell::Cell;
 use std::future::poll_fn;
 use std::path::{Path, PathBuf};
@@ -287,7 +287,7 @@ pub async fn watch(path: impl AsRef<Path>, recursive: bool) -> Result<Watcher, E
 /// Cross-platform app-private file storage backed by OPFS on the web and `dirs.data` on native
 /// hosts and `exact test`.
 pub mod private {
-    use crate::{Error, abi, runtime, value::Value};
+    use crate::{abi, runtime, value::Value, Error};
 
     pub async fn read(path: &str) -> Result<Option<Vec<u8>>, Error> {
         let (data, meta) = runtime::current(|rt| {

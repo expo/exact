@@ -1128,6 +1128,7 @@ extension SessionView {
     let pointerNone = effect?.interactive == 0
     if (!fresh || opacity != 1) && view.alphaValue != opacity { view.alphaValue = opacity }
 
+    defer { applyMacTextShadow(view, node, snapshot) }
     applyMacAccessSet(view, snapshot, id)
     let identifier = testIds[id]
     if !(view is SceneTextView || type(of: view) == SceneBoxView.self
@@ -1262,7 +1263,8 @@ extension SessionView {
         let value = authored.flatMap {
           $0.state & macValuedMask != 0 ? Double($0.value) / 1_000_000 : nil
         }
-        progress.configureProgress(value, rtl: node.flags & SceneFlag.layoutRtl != 0)
+        progress.configureProgress(
+          value, rtl: node.flags & SceneFlag.layoutRtl != 0, ink: snapshot.row(id, .textcolour))
         role = value == nil ? .busyIndicator : .progressIndicator
         subrole = nil
       }
@@ -1442,6 +1444,7 @@ struct MacUpdateFonts {
 
 @inline(__always) private func refreshMacSelectionGroup<T>(_: T) {}
 @inline(__always) private func refreshSliderLists<T>(_: T, _: Snapshot, _: Set<UInt32>, _: Bool) {}
+@inline(__always) private func applyMacTextShadow<T>(_: T, _: ExactSceneNode, _: Snapshot) {}
 @inline(__always) private func applyMacAccessSet<T>(_: T, _: Snapshot, _: UInt32) {}
 
 private func boxEdges<T>(_: T, _: UInt32) -> UInt32 { 0 }
