@@ -10,11 +10,12 @@ out="${EXACT_HOURLY_PRODUCTS:?the runner supplies a private directory}/app-data"
 mkdir -p "$out"
 export EXACT_APP_DATA_TRIAL="$out/control" EXACT_APP_DATA_PRODUCT="$out/product"
 cargo test --locked -p exact-static-web --lib -- --ignored --exact app_data::tests::publication::app_data_trial_control app_data::tests::publication::app_data_browser_publications
+EXACT_TS_BUNDLER=bun EXACT_APP_DATA_PRODUCT="$out/product-bun" cargo test --locked -p exact-static-web --lib -- --ignored --exact app_data::tests::publication::app_data_browser_publications
 bun test --timeout 60000 web/tests/app-data-browser.test.mjs web/tests/app-data-trial.test.mjs web/tests/app-visits-browser.test.mjs web/tests/upload-login-browser.test.mjs web/tests/app-client-browser.test.mjs
-EXACT_TS_BUNDLER=bun bun test --timeout 60000 web/tests/app-data-browser.test.mjs web/tests/upload-login-browser.test.mjs web/tests/app-client-browser.test.mjs
+EXACT_TS_BUNDLER=bun EXACT_APP_DATA_PRODUCT="$out/product-bun" bun test --timeout 60000 web/tests/app-data-browser.test.mjs web/tests/upload-login-browser.test.mjs web/tests/app-client-browser.test.mjs
 '''
 
-builds = "Build the publisher and the two exported publications before the browser tests start their timers."
+builds = "Build the publisher and the exported publications before the browser tests start their timers."
 exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false

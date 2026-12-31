@@ -1225,3 +1225,16 @@ fn seeded_bun_validates_each_pass_before_using_its_imports() {
         assert!(error.message.contains(reason), "{reason}: {error}");
     }
 }
+
+#[test]
+fn an_import_that_the_checker_names_is_left_out_of_buns_errors() {
+    let block =
+        |at: &str| format!("1 | import \"gone\";\nerror: Could not resolve: \"gone\"\n    at {at}");
+    let checked = "/stage/src/app.ts(1,8) TS2307: Cannot find module 'gone'";
+    for at in ["/stage/src/app.ts:1:8", r"C:\stage\src\app.ts:1:8"] {
+        assert!(unnamed(bundle_error(block(at)), checked).is_none(), "{at}");
+        let both = format!("{}\n\n{}", block(at), block("/stage/src/b.ts:2:8"));
+        let kept = unnamed(bundle_error(both), checked).unwrap().message;
+        assert!(kept.contains("b.ts") && !kept.contains("app.ts"), "{kept}");
+    }
+}

@@ -87,9 +87,16 @@ impl Bindings {
             if !names.keys().any(|name| used(name)) && !self.alias.iter().any(|(id, _)| used(id)) {
                 continue;
             }
-            if let Some((source, map)) = self.rewrite(&path, &rel, &text, &names)? {
-                linked.replace(path, text, source)?;
-                linked.maps.extend(map.map(|map| (rel, map)));
+            match self.rewrite(&path, &rel, &text, &names) {
+                Ok(Some((source, map))) => {
+                    linked.replace(path, text, source)?;
+                    linked.maps.extend(map.map(|map| (rel, map)));
+                }
+                Ok(None) => {}
+                // The stage has every entry of a package, also those that no import reaches.
+                Err(error) => {
+                    linked.unread.insert(rel, error);
+                }
             }
         }
         Ok(())
@@ -118,12 +125,16 @@ impl Bindings {
             found: Vec::new(),
         };
         uses.visit_program(&parsed.program);
+        let mut storage = STORAGE_LOCAL.to_owned();
+        while text.contains(&storage) {
+            storage.push('_');
+        }
         let mut edits: Vec<_> = uses
             .found
             .into_iter()
             .map(|(span, to)| {
                 let range = span.start as usize..span.end as usize;
-                (range, to.map_or_else(|| STORAGE_LOCAL.into(), &address))
+                (range, to.map_or_else(|| storage.clone(), &address))
             })
             .collect();
         let mut wanted: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
@@ -135,9 +146,9 @@ impl Bindings {
         // An import has effect in the whole module, so its place at the end moves no column.
         let module = parsed.program.source_type.is_module();
         let mut imports = String::new();
-        if edits.iter().any(|(_, to)| to == STORAGE_LOCAL) {
+        if edits.iter().any(|(_, to)| *to == storage) {
             let from = address(names[STORAGE]);
-            imports = format!("\nimport {{ \"{STORAGE}\" as {STORAGE_LOCAL} }} from {from};");
+            imports = format!("\nimport {{ \"{STORAGE}\" as {storage} }} from {from};");
         }
         for (file, names) in wanted {
             let names = names.into_iter().collect::<Vec<_>>().join(", ");
@@ -193,6 +204,8 @@ impl Bindings {
 pub(crate) struct Linked {
     originals: Vec<(PathBuf, String)>,
     maps: BTreeMap<String, SourceMap>,
+    /// Modules whose syntax hides which names they use, with the reason.
+    unread: BTreeMap<String, BuildError>,
 }
 
 impl Linked {
@@ -232,6 +245,15 @@ impl Linked {
             self.replace(path, text, hidden)?;
         }
         Ok(())
+    }
+
+    /// Refuses a bundle with an unread module, whose globals would be missing when it runs.
+    pub fn check<'a>(
+        &mut self,
+        mut inputs: impl Iterator<Item = &'a String>,
+    ) -> Result<(), BuildError> {
+        let unread = inputs.find_map(|path| self.unread.remove(path));
+        unread.map_or(Ok(()), Err)
     }
 
     pub fn restore(&self) -> Result<(), BuildError> {
@@ -406,10 +428,9 @@ mod tests {
         };
         let package = r#"{"browser":"./browser.js"}"#;
         fs::write(stage.join("package.json"), package).unwrap();
-        let good = "import { fetch } from 'exact:fetch';";
-        let bad = "import { fetch } from 'exact:fetch'; const x = ;";
-        // Either file can come first in a directory listing.
-        for (a, b) in [(good, bad), (bad, good)] {
+        let good = b"import { fetch } from 'exact:fetch';";
+        // Either file can come first in a directory listing, and no link reads the invalid one.
+        for (a, b) in [(&good[..], &b"\xff"[..]), (b"\xff", good)] {
             fs::write(stage.join("a.ts"), a).unwrap();
             fs::write(stage.join("b.ts"), b).unwrap();
             assert!(bindings.link(stage, true).is_err());
@@ -417,9 +438,23 @@ mod tests {
                 fs::read_to_string(stage.join("package.json")).unwrap(),
                 package
             );
-            assert_eq!(fs::read_to_string(stage.join("a.ts")).unwrap(), a);
-            assert_eq!(fs::read_to_string(stage.join("b.ts")).unwrap(), b);
+            assert_eq!(fs::read(stage.join("a.ts")).unwrap(), a);
+            assert_eq!(fs::read(stage.join("b.ts")).unwrap(), b);
         }
+    }
+
+    #[test]
+    fn only_a_bundle_with_the_unread_module_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let bindings = Bindings {
+            alias: vec![("exact:fetch", "reader.mjs")],
+            ..Default::default()
+        };
+        fs::write(dir.path().join("a.js"), "import 'exact:fetch'; const x = ;").unwrap();
+        let mut linked = bindings.link(dir.path(), false).unwrap();
+        linked.check(["b.js".to_owned()].iter()).unwrap();
+        let error = linked.check(["a.js".to_owned()].iter()).unwrap_err();
+        assert!(error.message.starts_with("a.js: "), "{error}");
     }
 
     #[test]

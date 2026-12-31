@@ -467,7 +467,7 @@ fn emit(
     if source_map {
         bundler.arg("--sourcemap=external");
     }
-    let linked = match bun {
+    let mut linked = match bun {
         true => bindings.link(stage, false)?,
         false => Default::default(),
     };
@@ -483,6 +483,7 @@ fn emit(
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }
     let mut meta = crate::checked_metafile(stage, bun)?;
+    linked.check(meta.inputs.keys())?;
     if bun {
         // Bun names its outputs from their directory.
         let outputs = std::mem::take(&mut meta.outputs).into_iter();

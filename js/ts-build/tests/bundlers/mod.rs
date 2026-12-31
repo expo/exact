@@ -149,7 +149,7 @@ fn a_native_bundle_takes_no_browser_entry_and_no_module_of_node() {
         let (js, _) = actor(app.path(), bundler).unwrap();
         assert!(js.contains("\"default\""), "{bundler}: {js}");
     }
-    for module in ["node:path", "fs"] {
+    for module in ["node:path", "path", "fs"] {
         let entry = format!(
             "// @ts-ignore\nimport * as node from \"{module}\";\nexport async function session() {{ return String(node); }}\n"
         );
@@ -159,6 +159,43 @@ fn a_native_bundle_takes_no_browser_entry_and_no_module_of_node() {
             let named = format!("Could not resolve \"{module}\"");
             assert!(error.contains(&named), "{bundler}: {error}");
         }
+    }
+}
+
+#[test]
+fn a_package_entry_that_the_bundle_leaves_out_stops_nothing() {
+    if tools_or_skip().is_none() {
+        return;
+    }
+    let entry =
+        "import { word } from \"choice\";\nexport async function session() { return word; }\n";
+    let app = tempfile::tempdir().unwrap();
+    write(
+        app.path(),
+        &[
+            ("app.ts", entry),
+            (
+                "node_modules/choice/package.json",
+                r#"{"type":"module","exports":{"types":"./index.d.ts","browser":"./browser.js","default":"./default.js"}}"#,
+            ),
+            (
+                "node_modules/choice/index.d.ts",
+                "export const word: string;",
+            ),
+            // A type in JavaScript is a syntax error.
+            (
+                "node_modules/choice/browser.js",
+                "export const word: string = setTimeout;\n",
+            ),
+            (
+                "node_modules/choice/default.js",
+                "export const word = \"default\";\n",
+            ),
+        ],
+    );
+    for bundler in BUNDLERS {
+        let (js, _) = actor(app.path(), bundler).unwrap_or_else(|e| panic!("{bundler}: {e}"));
+        assert!(js.contains("\"default\""), "{bundler}: {js}");
     }
 }
 
@@ -280,9 +317,11 @@ fn a_page_reads_storage_and_upload_progress() {
         return;
     };
     let app = tempfile::tempdir().unwrap();
+    // The page keeps its own name beside the one that the build writes.
     let source = r#"import { uploadProgress } from 'exact:http';
+const __exact_web_storage = 0;
 export function countLetters(text: string) {
-    return import.meta.storage.fs.directories.data.length + (uploadProgress()?.loaded ?? 0);
+    return import.meta.storage.fs.directories.data.length + (uploadProgress()?.loaded ?? __exact_web_storage);
 }"#;
     super::with_source(app.path(), source, |req| {
         let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();

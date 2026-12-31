@@ -911,6 +911,7 @@ struct Input {
 #[derive(Deserialize)]
 struct InputImport {
     path: String,
+    original: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -983,7 +984,7 @@ fn checked_metafile(stage: &Path, bun: bool) -> Result<Metafile, BuildError> {
         if let Some(import) = input.imports.iter().find(node) {
             return Err(bundle_error(format!(
                 "Could not resolve {:?} in {path}. This bundle does not run on Node",
-                import.path
+                import.original.as_ref().unwrap_or(&import.path)
             )));
         }
         snapshot::input(stage, path)?;
@@ -1067,7 +1068,7 @@ fn run_bundler(
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
             .arg(format!("--outfile={BUNDLE_FILENAME}"));
     }
-    let linked = if bun {
+    let mut linked = if bun {
         bindings.link(stage, snapshot.work.package_condition.get().is_none())?
     } else {
         Default::default()
@@ -1096,6 +1097,7 @@ fn run_bundler(
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }
     let mut meta = checked_metafile(stage, bun)?;
+    linked.check(meta.inputs.keys())?;
     // Bun prefixes output paths with ./ and omits external maps from the metafile.
     if bun {
         for name in [BUNDLE_FILENAME, MAP] {
@@ -1402,7 +1404,7 @@ fn unnamed(mut error: BuildError, checked: &str) -> Option<BuildError> {
     // Bun ends each error with `at file:line:column` and a blank line.
     let bun = |block: &&str| {
         let place = || {
-            let mut place = block.trim_end().rsplit_once('/')?.1.splitn(3, ':');
+            let mut place = block.trim_end().rsplit_once(['/', '\\'])?.1.splitn(3, ':');
             let (file, line, column) = (place.next()?, place.next()?, place.next()?);
             Some(checked.contains(&format!("/{file}({line},{column}) TS")))
         };
