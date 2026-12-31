@@ -313,3 +313,77 @@ fn a_collapsed_card_returns_with_the_new_estimate() {
         .unwrap();
     assert_eq!(s.list(id).unwrap().index.borrow().height(0), Some(150.));
 }
+
+/// The items as distances from the edge where the first one stands.
+fn from_start(s: &Session, id: SlotId, leftward: bool) -> Vec<(usize, f64, f64)> {
+    let port = s.core.scroll_port(id).unwrap();
+    let content = port.horizontal_maximum + f64::from(port.width);
+    let mirror = |(row, x, width)| (row, if leftward { content - x - width } else { x }, width);
+    items(s, id).into_iter().map(mirror).collect()
+}
+
+/// The strip in a full-width box with this direction.
+fn turned(source: &str, direction: &str) -> String {
+    let (head, list) = source.split_once("  view\n").unwrap();
+    let list = list.replace("\n    ", "\n      ");
+    format!("{head}  view\n    column width=390 direction={direction}\n  {list}")
+}
+
+/// Every step of a strip from left to right has a mirrored one from right to left.
+#[test]
+fn a_strip_from_the_right_mirrors_one_from_the_left() {
+    let item = "view width=(40 + (i * 37) % 160) height=96";
+    let run = |direction: &str| {
+        let leftward = direction == "rtl";
+        let attributes = format!(r#"{FIXED} box-sizing="border-box" padding-inline-start=20"#);
+        let source = strip(2000, &attributes, item);
+        let mut s = boot(&turned(&source, &format!("{direction:?}")));
+        let id = s.target("strip").unwrap();
+        assert_eq!(s.strip_leftward(id), leftward);
+        let mut seen = Vec::new();
+        let mut note = |s: &Session| {
+            let cards = from_start(s, id, leftward);
+            assert!(cards.len() < 20, "{} items {direction}", cards.len());
+            seen.push((s.window_position(id).unwrap(), cards));
+        };
+        settle(&mut s, id, 0.);
+        note(&s);
+        for at in [100_000., 99_900., 1e9, 0.] {
+            let end = s.window_position(id).unwrap().1;
+            settle(&mut s, id, f64::min(at, end));
+            note(&s);
+        }
+        let key = Value::Number(1500.);
+        assert!(s.seek_window_by_id("strip", &key).unwrap());
+        let at = s.window_position(id).unwrap().0;
+        settle(&mut s, id, at);
+        note(&s);
+        s.action(exact_plan::ActionsId(0), &[Value::Number(20.)])
+            .unwrap();
+        let at = s.window_position(id).unwrap().0;
+        settle(&mut s, id, at);
+        note(&s);
+        seen
+    };
+    let forward = run("ltr");
+    assert_eq!(forward[0].1[0].1, 20.);
+    assert_eq!(forward, run("rtl"));
+}
+
+#[test]
+fn a_change_of_direction_keeps_the_first_visible_item() {
+    let source = strip(2000, "height=96 gap=8 estimated-item-width=96", SQUARE);
+    let mut s = boot(&turned(&source, r#"(gap == 8 ? "ltr" : "rtl")"#));
+    let id = s.target("strip").unwrap();
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 1500. * 104. + 5.);
+    for (gap, leftward) in [(9., true), (8., false)] {
+        s.action(exact_plan::ActionsId(0), &[Value::Number(gap)])
+            .unwrap();
+        assert_eq!(s.strip_leftward(id), leftward);
+        let at = s.window_position(id).unwrap().0;
+        assert_eq!(settle(&mut s, id, at), 1500. * 104. + 5.);
+        let cards = from_start(&s, id, leftward);
+        assert!(cards.len() < 20 && cards.contains(&(1500, 1500. * 104., 96.)));
+    }
+}

@@ -85,6 +85,9 @@ pub struct Image {
     pub key: RasterKey,
     /// How the shader enlarges the raster to the shape's pixels. None if it has those.
     pub enlarged: Option<Enlarged>,
+    /// Red, green, blue and alpha, not premultiplied, of what is drawn where the picture is. The key is
+    /// then that of a mask. None for the picture's own colours.
+    pub tint: Option<[u8; 4]>,
     /// The first pixel is the one that holds the top left corner.
     pub shape: Shape,
     /// The index of its group in the page.
@@ -317,6 +320,9 @@ const SYMBOL: u32 = 2;
 
 /// The widest and tallest picture that every device's textures hold, in device pixels.
 const WIDEST: u32 = 8192;
+
+/// The same of a tinted one, whose sides are in one number of 24 bits.
+const WIDEST_TINTED: u32 = 4095;
 
 /// Clips nothing. Finite, so that arithmetic on it is defined on every GPU.
 pub(crate) const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
@@ -806,8 +812,15 @@ fn draw(
                         group: group as usize,
                     });
                 }
-                if let Some(image) = image(picture, shape, pictures, group, scale)? {
+                let at = out.items.len();
+                if let Some(image) = image(picture, shape, pictures, group, scheme, scale)? {
                     out.push_image(image);
+                }
+                for look in looks() {
+                    if let Other::Tint(colours) = look.other {
+                        let colour = colours[scheme as usize].to_be_bytes();
+                        changes.push(look.changes(To::Colour(at..out.items.len(), colour)));
+                    }
                 }
             }
             Figure::Vector(vector) => {
@@ -909,13 +922,11 @@ fn image(
     shape: Shape,
     pictures: &Pictures,
     group: u32,
+    scheme: Scheme,
     scale: f32,
 ) -> Result<Option<Image>, &'static str> {
     if picture.kind == SYMBOL {
         return Err("a symbol");
-    }
-    if picture.tinted {
-        return Err("a tinted picture");
     }
     if picture.extend != 0 {
         return Err("a picture that extends beyond its box");
@@ -938,13 +949,19 @@ fn image(
     if key.size.iter().any(|&side| side > WIDEST) {
         return Err("a picture larger than 8192 device pixels");
     }
+    let tint = picture.tint.map(|tint| tint[scheme as usize].to_be_bytes());
+    if tint.is_some() && key.size.iter().any(|&side| side > WIDEST_TINTED) {
+        return Err("a tinted picture larger than 4095 device pixels");
+    }
     let (key, enlarged) = match key.enlarged(pixels) {
+        _ if tint.is_some() => (key.mask(), None),
         Some((own, enlarged)) => (own, Some(enlarged)),
         None => (key, None),
     };
     Ok(Some(Image {
         key,
         enlarged,
+        tint,
         shape,
         group,
     }))

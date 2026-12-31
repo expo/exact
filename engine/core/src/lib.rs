@@ -632,6 +632,10 @@ impl Turn<'_> {
     ) -> Option<style_ir::StyleValue> {
         self.baked?.get(declaration, property, written, value)
     }
+    /// Whether a write was refused. Such a turn refuses every later write and cannot publish.
+    pub fn refused(&self) -> bool {
+        self.fault.is_some()
+    }
     pub fn table_work(&self) -> &table_work::TableWork {
         &self.session.table
     }

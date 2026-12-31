@@ -32,6 +32,7 @@ pub(super) fn route_detent_specs(plan: &exact_plan::Plan) -> Vec<(u32, Vec<Strin
 /// change them, so `delivery.json` names their digest.
 pub(crate) fn numbered_settings(plan: &exact_plan::Plan) -> String {
     let mut out = String::new();
+    out.push_str(&selection::inspector_widths(plan));
     for split in route_split_specs(plan) {
         let _ = writeln!(out, "split {split:?}");
     }
@@ -118,6 +119,9 @@ pub(super) fn emit_initial_detent_hook(
 }
 
 pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
+    if hooks.window_host {
+        out.push_str(&hooks.inspector_widths);
+    }
     if hooks.live_routes()
         || hooks.window_host && hooks.route_sheet_sizes.iter().any(|s| s.2.is_some())
     {

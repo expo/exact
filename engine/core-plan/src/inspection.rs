@@ -663,6 +663,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         reports,
         surfaces,
         no_images,
+        windows_hover: host == AdmissionHost::Portable && links.windows_display(),
+        #[cfg(feature = "windows-cursor")]
+        windows_pointer: links.columns.is_some_and(|c| c.windows_cursor),
         has_submit,
         has_error,
         has_drag_start,
