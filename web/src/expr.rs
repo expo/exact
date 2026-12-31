@@ -21,7 +21,7 @@ mod finite_eval;
 #[path = "expr_fns.rs"]
 pub(crate) mod fns;
 use finite_eval::StyleType;
-pub(crate) use finite_eval::{StyleFacts, Swatch};
+pub(crate) use finite_eval::{finite_lower as finite_style, StyleChoice, StyleFacts, Swatch};
 #[path = "expr_lower.rs"]
 mod lowered;
 pub(crate) use lowered::{collect, collect_with_sites, expr, finite, lower, CollectedError};
@@ -69,8 +69,17 @@ pub(crate) use helpers::{call_form, checked_concat, concat_fits, Helper, Helpers
 /// LoadBound count frames from the innermost).
 type Frame = (Option<String>, Option<String>, bool, Option<u32>);
 
-// Cloned lexical scopes in a fixed row contribute to one set of lazy reads.
+// Cloned lexical scopes in a row contribute to one set of lazy reads.
 pub(crate) type RangeReads = std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<u32>>>;
+
+// Only a taken read fills a local. Each walk starts with fresh values.
+pub(crate) fn range_locals(reads: &RangeReads) -> String {
+    let mut setup = String::new();
+    for read in reads.borrow().iter() {
+        setup.push_str(&format!("let $d{read};"));
+    }
+    setup
+}
 
 impl Scope {
     pub(crate) fn initializer() -> Self {
@@ -95,6 +104,7 @@ pub(crate) struct Scope {
     pub turns: bool,
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
     proof_kind: Option<analysis::ProofKind>,
+    inline: Option<std::rc::Rc<printer::Inline>>,
     pub(crate) pending_derives: Option<crate::derive::Pending>,
     /// Compiler-owned callee capture used during single-pass derive lowering.
     pub(crate) derive_callees: Option<crate::derive::CalleeMap>,

@@ -88,6 +88,50 @@ fn a_drawing_knows_the_translucent_boxes_around_it() {
     assert_eq!(opacities("Three"), [0.; 0]);
 }
 
+/// The page of a host whose windows the uniform renderer draws.
+#[cfg(any(exact_native, exact_box_paint))]
+fn start_uniform(text: &str) -> support::Harness {
+    use exact_core_plan::{native_tables::NativeTables, Links, StyleColumn};
+    let links = exact_core_link::dynamic(StyleColumn::Web);
+    let native = links.native.copied().unwrap_or(NativeTables::DYNAMIC);
+    let native = native.with_uniform_renderer(true);
+    let links = Links {
+        native: Some(Box::leak(Box::new(native))),
+        ..links
+    };
+    support::start_linked(contract::compile(text).unwrap(), links)
+}
+
+/// A build without the other rows of `exact_native` asks for these with `exact_box_paint`.
+#[cfg(any(exact_native, exact_box_paint))]
+#[test]
+fn a_drawing_holds_the_gradient_and_the_shadows_of_its_box() {
+    let page = start_uniform(
+        "component Page:\n  view:\n    column width=100 height=50 background-image=\"linear-gradient(90deg, #ff0000, #0000ff)\" box-shadow=\"0 2px 4px #00000080, inset 1px 0 3px 5px #00ff00\"\n",
+    );
+    let read = read(page.snapshot()).unwrap();
+    let decor = read.display.iter().find_map(|d| d.decor.as_deref());
+    let decor = decor.unwrap();
+    let [gradient] = &decor.gradients[..] else {
+        panic!("{:?}", decor.gradients);
+    };
+    let line = gradient.line.map(|at| (at * 1000.).round() / 1000.);
+    assert_eq!(line, [0., 0.5, 1., 0.5]);
+    let stops = vec![(0., 0xff00_00ff), (1., 0x0000_ffff)];
+    assert_eq!(gradient.stops, [stops.clone(), stops]);
+    let shadows = decor.shadows.iter();
+    let shadows: Vec<_> = shadows
+        .map(|s| (s.inset, s.offset, s.blur, s.spread, s.colours))
+        .collect();
+    assert_eq!(
+        shadows,
+        [
+            (false, [0., 2.], 4., 0., [0x0000_0080; 2]),
+            (true, [1., 0.], 3., 5., [0x00ff_00ff; 2]),
+        ]
+    );
+}
+
 /// The shadow of a text is beside its box's own, and that of a box's content is with all that is in it.
 #[cfg(exact_native)]
 #[test]
@@ -365,6 +409,80 @@ fn a_run_with_a_background_is_named_and_its_words_stay_in_the_paragraph() {
         .display
         .iter()
         .any(|d| d.text.as_deref() == Some("After")));
+}
+
+/// Where no view has a material, the page has a colour for it, and never over one of the author's.
+#[cfg(exact_native)]
+#[test]
+fn a_material_is_a_translucent_colour_or_that_of_its_view() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      row testId=\"glass\" border-radius=4 box-shadow=\"0 2px 4px #000000\" backgroundMaterial=\"glass\":\n        text \"In\"\n      row testId=\"own\" background-color=\"#112233\" backgroundMaterial=\"thin\"\n",
+    );
+    let s = page.snapshot();
+    let [glass, own] = ["glass", "own"].map(|name| page.find(name));
+    let of = |read: &Read, node| {
+        read.display
+            .iter()
+            .find(|it| it.node == node)
+            .unwrap()
+            .clone()
+    };
+    let shadows = |it: &Drawing| it.decor.as_ref().map_or(0, |decor| decor.shadows.len());
+
+    let whole = read(s).unwrap();
+    let part = Part {
+        top: Some(glass),
+        ..Part::default()
+    };
+    for read in [&whole, &read_part(s, part).unwrap()] {
+        let drawn = of(read, glass);
+        let paint = drawn.paint.unwrap();
+        assert_eq!((drawn.unread, shadows(&drawn)), (None, 1));
+        assert_eq!(
+            [paint.background_light, paint.background_dark],
+            [0xffff_ffb3, 0x2626_29b3]
+        );
+        assert_eq!([paint.top, paint.left], [0.5; 2]);
+        assert_eq!(
+            [paint.top_light, paint.top_dark],
+            [0x0000_001f, 0xffff_ff2e]
+        );
+    }
+    let paint = of(&whole, own).paint.unwrap();
+    assert_eq!(
+        [paint.background_light, paint.top.to_bits()],
+        [0x1122_33ff, 0]
+    );
+
+    // A sheet or a box that moves keeps its shadow. The page has that of any other box, under its view.
+    for (stay, left) in [(&[][..], 1), (&[glass], 0)] {
+        let materials = Some(stay);
+        let drawn = of(&read_part(s, Part { materials, ..part }).unwrap(), glass);
+        assert_eq!((drawn.unread, shadows(&drawn)), (None, left));
+        let paint = drawn.paint.unwrap();
+        assert_eq!([paint.background_light, paint.top.to_bits()], [0; 2]);
+    }
+    let around = Part {
+        apart: &[glass],
+        materials: Some(&[glass]),
+        ..Part::default()
+    };
+    let around = read_part(s, around).unwrap();
+    let stands: Vec<_> = around
+        .display
+        .iter()
+        .filter(|it| it.node == glass)
+        .collect();
+    let [shadow, view] = stands[..] else {
+        panic!("{stands:?}")
+    };
+    assert_eq!((shadow.unread, shadows(shadow)), (None, 1));
+    let paint = shadow.paint.unwrap();
+    assert_eq!(
+        [paint.background_light, paint.top_left_x.to_bits()],
+        [0, 4f32.to_bits()]
+    );
+    assert_eq!(view.unread, Some(APART));
 }
 
 #[test]

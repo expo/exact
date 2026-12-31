@@ -4,6 +4,8 @@ use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[path = "admit/effects.rs"]
+mod effects;
 #[path = "admit/events.rs"]
 mod events;
 #[path = "admit/fields.rs"]
@@ -1419,20 +1421,14 @@ fn cursor_needs_a_window_target() {
         "text:\n        text \"run\" cursor=\"move\"",
     ];
     let reason = "pointer target for `cursor`";
+    assert_eq!(
+        targets.map(|body| refused(&view(body)).contains(reason)),
+        [true; 2]
+    );
     let mut app = App::default();
     app.uniform = true;
-    let uniform = admit(&view(r#"box cursor="move""#), &app)
-        .err()
-        .unwrap_or_default()
-        .iter()
-        .any(|r| r.message.contains(reason));
-    assert_eq!(
-        (
-            targets.map(|body| refused(&view(body)).contains(reason)),
-            uniform
-        ),
-        ([true; 2], true)
-    );
+    let uniform = admit(&view(r#"button "Go" cursor="move""#), &app);
+    assert_eq!(uniform.unwrap(), Runner::Standard);
 }
 
 #[test]

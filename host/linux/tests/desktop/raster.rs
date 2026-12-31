@@ -1467,3 +1467,16 @@ component App:
         }
     }
 }
+
+#[cfg(any(feature = "providers", feature = "query-files"))]
+#[test]
+fn worker_pictures_require_a_matching_read_grant() {
+    let data = tempfile::tempdir().unwrap();
+    let root = data.path();
+    std::fs::create_dir(root.join("icons")).unwrap();
+    std::fs::write(root.join("icons/build.png"), b"picture").unwrap();
+    std::fs::write(root.join("other.png"), b"private").unwrap();
+    let read = |source| saved(root, source, Some("fs.read app:/data/icons"));
+    assert_eq!(read("app:/data/icons/build.png").unwrap(), b"picture");
+    assert!(read("app:/data/other.png").is_err());
+}

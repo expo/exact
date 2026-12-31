@@ -190,7 +190,9 @@ impl ViewFunctions {
         }
         let names = action_names(plan, scope, action);
         let required: Vec<_> = names.iter().map(String::as_str).collect();
-        let (params, args, body) = crate::chunk_api::action_call(&body, &required, large)?;
+        let share = shares_literals(plan);
+        let (params, args, body) =
+            crate::chunk_api::action_call(&body, &required, large, share.then_some(self))?;
         Ok(format!("{}({args});", self.declare(&params, &body)))
     }
 
@@ -225,15 +227,15 @@ impl ViewFunctions {
     }
 
     pub fn read(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
-        self.read_with(plan, scope, "", expr)
+        self.read_body(plan, scope, "", &format!("return {expr}"))
     }
 
-    pub fn read_with(
+    pub fn read_body(
         &mut self,
         plan: &Plan,
         scope: &crate::expr::Scope,
         flag: &str,
-        expr: &str,
+        body: &str,
     ) -> String {
         let env = environment(plan, scope);
         let params = match env.as_slice() {
@@ -241,7 +243,7 @@ impl ViewFunctions {
             [one] => format!("{one},k"),
             _ => format!("[{}],k", env.join(",")),
         };
-        self.declare(&format!("{params}{flag}"), &format!("return {expr}"))
+        self.declare(&format!("{params}{flag}"), body)
     }
 
     pub fn retained(&mut self) -> &'static str {
@@ -255,6 +257,11 @@ impl ViewFunctions {
     pub fn take(&mut self) -> String {
         std::mem::take(self).bodies.concat()
     }
+}
+
+/// Whether a release page can keep repeated literals beside its view functions.
+pub(crate) fn shares_literals(plan: &Plan) -> bool {
+    plan.facts.release_single_session && !plan.facts.tx_split
 }
 
 /// The lexical inputs an action would lose if moved out of the view.

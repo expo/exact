@@ -1,4 +1,5 @@
 //! Covered views observe membership without evaluating their DOM bindings.
+use super::{version_inputs, Version, VersionInputs};
 use crate::resource::range_rows::{pass_index, simple_key};
 use crate::{
     expr::{lower, Scope},
@@ -15,6 +16,78 @@ pub(super) struct Membership {
     pub visit: Option<(RegionsId, u64)>,
     pub arms: BTreeMap<String, Vec<Code>>,
     pub deeper: bool,
+    pub reads: crate::expr::RangeReads,
+}
+
+pub(super) fn visit_inputs(
+    plan: &Plan,
+    node: NodesId,
+    scope: &Scope,
+    all: Vec<Code>,
+) -> Result<VersionInputs, String> {
+    let version = if plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8 {
+        Version::Text
+    } else {
+        Version::Full
+    };
+    if plan.resources.is_empty() {
+        return version_inputs(plan, all, scope, version, false);
+    }
+    // A text leaf with a single platform binding can compare its fields on the row itself.
+    if let [code] = all.as_slice() {
+        if plan.facts.release_single_session
+            && plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8
+            && crate::resource::sources::subscription_only(plan)
+            && crate::derive::effects(plan, *code).resource
+        {
+            return Ok(VersionInputs {
+                values: crate::derive::inputs(plan, *code, scope)?,
+                router: None,
+            });
+        }
+    }
+    let Some((visit, depth)) = visit(plan, &plan.node(node), scope) else {
+        return version_inputs(plan, all, scope, version, false);
+    };
+    let item = scope.item(plan, depth).ok_or("Missing visit scope")?;
+    let resources = version_inputs(plan, all.clone(), scope, Version::Resource, false)?.values;
+    // Visit guards match the resource calls and individual fields above.
+    let visit_kind = Version::Visit {
+        text: version == Version::Text,
+    };
+    let mut deps = version_inputs(plan, all, scope, visit_kind, false)?;
+    if resources.is_empty() {
+        return Ok(deps);
+    }
+    let mut excluded = BTreeMap::<String, Vec<String>>::new();
+    for (name, codes) in visit_codes(plan, node, visit) {
+        let active = version_inputs(plan, codes, scope, Version::Resource, false)?.values;
+        for input in &resources {
+            if active.binary_search(input).is_err() {
+                excluded
+                    .entry(input.clone())
+                    .or_default()
+                    .push(crate::resource::quote(name));
+            }
+        }
+    }
+    for dep in &mut deps.values {
+        // A count and any comparison on it follow the reply of the list.
+        let input = dep
+            .split_once("?.length")
+            .map_or(dep.as_str(), |(list, _)| list);
+        if let Some(names) = excluded.get(input) {
+            // Replace can change the name while keeping the visit's key.
+            let guard = names
+                .iter()
+                .map(|name| format!("{item}[1]==={name}"))
+                .collect::<Vec<_>>()
+                .join("||");
+            *dep = format!("{guard}?undefined:{dep}");
+            plan.facts.visit_resource_inputs.set(true);
+        }
+    }
+    Ok(deps)
 }
 
 pub(super) fn visit(plan: &Plan, node: &NodesRow, scope: &Scope) -> Option<(RegionsId, u64)> {
@@ -180,7 +253,14 @@ pub(super) fn tree(
                 arms.push(None);
                 continue;
             }
-            let inner = scope.clone().in_arm(plan, arm);
+            let mut inner = scope.clone().in_arm(plan, arm);
+            if region.kind == RegionKind::Each
+                && scope.flat
+                && !plan.facts.development
+                && !plan.facts.test_hooks
+            {
+                inner.range_reads = Some(membership.reads.clone());
+            }
             let start = membership.codes.len();
             let body = tree(plan, None, Some(arm), &inner, membership)?;
             if let Some(guard) = guard

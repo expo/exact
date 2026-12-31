@@ -413,3 +413,129 @@ assert.deepEqual(walk(root), ['Move','Toggle','Playing C','A','B']);
 "#,
     );
 }
+
+#[test]
+fn a_local_edit_keeps_unrelated_groups_and_siblings() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Catalog" press=toggle
+      if open:
+        for section in range(48) key=section:
+          column:
+            for number in [0, 1] key=number:
+              Item(start=number)
+
+component Item(start: number):
+  state count = start
+  action add:
+    count = count + 1
+  view:
+    button press=add:
+      text `Count ${count}`
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [catalog,first,second,third] = buttons(root);
+const group = third.parentElement;
+const before = [second._row,group._row];
+assert.ok(before.every(Boolean));
+first.onclick(ev());
+assert.deepEqual(walk(root).slice(0,4), ['Catalog','Count 1','Count 1','Count 0']);
+assert.strictEqual(second._row,before[0]);
+assert.strictEqual(group._row,before[1]);
+third.onclick(ev());
+first.onclick(ev());
+assert.deepEqual(walk(root).slice(0,4), ['Catalog','Count 2','Count 1','Count 1']);
+catalog.onclick(ev());
+assert.deepEqual(walk(root), ['Catalog']);
+catalog.onclick(ev());
+assert.deepEqual(walk(root).slice(0,4), ['Catalog','Count 0','Count 1','Count 0']);
+"#,
+    );
+}
+
+#[test]
+fn a_row_can_only_skip_the_last_edit_on_a_different_path() {
+    let runtime = crate::tests::form(RUNTIME, &["shaped", "row-edits"]);
+    crate::tests::run_js(&format!(
+        r#"{EQUALITY}{runtime}
+const routeDepth=[2], parent='[[0,"a:0"]]', row='[[0,"a:0"],[1,"b:0"]]',
+      sibling='[[0,"a:0"],[1,"b:1"]]', child='[[0,"a:0"],[1,"b:0"],[2,"c:0"]]';
+const first=new RowEdit(0,0,child), second=new RowEdit(first,0,row);
+const same=(key,current,previous)=>shapeSameInputs([current],[previous],key);
+if(!same(sibling,first,0)||!same(sibling,second,first))throw Error('lost sibling');
+for(const key of ['', '[]', parent, row, child])
+    if(same(key,first,0))throw Error('missed edit at '+key);
+if(same(sibling,second,0))throw Error('missed two edits');
+const retry=new RowEdit(0,0,sibling);
+if(same(row,retry,first))throw Error('reused a refused version');
+"#
+    ));
+}
+
+#[test]
+fn repeated_readers_recheck_the_field_that_changed() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(
+        r#"type Screen = { width: number }
+type Reading = { id: number, name: string, height: number }
+source latest() -> Reading[]:
+  url "https://numbers.example/rows"
+component App:
+  resource screen = exactViewport() as shape Screen
+  resource readings = latest() as shape Reading[]
+  action update:
+    refresh readings
+  view:
+    column:
+      text `${screen.width}`
+      button "Refresh" press=update
+      text match readings.at(readings.length - 1) { case some(r) => `${r.height}`, case none => "Loading" }
+      for i in range(222) key=i:
+        column:
+          for j in [i] key=j:
+            text match readings.at(j) { case some(r) => `${r.name} ${r.height}`, case none => "Waiting" }
+"#,
+    );
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    let (_, after_equality) = html.split_once("&&shapeSameInputs(a,b));").unwrap();
+    let (runtime, _) = after_equality.split_once("const bindingCache=").unwrap();
+    let check = r#"
+let reads=0;
+const cacheEqual=(a,b)=>{reads++;return Object.is(a,b)||Array.isArray(a)&&Array.isArray(b)&&shapeSameInputs(a,b)};
+const a=Array.from({length:256},(_,i)=>[i]),b=a.slice();
+b[255]=[-0];
+for(let i=0;i<20;i++){
+  if(cacheEqual([a],[b])||cacheEqual([b],[a]))throw Error('changed');
+}
+if(reads>=512)throw Error('prefix');
+const first=Array(257).fill(0);
+if(cacheEqual(first,first.with(0,-0)))throw Error('first field');
+const shorter=Array(64).fill(0);
+if(cacheEqual(shorter,shorter.with(1,1)))throw Error('collision');
+b[255]=[255];
+if(!cacheEqual(a,b))throw Error('stale');
+b[255]=[-0];
+if(cacheEqual(a,b)||!cacheEqual(b,b.slice()))throw Error('different pair');
+b[255]=[255];
+b[0]=[NaN];
+if(cacheEqual(a,b))throw Error('earlier change');
+const deep=n=>n?[...Array(63).fill(0),deep(n-1)]:[1];
+const x=deep(12),y=deep(12);
+if(cacheEqual(shorter,shorter.with(63,1)))throw Error('tail');
+reads=0;
+if(!cacheEqual(x,y)||reads>2000)throw Error('nested');
+"#;
+    crate::tests::run_js(&format!("{runtime}{check}"));
+}

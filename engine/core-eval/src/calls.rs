@@ -177,6 +177,7 @@ roster! {
         CanonicalLocale => canonical_locale,
         Normalize => normalize,
         FoldAccents => fold_accents,
+        FoldLatinAccents => fold_latin_accents,
         Graphemes => graphemes,
         IsIdeographic => is_ideographic,
         Sin => sin,
@@ -650,6 +651,12 @@ impl Args<'_> {
     }
     fn fold_accents(&mut self) -> Result<Value, Trap> {
         self.same_or(exact_stdlib::unicode::fold_accents(
+            self.text(0)?,
+            MAX_STRING,
+        ))
+    }
+    fn fold_latin_accents(&mut self) -> Result<Value, Trap> {
+        self.same_or(exact_stdlib::unicode::fold_latin_accents(
             self.text(0)?,
             MAX_STRING,
         ))

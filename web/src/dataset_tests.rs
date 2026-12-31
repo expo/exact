@@ -8,6 +8,7 @@ impl Helper {
             Helper::Slice => ("$slice", "slug.slice(0, 1)"),
             Helper::Graphemes => ("$segments", "graphemes(slug).length"),
             Helper::FoldAccents => ("$foldAccents", "foldAccents(slug)"),
+            Helper::FoldLatinAccents => ("$foldLatinAccents", "foldLatinAccents(slug)"),
             Helper::FirstGraphemes => ("$graphemes", "firstGraphemes(slug, 1)"),
             Helper::Locale => ("$locale", "canonicalLocale(slug)"),
             Helper::Number => ("$num", "parseNumber(slug)"),
@@ -27,7 +28,9 @@ impl Helper {
             // Only development pages count evaluations and list steps.
             Helper::DeriveWork | Helper::ListSteps => return None,
             // Only an action or a development page that counts its list steps calls these.
-            Helper::CountedRange
+            Helper::ActionFind
+            | Helper::CountedLookup
+            | Helper::CountedRange
             | Helper::CountedJoin
             | Helper::CountedSum
             | Helper::CountedConcat

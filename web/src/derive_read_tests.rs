@@ -1,6 +1,51 @@
 use super::*;
 
 #[test]
+fn a_row_with_an_item_does_not_read_its_fallback() {
+    for fallback in ["current", "viewport"] {
+        let compiled = contract::compile(&format!(
+            r#"type Window = {{ width: number }}
+component App:
+  resource viewport = exactViewport() as shape Window
+  derive current = viewport
+  state fixed: Window? = none
+  view:
+    column:
+      for item, index in [fixed] key=index:
+        let shown = item ?? {fallback}
+        text shown.width.toString()
+        text (current.width + 1).toString()
+"#
+        ))
+        .unwrap();
+        for joined in [false, true] {
+            let plan = Plan::new(&compiled);
+            plan.facts.derive_cache.set(true);
+            plan.facts.joined.set(joined).unwrap();
+            define(&plan, 1).unwrap();
+            crate::tests::run_js(&format!(
+                r#"{}{}
+let width;
+const resources=[{{get value(){{if(width===null)throw Error('unused {fallback}');return [width]}}}}];
+function check(item,next,want){{
+  width=item?null:next;
+  if(d1('row',{joined}?[item]:item)[0]!==want)throw Error('width '+want);
+  if(deriveCache.has('d|1|row'))throw Error('cached the selection');
+}}
+check([30],10,30);
+check([30],11,30);
+check(null,11,11);
+check(null,12,12);
+check([12],12,12);
+check(null,15,15);"#,
+                prelude(&plan),
+                runtime(false, false, false),
+            ));
+        }
+    }
+}
+
+#[test]
 fn callback_membership_indexes_repeated_reads_during_one_evaluation() {
     let source = r#"component App:
   state items = [0,1,2,3]
@@ -856,6 +901,216 @@ resources[0].value = [Infinity];
 let failure;
 try {{ d0(''); }} catch(e) {{ failure = e; }}
 if (!failure?.message.includes('NonFiniteValue')) throw Error('unchecked number');
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}
+
+#[test]
+fn a_shared_flag_can_short_circuit_a_row() {
+    let compiled = contract::compile(
+        r#"type Stock = { ready: bool, reserved: bool }
+type Settings = { show: bool }
+component App:
+  state settings = Settings(show=true)
+  state stock = [Stock(ready=true, reserved=false)]
+  resource reply = load() as shape Settings else empty()
+  derive visible = settings.show
+  derive ready = reply.show
+  action toggle:
+    settings = Settings(show=!visible)
+  view:
+    column:
+      button "Toggle" press=toggle
+      for item, i in stock key=i:
+        let available = item.ready && !item.reserved
+        let display = visible && available
+        let listed = ready && available
+        text (display ? "Available" : "")
+        text (listed ? "Listed" : "")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    define(&plan, 3).unwrap();
+    define(&plan, 4).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+let s0=[true];
+const resources=[{{value:[true]}}];
+for (const [read, set] of [
+  [d3, value => s0=[value]],
+  [d4, value => resources[0].value=[value]],
+]) {{
+  const show = (key, ready, reserved) => read(key, [[ready, reserved], 0]);
+  if (!show("a", true, false) || show("b", true, true)) throw Error("bad initial row");
+  set(false);
+  if (read("a", [null])) throw Error("stale flag");
+  set(true);
+  if (show("a", false, false) || !show("b", true, false)) throw Error("stale row");
+}}
+if (deriveCache.size) throw Error("unexpected cache entry");
+"#,
+        prelude(&plan),
+        runtime(false, false, false),
+    ));
+}
+
+#[test]
+fn row_fallback_inputs_follow_only_missing_items() {
+    let compiled = contract::compile(
+        r#"type Card = { title: string }
+component App:
+  resource latest = load() as shape Card else empty()
+  derive fallback = latest
+  state cards = [some(Card(title="A")), none]
+  view:
+    column:
+      for card, i in cards key=i:
+        let chosen = card ?? fallback
+        let label = i == 0 ? chosen.title : "Other"
+        text label
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.indexed.set(true).unwrap();
+    define(&plan, 2).unwrap();
+    let label = &plan.derives[2];
+    let mut scope = Scope::at_arm(&plan, label.owner);
+    scope.flat = true;
+    let inputs = printed_inputs(&plan, label.body, &scope, true)
+        .unwrap()
+        .values
+        .join(",");
+    crate::tests::run_js(&format!(
+        r#"{}{}
+let reads = 0, title = "B";
+const resources = [{{get value(){{reads++;return [title]}}}}];
+const row = ["A"], read = value => {{
+    const items = [value,0], k = "row";
+    return derived("outer",[{inputs}],()=>d2(k,items));
+}};
+if(read(row)!=="A" || reads) throw Error("read of an unused fallback");
+if(read(null)!=="B") throw Error("missing fallback");
+title = "C";
+if(read(null)!=="C" || read(row)!=="A") throw Error("stale label");
+"#,
+        prelude(&plan),
+        runtime(false, false, false),
+    ));
+}
+
+#[test]
+fn a_flat_row_binding_compares_its_item_once() {
+    let compiled = contract::compile(
+        r#"type Card = { title: string }
+component App:
+  resource latest = load() as shape Card else empty()
+  state cards = [some(Card(title="A")), none]
+  view:
+    column:
+      for card, i in cards key=i:
+        let chosen = card ?? latest
+        text chosen.title
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let chosen = &plan.derives[0];
+    let mut scope = Scope::at_arm(&plan, chosen.owner);
+    scope.flat = true;
+    let values = printed_inputs(&plan, chosen.body, &scope, true)
+        .unwrap()
+        .values;
+    assert_eq!(
+        crate::shapes::inputs(&plan, &scope, values),
+        "[v===null&&resources[0].value,v,x]"
+    );
+}
+
+#[test]
+fn only_complete_row_projections_use_the_item_as_an_input() {
+    let compiled = contract::compile(
+        r#"type Entry = { a: number, b: number, c: number, d: number, e: number, f: number, g: number }
+component App:
+  state entries = [Entry(a=1,b=2,c=3,d=4,e=5,f=6,g=7)]
+  view:
+    column:
+      for row in entries key=row.a:
+        let sum = row.a / 1 + row.b + row.c + row.d + row.e + row.f + row.g
+        let difference = row.a / 1 - row.b - row.c - row.d - row.e - row.f - row.g
+        let partial = row.a / 1 + row.g
+        text partial.toString()
+        text sum.toString()
+        text difference.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    define(&plan, 0).unwrap();
+    define(&plan, 1).unwrap();
+    define(&plan, 2).unwrap();
+    let script = prelude(&plan);
+    crate::tests::run_js(&format!(
+        r#"{script}{}
+let reads=0;
+const row=new Proxy([1,2,3,4,5,6,7],{{get(a,i){{reads++;return a[i]}}}});
+function check(key,row) {{
+    if(d0(key,[row])!==21+row[6] || d1(key,[row])!==-19-row[6]) throw Error("stale row");
+}}
+check("a",row);
+check("b",[1,2,3,4,5,6,8]);
+reads=0;
+if(d0("a",[row])!==28 || d1("a",[row])!==-26 || reads) throw Error("reread the retained row");
+check("a",[1,2,3,4,5,6,9]);
+if(d2("a",[row])!==8) throw Error("partial sum");
+reads=0;
+if(d2("a",[row])!==8 || reads!==2) throw Error("partial input");
+"#,
+        runtime(false, false, false)
+    ));
+}
+
+#[test]
+fn a_binding_reads_each_settled_record_once() {
+    let compiled = contract::compile(
+        r#"type Box = { x: number, y: number, w: number, h: number, z: number }
+component App:
+  state n = 2
+  state depth = 4
+  derive frame = Box(x=n, y=3, w=5, h=7, z=depth)
+  derive total = frame.y + frame.x + frame.w + frame.h + frame.z
+  derive edges = frame.y + frame.x + frame.h + frame.w + frame.x
+  derive same = (frame == Box(x=0, y=3, w=5, h=7, z=4)) == (frame.x == frame.y)
+  view:
+    text `${total} ${edges} ${same}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let deps = |i: usize| inputs(&plan, plan.derives[i].body, &Scope::default()).unwrap();
+    assert_eq!(deps(1), ["d0('')"]);
+    assert_eq!(deps(3), ["d0('')"]);
+    let fields = deps(2).join(",");
+    assert_eq!(fields.matches("d0('')").count(), 1);
+    crate::tests::run_js(&format!(
+        r#"{}{}
+let s0=2,s1=4;
+const read=()=>[{fields}],before=read();
+s1=9;
+if(!cacheEqual(before,read()))throw Error('read depth');
+s0=3;
+if(cacheEqual(before,read()))throw Error('missed x');
 "#,
         prelude(&plan),
         runtime(false, false, false)

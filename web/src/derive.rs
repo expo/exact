@@ -28,7 +28,7 @@ pub(crate) use emit::{
 use emit::{instantiate_callees, CalleeCapture, StructuredDerive, CALLEE_MARK};
 #[path = "derive_direct.rs"]
 mod direct;
-use direct::{item_or_derive, row_field, row_scalar, status_test};
+use direct::{item_or_fallback, row_field, row_scalar, status_test};
 
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
@@ -270,6 +270,7 @@ pub(crate) fn binding_inputs(
     value_binding: bool,
 ) -> Result<BindingInputs, String> {
     let mut inputs = BTreeSet::new();
+    let mut records = BTreeMap::new();
     let root = InputBody::new(plan, code);
     let can_forward =
         scope.flat && !scope.root_text && scope.uses_route_frames(plan) && !plan.facts.development;
@@ -279,6 +280,14 @@ pub(crate) fn binding_inputs(
         && crate::expr::indexed(plan)
         && scope.frame_region(0).is_some();
     let rows = project || scope.pending_derives.is_some() && scope.frame_region(0).is_some();
+    // Only a projected reader knows the declaring frame of a nested choice.
+    let guard_item = !plan.facts.development
+        && !plan.facts.test_hooks
+        && scope.component_def.is_none()
+        && (rows
+            || scope
+                .frame_region(0)
+                .is_some_and(|r| scope.only_item_frame(r)));
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
@@ -287,6 +296,21 @@ pub(crate) fn binding_inputs(
     let expand = root.conditional || scope.component_def.is_some();
     let mut first = Some((code, 0, &root));
     while let Some((code, offset, body)) = first.take().or_else(|| pending.pop()) {
+        if guard_item && body.conditional && body.reads.len() == 2 {
+            if let Some((depth, id)) = direct::fallback_resource(plan, code) {
+                if let Some(item) = scope.item(plan, depth + u64::from(offset)) {
+                    let fallback = resource_input(plan, id);
+                    inputs.insert(format!("{item}===null&&{fallback}"));
+                    // A flat standalone caller already adds its whole row.
+                    if scope.flat && !can_forward {
+                        lexical = true;
+                    } else {
+                        inputs.insert(item);
+                    }
+                    continue;
+                }
+            }
+        }
         let index = |depth| {
             scope
                 .index(plan, depth + u64::from(offset))
@@ -352,12 +376,34 @@ pub(crate) fn binding_inputs(
                     None => continue,
                 },
             };
+            if let Some(width) = projection.record_width(plan, scope, op, operand, offset) {
+                let (_, fields) = records
+                    .entry(value)
+                    .or_insert_with(|| (width, BTreeSet::new()));
+                fields.insert(projection.suffix.as_str());
+                continue;
+            }
             value.push_str(&projection.suffix);
             // Resolve the declaring row here. Two readers can reach it at different depths.
             if let Some((depth, offset)) = projection.row_index.filter(|_| rows) {
                 value.push_str(&row_lookup(&index(depth)?, offset));
             }
             inputs.insert(value);
+        }
+    }
+    // A complete set of direct fields has the record's structural equality.
+    // Four projections pay for one call that selects just those fields.
+    for (value, (width, fields)) in records {
+        if inputs.contains(&value) {
+            continue;
+        }
+        if fields.len() == width {
+            inputs.insert(value);
+        } else if fields.len() >= 4 && value.ends_with("('')") {
+            let paths = fields.into_iter().collect::<Vec<_>>().join(",r");
+            inputs.insert(format!("(r=>[r{paths}])({value})"));
+        } else {
+            inputs.extend(fields.into_iter().map(|path| format!("{value}{path}")));
         }
     }
     // A direct reader outside a cached derive needs the whole frame.
@@ -912,7 +958,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     && (plan.facts.tx_split
                         || plan.facts.release_single_session
                         || crate::routes::joined(plan))
-                    && status_test(plan, d.body));
+                    && status_test(plan, d.body, false));
         let frames = d.owner.is_some() && needs_frames(plan, d.body);
         let params = optional(frames, || {
             crate::shapes::environment(plan, &declared).join(",")
@@ -940,11 +986,10 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     && settled_root(plan, load.args[0] as usize));
         let direct_row = release_scalar
             && (field || direct || joined && row_scalar(plan, d.body, &mut 64))
-            || joined
-                && !thunk
+            || !thunk
                 && frames
                 && !crate::expr::Helper::ListSteps.needed(plan)
-                && item_or_derive(plan, d.body)
+                && item_or_fallback(plan, d.body, joined)
             || joined
                 && release_scalar
                 && frames

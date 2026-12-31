@@ -163,6 +163,11 @@ pub trait Native {
     /// drawn so far.
     fn lift(&mut self, _frame: &mut Frame, _boxes: &[(u32, (f32, f32))]) {}
 
+    /// Tells one that composes that a node shows something in this part of the page, and whether that hides all
+    /// that is under it.
+    #[cfg(feature = "drawn-elsewhere")]
+    fn shows(&mut self, _id: u32, _kind: Kind, _seen: Rect, _hides: bool) {}
+
     /// Whether the delegate shows a node otherwise under the pointer.
     #[cfg(feature = "drawn-elsewhere")]
     fn hovers(&self, _id: u32) -> bool {
