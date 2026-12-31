@@ -11,6 +11,7 @@ fn a_video_plays_one_part_of_its_file_and_then_the_next() {
         video_cuts: true,
         video_reports: true,
         video_ticks: true,
+        video_seeked: true,
         ..Default::default()
     }
     .swift();

@@ -191,6 +191,7 @@ private final class PlayerObservers {
     guard seconds.isFinite, seconds > 0, seconds != length else { return }
     length = seconds
     send(.durationchange, seconds)
+    cutReady(player)
   }
 
   private func speedChanged() {
@@ -277,4 +278,5 @@ func watchVideo(
 
 @MainActor private func cutTime<T>(_: T, _ time: Double) -> Double { time }
 @MainActor private func cutDuration<T>(_: T, _ time: Double) -> Double { time }
+@MainActor private func cutReady<T>(_: T) {}
 @MainActor private func finishCuts<T>(_: T) {}

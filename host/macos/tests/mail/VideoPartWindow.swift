@@ -10,8 +10,9 @@ extension ExactMacAppDelegate {
     var frames: [Int] = []
     var output: (item: AVPlayerItem, frames: AVPlayerItemVideoOutput)?
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
+    var film = "clip"
     func player() -> AVPlayer? {
-      (find("clip").flatMap { host.views[$0] } as? SceneVideoView)?.player
+      (find(film).flatMap { host.views[$0] } as? SceneVideoView)?.player
     }
     func log() -> [String] {
       let text = find("log").flatMap { host.snapshot?.text($0) } ?? ""
@@ -124,6 +125,20 @@ extension ExactMacAppDelegate {
     guard frames.allSatisfy({ (30...59).contains($0) }) else {
       fatalError("loop escaped the part: \(frames)")
     }
+    film = "cuts"
+    until("the initial preview") { player()?.currentItem?.duration.seconds == 1 }
+    let initial = player()
+    press("preview")
+    until("a replacement preview") { player() !== initial && player()?.currentItem != nil }
+    frames = []
+    expect([0...14, 30...44, 90...119], ["play", "ended", "ended", "ended"], "cuts")
+    let preview = host.views[find(film)!] as! SceneVideoView
+    preview.stopPlayback()
+    preview.configure(
+      source: source + "\0" + "0:0.5,1:1.5,3:4", flags: 8192 | 16 | 4 | 1, fit: 0, label: "")
+    precondition(preview.player != nil, "the same preview after stop")
+    preview.resetForRecycle(newId: preview.nodeId)
+    precondition(!takeCuts(preview, "", 0).1, "the recycled view kept its list")
     host.teardownForTermination()
     print("Checked that a video plays one part of its file and goes on with the next")
   }

@@ -1496,9 +1496,10 @@ Changing it starts a new preview. Leave out `startTime`, `endTime`, `loop`,
 
 Each cut sends `ended`. A join needs no new `playing` or `seeked`.
 `timeupdate`, `playing`, `currentTime` and `fastSeek` use seconds in the
-original file. A seek into a gap lands at the next cut. A seek beyond the
-last cut goes to its end. A list from data that the player cannot use
-sends `error`.
+original file. `durationchange` gives the length of that file. A seek into
+a gap lands at the next cut. A seek to or past the last end reports that
+end and shows the last frame of the cut. A list from data that the player
+cannot use sends `error`.
 
 A person can [float a video](../web/INTERACTIONS.md#float-a-video) above
 other apps on the web, iOS and macOS.

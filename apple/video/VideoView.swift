@@ -40,8 +40,8 @@ final class SceneVideoView: UIView {
   /// while it plays, so playback starts when the last seek is done.
   private var playsAfterSeek = false
   /// A looper can supply its first item later. Once issued, a seek belongs to that pass alone.
-  private var pendingSeek: (time: CMTime, item: AVPlayerItem?, notify: Bool)?
-  private var seekID: UInt64 = 0
+  var pendingSeek: (time: CMTime, item: AVPlayerItem?, notify: Bool)?
+  private(set) var seekID: UInt64 = 0
   /// Where a seek that still runs will arrive.
   var resumeAt: CMTime? {
     guard let pendingSeek, pendingSeek.item == nil || pendingSeek.item === player?.currentItem
@@ -110,6 +110,7 @@ final class SceneVideoView: UIView {
 
   deinit {
     cancelVideoStart(player)
+    cancelCuts(player)
     if let obs = foregroundObserver {
       NotificationCenter.default.removeObserver(obs)
       foregroundObserver = nil
@@ -221,10 +222,11 @@ final class SceneVideoView: UIView {
           player.pause()
         } else {
           // A requested frame just before the end is where Play starts.
+          let goal = cutGoal(Optional(player), requested, moving: false)
           if !relooped && !loop && !seeks && isAtEnd(within: 0.05),
             let item = player.currentItem,
-            partRests(self) == true || requested >= item.duration
-              || (resumeAt == nil && item.currentTime() != requested)
+            partRests(self) == true || goal >= item.duration
+              || (resumeAt == nil && item.currentTime() != goal)
           {
             playsAfterSeek = true
             seek(player, to: .zero)
@@ -340,12 +342,14 @@ final class SceneVideoView: UIView {
 
   func stop(keepingDisplay: Bool = false) {
     forgetPoster(self, keepingDisplay: keepingDisplay)
+    forgetCuts(self)
     unwatchVideo(self)
     unload(keepingDisplay: keepingDisplay)
   }
 
   private func unload(keepingDisplay: Bool = false) {
     cancelVideoStart(player)
+    cancelCuts(player)
     story.follow(nil)
     transportObservers = []
     if let obs = foregroundObserver {
@@ -674,11 +678,13 @@ private func watchVideo<T: UIView>(_: T, _: AVPlayer?, _: String, _: AVPlayerLoo
 @MainActor private func videoMoves<T: UIView>(_: T, arrived: Bool, seeked: Bool) {}
 
 // VideoCuts.swift supplies these when the app queues cuts.
+@MainActor private func forgetCuts<T>(_: T) {}
+private func cancelCuts<T>(_: T) {}
 @MainActor private func takeCuts<T>(_: T, _ source: String, _: UInt32) -> (String, Bool) {
   (source, false)
 }
 @MainActor private func startCuts<T>(_: T, _: URL) -> AVQueuePlayer? { nil }
-@MainActor private func cutGoal<T>(_: T, _ time: CMTime) -> CMTime { time }
+@MainActor private func cutGoal<T>(_: T, _ time: CMTime, moving: Bool = true) -> CMTime { time }
 
 // VideoPart.swift replaces these in an app that plays a part of a video.
 @MainActor private func takePart<T: UIView>(_: T, _ raw: String, _: UInt32) -> String { raw }
