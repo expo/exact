@@ -9,7 +9,7 @@ mod common;
 
 use common::{
     bench_files_common, bench_pair, build_suite_row, call_text, median_us, open_suite_app, p95_us,
-    verify_b6_bg_dispatch, verify_bg_row, verify_files_row, verify_life_focus,
+    verify_b6_bg_frame_latency, verify_bg_row, verify_files_row, verify_life_focus,
     verify_secrets_roundtrip, verify_timers_row, wait_for_watch_hit, BuiltSuiteApp,
 };
 use exact_library_build::Host as BuildHost;
@@ -74,7 +74,7 @@ fn bench_windows_timers() {
             -((delay_ms as i64) * 10_000),
         );
         for w in 0..3u64 {
-            assert!(unsafe { SetWaitableTimerEx(timer, &due, 0, None, None, None, 0) }.as_bool());
+            unsafe { SetWaitableTimerEx(timer, &due, 0, None, None, None, 0) }.unwrap();
             unsafe { WaitForSingleObject(timer, 2_000) };
             sched.set(w + 1, delay);
             let _ = rx.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -82,7 +82,7 @@ fn bench_windows_timers() {
         let (mut d_over, mut e_over) = (Vec::with_capacity(20), Vec::with_capacity(20));
         for i in 0..20u64 {
             let t0 = Instant::now();
-            assert!(unsafe { SetWaitableTimerEx(timer, &due, 0, None, None, None, 0) }.as_bool());
+            unsafe { SetWaitableTimerEx(timer, &due, 0, None, None, None, 0) }.unwrap();
             unsafe { WaitForSingleObject(timer, 2_000) };
             d_over.push(t0.elapsed().saturating_sub(delay).as_secs_f64() * 1e6);
 
@@ -130,17 +130,18 @@ fn bench_windows_life(life_built: &BuiltSuiteApp) {
 }
 
 fn bench_windows_secrets(dpapi_dir: &Path) {
-    let (mut target, mut payload) = (
+    let (mut target, mut payload_d) = (
         "exact:dev.exact.bench.direct:k\0"
             .encode_utf16()
             .collect::<Vec<_>>(),
         vec![b'C'; 256],
     );
+    let payload_e = payload_d.clone();
     let cred = CREDENTIALW {
         Type: CRED_TYPE_GENERIC,
         TargetName: PWSTR(target.as_mut_ptr()),
-        CredentialBlobSize: payload.len() as u32,
-        CredentialBlob: payload.as_mut_ptr(),
+        CredentialBlobSize: payload_d.len() as u32,
+        CredentialBlob: payload_d.as_mut_ptr(),
         Persist: CRED_PERSIST_LOCAL_MACHINE,
         ..Default::default()
     };
@@ -172,8 +173,8 @@ fn bench_windows_secrets(dpapi_dir: &Path) {
                 CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None).unwrap();
             } else {
                 let ib = CRYPT_INTEGER_BLOB {
-                    cbData: payload.len() as u32,
-                    pbData: payload.as_mut_ptr(),
+                    cbData: payload_d.len() as u32,
+                    pbData: payload_d.as_mut_ptr(),
                 };
                 let mut ob = CRYPT_INTEGER_BLOB::default();
                 CryptProtectData(
@@ -213,10 +214,10 @@ fn bench_windows_secrets(dpapi_dir: &Path) {
             }
         },
         || {
-            store.write("k", &payload, &opts).unwrap();
+            store.write("k", &payload_e, &opts).unwrap();
             assert_eq!(
                 store.read("k", &opts).unwrap().unwrap().len(),
-                payload.len()
+                payload_e.len()
             );
             store.delete("k", &opts).unwrap();
         },
@@ -432,17 +433,12 @@ fn windows_five_services_rust_c_and_benchmarks() {
         println!("[WIN_TPM] pcp_p256_sign_and_ecdh=ok");
     }
 
-    {
-        let mut bg = windows_background::WindowsTaskSchedulerBackend::new(
-            "background.sync",
-            "dev.exact.b6".into(),
-            true,
-            Some(PathBuf::from(r"C:\Windows\System32\cmd.exe")),
-        );
-        verify_b6_bg_dispatch("WIN_BENCH", &mut bg);
-        drop(bg);
-        let _ = clean_background_schedules("dev.exact.b6", true);
-    }
+    verify_b6_bg_frame_latency(
+        "WIN_BENCH",
+        rust_bg_built.as_ref().unwrap(),
+        PathBuf::from(r"C:\Windows\System32\cmd.exe"),
+    );
+    let _ = clean_background_schedules("dev.exact.suite.background", false);
 
     let bench_dpapi = tempfile::tempdir().unwrap();
     bench_windows_timers();

@@ -10,7 +10,7 @@ use ::exact_linux;
 
 use common::{
     bench_files_common, bench_pair, build_suite_row, call_text, encode_args, median_us,
-    open_suite_app, p95_us, verify_b6_bg_dispatch, verify_bg_row, verify_files_row,
+    open_suite_app, p95_us, verify_b6_bg_frame_latency, verify_bg_row, verify_files_row,
     verify_life_focus, verify_secrets_roundtrip, verify_timers_row, wait_for_watch_hit,
     BuiltSuiteApp,
 };
@@ -618,13 +618,11 @@ fn linux_five_services_rust_c_and_benchmarks() {
         );
     }
 
-    let mut bg = linux_background::LinuxSystemdBackgroundBackend::new(
-        "background.sync",
-        "dev.exact.b6".into(),
-        true,
-        Some(PathBuf::from("/bin/true")),
+    verify_b6_bg_frame_latency(
+        "LINUX_BENCH",
+        rust_bg_built.as_ref().unwrap(),
+        PathBuf::from("/bin/true"),
     );
-    verify_b6_bg_dispatch("LINUX_BENCH", &mut bg);
 
     bench_linux_timers();
     bench_linux_life(&mock.address, rust_life_built.as_ref().unwrap());

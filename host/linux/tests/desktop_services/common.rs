@@ -4,10 +4,10 @@
 use super::exact_linux::{
     app_code::{AppCode, AppIdentity},
     app_code_services::{
-        library_session::{abi, services::BackgroundBackend, BgRequest, Replies, Token},
         service_files::{AppFolders, DirAssetBackend, FileChange, HostFileService, PickedBackend},
         DesktopServiceConfig,
     },
+    host::Host,
     Calls,
 };
 use exact_library_build::{build_shared, Host as BuildHost};
@@ -236,40 +236,48 @@ pub fn verify_files_row(built: &BuiltSuiteApp, expected_written: Option<&Path>) 
     );
 }
 
-pub fn verify_b6_bg_dispatch(tag: &str, bg: &mut impl BackgroundBackend) {
-    let replies = Replies::new(Arc::new(|| {}));
-    let extra = Value::list(vec![
-        Value::str("refresh"),
-        Value::str("bgTick"),
-        Value::Option(Some(Box::new(Value::Number(60_000.0)))),
-        Value::Bool(false),
-        Value::Bool(false),
-    ])
-    .to_bytes();
+pub fn verify_b6_bg_frame_latency(tag: &str, built: &BuiltSuiteApp, exe: PathBuf) {
+    let app = open_suite_app(built, Some(exe));
+    let mut host = Host::boot(built.plan.clone(), "/", app, (), (640, 480)).unwrap();
+    let press_id = |h: &mut Host<AppCode, ()>, id: &str| {
+        let node = h.find(id).unwrap_or_else(|| panic!("missing testId {id}"));
+        h.press(node).unwrap();
+        h.settle().unwrap();
+        let _ = h.frame().unwrap();
+    };
     let t0 = Instant::now();
-    bg.handle(
-        Token::new(1, 1),
-        BgRequest {
-            action: abi::bg_action::REGISTER,
-            task_id: "t".into(),
-            extra,
-        },
-        &replies,
-    );
-    let dispatch_us = t0.elapsed().as_secs_f64() * 1e6;
-    println!("[{tag}] b6_bg_register_turn_dispatch={dispatch_us:.1}us");
+    press_id(&mut host, "schedule");
+    let frame_us = t0.elapsed().as_secs_f64() * 1e6;
+
+    let t1 = Instant::now();
+    press_id(&mut host, "check");
+    let dl = Instant::now() + Duration::from_secs(5);
+    while host.text("status").as_deref() == Some("none") {
+        assert!(Instant::now() < dl, "sibling readWork stalled");
+        host.settle().unwrap();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let sibling_us = t1.elapsed().as_secs_f64() * 1e6;
+    while !host
+        .text("sched")
+        .as_deref()
+        .unwrap_or("")
+        .starts_with("scheduled:")
+    {
+        assert!(Instant::now() < dl, "scheduleWork never completed");
+        host.settle().unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    press_id(&mut host, "cancel-btn");
+    while host.text("cancel").as_deref() != Some("cancelled") {
+        assert!(Instant::now() < dl, "cancelWork never completed");
+        host.settle().unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    println!("[{tag}] b6_frame_during_bg_register press_frame={frame_us:.1}us sibling_read={sibling_us:.1}us");
     assert!(
-        dispatch_us < 10_000.0,
-        "register blocked turn thread: {dispatch_us:.1}us"
-    );
-    bg.handle(
-        Token::new(1, 2),
-        BgRequest {
-            action: abi::bg_action::UNREGISTER,
-            task_id: "t".into(),
-            extra: Vec::new(),
-        },
-        &replies,
+        frame_us < 16_000.0,
+        "UI frame blocked during bg register: {frame_us:.1}us"
     );
 }
 
