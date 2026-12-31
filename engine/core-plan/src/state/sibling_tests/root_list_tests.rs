@@ -726,3 +726,83 @@ fn a_stack_in_a_tab_changes_without_rendering_the_pages_that_stay() {
         assert_eq!(counts[0], counts[1], "{page}: at both lengths");
     }
 }
+
+/// The same for an `outlet`, whose tabs are panels.
+#[test]
+fn an_outlet_in_tabs_keeps_the_pages_that_stay() {
+    let p = contract::compile(
+        r#"routes nav:
+  tab home "/" Home:
+    page "/page/:n" Page
+  tab other "/other" Home
+  notfound Home
+
+component App:
+  action open(n: string):
+    nav = push(nav, path("page", n))
+  action close:
+    nav = back(nav)
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="close" position="relative" width=320 height=480:
+      column position="relative" height=400:
+        outlet
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
+          text "Home"
+        button role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other"):
+          text "Other"
+component Home:
+  view:
+    column:
+      Rows()
+component Page(n: string):
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    column testId=`page-${n}`:
+      button press=more testId=`field-${n}`:
+        text `${count}`
+      Rows()
+component Rows:
+  view:
+    column:
+      for item in range(200) key=item:
+        text `${item}`
+"#,
+    )
+    .unwrap();
+    let mut sessions = linked(
+        &p,
+        crate::Links {
+            regions: Some(crate::TAB_REGIONS),
+            columns: Some(&crate::TAB_COLUMNS),
+            ..FRAMES
+        },
+    );
+    let mut act = |action, value: &str| {
+        let value = (!value.is_empty()).then(|| Value::str(value));
+        let [fast, _] = step(&mut sessions, &format!("{action} {value:?}"), |s| {
+            s.action(ActionsId(action), value.as_slice()).unwrap()
+        });
+        (fast, pages(&sessions[0]))
+    };
+    for n in ["1", "2", "3"] {
+        let (pushed, _) = act(0, n);
+        assert!(pushed < 230, "a push renders its page: {pushed}");
+    }
+    let (_, open) = act(2, "other");
+    assert_eq!(open.len(), 3);
+    assert_eq!(act(2, "home").1, open);
+    for left in [2, 1] {
+        let (closed, now) = act(1, "");
+        assert!(closed < 12, "Back renders no row: {closed}");
+        assert_eq!(now, open[..left]);
+    }
+    let (turned, now) = act(2, "other");
+    assert!(turned < 12, "{turned}");
+    assert_eq!(now, open[..1]);
+    assert_eq!(act(2, "home").1, open[..1]);
+}
