@@ -7203,7 +7203,7 @@ The `…` of `decoration …` can change line breaks on `text`. Remove `…` or 
 ```text
 `decoration …`'s `…` takes a literal value
 `decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
-`…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android or Linux.
+`…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android, Linux or Windows.
 `…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
 
@@ -10460,10 +10460,10 @@ Remove `…` from `…` on `…`. …
 Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove `…` on … or use it in a macOS entry.
-Remove actions from scheduleLocal on …. Only iOS and macOS support local reminder buttons.
+Remove actions from scheduleLocal on …. iOS, macOS and Windows support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove notificationclick on …. Use tapUrl on Windows. iOS, macOS, Android, Linux and the web deliver reminder clicks.
+Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….

@@ -922,10 +922,10 @@ fn a_page_is_lowered_again_only_for_a_late_picture_near_the_screen() {
     let having = pictures::having(&halves(4, 2));
     assert!(!lacks(&window, &none, 0, 0));
     assert!(lacks(&window, &having, 0, 0));
-    // The list ends 3200 down, and two screens are 1280.
-    assert!(lacks(&window, &having, 0, -3200 - 1200));
-    assert!(!lacks(&window, &having, 0, -3200 - 1400));
-    assert!(!lacks(&window, &having, 640 + 1400, 0));
+    // The list ends 3200 down, and a screen is 640.
+    assert!(lacks(&window, &having, 0, -3200 - 600));
+    assert!(!lacks(&window, &having, 0, -3200 - 700));
+    assert!(!lacks(&window, &having, 640 + 700, 0));
     window.tiles.show(&album_of(20, &having)).unwrap();
     assert!(!lacks(&window, &having, 0, 0));
 }

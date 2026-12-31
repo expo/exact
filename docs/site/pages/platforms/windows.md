@@ -32,9 +32,10 @@ The first test run uses your shared files. The [Windows target](../testing.md#ru
 
 ## Install the tools
 
-On Windows x64 or Arm, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). On Arm, select the ARM64 build tools in the Visual Studio installer. Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for seven programs, one of which it copies into each app. Install them from the clone.
+On Windows x64 or Arm, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). On Arm, select the ARM64 build tools in the Visual Studio installer. Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for seven programs, one of which it copies into each app. Install them from the clone in a new PowerShell window. Set the flag below so each program includes the Visual C++ runtime. Close that window after installation to keep the setting local to these builds.
 
-```sh
+```powershell
+$env:CARGO_ENCODED_RUSTFLAGS = "-Ctarget-feature=+crt-static"
 cargo install --locked --path host/windows/app --bin exact-windows-plain
 cargo install --locked --path host/windows/app --bin exact-windows-standard --features standard
 cargo install --locked --path host/windows/app --bin exact-windows-script --features script
@@ -71,7 +72,7 @@ exact build windows
 
 The build writes a folder, `target/exact-windows/build/<app.name>/`, with the app's program and an `app.exact` file that it needs beside it. Move the folder anywhere and open the program. It needs no installer. The first time it opens on a computer, Windows can scan it for up to a minute because it is unsigned. To replace a build that is running, close the app first.
 
-Add `--release` to also write a zip of the folder. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
+Add `--release` to also write a zip of the folder. The build checks the program and its native libraries for Visual C++ runtime DLLs that the app would need on another computer. If it names an installed `exact-windows-*` program, [reinstall that program](#install-the-tools) with the static runtime flag. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
 
 For an app with a Rust surface, live Rust queries, a native module or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
 
@@ -304,30 +305,41 @@ before moving the executable. Windows can also block a registered app in
 ```
 
 ```contract
-use scheduleLocal, cancelLocal from "@exact/notifications"
+use scheduleLocal, cancelLocal, ReminderAction, notificationclick, NotificationEvent from "@exact/notifications"
 routes nav:
   home "/":
     note "/notes/:id"
 component App:
+  state latest = ""
+  action receive(e: NotificationEvent):
+    latest = `${e.id} ${e.action} ${e.reply}`
+  action ask:
+    scheduleLocal(id="note-42", title="Any edits?", actions=[ReminderAction(action="edit", title="Edit", placeholder=some("Your note"), textInputButtonTitle=some("Send"))])
   action remind:
     scheduleLocal(id="note-42", title="Review the draft", body="It is due today", tapUrl="/notes/42")
   action clear:
     cancelLocal(id="note-42")
   view:
-    column gap=8:
+    column gap=8 notificationclick=receive:
+      text latest
       if top(nav).name == "note":
         text `Note ${top(nav).params.id}`
       button "Remind me" press=remind
+      button "Ask for edits" press=ask
       button "Clear" press=clear
 ```
 
-The toast appears when the call runs. A second call with the same `id` replaces it, and `cancelLocal` removes it. A click opens `tapUrl` in the running app and brings its window forward, also when [the window is hidden](#keep-running-without-a-window). Without `tapUrl`, a click only brings the window forward. If the app no longer has the page, the start page opens.
+The toast appears when the call runs. A second call with the same `id` replaces it, and `cancelLocal` removes it. A click brings the running app forward, even when [the window is hidden](#keep-running-without-a-window). The app listens for clicks on its last 128 toasts.
+
+**Remind me** posts a toast that opens `/notes/42`. If the app no longer has that page, the start page opens. A reminder with `tapUrl` skips `notificationclick`.
+
+**Ask for edits** posts a toast with a text field. Type `Shorten the title` and press **Send** to see `note-42 edit Shorten the title` in the app. Clicking the toast body leaves `e.action` and `e.reply` empty. For a button without a field, set both `placeholder` and `textInputButtonTitle` to `none`. Write up to four buttons in Contract and omit `tapUrl` when using them.
 
 Windows keeps a toast in the notification center after the app ends. A click on it does nothing then. The next run can still remove it with `cancelLocal`. The check refuses `at` and `daily`, so choose the moment with a timer while the app runs.
 
 The app needs no installer for this. Its first reminder writes `app.name` and the largest square PNG in `icons` under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`, where Windows looks up the sender of a toast. `exact dev windows` uses `<app.id>-dev`. Deleting the app's folder leaves the key, so an uninstaller should delete it.
 
-Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears and the app is not told. Call both functions from Contract, since the check refuses them in `app.ts`. `exact test --target windows` shows no toast.
+Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears and the app is not told. You can also call `scheduleLocal` with `id`, `title` and optional `body`, and `cancelLocal` with `id`, from `app.ts`. `exact test --target windows` shows no toast.
 
 The build compiles the program on your computer, so it needs the tools that [an app's own module](#call-win32) needs.
 
@@ -548,7 +560,7 @@ $to.Dispose(); $copy.Dispose()
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits and `text-transform` | A `font-family` that starts with a font the app does not bundle |
 | Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state, and `scroll-snap-stop` |
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date and time inputs |
-| Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory` | `showPicker` |
+| Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input | `showPicker` with the `id` of another control |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), `hover`, and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
@@ -612,13 +624,18 @@ component Import:
       text problem
 ```
 
+To open the dialog from your own button or menu, give the input an `id` and [call `showPicker`](../controls.md#which-control-each-host-draws). The dialog opens only while the window is in front. The menu of a [notification area icon](#put-an-icon-in-the-notification-area) takes the front from the window, so a choice there opens no dialog.
+
+Choosing files counts as a press, so `input` and `change` can call `copyText` or `openURL`. If the copy fails, `error` can use the same press. Cancelling or failing to open the dialog gives no press. You can move to a text field during the copy. Switching to another window ends the press, even if you switch back.
+
 Cancel keeps the previous selection. If any copy fails, only `error` runs. Choose up to 64 files at once. The window keeps up to 10,000 files or 512 MiB in all. To [send a file](../typescript.md#send-an-app-file), use the `path` of its [`Picked` record](../contract-grammar.md#records-and-lists) in the same window. A file input can also [take a whole folder](#choose-a-folder).
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 
 If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The resource holds the picture in memory. To reuse a thumbnail across launches and token changes, set `host.windows.pictureCache` as in that example and install its program from the clone. `exact setup` does not ask for it.
 
-```sh
+```powershell
+$env:CARGO_ENCODED_RUSTFLAGS = "-Ctarget-feature=+crt-static"
 cargo install --locked --path host/windows/app --bin exact-windows-picture-cache --features picture-cache
 ```
 
