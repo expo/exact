@@ -307,3 +307,34 @@ fn only_settled_fields_skip_subject_normalization() {
         );
     }
 }
+
+#[test]
+fn static_children_need_only_their_own_row_slots() {
+    let mut b = PlanBuilder::new(1, 1);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let yes = b.constant(&Value::Bool(true));
+    let (_, arms) = b.region(RegionKind::When, Some(root), None, 0, yes, yes, 2);
+    for count in 0..=3 {
+        let parent = b.node(0, None, Some(arms[0]), count, &[], &[], None);
+        for i in 0..count {
+            b.node(0, Some(parent), Some(arms[0]), i, &[], &[], None);
+        }
+    }
+    let plan = b.finish().unwrap();
+    let forest = lower(&plan);
+    let mut scope = ListScope { list: Value::Unit };
+    let (rows, _) = forest
+        .render(
+            &plan,
+            &mut scope,
+            &Default::default(),
+            &Default::default(),
+            &mut None,
+        )
+        .unwrap();
+    assert_eq!(rows.len(), 4);
+    for (count, row) in rows.iter().enumerate() {
+        assert_eq!(row.children.len(), count);
+        assert_eq!(row.children.capacity(), count);
+    }
+}
