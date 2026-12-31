@@ -35,6 +35,7 @@ fn with_addresses(plan: &Plan, script: String, embed: bool, standalone: bool) ->
         files.map(|file| crate::resource::quote(&crate::modules::address(plan, file, standalone)));
     // An embedded module finds the files beside itself, also on a page of another origin.
     let script = crate::control_emission::select_template(&script, "embed", embed);
+    let script = crate::control_emission::select_template(&script, "probe", plan.has_pictures());
     script.replace(
         "/*decoders*/[]",
         &format!("[{}]", crate::resource::comma(files)),

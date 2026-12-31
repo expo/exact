@@ -633,3 +633,81 @@ test('after a cross-origin retry, the first decoder can leave a photo for the ne
     await close();
   }
 });
+
+function guideExamples() {
+  const text = readFileSync(new URL('../../modules/AUTHORING.md', import.meta.url), 'utf8');
+  const section = text.split('### Decode pictures on the web')[1];
+  return {
+    decoder: section.split('```js\n')[1].split('```')[0],
+    page: section.split('```contract\n')[2].split('```')[0],
+  };
+}
+
+test('a source with a header fails when the guide decoder rejects the reply', async () => {
+  const example = guideExamples();
+  const site = publish('damaged-header', {'app.contract': example.page, 'modules/dots/web/image-decoder.mjs': example.decoder});
+  const {page, close} = await open(site, page => page.route('https://api.example/**', route =>
+    route.fulfill({body: photos.damaged, headers: {'access-control-allow-origin': '*'}})));
+  try {
+    await page.getByText('the dot ends early', {exact: true}).waitFor();
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+test('a source with a header gives the guide decoder its reply and shares the displayed picture', async () => {
+  const {decoder: example} = guideExamples();
+  const source = `use name from "local/dots"
+source photo(token: string) -> Image:
+  url "https://api.example/blue.dot"
+  header "Authorization" "Bearer {token}"
+component App:
+  resource label = name() as shape string else empty()
+  resource shot = photo("demo")
+  state count = 2
+  action hide:
+    count = count - 1
+  view:
+    column align-items="start":
+      text label
+      button "Hide" press=hide
+      if failed(shot):
+        text "Failed" testId="result"
+      elif !pending(shot):
+        text \`\${shot.width}x\${shot.height}\` testId="result"
+        if count > 0:
+          image shot.src alt="First" width=40 height=30 testId="photo"
+        if count > 1:
+          image shot.src alt="Second" width=40 height=30 testId="second"
+`;
+  const site = publish('header', {'app.contract': source, 'modules/dots/web/image-decoder.mjs':
+    example.replace('decode(file, box) {', "decode(file, box) { await fetch('/asked/' + box.width + 'x' + box.height);")});
+  const headers = [];
+  const {page, asked, press, colours, close} = await open(site, page => page.route('https://api.example/**', route => {
+    headers.push(route.request().headers().authorization);
+    return route.fulfill({body: photos.blue, headers: {'access-control-allow-origin': '*'}});
+  }), {deviceScaleFactor: 2});
+  try {
+    const result = page.getByTestId('result');
+    await result.waitFor();
+    expect(headers).toEqual(['Bearer demo']);
+    expect(await result.textContent()).toBe('4000x3000');
+    await page.locator('[data-testid=second][srcset]').waitFor();
+    const url = await page.getByTestId('second').evaluate(async image => {
+      await image.decode();
+      return image.currentSrc;
+    });
+    expect(await colours('photo', [[20, 20]])).toEqual([BLUE]);
+    expect(asked.filter(path => path.startsWith('/asked/'))).toEqual(['/asked/1x1', '/asked/80x60']);
+    // Keep both nodes alive so disposal cannot depend on garbage collection.
+    await page.evaluate(() => { window.retained = [...document.images]; });
+    const alive = () => page.evaluate(url => fetch(url).then(() => true, () => false), url);
+    await press('Hide');
+    await page.getByTestId('second').waitFor({state: 'detached'});
+    expect(await alive()).toBe(true);
+    await press('Hide');
+    await until(async () => !await alive(), 'released pixels');
+  } finally {
+    await close();
+  }
+}, 60_000);

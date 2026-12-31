@@ -10,7 +10,7 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "apps/web-fixture/list-window", "cli/src/static_web.rs", "tools/browser/launch.mjs", "tools/browser/paths.mjs", "package.json", "bun.lock"]
+paths = ["web", "modules/AUTHORING.md", "apps/web-fixture/list-window", "cli/src/static_web.rs", "tools/browser/launch.mjs", "tools/browser/paths.mjs", "package.json", "bun.lock"]
 
 requires = ["command -v bun"]
 
