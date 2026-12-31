@@ -1898,6 +1898,7 @@ dependencies = [
 name = "exact-apple-session"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "core-foundation",
  "core-foundation-sys",
@@ -4656,6 +4657,7 @@ dependencies = [
  "exact-web-sdui",
  "icu_casemap",
  "icu_normalizer",
+ "memchr",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",
@@ -5225,6 +5227,7 @@ dependencies = [
  "getrandom 0.4.4",
  "image",
  "png",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",

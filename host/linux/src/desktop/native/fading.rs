@@ -28,6 +28,8 @@ impl ObjectSubclass for FadingData {
     }
 }
 
+// SAFETY: It has no class structure of its own, so its subclass inherits only that of `Fixed`.
+unsafe impl<T: FixedImpl> IsSubclassable<T> for Fading {}
 impl ObjectImpl for FadingData {}
 impl WidgetImpl for FadingData {}
 impl FixedImpl for FadingData {}

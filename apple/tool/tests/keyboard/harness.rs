@@ -147,6 +147,15 @@ final class SessionView: UIView {
   #endif
   var resizeCount = 0
   var lastResize: CGRect = .zero
+  #if !VIEWPORT
+    let views: [UInt32: UIView] = [:]
+  #endif
+  var places: [UInt32: CGRect] = [:]
+  var onResize: (() -> Void)?
+  var objectIDs: Set<UInt32> { Set(views.keys) }
+  func mountedLayer(_ id: UInt32) -> CALayer? { views[id]?.layer }
+  func joining<T>(_ enabled: Bool, _ body: () -> T) -> T { body() }
+  func mount(_ id: UInt32, ordering: Bool) { places[id].map { views[id]?.frame = $0 } }
   init(
     frame: CGRect, identity: UInt64, openAtCreation: Bool = true,
     exactApp: UnsafeMutableRawPointer? = nil, isPrimary: Bool = true, rooted: Bool = false,
@@ -160,6 +169,7 @@ final class SessionView: UIView {
     resizeCount += 1
     lastResize = frame
     self.frame = frame
+    onResize?()
     #if VIEWPORT
       if let composer, let page = composer.superview {
         let top: CGFloat = bounds.height > 761 ? 88 : 44
@@ -978,6 +988,7 @@ struct KeyboardResizeMain {
     }
 
     #if SCROLL
+      checkInterrupted(session, openRect)
       checkDrag(root, session, openRect)
       checkWhatFollows(root.bounds, openRect)
       checkCarets(root, openRect: openRect)

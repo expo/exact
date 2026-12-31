@@ -20,7 +20,7 @@ fn world() -> World {
     let mut source = support::source(world.port, true);
     for (at, added) in [
         ("  action typeDraft(v: string):", calls),
-        ("      if !signedIn && !pending(signInAttempt):", shown),
+        ("      if failed(account):", shown),
     ] {
         assert_eq!(source.matches(at).count(), 1, "{at}");
         source = source.replacen(at, &format!("{added}{at}"), 1);

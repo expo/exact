@@ -8,6 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "display_tests/decides.rs"]
+mod decides;
+
 const APP: &str = r#"component App:
   state loads = 0
   state said = "nothing"
@@ -350,6 +353,7 @@ impl Tab {
             Page::Web {
                 sandbox: sandbox.into(),
                 listens: true,
+                asks: false,
             },
         )
     }
@@ -1422,3 +1426,6 @@ leave();
         .unwrap();
     assert!(passed.get());
 }
+
+#[path = "tabs_tests.rs"]
+mod tabs;

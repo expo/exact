@@ -110,6 +110,27 @@ impl InlineState {
     }
 }
 
+/// The box of a run. The room beside its text is its padding, before the text at the start side of
+/// the paragraph and after it at the end side (CSS 2.2 §8.6).
+#[cfg(exact_run_room)]
+fn run_box(
+    plain: &Rc<BoxStyle>,
+    room: [f32; 2],
+    direction: exact_core::style_ir::Direction,
+) -> Rc<BoxStyle> {
+    if room == [0.; 2] {
+        return plain.clone();
+    }
+    let mut style = BoxStyle::clone(plain);
+    let [mut left, mut right] = room.map(LengthValue::Px);
+    if direction == exact_core::style_ir::Direction::Rtl {
+        style.writing.direction = Direction::Rtl;
+        (left, right) = (right, left);
+    }
+    (style.padding[3], style.padding[1]) = (left, right);
+    Rc::new(style)
+}
+
 fn default_balance_policy() -> exact_text::lines::BalancePolicy {
     exact_text::lines::BalancePolicy {
         max_lines: 6,
@@ -500,6 +521,23 @@ fn tightened(line: &LineRecord, width: i32, rtl: bool) -> LineRecord {
     line
 }
 
+/// The lines where they are drawn, if that is not where the paragraph has them.
+fn moved_lines(
+    style: &ComputedStyle,
+    lines: &[LineRecord],
+    end: usize,
+    width: i32,
+) -> Option<Vec<LineRecord>> {
+    let shift = item_shift(style, lines, end, width);
+    if shift != 0 {
+        return Some(lines.iter().map(|line| shifted(line, shift)).collect());
+    }
+    let [line] = lines else { return None };
+    let wide = cuts_one_line(style) && width > 0 && line.used.raw() > width;
+    let rtl = style.direction == exact_core::style_ir::Direction::Rtl;
+    (wide && tightens(style, line, width)).then(|| vec![tightened(line, width, rtl)])
+}
+
 /// A line without the letters around its middle that have to give way to the ellipsis there. A letter
 /// stays with its marks.
 fn cut_middle(line: &LineRecord, marker: &ClampedEllipsis, rtl: bool) -> LineRecord {
@@ -829,6 +867,10 @@ impl CoreLayoutDriver {
             let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
             meta.leaf_stale = false;
             self.sync_slot_inline_text(id)?;
+            // The text can change back in the turn. Then no layout follows to report its lines.
+            let kept = self.job.accepted_fragment(key);
+            let lines = kept.and_then(|it| self.job.arena().borrow(it).lines);
+            self.record_inline_lines(id, lines);
         } else {
             self.clear_inline_on_kind(id, key, kind, style);
             self.refresh_leaf(id, key);
@@ -977,6 +1019,11 @@ impl CoreLayoutDriver {
         for ((&child, run), lang) in children.iter().zip(runs.iter()).zip(langs) {
             self.job
                 .txn_set_text_style(child, run_text_style(&base_ts, run, lang));
+            #[cfg(exact_run_room)]
+            self.job.txn_set_shared_style(
+                child,
+                run_box(&inline.inline_box, run.room, style.direction),
+            );
             let divided = divided.as_mut().and_then(Iterator::next);
             if self.job.tree().text(child) != divided.as_ref().unwrap_or(&run.text) {
                 let wanted = divided.unwrap_or_else(|| run.text.clone());
@@ -1169,24 +1216,13 @@ impl CoreLayoutDriver {
         let shaper_rc = &inline.shaper;
         let encode = |records: &[LineRecord]| {
             let clamped_truncated = clamped(records, clamp_limit, || source_text.len());
+            let units = (width * 64.) as i32;
+            let moved = moved_lines(&meta.style, records, source_text.len(), units);
+            let records = moved.as_deref().unwrap_or(records);
             let single_line_overflow = cuts_one_line(&meta.style)
                 && width > 0.
                 && records.len() == 1
                 && records[0].used.raw() as f32 / 64. > width;
-            let units = (width * 64.) as i32;
-            let shift = item_shift(&meta.style, records, source_text.len(), units);
-            let moved: Vec<_>;
-            let records = if shift == 0 {
-                records
-            } else {
-                moved = records.iter().map(|line| shifted(line, shift)).collect();
-                &moved
-            };
-            if single_line_overflow && tightens(&meta.style, &records[0], units) {
-                let line = [tightened(&records[0], units, rtl)];
-                let marks = default_decorations;
-                return encode_glyph_lines(&line, size, marks, source_text, rtl, &run_styles, None);
-            }
             let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
                 let lang = self.language(meta.style.typography().language);
                 let style = text_style(meta.kind, &meta.style, lang);

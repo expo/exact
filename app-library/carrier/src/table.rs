@@ -25,8 +25,8 @@ enum Backing {
         words: Arc<Vec<u64>>,
         length: usize,
     },
-    /// Raw byte buffer for HTTP bodies/chunks and WebSocket payloads without 8-byte IBSL copy.
-    Bytes(Arc<[u8]>),
+    /// Package bytes, HTTP bodies and chunks, and WebSocket payloads, taken over without a copy.
+    Raw(Arc<Vec<u8>>),
     Borrowed(Arc<BorrowedView>),
 }
 
@@ -59,9 +59,9 @@ impl Table {
         })
     }
 
-    /// Wraps raw bytes (such as an HTTP chunk or WebSocket payload) without copying into 8-byte words.
+    /// Takes ownership of raw sidecar bytes without copying (not for 8-byte-aligned IBSL slabs).
     pub fn from_vec(bytes: Vec<u8>) -> Self {
-        Self(Backing::Bytes(Arc::from(bytes)))
+        Self(Backing::Raw(Arc::new(bytes)))
     }
 
     /// Borrows immutable library memory without copying; calls `drop_view(handle)` once when the
@@ -95,7 +95,7 @@ impl Table {
                     unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), *length) }
                 }
             }
-            Backing::Bytes(bytes) => bytes,
+            Backing::Raw(bytes) => bytes.as_slice(),
             Backing::Borrowed(view) => {
                 if view.length == 0 {
                     &[]
@@ -110,7 +110,7 @@ impl Table {
     pub fn len(&self) -> usize {
         match &self.0 {
             Backing::Owned { length, .. } => *length,
-            Backing::Bytes(bytes) => bytes.len(),
+            Backing::Raw(bytes) => bytes.len(),
             Backing::Borrowed(view) => view.length,
         }
     }

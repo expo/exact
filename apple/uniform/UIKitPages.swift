@@ -121,19 +121,34 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
   -> (UIView, CGPoint?)
 {
   guard let node = top == 0 ? host.mountedRoots.first : top else { return (view, nil) }
+  var corner = host.placement(node)?.1.origin
+  var isPage = top == 0
+  #if NAVIGATION
+    // What stands beside the pages begins under their bar, and the scene does not say so.
+    if isPage, node == host.viewportOutlet {
+      let content = host.contentRect
+      corner?.x += content.minX
+      corner?.y += content.minY
+    }
+    isPage = isPage || host.entryByNode[node] != nil
+  #endif
   // A page's own view holds its ground. A scroll view would move the drawing.
   if let own = host.views[node], !(own is UIScrollView), own !== view, own.isDescendant(of: view) {
-    return (own, .zero)
+    // Under a bar, the view of a page that a list fills begins higher than the page.
+    guard isPage, let at = corner, CATransform3DIsIdentity(own.transform3D) else {
+      return (own, .zero)
+    }
+    return (own, CGPoint(x: at.x - own.frame.minX, y: at.y - own.frame.minY))
   }
   // The ground of a scroll view is a layer beside it, and what does not scroll is drawn over that.
   if let ground = host.layers[node], ground.zPosition >= uniformDepth {
     ground.zPosition = uniformDepth - 1
   }
-  return (view, host.placement(node)?.1.origin)
+  return (view, corner)
 }
 
 /// The host gives each picture itself.
-@MainActor func uniformOffer(_ host: SessionView) {}
+@MainActor func uniformOffer(_ host: SessionView, all: Bool) {}
 
 @MainActor func uniformLayer(_ view: UIView) -> CALayer? { view.layer }
 
@@ -249,3 +264,8 @@ final class UniformTextLayer: CALayer {
 
 /// An app without a colour of the system's has nothing that a raised contrast changes.
 @MainActor private func readContrast(_: some NSObject) {}
+
+/// UIKit's engine gives its revisions to the main thread alone.
+@MainActor func shareUniform(
+  _: UnsafeMutableRawPointer, _: UnsafeMutableRawPointer, _: UnsafeMutableRawPointer
+) {}

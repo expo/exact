@@ -120,6 +120,67 @@ fn a_client_shell_splits_with_a_press_command_a_mode_media_motion_or_a_module() 
     }
 }
 
+/// A test of the route can go through a derive or wait for the state as well.
+#[test]
+fn a_client_shell_splits_the_views_of_derived_and_joined_tests() {
+    let shell = |lines: &str, test: &str| {
+        let app = local_routes(true, 48);
+        shell_with(&app, serde_json::json!({}), ["", lines, ""]);
+        let path = app.path().join("app.contract");
+        let mut source = std::fs::read_to_string(&path).unwrap();
+        for i in 1..8 {
+            let direct = format!("if top(nav).name == \"page{i}\":");
+            source = source.replace(
+                &direct,
+                &format!("if {}:", test.replace('#', &i.to_string())),
+            );
+        }
+        std::fs::write(path, source).unwrap();
+        app
+    };
+    let shown: String = (1..8)
+        .map(|i| format!("  derive shown{i} = page == \"page{i}\" && wide\n"))
+        .collect();
+    let page = "  derive entry = top(nav)\n  derive page = entry.name\n";
+    for (lines, test) in [
+        ("  derive page = top(nav).name\n", "page == \"page#\""),
+        (page, "page == \"page#\""),
+        ("", "top(nav).name == \"page#\" && !open"),
+        ("", "open && top(nav).name == \"page#\""),
+        ("", "open ? false : top(nav).name.endsWith(\"e#\")"),
+        ("", "\"page#x\".startsWith(top(nav).name) && !open"),
+        (
+            &format!("  derive page = top(nav).name\n  derive wide = !open\n{shown}"),
+            "shown#",
+        ),
+    ] {
+        let app = shell(&format!("  state open = false\n{lines}"), test);
+        let (regions, files) = published(app.path(), Default::default());
+        let read = |url: &str| std::str::from_utf8(&files[Path::new(url)]).unwrap();
+        assert!(!regions.is_null(), "{test}");
+        let runtime = read(&regions["continuation"].as_str().unwrap()[1..]);
+        assert!(
+            !read("index.html").contains("Screen ") && !runtime.contains("Screen "),
+            "{test}"
+        );
+        for i in 1..8 {
+            let view = regions["templates"][format!("page{i}")].as_str().unwrap();
+            assert!(
+                read(&view[1..]).contains(&format!("Screen {i} row 47")),
+                "{test}"
+            );
+        }
+    }
+    // Each of these can pass on every route, so no route owns the view.
+    for test in [
+        "open || top(nav).name == \"page#\"",
+        "open ? true : top(nav).name == \"page#\"",
+        "top(nav).name != \"page#\" || count == #",
+    ] {
+        assert_cached_session(shell("  state open = false\n", test).path());
+    }
+}
+
 /// The document asks for a view by its address only where no guard can refuse the page.
 #[test]
 fn a_client_shell_with_guards_splits_and_asks_only_for_views_no_guard_refuses() {

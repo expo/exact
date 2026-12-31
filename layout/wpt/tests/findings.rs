@@ -91,6 +91,7 @@ fn seeded_fixed_width_inline_block_keeps_its_text_height() {
 }
 
 mod alignment;
+mod anchor_size;
 pub(crate) mod auto_placement;
 mod baselines;
 pub(crate) mod block_in_inline;
@@ -560,6 +561,45 @@ fn seeded_titled_style_elements_are_refused() {
         r#"<style title="first">#t{width:20px}</style><style title="second">#t{width:40px}</style><div id="t" data-expected-width="20"></div>"#,
         CHECK,
         "stylesheet title",
+    );
+}
+
+#[test]
+fn text_wrap_mode_nowrap_keeps_source_less_images_together() {
+    let page = r#"<style>
+        img { width: 50px; height: 100px; border: 0 }
+        span { display: inline-block; text-wrap-mode: nowrap; width: min-content }
+    </style>
+    <div style="width: 0"><span id="t" data-expected-client-width="100"><img><img></span></div>"#;
+    admit(page, READY);
+    admit(
+        &page
+            .replace("nowrap", "wrap")
+            .replace("width=\"100\"", "width=\"50\""),
+        READY,
+    );
+    refuse(
+        &page.replace("nowrap;", "nowrap; white-space: normal;"),
+        READY,
+        "text-wrap-mode",
+    );
+    let mixed = page.replace("<img><img>", "<img>A<img>");
+    refuse(&mixed, READY, "text-wrap-mode");
+    refuse(&mixed.replace("text-wrap-mode: nowrap;", ""), READY, "font");
+    refuse(
+        &page
+            .replace("inline-block", "block")
+            .replace("min-content", "100px")
+            .replace("text-wrap-mode: nowrap;", ""),
+        READY,
+        "inline image context",
+    );
+    refuse(
+        &page
+            .replace("text-wrap-mode: nowrap;", "height: 100px;")
+            .replace("<img>", "<img src=''>"),
+        READY,
+        "img src",
     );
 }
 

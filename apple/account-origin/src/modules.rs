@@ -53,8 +53,9 @@ impl Providers {
         self.follow(door.generation());
         self.live.retain(|id, request| {
             let admitted = door.module_admitted(&request.cap);
-            if !admitted {
-                self.ready.push((W::window(&W::asked(&request.cap)), *id));
+            let change = (W::window(&W::asked(&request.cap)), *id);
+            if !admitted && !self.ready.contains(&change) {
+                self.ready.push(change);
             }
             admitted
         });
@@ -149,16 +150,15 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
             return Vec::new();
         }
         let ready = std::mem::take(&mut self.providers.ready);
-        let (own, others) = ready.into_iter().partition(|(asked, _)| *asked == window);
-        self.providers.ready = others;
-        let own: Vec<_> = own;
+        let own: Vec<_>;
+        (own, self.providers.ready) = ready.into_iter().partition(|(asked, _)| *asked == window);
         own.into_iter()
-            .map(|(_, id)| {
+            .filter_map(|(_, id)| {
                 let Some(request) = self.providers.live.get(&id) else {
-                    return Notice::Cancel(id);
+                    return Some(Notice::Cancel(id));
                 };
-                let (target, args) = request.start.as_ref().expect("not yet dispatched");
-                Notice::Start {
+                let (target, args) = request.start.as_ref()?;
+                Some(Notice::Start {
                     id,
                     stamp: AccountEngine::info(request.cap.engine()),
                     stream: request.stream,
@@ -166,7 +166,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                     origin: None,
                     target: target.clone(),
                     args: args.clone(),
-                }
+                })
             })
             .collect()
     }
@@ -194,9 +194,12 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                     request.start = None;
                     return true;
                 }
-                if door.contended() && request.start.is_some() {
-                    let window = W::window(&W::asked(&request.cap));
-                    self.providers.ready.push((window, id));
+                let change = (W::window(&W::asked(&request.cap)), id);
+                if door.contended()
+                    && request.start.is_some()
+                    && !self.providers.ready.contains(&change)
+                {
+                    self.providers.ready.push(change);
                 }
                 self.wake();
                 return false;

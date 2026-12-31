@@ -798,6 +798,59 @@ fn many_calls_at_once_can_each_send_several_requests() {
 }
 
 #[test]
+fn swift_platform_main_thread_borrows_host_handles_on_main_thread() {
+    use exact_library_carrier::{ServiceOp, ServiceReply};
+    struct MainServices {
+        replies: Replies,
+    }
+    impl Services for MainServices {
+        fn send(&mut self, token: Token, _: Request) {
+            self.replies.give(token, ok(200, ""));
+        }
+        fn stop(&mut self, _: Token) {}
+        fn close_opening(&mut self, _: u64) {}
+        fn clock(&mut self) -> Option<exact_library_carrier::ClockSample> {
+            None
+        }
+        fn service(&mut self, op: ServiceOp) {
+            if let ServiceOp::PlatformMain { token, closure } = op {
+                let replies = self.replies.clone();
+                std::thread::spawn(move || {
+                    let mut handles = abi::PlatformHandles::empty(abi::platform_kind::MACOS);
+                    handles.macos_window = 0x4242usize as *mut c_void;
+                    handles.ios_view_controller = 0x5151usize as *mut c_void;
+                    closure.run_with(&handles);
+                    replies.give_service(token, ServiceReply::PlatformMain(Ok(())));
+                });
+            }
+        }
+    }
+    let library =
+        unsafe { Library::new(exact_library_careless_swift(&abi::Platform::NONE)) }.unwrap();
+    let carrier = Carrier::start(library, |replies| MainServices { replies });
+    let (tx, rx) = channel();
+    carrier.ask(
+        "platform main",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |ans| {
+            let _ = tx.send(ans);
+        },
+    );
+    let bytes = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    assert_eq!(
+        Value::from_bytes(bytes.bytes()).unwrap(),
+        Value::record(vec![
+            Value::Bool(true),
+            Value::Number(2.0),
+            Value::Number(0x4242u32 as f64),
+            Value::Number(0x5151u32 as f64),
+        ])
+    );
+    close_bounded(carrier);
+}
+
+#[test]
 fn serial_executor_fallback_runs_concurrent_fanout_and_keeps_tables() {
     let library =
         unsafe { Library::new(exact_library_notes_serial_swift(&abi::Platform::NONE)) }.unwrap();

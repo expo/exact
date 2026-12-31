@@ -414,7 +414,7 @@ pub(super) fn install_driver(app: &App) -> std::path::PathBuf {
 }
 
 /// One helper refuses a field that it does not know. An older one ignores the functions of
-/// `app.rs` and cannot find `exact:app`.
+/// `app.rs` and cannot find `exact:app`. Another was built with other packages.
 #[cfg(unix)]
 #[test]
 fn an_outdated_typescript_helper_is_named() {
@@ -431,6 +431,7 @@ fn an_outdated_typescript_helper_is_named() {
     let tools = install_driver(&app);
     for reply in [
         "echo 'Error: unknown field `direct_hex`' >&2; exit 1",
+        "echo 'Error: this program was built with another declaration of @exact/vision' >&2; exit 1",
         r#"echo '{"Err":{"code":"contract-ts-check","message":"Cannot find module '"'exact:app'"'"}}'"#,
     ] {
         fs::write(
@@ -447,8 +448,58 @@ fn an_outdated_typescript_helper_is_named() {
             .unwrap();
         let errors = diagnostics(&out, 1);
         let message = errors[0]["message"].as_str().unwrap();
-        assert!(message.contains("exact-ts-build is older"), "{message}");
+        assert!(message.contains("exact-ts-build does not match"), "{message}");
         assert!(message.contains("cargo install"), "{message}");
+    }
+}
+
+/// The helper holds its own copy of the package declarations, so it is told which ones this
+/// build has. A package without calls has nothing to compare.
+#[cfg(unix)]
+#[test]
+fn the_typescript_helper_gets_the_hash_of_each_listed_package() {
+    use sha2::{Digest, Sha256};
+    let app = App::new();
+    app.write(
+        "app.contract",
+        include_str!("../../../../apps/web-fixture/data/app.contract"),
+    );
+    let tools = install_driver(&app);
+    fs::write(
+        tools.join("bin/exact-ts-build"),
+        "#!/bin/sh\ncat > \"$(dirname \"$0\")/request.json\"\nexit 1\n",
+    )
+    .unwrap();
+    let vision = include_bytes!("../../../../modules/registry/declarations/vision.json");
+    let hash = format!("{:x}", Sha256::digest(vision));
+    for (packages, import, sent) in [
+        (
+            r#"["@exact/vision"]"#,
+            "import {resizeImage} from '@exact/vision';",
+            serde_json::json!({ "@exact/vision": hash }),
+        ),
+        ("[]", "", serde_json::Value::Null),
+    ] {
+        app.write(
+            "app.ts",
+            &format!("{import}export {{countLetters}} from 'lookup'"),
+        );
+        app.write(
+            "app.json",
+            &format!(r#"{{"app":{{"id":"org.example.a","name":"A"}},"packages":{packages}}}"#),
+        );
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args(["build", "--target", "android"])
+            .args(PLAIN)
+            .env("EXACT_TS_TOOLS_DIR", &tools)
+            .current_dir(&app.0)
+            .output()
+            .unwrap();
+        let request = fs::read(tools.join("bin/request.json"))
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stdout)));
+        let request: serde_json::Value = serde_json::from_slice(&request).unwrap();
+        assert_eq!(request["packages"], sent, "{packages}");
+        fs::remove_file(tools.join("bin/request.json")).unwrap();
     }
 }
 

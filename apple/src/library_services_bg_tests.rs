@@ -118,6 +118,8 @@ fn windowless_background_and_press_handlers_have_services_budget_expiration_and_
     let config = AppleServiceConfig {
         life: None,
         background: None,
+        platform_main: None,
+        packages: None,
         access_group: None,
         la_host: None,
         secrets_override: Some(mem_secrets.clone()),

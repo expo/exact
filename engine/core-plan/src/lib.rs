@@ -236,6 +236,8 @@ pub use sites::{
     needs_stepper, pushes_select,
 };
 pub use sites::{editor_sizing, literal_text};
+#[cfg(not(exact_core_no_std))]
+pub use sites::{spin_value_refusal, spin_values};
 pub mod visibility;
 
 pub use computed::math_px_sum;
@@ -265,7 +267,7 @@ pub use state::{
     NativeReport, NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict,
     TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
-pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
+pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES, POINTER_SCROLL_LOCK};
 #[cfg(not(exact_core_product))]
 pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
 
@@ -604,7 +606,7 @@ pub fn needs_property_words(p: &Plan) -> bool {
 
 /// Native archives validate sheet words through their dialog table.
 pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
-    p.bindings.iter().any(|b| word_binding(&b, native))
+    p.bindings.unique_iter().any(|b| word_binding(&b, native))
 }
 
 /// Whether a header button takes its words from the system.
@@ -639,7 +641,7 @@ pub fn accessibility_actions(plan: &Plan) -> bool {
 }
 
 pub fn has_accessibility_action(plan: &Plan, action: exact_schema::AccessibilityAction) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_prop(exact_schema::PropId::AccessibilityAction)
             && native_tables::literal_string(plan, b.expr) == Some(action.name())
     })
@@ -683,7 +685,7 @@ fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
 /// Whether a node binds the property with this number.
 pub fn binds_column(plan: &Plan, column: u16) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.kind == BindingKind::Prop && b.id == column)
 }
 
@@ -970,11 +972,9 @@ impl Links {
             }
             if host == AdmissionHost::Portable
                 && self.windows_display()
-                && key == "style.scroll_snap_stop"
+                && matches!(key, "style.scroll_snap_stop" | "style.animation_start_time")
             {
-                return Some(Lower::Style(
-                    exact_core::style_ir::StylePropId::SCROLL_SNAP_STOP,
-                ));
+                return support::lookup(key);
             }
             let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable

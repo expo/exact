@@ -971,6 +971,8 @@ pub fn departure_answer(discard: bool, saved: bool) -> DepartureAnswer {
 
 #[cfg(test)]
 mod snapshot_tests;
+#[cfg(all(test, exact_app_library, any(exact_app_http, exact_app_sockets)))]
+mod swift_test_library;
 /// Held by a test that opens hundreds of connections, and by one that a late network event would
 /// fail: Network.framework starts every connection of a process on one thread.
 #[cfg(all(test, target_os = "macos", any(exact_app_http, exact_app_sockets)))]
@@ -1416,7 +1418,11 @@ mod library_http;
             exact_app_life,
             exact_app_library_secrets,
             exact_app_files,
-            exact_app_background
+            exact_app_background,
+            exact_app_packages,
+            exact_app_platform,
+            exact_app_streams,
+            exact_app_refresh
         )
     )
 ))]

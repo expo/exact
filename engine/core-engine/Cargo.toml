@@ -50,6 +50,8 @@ context-input = ["exact-engine-api/context-input"]
 row-lines = []
 # `truncationchange` from a host in the engine's process.
 text-cuts = []
+# `scrollend` and `scrollsnapchange` from a host that scrolls its content itself and says when it rests.
+scroll-rests = ["text-cuts"]
 # `intersect`, `resize` and `truncationchange` from a host that keeps no geometry of its own.
 intersections = ["text-cuts", "exact-core-plan/intersections", "exact-engine-api/intersect-input"]
 dialog-facts = []
@@ -124,6 +126,7 @@ base64 = "0.23"
 exact-plan-observe = { path = "../../plan/observe" }
 
 [target.'cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_app_calls, exact_app_library)))'.dependencies]
+base64 = "0.23"
 exact-slab = { path = "../../app-library/slab", features = ["plan"] }
 
 [target.'cfg(not(exact_core_no_std))'.dependencies]

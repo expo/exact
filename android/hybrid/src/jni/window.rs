@@ -289,6 +289,20 @@ impl JniCallback {
     }
 }
 
+/// Whether the first page of a window always asks for `viewport-fit="cover"`.
+#[cfg(exact_native)]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_appOpensCovered(
+    _env: JNIEnv,
+    _class: JClass,
+    app: JLong,
+) -> JBoolean {
+    let app = &*(app as *const crate::window::AndroidApp);
+    u8::from(exact_core_plan::native_tables::opening_viewport_cover(
+        app.app.plan(),
+    ))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_appDestroy(
     _env: JNIEnv,

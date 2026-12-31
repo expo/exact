@@ -37,9 +37,20 @@ pub trait Calls {
     fn poll(&mut self) {}
 
     #[cfg(feature = "app-code")]
+    fn poll_frame(&mut self) {}
+
+    #[cfg(feature = "app-code")]
+    fn has_pending_latest_streams(&self) -> bool {
+        false
+    }
+
+    #[cfg(feature = "app-code")]
     fn dev_nav_dir(&self) -> Option<&std::path::Path> {
         None
     }
+
+    #[cfg(feature = "app-code")]
+    fn attach_platform_main(&self, _hook: crate::app_code::DesktopPlatformMainHook) {}
 
     /// The streams that the app's package declares.
     #[cfg(feature = "event-streams")]
@@ -64,6 +75,20 @@ pub trait Calls {
     #[cfg(feature = "data-actor")]
     fn actor(&mut self) -> Option<&mut crate::data_actor::Actor> {
         None
+    }
+
+    /// Attach the session and return the number of clicks queued for the first frame.
+    #[cfg(feature = "reminder-clicks")]
+    fn connect_reminders(&mut self, _window: crate::providers::Opener) -> usize {
+        0
+    }
+
+    /// The window opens, so reminders can show without a call.
+    #[cfg(feature = "reminders")]
+    fn begin(
+        &mut self,
+        #[cfg(feature = "reminder-clicks")] _opener: crate::providers::reminders::Opener,
+    ) {
     }
 
     #[cfg(feature = "reminders")]

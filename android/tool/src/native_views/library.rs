@@ -89,8 +89,8 @@ extern "system" fn open_stream(_: Env, _: Object, capacity: i32, lossless: u8) -
 }
 
 #[unsafe(export_name = "ModuleStream_next")]
-unsafe extern "system" fn next(env: Env, _: Object, line: i64) -> Object {
-    unsafe { native_stream::next(env, line) }
+unsafe extern "system" fn next(env: Env, _: Object, line: i64, beside: u8) -> Object {
+    unsafe { native_stream::next(env, line, beside != 0) }
 }
 
 #[unsafe(export_name = "ModuleStream_close")]
@@ -107,7 +107,7 @@ unsafe extern "system" fn free_stream(_: Env, _: Object, line: i64) {
 const STREAM_CLASS: &str = "internal class RustStream(capacity: Int, lossless: Boolean) :
     exact.android.app.RustStream(capacity, lossless) {
     external override fun open(capacity: Int, lossless: Boolean): Long
-    external override fun next(line: Long): ByteArray?
+    external override fun next(line: Long, beside: Boolean): ByteArray?
     external override fun close(line: Long)
     external override fun free(line: Long)
 }
