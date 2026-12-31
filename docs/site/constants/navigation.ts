@@ -289,7 +289,7 @@ export const sections: NavSection[] = [
         route: 'swift',
         path: '/docs/learn/swift',
         source: 'site/pages/swift.md',
-        description: 'Write app logic in Swift: async sources, zero-copy tables, strict JSON, Swift packages, system frameworks and direct functions.',
+        description: 'Write app logic in Swift: async sources, zero-copy tables, strict JSON, Swift packages, system frameworks and a language picker called from TypeScript.',
       },
       {
         route: 'kotlin',

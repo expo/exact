@@ -760,6 +760,12 @@ fn compile_ios_revision(
     let entry = app_dir.join("app.contract");
     match compiler.compile_path_ported_for_target(&entry, "ios") {
         Ok(contract::PortCompiled::Ordinary(ios_plan, ios_map)) => {
+            let (ios_plan, ios_map) =
+                exact_apple_tool::build::admit_ios_revision(&entry, ios_plan, ios_map)
+                    .inspect_err(|err| {
+                        eprintln!("exact dev: skipped iOS revision {revision} ({err})")
+                    })
+                    .ok()?;
             let plan = ios_plan.encode();
             let sites = ios_map
                 .development_table(&plan, &app_dir)

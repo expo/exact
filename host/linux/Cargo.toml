@@ -186,12 +186,16 @@ smooth-pictures = []
 # Web addresses open in the person's browser, and the app can choose its scheme. A GTK window with
 # `commands` runs `openURL` without an `iframe`.
 web-links = ["exact-core-engine/web-links", "exact-linux-api?/web-links"]
+# Hand each `share` to the embedding, which has the panel. No Linux program links it.
+share = ["web-links", "exact-core-plan/share-panel"]
 # `hideWindow()` and a bare `focus()` for an app that runs on without its window.
 kept-window = ["exact-core-engine/kept-window"]
 # `requestFullscreen()` and `exitFullscreen()` for a window that can fill its display.
 full-screen = ["exact-core-engine/full-screen"]
 # `truncationchange` in a window that paints itself.
 text-cuts = ["exact-core-engine/text-cuts"]
+# `scrollend` and `scrollsnapchange` once a scroller of a window that paints itself comes to rest.
+scroll-rests = ["pointing", "exact-core-engine/scroll-rests"]
 # `pointerdown`, `pointermove` and `pointerup` in a window that paints itself (LLP 1271.005 D12).
 windows-cursor = ["pointer-events", "exact-core-engine/windows-cursor"]
 pointer-events = ["pointing", "slider", "exact-core-engine/pointer-events"]

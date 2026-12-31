@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {Node} from './saves-hostless.mjs';
+import {MutationObserver,Node} from './saves-hostless.mjs';
 import {compareFrame,comparisons,at as checkpoint} from './comparison.mjs';
 import {documentFor,seeds,replyFor,history as historyKey,listed,served,openingAddress,visitSeedRefusal,valueSeedRefusal} from './routes-publication.mjs';
 // Layout eligibility is exercised in browsers. The model supplies the selector surface.
@@ -163,18 +163,17 @@ export async function compareRoute(p,path,skip=()=>false){
   };
   entries.push({id:++id,url:location.pathname+location.search});at=0;
   function boot(){events.clear();const row=documentFor(s.table,location.pathname+location.search),html=s.html(row.document);
-  document={head:{insertAdjacentHTML(){}},title:html.match(/<title>(.*?)<\/title>/)?.[1],createElement(tag){return new RouteNode(tag,this)},activeElement:null};
+  document={head:{insertAdjacentHTML(){}},title:html.match(/<title>(.*?)<\/title>/)?.[1],createElement(tag){return new RouteNode(tag,this)},get scrollingElement(){return this.body;},activeElement:null};
   root=document.body=new RouteNode('body',document);document.currentScript=null;
   // A browser rejects an aborted fetch with AbortError; the reply itself is scheduled by the history.
   // Nothing has a size here, so every page is outside the flow and none is measured.
   context=vm.createContext({document,location,history,navigation,Element:RouteNode,CSS:routeCSS,matchMedia:routeMedia,
-    MutationObserver:class{observe(){}disconnect(){}takeRecords(){return [];}},
-    scrollX:0,scrollY:0,requestAnimationFrame(){},scrollTo(){},getComputedStyle:()=>({visibility:'visible',position:'fixed'}),console,crypto:lanCrypto,URL,URLSearchParams,AbortController,DOMException,structuredClone,performance,setTimeout,clearTimeout,queueMicrotask,
+    MutationObserver,scrollX:0,scrollY:0,requestAnimationFrame(){},scrollTo(){},getComputedStyle:()=>({visibility:'visible',position:'fixed'}),console,crypto:lanCrypto,URL,URLSearchParams,AbortController,DOMException,structuredClone,performance,setTimeout,clearTimeout,queueMicrotask,
     addEventListener(name,f){if(!events.has(name))events.set(name,[]);events.get(name).push(f)},
     removeEventListener(name,f){events.set(name,(events.get(name)||[]).filter(g=>g!==f));},
     fetch(url,options){fetches.push({url,options});return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError'))));},
   });
-    context.self=context;
+    context.self=context.window=context;
     runScripts(s.scripts(row.document,html).filter(t=>!skip(t)),document,context);
     x=root.routeCheck;assert.ok(x,'emitted route hook');
   }
