@@ -756,7 +756,7 @@ pub(crate) fn wire(
                         "raw=f.args(item);",
                         "if(f.encodeArgs){const previous=row.previousArgs;",
                         "row.previousArgs=enabled?raw:null;",
-                        "if(enabled&&row.enabled&&!forced.has(family)&&cacheEqual(raw,previous))return index;}",
+                        "if(enabled?row.enabled&&!forced.has(family)&&cacheEqual(raw,previous):row.enabled===false)return index;}",
                         "const args=f.encodeArgs?f.encodeArgs(raw):raw,"
                     ),
                 )?;

@@ -310,6 +310,27 @@ component App:
 }
 
 #[test]
+fn a_deep_tree_of_sibling_lists_reads_each_type_once() {
+    // Two lists at each of 31 levels have 2^31 paths. Reading every path would never end.
+    let mut source = String::from("type T0 = { enabled: bool }\n");
+    for level in 1..=31 {
+        let below = level - 1;
+        source += &format!("type T{level} = {{ first: T{below}[], last: T{below}[] }}\n");
+    }
+    source += "component App:\n  resource tree = load() as shape T31\n  view:\n    text tree.first.length.toString()\n";
+    let (done, decoded) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        let ty = plan.resources[0].ty;
+        done.send(super::decode_app(&plan, ty, "tree", Some("app")))
+    });
+    let limit = std::time::Duration::from_secs(30);
+    let decoder = decoded.recv_timeout(limit).expect("a finished reader");
+    assert_eq!(decoder.unwrap().matches(r#"["enabled"]"#).count(), 1);
+}
+
+#[test]
 fn each_mutation_keeps_its_own_reply_sources() {
     let raw = contract::compile(
         r#"component App:

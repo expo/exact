@@ -97,9 +97,13 @@ impl ViewFunctions {
         let counts = self.listener_uses.get_or_insert_with(|| {
             let mut counts = HashMap::new();
             for (site, node) in plan.view_nodes().filter(|(_, node)| node.handlers.len > 1) {
-                for event in plan.events(&node) {
-                    // A later node can still need its own refusal.
-                    if crate::events::admit_for(event, true).is_err() {
+                for h in node.handlers.iter().map(|id| plan.handler(id)) {
+                    let event = h.event;
+                    // A later node can still need its own refusal. A listener that
+                    // carries a `within` test keeps its own record.
+                    if crate::events::admit_for(event, true).is_err()
+                        || crate::events::within_test(plan, &h).is_some()
+                    {
                         continue;
                     }
                     let field = crate::events::node_field(plan, NodesId(site as u32), event);

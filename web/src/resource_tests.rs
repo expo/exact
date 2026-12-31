@@ -193,3 +193,51 @@ fn flat_buttons_share_the_event_names_and_keep_their_own_actions() {
     let reason = crate::expr_tests::build(&refused).unwrap_err();
     assert!(reason.contains("screen reader focus"), "{reason}");
 }
+
+#[test]
+fn listeners_that_read_within_do_not_pay_for_a_shared_record() {
+    let mut source = String::from(
+        r#"component App:
+  state choice = ""
+  action choose(id: string):
+    choice = id
+  action left(e: FocusEvent):
+    if !e.within:
+      choice = ""
+  view:
+    column:
+      for i in range(1) key=i:
+        text choice
+      column focusin=choose("in") focusout=choose("out"):
+        text "Plain"
+"#,
+    );
+    for i in 0..12 {
+        source.push_str(&format!("      Panel(label=\"Panel {i}\")\n"));
+    }
+    for i in 0..4 {
+        source.push_str(&format!(
+            "      column focusin=left focusout=left:\n        button \"Pick {i}\" focusout=left press=choose(\"{i}\")\n"
+        ));
+    }
+    for i in 0..48 {
+        source.push_str(&format!("      text \"Line {i}\"\n"));
+    }
+    source.push_str(
+        r#"component Panel:
+  props:
+    label: string
+  state open = false
+  action go:
+    open = !open
+  view:
+    column:
+      button "Go" press=go
+      text `${label} ${open}`
+"#,
+    );
+    let html = crate::expr_tests::build(&source).unwrap();
+    assert!(html.contains(",within:"));
+    assert!(html.contains(r#"return {press,event:["click"]}"#));
+    assert!(!html.contains(r#"return {press,event:["focus"#));
+}
