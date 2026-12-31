@@ -4,6 +4,24 @@
 use contract_syntax::{Expr, Step, TapForm};
 
 #[test]
+fn socket_answers_keep_the_deployment_and_the_close_code_in_json() {
+    let tests = contract::tests(
+        r#"test "send":
+  answer socket "wss://a/" with convex {"dropBefore":"todos:add"}
+  answer socket "wss://b/" with [] close 4000 at 5
+"#,
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
+    let steps = &json[0]["steps"];
+    assert_eq!(
+        steps[0]["convex"],
+        serde_json::json!({"dropBefore":"todos:add"})
+    );
+    assert_eq!(steps[1]["code"], 4000);
+}
+
+#[test]
 fn a_test_block_parses_to_the_eight_operations_and_expects() {
     let src = "test \"login\"\n  tap \"title\"\n  type \"who\" \"guest\"\n  type \"password\" key \"Enter\"\n  clock settle\n  clock +500\n  clock +250 real\n  screenshot \"after.png\"\n  expect tree has \"login-error\"\n  expect tree missing \"signed-in\"\n  expect text \"login-error\" == \"Wrong password\"\n  expect state password == \"\"\n  expect state attempt == 1\n  expect state ok == false\n  expect state picked == none\n  expect state tags == []\n";
     let tests = contract::tests(src).unwrap();

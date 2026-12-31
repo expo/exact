@@ -3933,9 +3933,38 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "manifestPlaceholders": {
+          "$ref": "#/$defs/kotlinManifestPlaceholders"
         }
       },
       "additionalProperties": false
+    },
+    "kotlinManifestPlaceholders": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "required": [
+              "env"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "env": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
     },
     "codeKotlin": {
       "type": "object",
@@ -3984,6 +4013,9 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "manifestPlaceholders": {
+          "$ref": "#/$defs/kotlinManifestPlaceholders"
         },
         "android": {
           "$ref": "#/$defs/codeKotlinOverride"

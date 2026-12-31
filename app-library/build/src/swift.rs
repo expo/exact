@@ -3,9 +3,10 @@
 //! (LLP 1279 D1, D4, D6).
 
 use crate::{
-    apple_target, apple_triple, cached, codegen::ContractPlans, codegen_swift, collect_ext,
-    depends, direct, direct_swift, env_value, fingerprint, ir, is_system_path, run, swift_pkg,
-    write_changed, write_depfile, xcrun_sdk_path, Built, Language, Package,
+    apple_target, apple_triple, cached, codegen::ContractPlans, codegen_packages,
+    codegen_packages_swift, codegen_swift, collect_ext, depends, direct, direct_swift, env_value,
+    fingerprint, ir, is_system_path, run, swift_pkg, write_changed, write_depfile, xcrun_sdk_path,
+    Built, Language, Package,
 };
 use std::{
     collections::BTreeSet,
@@ -84,16 +85,16 @@ pub(crate) fn collect_swift_sources(
     Ok(out)
 }
 
-/// Renders `(ExactTypes.swift, ExactEntry.swift)` for `app.swift` from `plans` via the shared
-/// language-neutral [`ir::AppIr`].
+/// Renders `(ExactTypes.swift, ExactEntry.swift, Option<ExactPackages.swift>)` for `app.swift`
+/// from `plans` via the shared language-neutral [`ir::AppIr`].
 pub(crate) fn render_swift_generated(
     app: &Path,
     plans: &ContractPlans,
-) -> Result<(String, String), String> {
+) -> Result<(String, String, Option<String>), String> {
     let swift_path = app.join(Language::Swift.file_name());
     let text =
         fs::read_to_string(&swift_path).map_err(|e| format!("{}: {e}", swift_path.display()))?;
-    let decl = direct_swift::parse_swift_export_header(&text)?;
+    let mut decl = direct_swift::parse_swift_export_header(&text)?;
     let shapes = direct::contract_shapes(app)?;
     let cfg = swift_pkg::load_swift_config(app, "aarch64-apple-darwin")?;
     let sources = collect_swift_sources(app, &swift_path, &cfg)?;
@@ -104,17 +105,33 @@ pub(crate) fn render_swift_generated(
             combined.push_str(&s);
         }
     }
+    decl.stream_sources = direct_swift::detect_swift_stream_sources(
+        &combined,
+        decl.app_type.as_deref(),
+        &decl.sources,
+    );
     let (direct_surface, labels) = direct_swift::inspect_swift_direct(&combined, &decl, &shapes)?;
     let app_ir = ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_swift::render_swift_types(&app_ir);
     let entry_src = codegen_swift::render_swift_entry(&app_ir, &labels);
-    Ok((types_src, entry_src))
+    let used = codegen_packages::used_packages(app, Some(plans));
+    let packages_src = if used.is_empty() {
+        None
+    } else {
+        Some(codegen_packages_swift::render_packages_swift(&used)?)
+    };
+    Ok((types_src, entry_src, packages_src))
 }
 
 /// Combined generated Swift source for cache-key stamping in `host_test.rs`.
 pub fn swift_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
-    let (types, entry) = render_swift_generated(app, plans)?;
-    Ok(format!("{types}\n// --- ENTRY ---\n{entry}"))
+    let (types, entry, packages) = render_swift_generated(app, plans)?;
+    let mut out = format!("{types}\n// --- ENTRY ---\n{entry}");
+    if let Some(pkg) = packages {
+        out.push_str("\n// --- PACKAGES ---\n");
+        out.push_str(&pkg);
+    }
+    Ok(out)
 }
 
 impl Package<'_> {
@@ -140,6 +157,7 @@ impl Package<'_> {
         let deps = swift_pkg::prepare_swift_deps(
             self.app,
             self.work,
+            sdk,
             &sdk_path,
             &swift_target,
             &cfg,
@@ -161,7 +179,7 @@ impl Package<'_> {
             false,
         )?;
 
-        let (types_src, entry_src) = render_swift_generated(self.app, plans)?;
+        let (types_src, entry_src, packages_src) = render_swift_generated(self.app, plans)?;
         let _ = ensure_exact_types_module(
             &types_out,
             &sdk_out,
@@ -172,6 +190,24 @@ impl Package<'_> {
             &types_src,
             false,
         )?;
+        let packages_out = out_dir.join("packages");
+        let has_packages = if let Some(pkg_src) = &packages_src {
+            fs::create_dir_all(&packages_out)
+                .map_err(|e| format!("{}: {e}", packages_out.display()))?;
+            let _ = ensure_exact_packages_module(
+                &packages_out,
+                &sdk_out,
+                &sdk_path,
+                &swift_target,
+                &module_cache,
+                &c_include,
+                pkg_src,
+                false,
+            )?;
+            true
+        } else {
+            false
+        };
 
         let all_sources = collect_swift_sources(self.app, source, &cfg)?;
         let entry_swift = out_dir.join("ExactEntry.swift");
@@ -181,8 +217,11 @@ impl Package<'_> {
         cmd.args(["-typecheck", "-module-name", "ExactAppUser", "-I"])
             .arg(&sdk_out)
             .arg("-I")
-            .arg(&types_out)
-            .args(&deps.swiftc_flags)
+            .arg(&types_out);
+        if has_packages {
+            cmd.arg("-I").arg(&packages_out);
+        }
+        cmd.args(&deps.swiftc_flags)
             .args(&all_sources)
             .arg(&entry_swift);
         run(cmd, "check app.swift")
@@ -207,6 +246,7 @@ impl Package<'_> {
         let deps = swift_pkg::prepare_swift_deps(
             self.app,
             self.work,
+            sdk,
             &sdk_path,
             &swift_target,
             &cfg,
@@ -228,7 +268,7 @@ impl Package<'_> {
             release,
         )?;
 
-        let (types_src, entry_src) = render_swift_generated(self.app, plans)?;
+        let (types_src, entry_src, packages_src) = render_swift_generated(self.app, plans)?;
         let types_lib = ensure_exact_types_module(
             &types_out,
             &sdk_out,
@@ -239,6 +279,23 @@ impl Package<'_> {
             &types_src,
             release,
         )?;
+        let packages_out = out_dir.join("packages");
+        let packages_lib = if let Some(pkg_src) = &packages_src {
+            fs::create_dir_all(&packages_out)
+                .map_err(|e| format!("{}: {e}", packages_out.display()))?;
+            Some(ensure_exact_packages_module(
+                &packages_out,
+                &sdk_out,
+                &sdk_path,
+                &swift_target,
+                &module_cache,
+                &c_include,
+                pkg_src,
+                release,
+            )?)
+        } else {
+            None
+        };
 
         let all_sources = collect_swift_sources(self.app, source, &cfg)?;
         let entry_swift = out_dir.join("ExactEntry.swift");
@@ -255,12 +312,15 @@ impl Package<'_> {
         ])
         .arg(&sdk_out)
         .arg("-I")
-        .arg(&types_out)
-        .args(&deps.swiftc_flags)
-        .args(["-emit-dependencies", "-o"])
-        .arg(&app_obj)
-        .args(&all_sources)
-        .arg(&entry_swift);
+        .arg(&types_out);
+        if packages_lib.is_some() {
+            cmd.arg("-I").arg(&packages_out);
+        }
+        cmd.args(&deps.swiftc_flags)
+            .args(["-emit-dependencies", "-o"])
+            .arg(&app_obj)
+            .args(&all_sources)
+            .arg(&entry_swift);
         run(cmd, "compile app.swift")?;
 
         let library = out_dir.join(self.crate_type.artifact(self.target));
@@ -282,12 +342,38 @@ impl Package<'_> {
             ])
             .arg(&app_obj)
             .arg(&types_lib)
+            .args(packages_lib.iter())
             .arg(&sdk_lib)
             .args(&deps.archives)
             .arg("-L")
             .arg(sdk_path.join("usr/lib/swift"));
             if self.target.ends_with("-darwin") {
                 link.args(["-L", "/usr/lib/swift", "-Wl,-rpath,/usr/lib/swift"]);
+            }
+            let mut has_dynamic_fw = false;
+            for fw in &deps.frameworks {
+                if !swift_pkg::framework_is_static(fw) {
+                    has_dynamic_fw = true;
+                    let fw_dir = out_dir.join("Frameworks");
+                    fs::create_dir_all(&fw_dir)
+                        .map_err(|e| format!("{}: {e}", fw_dir.display()))?;
+                    let dest = fw_dir.join(fw.file_name().ok_or("framework missing filename")?);
+                    copy_dir_preserving_symlinks(fw, &dest)?;
+                    let mut sign = Command::new("/usr/bin/codesign");
+                    sign.args(["--force", "--sign", "-"]).arg(&dest);
+                    run(sign, "codesign Swift package framework")?;
+                }
+            }
+            for bundle in &deps.resource_bundles {
+                let dest = out_dir.join(
+                    bundle
+                        .file_name()
+                        .ok_or("resource bundle missing filename")?,
+                );
+                copy_dir_preserving_symlinks(bundle, &dest)?;
+            }
+            if has_dynamic_fw {
+                link.arg("-Wl,-rpath,@loader_path/Frameworks");
             }
             link.args(&deps.link_flags)
                 .args([
@@ -305,6 +391,7 @@ impl Package<'_> {
                 .arg(&library)
                 .arg(&app_obj)
                 .arg(&types_lib)
+                .args(packages_lib.iter())
                 .arg(&sdk_lib)
                 .args(&deps.archives);
             run(libtool, "archive app.swift")?;
@@ -339,8 +426,23 @@ impl Package<'_> {
             library,
             files,
             link_flags: deps.link_flags,
+            resource_bundles: deps.resource_bundles,
+            frameworks: deps.frameworks,
         })
     }
+}
+
+fn copy_dir_preserving_symlinks(src: &Path, dst: &Path) -> Result<(), String> {
+    if dst.exists() || dst.is_symlink() {
+        if dst.is_dir() && !dst.is_symlink() {
+            fs::remove_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+        } else {
+            fs::remove_file(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+        }
+    }
+    let mut ditto = Command::new("/usr/bin/ditto");
+    ditto.arg(src).arg(dst);
+    run(ditto, "copy Swift package bundle")
 }
 
 fn swiftc_for_sdk(sdk_path: &Path) -> Option<PathBuf> {
@@ -453,6 +555,51 @@ fn ensure_exact_types_module(
             .arg(&archive_path)
             .arg(&types_swift);
             run(cmd, "compile ExactTypes")
+        },
+    )?;
+    Ok(archive_path)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ensure_exact_packages_module(
+    packages_out: &Path,
+    sdk_out: &Path,
+    sdk_path: &Path,
+    swift_target: &str,
+    module_cache: &Path,
+    c_include: &Path,
+    packages_src: &str,
+    release: bool,
+) -> Result<PathBuf, String> {
+    let pkg_swift = packages_out.join("ExactPackages.swift");
+    let module_path = packages_out.join("ExactPackages.swiftmodule");
+    let archive_path = packages_out.join("libExactPackages.a");
+    write_changed(&pkg_swift, packages_src)?;
+
+    let sdk_stamp = fs::read_to_string(sdk_out.join("stamp")).unwrap_or_default();
+    let mode = if release { "release" } else { "debug" };
+    let stamp = fingerprint(&[swift_target, mode, &sdk_stamp, packages_src], &[], &[])?;
+    cached(
+        &packages_out.join("stamp"),
+        &stamp,
+        module_path.is_file() && archive_path.is_file(),
+        || {
+            let mut cmd = swiftc_base(sdk_path, swift_target, module_cache, c_include, release);
+            cmd.args([
+                "-emit-library",
+                "-static",
+                "-emit-module",
+                "-module-name",
+                "ExactPackages",
+                "-I",
+            ])
+            .arg(sdk_out)
+            .arg("-emit-module-path")
+            .arg(&module_path)
+            .arg("-o")
+            .arg(&archive_path)
+            .arg(&pkg_swift);
+            run(cmd, "compile ExactPackages")
         },
     )?;
     Ok(archive_path)

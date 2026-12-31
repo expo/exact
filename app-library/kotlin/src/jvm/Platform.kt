@@ -2,9 +2,18 @@
 package exact.app
 
 import java.lang.ref.PhantomReference
+import java.lang.ref.Reference
 import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.coroutines.coroutineContext
@@ -38,24 +47,33 @@ object Platform {
         val ctx = coroutineContext[CallContext]
             ?: throw ExactError("E_THREAD", "Platform.mainThread must run inside a source call")
         val resultRef = AtomicReference<Result<R>?>(null)
-        ctx.runtime.platformMain(ctx.callId) { kindCode, appObj, actObj, loaderObj ->
-            val handles = PlatformHandles(
-                kind = PlatformKind.fromWire(kindCode),
-                rawApplication = appObj,
-                rawActivity = actObj,
-                classLoader = loaderObj as? ClassLoader,
-            )
-            val outcome = try {
-                Result.success(body(handles))
-            } catch (t: Throwable) {
-                Result.failure(
-                    when (t) {
-                        is ExactError -> t
-                        else -> ExactError("E_PANIC", t.message ?: t.javaClass.simpleName)
-                    }
+        val cancelled = AtomicBoolean(false)
+        try {
+            ctx.runtime.services.platformMain(
+                callId = ctx.callId,
+                onCancel = { cancelled.set(true) },
+            ) { kindCode, appObj, actObj, loaderObj ->
+                if (!cancelled.compareAndSet(false, true)) return@platformMain
+                val handles = PlatformHandles(
+                    kind = PlatformKind.fromWire(kindCode),
+                    rawApplication = appObj,
+                    rawActivity = actObj,
+                    classLoader = loaderObj as? ClassLoader,
                 )
+                val outcome = try {
+                    Result.success(body(handles))
+                } catch (t: Throwable) {
+                    Result.failure(
+                        when (t) {
+                            is ExactError -> t
+                            else -> ExactError("E_PANIC", t.message ?: t.javaClass.simpleName)
+                        }
+                    )
+                }
+                resultRef.set(outcome)
             }
-            resultRef.set(outcome)
+        } finally {
+            cancelled.set(true)
         }
         val outcome = resultRef.get()
             ?: throw ExactError("E_CANCELLED", "mainThread closure did not complete")
@@ -143,13 +161,46 @@ class SlabAccess private constructor(
         val d = direct
         if (d != null) {
             val tmp = ByteArray(length)
-            val dup = d.duplicate()
-            dup.position(offset)
-            dup.limit(offset + length)
-            dup.get(tmp)
-            return tmp.decodeToString(0, length)
+            if (length <= 128) {
+                for (i in 0 until length) {
+                    tmp[i] = d.get(offset + i)
+                }
+            } else {
+                val dup = d.duplicate()
+                dup.position(offset)
+                dup.limit(offset + length)
+                dup.get(tmp)
+            }
+            return String(tmp, 0, length, StandardCharsets.UTF_8)
         }
-        return array!!.decodeToString(offset, offset + length)
+        return String(array!!, offset, length, StandardCharsets.UTF_8)
+    }
+
+    internal fun copyRangeCheckingAscii(srcOffset: Int, length: Int, dst: ByteArray, dstOffset: Int): Boolean {
+        val d = direct
+        var orBits = 0
+        if (d != null) {
+            for (i in 0 until length) {
+                val b = d.get(srcOffset + i)
+                dst[dstOffset + i] = b
+                orBits = orBits or b.toInt()
+            }
+            return (orBits and 0x80) == 0
+        }
+        val a = array!!
+        if (length <= 64) {
+            for (i in 0 until length) {
+                val b = a[srcOffset + i]
+                dst[dstOffset + i] = b
+                orBits = orBits or b.toInt()
+            }
+            return (orBits and 0x80) == 0
+        }
+        a.copyInto(dst, destinationOffset = dstOffset, startIndex = srcOffset, endIndex = srcOffset + length)
+        for (i in 0 until length) {
+            orBits = orBits or dst[dstOffset + i].toInt()
+        }
+        return (orBits and 0x80) == 0
     }
 
     fun copyAllBytes(): ByteArray {
@@ -175,40 +226,124 @@ class SlabAccess private constructor(
     }
 }
 
-internal class PlatformAutoHold(
-    private val shared: SharedState,
+internal fun platformReachabilityFence(ref: Any?) {
+    Reference.reachabilityFence(ref)
+}
+
+internal class PlatformAutoHold private constructor(
+    private val shared: SharedState?,
     val handle: Long,
+    private val isDirectScope: Boolean,
+    private val isNativeSlab: Boolean,
 ) {
-    private var released = false
+    @Volatile private var invalidated = shared?.autoInvalidated ?: false
     internal var phantom: AutoHoldPhantom? = null
+    internal var weakRef: WeakReference<PlatformAutoHold>? = null
+    private var nativePhantom: NativeSlabPhantom? = null
+
+    internal constructor(shared: SharedState, handle: Long) :
+        this(shared, handle, isDirectScope = false, isNativeSlab = false)
+
+    fun markInvalidated() {
+        invalidated = true
+    }
 
     fun checkValid() {
-        if (released || shared.isAutoHoldInvalidated()) {
+        if (invalidated) {
+            if (isDirectScope) {
+                throw IllegalStateException(
+                    "these rows were only valid during the direct call; copy with toList() or toOwned()"
+                )
+            }
             throw IllegalStateException("this table was released or its library closed")
         }
     }
 
     fun release() {
-        if (released) return
-        released = true
+        if (invalidated) return
+        invalidated = true
+        if (isDirectScope) return
+        if (isNativeSlab) {
+            val np = nativePhantom
+            nativePhantom = null
+            releaseNativeSlab(handle, np)
+            return
+        }
         val p = phantom
         phantom = null
-        shared.releaseAutoHold(handle, p)
+        val w = weakRef
+        weakRef = null
+        shared?.releaseAutoHold(handle, p, w)
     }
 
     fun passthroughValue(): Value? {
         checkValid()
+        if (shared == null) return null
         return Value.AutoHeldTable(this)
+    }
+
+    companion object {
+        // A table that a direct function made belongs to no session, and the collector reports a
+        // phantom only while something keeps the phantom itself.
+        private val nativeLock = Any()
+        private val nativeRefQueue = ReferenceQueue<PlatformAutoHold>()
+        private val nativePhantoms = HashSet<NativeSlabPhantom>()
+
+        internal fun forDirect(): PlatformAutoHold =
+            PlatformAutoHold(null, 0L, isDirectScope = true, isNativeSlab = false)
+
+        internal fun forNativeSlab(handle: Long): PlatformAutoHold? {
+            if (handle == 0L) return null
+            pollNativeSlabs()
+            JniBridge.retainView(handle)
+            val hold = PlatformAutoHold(null, handle, isDirectScope = false, isNativeSlab = true)
+            val phantom = NativeSlabPhantom(hold, nativeRefQueue, handle)
+            hold.nativePhantom = phantom
+            synchronized(nativeLock) { nativePhantoms.add(phantom) }
+            return hold
+        }
+
+        private fun releaseNativeSlab(handle: Long, phantom: NativeSlabPhantom?) {
+            val shouldDrop = synchronized(nativeLock) {
+                if (phantom != null) {
+                    val removed = nativePhantoms.remove(phantom)
+                    phantom.clear()
+                    removed
+                } else {
+                    false
+                }
+            }
+            if (shouldDrop) JniBridge.dropView(handle)
+        }
+
+        internal fun pollNativeSlabs() {
+            while (true) {
+                val ref = nativeRefQueue.poll() as? NativeSlabPhantom ?: break
+                val shouldDrop = synchronized(nativeLock) {
+                    val removed = nativePhantoms.remove(ref)
+                    ref.clear()
+                    removed
+                }
+                if (shouldDrop) JniBridge.dropView(ref.handle)
+            }
+        }
     }
 }
 
-internal class AutoHoldPhantom(
+private class NativeSlabPhantom(
     referent: PlatformAutoHold,
     queue: ReferenceQueue<PlatformAutoHold>,
     val handle: Long,
 ) : PhantomReference<PlatformAutoHold>(referent, queue)
 
-internal fun <R : Any> openTypedTableFromRaw(schema: RowSchema<R, *>, raw: RawTable): Table<R> {
+internal class AutoHoldPhantom(
+    referent: PlatformAutoHold,
+    queue: ReferenceQueue<PlatformAutoHold>,
+    val handle: Long,
+    val weakRef: WeakReference<PlatformAutoHold>,
+) : PhantomReference<PlatformAutoHold>(referent, queue)
+
+internal fun <R : Any> openTypedTableFromRaw(schema: RowSchema<R>, raw: RawTable): Table<R> {
     raw.validateTurn()
     val access = SlabAccess.fromDirectBuffer(raw.raw.directBuffer)
     val header = SlabHeader.open(access, schema.schemaId, schema.rowStride, schema.hasNullMask)
@@ -227,6 +362,28 @@ internal object PlatformLimits {
 internal class PlatformLock {
     private val monitor = Any()
     inline fun <T> withLock(block: () -> T): T = synchronized(monitor, block)
+}
+
+internal class PlatformConditionLock {
+    private val lock = ReentrantLock()
+    private val cond = lock.newCondition()
+
+    inline fun <T> withLock(block: () -> T): T {
+        lock.lock()
+        try {
+            return block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    fun awaitUninterruptibly() {
+        cond.awaitUninterruptibly()
+    }
+
+    fun signalAll() {
+        cond.signalAll()
+    }
 }
 
 internal class PlatformView(internal val directBuffer: ByteBuffer?) {
@@ -278,6 +435,37 @@ suspend fun waker(): Waker {
     return Waker(shared.wakeFnPtr, shared.hostContextPtr, shared.opening)
 }
 
+internal fun platformCloseFd(fd: Int) {
+    if (fd >= 0) JniBridge.closeFd(fd)
+}
+
+internal fun platformWallTimeMs(): Long = System.currentTimeMillis()
+
+/**
+ * Runs [work] on a per-opening warm blocking pool off Exact's turn thread and returns its result
+ * on the turn thread. Concurrency grows on demand (no artificial thread cap); idle workers exit
+ * after 10 seconds, and [OpenSession.close] joins every active worker before returning (P12).
+ */
+suspend fun <T> blocking(work: () -> T): T {
+    val ctx = currentCallContext()
+    ctx.runtime.checkNotCancelled(ctx.callId)
+    val waiter = Waiter<T>()
+    ctx.runtime.shared.submitBlocking {
+        val outcome = try {
+            Result.success(work())
+        } catch (t: Throwable) {
+            Result.failure(
+                when (t) {
+                    is ExactError -> t
+                    else -> ExactError("E_PANIC", t.message ?: t.javaClass.simpleName)
+                }
+            )
+        }
+        waiter.resolve(outcome)
+    }
+    return ctx.runtime.awaitWaiter(ctx.callId, waiter)
+}
+
 /**
  * Runs [work] on a background thread tracked by this open library and returns its result on the
  * library's turn thread. [OpenSession.close] joins every thread started here.
@@ -327,6 +515,20 @@ internal class SharedState(
     private val held = HashMap<Long, Int>()
     private val free = ArrayList<Long>()
     private val threads = ArrayList<Thread>()
+    private var blockingExecutor: ThreadPoolExecutor? = null
+    private val cancelledTimers = ArrayList<Long>()
+    private val endedLifeTasks = ArrayList<Long>()
+    private val closedPickedLeases = ArrayList<Long>()
+    private val stoppedWatches = ArrayList<Long>()
+    private val unsubscribedLifeSubs = ArrayList<Long>()
+    private val cancelledHttp = ArrayList<Long>()
+    private val httpBodyEofs = ArrayList<UploadChannelState>()
+    private val closedSockets = ArrayList<Long>()
+    private val unsubscribedTransfers = ArrayList<Long>()
+    private val unsubscribedPackages = ArrayList<Long>()
+    private val readyStreams = LinkedHashSet<Long>()
+    private var refreshAllFlag = false
+    private val refreshNames = ArrayList<String>()
 
     private class AutoHoldEntry(
         var count: Int,
@@ -335,10 +537,17 @@ internal class SharedState(
     )
 
     private val autoHeld = HashMap<Long, AutoHoldEntry>()
+    private val pendingAutoKeeps = ArrayList<Long>()
     private val autoKeepAcks = HashMap<Long, Int>()
     private val autoRefQueue = ReferenceQueue<PlatformAutoHold>()
     private val autoPhantoms = HashSet<AutoHoldPhantom>()
-    private var autoInvalidated = false
+    private val autoWeakHolds = HashSet<WeakReference<PlatformAutoHold>>()
+    @Volatile internal var autoInvalidated = false
+    @Volatile private var hasQueuedFlag = false
+    @Volatile private var hasThreadsFlag = false
+    @Volatile private var hasDeferredCleanupsFlag = false
+    @Volatile private var hasFreeFlag = false
+    @Volatile private var hasPendingAutoKeepsFlag = false
 
     private inline fun <T> withLock(block: () -> T): T {
         lock.lock()
@@ -353,10 +562,15 @@ internal class SharedState(
         JniBridge.wake(wakeFnPtr, hostContextPtr, opening)
     }
 
+    fun hasQueued(): Boolean = hasQueuedFlag
+
+    fun hasDeferredCleanups(): Boolean = hasDeferredCleanupsFlag
+
     fun enqueue(task: () -> Unit) {
         val shouldWake = withLock {
             if (closed) return
             queue.add(task)
+            hasQueuedFlag = true
             if (closing) released.signalAll()
             !turning && !closing
         }
@@ -366,7 +580,10 @@ internal class SharedState(
     fun prependQueued(tasks: List<() -> Unit>) {
         if (tasks.isEmpty()) return
         withLock {
-            if (!closed) queue.addAll(0, tasks)
+            if (!closed) {
+                queue.addAll(0, tasks)
+                hasQueuedFlag = true
+            }
         }
     }
 
@@ -382,29 +599,320 @@ internal class SharedState(
         return withLock { (turning || closing) && turnThread === current }
     }
 
-    fun takeQueued(): List<() -> Unit> = withLock {
-        if (queue.isEmpty()) return emptyList()
-        val batch = ArrayList(queue)
-        queue.clear()
-        batch
+    fun takeQueued(): List<() -> Unit> {
+        if (!hasQueuedFlag) return emptyList()
+        return withLock {
+            if (queue.isEmpty()) {
+                hasQueuedFlag = false
+                return emptyList()
+            }
+            val batch = ArrayList(queue)
+            queue.clear()
+            hasQueuedFlag = false
+            batch
+        }
     }
 
     fun drainFree(limit: Int): List<Long> {
-        if (limit <= 0) return emptyList()
+        if (limit <= 0 || !hasFreeFlag) return emptyList()
         return withLock {
-            if (free.isEmpty()) return emptyList()
+            if (free.isEmpty()) {
+                hasFreeFlag = false
+                return emptyList()
+            }
             val take = minOf(free.size, limit)
             val result = ArrayList<Long>(take)
             for (i in 0 until take) result.add(free[i])
             free.subList(0, take).clear()
+            hasFreeFlag = free.isNotEmpty()
             result
         }
     }
 
+    private fun hasDeferredServiceWorkLocked(): Boolean =
+        cancelledTimers.isNotEmpty() ||
+            endedLifeTasks.isNotEmpty() ||
+            closedPickedLeases.isNotEmpty() ||
+            stoppedWatches.isNotEmpty() ||
+            unsubscribedLifeSubs.isNotEmpty() ||
+            cancelledHttp.isNotEmpty() ||
+            httpBodyEofs.isNotEmpty() ||
+            closedSockets.isNotEmpty() ||
+            unsubscribedTransfers.isNotEmpty() ||
+            unsubscribedPackages.isNotEmpty()
+
     fun endTurn(): Boolean = withLock {
         turning = false
         turnThread = null
-        queue.isNotEmpty() || free.isNotEmpty()
+        queue.isNotEmpty() ||
+            free.isNotEmpty() ||
+            hasDeferredServiceWorkLocked() ||
+            readyStreams.isNotEmpty() ||
+            refreshAllFlag ||
+            refreshNames.isNotEmpty()
+    }
+
+    fun scheduleTimerClear(timerId: Long) {
+        if (timerId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            cancelledTimers.add(timerId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainCancelledTimers(): List<Long> = withLock {
+        if (cancelledTimers.isEmpty()) return emptyList()
+        val out = ArrayList(cancelledTimers)
+        cancelledTimers.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleLifeEndTask(taskId: Long) {
+        if (taskId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            endedLifeTasks.add(taskId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainEndedLifeTasks(): List<Long> = withLock {
+        if (endedLifeTasks.isEmpty()) return emptyList()
+        val out = ArrayList(endedLifeTasks)
+        endedLifeTasks.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleClosePicked(leaseId: Long) {
+        if (leaseId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            closedPickedLeases.add(leaseId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainClosedPickedLeases(): List<Long> = withLock {
+        if (closedPickedLeases.isEmpty()) return emptyList()
+        val out = ArrayList(closedPickedLeases)
+        closedPickedLeases.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleStopWatch(watchId: Long) {
+        if (watchId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            stoppedWatches.add(watchId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainStoppedWatches(): List<Long> = withLock {
+        if (stoppedWatches.isEmpty()) return emptyList()
+        val out = ArrayList(stoppedWatches)
+        stoppedWatches.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleUnsubscribeLife(subId: Long) {
+        if (subId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            unsubscribedLifeSubs.add(subId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainUnsubscribedLifeSubs(): List<Long> = withLock {
+        if (unsubscribedLifeSubs.isEmpty()) return emptyList()
+        val out = ArrayList(unsubscribedLifeSubs)
+        unsubscribedLifeSubs.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleHttpCancel(reqId: Long) {
+        if (reqId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            cancelledHttp.add(reqId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainCancelledHttp(): List<Long> = withLock {
+        if (cancelledHttp.isEmpty()) return emptyList()
+        val out = ArrayList(cancelledHttp)
+        cancelledHttp.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleHttpBodyEof(state: UploadChannelState) {
+        val shouldWake = withLock {
+            if (closed) return
+            httpBodyEofs.add(state)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainHttpBodyEofs(): List<UploadChannelState> = withLock {
+        if (httpBodyEofs.isEmpty()) return emptyList()
+        val out = ArrayList(httpBodyEofs)
+        httpBodyEofs.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleWsClose(socketId: Long) {
+        if (socketId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            closedSockets.add(socketId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainClosedSockets(): List<Long> = withLock {
+        if (closedSockets.isEmpty()) return emptyList()
+        val out = ArrayList(closedSockets)
+        closedSockets.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleUnsubscribeTransfer(subId: Long) {
+        if (subId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            unsubscribedTransfers.add(subId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainUnsubscribedTransfers(): List<Long> = withLock {
+        if (unsubscribedTransfers.isEmpty()) return emptyList()
+        val out = ArrayList(unsubscribedTransfers)
+        unsubscribedTransfers.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun scheduleUnsubscribePackage(subId: Long) {
+        if (subId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            unsubscribedPackages.add(subId)
+            hasDeferredCleanupsFlag = true
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainUnsubscribedPackages(): List<Long> = withLock {
+        if (unsubscribedPackages.isEmpty()) return emptyList()
+        val out = ArrayList(unsubscribedPackages)
+        unsubscribedPackages.clear()
+        hasDeferredCleanupsFlag = hasDeferredServiceWorkLocked()
+        out
+    }
+
+    fun wakeStream(callId: Long) {
+        val shouldWake = withLock {
+            if (closed) return
+            readyStreams.add(callId) && !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainReadyStreams(): List<Long> = withLock {
+        if (readyStreams.isEmpty()) return emptyList()
+        val out = ArrayList(readyStreams)
+        readyStreams.clear()
+        out
+    }
+
+    fun pushRefreshAll() {
+        val shouldWake = withLock {
+            if (closed) return
+            val needed = !refreshAllFlag && refreshNames.isEmpty()
+            refreshAllFlag = true
+            refreshNames.clear()
+            needed && !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun pushRefreshNames(names: Iterable<String>) {
+        val shouldWake = withLock {
+            if (closed || refreshAllFlag) return
+            val wasEmpty = refreshNames.isEmpty()
+            for (name in names) {
+                if (name.isNotEmpty() && !refreshNames.contains(name)) {
+                    refreshNames.add(name)
+                }
+            }
+            wasEmpty && refreshNames.isNotEmpty() && !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainRefreshes(): Pair<Boolean, List<String>> = withLock {
+        if (!refreshAllFlag && refreshNames.isEmpty()) return Pair(false, emptyList())
+        val all = refreshAllFlag
+        refreshAllFlag = false
+        val names = ArrayList(refreshNames)
+        refreshNames.clear()
+        Pair(all, names)
+    }
+
+    fun submitBlocking(task: () -> Unit) {
+        val exec = withLock {
+            if (closed || closing) {
+                throw ExactError("E_CANCELLED", "the library is closing")
+            }
+            blockingExecutor ?: ThreadPoolExecutor(
+                0,
+                Int.MAX_VALUE,
+                10L,
+                TimeUnit.SECONDS,
+                SynchronousQueue(),
+                ThreadFactory { r ->
+                    Thread(r, "exact-kotlin-blocking").apply { isDaemon = true }
+                },
+            ).also { blockingExecutor = it }
+        }
+        try {
+            exec.execute(task)
+        } catch (e: RejectedExecutionException) {
+            throw ExactError("E_THREAD", e.message ?: "blocking pool rejected task")
+        } catch (e: OutOfMemoryError) {
+            throw ExactError("E_THREAD", e.message ?: "could not start blocking thread")
+        }
     }
 
     fun beginClosing() {
@@ -439,6 +947,7 @@ internal class SharedState(
                 held.remove(handle)
                 if (!autoHeld.containsKey(handle)) {
                     free.add(handle)
+                    hasFreeFlag = true
                 }
                 released.signalAll()
                 !turning && !closing && !closed
@@ -454,25 +963,34 @@ internal class SharedState(
 
     fun acquireAutoHold(handle: Long): PlatformAutoHold {
         val hold = PlatformAutoHold(this, handle)
-        val phantom = AutoHoldPhantom(hold, autoRefQueue, handle)
+        val weak = WeakReference(hold)
+        val phantom = AutoHoldPhantom(hold, autoRefQueue, handle, weak)
         hold.phantom = phantom
+        hold.weakRef = weak
         withLock {
             autoPhantoms.add(phantom)
+            autoWeakHolds.add(weak)
             val entry = autoHeld[handle]
             if (entry != null) {
                 entry.count++
             } else {
                 autoHeld[handle] = AutoHoldEntry(count = 1, keptSent = false, pendingKeep = true)
+                pendingAutoKeeps.add(handle)
+                hasPendingAutoKeepsFlag = true
             }
         }
         return hold
     }
 
-    fun releaseAutoHold(handle: Long, phantom: AutoHoldPhantom?) {
+    fun releaseAutoHold(handle: Long, phantom: AutoHoldPhantom?, weak: WeakReference<PlatformAutoHold>?) {
         val shouldWake = withLock {
             if (phantom != null) {
                 autoPhantoms.remove(phantom)
                 phantom.clear()
+            }
+            if (weak != null) {
+                autoWeakHolds.remove(weak)
+                weak.clear()
             }
             decrementAutoHoldLocked(handle)
         }
@@ -486,16 +1004,19 @@ internal class SharedState(
         autoHeld.remove(handle)
         if (entry.keptSent && !held.containsKey(handle)) {
             free.add(handle)
+            hasFreeFlag = true
             return !turning && !closing && !closed
         }
         return false
     }
 
     fun pollAutoHolds() {
+        PlatformAutoHold.pollNativeSlabs()
         var shouldWake = false
         while (true) {
             val ref = autoRefQueue.poll() as? AutoHoldPhantom ?: break
             val wake = withLock {
+                autoWeakHolds.remove(ref.weakRef)
                 if (autoPhantoms.remove(ref)) {
                     ref.clear()
                     decrementAutoHoldLocked(ref.handle)
@@ -508,18 +1029,27 @@ internal class SharedState(
         if (shouldWake) wakeHost()
     }
 
-    fun takePendingAutoKeeps(): List<Long> = withLock {
-        if (autoHeld.isEmpty()) return emptyList()
-        val out = ArrayList<Long>()
-        for ((handle, entry) in autoHeld) {
-            if (entry.pendingKeep && !entry.keptSent) {
-                entry.pendingKeep = false
-                entry.keptSent = true
-                autoKeepAcks[handle] = (autoKeepAcks[handle] ?: 0) + 1
-                out.add(handle)
+    fun takePendingAutoKeeps(): List<Long> {
+        if (!hasPendingAutoKeepsFlag) return emptyList()
+        return withLock {
+            if (pendingAutoKeeps.isEmpty()) {
+                hasPendingAutoKeepsFlag = false
+                return emptyList()
             }
+            val out = ArrayList<Long>(pendingAutoKeeps.size)
+            for (handle in pendingAutoKeeps) {
+                val entry = autoHeld[handle]
+                if (entry != null && entry.pendingKeep && !entry.keptSent) {
+                    entry.pendingKeep = false
+                    entry.keptSent = true
+                    autoKeepAcks[handle] = (autoKeepAcks[handle] ?: 0) + 1
+                    out.add(handle)
+                }
+            }
+            pendingAutoKeeps.clear()
+            hasPendingAutoKeepsFlag = false
+            out
         }
-        out
     }
 
     fun consumeAutoKeepAck(handle: Long): Boolean = withLock {
@@ -531,9 +1061,16 @@ internal class SharedState(
     fun releaseAllAutoHoldsOnClose() {
         withLock {
             autoInvalidated = true
+            for (w in autoWeakHolds) {
+                w.get()?.markInvalidated()
+                w.clear()
+            }
+            autoWeakHolds.clear()
             for (p in autoPhantoms) p.clear()
             autoPhantoms.clear()
             autoHeld.clear()
+            pendingAutoKeeps.clear()
+            hasPendingAutoKeepsFlag = false
             autoKeepAcks.clear()
             released.signalAll()
         }
@@ -558,16 +1095,19 @@ internal class SharedState(
     fun registerThread(thread: Thread) {
         withLock {
             threads.add(thread)
+            hasThreadsFlag = true
         }
     }
 
     fun unregisterThread(thread: Thread) {
         withLock {
             threads.remove(thread)
+            hasThreadsFlag = threads.isNotEmpty()
         }
     }
 
     fun reapFinishedThreads() {
+        if (!hasThreadsFlag) return
         val finished = withLock {
             val done = ArrayList<Thread>()
             val it = threads.iterator()
@@ -578,6 +1118,7 @@ internal class SharedState(
                     it.remove()
                 }
             }
+            hasThreadsFlag = threads.isNotEmpty()
             done
         }
         for (t in finished) {
@@ -589,6 +1130,20 @@ internal class SharedState(
     }
 
     fun joinAllThreads() {
+        val exec = withLock {
+            val e = blockingExecutor
+            blockingExecutor = null
+            e
+        }
+        if (exec != null) {
+            exec.shutdown()
+            while (true) {
+                try {
+                    if (exec.awaitTermination(60L, TimeUnit.SECONDS)) break
+                } catch (_: InterruptedException) {
+                }
+            }
+        }
         val all = withLock {
             val copy = ArrayList(threads)
             threads.clear()
@@ -634,10 +1189,14 @@ private class DirectBufferReader(private val buf: ByteBuffer) : ByteReader() {
     override fun readUtf8(length: Int): String? {
         if (length == 0) return ""
         val bytes = ByteArray(length)
-        val dup = buf.duplicate()
-        dup.position(pos)
-        dup.limit(pos + length)
-        dup.get(bytes)
+        if (length <= 128) {
+            for (i in 0 until length) bytes[i] = buf.get(pos + i)
+        } else {
+            val dup = buf.duplicate()
+            dup.position(pos)
+            dup.limit(pos + length)
+            dup.get(bytes)
+        }
         pos += length
         return try {
             bytes.decodeToString(0, length, throwOnInvalidSequence = true)
@@ -754,12 +1313,12 @@ internal class JniSession internal constructor(private val session: OpenSession)
         activity: Any?,
         classLoader: Any?,
     ) {
-        val fn = session.runtime.takeMainClosure(closureId) ?: return
+        val fn = session.runtime.services.takeMainClosure(closureId) ?: return
         fn(platformKind, application, activity, classLoader)
     }
 
     private fun dropMainClosure(closureId: Long) {
-        session.runtime.takeMainClosure(closureId)
+        session.runtime.services.takeMainClosure(closureId)
     }
 
     companion object {
@@ -769,13 +1328,51 @@ internal class JniSession internal constructor(private val session: OpenSession)
     }
 }
 
-/** Static JNI entry points called by `exact_kotlin_jni.c`. Holds no mutable state (P12). */
+/** Returns the Android application `Context` on Android, or `null` on desktop JVM. */
+fun androidContextOrNull(): Any? = JniBridge.androidContext()
+
+/** Returns the Android application `Context` typed as [T] (for example `val ctx: Context = androidContext()`). */
+inline fun <reified T> androidContext(): T =
+    androidContextOrNull() as? T
+        ?: throw ExactError.code("E_UNSUPPORTED", "androidContext() is only available on Android")
+
+/** Static JNI entry points called by `exact_kotlin_jni.c`. */
 internal object JniBridge {
+    private val appContext = java.util.concurrent.atomic.AtomicReference<Any?>(null)
+
+    @JvmStatic
+    fun setAndroidContext(context: Any?) {
+        if (context != null) appContext.compareAndSet(null, context)
+    }
+
+    internal fun androidContext(): Any? = appContext.get()
+
     @JvmStatic
     private external fun nativeWake(wakeFnPtr: Long, hostContextPtr: Long, opening: Long)
 
+    @JvmStatic
+    private external fun nativeCloseFd(fd: Int)
+
+    @JvmStatic
+    private external fun nativeRetainView(handle: Long)
+
+    @JvmStatic
+    private external fun nativeDropView(handle: Long)
+
     internal fun wake(wakeFnPtr: Long, hostContextPtr: Long, opening: Long) {
         nativeWake(wakeFnPtr, hostContextPtr, opening)
+    }
+
+    internal fun closeFd(fd: Int) {
+        nativeCloseFd(fd)
+    }
+
+    internal fun retainView(handle: Long) {
+        if (handle != 0L) nativeRetainView(handle)
+    }
+
+    internal fun dropView(handle: Long) {
+        if (handle != 0L) nativeDropView(handle)
     }
 
     /**

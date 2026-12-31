@@ -25,7 +25,7 @@ const REPLY: &str = r#"component App:
         for n in [batch, batch + 1] key=n:
           PART id=(n % 2 == batch % 2 ? "one" : "two") role="option" aria-selected=(n == batch) height=30:
             text `Plum ${n}`
-      button "Reply" press=reply testId="reply"
+      button "Reply" id="reply" press=reply testId="reply"
 "#;
 
 fn stroke(host: &Host<(), impl Http>, of: &str, key: &str) -> Action {
@@ -116,6 +116,10 @@ fn a_new_active_id_makes_a_frame_of_its_own() {
 fn the_active_option_has_the_focus_for_assistive_technology() {
     for (owner, part) in [
         ("input role=\"combobox\"", "button tabindex=-1"),
+        (
+            r#"input role="combobox""#,
+            r#"button tabindex=-1 aria-actions="reply""#,
+        ),
         ("input role=\"combobox\"", "column"),
         ("textarea", "row opacity=0.5"),
         ("column tabindex=0 role=\"group\"", "button"),

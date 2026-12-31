@@ -170,6 +170,7 @@ impl Account {
             sources.push(unit.join("MacAccountWindows.swift"));
         }
         sources.push(unit.join("AccountOriginHost.swift"));
+        sources.push(root().join("apple/transport/RequestProof.swift"));
         sources.push(root().join("apple/auth/swift/AuthHost.swift"));
     }
 
@@ -351,6 +352,7 @@ let exact_session_url = exact_account_view_url
     let scenes = SCENES.into_iter().filter(|_| windows);
     let names = SOURCES.into_iter().chain(scenes);
     sources.extend(names.map(|name| unit.join(format!("{name}.swift"))));
+    sources.push(root().join("apple/transport/RequestProof.swift"));
 }
 
 /// An account archive carries the sign-in unit. Both grants use the Keychain.
