@@ -34,6 +34,388 @@ fn library_services_kotlin_teardown_cancellation_and_rotation() {
     };
     let java_stubs = vec![
         write_stub(
+            "android/R.java",
+            r#"package android;
+public final class R {
+    public static final class string {
+        public static final int cancel = 17039360;
+        public static final int dialog_alert_title = 17039380;
+    }
+}
+"#,
+        ),
+        write_stub(
+            "android/os/Build.java",
+            r#"package android.os;
+public class Build {
+    public static class VERSION {
+        public static volatile int SDK_INT = 36;
+    }
+    public static class VERSION_CODES {
+        public static final int N = 24;
+        public static final int P = 28;
+        public static final int R = 30;
+        public static final int S = 31;
+    }
+}
+"#,
+        ),
+        write_stub(
+            "android/util/Log.java",
+            r#"package android.util;
+public final class Log {
+    public static int i(String tag, String msg) { return 0; }
+    public static int w(String tag, String msg) { return 0; }
+    public static int w(String tag, String msg, Throwable tr) { return 0; }
+}
+"#,
+        ),
+        write_stub(
+            "android/os/PersistableBundle.java",
+            r#"package android.os;
+import java.util.HashMap;
+import java.util.Map;
+public final class PersistableBundle {
+    private final Map<String, String> strings = new HashMap<>();
+    public void putString(String key, String value) { strings.put(key, value); }
+    public String getString(String key) { return strings.get(key); }
+}
+"#,
+        ),
+        write_stub(
+            "android/app/job/JobParameters.java",
+            r#"package android.app.job;
+import android.os.PersistableBundle;
+public class JobParameters {
+    private final int jobId;
+    private final PersistableBundle extras;
+    public JobParameters(int jobId, PersistableBundle extras) {
+        this.jobId = jobId;
+        this.extras = extras;
+    }
+    public int getJobId() { return jobId; }
+    public PersistableBundle getExtras() { return extras; }
+}
+"#,
+        ),
+        write_stub(
+            "android/app/job/JobService.java",
+            r#"package android.app.job;
+import android.content.Context;
+public abstract class JobService {
+    public Context appContext;
+    public volatile int finishedCount = 0;
+    public volatile boolean lastWantsReschedule = false;
+    public Context getApplicationContext() { return appContext; }
+    public ClassLoader getClassLoader() { return getClass().getClassLoader(); }
+    public final void jobFinished(JobParameters params, boolean wantsReschedule) {
+        finishedCount++;
+        lastWantsReschedule = wantsReschedule;
+    }
+    public abstract boolean onStartJob(JobParameters params);
+    public abstract boolean onStopJob(JobParameters params);
+    public void onDestroy() {}
+}
+"#,
+        ),
+        write_stub(
+            "android/security/keystore/KeyProperties.java",
+            r#"package android.security.keystore;
+public final class KeyProperties {
+    public static final String KEY_ALGORITHM_AES = "AES";
+    public static final String KEY_ALGORITHM_RSA = "RSA";
+    public static final String KEY_ALGORITHM_EC = "EC";
+    public static final int PURPOSE_ENCRYPT = 1;
+    public static final int PURPOSE_DECRYPT = 2;
+    public static final int PURPOSE_SIGN = 4;
+    public static final int PURPOSE_AGREE_KEY = 64;
+    public static final String BLOCK_MODE_GCM = "GCM";
+    public static final String ENCRYPTION_PADDING_NONE = "NoPadding";
+    public static final String ENCRYPTION_PADDING_RSA_OAEP = "OAEPPadding";
+    public static final String DIGEST_SHA256 = "SHA-256";
+    public static final String DIGEST_SHA1 = "SHA-1";
+    public static final int AUTH_DEVICE_CREDENTIAL = 1;
+    public static final int AUTH_BIOMETRIC_STRONG = 2;
+    public static final int SECURITY_LEVEL_TRUSTED_ENVIRONMENT = 1;
+    public static final int SECURITY_LEVEL_STRONGBOX = 2;
+}
+"#,
+        ),
+        write_stub(
+            "android/security/keystore/StrongBoxUnavailableException.java",
+            r#"package android.security.keystore;
+import java.security.ProviderException;
+public class StrongBoxUnavailableException extends ProviderException {
+    public StrongBoxUnavailableException(String msg) { super(msg); }
+}
+"#,
+        ),
+        write_stub(
+            "android/security/keystore/KeyGenParameterSpec.java",
+            r#"package android.security.keystore;
+import java.security.spec.AlgorithmParameterSpec;
+public final class KeyGenParameterSpec implements AlgorithmParameterSpec {
+    private final String alias;
+    private final int purposes;
+    private final int keySize;
+    private final boolean authRequired;
+    private final int authValidity;
+    private final int authType;
+    private final boolean invalidatedByBiometricEnrollment;
+    private final boolean strongBox;
+    private final boolean unlockedDeviceRequired;
+    private final AlgorithmParameterSpec algSpec;
+
+    private KeyGenParameterSpec(Builder b) {
+        this.alias = b.alias;
+        this.purposes = b.purposes;
+        this.keySize = b.keySize;
+        this.authRequired = b.authRequired;
+        this.authValidity = b.authValidity;
+        this.authType = b.authType;
+        this.invalidatedByBiometricEnrollment = b.invalidatedByBiometricEnrollment;
+        this.strongBox = b.strongBox;
+        this.unlockedDeviceRequired = b.unlockedDeviceRequired;
+        this.algSpec = b.algSpec;
+    }
+
+    public String getKeystoreAlias() { return alias; }
+    public int getPurposes() { return purposes; }
+    public int getKeySize() { return keySize; }
+    public boolean isUserAuthenticationRequired() { return authRequired; }
+    public int getUserAuthenticationValidityDurationSeconds() { return authValidity; }
+    public int getUserAuthenticationType() { return authType; }
+    public boolean isInvalidatedByBiometricEnrollment() { return invalidatedByBiometricEnrollment; }
+    public boolean isStrongBoxBacked() { return strongBox; }
+    public boolean isUnlockedDeviceRequired() { return unlockedDeviceRequired; }
+    public AlgorithmParameterSpec getAlgorithmParameterSpec() { return algSpec; }
+
+    public static final class Builder {
+        private final String alias;
+        private final int purposes;
+        private int keySize = -1;
+        private boolean authRequired = false;
+        private int authValidity = -1;
+        private int authType = KeyProperties.AUTH_BIOMETRIC_STRONG;
+        private boolean invalidatedByBiometricEnrollment = true;
+        private boolean strongBox = false;
+        private boolean unlockedDeviceRequired = false;
+        private AlgorithmParameterSpec algSpec;
+
+        public Builder(String alias, int purposes) {
+            this.alias = alias;
+            this.purposes = purposes;
+        }
+        public Builder setBlockModes(String... modes) { return this; }
+        public Builder setEncryptionPaddings(String... paddings) { return this; }
+        public Builder setDigests(String... digests) { return this; }
+        public Builder setKeySize(int size) { this.keySize = size; return this; }
+        public Builder setAlgorithmParameterSpec(AlgorithmParameterSpec s) { this.algSpec = s; return this; }
+        public Builder setUnlockedDeviceRequired(boolean v) { this.unlockedDeviceRequired = v; return this; }
+        public Builder setUserAuthenticationRequired(boolean v) { this.authRequired = v; return this; }
+        public Builder setUserAuthenticationValidityDurationSeconds(int s) { this.authValidity = s; return this; }
+        public Builder setUserAuthenticationParameters(int timeout, int type) {
+            this.authValidity = timeout;
+            this.authType = type;
+            return this;
+        }
+        public Builder setInvalidatedByBiometricEnrollment(boolean v) {
+            this.invalidatedByBiometricEnrollment = v;
+            return this;
+        }
+        public Builder setIsStrongBoxBacked(boolean v) { this.strongBox = v; return this; }
+        public KeyGenParameterSpec build() { return new KeyGenParameterSpec(this); }
+    }
+}
+"#,
+        ),
+        write_stub(
+            "android/security/keystore/KeyInfo.java",
+            r#"package android.security.keystore;
+import java.security.spec.KeySpec;
+public class KeyInfo implements KeySpec {
+    private final boolean authRequired;
+    private final int authValidity;
+    private final int authType;
+    private final boolean invalidatedByEnrollment;
+    private final boolean insideSecureHardware;
+    private final int securityLevel;
+
+    public KeyInfo(
+        boolean authRequired,
+        int authValidity,
+        int authType,
+        boolean invalidatedByEnrollment,
+        boolean insideSecureHardware,
+        int securityLevel
+    ) {
+        this.authRequired = authRequired;
+        this.authValidity = authValidity;
+        this.authType = authType;
+        this.invalidatedByEnrollment = invalidatedByEnrollment;
+        this.insideSecureHardware = insideSecureHardware;
+        this.securityLevel = securityLevel;
+    }
+    public boolean isUserAuthenticationRequired() { return authRequired; }
+    public int getUserAuthenticationValidityDurationSeconds() { return authValidity; }
+    public int getUserAuthenticationType() { return authType; }
+    public boolean isInvalidatedByBiometricEnrollment() { return invalidatedByEnrollment; }
+    public boolean isInsideSecureHardware() { return insideSecureHardware; }
+    public int getSecurityLevel() { return securityLevel; }
+}
+"#,
+        ),
+        write_stub(
+            "android/hardware/biometrics/BiometricManager.java",
+            r#"package android.hardware.biometrics;
+public class BiometricManager {
+    public static final class Authenticators {
+        public static final int BIOMETRIC_STRONG = 15;
+        public static final int DEVICE_CREDENTIAL = 32768;
+    }
+    public static class Strings {
+        private final CharSequence promptMessage;
+        public Strings(CharSequence promptMessage) { this.promptMessage = promptMessage; }
+        public CharSequence getPromptMessage() { return promptMessage; }
+    }
+    public static volatile String nextPromptMessage = null;
+    public static volatile int lastQueriedAuthenticators = -1;
+    public Strings getStrings(int authenticators) {
+        lastQueriedAuthenticators = authenticators;
+        return nextPromptMessage == null ? null : new Strings(nextPromptMessage);
+    }
+}
+"#,
+        ),
+        write_stub(
+            "android/hardware/biometrics/BiometricPrompt.java",
+            r#"package android.hardware.biometrics;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.os.CancellationSignal;
+import java.security.Signature;
+import java.util.concurrent.Executor;
+import javax.crypto.Cipher;
+import javax.crypto.KeyAgreement;
+
+public class BiometricPrompt {
+    public static final int BIOMETRIC_ERROR_CANCELED = 5;
+    public static final int BIOMETRIC_ERROR_LOCKOUT = 7;
+    public static final int BIOMETRIC_ERROR_LOCKOUT_PERMANENT = 9;
+    public static final int BIOMETRIC_ERROR_USER_CANCELED = 10;
+
+    public static volatile boolean autoSucceed = false;
+    public static volatile int authCalls = 0;
+    public static volatile CharSequence lastTitle = null;
+    public static volatile CharSequence lastDescription = null;
+    public static volatile CharSequence lastNegativeText = null;
+    public static volatile int lastAuthenticators = 0;
+    public static volatile CryptoObject lastCryptoObject = null;
+
+    public static void resetProbe() {
+        autoSucceed = false;
+        authCalls = 0;
+        lastTitle = null;
+        lastDescription = null;
+        lastNegativeText = null;
+        lastAuthenticators = 0;
+        lastCryptoObject = null;
+    }
+
+    public static final class CryptoObject {
+        private final Cipher cipher;
+        private final Signature signature;
+        private final KeyAgreement keyAgreement;
+        public CryptoObject(Cipher c) { this.cipher = c; this.signature = null; this.keyAgreement = null; }
+        public CryptoObject(Signature s) { this.cipher = null; this.signature = s; this.keyAgreement = null; }
+        public CryptoObject(KeyAgreement ka) { this.cipher = null; this.signature = null; this.keyAgreement = ka; }
+        public Cipher getCipher() { return cipher; }
+        public Signature getSignature() { return signature; }
+        public KeyAgreement getKeyAgreement() { return keyAgreement; }
+    }
+
+    public static class AuthenticationResult {
+        private final CryptoObject crypto;
+        public AuthenticationResult(CryptoObject crypto) { this.crypto = crypto; }
+        public CryptoObject getCryptoObject() { return crypto; }
+    }
+
+    public static abstract class AuthenticationCallback {
+        public void onAuthenticationSucceeded(AuthenticationResult result) {}
+        public void onAuthenticationError(int errorCode, CharSequence errString) {}
+    }
+
+    private final CharSequence title;
+    private final CharSequence description;
+    private final CharSequence negativeText;
+    private final int authenticators;
+
+    private BiometricPrompt(Builder b) {
+        this.title = b.title;
+        this.description = b.description;
+        this.negativeText = b.negativeText;
+        this.authenticators = b.authenticators;
+    }
+
+    public static class Builder {
+        CharSequence title;
+        CharSequence description;
+        CharSequence negativeText;
+        int authenticators;
+        public Builder(Context ctx) {}
+        public Builder setTitle(CharSequence t) { this.title = t; return this; }
+        public Builder setDescription(CharSequence d) { this.description = d; return this; }
+        public Builder setAllowedAuthenticators(int a) { this.authenticators = a; return this; }
+        public Builder setDeviceCredentialAllowed(boolean v) {
+            if (v) this.authenticators |= BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+            return this;
+        }
+        public Builder setNegativeButton(CharSequence text, Executor e, DialogInterface.OnClickListener l) {
+            this.negativeText = text;
+            return this;
+        }
+        public BiometricPrompt build() { return new BiometricPrompt(this); }
+    }
+
+    public void authenticate(CancellationSignal cancel, Executor exec, AuthenticationCallback cb) {
+        record(null);
+        if (autoSucceed) {
+            exec.execute(() -> cb.onAuthenticationSucceeded(new AuthenticationResult(null)));
+        }
+    }
+
+    public void authenticate(CryptoObject crypto, CancellationSignal cancel, Executor exec, AuthenticationCallback cb) {
+        record(crypto);
+        if (autoSucceed) {
+            exec.execute(() -> cb.onAuthenticationSucceeded(new AuthenticationResult(crypto)));
+        }
+    }
+
+    private void record(CryptoObject crypto) {
+        authCalls++;
+        lastTitle = title;
+        lastDescription = description;
+        lastNegativeText = negativeText;
+        lastAuthenticators = authenticators;
+        lastCryptoObject = crypto;
+    }
+}
+"#,
+        ),
+        write_stub(
+            "android/content/pm/PackageManager.java",
+            "package android.content.pm;\npublic class PackageManager {}\n",
+        ),
+        write_stub(
+            "android/content/pm/ApplicationInfo.java",
+            r#"package android.content.pm;
+public class ApplicationInfo {
+    public CharSequence label = "TestApp";
+    public CharSequence loadLabel(PackageManager pm) { return label; }
+}
+"#,
+        ),
+        write_stub(
             "android/os/Looper.java",
             "package android.os;\npublic final class Looper { public static Looper getMainLooper() { return new Looper(); } }\n",
         ),
@@ -44,8 +426,15 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 public class Handler {
     private static final LinkedBlockingQueue<Runnable> posted = new LinkedBlockingQueue<>();
+    public static volatile boolean runImmediate = false;
     public Handler(Looper l) {}
-    public final boolean post(Runnable r) { return posted.add(r); }
+    public final boolean post(Runnable r) {
+        if (runImmediate) {
+            r.run();
+            return true;
+        }
+        return posted.add(r);
+    }
     public static void runNext() throws InterruptedException {
         Runnable r = posted.poll(5, TimeUnit.SECONDS);
         if (r == null) throw new AssertionError("no posted main-thread task");
@@ -144,6 +533,8 @@ public abstract class ContentResolver {
         write_stub(
             "android/content/Context.java",
             r#"package android.content;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import java.io.File;
 import java.util.concurrent.Executor;
@@ -159,6 +550,10 @@ public abstract class Context {
     public Executor getMainExecutor() { return Runnable::run; }
     public SharedPreferences getSharedPreferences(String name, int mode) { return null; }
     public Object getSystemService(String name) { return null; }
+    public <T> T getSystemService(Class<T> serviceClass) { return null; }
+    public String getString(int resId) { return "res:" + resId; }
+    public ApplicationInfo getApplicationInfo() { return new ApplicationInfo(); }
+    public PackageManager getPackageManager() { return new PackageManager(); }
 }
 "#,
         ),

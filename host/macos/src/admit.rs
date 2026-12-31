@@ -145,15 +145,15 @@ pub(crate) fn collection_product(
     reject_if!(selected.native_events
         || selected.non_scroll_commands(plan)
         || selected.custom_fonts
-        // `selected.nav_chrome` is also true for header buttons alone, which this app can show.
-        || selection::navigation_chrome(plan)
+        // Header buttons and split sidebars also select nav_chrome. Both work in collections.
+        || selection::navigation_controls(plan)
         || selected.webview
         || selected.video
         || selected.audio
         || selected.menus
-        || selected.needs_window_geometry(plan)
+        || selected.reads_window_geometry(plan)
         || selected.reads_window_preferences() =>
-        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, navigation bars, embedded pages, audio, video, menus and viewport reads other than size, orientation and Liquid Glass availability.");
+        "The macOS account collection `{name}` supports text, input, buttons, lists, split sidebars, container margins, concentric window corners and viewport-fit=\"cover\". Remove native controls and events, custom fonts, host commands other than scrolling, navigation bars, embedded pages, audio, video and menus. Read only size, orientation and Liquid Glass availability from exactViewport().");
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))
 }
@@ -169,25 +169,16 @@ pub fn admit_plan(plan: &Plan, app_dir: &Path, is_origin: bool) -> AdmissionResu
     check_macos_plan(plan, app_dir, None, is_origin, true)
 }
 
-/// Only standalone products with captured sessions can apply a strip's anchor
-/// corrections or open a list at its end (LLP 1070 H6, LLP 1172.002.001).
-pub(crate) fn check_list_placement(plan: &Plan, linked: bool) -> Result<(), MacosAdmissionRefusal> {
-    if linked {
-        return Ok(());
-    }
-    if exact_core_plan::lists::uses_strip(plan) {
+/// Only standalone products with captured sessions apply a strip's anchor
+/// corrections (LLP 1070 H6, LLP 1172.002.001).
+pub(crate) fn check_list_strip(plan: &Plan, standalone: bool) -> Result<(), MacosAdmissionRefusal> {
+    if !standalone && exact_core_plan::lists::uses_strip(plan) {
         return Err(keyed(
             "list.window-axis",
             "Build a standalone Mac app without an origin to window a horizontal list, or omit `virtualized=true` and `estimated-item-width` to build every card.",
         ));
     }
-    if !exact_core_plan::lists::starts_at_end(plan) {
-        return Ok(());
-    }
-    Err(keyed(
-        "list.window-policy",
-        r#"Opening a list with scroll-start="end" requires a standalone AppKit product with list placement. Use scroll-start="start" in a shared host."#,
-    ))
+    Ok(())
 }
 
 fn audio_level_refusal(plan: &Plan, is_origin: bool) -> Option<MacosAdmissionRefusal> {
@@ -729,7 +720,7 @@ pub(super) fn plan_refusals(
         out.push(refusal);
     }
     if is_origin {
-        out.extend(check_list_placement(plan, false).err());
+        out.extend(check_list_strip(plan, false).err());
     } else if let Err(message) =
         exact_core_link::check_decorations(plan, exact_core_plan::AdmissionHost::AppKit)
     {
@@ -975,8 +966,7 @@ fn macos_checker<'a>(
             .clone()?;
         if check_links && !is_origin {
             let selected = select_for_plan(plan, config, false);
-            let linked = crate::links_optional::list_placement_prefix(&selected).is_some();
-            refusals.extend(check_list_placement(plan, linked).err());
+            refusals.extend(check_list_strip(plan, selected.captured.is_some()).err());
             let mut gaps = Default::default();
             if let Err(err) = exact_core_link::admit_appkit_with_sites(
                 plan,

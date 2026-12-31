@@ -457,8 +457,9 @@ mod local_background {
 
 #[cfg(feature = "app-modules")]
 pub use local_background::{
-    LocalStartCallback, exact_ibex_carrier_call_local, exact_ibex_local_bridge_cancel,
+    exact_ibex_carrier_call_local, exact_ibex_local_bridge_cancel,
     exact_ibex_local_bridge_complete, exact_ibex_local_bridge_create, exact_ibex_local_bridge_free,
+    LocalStartCallback,
 };
 
 #[cfg(any(exact_app_http, test))]

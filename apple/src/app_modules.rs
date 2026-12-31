@@ -1,6 +1,6 @@
 //! Session-owned Swift calls. Only a copy of a call's data crosses the main-actor boundary.
 //! The engine retains sole authority to admit a reply (LLP 1172.008.003 D4).
-use super::{CoreEngine, Session, let_or_return, return_if};
+use super::{let_or_return, return_if, CoreEngine, Session};
 use exact_engine_api::{
     Call, CallFailure, CallFailureKind, CapabilityInfo, ContentOwnerId, Engine, Reply, Verdict,
 };
@@ -129,10 +129,6 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
         b"targetGone\0" => (CallFailureKind::Unavailable, Some("targetGone")),
         b"busy" => (CallFailureKind::Unavailable, Some("busy")),
         b"invalidArgument" => (CallFailureKind::BadArguments, Some("invalidArgument")),
-        #[cfg(feature = "clipboard-html")]
-        b"INVALID_PNG" | b"PAYLOAD_TOO_LARGE" => {
-            (CallFailureKind::Unavailable, std::str::from_utf8(body).ok())
-        }
         b"PermissionDenied"
         | b"OverflowError"
         | b"Cancelled"
@@ -141,6 +137,12 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
         | b"NonceMismatch"
         | b"InvalidCredential"
         | b"SignInFailed" => (CallFailureKind::Unavailable, std::str::from_utf8(body).ok()),
+        #[cfg(feature = "clipboard-html")]
+        _ => (
+            CallFailureKind::Unavailable,
+            exact_pkg_clipboard::picture_write_error(body),
+        ),
+        #[cfg(not(feature = "clipboard-html"))]
         _ => (CallFailureKind::Unavailable, None),
     };
     Err(CallFailure::with_source_code(

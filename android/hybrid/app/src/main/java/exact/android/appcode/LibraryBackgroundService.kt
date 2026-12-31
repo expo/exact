@@ -7,6 +7,7 @@ import android.app.job.JobService
 import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 internal class BgCancelHandle(private var raw: Long) {
     fun pointer(): Long = raw
@@ -45,32 +46,39 @@ class LibraryBackgroundService : JobService() {
         Native.ensureLoaded()
         val cancel = BgCancelHandle(LibraryServicesNative.bgCancelNew())
         val jobId = params.jobId
-        activeCancels[jobId] = cancel
-        executor.execute {
-            val host = LibraryServicesHost(applicationContext, activity = null)
-            var needsReschedule = false
-            try {
-                val rc = LibraryServicesNative.runBackground(
-                    source,
-                    classLoader,
-                    540_000L,
-                    cancel.pointer(),
-                    host,
-                    host.files.dataDir(),
-                    host.files.cachesDir(),
-                    host.files.tempDir(),
-                )
-                Log.i("ExactLibBg", "ExactBg: completed source=$source jobId=$jobId rc=$rc")
-                needsReschedule = rc != 0
-            } catch (t: Throwable) {
-                Log.w("ExactLibBg", "ExactBg: failed source=$source jobId=$jobId: ${t.message}")
-                needsReschedule = true
-            } finally {
-                host.close()
-                activeCancels.remove(jobId, cancel)
-                cancel.close()
-                jobFinished(params, needsReschedule)
+        activeCancels.put(jobId, cancel)?.trigger()
+        try {
+            executor.execute {
+                val host = LibraryServicesHost(applicationContext, activity = null)
+                var needsReschedule = false
+                try {
+                    val rc = LibraryServicesNative.runBackground(
+                        source,
+                        classLoader,
+                        540_000L,
+                        cancel.pointer(),
+                        host,
+                        host.files.dataDir(),
+                        host.files.cachesDir(),
+                        host.files.tempDir(),
+                    )
+                    Log.i("ExactLibBg", "ExactBg: completed source=$source jobId=$jobId rc=$rc")
+                    needsReschedule = rc != 0
+                } catch (t: Throwable) {
+                    Log.w("ExactLibBg", "ExactBg: failed source=$source jobId=$jobId: ${t.message}")
+                    needsReschedule = true
+                } finally {
+                    host.close()
+                    activeCancels.remove(jobId, cancel)
+                    cancel.close()
+                    jobFinished(params, needsReschedule)
+                }
             }
+        } catch (_: RejectedExecutionException) {
+            activeCancels.remove(jobId, cancel)
+            cancel.close()
+            jobFinished(params, true)
+            return false
         }
         return true
     }

@@ -857,6 +857,7 @@ impl<P: Into<Motion> + 'static, C: Calls> Session<P, C> {
     }
 
     fn pump(&mut self) -> Result<(), String> {
+        #[cfg(feature = "app-code")]
         self.queries.poll();
         run_turns(&mut self.engine)?;
         for entry in self.mail.take(true) {
@@ -927,9 +928,11 @@ impl<P: Into<Motion> + 'static, C: Calls> Session<P, C> {
             if let Some(attempt) = &mut self.attempt {
                 attempt.issued(key, &call.source);
             }
-            if let Some(answer) = self.queries.call_bytes(&call.source, &call.args, answer) {
-                self.queries.call(&call.source, &args, answer);
-            }
+            #[cfg(feature = "app-code")]
+            let Some(answer) = self.queries.call_bytes(&call.source, &call.args, answer) else {
+                continue;
+            };
+            self.queries.call(&call.source, &args, answer);
         }
         self.retire.extend(self.engine.take_draw_retirements());
         while let Some(&id) = self.retire.front() {
@@ -1091,6 +1094,8 @@ impl<P: Into<Motion> + 'static, C: Calls> Backend for Session<P, C> {
                 typed: &self.typed,
                 pictures: &self.pictures,
                 size: self.size,
+                #[cfg(feature = "custom-sidebar")]
+                sidebar_host: None,
             },
             sampling: Default::default(),
             joins_press: false,

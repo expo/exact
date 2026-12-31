@@ -1,5 +1,5 @@
 //! The selected Apple session owns one engine incarnation and its drawer.
-use super::{PlatformStyledMeasure, Revision, Session, StyledMeasure, c_void, ptr, slice};
+use super::{c_void, ptr, slice, PlatformStyledMeasure, Revision, Session, StyledMeasure};
 use exact_core_engine::{CoreDrawing, DrawingCapability};
 use exact_engine_api::{
     Acknowledgement, CanvasAcknowledgement, DrawBox, DrawFailure, Draws, Engine, Reply, Verdict,
@@ -9,8 +9,8 @@ use exact_engine_carrier::{DrawCarrier, DrawWork};
 use std::{
     collections::VecDeque,
     sync::{
-        Arc,
         mpsc::{self, Receiver, TrySendError},
+        Arc,
     },
 };
 
@@ -136,7 +136,7 @@ impl SessionDrawing {
     }
 }
 
-use super::canvas_commands::{Command, lower, validate_list};
+use super::canvas_commands::{lower, validate_list, Command};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -224,9 +224,7 @@ pub unsafe fn create<D: exact_engine_carrier::DrawingSource>(
                 .map(|surface| plan.str(plan.surface(surface).name))
                 .unwrap_or("");
             if !drawers.contains(&name) && (!has_undrawn || name.is_empty()) {
-                return Err(format!(
-                    "UIKit cannot present Canvas surface `{name}`; register its 2D drawer and rebuild"
-                ));
+                return Err(format!("UIKit cannot present Canvas surface `{name}`; register its 2D drawer and rebuild"));
             }
         }
         let core = crate::core_styled_engine(
@@ -352,11 +350,12 @@ pub unsafe extern "C" fn exact_canvas_free(raw: *mut c_void) {
 }
 
 /// # Safety
-/// Session is live and exclusive and the acknowledgement is readable.
+/// Session is live and exclusive and the acknowledgement is readable and writable. An
+/// accepted one becomes the core's, which names the commands bound to the scene.
 #[no_mangle]
 pub unsafe extern "C" fn exact_canvas_settle(
     raw: *mut c_void,
-    shown: *const Acknowledgement,
+    shown: *mut Acknowledgement,
     refused: bool,
 ) -> bool {
     let session = &mut *raw.cast::<Session>();
@@ -379,6 +378,9 @@ pub unsafe extern "C" fn exact_canvas_settle(
         return session.record(Err(format!(
             "Canvas presentation {verdict:?}; settle the current frame"
         )));
+    }
+    if !refused {
+        *shown = engine.core_receipt(*shown);
     }
     drawing.acknowledgement = None;
     true

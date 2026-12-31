@@ -8,10 +8,10 @@ use core::ffi::c_void;
 use exact_motion::gesture::program::SwipeHaptic;
 use exact_motion::gesture::reorder::{ReorderAxis, ReorderViewport};
 use exact_motion::gesture::{
-    EdgeDistances, GestureCommit, GestureCommitKind, GestureDsl, GestureEventKind, GestureId,
-    GestureProgramEvent, GestureRuntime, HapticCue, HapticKind, PlatformFeel, PointerPhase,
-    PointerSample, PressClaim, ProgramId, ReorderHandleDesc, ReorderListDesc, ReorderPhase,
-    ReorderSlot, ReorderStepAction, ScrollAxes, observe_style,
+    observe_style, EdgeDistances, GestureCommit, GestureCommitKind, GestureDsl, GestureEventKind,
+    GestureId, GestureProgramEvent, GestureRuntime, HapticCue, HapticKind, PlatformFeel,
+    PointerPhase, PointerSample, PressClaim, ProgramId, ReorderHandleDesc, ReorderListDesc,
+    ReorderPhase, ReorderSlot, ReorderStepAction, ScrollAxes,
 };
 use exact_motion::{Engine, Property, Value};
 
@@ -1070,7 +1070,7 @@ pub unsafe extern "C" fn exact_gesture_set_transitions(
     node: u64,
     row: *const exact_scene::Transform,
 ) -> bool {
-    use exact_motion::{TimingFunction, Transition, TransitionProperty, Transitions, native};
+    use exact_motion::{native, TimingFunction, Transition, TransitionProperty, Transitions};
     let session = gesture_session!(mut raw, row);
     let row = &*row;
     let spring = Transition::new(

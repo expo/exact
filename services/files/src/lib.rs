@@ -49,6 +49,8 @@ pub struct PickedItem {
     /// Directly openable filesystem path (Apple, desktop, `exact test`).
     pub path: Option<PathBuf>,
     /// Detached open file descriptor (Android SAF `ContentResolver.openFileDescriptor().detachFd()`).
+    /// When `Some(fd)`, ownership of a valid OS file descriptor transfers to the caller so
+    /// session teardown and cancelled requests can close it safely.
     pub fd: Option<i32>,
 }
 
@@ -216,6 +218,7 @@ pub struct HostFileService {
     on_change: Arc<dyn Fn(FileChange) + Send + Sync>,
     watches: Mutex<BTreeMap<u64, ActiveWatch>>,
     next_watch: Mutex<u64>,
+    next_tmp: std::sync::atomic::AtomicU64,
 }
 
 impl HostFileService {
@@ -232,6 +235,7 @@ impl HostFileService {
             on_change: Arc::new(on_change),
             watches: Mutex::default(),
             next_watch: Mutex::new(0),
+            next_tmp: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -392,12 +396,22 @@ impl HostFileService {
     pub fn private_write(&self, rel_path: &str, data: &[u8]) -> Result<(), FileError> {
         let root = self.private_root()?;
         let path = safe_join(&root, rel_path)?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| FileError::new("E_IO", format!("mkdir for `{rel_path}`: {e}")))?;
+        let parent = path.parent().unwrap_or(&root);
+        fs::create_dir_all(parent)
+            .map_err(|e| FileError::new("E_IO", format!("mkdir for `{rel_path}`: {e}")))?;
+        let seq = self
+            .next_tmp
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = parent.join(format!(".exact-tmp-{}-{seq}", std::process::id()));
+        if let Err(e) = fs::write(&tmp, data) {
+            let _ = fs::remove_file(&tmp);
+            return Err(FileError::new("E_IO", format!("write `{rel_path}`: {e}")));
         }
-        fs::write(&path, data)
-            .map_err(|e| FileError::new("E_IO", format!("write `{rel_path}`: {e}")))
+        if let Err(e) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(FileError::new("E_IO", format!("rename `{rel_path}`: {e}")));
+        }
+        Ok(())
     }
 
     /// Removes an app-private file (mirrors web OPFS `exact_app::files::private::remove`).
@@ -428,7 +442,9 @@ impl HostFileService {
         for entry in entries {
             let entry = entry.map_err(|e| FileError::new("E_IO", e.to_string()))?;
             if let Some(name) = entry.file_name().to_str() {
-                names.push(name.to_owned());
+                if !name.starts_with(".exact-tmp-") {
+                    names.push(name.to_owned());
+                }
             }
         }
         names.sort();
@@ -510,5 +526,70 @@ mod tests {
             safe_join(root, "notes/item.txt").unwrap(),
             root.join("notes/item.txt")
         );
+    }
+
+    #[test]
+    fn private_write_is_atomic_under_concurrent_readers_and_writers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folders = AppFolders {
+            data: tmp.path().join("data"),
+            caches: tmp.path().join("caches"),
+            temp: tmp.path().join("temp"),
+            shared: None,
+            assets: None,
+        };
+        let svc = Arc::new(HostFileService::new(
+            folders,
+            Arc::new(DirAssetBackend::new(None)),
+            Arc::new(UnsupportedPicker::new("none")),
+            |_| {},
+        ));
+        let size = 65_536usize;
+        svc.private_write("shared.bin", &vec![b'A'; size]).unwrap();
+
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut threads = Vec::new();
+        for fill in [b'A', b'B', b'C', b'D'] {
+            let svc = svc.clone();
+            let payload = vec![fill; size];
+            threads.push(std::thread::spawn(move || {
+                for _ in 0..40 {
+                    svc.private_write("shared.bin", &payload).unwrap();
+                }
+            }));
+        }
+        let mut readers = Vec::new();
+        for _ in 0..2 {
+            let svc = svc.clone();
+            let done = done.clone();
+            readers.push(std::thread::spawn(move || {
+                let mut reads = 0usize;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) || reads < 10 {
+                    if let Some(bytes) = svc.private_read("shared.bin").unwrap() {
+                        reads += 1;
+                        assert_eq!(
+                            bytes.len(),
+                            size,
+                            "non-atomic write exposed truncated private file ({} bytes)",
+                            bytes.len()
+                        );
+                        let first = bytes[0];
+                        assert!(
+                            bytes.iter().all(|&b| b == first),
+                            "non-atomic write exposed torn private file bytes"
+                        );
+                    }
+                }
+            }));
+        }
+        for t in threads {
+            t.join().unwrap();
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        for r in readers {
+            r.join().unwrap();
+        }
+        let listed = svc.private_list("").unwrap();
+        assert_eq!(listed, vec!["shared.bin"]);
     }
 }

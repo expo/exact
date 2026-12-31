@@ -1,6 +1,6 @@
 use super::set_bundle_version;
 use core_foundation::{base::TCFType, dictionary::CFDictionary, string::CFString};
-use exact_core_plan::host_facts::{HostFacts, project};
+use exact_core_plan::host_facts::{project, HostFacts};
 use exact_plan::Value;
 
 #[test]

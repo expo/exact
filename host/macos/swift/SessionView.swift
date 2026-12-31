@@ -414,6 +414,7 @@ final class SessionView: SessionViewBase {
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
     session = raw
     attachRangeReader(self, raw)
+    enableAppListPlacement(self, raw)
     updateWindowTextScale()
     viewport.start(self, raw)
     if viewport.opening { resizeViewport(raw) } else { finishBoot(raw) }
@@ -1070,7 +1071,7 @@ final class SessionView: SessionViewBase {
 
   var snapshotContent: NSView {
     let front = macInputWindow(self)
-    return (front === window ? frontAppDialog(self) : front?.contentView) ?? self
+    return front === window ? self : front?.contentView ?? self
   }
 
   struct MissingWorldFrame: Error {}

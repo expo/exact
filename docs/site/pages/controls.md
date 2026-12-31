@@ -19,7 +19,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
 | Time (`input type="time"`) | Yes | Yes | Yes | Yes | Yes | Refused |
 | Date and time (`input type="datetime-local"`) | Yes | Yes | Yes | Yes | Refused | Refused |
-| Colour (`input type="color"`) | Yes | Yes | Yes | Refused | Yes | Refused |
+| Colour (`input type="color"`) | Yes | Yes | Yes | Refused | Yes | Yes |
 | File (`input type="file"`) | With `pickFiles` | Yes | Yes | Yes | Yes | Yes |
 | Progress bar (`progress value=…`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Interval bar (`progress start=… end=…`) | Refused | Yes | Yes | Yes | Refused | Refused |
@@ -30,9 +30,9 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
 - **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with a square symbol (checkbox), `UIButton` with `UIMenu` (picker), `UIPickerView` (wheel), `UISlider`, `UIStepper`, `UIDatePicker`, `UIColorWell` with `UIColorPickerViewController`, `UIDocumentPickerViewController` (files and folders), `PHPickerViewController` (photos and videos), `UIProgressView`, and `UIActivityIndicatorView`.
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSColorWell`, `NSOpenPanel` (files and folders), `PHPickerViewController` (photos and videos), a drawn bar (progress), and `NSProgressIndicator` (spinner).
-- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker (a `ListPopupWindow` when an option has a second line), a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, the system’s document picker for a file, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) names what to use instead of a radio button or a colour input, both of which Android refuses.
+- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker (a `ListPopupWindow` when an option has a second line), a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, the system’s document picker for files and folders, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) names what to use instead of a radio button or a colour input, both of which Android refuses.
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A colour button opens a `GtkColorDialog`. A file button opens a `GtkFileDialog`.
-- **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring. Press a [file button](platforms/windows.md#what-windows-shows) to open the system file dialog.
+- **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring. Press a [file button](platforms/windows.md#what-windows-shows) to open the system file dialog. A colour button opens the [Windows colour dialog](https://learn.microsoft.com/en-us/windows/win32/dlgbox/color-dialog-box).
 
 On iOS, macOS, Android and Linux, you can open the file picker from your own button. Keep the filters and handlers on the input. Give it an accessible name even when `display="none"` keeps it out of the focus order.
 
@@ -54,7 +54,7 @@ component App:
 
 For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. For the other pickers, call `showPicker` directly in the press handler. On Linux, a key down does not count, so use a press or a menu choice. Enter or Space on the focused button counts as a press, and so does a shortcut in the button's `aria-keyshortcuts`.
 
-On every host you can [set `accept` from state](contract-grammar.md#records-and-lists). On the web, Linux, Windows, iOS and macOS, use `webkitdirectory=true` to choose a folder.
+On every host you can [set `accept` from state](contract-grammar.md#records-and-lists). Use `webkitdirectory=true` to choose a folder.
 
 On iOS and macOS, a literal `accept="image/*"` opens the files, not the photos. The photo picker needs a condition in `accept` that returns the literal, as [the rules for `accept`](contract-grammar.md#records-and-lists) say. Android refuses a condition there and shows photos for the literal, so an app for both phones has two inputs:
 
@@ -497,7 +497,7 @@ See [Events](contract-grammar.md#events) for the names in `formats` and the othe
 
 ### Choose the keyboard type
 
-Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. On iOS, an editable `type="number"` input without `inputmode` requests the decimal pad, with a minus key above it unless `min` is zero or more. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
+Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. It only chooses the keyboard: the field takes every key that the keyboard shows, such as the comma beside the point on an Android number pad, and any pasted text. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. On iOS, an editable `type="number"` input without `inputmode` requests the decimal pad, with a minus key above it unless `min` is zero or more. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
 
 To edit a number, bind a text input with `inputmode="decimal"` to a state initialized with a number literal or declared as `number`. For a numeric field such as `bind=settings.speed`, initialize the record with its constructor or declare its type, as in `state settings: Settings = makeSettings()`.
 
@@ -692,9 +692,39 @@ Use `for`, `if` or `match` to change the list of options. Give each option a sta
 
 An option can have an empty value, as in `option "All rooms" value=""`, and a person can choose it again after another. On the web, the blank is a hidden, disabled `option` in front of yours, also with an empty value. A browser test that selects by the value `""` finds the blank and cannot choose it, so select your option by its label.
 
+On iOS, macOS and Android, a pop-up `select` with `align-self="flex-start"` in a column reserves room for its widest title after `text-transform`. Here the picker fits `STRASSE` even when it shows `AB`. The values stay `street` and `other`.
+
+```contract
+component App:
+  state choice = "other"
+  view:
+    column:
+      select align-self="flex-start" text-transform="uppercase" bind=choice aria-label="Street":
+        option "Straße" value="street"
+        option "ab" value="other"
+```
+
 In an iOS source build, a pop-up `select` reserves the width and height of its largest choices before the first frame. UIKit measures each title in the menu’s text size and layout direction. A second line appears only in the open menu. With a custom font size or a title that comes from live data, Exact estimates the size from the text. A wheel or a separate page of choices keeps its own layout.
 
 The closed `select` shows its choice on one line. If the choice is too wide, iOS makes it smaller at the accessibility text sizes, down to half, and then ends it with “…”. At the other sizes it ends with “…” at once. Keep the choices short, or put a longer explanation in a text below.
+
+On the web, WebKit browsers such as Safari ignore the `padding` and `border-radius` of a `select` until you write `appearance="none"`, which also removes the arrow. To match the other fields of your app, draw an arrow over the end and let presses through it:
+
+```contract
+component App:
+  state plan = "team"
+  view:
+    column padding=16:
+      row position="relative" align-items="center":
+        select bind=plan aria-label="Plan" appearance="none" flex-grow=1 height=48 padding-left=12 padding-right=36 border-radius=12 background-color="-exact-fill":
+          option "Free" value="free"
+          option "Team" value="team"
+        text "▾" aria-hidden=true position="absolute" right=14 pointer-events="none"
+```
+
+On Android, the choice stands at the start of the closed `select`, with a dropdown arrow in the same `color` at the end. Your `background-color`, border and corners keep the arrow. For the title in the middle without the arrow or the default fill, write `appearance="none"`.
+
+To change the options from state:
 
 ```contract
 component App:
@@ -931,7 +961,9 @@ On iOS the picker is a sheet on an iPhone and a popover on an iPad. On macOS it 
 
 On Linux the button opens GTK's colour dialog. It reads hex digits in either case and shows black for an empty or malformed value. Select sends `input` and then `change` once if the result differs from the stored text. For example, confirming black in an empty field gives `#000000`. Cancel and a new value from the app both close the dialog without sending a choice.
 
-Android and Windows refuse the control. There, offer the colours as buttons or in a `select`.
+On Windows the button opens the system's colour dialog. It reads hex digits in either case and shows black for an empty or malformed value. OK sends `input` and then `change` once if the result differs from the stored text, also when the app wrote a colour while the dialog was open. Cancel sends nothing. A screen reader reads the `aria-label` and the colour.
+
+Android refuses the control. There, offer the colours as buttons or in a `select`.
 
 ### State-bound attributes on the web
 

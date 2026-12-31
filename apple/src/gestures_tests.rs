@@ -648,7 +648,7 @@ fn numeric_releases_match_the_wire_format_and_never_emit_a_partial_tuple() {
 
 #[test]
 fn reorder_releases_lend_one_complete_payload_without_allocating() {
-    use exact_motion::gesture::{REORDER_DROP_MAX_PAYLOAD_BYTES, ReorderDropCommit};
+    use exact_motion::gesture::{ReorderDropCommit, REORDER_DROP_MAX_PAYLOAD_BYTES};
     let escaped = r#"["é\"\\\b\f\n\r\t\u0001",null,"L","L"]"#;
     for extra in [0, 1] {
         let pad = "a".repeat(REORDER_DROP_MAX_PAYLOAD_BYTES - escaped.len() + extra);

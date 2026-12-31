@@ -1,16 +1,16 @@
-//! Headless background work scheduling (`BGTaskScheduler` on iOS, `WorkManager` on Android,
+//! Headless background work scheduling (`BGTaskScheduler` on iOS, `JobScheduler` on Android,
 //! while-running scheduler on desktop, deterministic test clock under `exact test`)
 //! (LLP 1279 step 5, LLP 1266.003).
 
-use crate::{Error, abi, runtime, value::Value};
+use crate::{abi, runtime, value::Value, Error};
 use std::time::Duration;
 
 /// Class of scheduled background work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskKind {
-    /// Short periodic refresh (`BGAppRefreshTask` / WorkManager periodic).
+    /// Short periodic refresh (`BGAppRefreshTask` / periodic `JobScheduler` job).
     Refresh,
-    /// Longer maintenance work (`BGProcessingTask` / constrained WorkManager).
+    /// Longer maintenance work (`BGProcessingTask` / constrained `JobScheduler` job).
     Processing,
 }
 

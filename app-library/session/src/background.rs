@@ -3,12 +3,12 @@
 //!
 //! Opens a compiled library without any UI scene or JS engine, invokes one declared source with
 //! empty arguments, supports external OS expiration cancellation (such as iOS `BGTask`'s
-//! `expirationHandler` or Android WorkManager's coroutine cancellation), and closes the library
-//! cleanly before returning.
+//! `expirationHandler` or Android `JobService.onStopJob`), and closes the library before
+//! returning.
 
 use exact_library_carrier::{Answer, Carrier, Failure, Library, Replies, Services};
 use exact_plan::Value;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 enum BgSignal {
@@ -57,7 +57,9 @@ impl BackgroundCancel {
 }
 
 /// Runs `source` headlessly inside a fresh [`Carrier`] with `services`, returning when the source
-/// answers, `cancel` fires, or `timeout` elapses. Always joins and closes the carrier.
+/// answers, `cancel` fires, or `timeout` elapses. Joins the carrier thread when the source finishes
+/// normally, and drops the carrier without blocking if `cancel` or `timeout` interrupts a stuck
+/// turn.
 pub fn run_background_task<S: Services + 'static>(
     library: Library,
     services: impl FnOnce(Replies) -> S,
@@ -90,24 +92,153 @@ pub fn run_background_task<S: Services + 'static>(
         let _ = tx.send(BgSignal::Done(answer));
     });
 
-    let outcome = match rx.recv_timeout(timeout) {
-        Ok(BgSignal::Done(answer)) => answer,
+    let (outcome, finished) = match rx.recv_timeout(timeout) {
+        Ok(BgSignal::Done(answer)) => (answer, true),
         Ok(BgSignal::Cancelled) => {
             carrier.drop_call(call_id);
-            Err(Failure::Unavailable(
-                "background task expired before finishing".into(),
-            ))
+            (
+                Err(Failure::Unavailable(
+                    "background task expired before finishing".into(),
+                )),
+                false,
+            )
         }
         Err(mpsc::RecvTimeoutError::Timeout) => {
             carrier.drop_call(call_id);
-            Err(Failure::Unavailable(
-                "background task exceeded its time budget".into(),
-            ))
+            (
+                Err(Failure::Unavailable(
+                    "background task exceeded its time budget".into(),
+                )),
+                false,
+            )
         }
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(Failure::Unavailable(
-            "background library closed without answering".into(),
-        )),
+        Err(mpsc::RecvTimeoutError::Disconnected) => (
+            Err(Failure::Unavailable(
+                "background library closed without answering".into(),
+            )),
+            false,
+        ),
     };
-    carrier.close();
+    if finished {
+        carrier.close();
+    } else {
+        // Drop without joining: if user code is stuck in a turn after expiration or timeout,
+        // blocking here would stall the OS expiration handler until watchdog termination.
+        drop(carrier);
+    }
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{abi, NoNetwork};
+    use std::ffi::c_void;
+    use std::sync::{Condvar, Mutex};
+
+    struct StuckGate {
+        state: Mutex<(bool, bool)>,
+        cv: Condvar,
+    }
+
+    static STUCK_GATE: std::sync::OnceLock<StuckGate> = std::sync::OnceLock::new();
+
+    fn gate() -> &'static StuckGate {
+        STUCK_GATE.get_or_init(|| StuckGate {
+            state: Mutex::new((false, false)),
+            cv: Condvar::new(),
+        })
+    }
+
+    static STUCK_EXPORTS: &[u8] = &[
+        6, 1, 0, 0, 0, // List(1)
+        6, 3, 0, 0, 0, // List(3)
+        0, 0, 0, 0, 0, 0, 0, 240, 63, // Number(1.0) = source
+        2, 5, 0, 0, 0, b's', b't', b'u', b'c', b'k', // Text("stuck")
+        2, 0, 0, 0, 0, // Text("")
+    ];
+
+    unsafe extern "C" fn stuck_open(_: *const abi::Host) -> *mut c_void {
+        1usize as *mut c_void
+    }
+
+    unsafe extern "C" fn stuck_turn(
+        _: *mut c_void,
+        _: *const abi::Batch,
+        work: *mut abi::Batch,
+    ) -> i32 {
+        let g = gate();
+        let mut st = g.state.lock().unwrap();
+        st.0 = true;
+        g.cv.notify_all();
+        while !st.1 {
+            st = g.cv.wait(st).unwrap();
+        }
+        drop(st);
+        (*work).records = abi::Bytes {
+            data: std::ptr::null(),
+            length: 0,
+        };
+        (*work).views = std::ptr::null();
+        (*work).view_count = 0;
+        0
+    }
+
+    unsafe extern "C" fn stuck_noop(_: *mut c_void) {}
+
+    static STUCK_LIB: abi::Library = abi::Library {
+        version: abi::VERSION,
+        size: std::mem::size_of::<abi::Library>() as u32,
+        exports: abi::Bytes {
+            data: STUCK_EXPORTS.as_ptr(),
+            length: STUCK_EXPORTS.len(),
+        },
+        functions: std::ptr::null(),
+        function_count: 0,
+        open: stuck_open,
+        turn: stuck_turn,
+        release: stuck_noop,
+        close: stuck_noop,
+        drop_view: None,
+    };
+
+    #[test]
+    fn cancelled_background_task_returns_promptly_when_turn_is_stuck() {
+        let g = gate();
+        *g.state.lock().unwrap() = (false, false);
+        let lib = unsafe { Library::new(&STUCK_LIB) }.unwrap();
+        let cancel = BackgroundCancel::new();
+        let cancel_bg = cancel.clone();
+        let (done_tx, done_rx) = mpsc::channel();
+
+        let runner = std::thread::spawn(move || {
+            let res = run_background_task(
+                lib,
+                NoNetwork,
+                "stuck",
+                Duration::from_secs(10),
+                Some(cancel_bg),
+            );
+            let _ = done_tx.send(res);
+        });
+
+        // Wait until the library is genuinely stuck inside `turn`.
+        let st = g.state.lock().unwrap();
+        let (st, _) =
+            g.cv.wait_timeout_while(st, Duration::from_secs(2), |s| !s.0)
+                .unwrap();
+        assert!(st.0, "stuck turn never started");
+        drop(st);
+
+        cancel.cancel();
+        let outcome = done_rx.recv_timeout(Duration::from_millis(500));
+
+        // Always release the stuck turn so the detached worker thread exits cleanly.
+        g.state.lock().unwrap().1 = true;
+        g.cv.notify_all();
+        let _ = runner.join();
+
+        let answer = outcome.expect("run_background_task must not hang waiting on stuck turn");
+        assert!(matches!(answer, Err(Failure::Unavailable(_))));
+    }
 }

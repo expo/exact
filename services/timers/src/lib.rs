@@ -386,4 +386,19 @@ mod tests {
         assert!(q.take_all_due(9_999).is_empty());
         assert_eq!(q.take_all_due(10_000).len(), 1);
     }
+
+    #[test]
+    fn os_scheduler_rearm_to_zero_clears_previous_deadline() {
+        let fired = Arc::new(Mutex::new(Vec::<u64>::new()));
+        let sink = fired.clone();
+        let scheduler = OsTimerScheduler::new(move |id| {
+            sink.lock().unwrap().push(id);
+        });
+        scheduler.set(7, Duration::from_millis(30));
+        scheduler.set(7, Duration::ZERO);
+        std::thread::sleep(Duration::from_millis(80));
+        let got = fired.lock().unwrap().clone();
+        drop(scheduler);
+        assert_eq!(got, vec![7], "re-arming id 7 to zero must fire only once");
+    }
 }

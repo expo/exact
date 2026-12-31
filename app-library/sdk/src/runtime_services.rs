@@ -179,9 +179,14 @@ impl Runtime {
     ) -> impl Future<Output = Result<(Option<Vec<u8>>, Value), Error>> {
         let (call, number) = self.next_request();
         let slot = Slot::new();
+        let service_slot = match action {
+            abi::file_action::OPEN_PICKED => ServiceSlot::FileOpenPicked(slot.clone()),
+            abi::file_action::WATCH_START => ServiceSlot::FileWatchStart(slot.clone()),
+            _ => ServiceSlot::File(slot.clone()),
+        };
         self.service_replies
             .borrow_mut()
-            .insert(number, (call, ServiceSlot::File(slot.clone())));
+            .insert(number, (call, service_slot));
         let payload = match data {
             Some(bytes) => WorkPayload::ViewAt { index: 5, bytes },
             None => WorkPayload::Record,

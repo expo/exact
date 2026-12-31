@@ -2,6 +2,8 @@
 pub use super::core_archive::*;
 use super::*;
 
+const BUNDLED_PLAN: &str = include_str!("../../../swift/BundledPlan.swift");
+
 #[path = "watch_state.rs"]
 mod watch_state;
 #[path = "widgets/values.rs"]
@@ -454,14 +456,13 @@ impl Selected {
             resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
-        let supports_leave = !has_canvas && !origin && !self.config.worlds;
+        let uikit = !has_canvas && !origin && standalone_drawing(manifest, self.config.worlds);
         let confirms_leave = exact_core_plan::confirms_leave(plan);
-        if !supports_leave && confirms_leave {
+        if !uikit && confirms_leave {
             let (reason, remedy) = crate::admit::CONFIRM_LEAVE_REFUSAL;
             return Err(format!("{reason} {remedy}").into());
         }
-        self.config.confirm_leave =
-            supports_leave && (self.links_every_reader(resident) || confirms_leave);
+        self.config.confirm_leave = uikit && (self.links_every_reader(resident) || confirms_leave);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
@@ -478,7 +479,7 @@ impl Selected {
         let app_host = !resident && !origin && !has_canvas;
         reject_if!(!app_host && !(origin && self.packages.only_call_providers(plan)) && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
-        let standalone = app_host && !self.config.worlds;
+        let standalone = !resident && uikit;
         self.config.list_strip = exact_core_plan::lists::uses_strip(plan);
         if !app_host {
             list_placement::check_unlinked(plan)?;
@@ -684,9 +685,19 @@ impl Selected {
         }
     }
 
-    pub(super) fn select_plan_updates(&mut self, updates: bool, ibc: Option<&[u8]>) {
+    pub(super) fn select_plan_updates(
+        &mut self,
+        updates: bool,
+        ibc: Option<&[u8]>,
+        registry: &mut String,
+    ) {
         if let Some(links) = &mut self.links {
             select_code(links, updates, ibc);
+            if links.starts_with(exact_plan::code_links::header(true)) {
+                self.config.uikit.bundled_plan = true;
+                registry.push('\n');
+                registry.push_str(BUNDLED_PLAN);
+            }
         }
     }
 
@@ -762,6 +773,7 @@ impl Selected {
             self.config.uikit.key_routes = crate::selection::window_keys(plan);
             self.config.uikit.pointer_events = exact_core_plan::pointer_events(plan);
             self.config.uikit.pointer_samples = plan.names_samples();
+            self.config.uikit.touch_facts = plan.reads_touch_facts();
             self.config.uikit.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = exact_origin_state::time::reads_region(plan);
@@ -841,12 +853,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
                 || self.is_dynamic_core()
                 || archive.is_some_and(|a| a.localized)
                 || canvas.is_some_and(|c| c.localized);
-            *registry += "@MainActor private var wallClockNotifications: [Notification.Name] { [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange";
-            if localized {
-                *registry += ", NSLocale.currentLocaleDidChangeNotification";
-            }
-            *registry += "] }\n";
-            *registry += include_str!("../../../swift/WallClock.swift");
+            wall_clock::ios(registry, localized);
         }
     }
 
@@ -973,7 +980,9 @@ pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, or
     };
     let entry = format!("exact_{owner}_refresh_wall_clock");
     *header += &format!("bool {entry}(void *);\n");
-    *swift += &format!("let refreshSessionWallClock = {entry}\n");
+    *swift += &format!(
+        "func refreshSessionWallClock(_ session: UnsafeMutableRawPointer, _: Bool) -> Int32 {{ {entry}(session) ? 1 : -1 }}\n"
+    );
 }
 
 #[cfg(test)]

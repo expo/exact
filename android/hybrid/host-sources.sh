@@ -47,6 +47,7 @@ for f in "$host_dir"/*.kt; do
             [ "$has_uniform" != 1 ] || {
                 set -- "$@" "$host_dir/uniform/UniformScreen.kt" "$host_dir/uniform/FieldPictures.kt" \
                     "$host_dir/uniform/KnownPictures.kt"
+                [ "$has_images" = 0 ] || set -- "$@" "$host_dir/uniform/PictureDecoder.kt"
                 f="$host_dir/uniform/Uniform.kt"
             }
             ;;
@@ -153,8 +154,12 @@ for f in "$host_dir"/*.kt; do
         FileDropsStub.kt) [ "$has_file_drops" != 1 ] || f="$host_dir/pickers/FileDrops.kt" ;;
         FilePickerStub.kt)
             [ "$has_file_input$has_file_drops" = 00 ] || set -- "$@" "$host_dir/pickers/PickedFiles.kt"
-            [ "$has_file_input" != 1 ] || f="$host_dir/pickers/FilePicker.kt"
-            ;;
+            if [ "$has_file_input" = 1 ]; then
+                folders=FileFoldersStub
+                [ "$has_file_folders" != 1 ] || folders=FileFolders
+                set -- "$@" "$host_dir/pickers/$folders.kt"
+                f="$host_dir/pickers/FilePicker.kt"
+            fi ;;
         ShowPickerStub.kt) [ "$has_show_picker" != 1 ] || f="$host_dir/pickers/ShowPicker.kt" ;;
         TimePickerStub.kt) [ "$has_time_picker" != 1 ] || f="$host_dir/pickers/TimePicker.kt" ;;
         SelectMenuStub.kt)
@@ -267,6 +272,7 @@ for f in "$host_dir"/*.kt; do
         "$field_scheme:fields/FieldScheme.kt" \
         "$field_length:fields/FieldLength.kt" \
         "$has_field_decorations:fields/FieldDecorations.kt" \
+        "$has_field_toolbar:fields/FieldToolbar.kt" \
         "$has_markdown_field:fields/MarkdownField.kt" \
         "$has_vertical_input:fields/VerticalInput.kt" \
         "$has_set_scheme:scheme/AppScheme.kt" \

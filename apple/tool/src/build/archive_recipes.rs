@@ -161,14 +161,21 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
 }
 
 /// The WidgetKit extension lays out its own plans, with no window or app modules.
+#[allow(clippy::too_many_arguments)]
 pub fn mac_widget_archive(
     target: &str,
     minimum_os: &str,
     release: bool,
     refresh: bool,
     authenticated: bool,
+    library: bool,
+    library_http: bool,
 ) -> Result<PathBuf> {
-    let directory = if authenticated {
+    let directory = if library && library_http {
+        "target/mac-widget-app-http"
+    } else if library {
+        "target/mac-widget-app"
+    } else if authenticated {
         "target/mac-widget-auth"
     } else if refresh {
         "target/mac-widget-ibex"
@@ -183,8 +190,9 @@ pub fn mac_widget_archive(
     catalogue_flags(&mut flags, "rust-native", true);
     flags.extend(["--cfg", "exact_host_appkit"]);
     flags.extend(cfgs([
-        (authenticated, "exact_app_http"),
+        (authenticated || library_http, "exact_app_http"),
         (authenticated, "exact_app_secrets"),
+        (library, "exact_app_library"),
     ]));
     flags.extend_from_slice(release_size_flags(target, !release));
     push_rustflags(&mut args, &flags);

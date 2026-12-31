@@ -1,12 +1,12 @@
 //! A session whose sources a library answers, through the calls that the host makes.
-use crate::{Session, mac_calls::*};
+use crate::{mac_calls::*, Session};
 use exact_app::__private::{Answer, Answering, App, RawTable as Table, Value};
-use exact_app::{Error, abi, http};
+use exact_app::{abi, http, Error};
 use std::{
     cell::{Cell, RefCell},
     future::poll_fn,
     rc::Rc,
-    sync::{Condvar, Mutex, mpsc::channel},
+    sync::{mpsc::channel, Condvar, Mutex},
     task::{Poll, Waker},
     time::Duration,
 };

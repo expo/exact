@@ -2,9 +2,10 @@ use crate::{
     __private::{Answer, Answering, App},
     Error, abi, files, life,
     random::ChaChaRng,
-    table::{AnswerTable, ExactHold, RawTable, SlabBuf, bytes, drop_view},
+    table::{bytes, drop_view, AnswerTable, ExactHold, RawTable, SlabBuf},
     timeout::Timeout,
     value::Value,
+    Error,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{any::Any, sync::Condvar, thread::JoinHandle};
@@ -12,8 +13,8 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, VecDeque},
     ffi::c_void,
-    future::{Future, poll_fn},
-    panic::{AssertUnwindSafe, catch_unwind},
+    future::{poll_fn, Future},
+    panic::{catch_unwind, AssertUnwindSafe},
     path::PathBuf,
     pin::Pin,
     rc::Rc,
@@ -157,6 +158,10 @@ impl<T> Slot<T> {
         Self(Rc::new(RefCell::new((None, None))))
     }
 
+    pub(crate) fn is_waiting(&self) -> bool {
+        Rc::strong_count(&self.0) > 1
+    }
+
     pub(crate) fn give(self, value: T) {
         let mut slot = self.0.borrow_mut();
         slot.0 = Some(value);
@@ -191,6 +196,8 @@ enum ServiceSlot {
     LifeTask(LifeTaskSlot),
     Secret(DataMetaSlot),
     File(DataMetaSlot),
+    FileOpenPicked(DataMetaSlot),
+    FileWatchStart(DataMetaSlot),
     Bg(ValueSlot),
     Transfer(ValueSlot),
 }
@@ -199,8 +206,9 @@ impl ServiceSlot {
     fn fail(self, err: Error) {
         match self {
             Self::LifeTask(s) => s.give(Err(err)),
-            Self::Secret(s) => s.give(Err(err)),
-            Self::File(s) => s.give(Err(err)),
+            Self::Secret(s) | Self::File(s) | Self::FileOpenPicked(s) | Self::FileWatchStart(s) => {
+                s.give(Err(err))
+            }
             Self::Bg(s) => s.give(Err(err)),
             Self::Transfer(s) => s.give(Err(err)),
         }
@@ -882,17 +890,26 @@ impl<A: App> Open<A> {
                 };
                 let code = next()?.text()?.to_owned();
                 let message = next()?.text()?.to_owned();
-                if let Some((_, ServiceSlot::LifeTask(slot))) =
-                    runtime.service_replies.borrow_mut().remove(&request)
-                {
-                    if ok {
-                        slot.give(Ok((task_id, remaining_ms)));
-                    } else {
-                        slot.give(Err(Error::code(&code, message)));
+                if let Some((_, slot)) = runtime.service_replies.borrow_mut().remove(&request) {
+                    match slot {
+                        ServiceSlot::LifeTask(slot) => {
+                            if ok {
+                                if slot.is_waiting() {
+                                    slot.give(Ok((task_id, remaining_ms)));
+                                } else if task_id != 0 {
+                                    // The caller dropped `begin_background_task` before the host
+                                    // reply arrived; release the OS task immediately.
+                                    runtime.end_life_task(task_id);
+                                }
+                            } else {
+                                slot.give(Err(Error::code(&code, message)));
+                            }
+                        }
+                        other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
                     }
                 }
             }
-            abi::event::SECRET_RESULT | abi::event::FILE_RESULT => {
+            abi::event::SECRET_RESULT => {
                 let request = next()?.whole()?;
                 let ok = next()? == Value::Bool(true);
                 let data = match next()? {
@@ -913,7 +930,87 @@ impl<A: App> Open<A> {
                         Err(Error::code(&code, message))
                     };
                     match slot {
-                        ServiceSlot::Secret(s) | ServiceSlot::File(s) => s.give(res),
+                        ServiceSlot::Secret(s) => s.give(res),
+                        other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
+                    }
+                }
+            }
+            abi::event::FILE_RESULT => {
+                let request = next()?.whole()?;
+                let ok = next()? == Value::Bool(true);
+                let data = match next()? {
+                    Value::Option(Some(inner)) => {
+                        let view = views.get(inner.whole()? as usize)?;
+                        Some(read_view(view)?)
+                    }
+                    Value::Option(None) => None,
+                    _ => return None,
+                };
+                let meta = next()?;
+                let code = next()?.text()?.to_owned();
+                let message = next()?.text()?.to_owned();
+                if let Some((_, slot)) = runtime.service_replies.borrow_mut().remove(&request) {
+                    match slot {
+                        ServiceSlot::File(s) => {
+                            let res = if ok {
+                                Ok((data, meta))
+                            } else {
+                                Err(Error::code(&code, message))
+                            };
+                            s.give(res);
+                        }
+                        ServiceSlot::FileOpenPicked(s) => {
+                            if ok && !s.is_waiting() {
+                                // Caller dropped `open_picked` before the reply arrived: release
+                                // the host lease and any detached unix fd immediately.
+                                if let Value::List(fields) = &meta {
+                                    if let Some(Value::Number(n)) = fields.first() {
+                                        if *n > 0.0 {
+                                            runtime.close_picked_lease(*n as u64);
+                                        }
+                                    }
+                                    #[cfg(all(unix, not(target_arch = "wasm32")))]
+                                    if let Some(Value::Option(Some(inner))) = fields.get(2) {
+                                        if let Value::Number(fd_num) = inner.as_ref() {
+                                            let fd = *fd_num as i32;
+                                            if fd >= 0 {
+                                                use std::os::fd::{FromRawFd, OwnedFd};
+                                                // SAFETY: detached fd owned exclusively by this dropped reply.
+                                                unsafe { drop(OwnedFd::from_raw_fd(fd)) };
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                let res = if ok {
+                                    Ok((data, meta))
+                                } else {
+                                    Err(Error::code(&code, message))
+                                };
+                                s.give(res);
+                            }
+                        }
+                        ServiceSlot::FileWatchStart(s) => {
+                            if ok {
+                                let watch_id = match &meta {
+                                    Value::Number(n) if *n > 0.0 => *n as u64,
+                                    _ => 0,
+                                };
+                                if !s.is_waiting() {
+                                    if watch_id != 0 {
+                                        runtime.stop_watch(watch_id);
+                                    }
+                                } else {
+                                    // Register before any later `FILE_CHANGED` record in this batch.
+                                    if watch_id != 0 {
+                                        runtime.register_watch(watch_id);
+                                    }
+                                    s.give(Ok((data, meta)));
+                                }
+                            } else {
+                                s.give(Err(Error::code(&code, message)));
+                            }
+                        }
                         other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
                     }
                 }
@@ -946,13 +1043,16 @@ impl<A: App> Open<A> {
                 let val = next()?;
                 let code = next()?.text()?.to_owned();
                 let message = next()?.text()?.to_owned();
-                if let Some((_, ServiceSlot::Bg(slot))) =
-                    runtime.service_replies.borrow_mut().remove(&request)
-                {
-                    if ok {
-                        slot.give(Ok(val));
-                    } else {
-                        slot.give(Err(Error::code(&code, message)));
+                if let Some((_, slot)) = runtime.service_replies.borrow_mut().remove(&request) {
+                    match slot {
+                        ServiceSlot::Bg(slot) => {
+                            if ok {
+                                slot.give(Ok(val));
+                            } else {
+                                slot.give(Err(Error::code(&code, message)));
+                            }
+                        }
+                        other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
                     }
                 }
             }

@@ -2,9 +2,9 @@
 //! compiled app libraries (`app.rs`, LLP 1279 D4). Calls owned by `app.ts` are never passed here.
 
 use exact_library_carrier::Table;
-use exact_plan::Plan;
 use exact_plan::bytes::Reader;
-use exact_slab::{ColKind, RowLayout, SlabWriter, flat_list_layout};
+use exact_plan::Plan;
+use exact_slab::{flat_list_layout, ColKind, RowLayout, SlabWriter};
 use std::collections::BTreeMap;
 
 const MAX_SKIP_DEPTH: u32 = 64;
@@ -308,11 +308,11 @@ mod tests {
 
     #[test]
     fn libraries_take_wakes_and_fails_bad_list_and_leaves_ts_sources_untouched() {
-        use crate::{AppLibraries, Libraries, NoNetwork, abi};
+        use crate::{abi, AppLibraries, Libraries, NoNetwork};
         use exact_engine_api::{Call, CallFailureKind, Reply as EngineReply};
         use std::sync::{
-            Arc,
             atomic::{AtomicUsize, Ordering},
+            Arc,
         };
 
         extern "C" fn stub_open(_: *const abi::Host) -> *mut core::ffi::c_void {

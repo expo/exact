@@ -1,22 +1,22 @@
 //! Host integration tests for Apple compiled app-code Step 5a services (LLP 1279 step 5).
 
 use super::*;
-use exact_app::{Error, Instant, State, background, files, life, secrets};
+use exact_app::{background, files, life, secrets, Error, Instant, State};
 use exact_library_session::{
-    Carrier, Library, NoNetwork,
     services::{NativeFileBackend, NativeSecretBackend},
+    Carrier, Library, NoNetwork,
 };
 use exact_service_files::{
     AppFolders, DirAssetBackend, FileError, PickRequest, PickedBackend, PickedItem,
 };
-use exact_service_secrets::memory_keys::{MemoryHardwareKeys, ecies_encrypt};
+use exact_service_secrets::memory_keys::{ecies_encrypt, MemoryHardwareKeys};
 use exact_service_secrets::native::{
     GrantedSecrets, NativeSecretStore, SecretError, SecretOptions,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -279,7 +279,7 @@ fn apple_host_services_timers_life_secrets_files_and_headless_background() {
     let released_leases = Arc::new(Mutex::new(Vec::new()));
     let ended_tasks = Arc::new(Mutex::new(Vec::new()));
     let bg_calls = Arc::new(Mutex::new(Vec::new()));
-    let expire_slot: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>> = Arc::default();
+    let expire_slot: Arc<Mutex<Option<Box<dyn FnOnce(u64) + Send>>>> = Arc::default();
 
     let grants = "secret.keep vault\nsecret.keep hw_key\nsecret.keep hw_peer\nbackground.sync";
     let mem_secrets = Arc::new(MemNativeSecrets::default());
@@ -410,7 +410,7 @@ fn apple_host_services_timers_life_secrets_files_and_headless_background() {
         kind: abi::life_kind::MEMORY_WARNING,
         task_id: 0,
     });
-    on_expire();
+    on_expire(42);
     let life_ans = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
     let life_text = Value::from_bytes(life_ans.bytes())
         .unwrap()
@@ -817,12 +817,10 @@ fn apple_services_cancel_and_clean_up_on_drop_reset_failure_and_close() {
     assert_eq!(op_r1, op_p1);
 
     carrier.reset("the account changed");
-    assert!(
-        res_rx
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap()
-            .is_err()
-    );
+    assert!(res_rx
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap()
+        .is_err());
     assert!(pr_rx.recv_timeout(Duration::from_secs(3)).unwrap().is_err());
     assert!(pk_rx.recv_timeout(Duration::from_secs(3)).unwrap().is_err());
     assert!(auth_secrets.cancelled_scopes().contains(&(op_r1, 0)));
@@ -892,12 +890,10 @@ fn apple_services_cancel_and_clean_up_on_drop_reset_failure_and_close() {
             let _ = crash_tx.send(a);
         },
     );
-    assert!(
-        crash_rx
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap()
-            .is_err()
-    );
+    assert!(crash_rx
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap()
+        .is_err());
     assert!(auth_secrets.cancelled_scopes().contains(&(op_crash, 0)));
     assert!(picker.cancelled_scopes().contains(&(op_crash, 0)));
     assert!(ended_tasks.lock().unwrap().contains(&task_crash));
@@ -1019,4 +1015,185 @@ fn apple_life_backend_drop_ends_active_finish_tasks() {
     // Closing the carrier drops `AppleLifeBackend` without calling `LifeBackend::close_opening`.
     carrier.close();
     assert_eq!(*ended.lock().unwrap(), vec![77]);
+}
+
+#[test]
+fn apple_life_early_expiration_delivers_nonzero_task_id() {
+    let (ev_tx, ev_rx) = mpsc::channel();
+    let hooks = AppleLifeHooks {
+        begin_task: Some(Arc::new(move |_, on_expire| {
+            // Simulate iOS invoking expirationHandler synchronously before begin_task returns.
+            on_expire(77);
+            Ok((77, Some(1000)))
+        })),
+        end_task: Some(Arc::new(|_| {})),
+    };
+    let lib = test_library();
+    let carrier = Carrier::start(lib, move |replies| {
+        compose_apple_services(NoNetwork(replies.clone()), replies, Some(hooks), None)
+    });
+    carrier.ask(
+        "life_check",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |ans| {
+            let _ = ev_tx.send(ans);
+        },
+    );
+    // Feed two more events so `life_check`'s 3-event stream finishes.
+    std::thread::sleep(Duration::from_millis(20));
+    carrier.push_life(LifeEvent {
+        kind: abi::life_kind::FOREGROUND,
+        task_id: 0,
+    });
+    carrier.push_life(LifeEvent {
+        kind: abi::life_kind::MEMORY_WARNING,
+        task_id: 0,
+    });
+    let ans = ev_rx.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
+    let text = Value::from_bytes(ans.bytes())
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned();
+    carrier.close();
+    assert!(
+        text.contains("TaskExpiring(77)"),
+        "early expiration must deliver TaskExpiring(77), got `{text}`"
+    );
+}
+
+#[test]
+fn swift_bridge_begin_task_early_expire_on_false_frees_once() {
+    use bridge::{config_from_swift, BytesDoneCb, ExactAppleServicesHooks, ExpireCb};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    unsafe extern "C" fn noop_release(_: *mut c_void) {}
+    unsafe extern "C" fn noop_end(_: *mut c_void, _: u64) {}
+    unsafe extern "C" fn noop_make_la(
+        _: *mut c_void,
+        _: u64,
+        _: u64,
+        _: u8,
+        _: *const u8,
+        _: usize,
+    ) -> *const c_void {
+        std::ptr::null()
+    }
+    unsafe extern "C" fn noop_cancel(_: *mut c_void, _: u64, _: u64) {}
+    unsafe extern "C" fn noop_pick(
+        _: *mut c_void,
+        _: u64,
+        _: u64,
+        _: bool,
+        _: bool,
+        _: bool,
+        _: *const u8,
+        _: usize,
+        _: *mut c_void,
+        _: BytesDoneCb,
+    ) {
+    }
+    unsafe extern "C" fn noop_open(
+        _: *mut c_void,
+        _: *const u8,
+        _: usize,
+        _: bool,
+        _: *mut u64,
+        _: *mut c_void,
+        _: BytesDoneCb,
+    ) -> bool {
+        false
+    }
+    unsafe extern "C" fn noop_bg(
+        _: *mut c_void,
+        _: u8,
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        _: i64,
+        _: bool,
+        _: bool,
+        _: *mut c_void,
+        _: BytesDoneCb,
+    ) -> bool {
+        false
+    }
+    unsafe extern "C" fn fire_then_fail(
+        _: *mut c_void,
+        _: *const u8,
+        _: usize,
+        ctx: *mut c_void,
+        on_expire: ExpireCb,
+        _: *mut u64,
+        _: *mut i64,
+    ) -> bool {
+        // Simulate early expiration firing AND begin_task subsequently failing (e.g. concurrent stop).
+        on_expire(ctx, true, 55);
+        false
+    }
+    unsafe extern "C" fn drop_then_fail(
+        _: *mut c_void,
+        _: *const u8,
+        _: usize,
+        ctx: *mut c_void,
+        on_expire: ExpireCb,
+        _: *mut u64,
+        _: *mut i64,
+    ) -> bool {
+        on_expire(ctx, false, 0);
+        false
+    }
+
+    struct DropCounter(Arc<AtomicUsize>);
+    impl Drop for DropCounter {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    for (begin_fn, expect_fired) in [(fire_then_fail as _, 55u64), (drop_then_fail as _, 0u64)] {
+        let hooks = ExactAppleServicesHooks {
+            release_host: noop_release,
+            begin_task: begin_fn,
+            end_task: noop_end,
+            make_la_context: noop_make_la,
+            cancel_la: noop_cancel,
+            pick_files: noop_pick,
+            cancel_pick: noop_cancel,
+            open_picked: noop_open,
+            release_picked: noop_end,
+            bg_op: noop_bg,
+        };
+        let cfg = unsafe {
+            config_from_swift(
+                std::ptr::null_mut(),
+                hooks,
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+            )
+        };
+        let drops = Arc::new(AtomicUsize::new(0));
+        let fired = Arc::new(AtomicUsize::new(0));
+        let guard = DropCounter(drops.clone());
+        let fired_c = fired.clone();
+        let res = (cfg.life.unwrap().begin_task.unwrap())(
+            "test",
+            Box::new(move |tid| {
+                let _keep = &guard;
+                fired_c.store(tid as usize, Ordering::SeqCst);
+            }),
+        );
+        assert!(res.is_err());
+        assert_eq!(
+            drops.load(Ordering::SeqCst),
+            1,
+            "expire_ctx must be dropped strictly once"
+        );
+        assert_eq!(fired.load(Ordering::SeqCst), expect_fired as usize);
+    }
 }

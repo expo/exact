@@ -480,7 +480,7 @@ impl ListSelection<'_> {
         };
         let keys = selected.into_iter().map(|i| list.row(i).key.clone());
         let next = self.binding.selection(&self.value, keys);
-        let id = |i: usize| list.row(i).identity.to_string();
+        let id = |i: usize| String::from(&*list.row(i).identity);
         let ends = match (anchor, lead) {
             (Some(anchor), Some(lead)) if anchor != lead => format!("{}\0{}", id(anchor), id(lead)),
             (_, lead) => lead.map(id).unwrap_or_default(),

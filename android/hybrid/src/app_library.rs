@@ -11,12 +11,11 @@ use exact_core_engine::Capability;
 use exact_engine_api::{Call, Engine};
 #[cfg(not(exact_local_calls))]
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
-use exact_library_session::Libraries;
 #[cfg(exact_app_http)]
 use exact_library_session::network::MakeClient;
 #[cfg(exact_app_sockets)]
 use exact_library_session::sockets::MakeSocketClient;
-pub use exact_library_session::{AppLibraries, abi};
+pub use exact_library_session::{abi, AppLibraries};
 use std::sync::Arc;
 #[cfg(any(exact_app_http, exact_app_sockets))]
 use std::sync::OnceLock;
@@ -280,6 +279,7 @@ impl Session {
                 #[cfg(not(exact_app_http))]
                 let (make_http, http_closes) = (exact_library_session::NoNetwork, ());
 
+                #[cfg(exact_app_sockets)]
                 let grants_owned = grants.to_owned();
                 #[cfg(exact_app_sockets)]
                 let ws_cell = sockets_cell.clone();
@@ -297,7 +297,8 @@ impl Session {
                     exact_app_files,
                     exact_app_background
                 ))]
-                let cfg = config.clone();
+                let prepared =
+                    crate::library_services::PreparedAndroidServices::new(grants, &config)?;
                 #[cfg(any(
                     exact_app_timers,
                     exact_app_life,
@@ -326,13 +327,7 @@ impl Session {
                         exact_app_files,
                         exact_app_background
                     ))]
-                    let mut bundle = crate::library_services::compose_android_services_full(
-                        base,
-                        replies.clone(),
-                        &grants_owned,
-                        &cfg,
-                    )
-                    .expect("valid Android Step 5a service grants");
+                    let mut bundle = prepared.compose(base, replies.clone());
                     #[cfg(not(any(
                         exact_app_timers,
                         exact_app_life,

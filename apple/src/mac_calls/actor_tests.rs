@@ -2,7 +2,7 @@ use super::*;
 use crate::CoreEngine;
 use exact_engine_api::{Calls, Platform};
 use exact_js_ibex_compile::compile_module;
-use exact_plan::{TypeKind, Value, builder::PlanBuilder};
+use exact_plan::{builder::PlanBuilder, TypeKind, Value};
 use exact_scene::Metrics;
 
 struct Fixed;
@@ -199,11 +199,9 @@ fn seeded_data_actor_isolates_sibling_and_scope() {
     assert!(a.jobs.complete(early).is_empty());
     let retired = a.jobs.actor.reset(a.scope.clone());
     assert_eq!(retired.len(), 2);
-    assert!(
-        retired
-            .iter()
-            .all(|(_, reply)| matches!(reply, Reply::Called(Err(_))))
-    );
+    assert!(retired
+        .iter()
+        .all(|(_, reply)| matches!(reply, Reply::Called(Err(_)))));
     assert_eq!(a.jobs.actor.vm.live_vm_count(), 0);
     a.expect(1.);
     assert!(a.jobs.complete(late).is_empty());
@@ -339,11 +337,9 @@ fn seeded_data_actor_timeout_fails_neighbors_and_rejects_queued_work() {
     assert_eq!(h.jobs.actor.vm.live_vm_count(), 0);
     assert!(!queued.live(h.engine.navigation_epoch()));
     let answers = h.jobs.start(&mut h.runtime, h.batch.clone(), queued);
-    assert!(
-        answers
-            .iter()
-            .any(|(_, r)| matches!(r, Reply::Called(Err(e)) if e.message.contains("retired")))
-    );
+    assert!(answers
+        .iter()
+        .any(|(_, r)| matches!(r, Reply::Called(Err(e)) if e.message.contains("retired"))));
     assert!(h.jobs.complete(late).is_empty());
     h.expect(1.);
 }
@@ -549,17 +545,15 @@ fn seeded_data_actor_shared_promise_outlives_its_first_caller() {
     };
     let replies = h.jobs.complete(done);
     assert_eq!(replies.len(), 2);
-    assert!(
-        replies
-            .iter()
-            .any(|(cap, reply)| cap.info() == h.batch[1].capability.info() && *reply == value(11.))
-    );
+    assert!(replies
+        .iter()
+        .any(|(cap, reply)| cap.info() == h.batch[1].capability.info() && *reply == value(11.)));
 }
 
 /// `join` shares the first request to `/wait`, `own` sends another and `pair` two at once. A
 /// test answers them through `waiting`.
 fn http_code() -> Vec<u8> {
-    use exact_js_ibex_compile::{BundleInput, compile_bundle};
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
     let source = r#"import { fetch } from "exact:http";
 let n = 0, shared;
 async function get(path) { return (await fetch("http://127.0.0.1:8000" + path, {})).status + n++; }

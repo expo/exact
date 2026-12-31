@@ -4,7 +4,7 @@ mod present;
 mod sheets;
 
 use crate::artwork::Artwork;
-use crate::picture::{Codec, FileBytes};
+mod files;
 use crate::Host;
 use display::{
     paint::{Label, Palette, View},
@@ -12,6 +12,7 @@ use display::{
 };
 use exact_scene::{exgl, flag, GlyphLines, Kind};
 use exact_uniform_windows::{self as uniform, Look, State};
+pub(crate) use files::{File, Files};
 pub(crate) use present::Presenter;
 use sheets::Sheets;
 use std::{
@@ -19,7 +20,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     ops::Range,
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 #[cfg(not(exact_tier2_text))]
@@ -27,73 +28,6 @@ compile_error!("the uniform renderer lays its own text out, which needs --cfg ex
 
 /// Names the page among the parts of a window, whose other parts have the names of their nodes.
 const PAGE: u32 = u32::MAX;
-
-/// A picture's file, and its upright size. The renderer decodes it for each size that a box shows.
-#[derive(Clone)]
-pub(crate) struct File {
-    bytes: FileBytes,
-    size: [u32; 2],
-    codec: Codec,
-}
-
-impl File {
-    pub fn new(bytes: FileBytes, (width, height): (u32, u32), codec: &Codec) -> Self {
-        Self {
-            bytes,
-            size: [width, height],
-            codec: codec.clone(),
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        (*self.bytes).as_ref().len()
-    }
-
-    fn read(&self) -> Result<exact_linux_api::Raster, String> {
-        let bytes = (*self.bytes).as_ref();
-        if exact_linux_api::heif(bytes) {
-            let decode = self.codec.0.lock().unwrap();
-            return decode(bytes, u16::MAX).map(|(raster, ..)| raster);
-        }
-        let whole = (u32::MAX, u32::MAX);
-        exact_linux_api::own_still(bytes, whole).map(|still| still.raster)
-    }
-}
-
-impl uniform::Encoded for File {
-    fn decode(&self) -> uniform::Picture {
-        let read = self.read();
-        let read = read.map_err(|why| eprintln!("Windows cannot show a picture: {why}"));
-        let (size, pixels) = read.map_or(([1; 2], vec![0; 4]), |raster| {
-            ([raster.width, raster.height], raster.rgba)
-        });
-        uniform::Picture {
-            size,
-            pixels: pixels.into(),
-        }
-    }
-}
-
-/// The files of the pictures that the page shows, by source.
-#[derive(Clone, Default)]
-pub(crate) struct Files(Arc<Mutex<Given>>);
-
-#[derive(Default)]
-struct Given {
-    files: HashMap<String, File>,
-    /// Those that the renderer has not heard of.
-    new: HashSet<String>,
-}
-
-impl Files {
-    pub fn give(&self, source: &str, file: &File) {
-        let mut all = self.0.lock().unwrap();
-        let known = all.files.insert(source.to_owned(), file.clone());
-        if !known.is_some_and(|known| Arc::ptr_eq(&known.bytes, &file.bytes)) {
-            all.new.insert(source.to_owned());
-        }
-    }
-}
 
 /// What the last page was made from.
 #[derive(PartialEq)]
@@ -283,8 +217,10 @@ impl Uniform {
         };
         let again = new || self.made.as_ref() != Some(&made);
         let meta = host.companion().nodes.iter();
-        let layers = meta.filter(|(_, meta)| {
-            meta.popover.is_some() || meta.semantic_tag.as_deref() == Some("dialog")
+        // The button of a menu has the facts of a popover too, and belongs to the page.
+        let layers = meta.filter(|(node, meta)| {
+            meta.popover.is_some() && host.companion().menu_root(**node)
+                || meta.semantic_tag.as_deref() == Some("dialog")
         });
         let layers: Vec<u32> = layers.map(|(node, _)| *node).collect();
         // As the host itself fades what it paints, so that a disabled control is faint too.
@@ -354,21 +290,9 @@ impl Uniform {
 
     /// Give the reader the files of new pictures, and forget those that no image names.
     fn follow_pictures<C: Calls>(&mut self, host: &Host<C>, fresh: bool) -> bool {
-        let given = &mut *self.files.0.lock().unwrap();
         let named = host.companion().nodes.values();
         let named: HashSet<&str> = named.filter_map(|m| m.image_source.as_deref()).collect();
-        let (reader, new) = (&mut self.reader, &mut given.new);
-        given.files.retain(|source, file| {
-            if !named.contains(source.as_str()) {
-                reader.forget(source);
-                return false;
-            }
-            if fresh || new.contains(source) {
-                reader.picture(source, file.size, file.clone());
-            }
-            true
-        });
-        !std::mem::take(new).is_empty()
+        self.files.follow(&mut self.reader, &named, fresh)
     }
 }
 

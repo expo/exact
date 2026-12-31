@@ -15,7 +15,7 @@ use std::ffi::c_void;
 use std::io::Read;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::time::Duration;
 #[cfg(all(test, feature = "ibex-carrier"))]
 use std::{
@@ -40,7 +40,8 @@ pub(crate) type Control = unsafe extern "C" fn(*mut c_void, bool);
 
 /// Only the sender of a background wake has no callbacks for app files.
 #[cfg(any(exact_app_upload, exact_app_download, test))]
-const NO_WAKE_FILES: &str = "A background task cannot send or save an app file. Do this transfer while the app is in the foreground";
+const NO_WAKE_FILES: &str =
+    "A background task cannot send or save an app file. Do this transfer while the app is in the foreground";
 
 #[derive(Clone)]
 pub(crate) struct Sender<C> {
@@ -118,7 +119,7 @@ unsafe extern "C" fn event(
         1 => {
             return bytes
                 .chunks(64 * 1024)
-                .all(|chunk| (*events).send(Message::Chunk(chunk.to_vec())).is_ok());
+                .all(|chunk| (*events).send(Message::Chunk(chunk.to_vec())).is_ok())
         }
         2 => Message::End(Ok(())),
         _ => Message::End(Err(text())),
@@ -154,12 +155,10 @@ fn joined_cookies_arrive_as_the_fields_the_server_sent() {
     assert!(sender.join().unwrap());
     let expected = sent.map(|cookie| ("Set-Cookie", cookie));
     let expected = expected.into_iter().chain([("X-List", "a=1, b=2")]);
-    assert!(
-        headers
-            .iter()
-            .map(|(n, v)| (n.as_str(), v.as_str()))
-            .eq(expected)
-    );
+    assert!(headers
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .eq(expected));
     let size = headers.iter().map(|(n, v)| n.len() + v.len());
     assert_eq!(bytes, 3 + size.sum::<usize>());
 }

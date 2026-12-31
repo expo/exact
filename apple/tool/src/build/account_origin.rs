@@ -151,6 +151,7 @@ pub struct Account {
     pub(super) record: String,
     /// The app can open a second window, so its windows share one origin (LLP 1172.009.001).
     pub windows: bool,
+    pub observes_locale: bool,
 }
 
 pub const ACCOUNT_SIGNING_REMEDY: &str =
@@ -224,6 +225,7 @@ pub(super) fn select_for(
         record: record(&auth, &contract::kept_secret_names(dir))?,
         callback: auth.callback,
         windows: false,
+        observes_locale: observes_locale(plan.plan()),
     }))
 }
 
@@ -264,6 +266,39 @@ fn hooks(record: &str, windows: bool, header: &mut String, ios: bool) -> String 
         ONE_WINDOW,
         "      mount: { _ in 0 },\n      view: { _ in nil },\n",
     )
+}
+
+// Without a strings table both language fields follow the device locale.
+// Reading either needs notifications even without the regional formatter.
+fn observes_locale(plan: &exact_plan::Plan) -> bool {
+    crate::selection::reads_region(plan)
+        || plan.resources.iter().any(|row| {
+            plan.str(row.source) == exact_origin_state::time::SOURCE
+                && ["locale", "resolvedLocale"]
+                    .iter()
+                    .any(|name| plan.field_index(row.ty, name).is_some())
+        })
+}
+
+pub(super) fn link_wall_clock(plan: &exact_plan::Plan, header: &mut String, swift: &mut String) {
+    if crate::selection::reads_wall_clock(plan) {
+        wall_clock::ios_account(header, swift, observes_locale(plan));
+    }
+}
+
+#[cfg(test)]
+pub(super) fn assert_wall_clock_links(plan: &exact_plan::Plan, expected: bool, locale: bool) {
+    let (mut header, mut swift) = Default::default();
+    link_wall_clock(plan, &mut header, &mut swift);
+    let entry = "exact_account_view_refresh_wall_clock";
+    assert_eq!(header.contains(entry), expected);
+    assert_eq!(swift.contains(entry), expected);
+    assert_eq!(swift.contains("sceneDidBecomeActive"), expected);
+    assert_eq!(swift.contains("observeWallClock"), expected);
+    assert_eq!(
+        swift.contains("NSLocale.currentLocaleDidChangeNotification"),
+        locale
+    );
 }
 
 /// The account product's scene, its view entries and its Swift host, in place of the origin

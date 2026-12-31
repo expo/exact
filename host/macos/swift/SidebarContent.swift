@@ -172,10 +172,15 @@ private final class SidebarContent: NSView {
   }
 }
 
+@MainActor private func sidebarContent(_ edge: NSSplitViewItem) -> SidebarContent? {
+  let root: NSView = edge.viewController.view
+  return root as? SidebarContent ?? root.subviews.first as? SidebarContent
+}
+
 @MainActor func sidebarHitRoot(_ host: SessionView, _ point: NSPoint) -> NSView? {
   guard let sidebar = host.window?.contentViewController as? MacTabSidebar,
     let edge = sidebar.splitViewItems.first, !edge.isCollapsed,
-    let content = edge.viewController.view as? SidebarContent
+    let content = sidebarContent(edge)
   else { return nil }
   return content.pane(at: point)
 }
@@ -191,14 +196,14 @@ private final class SidebarContent: NSView {
 @MainActor func mountSidebarContent(
   _ edge: NSSplitViewItem, _ host: SessionView, _ scene: Snapshot, _ bar: UInt32?
 ) {
-  guard let content = edge.viewController.view as? SidebarContent else { return }
+  guard let content = sidebarContent(edge) else { return }
   content.sync(host, scene, bar)
   updateSidebarVisibility(host)
 }
 
 @MainActor func resizeSidebarContent(_ host: SessionView, _ scene: Snapshot) {
   guard let sidebar = host.window?.contentViewController as? MacTabSidebar,
-    let content = sidebar.splitViewItems.first?.viewController.view as? SidebarContent
+    let edge = sidebar.splitViewItems.first, let content = sidebarContent(edge)
   else { return }
   content.resize(scene)
 }
@@ -206,7 +211,7 @@ private final class SidebarContent: NSView {
 @MainActor func updateSidebarVisibility(_ host: SessionView) {
   guard let sidebar = host.window?.contentViewController as? MacTabSidebar,
     let edge = sidebar.splitViewItems.first,
-    let content = edge.viewController.view as? SidebarContent
+    let content = sidebarContent(edge)
   else { return }
   if edge.isCollapsed, let responder = host.window?.firstResponder as? NSView,
     responder.isDescendant(of: content)

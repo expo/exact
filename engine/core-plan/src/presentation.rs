@@ -497,6 +497,13 @@ pub fn refuses_condition(plan: &Plan, site: crate::AdmissionSite) -> bool {
         && !scalar_choice::<ROTATION_GUARDS>(plan, plan.node(node).arm, &b, true, false)
 }
 
+pub fn uikit_carries(plan: &Plan, binding: &BindingsRow) -> bool {
+    if binding.is_style(StyleId::Transition) {
+        return transition_supported(plan, binding, AdmissionHost::UIKit, css_declaration);
+    }
+    carries(plan, binding)
+}
+
 pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
     binding.kind == BindingKind::Style
         && (binding.id == StyleId::Scale as u16
@@ -585,6 +592,9 @@ pub(crate) fn transition_supported(
 ) -> bool {
     let mut policy = Presentation::default();
     let valid = if binding.id == StyleId::Transition as u16 {
+        if names(plan, binding, |p| p == Property::Visibility) {
+            return false;
+        }
         policy.css(plan, binding, parse, host != AdmissionHost::AppKit)
     } else {
         policy.style(plan, binding, None)
@@ -696,14 +706,7 @@ pub fn grouped_row(b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
-/// Whether `b` can say no more than that root tabs may be a sidebar. A host without one draws the
-/// row where it is written.
-pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
-    b.is_prop(PropId::ToolbarPlacement)
-        && crate::literal_values(plan, b).is_some_and(|all| {
-            (all.iter()).all(|v| matches!(v.as_str(), Some("" | "sidebar-adaptable")))
-        })
-}
+pub use literals::optional_sidebar;
 
 fn generated_delete(plan: &Plan, b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::SwipeTrailing) && swipe_group(plan, b).is_none()

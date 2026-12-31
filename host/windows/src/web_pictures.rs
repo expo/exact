@@ -159,7 +159,7 @@ pub(crate) fn open(
                         let shown = Shown {
                             picture,
                             natural,
-                            most: None,
+                            limit: None,
                         };
                         kept.lock()
                             .unwrap()
@@ -224,7 +224,7 @@ pub(crate) fn open(
             let decoded = bytes.map(|file| {
                 let shown = shown(file.clone(), kind, &codec, &detail.cover(&key, false))?;
                 // The resource already holds the file that a source answered.
-                let file = (shown.most.is_some() && !answered).then_some(file);
+                let file = (shown.limit.is_some() && !answered).then_some(file);
                 Ok::<_, String>(State::Ready(shown, true, file))
             });
             let state = match decoded {
@@ -253,7 +253,7 @@ pub(crate) fn open(
                         (Some((_, State::Loading(Some(mut shown)))), State::Failed(_))
                             if !shown.picture.pixels.is_empty() =>
                         {
-                            shown.most = None;
+                            shown.limit = None;
                             State::Ready(shown, false, None)
                         }
                         (_, state) => state,
@@ -301,7 +301,7 @@ mod tests {
                 pixels: vec![0; 1024 * height as usize],
             },
             natural: (4096., 4. * height as f32),
-            most: (file != 0).then_some((4096, 4 * height)),
+            limit: (file != 0).then_some(crate::detail::Limit::Pixels((4096, 4 * height))),
             #[cfg(all(windows, feature = "uniform"))]
             file: None,
         };

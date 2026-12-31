@@ -10,6 +10,8 @@ mod events;
 mod fields;
 #[path = "admit/iframes.rs"]
 mod iframes;
+#[path = "admit/menus.rs"]
+mod menus;
 #[path = "admit/motion.rs"]
 mod motion;
 
@@ -78,6 +80,33 @@ fn a_grading_button_keeps_its_two_captions() {
 "#,
     );
     assert_eq!(refused(&p), "");
+}
+
+#[test]
+fn styled_radios_keep_their_group() {
+    let palette = plan(
+        r#"component App:
+  state tool = "Pen"
+  action choose(name: string):
+    tool = name
+  view:
+    row role="radiogroup" aria-label="Tool":
+      for label in ["Pen", "Line"] key=label:
+        button background-color="transparent" role="radio" aria-label=label aria-checked=(tool == label) press=choose(label):
+          text label
+"#,
+    );
+    assert_eq!(admit(&palette, &App::default()).unwrap(), Runner::Plain);
+
+    for row in [
+        r#"row role="group" appearance="none""#,
+        r#"row role="radiogroup" appearance="auto""#,
+    ] {
+        assert!(
+            refused(&view(row)).contains("does not draw `appearance`"),
+            "{row}"
+        );
+    }
 }
 
 #[test]
@@ -158,6 +187,9 @@ fn a_text_app_with_a_translation_uses_the_standard_program() {
 fn a_package_round_trips() {
     let (app, plan) = hello();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
+    let header = bytes[32..].split(|&b| b == b'\n').next().unwrap();
+    let header: serde_json::Value = serde_json::from_slice(header).unwrap();
+    assert!(header["art"].get("video").is_none());
     let (read, back, _) = decode(&bytes, Runner::Plain).unwrap();
     assert_eq!((read, back.encode()), (app, plan.encode()));
 }
@@ -210,6 +242,30 @@ fn a_list_of_each_style_is_accepted() {
             "list listStyle=\"{style}\" height=90:\n        section:\n          row:\n            text \"Row\""
         ));
         assert_eq!(refused(&list), "", "{style}");
+    }
+}
+
+/// `listStyle="none"` lowers to `appearance: none`.
+#[test]
+fn a_list_can_leave_its_rows_to_the_author() {
+    for list in [
+        "list listStyle=\"none\" gap=8 height=90",
+        "list listStyle=\"none\" virtualized=true estimated-item-height=20 height=90",
+        "list listStyle=\"none\" virtualized=true display=\"flex\" estimated-item-width=20 height=90",
+    ] {
+        let rows = "for i in range(9) key=i:\n          text `${i}` width=20 height=20";
+        let page = view(&format!("{list}:\n        {rows}"));
+        assert_eq!(refused(&page), "", "{list}");
+        assert_eq!(
+            admit(&page, &App::default()).unwrap(),
+            Runner::Plain,
+            "{list}"
+        );
+    }
+    for other in ["column appearance=\"none\"", "row appearance=\"none\""] {
+        let refusals = admit(&view(other), &App::default()).unwrap_err();
+        assert!(refusals[0].message.contains("does not draw `appearance`"));
+        assert_eq!(refusals[0].sites.len(), 1, "{other}");
     }
 }
 
@@ -318,15 +374,24 @@ fn a_sidebar_for_another_host_is_admitted() {
     };
     assert_eq!(refused(&row("tablist", "sidebar-adaptable")), "");
     assert!(refused(&row("toolbar", "bottom")).contains("ToolbarPlacement"));
+
+    // The compiler shares the literal between the two bindings.
+    let aside = r#"aside toolbarPlacement="sidebar""#;
+    let one = view(aside);
+    let mixed = view(&format!(
+        "{aside}\n      column toolbarPlacement=\"sidebar\""
+    ));
+    let root = tempfile::tempdir().unwrap();
+    let linux = |p: &Plan| exact_linux_api::describe(root.path(), p, false).map(drop);
+    assert_eq!(refused(&one), "");
+    linux(&one).unwrap();
+    assert!(refused(&mixed).contains("ToolbarPlacement"));
+    assert!(linux(&mixed).unwrap_err().contains("toolbarPlacement"));
 }
 
 #[test]
 fn seeded_what_the_window_does_not_perform_is_refused() {
     for (body, reason) in [
-        (
-            "text \"a\" text-transform=\"uppercase\"",
-            "`text-transform`",
-        ),
         // Decoration reaches only the text it is written on.
         (
             "column text-decoration-line=\"underline\"",
@@ -414,6 +479,18 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         r#""ui-monospace, monospace""#,
     ] {
         assert!(family(value).contains("generic font"), "{value}");
+    }
+}
+
+#[test]
+fn seeded_text_transform_is_admitted() {
+    for transform in ["none", "uppercase", "lowercase", "capitalize"] {
+        for body in [
+            format!("text \"Straße\" text-transform=\"{transform}\""),
+            format!("column text-transform=\"{transform}\":\n        button \"Straße\""),
+        ] {
+            assert_eq!(refused(&view(&body)), "", "{body}");
+        }
     }
 }
 
@@ -710,11 +787,21 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
     ] {
         assert_eq!(runner(call), Runner::Standard, "{call}");
     }
-    let row = using("scrollIntoView(\"rows\", 4, block=\"nearest\")");
-    assert_eq!(
-        row,
-        "Windows does not run `scrollIntoView` with these arguments yet."
-    );
+    // Only the standard program looks up a row by its key.
+    for (call, runner) in [
+        ("scrollIntoView(\"rows\")", Runner::Plain),
+        ("scrollIntoView(\"rows\", 4)", Runner::Standard),
+    ] {
+        let page = format!("component App:\n  action go:\n    {call}\n  view:\n    column:\n      button press=go:\n        text \"Go\"\n      list virtualized=true id=\"rows\" height=80:\n        for i in range(9) key=i:\n          text `${{i}}` height=20\n");
+        let page = plan(&page);
+        assert_eq!(admit(&page, &App::default()).unwrap(), runner, "{call}");
+    }
+    for call in [
+        "scrollIntoView(\"rows\", 4)",
+        "scrollIntoView(\"rows\", 4, block=\"nearest\", offset=8)",
+    ] {
+        assert_eq!(using(call), "", "{call}");
+    }
     let then = "scrollIntoView(\"a\", then=seen)\n  action seen(result: string):\n    focus(\"a\")";
     assert_eq!(
         using(then),
@@ -1079,11 +1166,11 @@ fn seeded_a_hint_is_text_that_a_button_names() {
         (&format!("{text} tabindex=0"), "`tabindex`"),
         (
             &format!("{text}\n      text \"Other\" id=\"other\" popover=\"hint\""),
-            "only as the menu of a button",
+            "a popover only as a menu",
         ),
         (
             &format!("{text}\n      button \"Icon\" -exact-menu=\"status\" popovertarget=\"tip\""),
-            "only as the menu of a button",
+            "a popover only as a menu",
         ),
     ] {
         let refused = refused(&page(hint));
@@ -1173,81 +1260,6 @@ fn seeded_only_a_get_or_a_post_loads_a_page() {
     );
 }
 
-/// A popover that is not a menu of the notification area would never open.
-#[test]
-fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
-    const PAGE: &str = r#"component App:
-  action hide:
-    hideWindow()
-  view:
-    column -exact-menu-remove="status-quit":
-      button -exact-menu="status" aria-label="Tools" title="Tools" popovertarget="tools" press=hide:
-        image "symbol:star"
-      column id="tools" popover="auto" role="menu":
-        button press=hide popovertarget="tools" popovertargetaction="hide":
-          text "Hide"
-        hr
-"#;
-    let app = App::default();
-    let accepted = plan(PAGE);
-    assert_eq!(admit(&accepted, &app).unwrap(), Runner::Standard);
-    // A second start has to find the hidden window.
-    assert!(keeps(&app, &accepted));
-    for (from, to, reason) in [
-        ("\"status\" aria", "\"file\" aria", "only for a button with"),
-        ("-exact-menu=\"status\" ", "", "only for a button with"),
-        (
-            "popovertarget=\"tools\" press",
-            "press",
-            "opens a popover only as the menu",
-        ),
-        (
-            "role=\"menu\"",
-            "role=\"dialog\"",
-            "opens a popover only as the menu",
-        ),
-        (
-            "popovertarget=\"tools\" popovertargetaction=\"hide\"",
-            "popovertarget=\"tools\"",
-            "opens a popover only as the menu",
-        ),
-    ] {
-        assert!(PAGE.contains(from), "{from}");
-        let message = refused(&plan(&PAGE.replace(from, to)));
-        assert!(message.contains(reason), "{to}: {message}");
-    }
-}
-
-/// The plain program has no menu bar, and no program receives the Windows key.
-#[test]
-fn seeded_a_menu_bar_needs_the_standard_program_and_keys_that_windows_sends() {
-    let app = App::default();
-    let page = |attributes: &str| {
-        let source = format!(
-            "component App:\n  state n = 0\n  action go:\n    n = 1\n  view:\n    column -exact-menu-keys=\"close-window=none\":\n      button \"Go\" {attributes} press=go\n"
-        );
-        plan(&source)
-    };
-    for (attributes, runner) in [
-        ("", Runner::Plain),
-        ("-exact-menu=\"file separator\"", Runner::Standard),
-        ("-exact-menu=\"menu(Tools)\"", Runner::Standard),
-        ("aria-keyshortcuts=\"Meta+S Control+S\"", Runner::Standard),
-        ("aria-keyshortcuts=\"Alt+ArrowLeft\"", Runner::Standard),
-    ] {
-        assert_eq!(admit(&page(attributes), &app).unwrap(), runner);
-    }
-    for keys in [
-        "\"Meta+S\"",
-        "\"Alt+S\"",
-        "\"F10\"",
-        "(n == 0 ? \"Control+S\" : \"Meta+S\")",
-    ] {
-        let message = refused(&page(&format!("aria-keyshortcuts={keys}")));
-        assert!(message.contains("Write `Mod`"), "{message}");
-    }
-}
-
 #[test]
 fn only_an_app_with_a_stream_needs_the_streams_program() {
     let feed = |header: &str| {
@@ -1320,5 +1332,59 @@ fn windows_accepts_room_between_lines() {
     for height in ["calc(1lh + 4px)", "-exact-gap(4px)"] {
         let p = view(&format!("text \"one\" line-height=\"{height}\""));
         assert_eq!(refused(&p), "");
+    }
+}
+
+#[test]
+fn cursor_selects_the_standard_window() {
+    let page = view(r#"box cursor="crosshair" width=100 height=100"#);
+    let bytes = encode(&App::default(), &page, &Art::default()).unwrap();
+    assert!(decode(&bytes, Runner::Standard).is_ok());
+    assert!(decode(&bytes, Runner::Plain).is_err());
+    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
+    let page = plan(
+        r#"component App:
+  state shape = "move"
+  view:
+    box cursor=shape
+"#,
+    );
+    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
+    assert!(refused(&view(r#"input value="" aria-label="Name" cursor="move""#)).contains("cursor"));
+}
+
+#[test]
+fn cursor_needs_a_window_target() {
+    let targets = [
+        r#"iframe "terms.html" sandbox="" cursor="move""#,
+        "text:\n        text \"run\" cursor=\"move\"",
+    ];
+    let reason = "pointer target for `cursor`";
+    let mut app = App::default();
+    app.uniform = true;
+    let uniform = admit(&view(r#"box cursor="move""#), &app)
+        .err()
+        .unwrap_or_default()
+        .iter()
+        .any(|r| r.message.contains(reason));
+    assert_eq!(
+        (
+            targets.map(|body| refused(&view(body)).contains(reason)),
+            uniform
+        ),
+        ([true; 2], true)
+    );
+}
+
+#[test]
+fn seeded_cursor_rejects_an_unknown_literal_or_choice_in_a_package() {
+    for value in [r#""move""#, r#"(edge ? "move" : "text")"#] {
+        let mut p = plan(&format!(
+            "component App:\n  state edge = false\n  view:\n    box cursor={value}\n"
+        ));
+        assert_eq!(refused(&p), "");
+        let index = p.strings.iter().position(|s| s == "move").unwrap();
+        p.strings.set(index, "bad");
+        assert!(refused(&p).contains("cursor"), "{value}");
     }
 }

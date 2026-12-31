@@ -1,11 +1,12 @@
 use crate::{
-    Error, abi, json, runtime,
-    slab::{ERR_TABLE, Row, Rows, RowsIter},
+    abi, json, runtime,
+    slab::{Row, Rows, RowsIter, ERR_TABLE},
+    Error,
 };
 use core::marker::PhantomData;
 use exact_slab::{
-    FLAG_ASCII_ONLY, Header, MAX_IBSL_BYTES, SLAB_DIR_ENTRY_BYTES, SLAB_HEADER_BYTES, SlabBuilder,
-    WASM_MAX_BYTES, WordsRowSink, align8, write_header, zero_tail,
+    align8, write_header, zero_tail, Header, SlabBuilder, WordsRowSink, FLAG_ASCII_ONLY,
+    MAX_IBSL_BYTES, SLAB_DIR_ENTRY_BYTES, SLAB_HEADER_BYTES, WASM_MAX_BYTES,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::ops::Deref;

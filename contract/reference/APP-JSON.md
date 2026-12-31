@@ -742,11 +742,13 @@ Run `exact check ios` with the [TypeScript tools](../../docs/site/pages/start.md
 
 The handler can also post the share and show the server's answer, so that the reader stays in the sending app. Declare the server and the secret in `share.ts` and return `send` with one request. The extension posts it and calls the function again with the answer.
 
+For example, in an app with [records per account](../../docs/site/pages/sign-in.md#keep-records-per-account) and `"secret": "auth.access_token"` in `auth`, this handler turns `Puzzle 2026-12-30 0:39` into `{"puzzleDate":"2026-12-30","timeAsSeconds":39}`. Map `params.text` to `score` as above.
+
 ```ts
 import type { ShareAnswer, ShareReply } from "./app.contract";
 
 export const grants = `net.fetch https://league.example
-secret.keep session`;
+secret.keep auth.access_token`;
 
 export function submitShared(share: { score: string }, answer: ShareAnswer | null): ShareReply {
   if (answer) {
@@ -754,17 +756,17 @@ export function submitShared(share: { score: string }, answer: ShareAnswer | nul
     const { rank, of } = JSON.parse(answer.body);
     return { outcome: "done", message: `Ranked ${rank} of ${of}` };
   }
-  const time = /^Puzzle (\d+):([0-5]\d)(?: |$)/.exec(share.score);
+  const time = /^Puzzle (\d{4}-\d{2}-\d{2}) (\d+):([0-5]\d)$/.exec(share.score);
   if (!time) return { outcome: "refused", message: "That isn't a puzzle result." };
   return {
     outcome: "send",
     request: {
       url: "https://league.example/scores",
       headers: [
-        { name: "authorization", value: "Bearer {secret:session}" },
+        { name: "authorization", value: "Bearer {secret:auth.access_token}" },
         { name: "content-type", value: "application/json" },
       ],
-      body: JSON.stringify({ seconds: Number(time[1]) * 60 + Number(time[2]) }),
+      body: JSON.stringify({ puzzleDate: time[1], timeAsSeconds: Number(time[2]) * 60 + Number(time[3]) }),
     },
   };
 }
@@ -773,9 +775,11 @@ export function submitShared(share: { score: string }, answer: ShareAnswer | nul
 - **Grants.** Name each origin in full with `net.fetch`, and each secret with `secret.keep` and no [user presence](#require-user-presence). `share.ts` takes no other grants.
 - **Secrets.** `{secret:session}` in a header value stands for the kept secret. The extension fills it in from the app's Keychain, and the function never sees it. With the app's own [`auth`](#oauth-clients), name `auth.secret`, such as `secret.keep auth.access_token` and `Bearer {secret:auth.access_token}`. The extension then sends the token of the person who is signed in. A login [to two APIs](../../docs/site/pages/sign-in.md#sign-in-to-two-apis-on-apple-hosts) sends each API its own token. A secret that a local Swift module keeps is a generic password with the service `<bundle-id>/exact.secrets` and the secret's name as its account. On a device, the provisioning profile of `<bundle-id>.share` must allow the keychain groups in `share-entitlements.plist`.
 - **The request** is a `POST` that carries no stored cookies. The request and the answer hold at most 64 KiB each. A redirect is not followed, so its 3xx status is the answer. Without a `content-type` header the body is sent as plain text.
-- **One request per share.** A second `send` counts as `open`.
+- **One `send` per share.** A second `send` counts as `open`. For the app’s `auth.secret`, the extension can refresh once. If the access token has expired, it refreshes before posting. If the server answers 401 first, it refreshes and repeats the same POST once. If the app is already refreshing, the extension waits for the new token. If the app’s request fails and the player is still signed in with the same token, the extension can make its own attempt. No refresh token enters `share.ts`.
 
-The share goes to the inbox as with `open` when the secret is missing, nobody is signed in, the token has expired, the server cannot be reached or the answer does not arrive within the 10 seconds. The server may still have accepted a request whose answer was lost, so accept the same share twice. The extension cannot refresh an expired token. Return `open` for a 401 and refresh it in the app.
+The handler, refresh and POSTs share one 10-second limit. A missing secret, a change of login, an unavailable or refused refresh, a 401 after refresh, a network error or a timeout sends the original text to the inbox. Return `open` for a 401 from a secret you manage yourself.
+
+Make duplicate submissions safe. The server can accept a score even if the answer never reaches the sheet. For example, submitting the same time for the same player and puzzle date twice can return the same rank.
 
 ### Background tasks on iOS
 
@@ -1032,7 +1036,7 @@ Contract accepts these standard package streams.
 - [`callEvents`](../../modules/PACKAGES.md#exactcalls) from `@exact/calls` in standalone iOS apps without collections or Canvas drawers in `data/`.
 - [`pushEvents`](../../modules/PACKAGES.md#push-on-android) from `@exact/notifications` in standalone Android apps without collections and on the [web](../../modules/PACKAGES.md#web-push).
 - [`notificationshow`](../../modules/PACKAGES.md#hear-that-a-reminder-appeared) from `@exact/notifications` on the web and in standalone iOS and macOS apps without collections. Write it as an attribute of the root component's outermost node. On iOS and macOS, the app must also call `scheduleLocal`. On iOS, also omit Canvas drawers in `data/`.
-- [`notificationclick`](../../modules/PACKAGES.md#hear-a-reminder-tap) from `@exact/notifications` on the web, in standalone Android apps and in standalone iOS and macOS apps without collections. Write it as an attribute of the root component's outermost node, and call `scheduleLocal` in the same app. On iOS, also omit Canvas drawers in `data/`.
+- [`notificationclick`](../../modules/PACKAGES.md#hear-a-reminder-tap) from `@exact/notifications` on the web, in Linux apps, in standalone Android apps and in standalone iOS and macOS apps without collections. Write it as an attribute of the root component's outermost node, and call `scheduleLocal` in the same app. On iOS, also omit Canvas drawers in `data/`.
 
 Contract refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
 
@@ -1055,7 +1059,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording`, the latest-value stream `audioLevel` and all three video recording operations. For live samples on standalone iOS, macOS, Android and the web, see [`local/microphone`](../../modules/AUTHORING.md#hear-the-microphone). |
 | `net.dns-sd` | `@exact/local-network` | The `nearbyServices` stream. Write a grant for each service type, such as `net.dns-sd _example._tcp` |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
-| `notifications.deliver` | `@exact/notifications` | `scheduleLocal` (iOS, macOS, Android, Linux and the web), `cancelLocal` (iOS, macOS, Android and Linux), `notificationStatus` and `requestNotificationPermission` (iOS, macOS, Android and the web), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web), `notificationshow` (iOS, macOS and the web), `notificationclick` (iOS, macOS, Android and the web) and the `actions` stream (unavailable in Contract) |
+| `notifications.deliver` | `@exact/notifications` | `scheduleLocal` (iOS, macOS, Android, Linux and the web), `cancelLocal` (iOS, macOS, Android and Linux), `notificationStatus` and `requestNotificationPermission` (iOS, macOS, Android and the web), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web), `notificationshow` (iOS, macOS and the web), `notificationclick` (iOS, macOS, Android, Linux and the web) and the `actions` stream (unavailable in Contract) |
 | `notifications.push` | `@exact/notifications` | `pushSubscription`, `subscribePush` and `unsubscribePush` (iOS, Android and the web), the `pushEvents` stream (Android and the web) and the `silentPush` stream (unavailable in Contract). On Android, the three calls and `pushEvents` require `google-services.json`, and on the web the three calls require `config["@exact/notifications"]["web.vapidPublicKey"]`. |
 | `passkeys` | `@exact/passkeys` | `create`, `get`, `isSupported` and `getClientCapabilities` (iOS and macOS also need `config["@exact/passkeys"]["passkeys.rpId"]`) |
 | `photos.library` | `@exact/photos` | `queryLibrary` and `openPhoto`; picking photos (`pickMedia`) needs no grant |
@@ -1519,7 +1523,7 @@ When you reopen a [named window](../../docs/site/pages/windows.md#window-size-an
 
 Exact saves the main window's frame only with `host.macos.workspace`. It saves no frame for an unnamed window.
 
-Separately, macOS can [reopen windows at their last position and size](../../docs/site/pages/platforms/macos.md#what-a-relaunch-opens) in a standalone app with [`restore` state](../../docs/site/pages/data.md#keep-a-value-with-its-window) and without Exact's sign-in. This applies to the main window and any unnamed windows. A local `collection` has only the main window.
+Separately, macOS can [reopen windows at their last position and size](../../docs/site/pages/platforms/macos.md#what-a-relaunch-opens) in a standalone app with [`restore` state](../../docs/site/pages/data.md#keep-a-value-with-its-window). This applies to the main window and any unnamed windows. A local `collection` has only the main window.
 
 ### macOS window appearance
 

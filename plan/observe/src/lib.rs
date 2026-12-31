@@ -135,14 +135,19 @@ fn shape_prefix(plan: &Plan, ty: TypesId) -> Option<String> {
     Some(prefix)
 }
 
-/// The text a host keeps for a persisted value of type `ty`: `None` when it is too long.
-pub fn save(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
+fn encode_saved(plan: &Plan, ty: TypesId, value: &Value) -> String {
     let prefix = shape_prefix(plan, ty);
     let mut text = prefix.clone().unwrap_or_default();
     encode(value, &mut text);
     if prefix.is_some() {
         text.push(']');
     }
+    text
+}
+
+/// The text a host keeps for a persisted value of type `ty`: `None` when it is too long.
+pub fn save(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
+    let text = encode_saved(plan, ty, value);
     (text.len() <= PERSIST_LIMIT).then_some(text)
 }
 
@@ -152,11 +157,7 @@ pub fn not_saved(name: &str) -> String {
     format!("Exact did not save {name}. The next start reads the last saved value. Keep its JSON within {limit} KiB.")
 }
 
-/// The value in kept text: `None` when any part of it no longer fits `ty`.
-pub fn restore(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
-    if text.len() > PERSIST_LIMIT {
-        return None;
-    }
+fn restore_inner(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
     let text = match shape_prefix(plan, ty) {
         Some(prefix) => text.strip_prefix(prefix.as_bytes())?.strip_suffix(b"]")?,
         None => text,
@@ -164,13 +165,18 @@ pub fn restore(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
     decode(plan, ty, text).filter(|value| value.conforms(plan, ty))
 }
 
+/// The value in kept text: `None` when any part of it no longer fits `ty`.
+pub fn restore(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
+    if text.len() > PERSIST_LIMIT {
+        return None;
+    }
+    restore_inner(plan, ty, text)
+}
+
 /// The most entries that an app saves for one widget.
 const WIDGET_ENTRIES: usize = 100;
 
-/// The values that a widget shows (LLP 1126.000 D8): a line for each entry of `value`, in the order
-/// of their dates, with the date and the props, of type `ty`, as [`save`] writes them. `None` when
-/// they are too many or too long, or a text is none that its type allows.
-pub fn save_entries(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
+fn format_entries(plan: &Plan, ty: TypesId, value: &Value, bounded: bool) -> Option<String> {
     let Value::List(rows) = value else {
         return None;
     };
@@ -183,7 +189,14 @@ pub fn save_entries(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
         let (Value::Number(date), props) = (&values[1 - props], &values[props]) else {
             return None;
         };
-        let line = save(plan, ty, props).filter(|_| props.conforms(plan, ty))?;
+        if !props.conforms(plan, ty) {
+            return None;
+        }
+        let line = if bounded {
+            save(plan, ty, props)?
+        } else {
+            encode_saved(plan, ty, props)
+        };
         entries.push((*date, line));
     }
     entries.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -191,7 +204,23 @@ pub fn save_entries(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
     for (date, line) in &entries {
         let _ = writeln!(text, "{date} {line}");
     }
-    (entries.len() <= WIDGET_ENTRIES && text.len() <= PERSIST_LIMIT).then_some(text)
+    if bounded && (entries.len() > WIDGET_ENTRIES || text.len() > PERSIST_LIMIT) {
+        return None;
+    }
+    Some(text)
+}
+
+/// The values that a widget shows (LLP 1126.000 D8): a line for each entry of `value`, in the order
+/// of their dates, with the date and the props, of type `ty`, as [`save`] writes them. `None` when
+/// they are too many or too long, or a text is none that its type allows.
+pub fn save_entries(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
+    format_entries(plan, ty, value, true)
+}
+
+/// [`save_entries`] without its limits, for the entries that compiled app code returns inside the
+/// widget extension, which nobody saves.
+pub fn save_entries_unbounded(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
+    format_entries(plan, ty, value, false)
 }
 
 /// The state of a widget's plan that holds its props.
@@ -202,10 +231,10 @@ pub fn snapshot_slot(plan: &Plan) -> Result<SlotsId, String> {
 }
 
 /// The [`snapshot_slot`] of a widget's plan, and its value in `text`, one entry that
-/// [`save_entries`] wrote. Those of another version of the app can have another shape.
+/// [`save_entries`] or [`save_entries_unbounded`] wrote. Those of another version of the app can have another shape.
 pub fn restore_snapshot(plan: &Plan, text: &[u8]) -> Result<(SlotsId, Value), String> {
     let id = snapshot_slot(plan)?;
-    let value = restore(plan, plan.slot(id).ty, text);
+    let value = restore_inner(plan, plan.slot(id).ty, text);
     Ok((id, value.ok_or("the saved props have another shape")?))
 }
 

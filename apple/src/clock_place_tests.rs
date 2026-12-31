@@ -63,7 +63,7 @@ fn preferred_languages_survive_an_invalid_locale() {
 #[cfg(unix)]
 #[test]
 fn formats_use_the_language_and_the_hours_of_the_device() {
-    use crate::tests::{Measured, presented};
+    use crate::tests::{presented, Measured};
     use exact_core_plan::host_facts::HostFacts;
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../semantics/corpus/localized-formats/formats.contract");
@@ -115,7 +115,7 @@ fn formats_use_the_language_and_the_hours_of_the_device() {
 #[cfg(unix)]
 #[test]
 fn an_ordinary_session_projects_the_account_fixture_clock() {
-    use crate::{Session, tests::Measured};
+    use crate::{tests::Measured, Session};
     use exact_engine_api::Engine;
     use exact_plan::Value;
     let bytes = contract::compile(

@@ -11,7 +11,7 @@ use exact_library_session::{
     background::run_background_task,
     services::{
         clock_sample_from_snapshot, BackgroundBackend, LifeBackend, NativeFileBackend,
-        NativeSecretBackend, ServiceBundle, TimerBackend,
+        NativeSecretBackend, OsTimerBackend, ServiceBundle, TimerBackend,
     },
     BgReply, BgRequest, ClockSample, DynamicEntry, LifeTaskReply, NoNetwork, Replies, ServiceError,
     ServiceReply, Services, Token,
@@ -65,6 +65,22 @@ impl TestClockHub {
             replies: None,
             bg_tasks: BTreeMap::new(),
         }
+    }
+
+    fn take_due(&mut self, now_ms: f64) -> Vec<(u64, u64)> {
+        self.clock.set_now_ms(now_ms);
+        let now_ns = self.clock.mono_ns();
+        let slots = self.queue.take_all_due(now_ns);
+        let mut fired = Vec::with_capacity(slots.len());
+        for slot in slots {
+            if let Some(entry) = self.slots.remove(&slot) {
+                if self.by_opening.get(&(entry.opening, entry.timer_id)) == Some(&slot) {
+                    self.by_opening.remove(&(entry.opening, entry.timer_id));
+                }
+                fired.push((entry.opening, entry.timer_id));
+            }
+        }
+        fired
     }
 }
 
@@ -205,16 +221,7 @@ impl TestServices {
     pub fn advance(&self, now_ms: f64) -> bool {
         let (due_timers, due_bg, replies) = {
             let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-            hub.clock.set_now_ms(now_ms);
-            let now_ns = hub.clock.mono_ns();
-            let slots = hub.queue.take_all_due(now_ns);
-            let mut fired = Vec::with_capacity(slots.len());
-            for slot in slots {
-                if let Some(entry) = hub.slots.remove(&slot) {
-                    hub.by_opening.remove(&(entry.opening, entry.timer_id));
-                    fired.push((entry.opening, entry.timer_id));
-                }
-            }
+            let fired = hub.take_due(now_ms);
             let due_ids: Vec<String> = hub
                 .bg_tasks
                 .iter()
@@ -264,12 +271,14 @@ impl TestServices {
         let assets = Arc::new(DirAssetBackend::new(self.assets_dir.clone()));
         let picker = self.picker.clone();
         let hub = self.hub.clone();
-        let wake = self.wake.clone();
         let _ = run_background_task(
             library,
             move |replies| {
                 ServiceBundle::new(NoNetwork(replies.clone()), replies.clone())
-                    .with_timers(HeadlessTimerBackend { hub, wake })
+                    .with_timers(HeadlessTimerBackend {
+                        hub,
+                        os: OsTimerBackend::new(replies.clone()),
+                    })
                     .with_life(TestLifeBackend::default())
                     .with_secrets(NativeSecretBackend::new(granted))
                     .with_files(NativeFileBackend::new(folders, assets, picker, replies))
@@ -379,23 +388,28 @@ impl TimerBackend for TestTimerBackend {
     }
 }
 
-/// Minimal timer backend for a short headless background task run during `clock +N`: reads the
-/// current driven clock without colliding with the foreground opening's timer queue.
-struct HeadlessTimerBackend {
+/// Timer backend for a short headless background task run during `clock +N`: reads the current
+/// driven clock without colliding with the foreground opening's timer queue, and fires timers via
+/// [`OsTimerBackend`] so background tasks using `sleep`/`timeout` complete instead of hanging.
+struct HeadlessTimerBackend<T = OsTimerBackend> {
     hub: Arc<Mutex<TestClockHub>>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    os: T,
 }
 
-impl TimerBackend for HeadlessTimerBackend {
+impl<T: TimerBackend> TimerBackend for HeadlessTimerBackend<T> {
     fn clock(&mut self) -> ClockSample {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         clock_sample_from_snapshot(hub.clock.snapshot(true))
     }
-    fn set(&mut self, _: u64, _: u64, _: u64, _: Duration) {
-        (self.wake)();
+    fn set(&mut self, opening: u64, call: u64, timer_id: u64, delay: Duration) {
+        self.os.set(opening, call, timer_id, delay);
     }
-    fn clear(&mut self, _: u64, _: u64) {}
-    fn close_opening(&mut self, _: u64) {}
+    fn clear(&mut self, opening: u64, timer_id: u64) {
+        self.os.clear(opening, timer_id);
+    }
+    fn close_opening(&mut self, opening: u64) {
+        self.os.close_opening(opening);
+    }
 }
 
 #[derive(Default)]
@@ -607,4 +621,79 @@ impl BackgroundBackend for TestBackgroundBackend {
 
     fn stop(&mut self, _: Token) {}
     fn close_opening(&mut self, _: u64) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_clock_hub_cleans_up_fired_and_replaced_timers() {
+        let hub = Arc::new(Mutex::new(TestClockHub::new()));
+        let mut backend = TestTimerBackend {
+            hub: hub.clone(),
+            wake: Arc::new(|| {}),
+        };
+        for id in 1..=10u64 {
+            backend.set(1, 1, id, Duration::from_millis(id * 10));
+        }
+        // Replace timer 5 with a later deadline.
+        backend.set(1, 1, 5, Duration::from_millis(120));
+        // Zero-delay timer leaves no entry behind.
+        backend.set(1, 1, 11, Duration::ZERO);
+        {
+            let h = hub.lock().unwrap();
+            assert_eq!(h.slots.len(), 10);
+            assert_eq!(h.by_opening.len(), 10);
+        }
+        // Advance past all timers via the same `TestClockHub::take_due` path used by `advance`.
+        {
+            let mut h = hub.lock().unwrap();
+            let fired = h.take_due(150.0);
+            assert_eq!(fired.len(), 10);
+            assert!(h.slots.is_empty(), "fired timers leaked in slots");
+            assert!(h.by_opening.is_empty(), "fired timers leaked in by_opening");
+            assert!(h.queue.is_empty(), "fired timers leaked in queue");
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingTimer {
+        sets: Vec<(u64, u64, u64, Duration)>,
+        clears: Vec<(u64, u64)>,
+        closed: Vec<u64>,
+    }
+
+    impl TimerBackend for RecordingTimer {
+        fn clock(&mut self) -> ClockSample {
+            unreachable!("HeadlessTimerBackend reads clock from TestClockHub")
+        }
+        fn set(&mut self, opening: u64, call: u64, timer_id: u64, delay: Duration) {
+            self.sets.push((opening, call, timer_id, delay));
+        }
+        fn clear(&mut self, opening: u64, timer_id: u64) {
+            self.clears.push((opening, timer_id));
+        }
+        fn close_opening(&mut self, opening: u64) {
+            self.closed.push(opening);
+        }
+    }
+
+    #[test]
+    fn headless_timer_backend_delegates_timers_and_reads_test_clock() {
+        let hub = Arc::new(Mutex::new(TestClockHub::new()));
+        hub.lock().unwrap().clock.set_now_ms(12_345.0);
+        let mut backend = HeadlessTimerBackend {
+            hub,
+            os: RecordingTimer::default(),
+        };
+        let sample = backend.clock();
+        assert_eq!(sample.wall_secs, 1_700_000_012);
+        backend.set(2, 9, 4, Duration::from_millis(5));
+        backend.clear(2, 4);
+        backend.close_opening(2);
+        assert_eq!(backend.os.sets, vec![(2, 9, 4, Duration::from_millis(5))]);
+        assert_eq!(backend.os.clears, vec![(2, 4)]);
+        assert_eq!(backend.os.closed, vec![2]);
+    }
 }

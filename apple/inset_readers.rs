@@ -1,5 +1,5 @@
 //! One selection for a fixed plan at build time and a reusable host at load time.
-use exact_core_plan::{BindingKey, ComponentCache, Mounts, node_bindings};
+use exact_core_plan::{node_bindings, BindingKey, ComponentCache, Mounts};
 use exact_kernel_style::style::sides::is_padding;
 use exact_plan::bytecode::instructions_of;
 use exact_schema::{NodeType, PropId, StyleId};

@@ -804,3 +804,78 @@ fn a_terminal_that_refreshes_or_reloads_keeps_the_columns_its_pane_asks_for() {
     );
     assert_eq!(columns(&mut reloaded), [280, 744]);
 }
+
+#[test]
+fn split_sources_follow_the_preceding_page_but_shared_elements_stay_in_the_column() {
+    for tab in ["", "tab "] {
+        for (folder_route, column) in [("Folder", 1), ("split Folder width=260", 2)] {
+            let source = format!(
+                r#"routes nav:
+  {tab}home "/" split Home width=260:
+    folder "/folder" {folder_route}:
+      item "/detail" Item
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Home:
+  view:
+    column:
+      link "Folder" id="folder" testId="folder" href="/folder" sharedElement="icon"
+component Folder:
+  view:
+    column navigationSource="folder":
+      link "Item" id="item" testId="item" href="/detail" sharedElement="icon"
+component Item:
+  view:
+    column navigationSource="item":
+      text "Item" testId="icon" sharedElement="icon"
+"#
+            );
+            let h = beside(&source);
+            let entries: Vec<_> = h
+                .scene
+                .entries()
+                .into_iter()
+                .map(|(entry, _)| *entry)
+                .collect();
+            assert_eq!(
+                entries.iter().map(|e| e.column).collect::<Vec<_>>(),
+                [0, 1, column]
+            );
+            let sides = &h.scene.tables().sides;
+            let beneath = |index: usize, named| {
+                crate::routing::source_page(entries[index].visit, &sides.entries, named)
+                    .map(|page| page.node)
+            };
+            assert_eq!(beneath(1, true), Some(entries[0].node));
+            assert_eq!(beneath(2, true), Some(entries[1].node));
+            assert_eq!(beneath(1, false), None);
+            assert_eq!(beneath(2, false), (column == 1).then_some(entries[1].node));
+            #[cfg(exact_native)]
+            {
+                let mut h = h;
+                let folder = h.node("folder");
+                let item = h.node("item");
+                let icon = h.node("icon");
+                let sources = &sides.route_sources;
+                let source = |node: u32| sources.get(&u64::from(node)).map(|(row, _)| row.source);
+                assert_eq!(
+                    source(entries[1].node),
+                    Some(folder),
+                    "{tab}{folder_route} folder"
+                );
+                assert_eq!(
+                    source(entries[2].node),
+                    Some(item),
+                    "{tab}{folder_route} item"
+                );
+                assert_eq!(source(item), None);
+                assert_eq!(
+                    source(icon),
+                    (cfg!(exact_route_flights) && column == 1).then_some(item)
+                );
+            }
+        }
+    }
+}

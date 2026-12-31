@@ -8,9 +8,9 @@ use super::{AppleBackgroundHooks, AppleLifeHooks, AppleServiceConfig};
 use exact_library_session::{LifeEvent, Replies, ServiceError};
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{mpsc, Arc, Mutex};
 
-pub type ExpireCb = unsafe extern "C" fn(*mut c_void, bool);
+pub type ExpireCb = unsafe extern "C" fn(*mut c_void, bool, u64);
 pub type BytesDoneCb = unsafe extern "C" fn(*mut c_void, bool, *const u8, usize);
 
 #[repr(C)]
@@ -185,13 +185,14 @@ pub(crate) unsafe fn access_group_from_c(ptr: *const u8, len: usize) -> Option<S
     slice_to_string(ptr, len)
 }
 
-unsafe extern "C" fn expire_trampoline(ctx: *mut c_void, fire: bool) {
+unsafe extern "C" fn expire_trampoline(ctx: *mut c_void, fire: bool, task_id: u64) {
     if !ctx.is_null() {
-        // SAFETY: `ctx` was allocated by `Box::into_raw(Box::new(on_expire))` and is freed once
-        // either when expiring (`fire == true`) or when the host drops the task (`fire == false`).
-        let cb: Box<Box<dyn FnOnce() + Send>> = Box::from_raw(ctx.cast());
+        // SAFETY: `ctx` was allocated by `Box::into_raw(Box::new(on_expire))` and ownership was
+        // unconditionally transferred to Swift's `ExpireBox`, which invokes this trampoline
+        // strictly once: either when expiring (`fire == true`) or when released (`fire == false`).
+        let cb: Box<Box<dyn FnOnce(u64) + Send>> = Box::from_raw(ctx.cast());
         if fire {
-            cb();
+            cb(task_id);
         }
     }
 }
@@ -484,8 +485,8 @@ pub unsafe fn config_from_swift(
                 let rem = (remaining_ms >= 0).then_some(remaining_ms as u64);
                 Ok((task_id, rem))
             } else {
-                // Swift did not retain `expire_ctx` when `begin_task` returned false.
-                unsafe { drop(Box::from_raw(expire_ctx.cast::<Box<dyn FnOnce() + Send>>())) };
+                // Ownership of `expire_ctx` is always transferred to Swift (`ExpireBox`), which
+                // invokes `expire_trampoline` strictly once even when `begin_task` returns false.
                 Err(ServiceError::new(
                     "E_UNAVAILABLE",
                     "background finish task was refused by the OS",

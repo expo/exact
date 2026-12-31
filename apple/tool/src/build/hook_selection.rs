@@ -51,6 +51,7 @@ impl SwiftHooks {
             self.delete_rows =
                 self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
             sources.swift(self.delete_rows, "swift/DeleteDismissal");
+            sources.swift(self.sidebar_lists(), "panes/SidebarSelection");
             sources.swift(self.sidebar_lists(), "panes/SidebarList");
             self.sidebar_counts = self.sidebar_lists()
                 && (dynamic || exact_core_plan::presentation::has_grouped_counts(plan));
@@ -442,6 +443,7 @@ impl SwiftHooks {
         self.hover_pointer = shared || super::super::hover_look::pointer(plan);
         self.pointer_events = shared || exact_core_plan::pointer_events(plan);
         self.pointer_samples = shared || plan.names_samples();
+        self.touch_facts = shared || plan.reads_touch_facts();
         self.context_events = shared || selection::context_events(plan);
         self.group_opacity = appearance
             || own.config.box_edges

@@ -137,6 +137,21 @@ fn a_nodes_place_follows_the_applied_scenes_order() {
             (&exchanged as *const Revision).cast()
         ));
         assert_eq!(places(h), [1, 2, 3, 0, -1]);
+        // The shift for 9 would put 8 at an occupied but incorrect position.
+        let mut mixed = scene(3, [3, 9]);
+        mixed.nodes.swap(1, 2);
+        assert!(exact_snapshot_apply(h, ptr::from_ref(&mixed).cast()));
+        assert_eq!(places(h), [1, 2, 3, 0, -1]);
+        let empty = Revision {
+            header: Header {
+                revision: 4,
+                roots: 0,
+                ..mixed.header
+            },
+            ..Revision::default()
+        };
+        assert!(exact_snapshot_apply(h, ptr::from_ref(&empty).cast()));
+        assert_eq!(places(h), [-1; 5]);
         exact_snapshot_free(h);
     }
 }
@@ -251,7 +266,7 @@ fn inset_scroll_extent(r: &Revision, inset: f32) -> (f32, f32) {
 #[cfg(exact_native)]
 #[test]
 fn only_inline_content_extends_the_scroll_view() {
-    use exact_scene::{Dialog, Item, Kind, Node, Producer, Tables, flag};
+    use exact_scene::{flag, Dialog, Item, Kind, Node, Producer, Tables};
     let mut tables = Tables {
         roots: vec![1],
         ..Default::default()
@@ -302,7 +317,7 @@ fn only_inline_content_extends_the_scroll_view() {
 
 #[test]
 fn inferred_scroll_extent_stops_at_clipped_content() {
-    use exact_scene::{ClipRect, Item, Kind, Node, Producer, Tables, flag};
+    use exact_scene::{flag, ClipRect, Item, Kind, Node, Producer, Tables};
 
     let mut tables = Tables {
         roots: vec![1],
@@ -354,7 +369,7 @@ fn inferred_scroll_extent_stops_at_clipped_content() {
 
 #[test]
 fn scroll_extent_accounts_for_negative_and_rtl_origins() {
-    use exact_scene::{Item, Kind, Node, Producer, Tables, flag};
+    use exact_scene::{flag, Item, Kind, Node, Producer, Tables};
     let build = |rtl: bool, children: Vec<Node>| {
         let mut t = Tables {
             roots: vec![1],
@@ -995,8 +1010,9 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         let _ = exact_snapshot_order(snap, &mut ord_len);
         assert_eq!(ord_len, 301);
         let mut name_len = 0usize;
-        let _ = exact_snapshot_name(snap, 3, &mut name_len);
+        let name = exact_snapshot_name(snap, 3, &mut name_len);
         assert_eq!(name_len, 1024);
+        assert_eq!(name, exact_snapshot_text(snap, 3, &mut name_len));
         let mut ent_len = 0usize;
         let ent_ptr = exact_snapshot_entries(snap, &mut ent_len);
         let burst_entries = core::slice::from_raw_parts(ent_ptr, ent_len).to_vec();
@@ -1087,11 +1103,9 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
     }
 }
 
-#[test]
-fn structural_order_handles_a_deep_scene_on_a_small_stack() {
+fn chain(depth: u32) -> Revision {
     use exact_scene::*;
-    let depth = 32_768;
-    let revision = Revision {
+    Revision {
         header: Header {
             session: 1,
             generation: 1,
@@ -1113,7 +1127,14 @@ fn structural_order_handles_a_deep_scene_on_a_small_stack() {
             .collect(),
         children: (1..=depth).collect(),
         ..Revision::default()
-    };
+    }
+}
+
+#[test]
+fn structural_order_handles_a_deep_scene_on_a_small_stack() {
+    let depth = 32_768;
+    let mut revision = chain(depth);
+    revision.nodes[0].flags = exact_scene::flag::AUTHOREDINERT;
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(move || unsafe {
@@ -1121,12 +1142,51 @@ fn structural_order_handles_a_deep_scene_on_a_small_stack() {
             assert!(exact_snapshot_apply(snap, ptr::from_ref(&revision).cast()));
             let mut count = 0;
             let ids = exact_snapshot_all(snap, &mut count);
-            assert!(
-                core::slice::from_raw_parts(ids, count)
-                    .iter()
-                    .copied()
-                    .eq(1..=depth)
-            );
+            assert!(core::slice::from_raw_parts(ids, count)
+                .iter()
+                .copied()
+                .eq(1..=depth));
+            assert!(exact_snapshot_inert(snap, depth));
+            exact_snapshot_free(snap);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(exact_native)]
+#[test]
+fn native_coverage_checks_eight_ancestors_then_walks_on_a_small_stack() {
+    use exact_scene::{Covered, Header, Table};
+
+    let depth = 32_768;
+    let mut revision = chain(depth);
+    revision.header.tables |= Header::table_bit(Table::Covered as u32);
+    revision.covered.push(Covered::new(17, 1));
+    // The first and ninth ancestors would share a slot. Give the first
+    // the seventh's slot so a ninth write stays visible.
+    let parent = depth as usize - 2;
+    revision.nodes[parent].node = depth + 1;
+    revision.children[parent] = depth + 1;
+
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || unsafe {
+            let snap = exact_snapshot_create();
+            assert!(exact_snapshot_apply(snap, ptr::from_ref(&revision).cast()));
+            let held = &*snap.cast::<Held>();
+            assert!(held.scene.has_covered());
+            assert!(exact_snapshot_inert(snap, depth));
+            assert_eq!(held.cached_inert(depth - 8), Some(true));
+            assert_eq!(held.cached_inert(depth - 9), None);
+
+            // Reading order excludes inert nodes in one pass down the chain.
+            let live = revision
+                .children
+                .iter()
+                .copied()
+                .filter(|&id| !exact_snapshot_inert(snap, id));
+            assert!(live.eq(held.scene.reading_order()));
             exact_snapshot_free(snap);
         })
         .unwrap()
@@ -1137,7 +1197,7 @@ fn structural_order_handles_a_deep_scene_on_a_small_stack() {
 #[cfg(exact_native)]
 #[test]
 fn grouped_reorder_reads_the_current_card_in_list_coordinates() {
-    use crate::tests::{Measured, presented};
+    use crate::tests::{presented, Measured};
     use exact_scene::{NativeEvent, Reorder};
 
     unsafe extern "C" fn collect(
@@ -1239,14 +1299,13 @@ fn grouped_reorder_reads_the_current_card_in_list_coordinates() {
         Verdict::Accepted
     );
     let list = sync(&mut session, &mut held, &["c", "a:/é"]);
-    assert!(
-        held.scene
-            .tables()
-            .sides
-            .texts
-            .values()
-            .any(|(_, s)| s == "a:/é/end/items/items")
-    );
+    assert!(held
+        .scene
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, s)| s == "a:/é/end/items/items"));
     assert_eq!(
         send(&mut session, list, r#"["a:/é","b","items","items"]"#),
         Verdict::Dropped

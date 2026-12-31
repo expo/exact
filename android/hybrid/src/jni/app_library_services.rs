@@ -3,18 +3,18 @@
 
 use super::raw::{exception_pending, new_byte_array, read_byte_array, throw_refusal};
 use super::{
-    FN_GET_JAVA_VM, FN_GET_METHOD_ID, FN_GET_OBJECT_CLASS, JClass, JInt, JLong, JMethodId, JNI_OK,
-    JNIEnv, JObject, JString, JValue, JavaVM, ScopedEnv, clear_exception, delete_global_ref,
-    delete_local_ref, env_fn, new_global_ref, try_read_jstring,
+    clear_exception, delete_global_ref, delete_local_ref, env_fn, new_global_ref, try_read_jstring,
+    JClass, JInt, JLong, JMethodId, JNIEnv, JObject, JString, JValue, JavaVM, ScopedEnv,
+    FN_GET_JAVA_VM, FN_GET_METHOD_ID, FN_GET_OBJECT_CLASS, JNI_OK,
 };
-use crate::Session;
 use crate::app_library::AppLibraries;
 use crate::library_services::{
-    AndroidBackgroundHooks, AndroidServiceConfig, LifePusher, compose_android_services_full,
-    run_android_background_task,
+    run_android_background_task, AndroidBackgroundHooks, AndroidServiceConfig, LifePusher,
+    PreparedAndroidServices,
 };
+use crate::Session;
 use exact_library_session::{
-    LifeEvent, NoNetwork, ServiceError, abi, background::BackgroundCancel,
+    abi, background::BackgroundCancel, LifeEvent, NoNetwork, ServiceError,
 };
 use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
@@ -613,14 +613,18 @@ unsafe fn build_config_from_jni(
         );
         return None;
     };
-    let host_ref = new_global_ref(env, host);
-    if host_ref.is_null() || exception_pending(env) {
-        throw_refusal(env, "could not retain LibraryServicesHost");
-        return None;
-    }
+    // Read all path strings before taking a JNI global ref so an early `?` return cannot leak it.
     let data = try_read_jstring(env, data_dir)?;
     let caches = try_read_jstring(env, caches_dir)?;
     let temp = try_read_jstring(env, temp_dir)?;
+    let host_ref = new_global_ref(env, host);
+    if host_ref.is_null() || exception_pending(env) {
+        if !host_ref.is_null() {
+            delete_global_ref(env, host_ref);
+        }
+        throw_refusal(env, "could not retain LibraryServicesHost");
+        return None;
+    }
 
     let shared = Arc::new(JniServicesHost {
         vm,
@@ -805,9 +809,36 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
     if get_vm(env, &mut vm) != JNI_OK || vm.is_null() {
         return 2;
     }
-    let global_loader = new_global_ref(env, class_loader);
-    if global_loader.is_null() || exception_pending(env) {
-        clear_exception(env);
+    // `exact_library.h` guarantees `exact_platform` and its `class_loader` global ref stay valid
+    // until process exit; cache the process's immutable pair once so background wakes neither
+    // dangle nor leak one global ref per run.
+    static BG_PLATFORM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let platform_ptr = match BG_PLATFORM.get().copied() {
+        Some(ptr) => ptr as *const abi::Platform,
+        None => {
+            let global_loader = new_global_ref(env, class_loader);
+            if global_loader.is_null() || exception_pending(env) {
+                if !global_loader.is_null() {
+                    delete_global_ref(env, global_loader);
+                }
+                clear_exception(env);
+                return 2;
+            }
+            let boxed = Box::into_raw(Box::new(abi::Platform {
+                java_vm: vm as *mut c_void,
+                class_loader: global_loader,
+            }));
+            match BG_PLATFORM.set(boxed as usize) {
+                Ok(()) => boxed as *const abi::Platform,
+                Err(_) => {
+                    let lost = Box::from_raw(boxed);
+                    delete_global_ref(env, lost.class_loader);
+                    BG_PLATFORM.get().copied().unwrap_or(0) as *const abi::Platform
+                }
+            }
+        }
+    };
+    if platform_ptr.is_null() {
         return 2;
     }
     let dl = libc::dlopen(
@@ -815,26 +846,21 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
         libc::RTLD_NOW | libc::RTLD_LOCAL,
     );
     if dl.is_null() {
-        delete_global_ref(env, global_loader);
         return 2;
     }
     let sym = libc::dlsym(dl, c"exact_app_libraries".as_ptr() as *const c_char);
     if sym.is_null() {
-        delete_global_ref(env, global_loader);
         return 2;
     }
     let entry: AppEntry = std::mem::transmute(sym);
     let app = entry();
     if app.is_null() {
-        delete_global_ref(env, global_loader);
         return 2;
     }
-    let platform = abi::Platform {
-        java_vm: vm as *mut c_void,
-        class_loader: global_loader,
+    let Ok((library, grants_owned)) = (&*app).open_source(&*platform_ptr, &source_str) else {
+        return 2;
     };
-    let Ok((library, grants_owned)) = (&*app).open_source(&platform, &source_str) else {
-        delete_global_ref(env, global_loader);
+    let Ok(prepared) = PreparedAndroidServices::new(&grants_owned, &config) else {
         return 2;
     };
     let cancel = if cancel_handle == 0 {
@@ -845,20 +871,11 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
     let budget = Duration::from_millis((timeout_ms.max(100)) as u64);
     let outcome = run_android_background_task(
         library,
-        move |replies| {
-            compose_android_services_full(
-                NoNetwork(replies.clone()),
-                replies,
-                &grants_owned,
-                &config,
-            )
-            .expect("valid Android Step 5a background grants")
-        },
+        move |replies| prepared.compose(NoNetwork(replies.clone()), replies),
         &source_str,
         budget,
         cancel,
     );
-    delete_global_ref(env, global_loader);
     match outcome {
         Ok(_) => 0,
         Err(_) => 1,

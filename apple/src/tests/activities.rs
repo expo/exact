@@ -1,6 +1,6 @@
 //! ActivityKit tokens and activity sends (LLP 1126.001 WP9).
 use super::*;
-use serde_json::{Value as Json, json};
+use serde_json::{json, Value as Json};
 
 const SOURCE: &str = r#"type PushStart = { kind: string, generation: string, shape: string }
 type Activities = { linked: bool, pushToStartToken: string?, pushToStartActivities: PushStart[] }

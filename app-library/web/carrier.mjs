@@ -12,6 +12,7 @@ import {
   inspectWasmModule,
   instantiateModule,
   reserve,
+  scheduleChunkedTimeout,
 } from './services.mjs';
 import {
   WEB_REFUSAL_BACKGROUND_TRANSFER,
@@ -528,6 +529,7 @@ export function start(module, services) {
           && opening.number === message.token.opening
           && opening.requests.delete(message.token.request)
         ) {
+          opening.assetAborts.delete(message.token.request);
           const p = message.payload;
           if (message.kind === EVENT_LIFE_TASK_RESULT) {
             opening.events.lifeTaskResult(
@@ -606,6 +608,7 @@ export function start(module, services) {
       requests: new Map(),
       streamBridged: new Set(),
       sockets: new Set(),
+      assetAborts: new Map(),
       timers: new Map(),
       monoStartMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
       lastRequest: 0,
@@ -762,6 +765,23 @@ export function start(module, services) {
     FILE_PRIVATE_LIST,
   };
 
+  function armTimer(state, timerId, call, delayMs) {
+    const openingNum = state.number;
+    const entry = { call, handle: null };
+    state.timers.set(timerId, entry);
+    scheduleChunkedTimeout(
+      delayMs,
+      () => !closed && opening === state && state.timers.get(timerId) === entry,
+      (handle) => {
+        entry.handle = handle;
+      },
+      () => {
+        inbox.push({ type: 'timer_fired', opening: openingNum, timerId });
+        scheduleMicrotask();
+      },
+    );
+  }
+
   function startWorkItem(state, item, events) {
     switch (item.kind) {
       case WORK_ANSWER:
@@ -916,16 +936,8 @@ export function start(module, services) {
           const call = state.calls.get(item.call);
           if (!call || call.resolve === null) return;
         }
-        const openingNum = state.number;
         const delayMs = item.delaySecs * 1000 + item.delayNanos / 1e6;
-        const onFire = () => {
-          if (closed) return;
-          inbox.push({ type: 'timer_fired', opening: openingNum, timerId: item.timerId });
-          scheduleMicrotask();
-        };
-        const handle = setTimeout(onFire, delayMs);
-        handle?.unref?.();
-        state.timers.set(item.timerId, { call: item.call, handle });
+        armTimer(state, item.timerId, item.call, delayMs);
         break;
       }
       case WORK_TIMER_CLEAR: {
@@ -938,6 +950,7 @@ export function start(module, services) {
       }
       case WORK_LIFE_BEGIN_TASK: {
         state.lastRequest = item.request;
+        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         replies.giveService(token, EVENT_LIFE_TASK_RESULT, {
@@ -951,6 +964,7 @@ export function start(module, services) {
         break;
       case WORK_SECRET: {
         state.lastRequest = item.request;
+        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         replies.giveService(token, EVENT_SECRET_RESULT, {
@@ -962,13 +976,21 @@ export function start(module, services) {
       }
       case WORK_FILE: {
         state.lastRequest = item.request;
+        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
-        handleWebFileWork(opfs, hostServices, replies, token, item, FILE_IDS);
+        let signal;
+        if (item.action === FILE_ASSET && typeof AbortController === 'function') {
+          const ac = new AbortController();
+          state.assetAborts.set(item.request, ac);
+          signal = ac.signal;
+        }
+        handleWebFileWork(opfs, hostServices, replies, token, item, FILE_IDS, signal);
         break;
       }
       case WORK_BG: {
         state.lastRequest = item.request;
+        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         if (item.action === BG_AVAILABILITY) {
@@ -1116,6 +1138,11 @@ export function start(module, services) {
       for (const [request, callId] of [...state.requests.entries()]) {
         if (dropped.has(callId)) {
           state.requests.delete(request);
+          const ac = state.assetAborts.get(request);
+          if (ac) {
+            state.assetAborts.delete(request);
+            ac.abort();
+          }
           hostServices.stop({ opening: state.number, request });
         }
       }
@@ -1136,6 +1163,10 @@ export function start(module, services) {
     const state = opening;
     if (state === null) return;
     opening = null;
+    for (const ac of state.assetAborts.values()) {
+      ac.abort();
+    }
+    state.assetAborts.clear();
     for (const request of state.requests.keys()) {
       hostServices.stop?.({ opening: state.number, request });
     }

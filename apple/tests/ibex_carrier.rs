@@ -1,8 +1,8 @@
 #![cfg(feature = "ibex-carrier")]
 
 use exact_apple_session::ibex_carrier::{
-    AppleIbexCarrier, exact_ibex_carrier_call, exact_ibex_carrier_create, exact_ibex_carrier_error,
-    exact_ibex_carrier_free, exact_ibex_carrier_pump_session,
+    exact_ibex_carrier_call, exact_ibex_carrier_create, exact_ibex_carrier_error,
+    exact_ibex_carrier_free, exact_ibex_carrier_pump_session, AppleIbexCarrier,
 };
 #[cfg(exact_update_script)]
 use exact_apple_session::update_script;
@@ -132,7 +132,7 @@ fn apple_session_ibex_carrier_executes_precompiled_ibc_and_recovers_from_timeout
 
 #[test]
 fn ibex_carrier_pumps_session_app_calls_end_to_end() {
-    use exact_apple_session::{DEFAULT_VIEWPORT, Session, core_engine};
+    use exact_apple_session::{core_engine, Session, DEFAULT_VIEWPORT};
     use exact_engine_api::Platform;
     use exact_scene::Metrics;
 
@@ -190,7 +190,7 @@ fn ibex_carrier_pumps_session_app_calls_end_to_end() {
 #[cfg(target_os = "macos")]
 #[test]
 fn swift_ibex_carrier_host_runs_real_app_ts_off_main_thread() {
-    use std::ffi::{CString, c_char, c_void};
+    use std::ffi::{c_char, c_void, CString};
     use std::{fs, path::Path, process::Command};
 
     extern "C" {
@@ -539,7 +539,7 @@ export function formatCount(count: number): { label: string } {
 
 #[cfg(any(target_os = "macos", feature = "app-modules"))]
 fn worker_session(plan: &[u8]) -> exact_apple_session::Session {
-    use exact_apple_session::{DEFAULT_VIEWPORT, Session, core_engine};
+    use exact_apple_session::{core_engine, Session, DEFAULT_VIEWPORT};
     use exact_engine_api::Platform;
     use exact_scene::Metrics;
 
@@ -561,11 +561,11 @@ fn worker_session(plan: &[u8]) -> exact_apple_session::Session {
 #[test]
 fn mac_worker_wakes_the_owner_and_delivers_a_typed_reply() {
     use exact_apple_session::{
-        Session,
         mac_calls::{
             exact_mac_calls_close, exact_mac_calls_idle, exact_mac_calls_pump,
             exact_mac_calls_start,
         },
+        Session,
     };
     use std::{ffi::c_void, sync::mpsc, thread, time::Duration};
 
@@ -634,19 +634,17 @@ fn mac_worker_wakes_the_owner_and_delivers_a_typed_reply() {
     result.expect("invalid bytecode must not count as a healthy launch");
     let mut snapshot = exact_scene::Snapshot::default();
     snapshot.apply(&session.take().unwrap()).unwrap();
-    assert!(
-        snapshot
-            .tables()
-            .sides
-            .texts
-            .values()
-            .any(|(_, s)| s == "Count: 10")
-    );
+    assert!(snapshot
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, s)| s == "Count: 10"));
 }
 
 #[cfg(feature = "app-modules")]
 mod native {
-    use exact_apple_session::{Session, app_modules::exact_app_modules_take};
+    use exact_apple_session::{app_modules::exact_app_modules_take, Session};
     use std::ffi::c_void;
 
     type Starts = Vec<(u64, Vec<u8>)>;
@@ -686,7 +684,7 @@ mod native {
 fn swift_refusals_expose_only_public_codes_and_adapter_messages_to_contract() {
     use exact_apple_session::app_modules::exact_app_modules_reply;
     use exact_engine_api::Acknowledgement;
-    use exact_plan::{SourcesId, builder::PlanBuilder};
+    use exact_plan::{builder::PlanBuilder, SourcesId};
 
     let source = r#"
 component App:
@@ -707,6 +705,8 @@ component App:
     );
     let plan = plan.finish().unwrap().encode();
     let generic = "native provider declined the request";
+    let linked = cfg!(feature = "clipboard-html");
+    let clipboard = |code| (code, if linked { code } else { "error" }, generic);
     for (body, code, message) in [
         ("busy", "busy", generic),
         ("invalidArgument", "invalidArgument", generic),
@@ -714,10 +714,12 @@ component App:
         ("Cancelled", "Cancelled", generic),
         ("MissingEntitlement", "MissingEntitlement", generic),
         ("AccountUnavailable", "AccountUnavailable", generic),
-        #[cfg(feature = "clipboard-html")]
-        ("INVALID_PNG", "INVALID_PNG", generic),
-        #[cfg(feature = "clipboard-html")]
-        ("PAYLOAD_TOO_LARGE", "PAYLOAD_TOO_LARGE", generic),
+        clipboard("INVALID_IMAGE"),
+        clipboard("UNREADABLE_SOURCE"),
+        clipboard("INVALID_PNG"),
+        clipboard("PAYLOAD_TOO_LARGE"),
+        ("UNKNOWN_CODE", "error", generic),
+        ("INVALID_IMAGE: private", "error", generic),
         ("INVALID_PNG: private", "error", generic),
         ("MissingEntitlement: private", "error", generic),
         ("busy: private", "error", generic),
@@ -762,7 +764,7 @@ component App:
 fn a_sample_starts_its_wait_on_arrival_and_shows_the_timer_that_closes_its_stream() {
     use exact_apple_session::app_modules::exact_app_modules_publish;
     use exact_engine_api::{Acknowledgement, Deadlines, Engine, Verdict};
-    use exact_plan::{SourcesId, builder::PlanBuilder};
+    use exact_plan::{builder::PlanBuilder, SourcesId};
     use std::{cell::Cell, rc::Rc};
 
     let source = r#"
@@ -855,7 +857,7 @@ component App:
 fn a_refresh_ends_the_shared_call_of_a_stream_as_it_starts_the_next() {
     use exact_apple_session::app_modules::exact_app_modules_publish;
     use exact_engine_api::{Acknowledgement, Deadlines, Verdict};
-    use exact_plan::{SourcesId, builder::PlanBuilder};
+    use exact_plan::{builder::PlanBuilder, SourcesId};
     use std::{cell::Cell, rc::Rc};
 
     let source = r#"
@@ -913,7 +915,7 @@ fn nested_imports_finish_while_the_scene_and_ordinary_replies_wait() {
         },
     };
     use exact_engine_api::{Acknowledgement, Engine};
-    use exact_plan::{TypeKind, builder::PlanBuilder};
+    use exact_plan::{builder::PlanBuilder, TypeKind};
     use native::{raw, take};
     use std::{ffi::c_void, ptr::null_mut, sync::mpsc, time::Duration};
 
@@ -1037,14 +1039,12 @@ export async function write() {
     // close clears the Swift handle. A late wake must never use the freed address.
     assert!(!unsafe { exact_mac_calls_transfer(null_mut(), raw(&mut session)) });
     snapshot.apply(&session.take().unwrap()).unwrap();
-    assert!(
-        snapshot
-            .tables()
-            .sides
-            .texts
-            .values()
-            .any(|(_, text)| text == "Saved: 21")
-    );
+    assert!(snapshot
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, text)| text == "Saved: 21"));
 }
 
 #[cfg(feature = "app-modules")]
@@ -1055,7 +1055,7 @@ fn background_local_calls_support_concurrent_promises_errors_and_cancellation() 
         exact_ibex_local_bridge_complete, exact_ibex_local_bridge_create,
         exact_ibex_local_bridge_free,
     };
-    use exact_plan::{TypeKind, builder::PlanBuilder};
+    use exact_plan::{builder::PlanBuilder, TypeKind};
     use std::ffi::c_void;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -1063,13 +1063,13 @@ fn background_local_calls_support_concurrent_promises_errors_and_cancellation() 
     let contract = r#"
 component App:
   resource r1 = bgConcurrent() as shape bool else empty()
-  resource r2 = bgCatchError() as shape bool else empty()
+  resource r2 = bgCatchError() as shape string else empty()
   resource r3 = bgBadReply() as shape bool else empty()
   resource r4 = bgWrongType() as shape bool else empty()
   resource r5 = bgExpire() as shape bool else empty()
   resource r6 = bgUncaught() as shape bool else empty()
   view:
-    text `${r1 ? "1" : "0"}${r2 ? "1" : "0"}${r3 ? "1" : "0"}${r4 ? "1" : "0"}${r5 ? "1" : "0"}${r6 ? "1" : "0"}`
+    text `${r1 ? "1" : "0"}${r2}${r3 ? "1" : "0"}${r4 ? "1" : "0"}${r5 ? "1" : "0"}${r6 ? "1" : "0"}`
 "#;
     let mut builder = PlanBuilder::from_plan(contract::compile(contract).unwrap());
     let str_ty = builder.primitive(TypeKind::String);
@@ -1115,14 +1115,16 @@ export async function bgConcurrent() {
   return a === "val-a" && b === "val-b";
 }
 export async function bgCatchError() {
-  for (const key of ["fail", "busy", "invalidArgument", "PermissionDenied"]) {
-    try { await fetchLocal({ key }); return false; }
+  const codes = [];
+  for (const key of ["fail", "busy", "invalidArgument", "PermissionDenied",
+                     "UNREADABLE_SOURCE", "INVALID_IMAGE", "UNKNOWN_CODE"]) {
+    try { await fetchLocal({ key }); return "unexpected success"; }
     catch (e) {
       if (e.message !== "native provider declined the request") throw e;
-      if (e.code !== (key === "fail" ? undefined : key)) return false;
+      codes.push(e.code === undefined ? "none" : e.code);
     }
   }
-  return true;
+  return codes.join(",");
 }
 export async function bgUncaught() {
   await fetchLocal({ key: "fail" });
@@ -1194,11 +1196,10 @@ export async function bgExpire() {
                 let _ = tx.send(id);
             }
         } else {
-            let body: &[u8] = match args.as_str() {
-                r#"{"key":"busy"}"# => b"busy",
-                r#"{"key":"invalidArgument"}"# => b"invalidArgument",
-                r#"{"key":"PermissionDenied"}"# => b"PermissionDenied",
-                _ => b"busy: /private/WAKE_PATH/db SELECT WAKE_SQL",
+            let fields: serde_json::Value = serde_json::from_str(&args).unwrap();
+            let body = match fields["key"].as_str().unwrap() {
+                "fail" => b"busy: /private/WAKE_PATH/db SELECT WAKE_SQL".as_slice(),
+                code => code.as_bytes(),
             };
             exact_ibex_local_bridge_complete(bridge, id, false, body.as_ptr(), body.len());
         }
@@ -1303,7 +1304,12 @@ export async function bgExpire() {
 
         let (ok, bytes, err, _, _) = run("bgCatchError", false, false);
         assert!(ok, "caught provider error failed: {err}");
-        assert_eq!(Value::from_bytes(&bytes).unwrap(), Value::Bool(true));
+        let expected = if cfg!(feature = "clipboard-html") {
+            "none,busy,invalidArgument,PermissionDenied,UNREADABLE_SOURCE,INVALID_IMAGE,none"
+        } else {
+            "none,busy,invalidArgument,PermissionDenied,none,none,none"
+        };
+        assert_eq!(Value::from_bytes(&bytes).unwrap(), Value::str(expected));
 
         let (ok, _, err, started, _) = run("bgBadReply", false, false);
         assert!(!ok, "malformed JSON reply must fail");
@@ -1392,14 +1398,12 @@ fn identical_activations_reach_only_the_bound_session() {
     assert!(send(c"notificationclick", answer));
     assert!(send(c"notificationclick", answer));
     scene.apply(&session.take().unwrap()).unwrap();
-    assert!(
-        scene
-            .tables()
-            .sides
-            .texts
-            .values()
-            .any(|(_, text)| text == "gateVisitorHerereplyyes{}gateVisitorHerereplyyes{}")
-    );
+    assert!(scene
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, text)| text == "gateVisitorHerereplyyes{}gateVisitorHerereplyyes{}"));
     assert!(peer.engine().unwrap().next_turn_index() < session.engine().unwrap().next_turn_index());
 
     // A handler that ignores the event needs no payload.
@@ -1477,14 +1481,12 @@ fn reminder_show_runs_only_in_view_and_never_as_an_activation() {
         .unwrap();
     assert!(send(&mut session, false));
     scene.apply(&session.take().unwrap()).unwrap();
-    assert!(
-        scene
-            .tables()
-            .sides
-            .texts
-            .values()
-            .any(|(_, text)| text == "gateVisitorHere{}")
-    );
+    assert!(scene
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, text)| text == "gateVisitorHere{}"));
 }
 
 #[cfg(feature = "app-modules")]

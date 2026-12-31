@@ -42,7 +42,9 @@ than the beta still needs that reason answered.
   - **watchOS companion app.** `exact build ios` embeds it. The owner waivers of
     2026-12-23, for this app and for requested improvements, cover the rest of
     [LLP 1126.002 §4](../llp/1126.002-the-watch-app-and-its-live-driver.rfc.md#4-stages)
-    and its focused checks. The waiver includes live heart rate from
+    and its focused checks. Watch apps and watch widget extensions link compiled
+    app code (`app.rs`, `app.c`, `app.swift`, LLP 1279) with full library session
+    services as far as watchOS and WidgetKit permit. The waiver includes live heart rate from
     `watch-workout` to an open iPhone page using `watch-pulse`.
     Its consumers are apps that ask for a watch app, the
     watch entry of `apps/caltrain` and an authenticator app. The target for iOS `apps/hello` is +0 B (P9). The waiver
@@ -113,10 +115,14 @@ than the beta still needs that reason answered.
 - **Certified `.ibx.ts` native C11 leaves and Rust-to-`.ibx.ts` crate migrations.** First-party Rust
   crates stay pure Rust, and any `.ibx.ts` native leaf proposal waits until after Beta and
   `LLP 1208` S2 under a consumer-backed Spec (`LLP 1208.000` D1–D3).
-- **Live replacement of app Rust data crates** (`LLP 1029.000`, superseded by `LLP 1229`). Ordinary
-  app iteration uses Contract and TypeScript (`ibex3`); optional custom app Rust crates iterate via
-  hostless `cargo test` and incremental rebuilds, and in-process native `dylib` patching is not
-  built. Whole-instance save-carrying reload for Rust games remains on the game track (`LLP 1183.009`, `LLP 1229`).
+- **In-process live replacement of compiled app code** (`LLP 1029.000`, superseded by `LLP 1229`
+  and `LLP 1279`). App code in Rust, C, Swift, or Kotlin uses the compiled app code interface
+  (`app.rs`, `app.c`, `app.swift`, `app.kt`): `exact dev` rebuilds the library and restarts the app
+  process at the same screen state, and `exact test` loads the native library directly. In-process
+  native `dylib` patching is not built. Whole-instance save-carrying reload for Rust games remains
+  on the game track (`LLP 1183.009`, `LLP 1229`). The legacy `rust.module.package` data-crate seam
+  stays only where Canvas 2D drawing (`export_draw!`), Linux and Windows desktop live queries, or
+  secret/file-range queries not yet in `app-library/tables/capabilities.toml` still require it.
 
 ## Authoring and verification
 
@@ -399,7 +405,8 @@ than the beta still needs that reason answered.
   the boolean on `hover`. The same waiver covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement, the lock keys
   and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
-  released the pointer record and its fields for `hover` on iOS.
+  released the pointer record and its fields for `hover`, the four touch
+  handlers and `contextmenu` on iOS.
   On Android the owner released the ordinary pointer record for mouse and pen crossings.
 
 - **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
@@ -451,7 +458,8 @@ than the beta still needs that reason answered.
   Shop item lookup may use app-local packages on web, iOS and Android.
   Under the waiver of 2026-12-23 the owner released Swift provider tests
   and an optional development data directory for Mac providers. The same
-  waiver covers Swift setup in a private folder for each named preview
+  waiver covers Swift setup with a private folder or an in-memory SQLite
+  database for each named preview
   on macOS and the iOS Simulator (LLP 1258.002 D2, LLP 1199 D3).
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
@@ -469,7 +477,8 @@ than the beta still needs that reason answered.
   in the editable scanner on iOS and macOS, and a separate example of
   choosing a line with the live iOS camera.
   The owner released the app-owned reading editor, including its
-  self-sizing form field with a Next key on iOS and macOS, under the same waiver.
+  self-sizing form field with a Next key and the reading label’s font and
+  language options on iOS and macOS, under the same waiver.
   The same waiver covers the app-owned folder outline in
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released push registration callbacks
@@ -702,8 +711,8 @@ than the beta still needs that reason answered.
   `ratechange` on a `video`. `fastSeek` moves a `video` or `audio` on the Web and on
   Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
-  a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS and
-  Android apps, and in Linux apps, whose windows play a `video` from the app's own files or an https address. The same waiver covers these times on standalone iOS `audio`.
+  a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS,
+  Android and Windows apps, and in Linux apps, whose windows play a `video` from the app's own files or an https address. The same waiver covers these times on standalone iOS `audio`.
   It also covers `currentTime` on Android `audio` and `playing` with its position on each player.
   On standalone iOS `audio` it covers `waiting` and Now Playing seeks for background audio with
   `currentTime`. The same waiver covers `seeked` and a resolution limit

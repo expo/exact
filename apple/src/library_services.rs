@@ -7,15 +7,16 @@
 //! Links zero JS engine (`exact-js-ibex`).
 
 use exact_library_session::{
-    AppLibraries, BgReply, BgRequest, LifeEvent, LifeTaskReply, Replies, ServiceError,
-    ServiceReply, Services, Token, abi,
-    background::{BackgroundCancel, run_background_task},
+    abi,
+    background::{run_background_task, BackgroundCancel},
     services::{BackgroundBackend, LifeBackend, ServiceBundle},
+    AppLibraries, BgReply, BgRequest, LifeEvent, LifeTaskReply, Replies, ServiceError,
+    ServiceReply, Services, Token,
 };
 use exact_plan::Value;
 use std::collections::BTreeMap;
-use std::ffi::{CStr, c_char, c_void};
-use std::sync::{Arc, Mutex};
+use std::ffi::{c_char, c_void, CStr};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[path = "library_services_bridge.rs"]
@@ -26,7 +27,7 @@ pub mod bridge;
 pub struct AppleLifeHooks {
     pub begin_task: Option<
         Arc<
-            dyn Fn(&str, Box<dyn FnOnce() + Send>) -> Result<(u64, Option<u64>), ServiceError>
+            dyn Fn(&str, Box<dyn FnOnce(u64) + Send>) -> Result<(u64, Option<u64>), ServiceError>
                 + Send
                 + Sync,
         >,
@@ -71,13 +72,7 @@ impl LifeBackend for AppleLifeBackend {
             return;
         };
         let replies_expire = replies.clone();
-        let id_cell: Arc<Mutex<Option<u64>>> = Arc::default();
-        let id_expire = id_cell.clone();
-        let on_expire = Box::new(move || {
-            let task_id = id_expire
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .unwrap_or(0);
+        let on_expire = Box::new(move |task_id: u64| {
             replies_expire.push_life(
                 Some(opening),
                 LifeEvent {
@@ -88,7 +83,6 @@ impl LifeBackend for AppleLifeBackend {
         });
         match begin(&name, on_expire) {
             Ok((task_id, remaining_ms)) => {
-                *id_cell.lock().unwrap_or_else(|e| e.into_inner()) = Some(task_id);
                 self.active_by_opening
                     .entry(opening)
                     .or_default()
@@ -318,7 +312,7 @@ pub fn compose_apple_services<H: Services>(
     bundle
 }
 
-/// Composes `http` with every Apple Step 5a service enabled by this build's P9 cfgs.
+/// Validated Apple Step 5a service inputs ready to compose without panicking inside a carrier start.
 #[cfg(any(
     test,
     exact_app_timers,
@@ -327,62 +321,71 @@ pub fn compose_apple_services<H: Services>(
     exact_app_files,
     exact_app_background
 ))]
-pub fn compose_apple_services_full<H: Services>(
-    http: H,
-    replies: Replies,
-    grants: &str,
-    config: &AppleServiceConfig,
-) -> Result<ServiceBundle<H>, String> {
-    #[allow(unused_mut)]
-    let mut bundle = compose_apple_services(
-        http,
-        replies.clone(),
-        Some(config.life.clone().unwrap_or_default()),
-        if cfg!(exact_app_background) || config.background.is_some() {
-            Some((grants, config.background.clone().unwrap_or_default()))
+pub struct PreparedAppleServices {
+    life: AppleLifeHooks,
+    background: Option<(String, AppleBackgroundHooks)>,
+    #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
+    granted_secrets: Arc<exact_service_secrets::native::GrantedSecrets>,
+    #[cfg(any(test, all(exact_app_library, exact_app_files)))]
+    folders: exact_service_files::AppFolders,
+    #[cfg(any(test, all(exact_app_library, exact_app_files)))]
+    picker: Option<Arc<dyn exact_service_files::PickedBackend>>,
+}
+
+#[cfg(any(
+    test,
+    exact_app_timers,
+    exact_app_life,
+    exact_app_library_secrets,
+    exact_app_files,
+    exact_app_background
+))]
+impl PreparedAppleServices {
+    pub fn new(grants: &str, config: &AppleServiceConfig) -> Result<Self, String> {
+        let life = config.life.clone().unwrap_or_default();
+        let background = if cfg!(exact_app_background) || config.background.is_some() {
+            Some((
+                grants.to_owned(),
+                config.background.clone().unwrap_or_default(),
+            ))
         } else {
             None
-        },
-    );
-    #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
-    {
-        #[cfg(all(
-            target_vendor = "apple",
-            any(exact_app_secrets, exact_live_queries, exact_app_library_secrets)
-        ))]
-        let bundle_id = crate::app_bundle::bundle_identifier();
-        #[cfg(not(all(
-            target_vendor = "apple",
-            any(exact_app_secrets, exact_live_queries, exact_app_library_secrets)
-        )))]
-        let bundle_id: Option<String> = None;
-        let service = bundle_id
-            .map(|id| format!("{id}/exact.secrets"))
-            .unwrap_or_else(|| "dev.exact.app/exact.secrets".to_owned());
-        let store = Arc::new(
-            exact_apple_keychain::native_secrets::AppleNativeSecretStore::new(
-                service.clone(),
+        };
+        #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
+        let granted_secrets = {
+            #[cfg(all(
+                target_vendor = "apple",
+                any(exact_app_secrets, exact_live_queries, exact_app_library_secrets)
+            ))]
+            let bundle_id = crate::app_bundle::bundle_identifier();
+            #[cfg(not(all(
+                target_vendor = "apple",
+                any(exact_app_secrets, exact_live_queries, exact_app_library_secrets)
+            )))]
+            let bundle_id: Option<String> = None;
+            let service = bundle_id
+                .map(|id| format!("{id}/exact.secrets"))
+                .unwrap_or_else(|| "dev.exact.app/exact.secrets".to_owned());
+            let store = Arc::new(
+                exact_apple_keychain::native_secrets::AppleNativeSecretStore::new(
+                    service.clone(),
+                    config.access_group.clone(),
+                    config.la_host.clone(),
+                ),
+            );
+            let keys = Arc::new(exact_apple_keychain::enclave::SecureEnclaveKeyStore::new(
+                service,
                 config.access_group.clone(),
                 config.la_host.clone(),
-            ),
-        );
-        let keys = Arc::new(exact_apple_keychain::enclave::SecureEnclaveKeyStore::new(
-            service,
-            config.access_group.clone(),
-            config.la_host.clone(),
-        ));
-        let granted = exact_service_secrets::native::GrantedSecrets::new(
-            grants,
-            std::collections::BTreeSet::new(),
-            store,
-            keys,
-        )?;
-        bundle = bundle.with_secrets(exact_library_session::services::NativeSecretBackend::new(
-            Arc::new(granted),
-        ));
-    }
-    #[cfg(any(test, all(exact_app_library, exact_app_files)))]
-    {
+            ));
+            Arc::new(exact_service_secrets::native::GrantedSecrets::new(
+                grants,
+                std::collections::BTreeSet::new(),
+                store,
+                keys,
+            )?)
+        };
+        #[cfg(any(test, all(exact_app_library, exact_app_files)))]
         let folders = config.folders.clone().unwrap_or_else(|| {
             let tmp = std::env::temp_dir();
             let base = std::env::var_os("HOME")
@@ -400,21 +403,73 @@ pub fn compose_apple_services_full<H: Services>(
                 assets: None,
             }
         });
-        let assets = Arc::new(exact_service_files::DirAssetBackend::new(
-            folders.assets.clone(),
-        ));
-        let picker: Arc<dyn exact_service_files::PickedBackend> =
-            config.picker.clone().unwrap_or_else(|| {
-                Arc::new(exact_service_files::UnsupportedPicker::new(
-                    "file picker is not attached to this Apple session",
-                ))
-            });
-        bundle = bundle.with_files(exact_library_session::services::NativeFileBackend::new(
-            folders, assets, picker, replies,
-        ));
+        let _ = grants;
+        Ok(Self {
+            life,
+            background,
+            #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
+            granted_secrets,
+            #[cfg(any(test, all(exact_app_library, exact_app_files)))]
+            folders,
+            #[cfg(any(test, all(exact_app_library, exact_app_files)))]
+            picker: config.picker.clone(),
+        })
     }
-    let _ = grants;
-    Ok(bundle)
+
+    pub fn compose<H: Services>(self, http: H, replies: Replies) -> ServiceBundle<H> {
+        #[allow(unused_mut)]
+        let mut bundle = compose_apple_services(
+            http,
+            replies.clone(),
+            Some(self.life),
+            self.background
+                .as_ref()
+                .map(|(g, h)| (g.as_str(), h.clone())),
+        );
+        #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
+        {
+            bundle = bundle.with_secrets(
+                exact_library_session::services::NativeSecretBackend::new(self.granted_secrets),
+            );
+        }
+        #[cfg(any(test, all(exact_app_library, exact_app_files)))]
+        {
+            let assets = Arc::new(exact_service_files::DirAssetBackend::new(
+                self.folders.assets.clone(),
+            ));
+            let picker: Arc<dyn exact_service_files::PickedBackend> =
+                self.picker.unwrap_or_else(|| {
+                    Arc::new(exact_service_files::UnsupportedPicker::new(
+                        "file picker is not attached to this Apple session",
+                    ))
+                });
+            bundle = bundle.with_files(exact_library_session::services::NativeFileBackend::new(
+                self.folders,
+                assets,
+                picker,
+                replies,
+            ));
+        }
+        bundle
+    }
+}
+
+/// Composes `http` with every Apple Step 5a service enabled by this build's P9 cfgs.
+#[cfg(any(
+    test,
+    exact_app_timers,
+    exact_app_life,
+    exact_app_library_secrets,
+    exact_app_files,
+    exact_app_background
+))]
+pub fn compose_apple_services_full<H: Services>(
+    http: H,
+    replies: Replies,
+    grants: &str,
+    config: &AppleServiceConfig,
+) -> Result<ServiceBundle<H>, String> {
+    Ok(PreparedAppleServices::new(grants, config)?.compose(http, replies))
 }
 
 /// C ABI entry point invoked by Swift's `BGTaskScheduler` handler (`ExactBackgroundAppHost`) to
@@ -465,6 +520,9 @@ pub unsafe extern "C" fn exact_library_background_run(
         #[cfg(any(test, all(exact_app_library, exact_app_files)))]
         picker: None,
     };
+    let Ok(prepared) = PreparedAppleServices::new(grants, &config) else {
+        return 2;
+    };
     let budget = Duration::from_millis(timeout_ms.max(100));
     #[cfg(all(exact_app_library, exact_app_http))]
     let outcome = {
@@ -482,34 +540,23 @@ pub unsafe extern "C" fn exact_library_background_run(
                 grants,
                 Arc::new(move || crate::library_http::open_client_from_hooks(hooks)),
             ) {
-                Ok((make_http, _closes)) => {
-                    let grants_owned = grants.to_owned();
-                    run_background_task(
-                        library,
-                        move |replies| {
-                            let base = make_http(replies.clone());
-                            compose_apple_services_full(base, replies, &grants_owned, &config)
-                                .expect("valid Apple Step 5a background grants")
-                        },
-                        source_str,
-                        budget,
-                        cancel,
-                    )
-                }
+                Ok((make_http, _closes)) => run_background_task(
+                    library,
+                    move |replies| {
+                        let base = make_http(replies.clone());
+                        prepared.compose(base, replies)
+                    },
+                    source_str,
+                    budget,
+                    cancel,
+                ),
                 Err(_) => return 1,
             }
         } else {
-            let grants_owned = grants.to_owned();
             run_background_task(
                 library,
                 move |replies| {
-                    compose_apple_services_full(
-                        exact_library_session::NoNetwork(replies.clone()),
-                        replies,
-                        &grants_owned,
-                        &config,
-                    )
-                    .expect("valid Apple Step 5a background grants")
+                    prepared.compose(exact_library_session::NoNetwork(replies.clone()), replies)
                 },
                 source_str,
                 budget,
@@ -518,24 +565,13 @@ pub unsafe extern "C" fn exact_library_background_run(
         }
     };
     #[cfg(not(all(exact_app_library, exact_app_http)))]
-    let outcome = {
-        let grants_owned = grants.to_owned();
-        run_background_task(
-            library,
-            move |replies| {
-                compose_apple_services_full(
-                    exact_library_session::NoNetwork(replies.clone()),
-                    replies,
-                    &grants_owned,
-                    &config,
-                )
-                .expect("valid Apple Step 5a background grants")
-            },
-            source_str,
-            budget,
-            cancel,
-        )
-    };
+    let outcome = run_background_task(
+        library,
+        move |replies| prepared.compose(exact_library_session::NoNetwork(replies.clone()), replies),
+        source_str,
+        budget,
+        cancel,
+    );
     match outcome {
         Ok(_) => 0,
         Err(_) => 1,

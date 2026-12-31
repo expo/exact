@@ -152,6 +152,7 @@ enum JsonNode {
 }
 
 struct Scanner<'a> {
+    text: &'a str,
     bytes: &'a [u8],
     at: usize,
 }
@@ -168,7 +169,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn parse_value(&mut self, depth: usize) -> Option<JsonNode> {
-        if depth > 64 {
+        if depth > 128 {
             return None;
         }
         self.skip_ws();
@@ -295,7 +296,20 @@ impl<'a> Scanner<'a> {
         }
         self.at += 1;
         let mut out = String::new();
-        while let Some(&b) = self.bytes.get(self.at) {
+        while self.at < self.bytes.len() {
+            let start = self.at;
+            while let Some(&b) = self.bytes.get(self.at) {
+                if b == b'"' || b == b'\\' || b < 0x20 {
+                    break;
+                }
+                self.at += 1;
+            }
+            if self.at > start {
+                // `self.text` is valid UTF-8 and both `start` and `self.at` sit on ASCII
+                // boundaries (`"`, `\`, or control < 0x20), so slicing is always valid in O(1).
+                out.push_str(&self.text[start..self.at]);
+            }
+            let &b = self.bytes.get(self.at)?;
             if b == b'"' {
                 self.at += 1;
                 return Some(out);
@@ -303,44 +317,37 @@ impl<'a> Scanner<'a> {
             if b < 0x20 {
                 return None;
             }
-            if b == b'\\' {
-                self.at += 1;
-                let esc = *self.bytes.get(self.at)?;
-                self.at += 1;
-                match esc {
-                    b'"' => out.push('"'),
-                    b'\\' => out.push('\\'),
-                    b'/' => out.push('/'),
-                    b'b' => out.push('\u{08}'),
-                    b'f' => out.push('\u{0c}'),
-                    b'n' => out.push('\n'),
-                    b'r' => out.push('\r'),
-                    b't' => out.push('\t'),
-                    b'u' => {
-                        let code = self.parse_hex4()?;
-                        if (0xD800..=0xDBFF).contains(&code) {
-                            if self.bytes.get(self.at..self.at + 2) != Some(b"\\u") {
-                                return None;
-                            }
-                            self.at += 2;
-                            let low = self.parse_hex4()?;
-                            if !(0xDC00..=0xDFFF).contains(&low) {
-                                return None;
-                            }
-                            let cp = 0x10000
-                                + (((u32::from(code) - 0xD800) << 10) | (u32::from(low) - 0xDC00));
-                            out.push(char::from_u32(cp)?);
-                        } else {
-                            out.push(char::from_u32(u32::from(code))?);
+            self.at += 1;
+            let esc = *self.bytes.get(self.at)?;
+            self.at += 1;
+            match esc {
+                b'"' => out.push('"'),
+                b'\\' => out.push('\\'),
+                b'/' => out.push('/'),
+                b'b' => out.push('\u{08}'),
+                b'f' => out.push('\u{0c}'),
+                b'n' => out.push('\n'),
+                b'r' => out.push('\r'),
+                b't' => out.push('\t'),
+                b'u' => {
+                    let code = self.parse_hex4()?;
+                    if (0xD800..=0xDBFF).contains(&code) {
+                        if self.bytes.get(self.at..self.at + 2) != Some(b"\\u") {
+                            return None;
                         }
+                        self.at += 2;
+                        let low = self.parse_hex4()?;
+                        if !(0xDC00..=0xDFFF).contains(&low) {
+                            return None;
+                        }
+                        let cp = 0x10000
+                            + (((u32::from(code) - 0xD800) << 10) | (u32::from(low) - 0xDC00));
+                        out.push(char::from_u32(cp)?);
+                    } else {
+                        out.push(char::from_u32(u32::from(code))?);
                     }
-                    _ => return None,
                 }
-            } else {
-                let rest = std::str::from_utf8(&self.bytes[self.at..]).ok()?;
-                let ch = rest.chars().next()?;
-                out.push(ch);
-                self.at += ch.len_utf8();
+                _ => return None,
             }
         }
         None
@@ -348,7 +355,8 @@ impl<'a> Scanner<'a> {
 }
 
 fn parse_json(bytes: &[u8]) -> Option<JsonNode> {
-    let mut scanner = Scanner { bytes, at: 0 };
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut scanner = Scanner { text, bytes, at: 0 };
     let node = scanner.parse_value(0)?;
     scanner.skip_ws();
     (scanner.at == bytes.len()).then_some(node)
@@ -553,5 +561,37 @@ mod tests {
             "{thrown}"
         );
         assert_eq!(kept.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn deep_json_depth_and_large_string_parse_linearly() {
+        // Depth 80 (matches exact-js-value's 128 depth limit) with escaped secret value.
+        let mut deep = String::new();
+        for _ in 0..80 {
+            deep.push('[');
+        }
+        deep.push_str(r#""\u004aBSWY3DPEHPK3PXP""#);
+        for _ in 0..80 {
+            deep.push(']');
+        }
+        let kept = Disclosure::default();
+        kept.record("deep.secret", &deep);
+        let why = answered(&kept, "leaked JBSWY3DPEHPK3PXP", &[]);
+        assert!(
+            why.is_some(),
+            "depth-80 JSON secret was not parsed for disclosure tracking"
+        );
+
+        // 60 KiB JSON string must parse in linear O(N) time (< 50 ms even in debug builds).
+        let big_val = "s".repeat(60_000);
+        let big_json = format!(r#"{{"token":"{big_val}"}}"#);
+        let t0 = std::time::Instant::now();
+        let node = parse_json(big_json.as_bytes()).expect("60 KiB JSON must parse");
+        let elapsed = t0.elapsed();
+        assert!(matches!(node, JsonNode::Object(_)));
+        assert!(
+            elapsed < std::time::Duration::from_millis(50),
+            "parse_json took {elapsed:?} on a 60 KiB string (quadratic UTF-8 scan regression)"
+        );
     }
 }

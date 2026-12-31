@@ -41,7 +41,14 @@ pub(super) fn draw(
         };
         if let Some(picture) = artwork.artist.borrow_mut().draw(&art) {
             let smooth = crate::frame::Sampling::Smooth;
-            frame.blit(&picture, dest, &[], grid.clip(clip), (alpha, 0), smooth);
+            frame.blit(
+                &picture,
+                dest,
+                &[],
+                grid.clip(clip),
+                (alpha, 0, None),
+                smooth,
+            );
         }
     };
     if let Some(symbol) = artwork.symbols.get(&id) {

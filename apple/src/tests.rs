@@ -504,11 +504,9 @@ fn an_invalid_resize_is_refused_and_publishes_nothing() {
         assert!(!exact_session_resize(raw, -1., 500., 17.));
         let mut len = 0;
         let error = slice::from_raw_parts(exact_session_error(raw, &mut len), len);
-        assert!(
-            std::str::from_utf8(error)
-                .unwrap()
-                .contains("positive finite")
-        );
+        assert!(std::str::from_utf8(error)
+            .unwrap()
+            .contains("positive finite"));
         assert!(exact_session_resize(raw, 300., 500., 17.));
         let revision = exact_session_take(raw);
         assert_eq!((*exact_revision_header(revision)).revision, 2);
@@ -601,9 +599,10 @@ fn fixture_case(seed: bool) -> bool {
     let table: toml::Value = toml::from_str(include_str!("../fixtures.toml")).unwrap();
     let mut rows = serde_json::to_value(&table["reply"]).unwrap();
     for row in rows.as_array_mut().unwrap() {
-        row["body"] = serde_json::json!(
-            std::fs::read_to_string(app.join(row["body"].as_str().unwrap())).unwrap()
-        );
+        row["body"] = serde_json::json!(std::fs::read_to_string(
+            app.join(row["body"].as_str().unwrap())
+        )
+        .unwrap());
     }
     if seed {
         rows[0]["body"] = serde_json::json!("[]");

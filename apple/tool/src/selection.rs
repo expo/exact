@@ -354,12 +354,7 @@ mod account_tests;
 mod tests;
 
 pub fn native_hints(plan: &Plan) -> bool {
-    uikit_native_hints(plan, true)
-}
-
-/// The local origin archive reports scroll offsets without the native list placement table.
-pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
-    shared_hints(plan, list_placement)
+    shared_native_hints(plan)
         || exact_apple_stamp::classify::unlinked_template(plan).is_some()
         || fields::number_field(plan)
         || exact_apple_stamp::classify::url_results(plan)
@@ -497,10 +492,6 @@ pub(crate) fn control_hints(plan: &Plan) -> bool {
 }
 
 pub fn shared_native_hints(plan: &Plan) -> bool {
-    shared_hints(plan, true)
-}
-
-fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
         || exact_core_plan::share_results_required(plan)
@@ -529,7 +520,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || authored_native_hints(plan)
         || exact_core_plan::presentation::has_section_disclosures(plan)
         // The placement table is native (LLP 1172.002.001).
-        || list_placement && exact_core_plan::lists::places(plan)
+        || exact_core_plan::lists::places(plan)
         || exact_core_plan::lists::has_scroll_from_end(plan)
 }
 
@@ -1360,7 +1351,8 @@ pub(crate) use bars::{
 };
 pub use bars::{
     clear_bars, header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
-    search_controls, tab_contexts, tab_drops, tab_fade, tab_menus, uikit_search,
+    navigation_controls, search_controls, tab_contexts, tab_drops, tab_fade, tab_menus,
+    uikit_search,
 };
 use bars::{is_header, projects_bar};
 
@@ -1420,8 +1412,9 @@ pub(crate) use inset_readers::style_reads;
 mod viewport;
 pub use viewport::glass_availability;
 pub use viewport::{
-    appkit_viewport, appkit_window_insets, color_differentiation, fold_env, geometry_scroll,
-    keyboard_geometry, show_borders, viewport, viewport_preferences, window_corners,
+    appkit_viewport, appkit_viewport_reads, appkit_window_insets, color_differentiation, fold_env,
+    geometry_scroll, keyboard_geometry, show_borders, viewport, viewport_preferences,
+    window_corners,
 };
 pub(crate) use viewport::{keyboard_drag, reads_layout_region, resource_usage, screen_turn};
 

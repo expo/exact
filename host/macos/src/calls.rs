@@ -174,7 +174,7 @@ pub(crate) fn compile_mapped(
                 };
                 reject_if!(has_actor =>
                     "Remove dataActor for rust.module.package queries, or implement the actor in app.ts.");
-                let selected = queries::select(dir, package, plan, origin)?;
+                let selected = queries::select(dir, package, origin)?;
                 reject_if!(selected.drawing =>
                     "rust.module.package `{package}` exports a Canvas drawer, and a Mac window cannot show its canvas. Build the app for iOS, Android or Linux, or remove the canvas and `export_draw!`.");
                 return Ok(Provider {
@@ -437,7 +437,15 @@ void exact_mac_calls_close(void *);
     let library_services = archive.app_code && archive.app_services.any();
     if library_services {
         header.push_str(exact_apple_tool::build::LIBRARY_SERVICES_HEADER);
-        swift.push_str("@inline(__always) func exactLibraryAppGroupId() -> String? { nil }\n");
+        let group = selected
+            .app_group
+            .as_deref()
+            .map(|g| serde_json::to_string(g).expect("string"))
+            .unwrap_or_else(|| "nil".into());
+        let _ = writeln!(
+            swift,
+            "@inline(__always) func exactLibraryAppGroupId() -> String? {{ {group} }}"
+        );
         if archive.app_services.background {
             let http_run = if library_http {
                 "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          src.withCString { exact_library_background_run(libs, $0, 25_000, nil, folders, nil, 0, httpPtr) }\n        }\n      }"

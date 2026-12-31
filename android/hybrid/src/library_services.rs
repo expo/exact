@@ -1,16 +1,17 @@
 //! Android native host services for compiled app code (LLP 1279 step 5, P9, P12).
 //!
 //! Composes per-session `timerfd` timers, Activity lifecycle (`onStart`/`onStop`/`onTrimMemory`,
-//! with honest refusal for `begin_background_task` pointing to WorkManager/foreground service),
+//! with honest refusal for `begin_background_task` pointing to JobScheduler/foreground service),
 //! Android Keystore secrets (arbitrary-size AES-GCM sealed files + `BiometricPrompt` custom words
 //! + StrongBox/TEE P-256 keys), app folders + `AssetManager` + SAF detached file descriptors +
-//! `inotify` watcher, and WorkManager headless background execution.
+//! `inotify` watcher, and JobScheduler headless background execution.
 
 use exact_library_session::{
-    Answer, BgReply, BgRequest, Library, LifeEvent, Replies, ServiceError, ServiceReply, Services,
-    Token, abi,
-    background::{BackgroundCancel, run_background_task},
+    abi,
+    background::{run_background_task, BackgroundCancel},
     services::{BackgroundBackend, LifeBackend, ServiceBundle},
+    Answer, BgReply, BgRequest, Library, LifeEvent, Replies, ServiceError, ServiceReply, Services,
+    Token,
 };
 use exact_plan::Value;
 use std::sync::{Arc, Mutex};
@@ -36,10 +37,10 @@ impl LifePusher {
 }
 
 /// Exact table refusal sentence for `life::begin_background_task` on Android 12+.
-pub const ANDROID_BEGIN_BG_TASK_REFUSAL: &str = "Android 12+ has no silent equivalent to UIApplication.beginBackgroundTask; schedule a WorkManager task through exact_app::background or use a foreground service for user-visible work.";
+pub const ANDROID_BEGIN_BG_TASK_REFUSAL: &str = "Android 12+ has no silent equivalent to UIApplication.beginBackgroundTask; schedule a JobScheduler task through exact_app::background or use a foreground service for user-visible work.";
 
 /// Android lifecycle backend: lifecycle transitions arrive through `Libraries::push_life`;
-/// `begin_background_task` is explicitly refused with WorkManager / foreground-service guidance.
+/// `begin_background_task` is explicitly refused with JobScheduler / foreground-service guidance.
 pub struct AndroidLifeBackend;
 
 impl LifeBackend for AndroidLifeBackend {
@@ -56,8 +57,8 @@ impl LifeBackend for AndroidLifeBackend {
     fn close_opening(&mut self, _: u64) {}
 }
 
-/// Callback hooks bridging compiled app-code background requests into `WorkManager` /
-/// `ExactBackgroundCoordinator` on Android (`LibraryServices.kt`).
+/// Callback hooks bridging compiled app-code background requests into Android `JobScheduler`
+/// (`LibraryServices.kt`).
 #[derive(Clone, Default)]
 pub struct AndroidBackgroundHooks {
     pub register: Option<
@@ -73,7 +74,7 @@ pub struct AndroidBackgroundHooks {
     pub unregister: Option<Arc<dyn Fn(&str) -> Result<(), ServiceError> + Send + Sync>>,
 }
 
-/// Android WorkManager background backend enforcing `background.sync` grants and Android's
+/// Android JobScheduler background backend enforcing `background.sync` grants and Android's
 /// 15-minute minimum recurring floor for periodic work.
 pub struct AndroidBackgroundBackend {
     permitted: bool,
@@ -110,7 +111,7 @@ impl BackgroundBackend for AndroidBackgroundBackend {
                 value: Value::list(vec![
                     Value::str("system-relaunch"),
                     Value::str(
-                        "Android WorkManager enforces a 15-minute minimum recurring interval",
+                        "Android JobScheduler enforces a 15-minute minimum recurring interval",
                     ),
                 ])
                 .to_bytes(),
@@ -232,6 +233,113 @@ pub fn compose_android_services<H: Services>(
     bundle
 }
 
+/// Validated Android Step 5a service inputs ready to attach without failing inside a carrier start.
+#[cfg(any(
+    test,
+    exact_app_timers,
+    exact_app_life,
+    exact_app_library_secrets,
+    exact_app_files,
+    exact_app_background
+))]
+pub struct PreparedAndroidServices {
+    background: Option<(String, AndroidBackgroundHooks)>,
+    #[cfg(all(exact_app_library, exact_app_library_secrets))]
+    granted_secrets: Option<Arc<exact_service_secrets::native::GrantedSecrets>>,
+    #[cfg(all(exact_app_library, exact_app_files))]
+    folders: Option<exact_service_files::AppFolders>,
+    #[cfg(all(exact_app_library, exact_app_files))]
+    assets: Option<Arc<dyn exact_service_files::AssetBackend>>,
+    #[cfg(all(exact_app_library, exact_app_files))]
+    picker: Option<Arc<dyn exact_service_files::PickedBackend>>,
+}
+
+#[cfg(any(
+    test,
+    exact_app_timers,
+    exact_app_life,
+    exact_app_library_secrets,
+    exact_app_files,
+    exact_app_background
+))]
+impl PreparedAndroidServices {
+    pub fn new(grants: &str, config: &AndroidServiceConfig) -> Result<Self, String> {
+        let background = if cfg!(exact_app_background) || config.background.is_some() {
+            Some((
+                grants.to_owned(),
+                config.background.clone().unwrap_or_default(),
+            ))
+        } else {
+            None
+        };
+        #[cfg(all(exact_app_library, exact_app_library_secrets))]
+        let granted_secrets = match config.secrets.clone() {
+            Some(store) => {
+                let keys = config.keys.clone().unwrap_or_else(|| {
+                    Arc::new(exact_service_secrets::native::UnsupportedHardwareKeys::new(
+                        "Android Keystore hardware key bridge is not attached to this session",
+                    ))
+                });
+                Some(Arc::new(
+                    exact_service_secrets::native::GrantedSecrets::new(
+                        grants,
+                        std::collections::BTreeSet::new(),
+                        store,
+                        keys,
+                    )?,
+                ))
+            }
+            None => None,
+        };
+        let _ = grants;
+        Ok(Self {
+            background,
+            #[cfg(all(exact_app_library, exact_app_library_secrets))]
+            granted_secrets,
+            #[cfg(all(exact_app_library, exact_app_files))]
+            folders: config.folders.clone(),
+            #[cfg(all(exact_app_library, exact_app_files))]
+            assets: config.assets.clone(),
+            #[cfg(all(exact_app_library, exact_app_files))]
+            picker: config.picker.clone(),
+        })
+    }
+
+    pub fn compose<H: Services>(self, http: H, replies: Replies) -> ServiceBundle<H> {
+        #[allow(unused_mut)]
+        let mut bundle = compose_android_services(
+            http,
+            replies.clone(),
+            self.background
+                .as_ref()
+                .map(|(g, h)| (g.as_str(), h.clone())),
+        );
+        #[cfg(all(exact_app_library, exact_app_library_secrets))]
+        if let Some(granted) = self.granted_secrets {
+            bundle = bundle.with_secrets(
+                exact_library_session::services::NativeSecretBackend::new(granted),
+            );
+        }
+        #[cfg(all(exact_app_library, exact_app_files))]
+        if let Some(folders) = self.folders {
+            let assets = self.assets.unwrap_or_else(|| {
+                Arc::new(exact_service_files::DirAssetBackend::new(
+                    folders.assets.clone(),
+                ))
+            });
+            let picker = self.picker.unwrap_or_else(|| {
+                Arc::new(exact_service_files::UnsupportedPicker::new(
+                    "Android SAF file picker is not attached to this session",
+                ))
+            });
+            bundle = bundle.with_files(exact_library_session::services::NativeFileBackend::new(
+                folders, assets, picker, replies,
+            ));
+        }
+        bundle
+    }
+}
+
 /// Composes `http` with every Android Step 5a service enabled by this build's P9 cfgs.
 #[cfg(any(
     test,
@@ -247,55 +355,11 @@ pub fn compose_android_services_full<H: Services>(
     grants: &str,
     config: &AndroidServiceConfig,
 ) -> Result<ServiceBundle<H>, String> {
-    #[allow(unused_mut)]
-    let mut bundle = compose_android_services(
-        http,
-        replies.clone(),
-        if cfg!(exact_app_background) || config.background.is_some() {
-            Some((grants, config.background.clone().unwrap_or_default()))
-        } else {
-            None
-        },
-    );
-    #[cfg(all(exact_app_library, exact_app_library_secrets))]
-    if let Some(store) = config.secrets.clone() {
-        let keys = config.keys.clone().unwrap_or_else(|| {
-            Arc::new(exact_service_secrets::native::UnsupportedHardwareKeys::new(
-                "Android Keystore hardware key bridge is not attached to this session",
-            ))
-        });
-        let granted = exact_service_secrets::native::GrantedSecrets::new(
-            grants,
-            std::collections::BTreeSet::new(),
-            store,
-            keys,
-        )?;
-        bundle = bundle.with_secrets(exact_library_session::services::NativeSecretBackend::new(
-            Arc::new(granted),
-        ));
-    }
-    #[cfg(all(exact_app_library, exact_app_files))]
-    if let Some(folders) = config.folders.clone() {
-        let assets = config.assets.clone().unwrap_or_else(|| {
-            Arc::new(exact_service_files::DirAssetBackend::new(
-                folders.assets.clone(),
-            ))
-        });
-        let picker = config.picker.clone().unwrap_or_else(|| {
-            Arc::new(exact_service_files::UnsupportedPicker::new(
-                "Android SAF file picker is not attached to this session",
-            ))
-        });
-        bundle = bundle.with_files(exact_library_session::services::NativeFileBackend::new(
-            folders, assets, picker, replies,
-        ));
-    }
-    let _ = grants;
-    Ok(bundle)
+    Ok(PreparedAndroidServices::new(grants, config)?.compose(http, replies))
 }
 
-/// Opens a compiled library headlessly for a WorkManager wake (no Activity, no JS engine), calls
-/// `source`, honors cancellation on WorkManager stop, and closes cleanly.
+/// Opens a compiled library headlessly for a JobScheduler wake (no Activity, no JS engine), calls
+/// `source`, honors cancellation on `JobService.onStopJob`, and closes cleanly.
 pub fn run_android_background_task<S: Services + 'static>(
     library: Library,
     services: impl FnOnce(Replies) -> S,

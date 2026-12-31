@@ -4,9 +4,9 @@
 //! Zero process-wide mutable state (`P12`): every `ExactApp` handle is heap-allocated
 //! and owned by the host app instance; every `Session` owns its own reply/output buffers.
 
+use crate::{read, Session, SessionState};
 #[cfg(exact_core_product)]
 use crate::{Measure, PlatformMeasure, StyledMeasure};
-use crate::{Session, SessionState, read};
 use core::{ffi::c_void, ops::RangeInclusive, ptr, slice};
 #[cfg(exact_core_product)]
 use exact_engine_api::Viewport;

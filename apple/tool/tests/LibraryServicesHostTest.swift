@@ -46,13 +46,13 @@ private let pickDoneCb: PickContinuation.Done = { ctx, ok, ptr, len in
 
 private final class ExpireLog: @unchecked Sendable {
   private let lock = NSLock()
-  var fires: [Bool] = []
-  func record(_ fired: Bool) { lock.withLock { fires.append(fired) } }
+  var fires: [(Bool, UInt64)] = []
+  func record(_ fired: Bool, _ taskId: UInt64) { lock.withLock { fires.append((fired, taskId)) } }
 }
 
-private let expireCb: ExpireBox.Callback = { ctx, fired in
+private let expireCb: ExpireBox.Callback = { ctx, fired, taskId in
   guard let ctx else { return }
-  Unmanaged<ExpireLog>.fromOpaque(ctx).takeUnretainedValue().record(fired)
+  Unmanaged<ExpireLog>.fromOpaque(ctx).takeUnretainedValue().record(fired, taskId)
 }
 
 @main
@@ -62,6 +62,9 @@ struct LibraryServicesHostTest {
     testExactBgCancelConcurrency()
     testHostTeardownAndScopedCancellation()
     testRunOnMainAbortableNeverDeadlocksOnStop()
+    testAttachLifePusherRacingWithStop()
+    testIosBackgroundTaskWaitAndEarlyExpiration()
+    testMacBackgroundOpRequestAndClosedGuard()
     print("LibraryServicesHostTest passed")
   }
 
@@ -70,17 +73,16 @@ struct LibraryServicesHostTest {
     let raw = Unmanaged.passUnretained(log).toOpaque()
     do {
       let b1 = ExpireBox(raw, expireCb)
-      b1.fire()
-      b1.fire()  // second fire is a no-op
+      b1.fire(taskId: 42)
+      b1.fire(taskId: 99)  // second fire is a no-op
     }
     do {
-      let _ = ExpireBox(raw, expireCb)  // deinit without fire -> cb(raw, false)
+      let _ = ExpireBox(raw, expireCb)  // deinit without fire -> cb(raw, false, 0)
     }
-    do {
-      let b3 = ExpireBox(raw, expireCb)
-      b3.disarm()  // failure path -> zero callbacks
-    }
-    check(log.fires == [true, false], "ExpireBox fires mismatch: \(log.fires)")
+    check(
+      log.fires.count == 2 && log.fires[0] == (true, 42) && log.fires[1] == (false, 0),
+      "ExpireBox fires mismatch: \(log.fires)"
+    )
   }
 
   static func testExactBgCancelConcurrency() {
@@ -121,8 +123,10 @@ struct LibraryServicesHostTest {
     let b2 = AtomicBox()
     let p1 = PickContinuation(Unmanaged.passUnretained(b1).toOpaque(), pickDoneCb)
     let p2 = PickContinuation(Unmanaged.passUnretained(b2).toOpaque(), pickDoneCb)
-    host.startPick(opening: 1, request: 10, isDir: false, multiple: false, types: [], continuation: p1)
-    host.startPick(opening: 2, request: 20, isDir: false, multiple: false, types: [], continuation: p2)
+    host.startPick(
+      opening: 1, request: 10, isDir: false, multiple: false, types: [], continuation: p1)
+    host.startPick(
+      opening: 2, request: 20, isDir: false, multiple: false, types: [], continuation: p2)
 
     host.cancelPick(opening: 1, request: 10)
     check(b1.sem.wait(timeout: .now() + .seconds(2)) == .success, "opening 1 picker did not cancel")
@@ -136,10 +140,15 @@ struct LibraryServicesHostTest {
     // Stop the session: cancels remaining opening 2 picker, frees lifePusher once, rejects new ops.
     host.stop()
     host.stop()  // idempotent
-    check(b2.sem.wait(timeout: .now() + .seconds(2)) == .success, "stop did not cancel opening 2 picker")
+    check(
+      b2.sem.wait(timeout: .now() + .seconds(2)) == .success, "stop did not cancel opening 2 picker"
+    )
     check(!b2.ok && b2.msg.hasPrefix("E_CANCELLED:"), "unexpected b2 msg: \(b2.msg)")
-    check(host.makeTrackedAuthContext(opening: 3, request: 1, prompt: nil) == nil, "closed host must refuse auth")
-    check(host.beginBackgroundTask(name: "after-stop") { _ in } == nil, "closed host must refuse tasks")
+    check(
+      host.makeTrackedAuthContext(opening: 3, request: 1, prompt: nil) == nil,
+      "closed host must refuse auth")
+    check(
+      host.beginBackgroundTask(name: "after-stop") { _ in } == nil, "closed host must refuse tasks")
     check(test_life_free_count() == 1, "lifePusher must be freed strictly once")
     check(test_life_uaf_count() == 0, "lifePusher used after free")
   }
@@ -167,5 +176,240 @@ struct LibraryServicesHostTest {
       "runOnMainAbortable deadlocked when main thread called stop()"
     )
     check(gotValue.ok, "aborted runOnMainAbortable must return nil, got \(gotValue.msg)")
+  }
+
+  static func testAttachLifePusherRacingWithStop() {
+    let baseFreed = test_life_free_count()
+    let baseUaf = test_life_uaf_count()
+    let iters = 300
+    let q = DispatchQueue.global(qos: .userInteractive)
+    for i in 0..<iters {
+      let host = ExactLibraryServicesHost(presenter: nil)
+      let pusher = test_life_pusher_new()!
+      let start = DispatchSemaphore(value: 0)
+      let done = DispatchGroup()
+      done.enter()
+      q.async {
+        start.wait()
+        host.stop()
+        done.leave()
+      }
+      start.signal()
+      host.attachLifePusher(pusher)
+      done.wait()
+      // Do NOT call host.stop() a second time: a single stop() racing attachLifePusher must
+      // guarantee the pusher is freed strictly once and no memory-pressure source remains.
+      withExtendedLifetime(host) {
+        let freedSoFar = test_life_free_count() - baseFreed
+        check(
+          freedSoFar == i + 1,
+          "attachLifePusher vs single stop leaked pusher on iter \(i): freed \(freedSoFar), expected \(i + 1)"
+        )
+        check(
+          !host.hasActiveMemorySource,
+          "attachLifePusher vs stop kept an active DispatchSourceMemoryPressure on iter \(i)"
+        )
+      }
+    }
+    let freed = test_life_free_count() - baseFreed
+    let uaf = test_life_uaf_count() - baseUaf
+    check(freed == iters, "attachLifePusher vs stop leaked pushers: freed \(freed) of \(iters)")
+    check(uaf == 0, "attachLifePusher vs stop had \(uaf) UAF/double-frees")
+  }
+
+  static func testIosBackgroundTaskWaitAndEarlyExpiration() {
+    // 0. Check safe wait calculation against UIKit's ~5 s expiration window.
+    check(
+      abs(ExactLibraryServicesHost.safeExpirationWaitSeconds(remainingSeconds: 5.0) - 4.0) < 0.001,
+      "expected 4.0 s grace wait for 5.0 s remaining"
+    )
+    check(
+      abs(ExactLibraryServicesHost.safeExpirationWaitSeconds(remainingSeconds: 1.25) - 0.25)
+        < 0.001,
+      "expected 0.25 s grace wait for 1.25 s remaining"
+    )
+    check(
+      abs(ExactLibraryServicesHost.safeExpirationWaitSeconds(remainingSeconds: 0.5) - 0.25) < 0.001,
+      "expected 0.25 s grace wait for 0.5 s remaining"
+    )
+    check(
+      abs(
+        ExactLibraryServicesHost.safeExpirationWaitSeconds(
+          remainingSeconds: Double.greatestFiniteMagnitude) - 4.0) < 0.001,
+      "expected 4.0 s cap when backgroundTimeRemaining is unbounded"
+    )
+    check(
+      ExactLibraryServicesHost.safeExpirationWaitSeconds(remainingSeconds: 0.0) == 0.0,
+      "expected 0.0 s wait when remaining is 0"
+    )
+
+    // 1. Expiration waits for the app to call endBackgroundTask rather than ending at once.
+    do {
+      let host = ExactLibraryServicesHost(presenter: nil)
+      let lock = NSLock()
+      var endedIds: [Int] = []
+      var savedHandler: (@Sendable () -> Void)? = nil
+      let expiringSeen = DispatchSemaphore(value: 0)
+      var expiredTaskId: UInt64 = 0
+      let driver = IosBgDriver(
+        begin: { _, handler in
+          lock.withLock { savedHandler = handler }
+          return (101, 29.5)
+        },
+        remainingSeconds: { 5.0 },
+        end: { raw in lock.withLock { endedIds.append(raw) } }
+      )
+      let started = host.beginIosBackgroundTask(
+        name: "flush",
+        onExpiring: { tid in
+          lock.withLock { expiredTaskId = tid }
+          expiringSeen.signal()
+        },
+        driver: driver
+      )
+      check(started != nil && started!.remainingMs == 29_500, "beginIosBackgroundTask failed")
+      let taskId = started!.taskId
+
+      let handlerDone = DispatchSemaphore(value: 0)
+      let t0 = Date()
+      DispatchQueue.global(qos: .userInitiated).async {
+        let h = lock.withLock { savedHandler }
+        h?()
+        handlerDone.signal()
+      }
+      check(expiringSeen.wait(timeout: .now() + .seconds(2)) == .success, "onExpiring not fired")
+      check(lock.withLock { expiredTaskId } == taskId, "onExpiring got wrong taskId")
+      // App takes 60 ms to flush: task must NOT have been ended immediately.
+      Thread.sleep(forTimeInterval: 0.06)
+      check(lock.withLock { endedIds.isEmpty }, "task ended immediately before app finished")
+
+      host.endBackgroundTask(taskId)
+      check(
+        handlerDone.wait(timeout: .now() + .seconds(1)) == .success,
+        "expirationHandler did not wake promptly after endBackgroundTask"
+      )
+      let elapsed = Date().timeIntervalSince(t0)
+      check(elapsed < 1.0, "expirationHandler waited too long after app ended: \(elapsed)s")
+      check(lock.withLock { endedIds } == [101], "expected system end([101]), got \(endedIds)")
+      host.stop()
+    }
+
+    // 2. If the app never ends the task, expirationHandler waits the safe budget then ends it once.
+    do {
+      let host = ExactLibraryServicesHost(presenter: nil)
+      let lock = NSLock()
+      var endedIds: [Int] = []
+      var savedHandler: (@Sendable () -> Void)? = nil
+      let driver = IosBgDriver(
+        begin: { _, handler in
+          lock.withLock { savedHandler = handler }
+          return (202, 1.25)
+        },
+        remainingSeconds: { 1.25 },  // safe wait = 0.25 s
+        end: { raw in lock.withLock { endedIds.append(raw) } }
+      )
+      let started = host.beginIosBackgroundTask(name: "slow", onExpiring: { _ in }, driver: driver)
+      check(started != nil, "beginIosBackgroundTask failed for timeout case")
+      let t0 = Date()
+      lock.withLock { savedHandler }?()
+      let elapsed = Date().timeIntervalSince(t0)
+      check(elapsed >= 0.20, "expirationHandler returned too early (\(elapsed)s < 0.20s)")
+      check(elapsed < 1.5, "expirationHandler waited too long (\(elapsed)s)")
+      check(lock.withLock { endedIds } == [202], "expected auto-end [202], got \(endedIds)")
+      host.stop()
+    }
+
+    // 3. Pre-registration expiration race: expiration fires BEFORE begin returns rawId -> still ended!
+    do {
+      let host = ExactLibraryServicesHost(presenter: nil)
+      let lock = NSLock()
+      var endedIds: [Int] = []
+      var expiredTaskId: UInt64 = 0
+      let driver = IosBgDriver(
+        begin: { _, handler in
+          // Fire synchronously before returning rawId = 303!
+          handler()
+          return (303, 0.0)
+        },
+        remainingSeconds: { 0.0 },
+        end: { raw in lock.withLock { endedIds.append(raw) } }
+      )
+      let started = host.beginIosBackgroundTask(
+        name: "early-expire",
+        onExpiring: { tid in lock.withLock { expiredTaskId = tid } },
+        driver: driver
+      )
+      check(started != nil, "early-expire beginIosBackgroundTask returned nil")
+      check(
+        lock.withLock { expiredTaskId } == started!.taskId && expiredTaskId != 0,
+        "wrong early taskId")
+      check(lock.withLock { endedIds } == [303], "early-expired task 303 was leaked: \(endedIds)")
+      // Subsequent endBackgroundTask must be a safe no-op (no double-end).
+      host.endBackgroundTask(started!.taskId)
+      check(lock.withLock { endedIds } == [303], "early-expired task 303 was double-ended")
+      host.stop()
+    }
+
+    // 4. stop() while expirationHandler is waiting unblocks it immediately and ends rawId once.
+    do {
+      let host = ExactLibraryServicesHost(presenter: nil)
+      let lock = NSLock()
+      var endedIds: [Int] = []
+      var savedHandler: (@Sendable () -> Void)? = nil
+      let expiringSeen = DispatchSemaphore(value: 0)
+      let driver = IosBgDriver(
+        begin: { _, handler in
+          lock.withLock { savedHandler = handler }
+          return (404, 5.0)
+        },
+        remainingSeconds: { 5.0 },
+        end: { raw in lock.withLock { endedIds.append(raw) } }
+      )
+      let started = host.beginIosBackgroundTask(
+        name: "stop-race", onExpiring: { _ in expiringSeen.signal() }, driver: driver)
+      check(started != nil, "beginIosBackgroundTask failed for stop-race")
+      let handlerDone = DispatchSemaphore(value: 0)
+      DispatchQueue.global(qos: .userInitiated).async {
+        lock.withLock { savedHandler }?()
+        handlerDone.signal()
+      }
+      check(expiringSeen.wait(timeout: .now() + .seconds(2)) == .success, "onExpiring not fired")
+      Thread.sleep(forTimeInterval: 0.03)
+      host.stop()
+      check(
+        handlerDone.wait(timeout: .now() + .seconds(1)) == .success,
+        "stop() did not unblock waiting expirationHandler"
+      )
+      check(lock.withLock { endedIds } == [404], "expected single end([404]), got \(endedIds)")
+    }
+  }
+
+  static func testMacBackgroundOpRequestAndClosedGuard() {
+    let host = ExactLibraryServicesHost(presenter: nil)
+    // Requesting an unregistered task with empty source must fail instead of scheduling "".
+    let unregErr = host.macBackgroundOp(
+      action: 2, taskId: "missing", source: "", earliestMs: 10_000, invoke: { _ in })
+    check(unregErr != nil, "macBackgroundOp(request) on unregistered task must return an error")
+
+    // Registering records the source so action=2 with empty source succeeds without clobbering.
+    let regErr = host.macBackgroundOp(
+      action: 1, taskId: "sync", source: "bg_sync", earliestMs: 60_000, invoke: { _ in })
+    check(regErr == nil, "macBackgroundOp(register) failed: \(String(describing: regErr))")
+    let reqErr = host.macBackgroundOp(
+      action: 2, taskId: "sync", source: "", earliestMs: 10_000, invoke: { _ in })
+    check(
+      reqErr == nil,
+      "macBackgroundOp(request) for registered task failed: \(String(describing: reqErr))")
+    let unregOk = host.macBackgroundOp(
+      action: 3, taskId: "sync", source: "", earliestMs: -1, invoke: { _ in })
+    check(unregOk == nil, "macBackgroundOp(unregister) failed")
+    let afterUnreg = host.macBackgroundOp(
+      action: 2, taskId: "sync", source: "", earliestMs: 10_000, invoke: { _ in })
+    check(afterUnreg != nil, "macBackgroundOp(request) after unregister must fail")
+
+    host.stop()
+    let afterStop = host.macBackgroundOp(
+      action: 1, taskId: "sync", source: "bg_sync", earliestMs: 60_000, invoke: { _ in })
+    check(afterStop == "session closed", "macBackgroundOp after stop must return session closed")
   }
 }

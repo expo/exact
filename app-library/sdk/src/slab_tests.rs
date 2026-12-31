@@ -164,15 +164,13 @@ fn table_builders_from_vec_iter_edit_in_place_and_direct_zero_copy() {
     // 3. TableBuilder pushing rows matches golden bytes and refuses NaN atomically.
     let mut builder = TableBuilder::<Order>::with_capacity(2);
     builder.push(&items[0]).unwrap();
-    assert!(
-        builder
-            .push(Order {
-                price: f64::NAN,
-                active: true,
-                name: "bad".into(),
-            })
-            .is_err()
-    );
+    assert!(builder
+        .push(Order {
+            price: f64::NAN,
+            active: true,
+            name: "bad".into(),
+        })
+        .is_err());
     assert_eq!(builder.len(), 1);
     builder.push(&items[1]).unwrap();
     let built = builder.finish();
@@ -207,18 +205,16 @@ fn table_builders_from_vec_iter_edit_in_place_and_direct_zero_copy() {
         )
         .unwrap();
     // Atomic rollback on NaN inside unique edit leaves row 1 intact.
-    assert!(
-        ed_unique
-            .set(
-                1,
-                Order {
-                    price: f64::INFINITY,
-                    active: false,
-                    name: "nope".into(),
-                },
-            )
-            .is_err()
-    );
+    assert!(ed_unique
+        .set(
+            1,
+            Order {
+                price: f64::INFINITY,
+                active: false,
+                name: "nope".into(),
+            },
+        )
+        .is_err());
     let edited_unique = ed_unique.finish();
     assert_eq!(edited_unique.data_ptr(), orig_ptr);
     assert_eq!(edited_unique.get(1).unwrap().price(), 7.5);

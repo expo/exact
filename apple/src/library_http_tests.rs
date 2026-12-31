@@ -3,7 +3,7 @@
 //! streaming replies with slow-reader backpressure, full-duplex streaming uploads, direct file
 //! uploads & downloads, and background `URLSession` transfers surviving relaunch.
 use super::*;
-use exact_grants::{GrantSet, HttpMethod, Origin, policy::AppGrantPolicy};
+use exact_grants::{policy::AppGrantPolicy, GrantSet, HttpMethod, Origin};
 use exact_service_authority::CapSecSession;
 use exact_service_http::{HeadOutcome, HopBody, HopDest, HopEvent, HopRequest, HopTimeout, HttpExchange};
 use std::{

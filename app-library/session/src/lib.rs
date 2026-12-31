@@ -24,6 +24,8 @@ use std::{
     feature = "background"
 ))]
 pub mod background;
+#[cfg(feature = "host-load")]
+pub mod bake;
 #[cfg(feature = "http")]
 pub mod network;
 #[cfg(feature = "sockets")]

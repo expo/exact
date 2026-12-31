@@ -53,6 +53,7 @@ pub(super) struct SessionArchive {
     pub hover_pointer: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
+    pub touch_facts: bool,
     pub context_events: bool,
     pub shortcuts: bool,
     pub button_hints: bool,
@@ -176,6 +177,7 @@ impl SessionArchive {
             hover_pointer: super::hover_look::pointer(plan),
             pointer_events: exact_core_plan::pointer_events(plan),
             pointer_samples: plan.names_samples(),
+            touch_facts: plan.reads_touch_facts(),
             context_events: crate::selection::context_events(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
@@ -240,7 +242,10 @@ impl SessionArchive {
 
         let share = catalogue == "rust-share";
         if share {
-            features.push("share-handler".into());
+            features.push(format!("{prefix}share-handler"));
+            if piece == "account_origin" {
+                dir.push_str("-account");
+            }
         }
 
         let mut flags = super::session_readers([
@@ -388,10 +393,12 @@ impl SessionArchive {
             (self.app_secrets, "-secrets", "exact_app_secrets"),
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
             (self.development, "-development", super::IOS_DEVELOPMENT),
+            (self.development, "", "exact_preview_clock"),
             (self.key_routes, "-keys", "exact_key_routes"),
             (self.hover_pointer, "-hover-pointer", "exact_hover_pointer"),
             (self.pointer_events, "-pointer", "exact_pointer_events"),
             (self.pointer_samples, "-samples", "exact_pointer_samples"),
+            (self.touch_facts, "-touch-facts", "exact_touch_facts"),
             (self.context_events, "-context", "exact_context_events"),
             (self.select_control, "-select", "exact_select_control"),
             (self.search_tokens, "-tokens", "exact_search_tokens"),

@@ -9,6 +9,11 @@ extern crate alloc;
 
 use alloc::{vec, vec::Vec};
 
+#[cfg(feature = "plan")]
+mod decode;
+#[cfg(feature = "plan")]
+pub use decode::decode_table;
+
 pub const SLAB_MAGIC: u32 = u32::from_le_bytes(*b"IBSL");
 pub const SLAB_VERSION: u32 = 1;
 pub const SLAB_HEADER_BYTES: usize = 64;

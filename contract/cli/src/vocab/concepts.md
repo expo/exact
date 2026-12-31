@@ -1219,7 +1219,7 @@ The web, Android, Linux and Windows refuse this `appearance`. Remove it there fo
 ## color-picker: the platform's own picker for a color
 names: color-well, colour-picker, UIColorWell, UIColorPickerViewController, NSColorWell, NSColorPanel
 
-`input type="color"` opens the picker of the browser, iOS, macOS or Linux. Its value is
+`input type="color"` opens the picker of the browser, iOS, macOS, Linux or Windows. Its value is
 `#rrggbb` text by default. On iOS and macOS, add `alpha=true` to edit opacity
 and receive `#rrggbbaa`, such as `"#ffff0099"` for yellow at 60% opacity.
 `input` runs for each color a person tries and
@@ -1239,9 +1239,9 @@ component App:
       text "Highlighted text" background-color=tint
 ```
 
-On Linux it opens GTK's color dialog, which gives one color when the person
-presses Select, so `input` and `change` run once each. Android and Windows refuse
-it. Offer the colors as buttons or in a `select` there.
+Linux opens GTK's color dialog and Windows its own. Each gives one color when the
+person confirms it, so `input` and `change` run once each. Android refuses the
+control. Offer the colors as buttons or in a `select` there.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
@@ -2117,11 +2117,13 @@ audio and video. The limit on iOS and Windows is 16 MiB.
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
 
 `share(title=, text=, html=, url=, files=, preview=)` opens the system share sheet. Pass
-`text=` for a message or `url=` for a link. On iOS, macOS and Android, each
+`text=` for a message or `url=` for a link. A browser can lack a share sheet, and
+then nothing opens. Share where `page.canShare` is true and call `copyText`
+elsewhere, where `page` is an `exactPage()` resource. On iOS, macOS and Android, each
 `"#id"` in `files=` shares a picture of that element as it appears on
 screen. iOS and macOS can also draw a column that only arranges its
 children. The web rejects a picture outside
-`if page.canSharePictures`, where `page` is an `exactPage()` resource.
+`if page.canSharePictures`.
 On the web, `files=` takes the `app:/` paths of files that the app holds:
 enable `app-sources` in `app.json` and export `shareFiles(paths)` from
 `app.ts`, which returns a `File` for each path. Its `name` is what the
@@ -2198,9 +2200,22 @@ learn how the share ended. iOS and macOS give `"completed"` or `"cancelled"`.
 The web gives `"handoff"` or `"cancelled"`. A refusal or error sets `failed(outcome)`.
 Omit `preview=` when using `send`. Android, Linux and Windows refuse this form.
 
-A browser can lack a share sheet. Show the button where the `canShare` field
-of `exactPage()` is true, and a `copyText` button elsewhere. When a host
-refuses a share, nothing opens and its log says why. Closing the sheet is
+To share or copy with one button, add `"clipboard.write"` to `grants` in `app.json`:
+
+```contract
+type Page = { canShare: bool }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    if page.canShare:
+      share(text="12 reviewed")
+    else:
+      copyText("12 reviewed")
+  view:
+    button (page.canShare ? "Share" : "Copy") press=send
+```
+
+When a host refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
 In standalone iOS and macOS apps, `share(files=["app:/data/words.csv"])` sends a copy named
@@ -2299,12 +2314,11 @@ Contract has no camera tag. A camera is a view of a package.
   `packages` and write `use Viewfinder as camera-view, takePhoto from "@exact/media"`.
   Set `facingMode="user"` for the front camera. `startVideoRecording` and
   `stopVideoRecording` record a video with sound from the same view.
-- To read a QR code or barcode from the live picture on iOS, Android and the web, list
-  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
-  scans with the front camera.
-- To read one on macOS and Linux too, copy `modules/camera` from
-  `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
-  libraries that the README there names.
+- To read a QR code or barcode from the live picture on iOS, macOS, Android and the web, list
+  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`, as below.
+  `facing="user"` scans with the front camera.
+- To read one on Linux, copy `modules/camera` from `apps/stocktake`, with the libraries that the
+  README there names. Its camera runs until the view is removed, also while another tab shows.
 - To read codes from the bytes of a picture on iOS and macOS, run
   `exact module install scanner` and call `readBarcodes(image=)`.
 - To show a QR code, copy `modules/labels` from `apps/stocktake`.
@@ -2313,30 +2327,34 @@ List the grant `media.camera` in `app.json`, and a sentence for `NSCameraUsageDe
 under `apple.permissions`. On Android, also list `android.permission.CAMERA`.
 
 ```text
-use { requestCamera, camera-box } from "local/camera"
+use barcode-scanner, DetectedBarcode, ScannerRefusal from "@exact/barcode-scanner"
 
 component App
   state live = false
   state code = ""
-  mutation allowed as shape bool then opened
+  state problem = ""
   action scan
-    send allowed = requestCamera()
-  action opened
-    live = allowed ?? false
-  action scanned(value: string)
-    code = value
+    live = true
+    problem = ""
+  action found(seen: DetectedBarcode)
+    code = seen.rawValue
     live = false
-  action unavailable(reason: string)
+  action refused(refusal: ScannerRefusal)
+    problem = refusal.message
     live = false
   view
     column
       button "Scan" press=scan
       if live
-        camera-box width="100%" height=300 scanned=scanned unavailable=unavailable presentationFailed=unavailable
+        barcode-scanner width="100%" height=300 detect=found unavailable=refused
       text code
+      text problem role="status"
 ```
 
-More: docs/examples/stocktake, modules/AUTHORING.md (Install a device module)
+These views turn the camera off while another tab or page hides them. A view of your own has to
+do that itself.
+
+More: modules/PACKAGES.md (`@exact/barcode-scanner`), modules/AUTHORING.md (Stop the camera while the view is hidden)
 
 ## svg: a vector drawing (an icon, a chart, a QR code)
 names: Svg, vector, SvgXml, Path, Circle, Rect, drawing
@@ -2739,4 +2757,4 @@ component App:
 - On the web, `pickFiles(files)` in the page module receives the browser's `File` objects, which
   `crypto.subtle.digest` can hash (`web/DATA.md#trusted-browser-sources`).
 - On Windows, `multiple` takes up to 64 files at once. To take every matching file of a folder, use
-  `webkitdirectory=true`, on every host but Android.
+  `webkitdirectory=true` on every host.

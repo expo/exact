@@ -110,7 +110,7 @@ pub(super) use cf::first_weekday;
 #[cfg(target_vendor = "apple")]
 mod cf {
     use alloc::string::String;
-    use core::ffi::{CStr, c_char, c_void};
+    use core::ffi::{c_char, c_void, CStr};
 
     pub(super) type Ref = *const c_void;
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -221,7 +221,7 @@ mod cf {
     all(test, target_vendor = "apple")
 ))]
 mod hours {
-    use super::cf::{CFRelease, Ref, UTF8, string};
+    use super::cf::{string, CFRelease, Ref, UTF8};
     use super::*;
 
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -309,7 +309,7 @@ fn locale_pair(language: &str, format: &str) -> Option<(String, String)> {
 
 #[cfg(all(exact_host_appkit, exact_localized))]
 fn mac_locale() -> Option<(String, String)> {
-    use core::ffi::{CStr, c_char};
+    use core::ffi::{c_char, CStr};
     unsafe extern "C" {
         fn exact_mac_locale(language: *mut c_char, format: *mut c_char, size: usize) -> bool;
     }

@@ -75,6 +75,8 @@ fn file_roots(app: &App) -> Result<[PathBuf; 3], String> {
 /// it keeps on this computer.
 #[derive(Default)]
 pub struct Standard {
+    #[cfg(feature = "video")]
+    video: Option<exact_windows::AudioFiles>,
     #[cfg(feature = "surfaces")]
     surface: Option<exact_windows::SurfaceLibrary>,
     #[cfg(feature = "standard")]
@@ -194,6 +196,13 @@ impl Calls for Standard {
         }
     }
 
+    #[cfg(feature = "reminders")]
+    fn flush_reminders(&mut self) {
+        if let Some(modules) = &mut self.modules {
+            modules.flush_reminders();
+        }
+    }
+
     #[cfg(feature = "app-code")]
     fn call_bytes(&mut self, source: &str, args: &[u8], answer: Answer) -> Option<Answer> {
         if let Some(app_code) = &mut self.app_code {
@@ -276,6 +285,21 @@ impl Sources for Standard {
 
     const NAMES: &'static [&'static str] = &[];
     const DATA: bool = true;
+
+    #[cfg(feature = "video")]
+    const VIDEO: bool = true;
+    #[cfg(feature = "video")]
+    const MEDIA_TIME: bool = true;
+    #[cfg(feature = "video")]
+    const MEDIA_SEEK: bool = true;
+    #[cfg(feature = "video")]
+    const MEDIA_VOLUME: bool = true;
+    #[cfg(feature = "video")]
+    const MEDIA_RATE: bool = true;
+    #[cfg(feature = "video")]
+    fn audio(&self) -> Option<&exact_windows::AudioFiles> {
+        self.video.as_ref()
+    }
 
     #[cfg(any(feature = "queries", feature = "script", feature = "app-code"))]
     fn answers(&self, _name: &str) -> bool {
@@ -548,6 +572,16 @@ fn check_linked_for(
     #[cfg(all(not(feature = "modules"), feature = "script"))]
     let joined = false;
     let mut page = Standard {
+        #[cfg(feature = "video")]
+        video: exact_windows_api::video_source(&plan)
+            .map_err(|e| e.message)?
+            .map(|key| {
+                let file = exact_windows::AudioFile {
+                    mime: "video/mp4",
+                    bytes: _art.video.into_boxed_slice(),
+                };
+                std::sync::Arc::new([(key.to_owned(), file)].into())
+            }),
         #[cfg(feature = "surfaces")]
         surface: None,
         #[cfg(feature = "standard")]

@@ -1067,16 +1067,17 @@ pub fn generate_rust_provider_with_programs(
     if !streams.is_empty() {
         out.push_str("pub use super::stream::Sender;\n");
     }
+    let desktop = matches!(target, Target::Linux | Target::Windows);
     service::operations(
         host,
         &schema.enums,
         &operations,
         streams,
         programs,
-        target == Target::Linux,
+        desktop,
         &mut out,
     )?;
-    if target == Target::Linux {
+    if desktop {
         out.push_str("#[allow(unused_imports)] pub mod picture { pub use super::super::library::{ImageDecoder, Srgb}; }\n");
     }
     // The encoding of the plan has the values of a record in the order of their names.

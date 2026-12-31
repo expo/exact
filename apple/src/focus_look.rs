@@ -25,7 +25,7 @@ pub unsafe extern "C" fn exact_snapshot_focus_feedback(
     node: u32,
     paint: Option<&mut HoverFeedback>,
 ) -> *const exact_scene::FocusFeedback {
-    use exact_scene::{FocusFeedback, motion::hover_flag as flag};
+    use exact_scene::{motion::hover_flag as flag, FocusFeedback};
     let scene = &(*raw.cast::<snapshot::Held>()).scene;
     let Some((row, _)) = scene.row::<FocusFeedback>(node) else {
         return core::ptr::null();
