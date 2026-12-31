@@ -30,12 +30,13 @@ pub(crate) fn generate_laser_files(
     export: &ExportDecl,
     direct: &AppDirectSurface,
     hooks: LaserHooks,
+    pkgs_c: &str,
 ) -> Result<GeneratedLaser, String> {
     let ir = crate::ir::build(plans, export, direct)?;
     let schema = render_schema_c(&ir, "exact_lsr");
     let types_lsr = render_types_lsr(&ir, &schema.type_ids);
     let entry_lsr = render_entry_lsr(&ir, export, hooks);
-    let bridge_c = bridge_c::render_bridge_c(&ir, export, hooks, &schema.c_code);
+    let bridge_c = bridge_c::render_bridge_c(&ir, export, hooks, &schema.c_code, pkgs_c);
     Ok(GeneratedLaser {
         types_lsr,
         entry_lsr,
@@ -924,9 +925,15 @@ fn render_entry_lsr(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks) -> Strin
     if has_sources {
         out.push_str("record ExactAppBox:\n\tapp: App\n\t_keep: u8[+]\n\n");
         if hooks.has_app_init {
-            out.push_str(
-                "pub fn exact_laser_init(edit box: ExactAppBox):\n\tapp_init(edit box.app)\n\n",
-            );
+            if hooks.has_app_init_rt {
+                out.push_str(
+                    "pub fn exact_laser_init(edit box: ExactAppBox, rt: u64):\n\tapp_init(edit box.app, rt)\n\n",
+                );
+            } else {
+                out.push_str(
+                    "pub fn exact_laser_init(edit box: ExactAppBox, rt: u64):\n\tapp_init(edit box.app)\n\n",
+                );
+            }
         }
         out.push_str(
             "pub fn exact_laser_dispatch(edit box: ExactAppBox, call: u64, source: u8[], data: u8[], views: u64[]) -> bool:\n",
@@ -992,6 +999,64 @@ fn render_entry_lsr(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks) -> Strin
         out.push_str("pub fn exact_laser_drop(edit box: ExactAppBox, tag: u64, ctx: u64):\n");
         if hooks.has_on_drop {
             out.push_str("\ton_drop(edit box.app, tag, ctx)\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_timer(edit box: ExactAppBox, call: u64, tid: u64, tag: u64, ctx: u64):\n");
+        if hooks.has_on_timer {
+            out.push_str("\ton_timer(edit box.app, call, tid, tag, ctx)\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_life(edit box: ExactAppBox, rt: u64, kind: u32, task_id: u64, tag: u64, ctx: u64):\n");
+        if hooks.has_on_life {
+            out.push_str("\ton_life(edit box.app, rt, kind, task_id, tag, ctx)\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_service(edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, rep_h: u64, task_id: u64, remaining_ms: u64, ok: bool, has_data: bool, has_remaining_ms: bool):\n");
+        if hooks.has_on_service {
+            out.push_str("\ton_service(edit box.app, call, tag, ctx, SvcReply(handle: rep_h, task_id:, remaining_ms:, ok:, has_data:, has_remaining_ms:))\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_http_stream(edit box: ExactAppBox, call: u64, req_id: u64, kind: u32, flags: u32, handle: u64, a: u64, b: u64, tag: u64, ctx: u64):\n");
+        if hooks.has_on_http_stream {
+            out.push_str("\ton_http_stream(edit box.app, call, req_id, HttpStreamEvent(handle:, a:, b:, kind:, flags:), tag, ctx)\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_transfer(edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, kind: u32, handle: u64, ok: bool):\n");
+        if hooks.has_on_transfer {
+            out.push_str("\ton_transfer(edit box.app, call, tag, ctx, TransferEvent(handle:, kind:, ok:))\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_ws(edit box: ExactAppBox, rt: u64, sock_id: u64, kind: u32, code: u32, handle: u64, tag: u64, ctx: u64):\n");
+        if hooks.has_on_ws {
+            out.push_str(
+                "\ton_ws(edit box.app, rt, sock_id, WsEvent(handle:, kind:, code:), tag, ctx)\n\n",
+            );
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_package(edit box: ExactAppBox, rt: u64, call: u64, tag: u64, ctx: u64, ev_kind: u32, rep_h: u64, ok: bool):\n");
+        if hooks.has_on_package {
+            out.push_str("\ton_package(edit box.app, call, tag, ctx, PkgReply(handle: rep_h, rt:, event_kind: ev_kind, ok:))\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_platform_main(edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, platform_kind: u32, ok: bool):\n");
+        if hooks.has_on_platform_main {
+            out.push_str("\ton_platform_main(edit box.app, call, tag, ctx, platform_kind, ok)\n\n");
         } else {
             out.push_str("\tpass\n\n");
         }

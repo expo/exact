@@ -228,6 +228,114 @@ fn total(orders: OrderRows, least: f64) -> Total:
 
 Returning an `ExactErr` or tripping a check in a direct function throws a JavaScript error in `app.ts`.
 
+## Services, sockets, packages, and streams
+
+`exact_app.lsr` exposes host services, streaming HTTP, background transfers, WebSockets, raw loopback TCP/UDP socket primitives on native hosts, platform main-thread handles, streams, and resource refresh over `exact_services.h` and `exact_net.h`. Add `use exact_packages` to call typed device package bindings generated only for the packages your code references:
+
+- **Timers, clock, and randomness:** `timer_set(call, ms, tag, ctx)` (dispatched to `fn on_timer(...)`), `timer_clear(rt, tid)`, `clock_now_ms(rt)`, `clock_mono_ns(rt)`, and `random_bytes(rt, n)` follow `clock +N` in `exact test` and `exact test web`.
+- **App life:** `life_state(rt)`, `life_on_event(rt, tag, ctx)` (dispatched to `fn on_life(...)`), `life_begin_task(call, name, tag, ctx)`, and `life_end_task(rt, task_id)`.
+- **Secrets and hardware keys:** `secret_{read, write, delete}` and `secret_key_{make, public, sign, decrypt, agree, delete}` deliver replies to `fn on_service(...)`, require `secret.keep <key>` in `grants`, and are refused on the web.
+- **Files and background work:** `file_{dirs, asset, private_read, private_write, private_remove, private_list}` and `bg_{availability, register, unregister}` deliver replies to `fn on_service(...)`.
+- **Streaming HTTP, transfers, and WebSockets:** `.http_open_stream(...)`, `.http_open_body_stream(...)`, `.http_open_body_file(...)`, `.http_open_body_file_range(...)`, and `.http_open_save_file(...)` deliver events to `fn on_http_stream(...)`; `transfer_*` delivers command replies and events to `fn on_transfer(...)`; `ws_*` delivers socket events to `fn on_ws(...)`.
+- **Packages, platform handles, streams, and refresh:** `use exact_packages` emits `pkg_<slug>_<op>` calls and `<Shape>_decode(reply)` helpers delivered to `fn on_package(...)`; `platform_main_thread(call, tag, ctx)` runs on the host's main thread and delivers `platform_kind` to `fn on_platform_main(...)`; `stream_open_latest` / `stream_open_every` / `stream_emit_*` / `stream_end` stream values to Contract; and `refresh(rt, name)` / `refresh_all(rt)` wakes resources.
+
+This example writes a private file and secret, wakes a resource after a timer, and streams ticks to Contract:
+
+```json app.json
+{
+  "name": "Vault",
+  "app": { "id": "com.example.vault", "name": "Vault" },
+  "grants": ["secret.keep api.token"]
+}
+```
+
+```contract app.contract
+component App:
+  state run = false
+  resource saved = status() as shape string else empty()
+  resource tick = ticks() when run as shape number
+  mutation wrote as shape string
+  action save:
+    send wrote = store("tok-42")
+    run = true
+  view:
+    column:
+      text saved testId="saved"
+      text `${tick}` testId="tick"
+      button "Save" press=save testId="save"
+```
+
+```laser app.lsr
+use exact_app
+use exact_types
+
+const EXACT_SOURCES = "status, store, ticks"
+
+const TAG_FILE_READ: u64 = 1
+const TAG_SECRET_READ: u64 = 2
+const TAG_FILE_WRITE: u64 = 3
+const TAG_SECRET_WRITE: u64 = 4
+const TAG_REFRESH: u64 = 5
+
+record App:
+	note: u8[+]
+	token: u8[+]
+
+fn status(edit app: App, call: u64):
+	file_private_read(call, "note.txt", TAG_FILE_READ, 0)
+
+fn store(edit app: App, call: u64, token: u8[]):
+	app.token = str(token)
+	file_private_write(call, "note.txt", "ready", TAG_FILE_WRITE, 0)
+
+fn ticks(edit app: App, call: u64):
+	stream_open_every(call, 8)
+	stream_emit_f64(call, 1.0)
+	stream_emit_f64(call, 2.0)
+	stream_end(call)
+
+fn on_service(edit app: App, call: u64, tag: u64, ctx: u64, reply: SvcReply):
+	if not reply.ok:
+		exact_fail(call, svc_code(reply), svc_message(reply))
+		return
+	if tag == TAG_FILE_READ:
+		if svc_meta_bool(reply) and reply.has_data:
+			app.note = svc_data(reply)
+		else:
+			app.note = str("none")
+		secret_read(call, "api.token", TAG_SECRET_READ, 0)
+		return
+	if tag == TAG_SECRET_READ:
+		var out: u8[+]
+		out.add_all(app.note)
+		out.add(':')
+		if svc_meta_bool(reply) and reply.has_data:
+			out.add_all(svc_data(reply))
+		else:
+			out.add_all("none")
+		answer_status(call, out)
+		return
+	if tag == TAG_FILE_WRITE:
+		secret_write(call, "api.token", app.token, TAG_SECRET_WRITE, 0)
+		return
+	if tag == TAG_SECRET_WRITE:
+		let _ = timer_set(call, 10, TAG_REFRESH, 0)
+
+fn on_timer(edit app: App, call: u64, tid: u64, tag: u64, ctx: u64):
+	if tag != TAG_REFRESH: return
+	refresh(call_rt(call), "status")
+	answer_store(call, "ok")
+```
+
+```contract-test app.test.contract
+test "stores a file and secret, refreshes, and streams":
+  expect text "saved" == "none:none"
+  tap "save"
+  clock +20
+  expect text "saved" == "ready:tok-42"
+  expect text "tick" == "2"
+```
+
 ## Where it runs
 
 | Host | `app.lsr` |

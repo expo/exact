@@ -8,7 +8,7 @@ mod langs;
 mod script;
 
 pub use langs::{render_packages_cpp, render_packages_zig, render_zig_packages_c};
-pub use script::{render_packages_blood, render_packages_laser};
+pub use script::{render_laser_packages_c, render_packages_blood, render_packages_laser};
 
 use crate::codegen::ContractPlans;
 use crate::rust_naming::{field_name, type_name, variant_name};
@@ -1372,6 +1372,39 @@ mod tests {
                 "generated exact_packages.zig for all 31 packages failed zig ast-check"
             );
         }
+
+        // Verify the generated Laser S C shim for ALL 31 packages passes clang -std=c11 -Werror.
+        let lsr_pkgs_c = format!(
+            "#include \"exact_laser_bridge.h\"\n{}\n",
+            render_laser_packages_c(&all).unwrap()
+        );
+        let lsr_c_path = cpp_tmp.path().join("exact_lsr_pkgs.c");
+        fs::write(&lsr_c_path, &lsr_pkgs_c).unwrap();
+        let lsr_c_status = std::process::Command::new("clang")
+            .args([
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-unused-function",
+                "-Wno-undefined-internal",
+                "-fsyntax-only",
+            ])
+            .arg("-I")
+            .arg(cpp_tmp.path())
+            .arg("-I")
+            .arg(root.join("app-library/abi/include"))
+            .arg("-I")
+            .arg(root.join("app-library/c"))
+            .arg("-I")
+            .arg(root.join("app-library/laser"))
+            .arg(&lsr_c_path)
+            .status()
+            .unwrap();
+        assert!(
+            lsr_c_status.success(),
+            "generated Laser S packages C shim for all 31 packages failed clang -std=c11 -Werror"
+        );
 
         // Verify scanner picks up C++, Zig (including import alias), Laser S, and Blood.
         let tmp = tempfile::tempdir().unwrap();

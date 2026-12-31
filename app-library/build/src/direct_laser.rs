@@ -16,6 +16,15 @@ pub(crate) struct LaserHooks {
     pub has_on_http: bool,
     pub has_on_drop: bool,
     pub has_app_init: bool,
+    pub has_app_init_rt: bool,
+    pub has_on_timer: bool,
+    pub has_on_life: bool,
+    pub has_on_service: bool,
+    pub has_on_http_stream: bool,
+    pub has_on_transfer: bool,
+    pub has_on_ws: bool,
+    pub has_on_package: bool,
+    pub has_on_platform_main: bool,
 }
 
 /// Scans `app.lsr` for optional lifecycle/callback functions at column 0.
@@ -28,8 +37,31 @@ pub(crate) fn scan_laser_hooks(text: &str) -> LaserHooks {
             h.has_on_http = true;
         } else if l.starts_with("fn on_drop(") {
             h.has_on_drop = true;
-        } else if l.starts_with("fn app_init(") {
+        } else if let Some(rest) = l.strip_prefix("fn app_init(") {
             h.has_app_init = true;
+            if rest
+                .split(')')
+                .next()
+                .is_some_and(|args| args.contains(','))
+            {
+                h.has_app_init_rt = true;
+            }
+        } else if l.starts_with("fn on_timer(") {
+            h.has_on_timer = true;
+        } else if l.starts_with("fn on_life(") {
+            h.has_on_life = true;
+        } else if l.starts_with("fn on_service(") {
+            h.has_on_service = true;
+        } else if l.starts_with("fn on_http_stream(") {
+            h.has_on_http_stream = true;
+        } else if l.starts_with("fn on_transfer(") {
+            h.has_on_transfer = true;
+        } else if l.starts_with("fn on_ws(") {
+            h.has_on_ws = true;
+        } else if l.starts_with("fn on_package(") {
+            h.has_on_package = true;
+        } else if l.starts_with("fn on_platform_main(") {
+            h.has_on_platform_main = true;
         }
     }
     h

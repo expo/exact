@@ -216,8 +216,18 @@ fn emit_lsr_read(
 }
 
 fn lsr_is_copy(ty: &WireType, pkg: &ParsedPackage) -> bool {
-    matches!(ty, WireType::Unit | WireType::Bool | WireType::Number)
-        || matches!(ty, WireType::Named(n) if !pkg.enums.contains_key(n) && pkg.shapes.get(n).is_some_and(|fs| fs.iter().all(|f| lsr_is_copy(&f.ty, pkg))))
+    match ty {
+        WireType::Unit | WireType::Bool | WireType::Number => true,
+        WireType::Option(inner) => lsr_is_copy(inner, pkg),
+        WireType::Named(n) => {
+            !pkg.enums.contains_key(n)
+                && pkg
+                    .shapes
+                    .get(n)
+                    .is_some_and(|fs| fs.iter().all(|f| lsr_is_copy(&f.ty, pkg)))
+        }
+        _ => false,
+    }
 }
 
 /// Renders `exact_packages.lsr` for Laser S app code, emitting ONLY used packages (P9).
@@ -317,19 +327,20 @@ pub fn render_packages_laser(used: &BTreeSet<String>) -> Result<String, String> 
 
         for op in &pkg.operations {
             let cname = c_snake(&op.wire_name);
+            let sym = format!("exact_lsr_pkg_{prefix}_{cname}");
             if op.options.is_empty() {
                 let _ = writeln!(
                     out,
-                    "fn pkg_{prefix}_{cname}(call: u64, tag: u64, ctx: u64):\n\
-                     \tpackage_call_empty(call, {:?}, {:?}, tag, ctx)\n",
-                    pkg.package_id, op.wire_name
+                    "extern fn {sym}(call: u64, tag: u64, ctx: u64)\n\
+                     fn pkg_{prefix}_{cname}(call: u64, tag: u64, ctx: u64):\n\
+                     \t{sym}(call, tag, ctx)\n"
                 );
             } else {
                 let _ = writeln!(
                     out,
-                    "fn pkg_{prefix}_{cname}(call: u64, args_pv: u8[], tag: u64, ctx: u64):\n\
-                     \tpackage_call_raw(call, {:?}, {:?}, args_pv, tag, ctx)\n",
-                    pkg.package_id, op.wire_name
+                    "extern fn {sym}(call: u64, args_pv: u8[], tag: u64, ctx: u64)\n\
+                     fn pkg_{prefix}_{cname}(call: u64, args_pv: u8[], tag: u64, ctx: u64):\n\
+                     \t{sym}(call, args_pv, tag, ctx)\n"
                 );
             }
         }
@@ -341,11 +352,68 @@ pub fn render_packages_laser(used: &BTreeSet<String>) -> Result<String, String> 
         }
         for st in &pkg.streams {
             let cname = c_snake(&st.wire_name);
+            let sym = format!("exact_lsr_pkg_{prefix}_{cname}");
             let _ = writeln!(
                 out,
-                "fn pkg_{prefix}_{cname}(call: u64, args_pv: u8[], tag: u64, ctx: u64) -> u64:\n\
-                 \treturn package_subscribe_raw(call, {:?}, {:?}, args_pv, tag, ctx)\n",
-                pkg.package_id, st.wire_name
+                "extern fn {sym}(call: u64, args_pv: u8[], tag: u64, ctx: u64) -> u64\n\
+                 fn pkg_{prefix}_{cname}(call: u64, args_pv: u8[], tag: u64, ctx: u64) -> u64:\n\
+                 \treturn {sym}(call, args_pv, tag, ctx)\n"
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// Renders C11 wrappers calling generated `exact_packages.h` ONLY for packages in `used` (P9)
+/// for inclusion inside `exact_laser_bridge.c`.
+pub fn render_laser_packages_c(used: &BTreeSet<String>) -> Result<String, String> {
+    let pkgs = parse_used(used)?;
+    if pkgs.is_empty() {
+        return Ok(String::new());
+    }
+    let mut out = String::from("#include \"exact_packages.h\"\n\n");
+    for pkg in &pkgs {
+        let prefix = rust_mod_name(&pkg.slug);
+        for op in &pkg.operations {
+            let cname = c_snake(&op.wire_name);
+            if op.options.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "void exact_lsr_pkg_{prefix}_{cname}(uint64_t call_h, uint64_t tag, uint64_t ctx) {{\n\
+                     \x20   exact_call *call = (exact_call *)(uintptr_t)call_h;\n\
+                     \x20   if (!call) return;\n\
+                     \x20   exact_lsr_cb_ *cb = (exact_lsr_cb_ *)calloc(1, sizeof(*cb));\n\
+                     \x20   if (!cb) abort();\n\
+                     \x20   cb->rt = exact_call_runtime(call); cb->tag = tag; cb->ctx = ctx;\n\
+                     \x20   exact_pkg_{prefix}_{cname}(call, exact_lsr_on_pkg_reply_, exact_lsr_drop_cb_, cb);\n\
+                     }}"
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "void exact_lsr_pkg_{prefix}_{cname}(uint64_t call_h, const uint8_t *args, uint32_t n_args, uint64_t tag, uint64_t ctx) {{\n\
+                     \x20   exact_call *call = (exact_call *)(uintptr_t)call_h;\n\
+                     \x20   if (!call) return;\n\
+                     \x20   exact_lsr_cb_ *cb = (exact_lsr_cb_ *)calloc(1, sizeof(*cb));\n\
+                     \x20   if (!cb) abort();\n\
+                     \x20   cb->rt = exact_call_runtime(call); cb->tag = tag; cb->ctx = ctx;\n\
+                     \x20   exact_pkg_{prefix}_{cname}(call, args, n_args, NULL, 0u, exact_lsr_on_pkg_reply_, exact_lsr_drop_cb_, cb);\n\
+                     }}"
+                );
+            }
+        }
+        for st in &pkg.streams {
+            let cname = c_snake(&st.wire_name);
+            let _ = writeln!(
+                out,
+                "uint64_t exact_lsr_pkg_{prefix}_{cname}(uint64_t call_h, const uint8_t *args, uint32_t n_args, uint64_t tag, uint64_t ctx) {{\n\
+                 \x20   exact_call *call = (exact_call *)(uintptr_t)call_h;\n\
+                 \x20   if (!call) return 0u;\n\
+                 \x20   exact_lsr_cb_ *cb = (exact_lsr_cb_ *)calloc(1, sizeof(*cb));\n\
+                 \x20   if (!cb) abort();\n\
+                 \x20   cb->rt = exact_call_runtime(call); cb->tag = tag; cb->ctx = ctx;\n\
+                 \x20   return exact_pkg_{prefix}_{cname}(call, args, n_args, NULL, 0u, exact_lsr_on_pkg_event_, exact_lsr_drop_cb_, cb);\n\
+                 }}"
             );
         }
     }
