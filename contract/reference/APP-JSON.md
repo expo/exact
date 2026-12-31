@@ -126,7 +126,6 @@ The app's log names each of these after `The uniform renderer leaves this out:`.
 - **On iOS and Android:** the shadow of a `text-shadow`, and on iOS that of a `drop-shadow()`. The text or the box itself is drawn.
 - **On Android:** a checkbox, a switch, a slider, a progress bar or spinner, a `select`, and `date`, `time` and `datetime-local` inputs.
 - **On Linux:** an `image`'s `placeholder` stand-in.
-- **On Windows:** text in a font that the app brings, which is drawn in Segoe UI instead.
 
 ## System integration
 
