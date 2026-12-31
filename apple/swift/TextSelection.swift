@@ -277,7 +277,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
 
   override func copy(_ sender: Any?) {
     guard let selection, selection.length > 0 else { return }
-    UIPasteboard.general.string = copiedText(document.substring(with: selection), selection) {
+    _ = copyParagraphs(document.substring(with: selection), selection, to: .general) {
       parts.map { ($0.source, $0.start) }
     }
     clear()
@@ -478,8 +478,11 @@ private func articleSelection(_: some UIView, _: UInt32, _: UIView) -> Bool? { n
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func hoverHit<T>(_: T, _: CGPoint, _: UIEvent?) -> UIView? { nil }
-@inline(__always) private func copiedText<T>(_ text: String, _: NSRange, _: () -> [T]) -> String {
-  text
+@MainActor @inline(__always) private func copyParagraphs<T>(
+  _ text: String, _: NSRange, to board: UIPasteboard, _: () -> [T]
+) -> Bool {
+  board.string = text
+  return true
 }
 
 // The vertical presenter links the concrete overload for a paragraph with runs.

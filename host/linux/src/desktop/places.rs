@@ -25,8 +25,9 @@ impl Span {
 }
 
 /// The elements in the order of the tree. Frames have them in the order of painting. A scroller
-/// stands both before and after what it holds.
-pub(super) fn reading(scene: &exact_scene::Snapshot) -> Vec<(u32, Span)> {
+/// stands both before and after what it holds. An open panel follows its opener, as in HTML
+/// ("focus navigation scope owner"): each of `panels` is an opener and what it opened.
+pub(super) fn reading(scene: &exact_scene::Snapshot, panels: &[(u32, u32)]) -> Vec<(u32, Span)> {
     let mut order: Vec<(u32, Span)> = Vec::new();
     let mut next: Vec<_> = scene.roots().iter().rev().map(|&id| (id, None)).collect();
     while let Some((id, start)) = next.pop() {
@@ -38,13 +39,17 @@ pub(super) fn reading(scene: &exact_scene::Snapshot) -> Vec<(u32, Span)> {
             let from = at as u32;
             order.push((id, Span { from, to: from }));
             next.push((id, Some(at)));
-            next.extend(item.children.iter().rev().map(|&child| (child, None)));
+            let children = item.children.iter().rev();
+            let inline = children.filter(|&&child| !panels.iter().any(|&(_, root)| root == child));
+            next.extend(inline.map(|&child| (child, None)));
             continue;
         };
         order[start].1.to = at as u32;
         if item.node.flags & exact_scene::flag::SCROLLS != 0 {
             order.push(order[start]);
         }
+        let opened = panels.iter().rev().filter(|&&(opener, _)| opener == id);
+        next.extend(opened.map(|&(_, root)| (root, None)));
     }
     order
 }

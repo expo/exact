@@ -200,6 +200,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_event(node, EventKind::Contextmenu, None)
     }
 
+    /// Run a `contextmenu` action, which can take the record of the request.
+    #[cfg(feature = "pointer-events")]
+    pub fn terminal_menu_request(
+        &mut self,
+        node: u32,
+        request: &exact_engine_api::MenuRequest,
+    ) -> Result<(), String> {
+        let Some(record) = self.menu_record(node, request) else {
+            return Ok(());
+        };
+        self.companion_dispatch(node, EventKind::Contextmenu, None, &[record])
+    }
+
     pub fn terminal_hover(
         &mut self,
         node: u32,

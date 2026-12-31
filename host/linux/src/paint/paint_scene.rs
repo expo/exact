@@ -402,6 +402,10 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             let opener = menu.opener.node;
             let r = match out.menu_anchor(view.companion, menu) {
                 Some(anchor) => anchor,
+                // A GTK window places the panel, and closes it if its anchor is out of view.
+                None if cfg!(feature = "desktop") && view.companion.panel(id).is_some() => {
+                    Rect::default()
+                }
                 None if view.companion.panel(id).is_some() => continue,
                 // A menu lifted above a folded pane keeps its projected anchor.
                 None if scene.parent(id).is_none() && scene.navigation_covered(opener) => {

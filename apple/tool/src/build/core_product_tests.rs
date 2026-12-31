@@ -1207,6 +1207,24 @@ fn an_app_with_a_library_needs_the_standard_library() {
 }
 
 #[test]
+fn an_action_that_reads_an_optional_event_field_needs_the_standard_library() {
+    for (read, optional) in [("e.offsetX > 1", false), ("e.isTrusted", true)] {
+        let source = format!(
+            "component App:\n  state seen = false\n  action go(e: MouseEvent):\n    seen = {read}\n  view:\n    column:\n      button \"Go\" press=go\n      text seen ? \"yes\" : \"no\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut own = registered_product(&plan, Own::Core, false, false);
+        own.config.event_facts = plan.reads_event_facts();
+        let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        let has = |flag: &str| args.iter().any(|a| a.contains(flag));
+        assert_eq!(has("exact_event_facts"), optional, "{read}");
+        // Without it, the record of a pointer press ends before the optional fields.
+        assert_eq!(has(NO_STD), !optional, "{read}");
+    }
+}
+
+#[test]
 fn standalone_uikit_links_root_settings_only_for_kept_values() {
     let tables = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../semantics/corpus/localized/texts.contract");

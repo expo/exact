@@ -1,8 +1,7 @@
 //! The commands of `exact-android-tool`, which the Android build script runs.
 use crate::{
-    self as host, build, build_game, build_rust_modules, generate_world_table,
-    parse_verify_hybrid_args, preflight, read_plan, stage_assets, stage_delivery, surfaces,
-    verify_hybrid_apk, Baker, Product, Result,
+    self as host, build, build_game, build_rust_modules, parse_verify_hybrid_args, preflight,
+    read_plan, stage_assets, stage_delivery, surfaces, verify_hybrid_apk, Baker, Product, Result,
 };
 use std::ffi::OsString;
 use std::path::Path;
@@ -63,14 +62,16 @@ fn command(args: Vec<OsString>) -> Result<()> {
             let workspace = contract::root::checkout();
             let [app_dir, plan, out_dir] = [app_dir, plan, out_dir].map(Path::new);
             println!("uniform={}", u8::from(host::draws_uniformly(app_dir)?));
-            if surfaces::generate(&workspace, app_dir, plan, out_dir)? {
+            let plan = read_plan(plan)?;
+            if surfaces::generate_from_plan(&workspace, app_dir, &plan, out_dir)? {
                 println!("surfaces=1");
                 if surfaces::only_shaders(app_dir)? {
                     println!("vulkan_optional=1");
                 }
                 return Ok(());
             }
-            match generate_world_table(&workspace, app_dir, out_dir)? {
+            let models = crate::world_table::sends_models(&plan);
+            match crate::world_table::generate(&workspace, app_dir, out_dir, models)? {
                 Some(gen) => {
                     let mode = match gen.baker {
                         Baker::Shaders => "shaders",
@@ -80,6 +81,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
                     if gen.spec.gles_fallback {
                         println!("vulkan_optional=1");
                     }
+                    println!("world_models={}", u8::from(models));
                     println!("world_baker={mode}");
                     println!(
                         "world_manifest={}",

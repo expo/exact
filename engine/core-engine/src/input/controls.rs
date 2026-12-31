@@ -715,10 +715,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return self.deliver_action_args(id, kind, &args, writes);
             }
             #[cfg(feature = "context-input")]
-            ContextMenu => {
+            ContextMenu(request) => {
                 let kind = exact_plan::EventKind::Contextmenu;
-                return match session.handler(id, kind) {
-                    Some(_) => self.deliver_action(id, kind, None, writes),
+                let record = self.menu_record(node, request);
+                return match record.filter(|_| session.handler(id, kind).is_some()) {
+                    Some(record) => self.deliver_action_args(id, kind, &[record], writes),
                     None => Verdict::Dropped,
                 };
             }

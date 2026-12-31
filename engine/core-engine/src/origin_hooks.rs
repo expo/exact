@@ -394,7 +394,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// The padding edge of an element in its border box. Read the style when the presenter
     /// owns the painted snapshot or a native widget draws the border.
-    fn padding_edge(
+    pub(super) fn padding_edge(
         view: &PublicationState<SELECT>,
         session: &Session<DATA, SELECT>,
         node: u32,

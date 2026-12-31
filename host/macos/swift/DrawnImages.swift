@@ -22,7 +22,8 @@ private let plainTables: UInt64 = [
     uniformIsOpen(host), scene.isInMacColumn(id), !isInMacDialog(scene, id),
     scene.tier(node) != .nothing, let parent = UInt32(exactly: scene.parent(id)),
     exact_snapshot_node_table_mask(scene.raw, parent, macTableBit(.menucommand)) == 0,
-    !hasTemplates(scene) || !scene.pathUp(id).contains(where: { macTemplateScale(scene, $0) != nil })
+    !hasTemplates(scene)
+      || !scene.pathUp(id).contains(where: { macTemplateScale(scene, $0) != nil })
   else { return false }
   // AppKit draws symbols, and a cached picture that is gone leaves a hole.
   let source: ExactSceneImageSource? = scene.row(id, .imagesource)
@@ -85,7 +86,9 @@ private let plainTables: UInt64 = [
       loader.loadBundledAsset(source, pixels: ImagePixels.whole, fit: 4, done: done)
     } else if let url = URL(string: source) {
       let ticket = loader.loadRemote(url, pixels: ImagePixels.whole, fit: 4, done: done)
-      if let load = loads[id], load.turn == turn, !load.isDone { loads[id]!.request = (url, ticket) }
+      if let load = loads[id], load.turn == turn, !load.isDone {
+        loads[id]!.request = (url, ticket)
+      }
     } else {
       loaded(host, id, turn, nil)
     }

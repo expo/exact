@@ -28,6 +28,60 @@ pub(crate) fn insert<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: 
     R::of_mut(sides).insert(row.key(), (row, text));
 }
 
+/// Drawings keep their roles. A label keeps window selection ink until paint.
+#[cfg(exact_host_appkit)]
+pub(super) fn appkit_text_colours(row: &TextNode, kind: Kind) -> (u8, Option<TextNode>) {
+    let Some(mut layout) = row.layout.filter(|l| l.text.role_ink()) else {
+        return (0, None);
+    };
+    let role = layout.color as u8;
+    let selection = crate::border::selection_role(role);
+    if matches!(kind, Kind::Svg | Kind::SvgPart) {
+        return (selection, None);
+    }
+    let mut paired = row.clone();
+    [layout.color, layout.dark] = crate::border::apple_pair(role);
+    layout.text = layout.text.with_pair();
+    paired.layout = Some(layout);
+    (selection, Some(paired))
+}
+
+/// The ordinary rows hold the fallback, even for a named colour absent on this OS.
+#[cfg(exact_platform_paint)]
+pub(super) fn platform_paint(
+    plan: &exact_plan::Plan,
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    style: &exact_core::style_ir::ComputedStyle,
+    text: bool,
+    paint: Option<&exact_core_plan::paint::PaintInputs>,
+) {
+    use exact_core::style_ir::{StylePropId, StyleValue};
+    let host = if cfg!(exact_host_appkit) {
+        "macos"
+    } else {
+        "ios"
+    };
+    let name = |key: u16| {
+        let css = exact_core_plan::platform_paints(plan).nth(usize::from(key))?;
+        exact_core_plan::platform_name(css, host).map(String::from)
+    };
+    if text {
+        if let Some(StyleValue::PlatformColor(key, _)) = style.extension(StylePropId::COLOR) {
+            if let Some(ink) = name(key) {
+                insert(sides, exact_scene::PlatformInk::new(node), ink);
+            }
+        }
+    }
+    if let Some(background) = paint.and_then(|p| p.platform_background).and_then(name) {
+        insert(
+            sides,
+            exact_scene::PlatformBackground::new(node),
+            background,
+        );
+    }
+}
+
 /// The kind of a control whose plan sets no property word, as the kernel answers it.
 pub(crate) const UNNAMED_CONTROL: exact_schema::ControlKind = exact_schema::ControlKind::Checkbox;
 

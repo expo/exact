@@ -503,8 +503,9 @@ struct Polled {
 }
 
 /// Submits `uploads` uploads one after another and drives them as the mount
-/// does, counting each poll and each wait from the first submission.
-fn count_polls(poll_by: &PollBy, uploads: u32) -> Polled {
+/// does, counting each poll and each wait from the first submission. Debug
+/// builds see no completion before `hold` has passed.
+fn count_polls(poll_by: &PollBy, uploads: u32, hold: Duration) -> Polled {
     let mut device = MetalDevice::new(Capabilities::default()).expect("metal device");
     let mut exec = MetalFrameExecutor::new(SURFACE);
     let wake = NoticeWake::default();
@@ -517,12 +518,21 @@ fn count_polls(poll_by: &PollBy, uploads: u32) -> Polled {
         elapsed_ns: 0,
         in_flight: 0,
     };
+    let begun = Instant::now();
+    #[cfg(debug_assertions)]
+    if !hold.is_zero() {
+        device.hold_completion_at(Some(0));
+    }
     for index in 1..=uploads {
         device.submit(SubmissionId(u64::from(index)), &upload_into(index, 1));
         p.in_flight = p.in_flight.max(device.commands_in_flight());
     }
     let end = Instant::now() + Duration::from_secs(2);
     while Instant::now() < end {
+        #[cfg(debug_assertions)]
+        if begun.elapsed() >= hold {
+            device.hold_completion_at(None);
+        }
         let Some(due) = poll_by(&exec, &device) else {
             break;
         };
@@ -548,10 +558,12 @@ fn count_polls(poll_by: &PollBy, uploads: u32) -> Polled {
 /// first submission. Counted work: the frame thread's polls and waits.
 /// Bound: at most t / 4 ms + 2 polls whatever n is, and at most one wait a
 /// poll plus one. Counted at n = 1 and n = 8; each upload commits, and the
-/// most in flight is min(n, 3).
+/// most in flight is min(n, 3). One more upload stays pending for 40 ms, so
+/// that a fast GPU does not hide the cadence.
 fn poll_law(poll_by: &PollBy) -> Result<(), String> {
-    for n in [1, 8] {
-        let p = count_polls(poll_by, n);
+    let held = Duration::from_millis(40);
+    for (n, hold) in [(1, held), (1, Duration::ZERO), (8, Duration::ZERO)] {
+        let p = count_polls(poll_by, n, hold);
         let bound = p.elapsed_ns / 4_000_000 + 2;
         eprintln!(
             "n={n}: {} polls, {} waits, {} ns, bound {bound}, {} in flight at most",
@@ -583,6 +595,7 @@ fn m3_polls_stay_within_the_cadence_bound_whatever_is_in_flight() {
 }
 
 /// The seed polls on every turn while work is pending; the law refuses it.
+#[cfg(debug_assertions)]
 #[test]
 fn m3_seeded_poll_on_every_turn_is_refused_by_the_law() {
     let spin = |_: &MetalFrameExecutor, d: &MetalDevice| d.has_pending_work().then_some(0);
