@@ -164,12 +164,12 @@ Alien `--lib` modules forbid mutable globals. Define an optional `(def app-init 
 
 ## Waiting, racing, HTTP, services, and sockets
 
-All waiting is single-threaded cooperative continuation passing inside `Task` (zero extra OS threads, constant C stack across long `task-do` chains and large `task-join-all` fan-outs). Every call, `task-join-all` branch, `task-race` branch, and `task-on-drop` runs inside a scope: when a race settles, a `task-join-all` branch fails, or a call is dropped, Exact cancels the losing scope's pending requests, sockets, timers, watches, and package subscriptions and runs its `task-on-drop` cleanups in inner-to-outer order.
+All waiting is single-threaded cooperative continuation passing inside `Task` (zero extra OS threads, constant C stack across long `task-do` chains and large `task-join-all` fan-outs). Every call, `task-join-all` branch, `task-race` branch, and `task-on-drop` runs inside a scope: when a race settles, a `task-join-all` branch fails, or a call is dropped, Exact cancels the losing scope's pending requests, connecting sockets, timers, watches, and package subscriptions and runs its `task-on-drop` cleanups in inner-to-outer order. Once a WebSocket opens, it moves to the session scope and outlives the call that opened it until closed.
 
 ```lisp
 (def load-profile () -> Task
   (task-do
-    (rep <- (http-send-ok (http-get "https://api.example.test/profile")))
+    (rep <- (http-send (http-get "https://api.example.test/profile")))
     (match (Profile-from-json (HttpReply-body rep))
       ((Ok profile) (task-ok profile))
       ((Err err) (task-fail (AppError-code err) (AppError-message err))))))
@@ -212,7 +212,7 @@ component App:
     (task-on-drop
       (inc-drops)
       (task-do
-        (rep <- (http-send-ok (http-get "https://api.example.test/slow")))
+        (rep <- (http-send (http-get "https://api.example.test/slow")))
         (task-ok (cat "reply:" (HttpReply-body rep)))))
     (task-do
       (sleep 20)
@@ -282,7 +282,7 @@ component App:
 - On native hosts, declare main-thread handlers with `(def exact-main () -> str "probeHandles")` (`(def probe-handles ((p PlatformHandles) (arg str)) -> str ...)`) and call them from any `Task` with `(platform-main "probeHandles" arg)` or inspect the host kind with `(platform-main-info)`. Web builds refuse `platform-main` at build time and runtime because browsers have no native UI handles.
 
 - List every origin under `grants` in `app.json` (`net.fetch`, `net.websocket`, `secret.keep`, `background.sync`).
-- Streaming HTTP (`http-open`, `http-open-stream`, `http-on-progress`, `http-next-chunk`, `http-send-chunk`, `http-save-file`), background transfers (`transfer-download`, `transfer-status`, `transfer-cancel`, `transfer-wait`, `transfer-subscribe`), WebSockets (`ws-connect`, `ws-send-text`, `ws-recv`, `ws-close` with adaptive credit window `1..32`), timers (`sleep`, `clock-now`), app life (`life-state`, `life-subscribe`, `life-begin-task`, `life-end-task`), secrets and hardware P-256 keys (`secret-read`, `secret-write`, `secret-call`), private files and OS watches (`file-dirs`, `file-private-read`, `file-private-write`, `file-private-list`, `file-private-remove`, `file-watch-next`, `file-watch-stop`), and background tasks (`bg-availability`, `bg-register`, `bg-unregister`, running headlessly without a window or JS engine) are all `Task` values.
+- Streaming HTTP (`http-open`, `with-http-stream`, `http-next-chunk`, `http-body-channel`, `http-body-channel-len`, `http-upload-send`, `http-upload-close`, `http-on-progress`, `http-save-file` returning `HttpFileReply`), background transfers (`transfer-download`, `transfer-upload`, `transfer-download-req`, `transfer-upload-req`, `transfer-user-initiated`, `transfer-start`, `transfer-status`, `transfer-list`, `transfer-cancel`, `transfer-forget`, `transfer-wait`, `transfer-subscribe`), WebSockets (`ws-connect`, `ws-send-text`, `ws-recv`, `ws-close` with adaptive credit window `1..32`), timers (`sleep`, `clock-now`), app life (`life-state`, `life-subscribe`, `life-begin-task`, `life-end-task`), secrets and hardware P-256 keys (`secret-read`, `secret-write`, `secret-call`), private files and OS watches (`file-dirs`, `file-private-read`, `file-private-write`, `file-private-list`, `file-private-remove`, `file-watch-next`, `file-watch-stop`), and background tasks (`bg-availability`, `bg-register`, `bg-unregister`, running headlessly without a window or JS engine) are all `Task` values. Failed HTTP, WebSocket, and transfer tasks fail with `AppError` carrying `AppError-code`, `AppError-kind` (`NET_ERR_*`, including `NET_ERR_UNSENT`), and (for WebSocket handshake refusals) `AppError-status` and `AppError-headers`.
 - On native hosts, `app.aln` can also call POSIX `socket`/`bind`/`connect`/`send`/`recv` directly through `(extern-c ...)`.
 - `<Record>-from-json`, `<Record>-to-json`, `<Record>-list-from-json`, and `<Record>-list-to-json` enforce strict RFC 8259 JSON with Contract defaults, duplicate-key refusal, finite numbers, depth cap (`127`), and RFC 6901 pointer paths under `E_JSON`.
 
@@ -296,7 +296,7 @@ Put sibling `.aln` modules beside `app.aln` and `(import helper)` directly. Conf
 
 ## Call Alien from TypeScript
 
-Export synchronous direct functions with `(def exact-direct () -> str "total")`. They accept `f64`, `bool`, `str`, `<Record>Rows` (borrowed), and `<Record>Table` (owned), and return `f64`, `bool`, `<Record>Table`, a flat numeric/bool record, or `(Result <T> i64)`:
+Export synchronous direct functions with `(def exact-direct () -> str "total")`. They accept `f64`, `bool`, `str`, `<Record>Rows` (borrowed), and `<Record>Table` (owned), and return `nil`, `()`, `Unit`, `str`, `f64`, `bool`, `<Record>Table`, a flat numeric/bool record, or `(Result <T> i64)`:
 
 ```lisp app.aln
 (import exact_app)
