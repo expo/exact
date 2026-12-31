@@ -579,7 +579,8 @@ internal object WasmArena {
     private var reserveLen: Int = 0
     private var scratchPtr: Int = 0
     private var scratchLen: Int = 0
-    private val freeBlocks = ArrayList<Long>() // packed (addr << 32) | size
+    // Packed (addr << 32) | size, in the order of their addresses. No two of them touch.
+    private val freeBlocks = ArrayList<Long>()
     private val viewSizes = HashMap<Long, Int>()
 
     fun align8(n: Int): Int = (n + 7) and 7.inv()
@@ -597,12 +598,12 @@ internal object WasmArena {
         val aligned = align8(length.coerceAtLeast(8))
         for (i in freeBlocks.indices) {
             val entry = freeBlocks[i]
-            val addr = (entry ushr 32).toInt()
-            val sz = (entry and 0xffff_ffffL).toInt()
+            val addr = blockStart(entry)
+            val sz = blockSize(entry)
             if (sz >= aligned) {
                 val rem = sz - aligned
-                if (rem >= 16) {
-                    freeBlocks[i] = ((addr + aligned).toLong() shl 32) or (rem.toLong() and 0xffff_ffffL)
+                if (rem > 0) {
+                    freeBlocks[i] = packBlock(addr + aligned, rem)
                 } else {
                     freeBlocks.removeAt(i)
                 }
@@ -618,13 +619,32 @@ internal object WasmArena {
 
     fun free(ptr: Int, length: Int) {
         if (ptr == 0 || length < 0) return
-        val aligned = align8(length.coerceAtLeast(8))
-        if (ptr + aligned == heapEnd) {
-            heapEnd = ptr
-            return
+        var start = ptr
+        var end = ptr + align8(length.coerceAtLeast(8))
+        var after = -freeBlocks.binarySearch(packBlock(start, 0)) - 1
+        if (after < freeBlocks.size && blockStart(freeBlocks[after]) == end) {
+            end += blockSize(freeBlocks.removeAt(after))
         }
-        freeBlocks.add((ptr.toLong() shl 32) or (aligned.toLong() and 0xffff_ffffL))
+        if (after > 0) {
+            val before = freeBlocks[after - 1]
+            if (blockStart(before) + blockSize(before) == start) {
+                start = blockStart(before)
+                freeBlocks.removeAt(--after)
+            }
+        }
+        if (end == heapEnd) {
+            heapEnd = start
+        } else {
+            freeBlocks.add(after, packBlock(start, end - start))
+        }
     }
+
+    private fun packBlock(start: Int, size: Int): Long =
+        (start.toLong() shl 32) or (size.toLong() and 0xffff_ffffL)
+
+    private fun blockStart(block: Long): Int = (block ushr 32).toInt()
+
+    private fun blockSize(block: Long): Int = (block and 0xffff_ffffL).toInt()
 
     fun reserve(length: Int): Int {
         if (reservePtr != 0) {
