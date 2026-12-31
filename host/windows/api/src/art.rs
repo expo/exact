@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const MIB: usize = 1 << 20;
+/// The program holds every packaged video in memory.
 #[cfg(feature = "video")]
 const VIDEO_LIMIT: usize = 64 * MIB;
 
@@ -23,8 +24,8 @@ pub struct Art {
     /// The declared font files by source.
     pub fonts: BTreeMap<String, Vec<u8>>,
     #[cfg(feature = "video")]
-    /// The one video the app names, read only at build time.
-    pub video: Vec<u8>,
+    /// The MP4 files that the app's videos name, by source.
+    pub videos: BTreeMap<String, Vec<u8>>,
 }
 
 /// The length of each part, in the order that the bytes follow the plan.
@@ -38,13 +39,8 @@ pub(crate) struct Index {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fonts: Vec<(String, usize)>,
     #[cfg(feature = "video")]
-    #[serde(default, skip_serializing_if = "empty")]
-    video: usize,
-}
-
-#[cfg(feature = "video")]
-fn empty(length: &usize) -> bool {
-    *length == 0
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    videos: Vec<(String, usize)>,
 }
 
 fn lengths<K: Clone>(parts: &BTreeMap<K, Vec<u8>>) -> Vec<(K, usize)> {
@@ -63,13 +59,11 @@ fn split<K: Ord>(index: Vec<(K, usize)>, body: &mut &[u8]) -> Option<BTreeMap<K,
 impl Art {
     #[cfg(feature = "video")]
     pub(crate) fn check_video(&self, plan: &Plan) -> Result<(), String> {
-        let valid = if crate::Videos::file(plan).is_some() {
-            (1..=VIDEO_LIMIT).contains(&self.video.len())
-        } else {
-            self.video.is_empty()
-        };
+        let valid = crate::Videos::files(plan).iter().eq(self.videos.keys())
+            && self.videos.values().all(|bytes| !bytes.is_empty())
+            && self.videos.values().map(Vec::len).sum::<usize>() <= VIDEO_LIMIT;
         if !valid {
-            return Err("The packaged video does not match the plan. Build the app again.".into());
+            return Err("The packaged videos do not match the plan. Build the app again.".into());
         }
         Ok(())
     }
@@ -82,7 +76,7 @@ impl Art {
             documents: lengths(&self.documents),
             fonts: lengths(&self.fonts),
             #[cfg(feature = "video")]
-            video: self.video.len(),
+            videos: lengths(&self.videos),
         }
     }
 
@@ -93,7 +87,7 @@ impl Art {
             out.extend_from_slice(bytes);
         }
         #[cfg(feature = "video")]
-        out.extend_from_slice(&self.video);
+        self.videos.values().for_each(|v| out.extend_from_slice(v));
     }
 
     pub(crate) fn read(index: Index, mut body: &[u8]) -> Option<Self> {
@@ -104,14 +98,9 @@ impl Art {
             documents: split(index.documents, &mut body)?,
             fonts: split(index.fonts, &mut body)?,
             #[cfg(feature = "video")]
-            video: (body.len() == index.video && index.video <= VIDEO_LIMIT)
-                .then(|| body.to_vec())?,
+            videos: split(index.videos, &mut body)?,
         };
-        #[cfg(not(feature = "video"))]
-        if !body.is_empty() {
-            return None;
-        }
-        Some(art)
+        body.is_empty().then_some(art)
     }
 
     /// Read every file and compile every drawing the plan names, or say what is wrong and where.
@@ -228,10 +217,16 @@ impl Art {
             Err(message) => refusals.push(message.into()),
         }
         #[cfg(feature = "video")]
-        if let Some(path) = crate::Videos::file(plan) {
-            match video(root, &path) {
-                Ok(bytes) => art.video = bytes,
-                Err(message) => refusals.push(format!("`{path}`: {message}").into()),
+        {
+            let mut left = VIDEO_LIMIT;
+            for path in crate::Videos::files(plan) {
+                match video(root, &path, left) {
+                    Ok(bytes) => {
+                        left -= bytes.len();
+                        art.videos.insert(path, bytes);
+                    }
+                    Err(message) => refusals.push(format!("`{path}`: {message}").into()),
+                }
             }
         }
         for face in &plan.faces {
@@ -289,8 +284,8 @@ impl Art {
     }
 }
 
-#[cfg(any(feature = "modules", feature = "video"))]
-pub(crate) fn is_clipboard(plan: &Plan, module: &exact_plan::ModulesRow, names: &[&str]) -> bool {
+#[cfg(feature = "modules")]
+fn is_clipboard(plan: &Plan, module: &exact_plan::ModulesRow, names: &[&str]) -> bool {
     use exact_core_plan::clipboard_identity::PACKAGE_ID;
     plan.str(module.package).strip_prefix("local/") == Some(PACKAGE_ID)
         && names.contains(&plan.str(module.declared))
@@ -391,8 +386,7 @@ fn picture_file(root: &Path, source: &str, remaining: usize) -> Result<Option<Ve
 }
 
 #[cfg(feature = "video")]
-// Player keeps at most 64 MiB of media as a snapshot.
-fn video(root: &Path, path: &str) -> Result<Vec<u8>, String> {
+fn video(root: &Path, path: &str, left: usize) -> Result<Vec<u8>, String> {
     if !exact_plan::is_portable_asset_path(path) || !path.to_ascii_lowercase().ends_with(".mp4") {
         return Err("Use a portable MP4 path under assets/.".into());
     }
@@ -404,8 +398,11 @@ fn video(root: &Path, path: &str) -> Result<Vec<u8>, String> {
         return Err("Use the exact path of a video under assets/ without a link.".into());
     }
     let info = std::fs::metadata(&real).map_err(failed)?;
-    if !info.is_file() || !(1..=VIDEO_LIMIT as u64).contains(&info.len()) {
-        return Err("Use a nonempty MP4 of at most 64 MiB.".into());
+    if !info.is_file() || info.len() == 0 {
+        return Err("Use a nonempty MP4.".into());
+    }
+    if info.len() > left as u64 {
+        return Err("Windows packages at most 64 MiB of video in an app. Serve the larger files over HTTPS.".into());
     }
     std::fs::read(real).map_err(failed)
 }

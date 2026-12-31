@@ -892,7 +892,7 @@ extension MacTextBox {
         else r#"struct MacTextStyleExtra {
   let clamp: UInt32 = 0, overflow: UInt32 = 0, decoration: UInt32 = 0, numeric: UInt32 = 0
   let line_height_set: UInt32 = 0, slant: UInt32 = 0, whitespace: UInt32 = 0, family: UInt32 = 0
-  let spacing: Float = 0, line_height: Float = 0
+  let spacing: Float = 0, line_height: Float = 0, direction: UInt32 = 0
 }
 "#);
     hooks! { swift, selected.typography;
@@ -939,6 +939,7 @@ extension MacTextBox {
     init(_ s: [UInt32: UInt32], _ m: [UInt32: String]) { slots = s; map = m }
   }
   let box = Box(slots, out)
+  (slots, out) = ([:], [:])
   let ptr = Unmanaged.passUnretained(box).toOpaque()
   cursor = exact_session_identifiers(session, cursor, ptr) { ctx, slot, node, bytes, len in
     guard let ctx else { return }
@@ -961,7 +962,12 @@ extension MacTextBox {
     swift_sources!(swift; selected.scroll && selected.scroll_positions => [
         include_str!("../../../apple/swift/ScrollPositionAxes.swift"),
         include_str!("../swift/MacDeferredWrites.swift"),
-        include_str!("../swift/ScrollPositions.swift")
+        include_str!("../swift/ScrollPositions.swift"),
+        if selected.smooth_positions {
+            include_str!("../swift/SmoothPosition.swift")
+        } else {
+            "@MainActor func movePosition(_ scroll: SceneScrollView, _ point: CGPoint, _: Bool) { scroll.moveClip(to: point) }\n"
+        }
     ] else r#"struct MacDeferredWrites {
   @inline(__always) func remove(_ view: NSView) {}
   @inline(__always) func resume(_ view: NSView) {}

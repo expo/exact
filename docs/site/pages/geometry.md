@@ -86,7 +86,7 @@ component App:
 - Everywhere except on the web, a scroller that moves both down and across answers with one offset, as its `scroll` event does, and 0 for the other. It answers `scrollTop`, unless it sets only `overflow-x` or lays its content out in a row.
 - To follow the position while it changes, use the `scroll` event.
 - In a standalone iOS app, a component can also read whether a finger rests on a scroller or the scroller still coasts. Declare `exactGeometry(id)` as a resource whose shape has an optional `scroll` record with `phase: string`, as in [this example](interactions.md#hold-new-rows-while-a-finger-drags-a-list). `phase` is `"idle"`, `"tracking"` (a finger rests on it before a drag), `"interacting"` (a drag), `"decelerating"` (it coasts) or `"animating"` (an animated scroll).
-- `exact check` refuses `phase` on the other five hosts. On the web, Android and macOS, use the `scrollend` event to learn when a scroll has ended.
+- `exact check` refuses `phase` on the other five hosts. On the web, Android, macOS and Windows, use the `scrollend` event to learn when a scroll has ended.
 
 ## Follow the size of an element
 

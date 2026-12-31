@@ -18,6 +18,8 @@ mod menus;
 mod motion;
 #[path = "admit/panes.rs"]
 mod panes;
+#[path = "admit/share.rs"]
+mod share;
 
 fn plan(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"))
@@ -456,10 +458,6 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             "Remove `-exact-symbol-scale`",
         ),
         (
-            "box -exact-animation-start-time=500",
-            "Remove `-exact-animation-start-time`",
-        ),
-        (
             r#"image "symbol:star" -exact-symbol-variable-value-mode="draw""#,
             "Remove `-exact-symbol-variable-value-mode`",
         ),
@@ -614,21 +612,10 @@ fn a_drag_of_a_list_is_refused_with_what_windows_has() {
             "component App:\n  state held = false\n  action drag:\n    held = true\n  view:\n    list height=80 {event}=drag:\n      text \"Hello\"\n"
         )));
         assert!(
-            why.contains("Scrolldrag") && why.contains("`reachend`"),
+            why.contains("Scrolldrag") && why.contains("`scrollend`"),
             "{why}"
         );
     }
-}
-
-#[test]
-fn a_snap_change_is_refused_with_what_windows_has() {
-    let why = refused(&plan(
-        "component App:\n  state stops = 0\n  action settled:\n    stops = stops + 1\n  view:\n    scroll height=80 scrollsnapchange=settled:\n      text \"Hello\"\n",
-    ));
-    assert!(
-        why.contains("`scrollsnapchange`") && why.contains("button"),
-        "{why}"
-    );
 }
 
 #[test]

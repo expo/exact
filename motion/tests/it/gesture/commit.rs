@@ -1059,3 +1059,39 @@ fn mobile_double_tap_still_recognizes_without_lift_rows() {
         );
     }
 }
+
+/// `parse_gesture_dsl` refuses the pairs whose second swipe never runs.
+#[test]
+fn two_swipes_both_run_only_together() {
+    use GestureCommitKind::{SwipeLeft, SwipeRight};
+    for (dsl, runs) in [
+        ("swipe(left); swipe(right)", [true, false]),
+        ("swipe(right); swipe(left)", [false, true]),
+        ("swipe(left); swipe(right); exclusive(0, 1)", [true, false]),
+        ("swipe(left); swipe(right); simultaneous(0, 1)", [true; 2]),
+        ("swipe(both)", [true; 2]),
+    ] {
+        for (to, kind, run) in [(80.0, SwipeLeft, runs[0]), (320.0, SwipeRight, runs[1])] {
+            let mut engine = Engine::new();
+            let mut rt = GestureRuntime::new();
+            seed_all(&mut engine, 1, None);
+            rt.register_dsl(1, dsl).unwrap();
+            let at = |phase, x, t| PointerSample::new(1, phase, x, 50.0, t);
+            rt.step_down(at(PointerPhase::Down, 200.0, 0.0), &[1], &mut engine)
+                .unwrap();
+            for i in 1..=6 {
+                let x = 200.0 + (to - 200.0) * i as f64 / 6.0;
+                rt.step(at(PointerPhase::Move, x, 0.02 * i as f64), &mut engine)
+                    .unwrap();
+            }
+            let events = rt.step(at(PointerPhase::Up, to, 0.4), &mut engine).unwrap();
+            let kinds: Vec<_> = commits(&events).into_iter().map(|c| c.kind).collect();
+            assert_eq!(kinds, vec![kind; usize::from(run)], "{dsl} to {to}");
+        }
+        assert_eq!(
+            exact_motion::gesture::parse_gesture_dsl(dsl).is_ok(),
+            runs == [true; 2],
+            "{dsl}"
+        );
+    }
+}

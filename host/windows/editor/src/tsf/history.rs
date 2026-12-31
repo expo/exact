@@ -182,10 +182,14 @@ impl History {
         self.push(change, after, kind);
     }
 
-    fn push(&mut self, change: Change, after: State, kind: Kind) {
+    fn forget_redo(&mut self) {
         while self.groups.len() > self.cursor {
             self.units -= self.groups.pop_back().unwrap().cost();
         }
+    }
+
+    fn push(&mut self, change: Change, after: State, kind: Kind) {
+        self.forget_redo();
         self.keep = change.before.revision;
         let group = Group { change, after };
         self.units += group.cost();
@@ -247,6 +251,19 @@ impl Store {
 
     pub fn redo(&self) -> Result<bool> {
         self.replay(true)
+    }
+
+    /// Undo the newest edit, which the app refused. Nothing is left to redo, and no update
+    /// goes to the app. Drain the edits first.
+    pub fn take_back(&self) -> Result<bool> {
+        let undone = self.undo()?;
+        if undone {
+            self.take_updates();
+            if let Some(history) = self.history.borrow_mut().as_mut() {
+                history.forget_redo();
+            }
+        }
+        Ok(undone)
     }
 
     fn replay(&self, redo: bool) -> Result<bool> {

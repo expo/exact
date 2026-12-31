@@ -31,7 +31,8 @@ pub struct Told {
     pub back: bool,
     pub forward: bool,
     pub loading: bool,
-    /// The link that the person follows, or the address of a form after `form\n`.
+    /// The link that the person follows. Another type of step has its name on a line before the
+    /// address, as in `form\n`.
     pub destination: String,
     /// The name of the error, and what a person can read of it.
     pub error: &'static str,
@@ -118,8 +119,17 @@ fn only_a_form_of_this_view_reports_its_action() {
 
 impl Told {
     /// Whether the person pressed a link or sent a form, which lets the action do what a press can.
-    pub(crate) fn pressed(&self) -> bool {
-        self.event == EventKind::Navigate
+    pub fn pressed(&self) -> bool {
+        let kind = self.destination.split_once('\n').map(|(kind, _)| kind);
+        self.event == EventKind::Navigate && !matches!(kind, Some("automatic" | "redirect"))
+    }
+
+    /// Whether it takes the place of the last report, which the app has not read. A page can change
+    /// its title, or start steps by itself, faster than the app follows.
+    pub fn replaces(&self, last: &Self) -> bool {
+        let alone = |told: &Self| told.destination.starts_with("automatic\n");
+        self.event == last.event
+            && (self.event == EventKind::Currententrychange || alone(self) && alone(last))
     }
 
     /// Give it to the action of the `iframe`, if that still shows this source.

@@ -161,23 +161,21 @@ impl exact_app::__private::App for AppleStep5cApp {
 }
 
 extern "C" fn apple_step5c_entry(_: *const abi::Platform) -> *const abi::Library {
-    static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
-    LIB.get_or_init(|| {
-        exact_app::__private::library::<AppleStep5cApp>(
-            exact_app::__private::exports(&[
-                "pkg_parallel",
-                "pkg_one",
-                "pkg_sub_end",
-                "pkg_events",
-                "platform_probe",
-                "stream_latest",
-                "stream_every",
-                "stream_bytes",
-                "trigger_refresh",
-            ]),
-            &[],
-        )
-    })
+    // A session asks once, and its app code stays loaded.
+    Box::leak(Box::new(exact_app::__private::library::<AppleStep5cApp>(
+        exact_app::__private::exports(&[
+            "pkg_parallel",
+            "pkg_one",
+            "pkg_sub_end",
+            "pkg_events",
+            "platform_probe",
+            "stream_latest",
+            "stream_every",
+            "stream_bytes",
+            "trigger_refresh",
+        ]),
+        &[],
+    )))
 }
 
 fn apple_step5c_app_libraries() -> AppLibraries {
@@ -696,13 +694,11 @@ fn apple_platform_main_stop_cancels_queued_closure_before_running() {
         }
     }
     extern "C" fn probe_entry(_: *const abi::Platform) -> *const abi::Library {
-        static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
-        LIB.get_or_init(|| {
-            exact_app::__private::library::<CountingProbe>(
-                exact_app::__private::exports(&["run_main"]),
-                &[],
-            )
-        })
+        // A session asks once, and its app code stays loaded.
+        Box::leak(Box::new(exact_app::__private::library::<CountingProbe>(
+            exact_app::__private::exports(&["run_main"]),
+            &[],
+        )))
     }
     static ENTRIES: [abi::Entry; 1] = [probe_entry];
     let app = AppLibraries::linked(&ENTRIES, "");
