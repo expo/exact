@@ -569,8 +569,10 @@ impl Report<'_> {
             let kind = NodeType::from_wire(node.node_type);
             let native = matches!(
                 kind,
-                Some(NodeType::TextInput | NodeType::WebView | NodeType::Video | NodeType::Canvas)
-            ) || super::literal(p, &node, PropId::SemanticTag) == Some("dialog")
+                Some(NodeType::WebView | NodeType::Video | NodeType::Canvas)
+            ) || kind == Some(NodeType::TextInput)
+                && !exact_core_plan::color_input(p, &node)
+                || super::literal(p, &node, PropId::SemanticTag) == Some("dialog")
                 || node_bindings(p, &node)
                     .any(|b| b.is_prop(PropId::Popover) || b.is_prop(PropId::MenuPlacement));
             if !native && !owners.contains(&id) {

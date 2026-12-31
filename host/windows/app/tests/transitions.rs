@@ -931,3 +931,122 @@ fn visibility_delay_on_a_label_without_other_paint() {
     w.wait(1.);
     assert!(!shown());
 }
+
+#[test]
+fn visibility_literal_keyframes_start_on_mount() {
+    let mut w = Window::open(
+        r#"keyframes late:
+  from visibility="hidden"
+  to visibility="hidden"
+component App:
+  state active = false
+  action play:
+    active = true
+  view:
+    column:
+      button "Menu" testId="menu" press=play
+      button "First" press=play animation="late 600ms"
+      if active:
+        button "Settings" press=play animation="late 600ms"
+"#,
+    );
+    let watch = w.display.targets().watch();
+    let shown = |name: &str| watch.tree().items.iter().any(|i| i.name == name);
+    // Read the opening frame before the test clock advances past the first animation.
+    w.now.set(0.);
+    send(&mut w.display, Expose);
+    assert!(shown("Menu"));
+    assert!(!shown("First"));
+    w.now.set(1e6);
+    w.click("menu");
+    w.wait(599.);
+    assert!(shown("First"));
+    assert!(!shown("Settings"));
+    w.wait(1.);
+    assert!(shown("Settings"));
+}
+
+#[test]
+fn visibility_of_an_opaque_overlay_controls_coverage() {
+    let mut w = Window::open(
+        r#"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column width=300 height=200:
+      button "Page" press=toggle testId="page"
+      column position="absolute" inset=0 z-index=1 background-color="white" visibility=(open ? "visible" : "hidden") transition="visibility 0s 600ms":
+        button "Close" press=toggle testId="close"
+"#,
+    );
+    let watch = w.display.targets().watch();
+    w.click("close");
+    w.wait(599.);
+    assert!(watch.tree().items.iter().any(|i| i.name == "Close"));
+    assert!(!watch.tree().items.iter().any(|i| i.name == "Page"));
+    w.wait(1.);
+    assert!(watch.tree().items.iter().any(|i| i.name == "Page"));
+    w.click("page");
+    w.wait(600.);
+    assert!(watch.tree().items.iter().any(|i| i.name == "Close"));
+}
+
+#[test]
+fn visibility_hides_a_painted_color_input() {
+    let mut w = Window::open(
+        r#"component App:
+  state open = true
+  action hide:
+    open = false
+  view:
+    column:
+      button "Hide" testId="hide" press=hide
+      column visibility=(open ? "visible" : "hidden"):
+        input type="color" aria-label="Accent"
+      input type="color" aria-label="Tint" visibility=(open ? "visible" : "hidden")
+"#,
+    );
+    let watch = w.display.targets().watch();
+    send(&mut w.display, Expose);
+    let shown = |name: &str| watch.tree().items.iter().any(|i| i.name == name);
+    assert!(shown("Accent") && shown("Tint"));
+    w.click("hide");
+    assert!(!shown("Accent") && !shown("Tint"));
+}
+
+#[test]
+fn visibility_reveal_keeps_the_inactive_tab_covered() {
+    let mut w = Window::open(
+        r#"routes nav:
+  tab people "/"
+  tab places "/places"
+component App:
+  state shown = false
+  action reveal:
+    shown = true
+  view:
+    main navigationKey=`${top(nav).id}` position="absolute" inset=0:
+      column:
+        button "Reveal" testId="reveal" press=reveal
+        row role="tablist" aria-label="Sections":
+          for tab in nav.tabs key=tab.name:
+            button tab.name role="tab" aria-controls=`panel-${tab.name}` aria-selected=(nav.tab == tab.name) press=reveal
+        for tab in nav.tabs key=tab.name:
+          column role="tabpanel" id=`panel-${tab.name}` visibility=(shown ? "visible" : "hidden") transition="visibility 0s 600ms":
+            h1 `About ${tab.name}`
+"#,
+    );
+    let watch = w.display.targets().watch();
+    w.click("reveal");
+    w.wait(599.);
+    assert!(!watch
+        .tree()
+        .items
+        .iter()
+        .any(|i| i.name.starts_with("About")));
+    w.wait(1.);
+    let tree = watch.tree();
+    assert!(tree.items.iter().any(|i| i.name == "About people"));
+    assert!(!tree.items.iter().any(|i| i.name == "About places"));
+}

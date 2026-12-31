@@ -54,11 +54,21 @@ impl Hidden {
         self.0.remove(node);
     }
 
-    pub fn sample(&mut self, nodes: &BTreeSet<u32>) {
-        self.0.retain(|_, sampled| !*sampled);
+    /// A raised box can stop covering its siblings between layout revisions.
+    pub fn sample(&mut self, scene: &Snapshot, nodes: &BTreeSet<u32>) -> Option<Self> {
+        let mut recheck = false;
+        self.0.retain(|id, sampled| {
+            let keep = !*sampled || nodes.contains(id);
+            recheck |= !keep && scene.row::<PaintOrder>(*id).is_some();
+            keep
+        });
         for &node in nodes {
-            self.0.entry(node).or_insert(true);
+            if let std::collections::btree_map::Entry::Vacant(entry) = self.0.entry(node) {
+                entry.insert(true);
+                recheck |= scene.row::<PaintOrder>(node).is_some();
+            }
         }
+        recheck.then(|| Self(nodes.iter().map(|&id| (id, true)).collect()))
     }
 }
 
@@ -76,7 +86,17 @@ pub(crate) struct Navigation {
 
 impl Navigation {
     pub fn read(scene: &Snapshot, companion: &TerminalCompanion, palette: Palette) -> Self {
+        Self::read_with_hidden(scene, companion, palette, Hidden::default())
+    }
+
+    pub(crate) fn read_with_hidden(
+        scene: &Snapshot,
+        companion: &TerminalCompanion,
+        palette: Palette,
+        hidden: Hidden,
+    ) -> Self {
         let mut result = Self {
+            hidden,
             fixed: scene.fixed(),
             ..Self::default()
         };
@@ -158,6 +178,10 @@ impl Navigation {
         for (order, _) in scene.rows::<PaintOrder>().values() {
             let node = order.node;
             if order.rank <= 0 || order.rank % 2 != 0 || order.pinned() {
+                continue;
+            }
+            #[cfg(feature = "motion")]
+            if result.hidden.0.get(&node) == Some(&true) {
                 continue;
             }
             let Some(parent) = scene.parent(node).and_then(|id| scene.item(id)) else {

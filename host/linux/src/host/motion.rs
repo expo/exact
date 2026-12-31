@@ -495,7 +495,15 @@ impl Motion {
         let Some(hidden) = &self.hidden else {
             return;
         };
-        host.navigation.hidden.sample(hidden);
+        if let Some(sample) = host.navigation.hidden.sample(&host.snapshot, hidden) {
+            let navigation = crate::navigation::Navigation::read_with_hidden(
+                &host.snapshot,
+                &host.companion,
+                host.palette(),
+                sample,
+            );
+            host.install_navigation(navigation);
+        }
         if host
             .focus
             .is_some_and(|id| host.navigation.covered(&host.snapshot, id))
