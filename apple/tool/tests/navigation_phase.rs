@@ -959,13 +959,15 @@ fn check_sibling_hits(walk: &Value) -> Result<()> {
 #[ignore = "checks hit order around a stationary navigation view on UIKit"]
 fn two_sibling_reorders_preserve_a_stationary_navigation_view() -> Result<()> {
     prepare_native()?;
-    let source = source_with(
-        include_str!("navigation/stationary_siblings.contract"),
-        "stationary-siblings",
-        "",
-        false,
-        false,
-    );
+    // The outlet has a UIView of its own only with the accent color.
+    let plain = include_str!("navigation/stationary_siblings.contract");
+    let size = "width=220 height=240";
+    let tinted = plain.replace(size, &format!("{size} accent-color=\"#336699\""));
+    assert_ne!(tinted, plain);
+    let sources = [
+        source_with(plain, "stationary-siblings", "", false, false),
+        source_with(&tinted, "stationary-siblings-tinted", "", false, false),
+    ];
     let mut device = Simulator::named(&format!("phase-siblings-{}", std::process::id()))?;
     let steps = [
         json!({"press":"Move"}),
@@ -973,7 +975,7 @@ fn two_sibling_reorders_preserve_a_stationary_navigation_view() -> Result<()> {
         json!({"press":"Move"}),
     ];
     let mut findings = Vec::new();
-    for development in [true, false] {
+    for (tinted, development) in [(0, true), (0, false), (1, true), (1, false)] {
         let product = build::build_app_from(
             Options {
                 simulator: true,
@@ -981,13 +983,13 @@ fn two_sibling_reorders_preserve_a_stationary_navigation_view() -> Result<()> {
                 reference: false,
             },
             "phase-stationary-siblings",
-            &source,
+            &sources[tinted],
         )?;
         let row = walk_capturing(&mut device, &product, "/", &steps, "", |_| false)?;
         if let Err(why) = check_sibling_hits(&row) {
-            findings.push(format!("development={development}: {why}"));
+            findings.push(format!("tinted={tinted}, development={development}: {why}"));
         }
-        if development {
+        if development && tinted == 0 {
             let seed = walk_capturing(
                 &mut device,
                 &product,
@@ -1005,7 +1007,7 @@ fn two_sibling_reorders_preserve_a_stationary_navigation_view() -> Result<()> {
         }
     }
     assert!(findings.is_empty(), "{}", findings.join("\n"));
-    eprintln!("stationary siblings: 8/8 presented checkpoints");
+    eprintln!("stationary siblings: 16/16 presented checkpoints");
     device.delete()
 }
 

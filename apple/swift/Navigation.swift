@@ -1053,11 +1053,13 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             }
           #endif
         }
-        guard let nav = navigation[id], !tabBarOwnsOutletHook(self, id) else { continue }
-        if splitColumnCount(id) > 1 {
+        // The stack stands where its pages do among the outlet's other children.
+        let outlet = entryByNode[id]?.outlet ?? id
+        guard let nav = navigation[outlet], !tabBarOwnsOutletHook(self, outlet) else { continue }
+        if splitColumnCount(outlet) > 1 {
           guard orderParents.contains(ObjectIdentifier(self)) else { continue }
           if nav.view.superview === self { bringSubviewToFront(nav.view) }
-          for sec in splitColumnNavs() where splitColumnOwner(sec)?.outlet == id {
+          for sec in splitColumnNavs() where splitColumnOwner(sec)?.outlet == outlet {
             let container = columnContainer(sec)
             container.view.superview?.bringSubviewToFront(container.view)
           }
