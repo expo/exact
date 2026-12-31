@@ -68,7 +68,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         );
     };
     let mut a = Admission::default();
-    if apple && visibility::fades(p) {
+    if (apple || host == AndroidCanvas) && visibility::fades(p) {
         a.count_str(support::VISIBILITY_KEY, 1, true);
     }
     let text_only = cfg!(exact_text_root);
@@ -1278,14 +1278,17 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             // The check of drawings above has named a transition inside an SVG.
             #[cfg(not(exact_core_no_std))]
             let apple = apple && !sites::in_svg(&n);
-            if !desktop_motion
-                && visibility::fade(p, &b).is_some()
-                && (!apple
-                    || !links.columns.is_some_and(ColumnLink::projects_visibility)
-                    || !apple_visibility(node_id)
-                    || !visibility::owns_fade(p, &n))
-            {
-                mark(location, "value.style.animation", true);
+            if !desktop_motion && visibility::fade(p, &b).is_some() {
+                let projected = if host == AndroidCanvas {
+                    links.carries_visibility() && !sites::in_svg(&n)
+                } else {
+                    apple
+                        && links.columns.is_some_and(ColumnLink::projects_visibility)
+                        && apple_visibility(node_id)
+                };
+                if !projected || !visibility::owns_fade(p, &n) {
+                    mark(location, "value.style.animation", true);
+                }
             }
             if apple && !visibility::apple_transition(p, &n, &b, || apple_visibility(node_id)) {
                 mark(location, "value.style.transition", true);

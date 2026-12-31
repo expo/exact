@@ -207,7 +207,7 @@ fn compile_refreshes(
     let declarations = contract::typescript_exporting(&sources, None, &native)?;
     let mut expected = exact_core_plan::app_sources(&sources);
     expected.retain(|name| !native.contains(name));
-    let env = public_env(map)?;
+    let env = public_env(map)?.with_system_locale();
     if authenticated {
         if !manifest.data_actor().is_empty() {
             return Err("Remove dataActor to run a stateless widget refresh.".into());

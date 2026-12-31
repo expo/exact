@@ -2653,8 +2653,12 @@ and grant its root in `app.json`. For iOS, include the `group.` prefix.
 
 On macOS use `host.macos.appGroups`. A `group.` identifier needs a profile
 authorizing the group for each App ID, including for Developer ID distribution.
-If `host.macos.widgetBundle` shares a `group.` identifier, build with
-`--unsigned` and sign the widget and app externally with separate profiles.
+If `host.macos.widgetBundle` shares a `group.` identifier, build a direct
+release with `--release --sign-identity <identity>` and pass
+`--provisioning-profile` twice, once for the app and once for
+`<bundle-id>.widgets`. See
+[Your own WidgetKit extension](https://exact.expo.dev/docs/reference/app-json/system-integration#your-own-widgetkit-extension)
+for the command. To sign both bundles yourself, use `--release --unsigned`.
 To share a group without a profile grant, use your Team ID in place of `group` in
 both strings, such as `ABC1234567.org.example.shared` and
 `group:ABC1234567.org.example.shared/`. Sign both apps with the same team.

@@ -1,12 +1,16 @@
 //! Swift package resolution (`Package.swift` beside `app.swift` or `code.swift.packages` in
 //! `app.json`), system framework flags, and `code.swift` configuration loading (LLP 1279 D6).
 
-use crate::{cached, collect_ext, fingerprint, run, write_changed};
+mod pif;
+
+use crate::{cached, fingerprint, run, write_changed};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+pub(crate) use pif::framework_is_static;
 
 /// One SwiftPM package dependency from `code.swift.packages` or `<app>/Package.swift`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +63,8 @@ pub(crate) struct ResolvedSwiftDeps {
     pub(crate) swiftc_flags: Vec<String>,
     pub(crate) archives: Vec<PathBuf>,
     pub(crate) link_flags: Vec<String>,
+    pub(crate) resource_bundles: Vec<PathBuf>,
+    pub(crate) frameworks: Vec<PathBuf>,
     pub(crate) watch_files: Vec<PathBuf>,
 }
 
@@ -243,15 +249,44 @@ fn validate_plist_map(map: &serde_json::Map<String, Value>, ctx: &str) -> Result
 fn validate_plist_value(val: &Value, ctx: &str) -> Result<(), String> {
     match val {
         Value::Null => Err(format!("app.json: `{ctx}` cannot be null.")),
-        Value::Bool(_) | Value::Number(_) | Value::String(_) => Ok(()),
+        Value::Bool(_) | Value::Number(_) => Ok(()),
+        Value::String(s) => validate_xml_string(s, ctx),
         Value::Array(items) => {
             for item in items {
                 validate_plist_value(item, ctx)?;
             }
             Ok(())
         }
-        Value::Object(map) => validate_plist_map(map, ctx),
+        Value::Object(map) => {
+            if map.len() == 1 {
+                if let Some(env_val) = map.get("env") {
+                    let ok = env_val.as_str().is_some_and(|s| !s.trim().is_empty());
+                    if !ok {
+                        return Err(format!(
+                            "app.json: `{ctx}.env` must be a non-empty environment variable name."
+                        ));
+                    }
+                    return Ok(());
+                }
+            }
+            validate_plist_map(map, ctx)
+        }
     }
+}
+
+fn validate_xml_string(s: &str, ctx: &str) -> Result<(), String> {
+    for code in s.chars().map(u32::from) {
+        let allowed = matches!(
+            code,
+            0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
+        );
+        if !allowed {
+            return Err(format!(
+                "app.json: `{ctx}` contains U+{code:04X}, which XML 1.0 forbids in property lists."
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn resolve_file(app: &Path, rel: &str, field: &str) -> Result<PathBuf, String> {
@@ -375,8 +410,6 @@ fn dump_package_json(pkg_dir: &Path) -> Result<Value, String> {
 /// dependencies in a standard `Package.swift` beside `app.swift`.
 fn parse_sibling_package_swift(app: &Path) -> Result<Vec<SwiftPackageDep>, String> {
     let dump = dump_package_json(app)?;
-    // Collect explicit product names referenced by targets in `<app>/Package.swift`, keyed by
-    // lowercased package identity.
     let mut products_by_pkg: BTreeMap<String, Vec<String>> = BTreeMap::new();
     if let Some(targets) = dump.get("targets").and_then(Value::as_array) {
         for t in targets {
@@ -507,7 +540,9 @@ fn parse_dump_requirement(val: Option<&Value>) -> Result<SwiftVersionReq, String
     Err("Package.swift remote dependency has an unsupported version requirement.".into())
 }
 
-fn local_package_identity_and_products(pkg_dir: &Path) -> Result<(String, Vec<String>), String> {
+fn local_package_identity_and_products(
+    pkg_dir: &Path,
+) -> Result<(String, Vec<String>, Value), String> {
     let dump = dump_package_json(pkg_dir)?;
     let identity = pkg_dir
         .file_name()
@@ -532,7 +567,173 @@ fn local_package_identity_and_products(pkg_dir: &Path) -> Result<(String, Vec<St
             products.push(name.to_owned());
         }
     }
-    Ok((identity, products))
+    Ok((identity, products, dump))
+}
+
+/// Recursively collects every input file for a local SwiftPM package from its `dump-package`
+/// description: `Package.swift`, `Package.resolved`, custom and default target paths,
+/// `publicHeadersPath`, declared `resources`, local `binaryTarget` `.xcframework` paths, and
+/// nested local `fileSystem` package dependencies.
+fn collect_local_package_inputs(
+    pkg_dir: &Path,
+    dump: &Value,
+    visited_pkgs: &mut BTreeSet<PathBuf>,
+    local_pkg_dirs: &mut Vec<PathBuf>,
+    out_files: &mut BTreeSet<PathBuf>,
+) -> Result<(), String> {
+    let canon_pkg = pkg_dir
+        .canonicalize()
+        .unwrap_or_else(|_| pkg_dir.to_path_buf());
+    if !visited_pkgs.insert(canon_pkg.clone()) {
+        return Ok(());
+    }
+    local_pkg_dirs.push(canon_pkg.clone());
+
+    let manifest = canon_pkg.join("Package.swift");
+    if manifest.is_file() {
+        out_files.insert(manifest);
+    }
+    let resolved = canon_pkg.join("Package.resolved");
+    if resolved.is_file() {
+        out_files.insert(resolved);
+    }
+
+    for target in dump
+        .get("targets")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let kind = target.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind == "test" {
+            continue;
+        }
+        let name = target.get("name").and_then(Value::as_str).unwrap_or("");
+        let explicit_path = target
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+
+        let target_root = if let Some(rel) = explicit_path {
+            Some(canon_pkg.join(rel))
+        } else if kind == "binary" {
+            None
+        } else {
+            default_spm_target_dir(&canon_pkg, name)
+        };
+
+        if let Some(root) = target_root {
+            collect_path_recursive(&root, out_files);
+            if let Some(hdr) = target
+                .get("publicHeadersPath")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                collect_path_recursive(&root.join(hdr), out_files);
+            }
+            for res in target
+                .get("resources")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(rel) = res.get("path").and_then(Value::as_str) {
+                    collect_path_recursive(&root.join(rel), out_files);
+                }
+            }
+            for src in target
+                .get("sources")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(rel) = src.as_str() {
+                    collect_path_recursive(&root.join(rel), out_files);
+                }
+            }
+        }
+    }
+
+    for dep in dump
+        .get("dependencies")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        for item in dep
+            .get("fileSystem")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(path_str) = item.get("path").and_then(Value::as_str) else {
+                continue;
+            };
+            let dep_path = PathBuf::from(path_str);
+            let full = if dep_path.is_absolute() {
+                dep_path
+            } else {
+                canon_pkg.join(dep_path)
+            };
+            if full.join("Package.swift").is_file() {
+                let dep_dump = dump_package_json(&full)?;
+                collect_local_package_inputs(
+                    &full,
+                    &dep_dump,
+                    visited_pkgs,
+                    local_pkg_dirs,
+                    out_files,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn default_spm_target_dir(pkg_dir: &Path, target_name: &str) -> Option<PathBuf> {
+    if target_name.is_empty() {
+        return None;
+    }
+    for base in ["Sources", "Source", "src", "srcs"] {
+        let named = pkg_dir.join(base).join(target_name);
+        if named.exists() {
+            return Some(named);
+        }
+    }
+    // Single-target packages may put sources directly under `Sources/`.
+    for base in ["Sources", "Source", "src", "srcs"] {
+        let flat = pkg_dir.join(base);
+        if flat.is_dir() {
+            return Some(flat);
+        }
+    }
+    None
+}
+
+fn collect_path_recursive(path: &Path, out: &mut BTreeSet<PathBuf>) {
+    if !path.exists() {
+        return;
+    }
+    if path.is_file() {
+        out.insert(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
+        return;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for p in paths {
+        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if name.starts_with('.') {
+            continue;
+        }
+        if p.is_dir() {
+            collect_path_recursive(&p, out);
+        } else if p.is_file() {
+            out.insert(p.canonicalize().unwrap_or(p));
+        }
+    }
 }
 
 fn remote_package_identity(url: &str) -> String {
@@ -544,12 +745,13 @@ fn remote_package_identity(url: &str) -> String {
         .to_owned()
 }
 
-/// Builds any declared Swift packages for `(sdk_path, swift_target)` and returns include flags,
-/// static archives, linker flags (`-framework`, `-l`), and watched files.
+/// Builds any declared Swift packages for `(sdk_path, swift_target)` and returns compiler flags,
+/// static archives, linker flags, resource `.bundle`s, `.xcframework` slices, and watched files.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_swift_deps(
     app: &Path,
     work: &Path,
+    sdk: &str,
     sdk_path: &Path,
     swift_target: &str,
     cfg: &SwiftConfig,
@@ -584,6 +786,7 @@ pub(crate) fn prepare_swift_deps(
     }
 
     let mode = if release { "release" } else { "debug" };
+    let config_name = if release { "Release" } else { "Debug" };
     let root = work
         .join("swift-pkgs")
         .join(swift_target)
@@ -594,12 +797,14 @@ pub(crate) fn prepare_swift_deps(
 
     let mut pkg_decls = Vec::new();
     let mut prod_decls = Vec::new();
-    let mut local_inputs = Vec::new();
+    let mut local_inputs_set: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut visited_pkgs: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut local_pkg_dirs: Vec<PathBuf> = Vec::new();
 
     for dep in &cfg.packages {
         match dep {
             SwiftPackageDep::Local { path, products } => {
-                let (identity, inferred) = local_package_identity_and_products(path)?;
+                let (identity, inferred, dump) = local_package_identity_and_products(path)?;
                 let use_products = if products.is_empty() {
                     inferred
                 } else {
@@ -618,15 +823,13 @@ pub(crate) fn prepare_swift_deps(
                 for prod in use_products {
                     prod_decls.push(format!(".product(name: {prod:?}, package: {identity:?})"));
                 }
-                local_inputs.push(path.join("Package.swift"));
-                let src_dir = path.join("Sources");
-                if src_dir.is_dir() {
-                    for ext in ["swift", "c", "h", "cpp", "hpp", "m", "mm"] {
-                        if let Ok(found) = collect_ext(&src_dir, ext) {
-                            local_inputs.extend(found);
-                        }
-                    }
-                }
+                collect_local_package_inputs(
+                    path,
+                    &dump,
+                    &mut visited_pkgs,
+                    &mut local_pkg_dirs,
+                    &mut local_inputs_set,
+                )?;
             }
             SwiftPackageDep::Remote {
                 url,
@@ -644,6 +847,7 @@ pub(crate) fn prepare_swift_deps(
             }
         }
     }
+    let local_inputs: Vec<PathBuf> = local_inputs_set.into_iter().collect();
     for p in &local_inputs {
         out.watch_files.push(p.clone());
     }
@@ -708,11 +912,17 @@ pub(crate) fn prepare_swift_deps(
         out.watch_files.push(app_lock.clone());
     }
 
+    let use_swiftbuild = pif::swift_build_supports_swiftbuild();
     let lock_text = fs::read_to_string(&root_lock).unwrap_or_default();
     let sdk_str = sdk_path.to_string_lossy();
     let stamp = fingerprint(
         &[
-            "swift-pkgs-v1",
+            "swift-pkgs-v2",
+            if use_swiftbuild {
+                "swiftbuild"
+            } else {
+                "native"
+            },
             swift_target,
             mode,
             &sdk_str,
@@ -725,42 +935,33 @@ pub(crate) fn prepare_swift_deps(
     let bin_path_file = root.join("bin-path.txt");
 
     let build_if_needed = || -> Result<(), String> {
-        let mut cmd = Command::new("xcrun");
-        cmd.args([
-            "swift",
-            "build",
-            "--package-path",
-            &root.display().to_string(),
-            "--configuration",
-            mode,
-            "--product",
-            "ExactSwiftDeps",
-            "--triple",
-            &spm_triple,
-            "--sdk",
-            &sdk_path.display().to_string(),
-        ]);
-        if has_remote && release {
-            cmd.arg("--disable-automatic-resolution");
+        let mut base_args = vec![
+            "swift".to_owned(),
+            "build".to_owned(),
+            "--package-path".to_owned(),
+            root.display().to_string(),
+            "--configuration".to_owned(),
+            mode.to_owned(),
+            "--product".to_owned(),
+            "ExactSwiftDeps".to_owned(),
+            "--triple".to_owned(),
+            spm_triple.clone(),
+            "--sdk".to_owned(),
+            sdk_path.display().to_string(),
+        ];
+        if use_swiftbuild {
+            base_args.push("--build-system".to_owned());
+            base_args.push("swiftbuild".to_owned());
         }
+        if has_remote && release {
+            base_args.push("--disable-automatic-resolution".to_owned());
+        }
+        let mut cmd = Command::new("xcrun");
+        cmd.args(&base_args);
         run(cmd, "build Swift packages")?;
 
         let mut show = Command::new("xcrun");
-        show.args([
-            "swift",
-            "build",
-            "--package-path",
-            &root.display().to_string(),
-            "--configuration",
-            mode,
-            "--product",
-            "ExactSwiftDeps",
-            "--triple",
-            &spm_triple,
-            "--sdk",
-            &sdk_path.display().to_string(),
-            "--show-bin-path",
-        ]);
+        show.args(&base_args).arg("--show-bin-path");
         let shown = show
             .output()
             .map_err(|e| format!("swift build --show-bin-path: {e}"))?;
@@ -773,7 +974,6 @@ pub(crate) fn prepare_swift_deps(
         let bin_str = String::from_utf8_lossy(&shown.stdout).trim().to_owned();
         write_changed(&bin_path_file, &bin_str)?;
 
-        // Sync `Package.resolved` back beside `app.swift` on non-release builds with remote deps.
         if has_remote && !release && root_lock.is_file() {
             if let Ok(resolved_text) = fs::read_to_string(&root_lock) {
                 write_changed(&app_lock, &resolved_text)?;
@@ -785,9 +985,9 @@ pub(crate) fn prepare_swift_deps(
     let cached_bin_ok = fs::read_to_string(&bin_path_file)
         .ok()
         .map(|s| {
-            PathBuf::from(s.trim())
-                .join("libExactSwiftDeps.a")
-                .is_file()
+            let bin = PathBuf::from(s.trim());
+            bin.join("libExactSwiftDeps.a").is_file()
+                && (!use_swiftbuild || root.join(".build/manifest.pif").is_file())
         })
         .unwrap_or(false);
     cached(&root.join("stamp"), &stamp, cached_bin_ok, build_if_needed)?;
@@ -804,7 +1004,7 @@ pub(crate) fn prepare_swift_deps(
             archive.display()
         ));
     }
-    out.archives.push(archive);
+    out.archives.push(archive.clone());
     out.swiftc_flags.push("-I".to_owned());
     out.swiftc_flags.push(bin_dir.display().to_string());
     let modules_dir = bin_dir.join("Modules");
@@ -812,9 +1012,59 @@ pub(crate) fn prepare_swift_deps(
         out.swiftc_flags.push("-I".to_owned());
         out.swiftc_flags.push(modules_dir.display().to_string());
     }
-    // SwiftPM's static archive may reference C++ runtime helpers if a package wraps C++.
-    if !out.link_flags.iter().any(|f| f == "-lc++") {
-        out.link_flags.push("-lc++".to_owned());
+
+    if use_swiftbuild {
+        let pif_path = root.join(".build/manifest.pif");
+        let pif_bytes = fs::read(&pif_path)
+            .map_err(|e| format!("read SwiftPM PIF {}: {e}", pif_path.display()))?;
+        let extracted = pif::extract_pif_imports(
+            &pif_bytes,
+            &root.join(".build"),
+            &bin_dir,
+            arch,
+            sdk,
+            config_name,
+            &local_pkg_dirs,
+        )?;
+        out.swiftc_flags.extend(extracted.swiftc_flags);
+        out.archives.extend(extracted.extra_archives);
+        out.link_flags.extend(extracted.link_flags);
+        out.resource_bundles.extend(extracted.resource_bundles);
+        out.frameworks.extend(extracted.frameworks);
+    } else if let Ok(entries) = fs::read_dir(&bin_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() && p.extension().is_some_and(|e| e == "bundle") {
+                out.resource_bundles.push(p);
+            }
+        }
+        out.resource_bundles.sort();
     }
+
+    // Link `-lc++` ONLY when a built SwiftPM archive or static `.xcframework` actually references
+    // C++ runtime symbols (or already requested `-lc++` via `OTHER_LDFLAGS`).
+    let already_links_cxx = out
+        .link_flags
+        .iter()
+        .any(|f| f == "-lc++" || f == "-lstdc++");
+    if !already_links_cxx {
+        let mut needs_cxx = out.archives.iter().any(|a| pif::binary_needs_libcxx(a));
+        if !needs_cxx {
+            for fw in &out.frameworks {
+                if pif::framework_is_static(fw) {
+                    if let Some(stem) = fw.file_stem().and_then(|s| s.to_str()) {
+                        if pif::binary_needs_libcxx(&fw.join(stem)) {
+                            needs_cxx = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if needs_cxx {
+            out.link_flags.push("-lc++".to_owned());
+        }
+    }
+
     Ok(out)
 }

@@ -56,6 +56,10 @@ pub fn check(p: &Plan, bytes: &[u8], usage: &Counts, schema: &Value) {
         let n = r.u32().unwrap() as usize;
         r.bytes(n).unwrap();
     }
+    if (pool_mask & 8) != 0 {
+        let n = r.u32().unwrap() as usize;
+        r.bytes(n).unwrap();
+    }
     let tables = schema["tables"].as_array().unwrap();
     let table_count = r.u8().unwrap() as usize;
     let mut counts = vec![0usize; tables.len()];

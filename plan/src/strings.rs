@@ -232,6 +232,20 @@ pub fn format_tag(table: &str, format_locale: &str) -> String {
     }
 }
 
+#[cfg(exact_core_no_std)]
+type Check = core::cell::OnceCell<bool>;
+#[cfg(not(exact_core_no_std))]
+type Check = std::sync::OnceLock<bool>;
+
+#[derive(Clone)]
+pub(crate) struct CatalogChecks(Vec<Check>);
+
+impl CatalogChecks {
+    pub(crate) fn new(count: usize) -> alloc::boxed::Box<Self> {
+        alloc::boxed::Box::new(Self((0..count).map(|_| Check::new()).collect()))
+    }
+}
+
 impl Plan {
     /// The table the viewer's `requested` locale (BCP 47) reads: the
     /// longest subtag prefix a table is named for, compared without case
@@ -299,18 +313,44 @@ impl Plan {
     /// `key`'s text in the table named `locale`, or in the base when that
     /// table lacks it (a translation that is behind is still readable).
     pub fn localized(&self, locale: &str, key: &str) -> Option<&str> {
-        let find = |row: &LocalesRow| {
-            let texts = &self.texts[row.texts.start as usize..][..row.texts.len as usize];
-            texts
-                .binary_search_by(|t| self.str(t.key).cmp(key))
-                .ok()
-                .map(|i| self.str(texts[i].text))
-        };
-        self.locales
+        self.checked_localized(locale, key).ok().flatten()
+    }
+
+    /// Return the name of a malformed catalog before searching any of its keys.
+    pub fn checked_localized(&self, locale: &str, key: &str) -> Result<Option<&str>, &str> {
+        let selected = self
+            .locales
             .iter()
-            .find(|row| self.str(row.name) == locale)
-            .and_then(find)
-            .or_else(|| find(self.locales.first()?))
+            .position(|row| self.str(row.name) == locale)
+            .unwrap_or(0);
+        for i in core::iter::once(selected).chain((selected != 0).then_some(0)) {
+            let Some(row) = self.locales.get(i) else {
+                break;
+            };
+            let texts = self.catalog(row);
+            if let Some(checks) = &self.strings.catalogs {
+                if !*checks.0[i].get_or_init(|| self.valid_catalog(texts)) {
+                    return Err(self.str(row.name));
+                }
+            }
+            if let Ok(at) = texts.binary_search_by(|t| self.str(t.key).cmp(key)) {
+                return Ok(Some(self.str(texts[at].text)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn catalog(&self, row: &LocalesRow) -> &[crate::TextsRow] {
+        &self.texts[row.texts.start as usize..][..row.texts.len as usize]
+    }
+
+    fn valid_catalog(&self, texts: &[crate::TextsRow]) -> bool {
+        texts
+            .iter()
+            .all(|text| validate_message(self.str(text.text)).is_ok())
+            && texts
+                .windows(2)
+                .all(|pair| self.str(pair[0].key) < self.str(pair[1].key))
     }
 
     /// The format data of the table a format locale names ([`format_tag`]'s
@@ -333,7 +373,7 @@ impl Plan {
 
     /// Strings and their slot come together; each table is sorted by key
     /// (lookup is a binary search) and named once.
-    pub(crate) fn validate_texts(&self) -> Result<(), PlanError> {
+    pub(crate) fn validate_texts(&self, defer_catalogs: bool) -> Result<(), PlanError> {
         let bad = |table, row: usize, field| PlanError::BadReference {
             table,
             row: row as u32,
@@ -391,17 +431,7 @@ impl Plan {
             {
                 return Err(bad("locales", i, "name"));
             }
-            let texts = &self.texts[row.texts.start as usize..][..row.texts.len as usize];
-            if texts
-                .iter()
-                .any(|text| validate_message(self.str(text.text)).is_err())
-            {
-                return Err(bad("locales", i, "texts"));
-            }
-            if texts
-                .windows(2)
-                .any(|pair| self.str(pair[0].key) >= self.str(pair[1].key))
-            {
+            if !defer_catalogs && !self.valid_catalog(self.catalog(row)) {
                 return Err(bad("locales", i, "texts"));
             }
         }
@@ -415,6 +445,41 @@ pub const MAX_STRING: usize = 1 << 26;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_selected_and_needed_fallback_catalogs_are_checked_once() {
+        use crate::{builder::PlanBuilder, input::PlanInput, table_id::ALL_MASK, Value};
+        let mut b = PlanBuilder::new(1, 1);
+        let ty = b.primitive(TypeKind::String);
+        let init = b.constant(&Value::str("en"));
+        let slot = b.slot("locale", ty, init);
+        b.set_locale(slot);
+        b.locale("en", false, "", &[("a", "Hello"), ("b", "Base")]);
+        b.locale("fr", false, "", &[("a", "Bonjour")]);
+        b.locale("de", false, "", &[("a", "Hallo")]);
+        let bytes = b.finish().unwrap().encode();
+        let input = PlanInput::decode::<ALL_MASK>(&bytes).unwrap();
+        let plan = input.plan();
+        let checked = || {
+            plan.strings
+                .catalogs
+                .as_ref()
+                .unwrap()
+                .0
+                .iter()
+                .filter(|check| check.get().is_some())
+                .count()
+        };
+        assert_eq!(checked(), 0);
+        assert_eq!(plan.localized("fr", "a"), Some("Bonjour"));
+        assert_eq!(checked(), 1);
+        assert_eq!(plan.localized("fr", "b"), Some("Base"));
+        assert_eq!(checked(), 2);
+        for tag in ["en", "fr", "en", "fr"] {
+            assert_eq!(plan.localized(tag, "b"), Some("Base"));
+            assert_eq!(checked(), 2);
+        }
+    }
 
     #[test]
     fn mf2_names_and_escapes_are_shared_by_validation_and_filling() {

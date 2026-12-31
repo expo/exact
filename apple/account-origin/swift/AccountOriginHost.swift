@@ -1,6 +1,10 @@
 import Foundation
 import os  // https://developer.apple.com/documentation/os/osallocatedunfairlock
 
+private func accountProtocol<T>(
+  _ tasks: T, _ task: URLSessionTask, _ metrics: URLSessionTaskMetrics
+) {}
+
 /// The host uses the same callbacks with the linked account origin and its test double.
 struct AccountOriginEntries {
   /// The origin prepares the plan on its own thread and wakes the host.
@@ -64,6 +68,7 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     var response: HTTPURLResponse?
     var body = Data()
     var refusal: String?
+    var proof = RequestProof()
   }
 
   struct Flight {
@@ -146,6 +151,13 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     if over { dataTask.cancel() }
   }
 
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics
+  ) {
+    flight.withLock { $0.pending[ObjectIdentifier(task)]?.proof.collect(metrics) }
+    accountProtocol(self, task, metrics)
+  }
+
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     let ended = flight.withLock { flight -> Pending? in
       guard let ended = flight.pending.removeValue(forKey: ObjectIdentifier(task)) else {
@@ -173,7 +185,8 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
       return answered(done, Int32(response.statusCode), AccountOriginHeaders.encode(headers), body)
     }
     let code = (error as? URLError)?.code
-    let status: Int32 = code == .timedOut ? -2 : code == .cancelled ? -3 : -1
+    let status: Int32 =
+      code == .timedOut ? -2 : code == .cancelled ? -3 : ended.proof.isUnsent(error) ? -5 : -1
     answered(done, status, Data(), Data((error?.localizedDescription ?? "no answer").utf8))
   }
 }

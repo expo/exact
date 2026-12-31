@@ -33,7 +33,9 @@ fn video_hashes_local_assets_and_wires_controlled_playback_runtime() {
     .unwrap();
     let out = temp.path().join("site");
     let html = crate::tests::publish(&app, &out);
-    assert!(html.contains("<video"), "{html}");
+    assert_eq!(html.matches("<video").count(), 1);
+    assert!(!html.contains("exact-video"));
+    assert!(!html.contains("mediaJumps"));
     assert!(!html.contains("requestPictureInPicture"));
     assert!(!html.contains("pictureInPictureElement"));
     assert!(!html.contains("mediaSession"));
@@ -70,6 +72,11 @@ fn a_player_keeps_the_files_of_its_sources() {
         for file in ["a.mov", "a.webm", "b.webm"] {
             std::fs::write(app.join("assets").join(file), file).unwrap();
         }
+        let float = if view.contains("press=float") {
+            "  action float:\n    requestPictureInPicture(\"clip\")\n"
+        } else {
+            ""
+        };
         std::fs::write(
             app.join("app.json"),
             r#"{"name":"Clip","app":{"id":"dev.exact.clip","name":"Clip"}}"#,
@@ -77,7 +84,7 @@ fn a_player_keeps_the_files_of_its_sources() {
         .unwrap();
         std::fs::write(
             app.join("app.contract"),
-            format!("component App:\n  state other = false\n  action swap:\n    other = !other\n  view:\n    column:\n{view}      button \"Swap\" press=swap\n"),
+            format!("component App:\n  state other = false\n  action swap:\n    other = !other\n{float}  view:\n    column:\n{view}      button \"Swap\" press=swap\n"),
         )
         .unwrap();
         let out = temp.path().join(format!("{name}-site"));
@@ -108,6 +115,39 @@ fn a_player_keeps_the_files_of_its_sources() {
         assert_eq!(page.contains("lastElementChild"), several);
         assert_eq!(page.contains("replaceChildren()"), several);
         assert_eq!(page.contains("new MutationObserver("), several);
+    }
+    let moving = "      video \"assets/a.webm\" endTime=(other ? 2 : 1)";
+    for (name, view, jumps) in [
+        ("moving", format!("{moving}\n"), true),
+        (
+            "floating",
+            format!("{moving} enterpictureinpicture=swap\n"),
+            false,
+        ),
+        (
+            "command",
+            format!("{moving} id=\"clip\"\n      button \"Float\" press=float\n"),
+            false,
+        ),
+        (
+            "leaving",
+            format!("{moving}\n      video \"assets/b.webm\" canStartPictureInPictureAutomaticallyFromInline=true\n"),
+            false,
+        ),
+        (
+            "fixed",
+            "      video \"assets/a.webm\" startTime=1 endTime=2\n".into(),
+            false,
+        ),
+        (
+            "choice",
+            "      video endTime=(other ? 2 : 1):\n        source \"assets/a.webm\"\n".into(),
+            false,
+        ),
+    ] {
+        let html = page(name, &view);
+        assert_eq!(html.contains("<exact-video"), jumps, "{name}");
+        assert_eq!(html.contains("mediaJumps"), jumps, "{name}");
     }
 }
 
@@ -278,8 +318,40 @@ fn only_a_video_with_cuts_has_the_script_and_the_box_for_them() {
     );
     let refused = page(file, cuts, "      button \"Float\" press=enter\n").unwrap_err();
     assert!(refused.contains("without `-exact-video-cuts`"), "{refused}");
+    let auto = format!("{cuts} canStartPictureInPictureAutomaticallyFromInline=true");
+    let refused = page(file, &auto, "").unwrap_err();
+    assert!(refused.contains("without `-exact-video-cuts`"), "{refused}");
     let listed = page("", cuts, "        source src=\"assets/clip.mp4\"\n").unwrap_err();
     assert!(listed.contains("Name one file in `src`"), "{listed}");
+}
+
+#[test]
+fn only_a_video_that_floats_by_itself_has_the_script_for_it() {
+    let page = |player: &str| {
+        let source = format!("component App:\n  action start:\n    requestPictureInPicture(\"clip\")\n  view:\n    column:\n      {player}\n      video \"https://example.com/b.mp4\" id=\"clip\"\n      button \"Float\" press=start\n");
+        let manifest = r#"{"app":{"id":"dev.exact.clip","name":"Clip"}}"#;
+        let (dir, result) = crate::tests::build_app(manifest, &source, false);
+        let html = std::fs::read_to_string(dir.path().join("out/index.html"));
+        (html.unwrap_or_default(), format!("{:?}", result.findings))
+    };
+    let auto = "canStartPictureInPictureAutomaticallyFromInline";
+    let video = r#"video "https://example.com/a.mp4""#;
+    let (without, findings) = page(video);
+    assert!(without.contains("requestPictureInPicture"), "{findings}");
+    for part in ["mediaLeav", "mediaOffer", "setActionHandler", "automatic"] {
+        assert!(!without.contains(part), "{part}: {without}");
+    }
+    assert_eq!(page(&format!("{video} {auto}=false")).0, without);
+    let (with, findings) = page(&format!("{video} {auto}=true"));
+    assert!(
+        with.contains("setActionHandler('enterpictureinpicture'"),
+        "{findings}"
+    );
+    let (_, findings) = page(&format!("audio \"https://example.com/a.mp3\" {auto}=true"));
+    assert!(
+        findings.contains(&format!("Use {auto} on a video with a URL source")),
+        "{findings}"
+    );
 }
 
 #[test]

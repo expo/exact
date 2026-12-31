@@ -12,7 +12,7 @@ import { extname, resolve } from 'node:path';
 import { cdpBrowser, suiteBrowser } from '../../tools/browser/launch.mjs';
 import { policyOf } from './route-loading/publication-host.mjs';
 import { fixtureReady } from './support/browser.mjs';
-import { GALLERY, LESSONS, PICTURE, ROUTED, STORIES } from './support/media-apps.mjs';
+import { GALLERY, LEAVING, LESSONS, PICTURE, ROUTED, STORIES } from './support/media-apps.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const MIME = {
@@ -26,7 +26,7 @@ const MIME = {
   '.json': 'application/json',
 };
 
-let temp, browser, session, server, mediaSite, nativeSite, lessonSite, metroSite, placesSite, pointsSite, positionSite, pipSite, routedSite, storySite;
+let temp, browser, session, server, mediaSite, nativeSite, leavingSite, lessonSite, metroSite, placesSite, pointsSite, positionSite, pipSite, routedSite, storySite;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
 const evaluate = async (expression, userGesture = false) => {
@@ -87,6 +87,9 @@ beforeAll(async () => {
   writeFileSync(resolve(pipApp, 'app.contract'), LESSONS);
   lessonSite = resolve(temp, 'lesson-site');
   buildWeb(pipApp, lessonSite);
+  writeFileSync(resolve(pipApp, 'app.contract'), LEAVING);
+  leavingSite = resolve(temp, 'leaving-site');
+  buildWeb(pipApp, leavingSite);
 
   writeFileSync(
     resolve(mediaApp, 'app.json'),
@@ -244,8 +247,8 @@ component App
           headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
         });
       }
-      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/points/', '/position/', '/pip/', '/story/', '/lesson/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix === '/position/' ? positionSite : prefix === '/points/' ? pointsSite : prefix === '/places/' ? placesSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix === '/story/' ? storySite : prefix === '/lesson/' ? lessonSite : prefix ? nativeSite
+      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/points/', '/position/', '/pip/', '/story/', '/lesson/', '/leaving/'].find(dir => url.pathname.startsWith(dir));
+      const siteRoot = prefix === '/position/' ? positionSite : prefix === '/points/' ? pointsSite : prefix === '/places/' ? placesSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix === '/story/' ? storySite : prefix === '/lesson/' ? lessonSite : prefix === '/leaving/' ? leavingSite : prefix ? nativeSite
         : url.pathname === '/' && !url.search ? routedSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
@@ -526,6 +529,87 @@ test('video picture in picture follows browser entry, exit, refusal and removal'
   await recorded(history + 'in out ');
   expect(await evaluate('document.pictureInPictureElement')).toBeNull();
 }, 30000);
+
+test('a film that asks for it floats when the viewer leaves the page, and else pauses', async () => {
+  await send('Page.enable');
+  // Headless Chrome never runs the action itself, so the test keeps the handler and calls it.
+  const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `globalThis.offers = [];
+      const set = MediaSession.prototype.setActionHandler;
+      MediaSession.prototype.setActionHandler = function (action, handler) {
+        if (location.search === '?without') throw new TypeError(action);
+        set.call(this, action, handler);
+        if (action === 'enterpictureinpicture') { globalThis.enter = handler; offers.push(!!handler); }
+      };`,
+  });
+  const loaded = `[...document.querySelectorAll('video')].every(el => el.readyState>=HTMLMediaElement.HAVE_METADATA)&&document.querySelectorAll('video').length===2`;
+  const open = query => openUrl(`http://127.0.0.1:${server.port}/leaving/${query}`, loaded);
+  const press = id => evaluate(`document.getElementById('${id}').click()`, true);
+  const hide = hidden => evaluate(`Object.defineProperty(document, 'visibilityState', { configurable: true, value: '${hidden ? 'hidden' : 'visible'}' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Promise.resolve().then(() => [film, other].map(el => el.paused))`);
+  const ready = (label, expression) => fixtureReady({ evaluate }, label, expression);
+  const enter = (reason, gesture = true) => evaluate(`void enter({ action: 'enterpictureinpicture', enterPictureInPictureReason: '${reason}' })`, gesture);
+  const log = text => ready(text, `document.getElementById('log').textContent===${JSON.stringify(text)}`);
+  const exit = () => evaluate('document.exitPictureInPicture()');
+  try {
+    await open('');
+    expect(await evaluate('offers')).toEqual([true]);
+    await press('play');
+    await ready('both play', '!film.paused&&!other.paused');
+
+    // The film plays on until the browser asks. The other one stops with the page.
+    expect(await hide(true)).toEqual([false, true]);
+    await enter('contentoccluded');
+    await log('in ');
+    expect(await evaluate('[document.pictureInPictureElement.id, film.paused]')).toEqual(['film', false]);
+    // Back on the page both go on. The window closes.
+    expect(await hide(false)).toEqual([false, false]);
+    await exit();
+    await log('in out ');
+
+    // A browser that does not ask leaves the film paused.
+    expect(await hide(true)).toEqual([false, true]);
+    await ready('paused', 'film.paused');
+    await hide(false);
+    await ready('both play again', '!film.paused&&!other.paused');
+
+    // A refusal of a window that no action asked for reaches no action, and the film then stops.
+    await hide(true);
+    await enter('contentoccluded', false);
+    await ready('stopped', 'film.paused');
+    await hide(false);
+    expect(await evaluate(`document.getElementById('log').textContent`)).toBe('in out ');
+
+    // A muted film stays, and so does one out of view.
+    await evaluate('film.muted = true');
+    expect(await hide(true)).toEqual([true, true]);
+    await hide(false);
+    await evaluate(`film.muted = false; film.style.marginTop = '-500px'`);
+    expect(await hide(true)).toEqual([true, true]);
+    await hide(false);
+    await evaluate(`film.style.marginTop = ''`);
+
+    // The browser's own button floats any video.
+    await press('opt');
+    expect(await evaluate('offers')).toEqual([true, false]);
+    await press('opt');
+    await evaluate('film.pause()');
+    await enter('useraction');
+    await ready('the other floats', `document.pictureInPictureElement===other`);
+    await exit();
+    await press('drop');
+    expect(await evaluate('[offers, !!enter]')).toEqual([[true, false, true, false], false]);
+
+    await open('?without');
+    await press('play');
+    await ready('both play', '!film.paused&&!other.paused');
+    expect(await hide(true)).toEqual([true, true]);
+  } finally {
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    await send('Page.disable');
+  }
+}, 60000);
 
 test('removing a floating video finishes its exit before unloading or starting the next video', async () => {
   await openUrl(`http://127.0.0.1:${server.port}/pip/?replace`,
