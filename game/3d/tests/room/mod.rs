@@ -20,6 +20,7 @@ pub struct Args {
     pub distance: f32,
     pub camera: bool,
     pub ortho: bool,
+    pub half_depth: f32,
     pub sun: bool,
 }
 impl Default for Args {
@@ -33,6 +34,7 @@ impl Default for Args {
             distance: 2.0,
             camera: false,
             ortho: false,
+            half_depth: Lens::ORTHOGRAPHIC_DEPTH,
             sun: false,
         }
     }
@@ -126,7 +128,7 @@ impl Game for Room {
             0.0
         };
         let lens = if a.ortho {
-            Lens::orthographic(6.0)
+            Lens::orthographic(6.0).with_half_depth(a.half_depth)
         } else {
             Lens::perspective(0.9, 0.1)
         };

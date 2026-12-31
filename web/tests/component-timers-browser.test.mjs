@@ -267,3 +267,12 @@ for(const mode of ['release','development'])test(`shared components on a ${mode}
     expect(await read()).toEqual(['a2 b2 ax bx c2 d2 e','b2;ax;v2;fixed;']);
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
+
+test('only the replacement key delivers its captured arguments in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/keyed_callback.contract'),'utf8');
+  const trace=await run(build('callback',source),[
+    "const log=()=>out.push(document.querySelector('[data-testid=log]').textContent)",
+    'advance(60)','press("switch")','advance(159)','log()','advance(160)','log()','advance(400)','log()',
+  ],'switch');
+  expect(JSON.parse(trace)).toEqual(['','b! 0 - 0 - reset','b! 0 - 0 - reset']);
+}),120000);

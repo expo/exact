@@ -143,3 +143,27 @@ fn strong_point_light_survives_cell_overflow() {
         );
     }
 }
+
+#[test]
+fn half_depth_agrees_in_the_report_and_light_grid() {
+    let (sim, v, mut r) = prepare(
+        Args {
+            ortho: true,
+            half_depth: 4800.,
+            instances: 0,
+            lamps: 1,
+            distance: 2406.,
+            ..Args::default()
+        },
+        solids(),
+    );
+    // The lamp is 2,400 units behind the camera, at the start of slice six.
+    let report = r.report(&sim, &v, 1.);
+    assert!(report.seen.iter().any(|s| s.placed.depth == 0.75));
+    let grid = buffer(&draw(&sim, &v, &mut r, 1., true), 10);
+    let cell = 160 + ((6 * 9 + 4) * 16 + 8) * 16;
+    assert_eq!(&grid[cell..cell + 2], &[1, 0]);
+    for (i, bytes) in grid[64..160].as_chunks::<4>().0.iter().enumerate() {
+        assert_eq!(f32::from_le_bytes(*bytes), -4800. + (i + 1) as f32 * 400.);
+    }
+}

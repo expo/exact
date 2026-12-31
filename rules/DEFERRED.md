@@ -413,8 +413,8 @@ than the beta still needs that reason answered.
   `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android, Linux and Windows.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
-  the boolean on `hover`. The owner also released `pointerdowncapture` on the web.
-  The same waiver covers `PointerEvent.samples` on iOS
+  the boolean on `hover`. The same waiver covers `pointerdowncapture` on the web,
+  and it covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement, the lock keys
   and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
   released the pointer record and its fields for `hover`, the four touch
@@ -526,6 +526,9 @@ than the beta still needs that reason answered.
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
+
+- **Layout drags on Windows** (owner waiver, LLP 1271.005 D15). `pan`, `panrelease` and
+  `pancancel` follow the mouse. Gesture programs and `-exact-pan-start` stay refused there.
 
 - **Web exits and layout transitions** (LLP 1172.012 E4). The owner waiver of
   2026-12-23 releases finite web exits, including keyed rows, routed pages
