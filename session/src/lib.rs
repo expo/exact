@@ -56,6 +56,8 @@ mod hosts;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod libraries;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod libraries_net;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod libraries_services;
 mod observed;
 mod origin;

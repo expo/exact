@@ -875,10 +875,16 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
     let _ = http_factory;
     #[cfg(exact_app_http)]
     let outcome = if !http_factory.is_null() {
-        let Ok(make_client) = super::app_library_http::factory_from_jni(env, http_factory) else {
+        let Ok(http) = super::app_library_http::factory_from_jni(env, http_factory) else {
             return 1;
         };
-        match exact_library_session::network::Network::new(&grants_owned, make_client) {
+        let transfers = (http.make_transfers)(&grants_owned);
+        match exact_library_session::network::Network::new_with_options(
+            &grants_owned,
+            http.make_client,
+            http.data_dir.map(|dir| dir.join("private")),
+            transfers,
+        ) {
             Ok((make_http, _closes)) => run_android_background_task(
                 library,
                 move |replies| {

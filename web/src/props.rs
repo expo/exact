@@ -415,6 +415,10 @@ pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool
         _ => false,
     }
 }
+
+pub(crate) const SKIP_OFFSETS: &str = "if(name==='scrollLeft'||name==='scrollTop')continue;";
+pub(crate) const PLACE_OFFSETS: &str = "if(row.offsets)scrollOffsets(node,row.attrs);";
+
 /// Compare with the last request, since user scrolling changes the DOM value. The browser places
 /// a page that it reloads or opens at a part, also when the first patch meets the printed box
 /// without an adoption, and a covered page moves no window.

@@ -109,7 +109,9 @@ object SurfaceTouchTest {
             onlyLabel()
 
             // A fifth or failed surface still has a place in the scene.
+            check(canvas.hasCanvas())
             canvas.changeSurface(canvas.surfaces.single(), false)
+            check(!canvas.hasCanvas())
             scene.shownSurfaces = emptyList()
             terminal.y = 0f
             terminal.bgColor = 0

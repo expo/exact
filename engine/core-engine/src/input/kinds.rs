@@ -21,6 +21,7 @@ pub(super) fn reader_navigation(request: u64, value: &str) -> (EventKind, exact_
 pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
     use exact_scene::NativeEvent;
     Some(match kind {
+        NativeEvent::Beforeunload => EventKind::Beforeunload,
         NativeEvent::Activate => EventKind::Press,
         NativeEvent::Close => EventKind::Close,
         NativeEvent::Toggle => EventKind::Toggle,

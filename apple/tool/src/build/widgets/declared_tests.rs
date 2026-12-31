@@ -1017,7 +1017,8 @@ impl App {{
       return withUnsafeMutablePointer(to: &output) {{ out in
         exact_widget_library_refresh_http(
           base, buf.count, exact_app_libraries(), 1_787_915_400_000,
-          openLibraryHTTP, startLibraryHTTP, cancelLibraryHTTP, closeLibraryHTTP, out, write)
+          openLibraryHTTP, startLibraryHTTP, readNextLibraryHTTP, pushBodyLibraryHTTP,
+          cancelLibraryHTTP, closeLibraryHTTP, out, write)
       }}
     }}
     precondition(ok)

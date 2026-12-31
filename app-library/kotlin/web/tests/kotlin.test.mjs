@@ -316,6 +316,8 @@ describe.if(HAS_KOTLIN)('Chrome timings beside Rust and C', () => {
   beforeAll(async () => {
     fixtures = await buildFixtures();
     const carrierFile = join(ROOT, 'app-library/web/carrier.mjs');
+    const servicesFile = join(ROOT, 'app-library/web/services.mjs');
+    const netFile = join(ROOT, 'app-library/web/net.mjs');
     const kotlinAdapterFile = join(ROOT, 'app-library/kotlin/web/adapter.mjs');
     const html = `<!doctype html><meta charset="utf-8"><title>app-library chrome timings</title>
 <script type="module">
@@ -451,6 +453,12 @@ window.measure = async (url, kind) => {
         if (path === '/') return new Response(html, { headers: headers('text/html') });
         if (path === '/carrier.mjs') {
           return new Response(Bun.file(carrierFile), { headers: headers('text/javascript') });
+        }
+        if (path === '/services.mjs') {
+          return new Response(Bun.file(servicesFile), { headers: headers('text/javascript') });
+        }
+        if (path === '/net.mjs') {
+          return new Response(Bun.file(netFile), { headers: headers('text/javascript') });
         }
         if (path === '/rust.wasm') {
           return new Response(Bun.file(fixtures.rustPath), { headers: headers('application/wasm') });
