@@ -1081,6 +1081,12 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
         "accessibilityInputLabels" | "accessibilityUserInputLabels" => "-exact-input-labels",
         "accessibilityActivationPoint" => "-exact-accessibility-activation-point",
+        "accessibilityDragPoints" | "accessibilityDragSourceDescriptors" => {
+            "-exact-accessibility-drag-points"
+        }
+        "accessibilityDropPoints" | "accessibilityDropPointDescriptors" => {
+            "-exact-accessibility-drop-points"
+        }
         "accessibilityValue" => "-exact-accessibility-value",
         "listOnly" => "-exact-list-only",
         "neutralValue" => "-exact-neutral-value",

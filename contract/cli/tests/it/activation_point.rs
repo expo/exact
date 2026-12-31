@@ -77,7 +77,10 @@ fn the_point_has_the_form_of_a_transform_origin() {
 
 #[test]
 fn voiceover_locations_are_named_and_ios_only() {
-    for kind in ["drag", "drop"] {
+    for (kind, native) in [
+        ("drag", "accessibilityDragSourceDescriptors"),
+        ("drop", "accessibilityDropPointDescriptors"),
+    ] {
         let name = format!("-exact-accessibility-{kind}-points");
         let source = RECORDING
             .replace("-exact-accessibility-activation-point", &name)
@@ -86,6 +89,8 @@ fn voiceover_locations_are_named_and_ios_only() {
                 "\"5%: Insert before; right center: Insert after\"",
             );
         check_ios_only(&source, &name);
+        let error = contract::compile(&source.replace(&name, native)).unwrap_err();
+        assert!(error.to_string().contains(&name), "{error}");
         for bad in ["left", "left: ", "80 50: End", "top: A; nowhere: B"] {
             let error = contract::compile(
                 &source.replace("5%: Insert before; right center: Insert after", bad),

@@ -605,20 +605,69 @@ final class AccessibilityChecks {
       }
     }
     let before = points()
-    let drags = wave.accessibilityDragSourceDescriptors ?? []
-    let drops = wave.accessibilityDropPointDescriptors ?? []
-    if drags.map(\.name) != (step < 2 ? ["Clip", "Handle"] : [])
-      || drops.map(\.name) != ["Insert before", "Insert after"]
-      || !(drags + drops).allSatisfy({ $0.view === wave })
-      || drags.map(\.point) != (step < 2 ? [CGPoint(x: 120, y: 30), CGPoint(x: 120, y: 0)] : [])
-      || drops.map(\.point) != [0.05, 0.95].map({ CGPoint(x: wave.bounds.width * $0, y: 30) })
-    {
-      failures.append("incorrect drag or drop locations at step \(step)")
+    guard let id = snapshot.order.first(where: { snapshot.name($0) == "Clip" }),
+      let clip = host.accessibleTree(id).first as? UIAccessibilityElement
+    else {
+      failures.append("missing viewless clip")
+      return finish()
     }
+    func checkLocations(
+      _ element: NSObject, _ frame: CGRect, _ sources: [String], _ targets: [String]
+    ) {
+      let drags = element.accessibilityDragSourceDescriptors ?? []
+      let drops = element.accessibilityDropPointDescriptors ?? []
+      let expected =
+        [
+          CGPoint(x: frame.midX, y: frame.midY), CGPoint(x: frame.midX, y: frame.minY),
+        ].prefix(sources.count)
+        + [0.05, 0.95].prefix(targets.count).map {
+          CGPoint(x: frame.minX + frame.width * $0, y: frame.midY)
+        }
+      let actual = (drags + drops).compactMap {
+        $0.view?.convert($0.point, to: screen.coordinateSpace)
+      }
+      if drags.map(\.name) != sources || drops.map(\.name) != targets
+        || (element === wave && !(drags + drops).allSatisfy { $0.view === wave })
+        || !actual.elementsEqual(
+          expected,
+          by: {
+            abs($0.x - $1.x) < 0.1 && abs($0.y - $1.y) < 0.1
+          })
+      {
+        failures.append(
+          "wrong locations for \(element.accessibilityLabel ?? "") at step \(step): \(actual), expected \(expected)"
+        )
+      }
+    }
+    let recording = wave.accessibilityFrame
+    let strip = clip.accessibilityFrame
+    func checkBoth(_ offset: CGFloat) {
+      checkLocations(
+        wave, recording.offsetBy(dx: 0, dy: -offset), step < 2 ? ["Clip", "Handle"] : [],
+        ["Insert before", "Insert after"])
+      checkLocations(
+        clip, strip.offsetBy(dx: 0, dy: -offset), step < 2 ? ["Lift"] : [],
+        step < 2 ? ["Before", "After"] : [])
+    }
+    checkBoth(0)
     let top = wave.accessibilityActivationPoint.y
     page.contentOffset.y += 20
+    checkBoth(20)
     if points() != before || abs(wave.accessibilityActivationPoint.y - top + 20) > 0.1 {
       failures.append("a scroll at step \(step) leaves the point behind")
+    }
+    if step == 0 {
+      // Keep the same descriptors through a bounds change without a scene revision.
+      let drags = wave.accessibilityDragSourceDescriptors ?? []
+      let drops = wave.accessibilityDropPointDescriptors ?? []
+      let saved = wave.bounds
+      wave.bounds.size.width = 120
+      if drags.map(\.point) != [CGPoint(x: 60, y: 30), CGPoint(x: 60, y: 0)]
+        || drops.map(\.point) != [CGPoint(x: 6, y: 30), CGPoint(x: 114, y: 30)]
+      {
+        failures.append("retained drag or drop locations did not resize")
+      }
+      wave.bounds = saved
     }
     // The control starts after a word, and its second line at the edge of the paragraph.
     let start = route.accessibilityActivationPoint

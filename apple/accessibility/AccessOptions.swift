@@ -28,11 +28,9 @@ func accessAdvice(_ scene: Snapshot, _ id: UInt32) -> (
   if node.kind != SceneKind.nativeview.rawValue { view.accessibilityHint = hint }
   view.accessibilityUserInputLabels = names
   placeTouch(view, points.first.flatMap(coordinates))
-  if let control = view as? UIView {
-    let locations = points.dropFirst()
-    control.accessibilityDragSourceDescriptors = descriptors(locations, "drag", control)
-    control.accessibilityDropPointDescriptors = descriptors(locations, "drop", control)
-  }
+  let locations = points.dropFirst()
+  view.accessibilityDragSourceDescriptors = descriptors(locations, "drag", view)
+  view.accessibilityDropPointDescriptors = descriptors(locations, "drop", view)
   // Any other element keeps the value that its control gives it.
   if let value, (view as? UIButton)?.configuration?.showsActivityIndicator != true {
     view.accessibilityValue = value.isEmpty ? nil : value
@@ -58,14 +56,14 @@ private func coordinates(_ text: Substring) -> [CGFloat]? {
 }
 
 @MainActor private func descriptors(
-  _ lines: ArraySlice<Substring>, _ kind: String, _ view: UIView
+  _ lines: ArraySlice<Substring>, _ kind: String, _ element: NSObject
 ) -> [UIAccessibilityLocationDescriptor]? {
   let result = lines.compactMap { line -> UIAccessibilityLocationDescriptor? in
     let fields = line.split(separator: " ", maxSplits: 5)
     guard fields.count == 6, fields[0] == kind,
       let point = coordinates(line[fields[1].startIndex..<fields[4].endIndex])
     else { return nil }
-    return DragLocation(String(fields[5]), point, view)
+    return DragLocation(String(fields[5]), point, element)
   }
   return result.isEmpty ? nil : result
 }
@@ -73,14 +71,25 @@ private func coordinates(_ text: Substring) -> [CGFloat]? {
 /// UIKit retains the descriptor across layout changes and holds its view weakly.
 @MainActor private final class DragLocation: UIAccessibilityLocationDescriptor {
   private let position: [CGFloat]
+  private weak var element: UIAccessibilityElement?
 
-  init(_ name: String, _ position: [CGFloat], _ view: UIView) {
+  init?(_ name: String, _ position: [CGFloat], _ target: NSObject) {
+    let element = target as? UIAccessibilityElement
+    guard let view = target as? UIView ?? element?.accessibilityContainer as? UIView else {
+      return nil
+    }
+    self.element = element
     self.position = position
     super.init(attributedName: NSAttributedString(string: name), point: .zero, in: view)
   }
 
+  // A viewless element and its frame follow the container that lists it.
+  override var view: UIView? {
+    element?.accessibilityContainer as? UIView ?? super.view
+  }
+
   override var point: CGPoint {
-    let bounds = view?.bounds ?? .zero
+    let bounds = element?.accessibilityFrameInContainerSpace ?? view?.bounds ?? .zero
     return CGPoint(
       x: bounds.minX + bounds.width * position[0] + position[1],
       y: bounds.minY + bounds.height * position[2] + position[3])
