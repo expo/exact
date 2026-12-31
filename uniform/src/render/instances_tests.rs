@@ -125,7 +125,7 @@ fn letters_have_the_instances_of_other_items() {
         let shaded = shaded(&page);
         let [(ours, atlas), (theirs, _)] = [&page, &shaded].map(|page| {
             let mut atlas = Atlas::open(256);
-            let made = Instances::of(page, &mut atlas, &mut vec![]).unwrap();
+            let made = Instances::of(page, &mut atlas, &mut vec![], vec![]).unwrap();
             (made, atlas)
         });
         assert!(ours.data == theirs.data, "{seed}");

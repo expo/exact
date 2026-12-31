@@ -257,12 +257,6 @@ pub fn compile(
                 );
             };
             let file = lang.file_name();
-            if queries::package(app, &manifest).is_some() {
-                return Err(app_code::no_queries(file));
-            }
-            if !manifest.data_actor().is_empty() {
-                return Err(app_code::no_data_actor(file));
-            }
             exact_library_build::grants(&manifest.json)?;
             let needed = exact_core_plan::app_sources(plan);
             let exported: Vec<String> = app_code::check_all_sources(app, &needed)?

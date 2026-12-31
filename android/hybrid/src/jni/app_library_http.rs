@@ -208,17 +208,21 @@ impl Drop for JniPooledClient {
     }
 }
 
-session_jni!(Java_exact_android_LibraryHttpNative_install(
-    env, session: &mut Session, factory: JObject,
-) -> (), fallback(()) {
+/// Builds a per-opening [`exact_library_session::network::MakeClient`] from a Kotlin
+/// `LibraryHttpFactory` object so foreground sessions and headless `LibraryBackgroundService`
+/// wakes share one pooled HTTP transport implementation (`P11`).
+pub(crate) unsafe fn factory_from_jni(
+    env: JNIEnv,
+    factory: JObject,
+) -> Result<Arc<exact_library_session::network::MakeClient>, String> {
     if factory.is_null() {
-        return throw_refusal(env, "provide an Android LibraryHttpFactory");
+        return Err("provide an Android LibraryHttpFactory".into());
     }
     let mut vm: JavaVM = ptr::null();
     let get_vm: extern "C" fn(JNIEnv, *mut JavaVM) -> JInt =
         std::mem::transmute(env_fn(env, FN_GET_JAVA_VM));
     if get_vm(env, &mut vm) != JNI_OK || vm.is_null() {
-        return throw_refusal(env, "could not read JavaVM for LibraryHttpFactory");
+        return Err("could not read JavaVM for LibraryHttpFactory".into());
     }
     let Some(open_method) = get_method(
         env,
@@ -226,18 +230,30 @@ session_jni!(Java_exact_android_LibraryHttpNative_install(
         b"open\0",
         b"(J)Lexact/android/LibraryHttpPool;\0",
     ) else {
-        return throw_refusal(env, "LibraryHttpFactory is missing open(long)");
+        return Err("LibraryHttpFactory is missing open(long)".into());
     };
     let factory_ref = new_global_ref(env, factory);
     if factory_ref.is_null() || exception_pending(env) {
-        return throw_refusal(env, "could not retain LibraryHttpFactory");
+        if exception_pending(env) {
+            clear_exception(env);
+        }
+        return Err("could not retain LibraryHttpFactory".into());
     }
     let factory = Arc::new(JniPoolFactory {
         vm,
         factory_ref,
         open_method,
     });
-    session.install_library_http(Arc::new(move || factory.open_client()));
+    Ok(Arc::new(move || factory.open_client()))
+}
+
+session_jni!(Java_exact_android_LibraryHttpNative_install(
+    env, session: &mut Session, factory: JObject,
+) -> (), fallback(()) {
+    match factory_from_jni(env, factory) {
+        Ok(make_client) => session.install_library_http(make_client),
+        Err(why) => throw_refusal(env, &why),
+    }
 });
 
 #[no_mangle]

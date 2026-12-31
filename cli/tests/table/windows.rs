@@ -234,18 +234,36 @@ fn a_uniform_windows_app_has_its_own_program_and_the_same_motion() {
 }
 
 #[test]
-fn a_uniform_windows_app_may_have_a_canvas() {
-    let files: Files = &[
+fn a_uniform_windows_app_may_have_a_canvas_or_a_picture_cache() {
+    let canvas = r#"component App:
+  view:
+    canvas surface=meter() width=100 height=48 aria-label="Level"
+"#;
+    let cached = r#"source thumb(id: string, token: string) -> Image:
+  url "https://example.com/{id}"
+  header "Authorization" "Bearer {token}"
+component App:
+  state userId = "one"
+  resource cover = thumb("a", "first") when userId != ""
+  view:
+    image cover.src alt="Cover" width=40 height=20
+"#;
+    for (page, setting) in [
+        (canvas, r#""surfaces":{"meter":"meter_view::Meter"}"#),
         (
-            "app.contract",
-            b"component App:\n  view:\n    canvas surface=meter() width=100 height=48 aria-label=\"Level\"\n",
+            cached,
+            r#""host":{"windows":{"pictureCache":{"account":"userId","sources":["thumb"]}}}"#,
         ),
-        (
-            "app.json",
-            br#"{"app":{"id":"org.exact.meter","name":"Meter"},"renderer":"uniform","surfaces":{"meter":"meter_view::Meter"}}"#,
-        ),
-    ];
-    let found = run("exact check windows", files).0.findings;
-    let found: Vec<_> = found.iter().map(|f| f.message.as_str()).collect();
-    assert_eq!(found, [""; 0]);
+    ] {
+        let app = format!(
+            r#"{{"app":{{"id":"org.exact.meter","name":"Meter"}},"renderer":"uniform",{setting}}}"#
+        );
+        let files: Files = &[
+            ("app.contract", page.as_bytes()),
+            ("app.json", app.as_bytes()),
+        ];
+        let found = run("exact check windows", files).0.findings;
+        let found: Vec<_> = found.iter().map(|f| f.message.as_str()).collect();
+        assert_eq!(found, [""; 0], "{setting}");
+    }
 }

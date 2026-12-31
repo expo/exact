@@ -208,11 +208,11 @@ function routeSplitCapture(nodes){
   }
   return nodes;
 }
-function routeSplitLive(node,restore){
+function routeSplitLive(node){
   const prior=routeListsLeft?.get(node);
   if(!prior)return false;
   const [pane,id,list]=prior;
-  return (restore&&list||routeSplitPanes.includes(pane))&&
+  return (list||routeSplitPanes.includes(pane))&&
     pane.dataset.exactVisit===id&&splitOwner(node)===pane;
 }
 /*}else{*//*}split-decl*//*}else{*//*}split-position*/

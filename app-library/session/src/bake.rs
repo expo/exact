@@ -517,7 +517,7 @@ fn find_clock_symbol(lang_id: &str, src: &str) -> Option<&'static str> {
             }
             None
         }
-        "c" => {
+        "c" | "cpp" => {
             for i in 0..tokens.len() {
                 if let Tok::Ident(id) = &tokens[i] {
                     let is_call = matches!(tokens.get(i + 1), Some(Tok::LParen));
@@ -525,6 +525,48 @@ fn find_clock_symbol(lang_id: &str, src: &str) -> Option<&'static str> {
                         "clock_gettime" if is_call => return Some("clock_gettime"),
                         "gettimeofday" if is_call => return Some("gettimeofday"),
                         "timespec_get" if is_call => return Some("timespec_get"),
+                        "time" if is_call => return Some("time"),
+                        "system_clock" | "steady_clock" | "high_resolution_clock"
+                            if lang_id == "cpp" =>
+                        {
+                            return Some("std::chrono clock");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            None
+        }
+        "zig" => {
+            for i in 0..tokens.len() {
+                if let Tok::Ident(id) = &tokens[i] {
+                    match id.as_str() {
+                        "milliTimestamp" | "microTimestamp" | "nanoTimestamp" | "timestamp" => {
+                            return Some("std.time");
+                        }
+                        "Instant" | "Timer"
+                            if i >= 2
+                                && matches!(
+                                    (&tokens[i - 2], &tokens[i - 1]),
+                                    (Tok::Ident(m), Tok::Dot) if m == "time"
+                                ) =>
+                        {
+                            return Some("std.time");
+                        }
+                        "clock_gettime" => return Some("clock_gettime"),
+                        _ => {}
+                    }
+                }
+            }
+            None
+        }
+        "laser" | "blood" => {
+            for i in 0..tokens.len() {
+                if let Tok::Ident(id) = &tokens[i] {
+                    let is_call = matches!(tokens.get(i + 1), Some(Tok::LParen));
+                    match id.as_str() {
+                        "clock_gettime" if is_call => return Some("clock_gettime"),
+                        "gettimeofday" if is_call => return Some("gettimeofday"),
                         "time" if is_call => return Some("time"),
                         _ => {}
                     }

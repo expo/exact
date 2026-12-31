@@ -234,6 +234,16 @@ pub unsafe extern "C" fn exact_uniform_hide(view: *mut c_void) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_idle(view: *mut c_void, top: u32, idle: bool) {
+    unsafe { held(view) }.idle(top, idle);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_bordered(view: *mut c_void, bordered: bool) {
+    unsafe { held(view) }.bordered(bordered);
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_draw(view: *mut c_void) {
     unsafe { held(view) }.draw()
 }

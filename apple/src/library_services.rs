@@ -15,7 +15,7 @@ use exact_library_session::{
 };
 use exact_plan::Value;
 use std::collections::BTreeMap;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::c_void;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -283,6 +283,8 @@ pub struct AppleServiceConfig {
     pub access_group: Option<String>,
     #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
     pub la_host: Option<Arc<dyn exact_apple_keychain::LaAuthHost>>,
+    #[cfg(test)]
+    pub secrets_override: Option<Arc<dyn exact_service_secrets::native::NativeSecretStore>>,
     #[cfg(any(test, all(exact_app_library, exact_app_files)))]
     pub folders: Option<exact_service_files::AppFolders>,
     #[cfg(any(test, all(exact_app_library, exact_app_files)))]
@@ -366,6 +368,18 @@ impl PreparedAppleServices {
             let service = bundle_id
                 .map(|id| format!("{id}/exact.secrets"))
                 .unwrap_or_else(|| "dev.exact.app/exact.secrets".to_owned());
+            #[cfg(test)]
+            let store: Arc<dyn exact_service_secrets::native::NativeSecretStore> =
+                config.secrets_override.clone().unwrap_or_else(|| {
+                    Arc::new(
+                        exact_apple_keychain::native_secrets::AppleNativeSecretStore::new(
+                            service.clone(),
+                            config.access_group.clone(),
+                            config.la_host.clone(),
+                        ),
+                    )
+                });
+            #[cfg(not(test))]
             let store = Arc::new(
                 exact_apple_keychain::native_secrets::AppleNativeSecretStore::new(
                     service.clone(),
@@ -472,62 +486,37 @@ pub fn compose_apple_services_full<H: Services>(
     Ok(PreparedAppleServices::new(grants, config)?.compose(http, replies))
 }
 
-/// C ABI entry point invoked by Swift's `BGTaskScheduler` handler (`ExactBackgroundAppHost`) to
-/// open a compiled app library headlessly (no UI scene, no JS engine), attach the app's grants,
-/// folders, Keychain, timers, and optional HTTP client, call `source`, cancel on OS expiration,
-/// and return `0` on success, `1` on retryable failure, or `2` on invalid input.
-///
-/// # Safety
-/// `libraries`, `source`, and optional `cancel_ptr`, `folders`, `access_group`, and `http_hooks`
-/// must be valid pointers for the duration of the call.
-#[no_mangle]
-pub unsafe extern "C" fn exact_library_background_run(
-    libraries: *const AppLibraries,
-    source: *const c_char,
-    timeout_ms: u64,
-    cancel_ptr: *mut c_void,
-    folders: *const bridge::ExactAppleFolders,
-    access_group: *const u8,
-    access_group_len: usize,
-    http_hooks: *const bridge::ExactAppleHttpHooks,
-) -> i32 {
-    if libraries.is_null() || source.is_null() {
-        return 2;
-    }
-    let Ok(source_str) = CStr::from_ptr(source).to_str() else {
-        return 2;
-    };
-    let app = &*libraries;
-    let Ok((library, grants_owned)) = app.open_source(&abi::Platform::NONE, source_str) else {
-        return 2;
+/// Callback receiving canonical `exact_plan::Value` reply bytes from a windowless compiled handler.
+pub type ReplyWrite = unsafe extern "C" fn(*mut c_void, *const u8, usize);
+
+/// Runs a compiled `background_tasks`, `live_activities` `press`, or `background` handler
+/// headlessly through one unified path with the active plan, arguments, app services, time budget,
+/// and expiration/revocation cancellation.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_apple_background(
+    libraries: &AppLibraries,
+    plan: Option<&exact_plan::Plan>,
+    source: &str,
+    args: &[u8],
+    budget: Duration,
+    cancel: Option<BackgroundCancel>,
+    config: &AppleServiceConfig,
+    http_hooks: Option<bridge::ExactAppleHttpHooks>,
+) -> Result<exact_library_session::Answer, i32> {
+    // SAFETY: `libraries` is the app's compiled library table.
+    let Ok((library, grants_owned)) =
+        (unsafe { libraries.open_source(&abi::Platform::NONE, source) })
+    else {
+        return Err(2);
     };
     let grants = grants_owned.as_str();
-    let cancel = if cancel_ptr.is_null() {
-        None
-    } else {
-        Some((&*(cancel_ptr as *const BackgroundCancel)).clone())
+    let Ok(prepared) = PreparedAppleServices::new(grants, config) else {
+        return Err(2);
     };
-    let _ = (folders, access_group, access_group_len, http_hooks);
-    let config = AppleServiceConfig {
-        life: None,
-        background: None,
-        #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
-        access_group: bridge::access_group_from_c(access_group, access_group_len),
-        #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
-        la_host: None,
-        #[cfg(any(test, all(exact_app_library, exact_app_files)))]
-        folders: bridge::folders_from_c(folders),
-        #[cfg(any(test, all(exact_app_library, exact_app_files)))]
-        picker: None,
-    };
-    let Ok(prepared) = PreparedAppleServices::new(grants, &config) else {
-        return 2;
-    };
-    let budget = Duration::from_millis(timeout_ms.max(100));
+    let _ = http_hooks;
     #[cfg(all(exact_app_library, exact_app_http))]
     let outcome = {
-        let http_opt = http_hooks.as_ref().copied();
-        if let Some(h) = http_opt {
+        if let Some(h) = http_hooks {
             let hooks = crate::library_http::Hooks {
                 open: h.open,
                 start: h.start,
@@ -544,11 +533,13 @@ pub unsafe extern "C" fn exact_library_background_run(
                         let base = make_http(replies.clone());
                         prepared.compose(base, replies)
                     },
-                    source_str,
+                    plan,
+                    source,
+                    args,
                     budget,
                     cancel,
                 ),
-                Err(_) => return 1,
+                Err(_) => return Err(1),
             }
         } else {
             run_background_task(
@@ -556,7 +547,9 @@ pub unsafe extern "C" fn exact_library_background_run(
                 move |replies| {
                     prepared.compose(exact_library_session::NoNetwork(replies.clone()), replies)
                 },
-                source_str,
+                plan,
+                source,
+                args,
                 budget,
                 cancel,
             )
@@ -566,12 +559,114 @@ pub unsafe extern "C" fn exact_library_background_run(
     let outcome = run_background_task(
         library,
         move |replies| prepared.compose(exact_library_session::NoNetwork(replies.clone()), replies),
-        source_str,
+        plan,
+        source,
+        args,
         budget,
         cancel,
     );
+    Ok(outcome)
+}
+
+/// Single C ABI entry point for every windowless compiled app-code invocation on Apple
+/// (`BGTaskScheduler` `background_tasks`, Live Activity `press` handlers, `module` tasks, and
+/// macOS `NSBackgroundActivityScheduler`): opens the library without a UI scene or JS engine,
+/// attaches every host service the app uses (timers, secrets, files, requests), runs `source`
+/// with `plan` and `args` under `timeout_ms` and `cancel_ptr`, writes canonical
+/// `exact_plan::Value` reply bytes to `write` on success, and returns `0` on success, `1` on
+/// failure/timeout/cancellation, or `2` on invalid input or missing export.
+///
+/// # Safety
+/// `plan`, `source`, `args`, `libraries`, and optional `cancel_ptr`, `folders`, `access_group`,
+/// `http_hooks`, and `write` must be valid for the duration of the call.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn exact_library_background_run(
+    plan: *const u8,
+    plan_len: usize,
+    libraries: *const AppLibraries,
+    source: *const u8,
+    source_len: usize,
+    args: *const u8,
+    args_len: usize,
+    timeout_ms: u64,
+    cancel_ptr: *mut c_void,
+    folders: *const bridge::ExactAppleFolders,
+    access_group: *const u8,
+    access_group_len: usize,
+    http_hooks: *const bridge::ExactAppleHttpHooks,
+    write_ctx: *mut c_void,
+    write: Option<ReplyWrite>,
+) -> i32 {
+    let Some(app) = libraries.as_ref() else {
+        return 2;
+    };
+    if source.is_null()
+        || source_len == 0
+        || (plan_len > 0 && plan.is_null())
+        || (args_len > 0 && args.is_null())
+    {
+        return 2;
+    }
+    let Ok(source_str) = std::str::from_utf8(std::slice::from_raw_parts(source, source_len)) else {
+        return 2;
+    };
+    let decoded_plan = if plan_len == 0 {
+        None
+    } else {
+        let Ok(decoded) = exact_plan::Plan::decode(std::slice::from_raw_parts(plan, plan_len))
+        else {
+            return 2;
+        };
+        Some(decoded)
+    };
+    let args_slice = if args_len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(args, args_len)
+    };
+    let cancel = if cancel_ptr.is_null() {
+        None
+    } else {
+        Some((&*(cancel_ptr as *const BackgroundCancel)).clone())
+    };
+    let _ = (folders, access_group, access_group_len);
+    let config = AppleServiceConfig {
+        life: None,
+        background: None,
+        #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
+        access_group: bridge::access_group_from_c(access_group, access_group_len),
+        #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
+        la_host: None,
+        #[cfg(test)]
+        secrets_override: None,
+        #[cfg(any(test, all(exact_app_library, exact_app_files)))]
+        folders: bridge::folders_from_c(folders),
+        #[cfg(any(test, all(exact_app_library, exact_app_files)))]
+        picker: None,
+    };
+    let budget = Duration::from_millis(timeout_ms);
+    let outcome = match run_apple_background(
+        app,
+        decoded_plan.as_ref(),
+        source_str,
+        args_slice,
+        budget,
+        cancel,
+        &config,
+        http_hooks.as_ref().copied(),
+    ) {
+        Ok(outcome) => outcome,
+        Err(code) => return code,
+    };
     match outcome {
-        Ok(_) => 0,
+        Ok(answer) => {
+            if let Some(write) = write {
+                let bytes = answer.bytes();
+                write(write_ctx, bytes.as_ptr(), bytes.len());
+            }
+            0
+        }
         Err(_) => 1,
     }
 }
@@ -599,6 +694,9 @@ pub unsafe extern "C" fn exact_library_background_cancel_free(ptr: *mut c_void) 
     }
 }
 
+#[cfg(test)]
+#[path = "library_services_bg_tests.rs"]
+mod bg_tests;
 #[cfg(test)]
 #[path = "library_services_tests.rs"]
 mod tests;
