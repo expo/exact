@@ -551,6 +551,7 @@ fn resident_rust_flags_match_the_uikit_host() {
             assert!(flags.contains("exact_advisory"));
             assert!(flags.contains("exact_access_focus"));
             assert_eq!(flags.contains("exact_ios_development"), development);
+            assert_eq!(flags.contains("exact_preview_clock"), development);
             assert_eq!(flags.contains("'exact_app_calls'"), kind.calls());
             assert_eq!(
                 flags.contains("'exact_wall_clock'"),

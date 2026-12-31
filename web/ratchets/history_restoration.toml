@@ -27,4 +27,5 @@ raw = 67275
 # The selected editor settles against its starting binding and path refusals carry their code.
 # The row counts the document with its session script, also when the script is a file of its own.
 # Before that it missed the growth of the script since the previous record: +995 Brotli bytes.
-brotli = 16145
+# The press and tab repairs add 35 Brotli bytes.
+brotli = 16150

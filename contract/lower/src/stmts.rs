@@ -171,7 +171,7 @@ impl Lowerer<'_> {
             sites.current_action = Some(action);
         }
         self.held = Default::default();
-        let result = self.block(action, &mut asm, body, scope, &mut 0, None);
+        let result = self.sharing_general(|l| l.block(action, &mut asm, body, scope, &mut 0, None));
         if let Some(sites) = &mut self.sites {
             sites.current_action = None;
         }

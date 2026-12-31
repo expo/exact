@@ -808,6 +808,18 @@ pub(crate) fn copied_dialog(
         })
 }
 
+/// A node of the component copy that wrote the dialog command at `at` in `ops`. That component can
+/// be a parent of the one whose button runs the command.
+pub(crate) fn command_author(
+    plan: &Plan,
+    action: Option<exact_plan::ActionsId>,
+    ops: &[exact_plan::bytecode::Instruction],
+    at: usize,
+) -> Option<usize> {
+    let place = (action?, plan.authored_place(action?, ops[at].pc));
+    component_copies(plan).ok()?.commands.get(&place).copied()
+}
+
 /// The command at `at` in `ops`, for a dialog that shares its id with other copies.
 pub(crate) fn copied_command(
     plan: &Plan,
@@ -828,13 +840,7 @@ pub(crate) fn copied_command(
     let writes = (ops[at..].iter())
         .filter(|i| i.op == Opcode::StoreSlot)
         .map(|i| i.args[0]);
-    // The id belongs to the component that wrote the command, which can be a parent of `source`.
-    let author = action
-        .zip(component_copies(plan).ok())
-        .and_then(|(action, copies)| {
-            let place = plan.authored_place(action, ops[at].pc);
-            copies.commands.get(&(action, place)).copied()
-        });
+    let author = command_author(plan, action, ops, at);
     let copy = copied_dialog(plan, author.or(source), writes, &target)?;
     let key = crate::commands::row_key(source.is_some());
     Some(format!(
@@ -874,6 +880,7 @@ pub(crate) struct DialogTarget {
 pub(crate) fn command_target(
     plan: &Plan,
     source: Option<usize>,
+    author: Option<usize>,
     name: &str,
     tag: &str,
     command: &str,
@@ -883,7 +890,8 @@ pub(crate) fn command_target(
     let non_dialog = || format!("{subject} must name a dialog. Give that id to a dialog.");
     let outside = || {
         format!("{subject} is outside the handler's dialog copy. \
-            Put the button in the dialog's component, row and conditional arm. \
+            Write the action in the dialog's component. \
+            Put the button in the row and the conditional arm that hold the dialog. \
             You can pass the action down to the wrapper as a prop. \
             To resolve references app-wide after the turn commits, set \"web_mounted_references\": true in app.json.")
     };
@@ -907,11 +915,12 @@ pub(crate) fn command_target(
         .constants
         .get(name)
         .map_or(&[][..], Vec::as_slice);
-    let own = |site| {
-        copies
-            .get(site)
-            .is_some_and(|copy| Some(copy) == copies.get(source))
-    };
+    let same = |site, other| copies.get(site).is_some() && copies.get(site) == copies.get(other);
+    // The id means a dialog of the component that wrote the command, and otherwise of the button's.
+    let owner = author
+        .filter(|&author| (sites.iter()).any(|&site| same(site, author) && matches_tag(site)))
+        .unwrap_or(source);
+    let own = |site| same(site, owner);
     if let Ok(site) = existing_target(plan, None, name) {
         if own(site) && matches_tag(site) && arms(plan, site).is_empty() {
             if !sites.is_empty() {
@@ -941,7 +950,8 @@ pub(crate) fn command_target(
                 scoped: false,
             });
         }
-        if dialog_copy(plan, source, site).is_some() {
+        // A button can be deeper than the dialog, as in the rows of a list beside it.
+        if arms(plan, source).starts_with(&arms(plan, site)) {
             if !repeated_site(plan, site) {
                 if sites.iter().filter(|&&site| matches_tag(site)).count() > 1 {
                     return Err(format!("{subject} is shared by more than one dialog copy. Give each copy a distinct id."));

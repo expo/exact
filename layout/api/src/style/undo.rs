@@ -638,9 +638,11 @@ impl SimpleTree {
                 return (meta.deps, meta.hints, meta.refusal);
             }
         }
-        let (deps, calculated) = style.scan_dependencies(&self.calc);
+        let zero = style.zero_side_flags();
+        let (deps, calculated) = style.scan_dependencies(&self.calc, zero);
         let mut hints = Self::style_hints(style, &self.calc, &deps);
-        hints.node_flags = Self::compute_node_flags(style, &self.plain_text, &self.calc, &deps);
+        hints.node_flags =
+            zero | Self::compute_node_flags(style, &self.plain_text, &self.calc, &deps);
         let refusal = style.admission(&self.plain_text, None);
         if shared && !calculated {
             if self.shared_deps.len() == 8 {
@@ -741,7 +743,8 @@ impl SimpleTree {
         let summary = |s: &BoxStyle| {
             let deps = s.dependencies(&self.calc);
             let mut hints = Self::style_hints(s, &self.calc, &deps);
-            hints.node_flags = Self::compute_node_flags(s, &node.text_style, &self.calc, &deps);
+            hints.node_flags = s.zero_side_flags()
+                | Self::compute_node_flags(s, &node.text_style, &self.calc, &deps);
             let refusal = s.admission(&node.text_style, node.text_class());
             (deps, hints, refusal, excuses(s), s.has_flex_item_keywords())
         };
@@ -1268,7 +1271,8 @@ impl SimpleTree {
             let deps = known.unwrap_or_else(|| n.style.dependencies(&self.calc));
             Self::compute_node_flags(&n.style, &n.text_style, &self.calc, &deps)
         };
-        self.node_mut(k).hints.node_flags = flags;
+        let zero = n.style.zero_side_flags();
+        self.node_mut(k).hints.node_flags = flags | zero;
     }
 
     pub(crate) fn style_hints(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDeps) -> SubtreeHints {
