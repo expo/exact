@@ -72,6 +72,8 @@ mod mount;
 mod mouse;
 #[cfg(feature = "pages")]
 pub mod pages;
+#[cfg(feature = "pointer-events")]
+mod pan;
 mod pictures;
 #[cfg(feature = "pointing")]
 pub mod pointing;
@@ -118,6 +120,8 @@ pub(crate) use window::WindowFacts;
 
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
+#[cfg(feature = "pointer-events")]
+pub use pan::{Pace, Place};
 #[cfg(feature = "slider")]
 pub use pointer::SliderValue;
 pub use pointer::TOUCH_SLOP;
