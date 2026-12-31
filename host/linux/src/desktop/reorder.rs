@@ -498,21 +498,23 @@ fn tab(window: &Window, mut order: Vec<Spot>, back: bool, groups: &groups::Group
     let focus = gtk4::prelude::GtkWindowExt::focus(window);
     // The focus of a field is in the text inside it.
     let mut around = std::iter::successors(focus.clone(), Widget::parent);
-    let current = around.find_map(|w| order.iter().rposition(|spot| spot.widget == w));
-    // GTK moves the focus in its own popovers, and from what the page does not order.
-    let popover = |f: &Widget| f.ancestor(gtk4::Popover::static_type()).is_some();
-    if focus.is_some_and(|f| current.is_none() || popover(&f)) {
+    let current = around.find_map(|w| {
+        let own = |spot: &Spot| spot.widget == w && (!spot.holds || focus.as_ref() == Some(&w));
+        order.iter().rposition(own)
+    });
+    // GTK moves the focus from what the page does not order.
+    if focus.is_some() && current.is_none() {
         return false;
     }
     let passed = groups.passed(window);
     let mut entered = Vec::new();
     for (at, Spot { widget, holds }) in order.iter().enumerate().skip(current.unwrap_or(0)) {
+        if passed.contains(widget) || native::concealed(widget) {
+            continue;
+        }
         // The page around a document moves the focus into it and out again.
         if widget.has_css_class("exact-reader") {
             return false;
-        }
-        if passed.contains(widget) || native::concealed(widget) {
-            continue;
         }
         let taken = if !holds {
             // A text can have several links, so ask the current control too.
@@ -697,6 +699,8 @@ mod tests {
       row gap=8:
         column width=140:
           button "Add Left"
+          column tabindex=0 visibility="hidden" width=100 height=10:
+            text "Document"
           list id="left" virtualized=true reorderGroup="sides" reorderdrop=move height=60 estimated-item-height=44:
             for name in rows key=name:
               row height=44:
@@ -712,6 +716,32 @@ mod tests {
                   text "Grip"
                 button "Open Right" width=80
       button "After"
+"#;
+
+    /// Each link is a stop. Tab passes over "Second" and "Middle", but a click gives them the focus.
+    const PASSED: &str = r#"component App:
+  state rows = ["One"]
+  action move(item: string, before: option<string>):
+    rows = rows
+  view:
+    column gap=4:
+      button "Before"
+      text "[One](https://example.com/1) and [two](https://example.com/2)" markup="markdown"
+      column tabindex=0 width=200:
+        button "First"
+        button "Second" aria-hidden=true
+        button "Third"
+        button "Fourth"
+      scroll height=80 width=200:
+        button "Top"
+        button "Middle" aria-hidden=true
+        button "Lower"
+        button "Bottom"
+      list id="rows" virtualized=true reorderdrop=move height=60 estimated-item-height=44:
+        for name in rows key=name:
+          row height=44:
+            box reorderFor="rows" width=44 height=44 touch-action="none" aria-label="Move":
+              text name
 "#;
 
     const CONTROLS: [&str; 14] = [
@@ -849,7 +879,45 @@ mod tests {
                 "Open Right",
                 "After",
             ];
+            // WebKit does not run in this test, so a hidden box stands in for a hidden document.
+            let hand = Hand::opened("Before").await;
+            let left = labelled(hand.0.upcast_ref(), "Add Left").unwrap();
+            let button = left.ancestor(Button::static_type()).unwrap();
+            let mut others = std::iter::successors(button.next_sibling(), Widget::next_sibling);
+            let hidden = others.find(|w| !w.can_focus()).unwrap();
+            hidden.add_css_class("exact-reader");
             around(&stops).await.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn tab_goes_on_inside_a_text_a_box_and_a_scroller_on_gtk() {
+        let name = "reorder::tests::tab_goes_on_inside_a_text_a_box_and_a_scroller_on_gtk";
+        shown(name, PASSED, async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            for address in ["https://example.com/1", "https://example.com/2"] {
+                hand.key("Tab").await;
+                let link = |window: &Window| {
+                    let label = GtkWindowExt::focus(window).and_downcast::<Label>();
+                    label.and_then(|label| label.current_uri())
+                };
+                hand.eventually(|window| link(window).as_deref() == Some(address))
+                    .await;
+            }
+            for (from, key, to) in [
+                ("Second", "Tab", "Third"),
+                ("Second", "shift+Tab", "First"),
+                ("Middle", "Tab", "Lower"),
+                ("Middle", "shift+Tab", "Top"),
+            ] {
+                hand.click("1", from).await;
+                hand.focused(from).await;
+                press(&hand, key, to).await;
+            }
+            hand.0.close();
         });
     }
 }
