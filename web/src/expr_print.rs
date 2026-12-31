@@ -435,27 +435,67 @@ pub(super) fn search_field(rows: &str, field: u64, key: &str) -> Entry {
 }
 
 // Only skip later rows for comparisons that cannot refuse or run another callback.
-pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> Option<usize> {
-    let mut ops = ops.iter();
-    while let Some(op) = ops.next() {
-        if op.pc == end {
-            let (call, lookup) = if op.op == Opcode::Number && op.number == 0.0 {
-                (ops.next()?, Stdlib::At)
-            } else {
-                (op, Stdlib::First)
-            };
-            return (call.op == Opcode::Call && call.args[0] == lookup as u64).then_some(call.pc);
-        }
+fn short_filter(plan: &Plan, ops: &[Instruction]) -> bool {
+    for op in ops {
         use Opcode::*;
         match op.op {
             LoadLocal | LoadParam | LoadSlot | LoadItem | LoadIndex | LoadBound | Field
             | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not | BindLocal | DropLocal
             | JumpIfFalse | Jump => (),
             LoadDerive if !crate::derive::read_may_refuse(plan, op.args[0] as u32) => (),
-            _ => return Option::None,
+            _ => return false,
         }
     }
-    None
+    true
+}
+
+pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> Option<usize> {
+    let at = ops.partition_point(|op| op.pc < end);
+    let op = ops.get(at).filter(|op| op.pc == end)?;
+    let (call, lookup) = if op.op == Opcode::Number && op.number == 0.0 {
+        (ops.get(at + 1)?, Stdlib::At)
+    } else {
+        (op, Stdlib::First)
+    };
+    (call.op == Opcode::Call && call.args[0] == lookup as u64 && short_filter(plan, &ops[..at]))
+        .then_some(call.pc)
+}
+
+/// Stop at the first match beyond a literal limit. The scan owns its counter
+/// and the names in `reads`.
+pub(super) fn filtered_count(
+    plan: &Plan,
+    ops: &[Instruction],
+    predicate: std::ops::Range<usize>,
+    call: &str,
+    item: usize,
+    body: &str,
+    reads: Option<&str>,
+) -> Option<Entry> {
+    let list = call.strip_suffix(".filter(")?;
+    let [length, limit, test, ..] = &ops[predicate.end..] else {
+        return None;
+    };
+    if length.op != Opcode::Call
+        || length.args[0] != Stdlib::Length as u64
+        || limit.op != Opcode::Number
+        || !(limit.number > 0.0 && limit.number.is_finite())
+        || test.op != Opcode::Gt
+        || !short_filter(plan, &ops[predicate])
+    {
+        return None;
+    }
+    let limit = exact_plan::bytecode::js_number_expr(limit.number);
+    let owned = reads.map_or("$hits".into(), |reads| format!("($hits,{reads})"));
+    let js = format!(
+        "{list}.some(({owned}=>(a{item},a{})=>({body})&&++$hits>{limit})(0))",
+        item + 1
+    );
+    Some(Entry {
+        bool_val: true,
+        scalar_text: true,
+        ..entry(js, true)
+    })
 }
 
 // A nested find or some starts with the same list on every outer row.
@@ -579,6 +619,65 @@ pub(super) fn membership_count(visible: &str, selected: &str, budget: Option<boo
             true,
         )
     }
+}
+
+/// The next operation reads the search key, possibly through record fields.
+/// The search itself, including its step counter, stays with the caller.
+fn searches(ops: &[Instruction]) -> bool {
+    use Opcode::{LoadBound, LoadDerive, LoadItem, LoadLocal, LoadParam, LoadSlot};
+    let Some((item, rest)) = ops.split_first() else {
+        return false;
+    };
+    matches!(
+        item.op,
+        LoadBound | LoadDerive | LoadItem | LoadLocal | LoadParam | LoadSlot
+    ) && rest
+        .iter()
+        .find(|i| i.op != Opcode::Field)
+        .is_some_and(|i| {
+            i.op == Opcode::Call
+                && matches!(
+                    Stdlib::from_wire(i.args[0] as u8),
+                    Some(Stdlib::Includes | Stdlib::IndexOf)
+                )
+        })
+}
+
+pub(super) fn collection(
+    plan: &Plan,
+    scope: &Scope,
+    ops: &[Instruction],
+    at: usize,
+    values: &[Entry],
+) -> (Entry, bool) {
+    use super::fns;
+    let n = values.len();
+    let items: Vec<_> = values.iter().map(|v| v.js.as_str()).collect();
+    let raw_js = format!("[{}]", items.join(","));
+    let is_const = !scope.page
+        && values.iter().all(|v| v.const_literal)
+        && fns::is_closed_const_literal(&raw_js);
+    let const_bounded = is_const && bounded_const_literal(&raw_js);
+    let mut js = fns::shared_list(plan, scope, ops, at, raw_js);
+    // Only name smaller lists when the search reads its key.
+    let candidate =
+        js.len() >= 48 || js.len() >= 32 && ops[at].op == Opcode::List && searches(&ops[at + 1..]);
+    if is_const && candidate && fns::shares(scope) {
+        js = fns::intern_const_table(plan, &js);
+    } else if ops[at].op == Opcode::Record && n >= 6 && !is_const && !fns::is_analysis(scope) {
+        if let Some(update) = record_update(plan, values, js.len()) {
+            js = update;
+        }
+    }
+    let mut list = entry(js, false);
+    list.const_literal = is_const && !list.js.starts_with("$list");
+    list.style_type = values.iter().find_map(|v| v.style_type);
+    list.empty = ops[at].op == Opcode::List && n == 0;
+    list.picture = values.iter().find_map(|v| {
+        let text = v.value.as_ref()?.as_str()?;
+        text.starts_with('#').then(|| text.to_owned())
+    });
+    (list, const_bounded)
 }
 
 /// A constructor can take its first fields from a wider record. Copy only
@@ -888,9 +987,14 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
 
 // Only a complete literal can be erased. A checked list or a word produced by
 // a call must still run, even when the value of that call is known.
-fn literal_membership(args: &[Entry]) -> Option<(bool, usize)> {
+fn literal_membership(plan: &Plan, args: &[Entry]) -> Option<(bool, usize)> {
     let word = args[1].value.as_ref()?.as_str()?;
-    let list = &args[0].js;
+    let name = &args[0].js;
+    let tables = plan.facts.printed_fns.borrow();
+    let list = tables
+        .get(name)
+        .and_then(|table| table.definition.split_once('=')?.1.strip_suffix(';'))
+        .unwrap_or(name);
     if !list.starts_with("[\"") || args[1].js != quote(word) {
         return None;
     }
@@ -912,7 +1016,7 @@ pub(super) fn call(
 ) -> Checked<Entry> {
     let args = stack.split_off(stack.len().checked_sub(f.arity()).ok_or("call arguments")?);
     if f == Stdlib::Includes && !plan.facts.development {
-        if let Some((found, steps)) = literal_membership(&args) {
+        if let Some((found, steps)) = literal_membership(plan, &args) {
             if budget.is_some() {
                 *traps = true;
                 return Ok(entry(format!("($step({steps}),{found})"), true));

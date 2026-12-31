@@ -6,6 +6,8 @@ mod gradients;
 mod parts;
 #[path = "picture_tests.rs"]
 pub(crate) mod pictures;
+#[path = "shade_tests.rs"]
+mod shades;
 #[path = "shadow_tests.rs"]
 mod shadows;
 #[path = "tiles_tests.rs"]
@@ -45,6 +47,8 @@ pub(crate) fn boxed(paint: Paint) -> Drawing {
         font: None,
         heading: None,
         colour: None,
+        roles: Default::default(),
+        inks: vec![],
         figure: None,
         drawn_by_role: None,
         unread: None,
@@ -1076,6 +1080,7 @@ pub(crate) fn faded(node: u32, opacity: f32, around: Option<Arc<Faded>>) -> Opti
     Some(Arc::new(Faded {
         node,
         opacity,
+        casts: vec![],
         within: None,
         around,
     }))
@@ -1109,11 +1114,6 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
         }),
         ..boxed(filled())
     };
-    let shadow = Drawing {
-        node: 9,
-        unread: Some(exact_painted::SHADOW),
-        ..boxed(filled())
-    };
     // Its background is drawn before the text is refused.
     let unshaped = Drawing {
         node: 10,
@@ -1125,7 +1125,7 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
         })
     };
     let (page, refused) = lower_rest(
-        &[boxed(filled()), control, shadow, unshaped],
+        &[boxed(filled()), control, unshaped],
         &[],
         &Pictures::default(),
         &Vectors::default(),
@@ -1134,10 +1134,11 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
             scale: 1.,
             by: [0.; 2],
             looks: &[],
-            role: &|_| None,
+            lines: &[],
+            colours: Colours::default(),
         },
     );
-    assert_eq!((page.items.len(), page.fades.len()), (2, 0));
+    assert_eq!((page.items.len(), page.fades.len()), (1, 0));
     assert!(matches!(&refused[..], [why] if why.starts_with("node 10:")));
 }
 

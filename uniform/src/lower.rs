@@ -1,15 +1,16 @@
 use crate::{
-    Border, Change, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap, Shadow,
-    To, Vectors,
+    Border, Change, Colours, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap,
+    Shade, Shadow, To, Use, Vectors,
     border::Pattern,
     picture::{Enlarged, Fit, RasterKey},
+    rules::{LINE_THROUGH, Place, UNDERLINE, rules},
 };
-use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure, POSED};
+use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure, LineInk, POSED};
 use exact_scene::{
     Paint,
     exgl::{ExglDocument, ExglRun},
 };
-use exact_uniform_text::{Face, GlyphKey, crossing, line_through, lines};
+use exact_uniform_text::{Face, GlyphKey};
 use std::{ops::Range, sync::Arc};
 
 /// Which of the scene's two colour columns is drawn.
@@ -19,15 +20,8 @@ pub enum Scheme {
     Dark,
 }
 
-impl Scheme {
-    /// The colour of what has none of its own.
-    pub(crate) fn ink(self) -> u32 {
-        match self {
-            Self::Light => 0x000000ff,
-            Self::Dark => 0xffffffff,
-        }
-    }
-}
+/// The colour of a text that has none of its own, in the scene's light and dark column.
+pub(crate) const INK: [u32; 2] = [0x000000ff, 0xffffffff];
 
 /// The horizontal and vertical radii of a box's corners, each in the order top-left,
 /// top-right, bottom-right, bottom-left.
@@ -107,6 +101,8 @@ pub enum Item {
     Shadow(u32),
     /// Whose sides are not all alike, or not in some state, or not solid.
     Border(u32),
+    /// The shadow of a text or of what is in a box, which can be several masks.
+    Shade(u32),
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
@@ -136,6 +132,14 @@ impl Group {
         },
         scrolls: false,
     };
+
+    /// Its clip with the corners of that.
+    pub(crate) fn shape(&self) -> Shape {
+        Shape {
+            edges: self.clip,
+            corners: self.corners,
+        }
+    }
 }
 
 /// Everything a page draws, in paint order, in device pixels.
@@ -147,6 +151,7 @@ pub struct Page {
     pub gradients: Vec<Gradient>,
     pub shadows: Vec<Shadow>,
     pub borders: Vec<Border>,
+    pub shades: Vec<Shade>,
     /// The page's own group, then each group after the one it is within.
     pub groups: Vec<Group>,
     /// Each after the one it is in, and otherwise in paint order.
@@ -256,8 +261,27 @@ impl Page {
         std::mem::replace(image, new) != new
     }
 
+    pub(crate) fn push_shade(&mut self, shade: Shade) {
+        let nth = keep(&mut self.shades, shade);
+        self.items.push(Item::Shade(nth));
+    }
+
+    /// The index of the group that an item is in.
+    pub(crate) fn group_of(&self, item: &Item) -> u32 {
+        match item {
+            Item::Quad(index) => self.quads[*index as usize].group,
+            Item::Glyph(glyph) => glyph.group,
+            Item::Outlined(outlined) => outlined.group,
+            Item::Image(index) => self.images[*index as usize].group,
+            Item::Gradient(index) => self.gradients[*index as usize].group,
+            Item::Shadow(index) => self.shadows[*index as usize].group,
+            Item::Border(index) => self.borders[*index as usize].group,
+            Item::Shade(index) => self.shades[*index as usize].group,
+        }
+    }
+
     /// How long `items` and each table are.
-    fn lengths(&self) -> [usize; 6] {
+    fn lengths(&self) -> [usize; 7] {
         [
             self.items.len(),
             self.quads.len(),
@@ -265,17 +289,19 @@ impl Page {
             self.gradients.len(),
             self.shadows.len(),
             self.borders.len(),
+            self.shades.len(),
         ]
     }
 
     /// Takes out what was added since they were so long.
-    fn shorten(&mut self, [items, quads, images, gradients, shadows, borders]: [usize; 6]) {
+    fn shorten(&mut self, [items, quads, images, gradients, shadows, borders, shades]: [usize; 7]) {
         self.items.truncate(items);
         self.quads.truncate(quads);
         self.images.truncate(images);
         self.gradients.truncate(gradients);
         self.shadows.truncate(shadows);
         self.borders.truncate(borders);
+        self.shades.truncate(shades);
     }
 }
 
@@ -403,7 +429,7 @@ const SYMBOL: u32 = 2;
 
 /// The widest and tallest raster of a picture, in device pixels. A larger one has several. A tinted one's
 /// sides are in one number of 24 bits.
-const WIDEST: u32 = 4095;
+pub(crate) const WIDEST: u32 = 4095;
 
 /// Clips nothing. Finite, so that arithmetic on it is defined on every GPU.
 pub(crate) const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
@@ -474,79 +500,6 @@ impl Shape {
     }
 }
 
-/// The bits of a run's decorations for a line under it and one through it.
-pub(crate) const UNDERLINE: u8 = 1;
-const LINE_THROUGH: u8 = 2;
-
-/// The lines that go under a run's letters and over them, in whole device pixels down. CSS leaves
-/// their places open, and these are Chrome's.
-fn rules(
-    run: &ExglRun,
-    letters: &[Item],
-    corner: [f32; 2],
-    scale: f32,
-    group: u32,
-    colour: [u8; 4],
-) -> [Vec<Quad>; 2] {
-    let [mut under, mut over] = [vec![], vec![]];
-    let Some(first) = run.glyphs.first().filter(|_| run.decorations != 0) else {
-        return [under, over];
-    };
-    let line = |left: f32, top: f32, right: f32, thickness: f32| Quad {
-        outer: Shape {
-            edges: [left, top, right, top + thickness],
-            ..Shape::default()
-        },
-        hole: Shape::default(),
-        group,
-        colour,
-    };
-    let size = f32::from_bits(run.size_bits);
-    let baseline = ((corner[1] + first.y) * scale + 0.5).floor();
-    let ends = run
-        .glyphs
-        .iter()
-        .map(|glyph| [glyph.x, glyph.x + glyph.advance]);
-    let ends = ends.fold([f32::MAX, f32::MIN], |[left, right], [start, end]| {
-        [left.min(start), right.max(end)]
-    });
-    let [left, right] = ends.map(|x| (corner[0] + x) * scale);
-    let [middle, long] = line_through(size).map(|length| length * scale);
-    let thickness = long.floor().max(1.);
-    if run.decorations & UNDERLINE != 0 {
-        let below = (long / 2.).ceil().max(1.);
-        // A letter that crosses the line stands in a gap (CSS Text Decoration 4,
-        // `text-decoration-skip-ink`). On each side the gap is wider than its ink by the line's
-        // thickness, up to 13 device pixels.
-        let clear = thickness.min(13.);
-        let within = [below, below + thickness].map(f64::from);
-        let gap = |letter: &Item| {
-            let (inked, left) = match letter {
-                Item::Glyph(it) => (crossing(&lines(&it.key)?, within)?, it.origin[0]),
-                Item::Outlined(it) => (it.outline.crossing(within)?, it.origin[0]),
-                _ => return None,
-            };
-            let [from, to] = inked.map(|x| x as f32);
-            let edges = [from - clear, to + clear];
-            Some(edges.map(|x| (left as f32 + x - 0.5).ceil()))
-        };
-        let mut gaps: Vec<_> = letters.iter().filter_map(gap).collect();
-        gaps.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        let mut from = left;
-        for [start, end] in gaps.into_iter().chain([[right, right]]) {
-            if start.min(right) > from {
-                under.push(line(from, baseline + below, start.min(right), thickness));
-            }
-            from = from.max(end);
-        }
-    }
-    if run.decorations & LINE_THROUGH != 0 {
-        let top = (baseline - middle - thickness / 2. + 0.5).floor();
-        over.push(line(left, top, right, thickness));
-    }
-    [under, over]
-}
-
 /// As `at.floor() as i32`, without the function that `f32::floor` calls on x86-64.
 fn floor(at: f32) -> i32 {
     (at as i32).saturating_sub(i32::from(at as i32 as f32 > at))
@@ -554,8 +507,8 @@ fn floor(at: f32) -> i32 {
 
 /// The glyphs of a text whose box has its top left corner at `corner`, in points. A glyph
 /// stands on a quarter of a device pixel across and a whole one down, so that a line's letters
-/// keep their spacing and share a sharp baseline. `inks` gets the items that have `colour`, as their
-/// run has none.
+/// keep their spacing and share a sharp baseline. `own` is what the lines of some words look like. `inks`
+/// gets the items whose run has no colour of its own.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is one fact of the text or of the page"
@@ -565,7 +518,8 @@ fn glyphs(
     corner: [f32; 2],
     scale: f32,
     group: u32,
-    colour: [u8; 4],
+    colour: impl Fn(&ExglRun) -> u32,
+    own: (&[LineInk], Scheme),
     pictures: &Pictures,
     out: &mut Page,
     mut inks: impl FnMut(Range<usize>),
@@ -579,10 +533,7 @@ fn glyphs(
             return Err("text with a line of another kind".into());
         }
         let is_large = f32::from_bits(run.size_bits) * scale > TALLEST;
-        let colour = match run.color_rgba {
-            0 => colour,
-            own => own.to_be_bytes(),
-        };
+        let colour = colour(run).to_be_bytes();
         let letters = out.items.len();
         for glyph in &run.glyphs {
             if glyph.gid == 0 && face.platform().is_none() {
@@ -637,13 +588,21 @@ fn glyphs(
                 colour,
             }));
         }
-        let [under, over] = rules(run, &out.items[letters..], corner, scale, group, colour);
+        let place = Place {
+            corner,
+            scale,
+            group,
+            colour,
+        };
+        let rules = rules(run, &out.items[letters..], place, own);
         let quads = &mut out.quads;
-        let under = under.into_iter().map(|rule| Item::Quad(keep(quads, rule)));
+        let under = rules.under.into_iter();
+        let under = under.map(|rule| Item::Quad(keep(quads, rule)));
         out.items.splice(letters..letters, under);
-        over.into_iter().for_each(|rule| out.push_quad(rule));
+        rules.over.into_iter().for_each(|rule| out.push_quad(rule));
         if run.color_rgba == 0 {
-            inks(letters..out.items.len());
+            let [under, over] = rules.own;
+            inks(letters + under..out.items.len() - over);
         }
     }
     Ok(())
@@ -666,14 +625,24 @@ pub fn lower(
         scale,
         by: [0.; 2],
         looks: &[],
-        role: &|_| None,
+        lines: &[],
+        colours: Colours::default(),
     };
     let (page, refused) = lower_some(list, clippers, pictures, vectors, manner, false);
     refused.into_iter().next().map_or(Ok(page), Err)
 }
 
+/// A node around what is drawn now that fades it or casts a shadow of it.
+struct Open<'a> {
+    of: &'a Faded,
+    /// Its place in the fades, if it has one.
+    fade: Option<usize>,
+    /// The first item of its shadows. What is in the node is after them.
+    casts: usize,
+}
+
 /// As [`lower`], without the drawings that it refuses, and with why it refused each of them. When
-/// `skip_host` is set, controls, host views and unsupported shadows are left out silently.
+/// `skip_host` is set, controls and host views are left out silently.
 pub(crate) fn lower_some(
     list: &[Drawing],
     clippers: &[Clipper],
@@ -733,8 +702,17 @@ pub(crate) fn lower_some(
     let mut fades: Vec<Fade> = vec![];
     let (mut apart, mut lacks, mut refused) = (vec![], vec![], vec![]);
     let mut changes: Vec<Change> = vec![];
-    // The translucent nodes around what is drawn now, the outermost first, each with its fade.
-    let mut open: Vec<(u32, usize)> = vec![];
+    let close = |ended: Open, out: &mut Page, fades: &mut [Fade]| {
+        if let Some(fade) = ended.fade {
+            fades[fade].items.end = out.items.len();
+        }
+        let of = ended.of;
+        let group = of.within.map_or(0, |node| indices[&node]);
+        let around = (&groups[..], &*fades, group);
+        crate::shade::cast_content(out, ended.casts, of, around, manner);
+    };
+    // The outermost first.
+    let mut open: Vec<Open> = vec![];
     for drawing in list {
         if skip_host && host_drawn(drawing) {
             continue;
@@ -744,22 +722,36 @@ pub(crate) fn lower_some(
                 .collect();
         around.reverse();
         let kept = open.iter().zip(&around);
-        let kept = kept.take_while(|((node, _), faded)| *node == faded.node);
+        let kept = kept.take_while(|(open, faded)| open.of.node == faded.node);
         let kept = kept.count();
-        for (_, fade) in open.drain(kept..) {
-            fades[fade].items.end = out.items.len();
+        for ended in open.drain(kept..).rev() {
+            close(ended, &mut out, &mut fades);
         }
         let opacity = crate::looks::byte;
         for faded in &around[kept..] {
+            let changed = changes.len();
             for (look, to) in looks_of(looks, faded.node).filter_map(Look::opacity) {
                 changes.push(look.changes(To::Opacity(fades.len(), opacity(to))));
             }
-            open.push((faded.node, fades.len()));
-            fades.push(Fade {
-                items: out.items.len()..out.items.len(),
-                opacity: opacity(faded.opacity),
-                group: faded.within.map_or(0, |node| indices[&node]) as u32,
+            // What only casts a shadow is drawn where it is.
+            let fades_it = faded.opacity < 1. || changes.len() > changed || faded.casts.is_empty();
+            let casts = out.items.len();
+            open.push(Open {
+                of: *faded,
+                fade: fades_it.then_some(fades.len()),
+                casts,
             });
+            if fades_it {
+                fades.push(Fade {
+                    items: casts..casts,
+                    opacity: opacity(faded.opacity),
+                    group: faded.within.map_or(0, |node| indices[&node]) as u32,
+                });
+            }
+            faded
+                .casts
+                .iter()
+                .for_each(|_| out.push_shade(Shade::default()));
         }
         let gone = |faded: &&Faded| {
             let mut looks = looks_of(looks, faded.node).filter_map(Look::opacity);
@@ -771,7 +763,8 @@ pub(crate) fn lower_some(
         let group = drawing.within.map_or(0, |node| indices[&node]);
         if drawing.unread == Some(APART) {
             // What fades together is put together in one place.
-            if open.iter().all(|(_, fade)| fades[*fade].opacity == 255) {
+            let mut fading = open.iter().filter_map(|open| open.fade);
+            if fading.all(|fade| fades[fade].opacity == 255) {
                 apart.push(Apart {
                     node: drawing.node,
                     over: out.items.len(),
@@ -785,9 +778,23 @@ pub(crate) fn lower_some(
             continue;
         }
         let before = (out.lengths(), lacks.len(), changes.len(), fades.len());
-        let look = (pictures, vectors, manner, skip_host);
+        let look = (pictures, vectors, manner);
         let to = (&mut out, &mut lacks, &mut changes, &mut fades);
-        if let Err(what) = draw(drawing, look, group as u32, to) {
+        let mut drawn = match manner.colours.shown(drawing) {
+            Ok(None) => draw(drawing, look, group as u32, to),
+            Ok(Some(drawing)) => draw(&drawing, look, group as u32, to),
+            Err(what) => Err(what.into()),
+        };
+        let deviation = drawing.decor.as_deref().map_or(0., |decor| decor.blur) * scale;
+        if deviation > 0. && drawn.is_ok() {
+            // Its colours are those at rest.
+            changes.truncate(before.2);
+            drawn = match fades.len() == before.3 {
+                true => crate::shade::soften(&mut out, before.0[0], deviation.into()),
+                false => Err("a blur of an svg".into()),
+            };
+        }
+        if let Err(what) = drawn {
             out.shorten(before.0);
             lacks.truncate(before.1);
             changes.truncate(before.2);
@@ -799,8 +806,8 @@ pub(crate) fn lower_some(
             ));
         }
     }
-    for (_, fade) in open {
-        fades[fade].items.end = out.items.len();
+    for ended in open.into_iter().rev() {
+        close(ended, &mut out, &mut fades);
     }
     if !changes.is_empty() {
         let mut full = 0;
@@ -849,7 +856,7 @@ fn host_drawn(drawing: &Drawing) -> bool {
 /// Adds what one node draws in a group, or says what of it this renderer does not draw.
 fn draw(
     drawing: &Drawing,
-    (pictures, vectors, manner, skip_host): (&Pictures, &Vectors, Manner, bool),
+    (pictures, vectors, manner): (&Pictures, &Vectors, Manner),
     group: u32,
     (out, lacks, changes, fades): (&mut Page, &mut Vec<Lack>, &mut Vec<Change>, &mut Vec<Fade>),
 ) -> Result<(), String> {
@@ -859,7 +866,7 @@ fn draw(
     let looks = || looks_of(manner.looks, drawing.node);
     // Every field is named, so a new fact in the list fails to compile here.
     let Drawing {
-        node: _,
+        node,
         rectangle,
         paint,
         patterns,
@@ -869,6 +876,8 @@ fn draw(
         font: _,
         heading: _,
         colour,
+        roles: _,
+        inks: own,
         figure,
         drawn_by_role,
         unread,
@@ -880,9 +889,7 @@ fn draw(
     if let Some(control) = drawn_by_role {
         return Err(format!("a control ({:?})", control.role));
     }
-    if let Some(what) = unread
-        && !(skip_host && *what == exact_painted::SHADOW)
-    {
+    if let Some(what) = unread {
         return Err((*what).into());
     }
     if *clip == Clip::Unspecified {
@@ -894,6 +901,24 @@ fn draw(
         let decor = decor.as_deref();
         let of = (*patterns, decor, group);
         fills(rectangle, paint, of, manner, looks(), out, changes);
+    }
+    let line = manner
+        .lines
+        .binary_search_by_key(&drawing.node, |line| line.row);
+    if let Ok(nth) = line {
+        let line = &manner.lines[nth];
+        let words = || {
+            let lines = lines.as_ref();
+            lines.map_or([0.; 2], |lines| crate::rows::beside(lines, rectangle.2))
+        };
+        let ends = line.ends.unwrap_or_else(words);
+        let own = manner.colours.pair(line.row, Use::Edge, 0, line.colours)?;
+        let colour = own[scheme as usize].to_be_bytes();
+        out.push_quad(Quad {
+            group,
+            colour,
+            ..under(line.is_in_gap, ends, rectangle, scale)
+        });
     }
     if let Some(figure) = figure {
         let shape = padding_box(rectangle, &paint.unwrap_or_default(), scale);
@@ -918,6 +943,7 @@ fn draw(
                 }
             }
             Figure::Vector(vector) => {
+                let vector = (*node, vector);
                 crate::vector::vector(vector, shape, vectors, manner, group, (out, fades))?;
             }
         }
@@ -929,11 +955,7 @@ fn draw(
             false => Ok(()),
         };
     };
-    let colour = match (colour, scheme) {
-        (Some(colour), Scheme::Light) => colour.light,
-        (Some(colour), Scheme::Dark) => colour.dark,
-        (None, scheme) => scheme.ink(),
-    };
+    let colour = colour.map_or(INK, |colour| [colour.light, colour.dark]);
     let corner = [rectangle.0, rectangle.1];
     let inks = |letters: Range<usize>| {
         for look in looks() {
@@ -943,12 +965,58 @@ fn draw(
             }
         }
     };
-    let colour = colour.to_be_bytes();
-    glyphs(lines, corner, scale, group, colour, pictures, out, inks)
+    // A link has a number that the scene does not.
+    let own = |run: &ExglRun| {
+        let at = run.glyphs.first().map_or(0, |glyph| glyph.source_start);
+        let mut own = own.iter();
+        let own = own.find(|ink| at < ink.end && ink.number == run.color_rgba);
+        own.map_or(run.color_rgba, |ink| ink.colour[scheme as usize])
+    };
+    let colour = |run: &ExglRun| match run.color_rgba {
+        0 => colour[scheme as usize],
+        _ => own(run),
+    };
+    let shadow = decor.as_deref().and_then(|decor| decor.text);
+    let first = out.items.len();
+    if shadow.is_some() {
+        out.push_shade(Shade::default());
+    }
+    let own = decor.as_deref().map_or(&[][..], |decor| &decor.lines);
+    let own = (own, scheme);
+    glyphs(
+        lines, corner, scale, group, colour, own, pictures, out, inks,
+    )?;
+    if let Some(shadow) = shadow {
+        crate::shade::cast_text(out, first, &shadow, group, manner);
+    }
+    Ok(())
+}
+
+/// The line after a row, a point high and on whole pixels. It has no colour yet.
+fn under(
+    is_in_gap: bool,
+    ends: [f32; 2],
+    (x, y, width, height): exact_painted::Frame,
+    scale: f32,
+) -> Quad {
+    let high = scale.round().max(1.);
+    let foot = on_device(y + height, scale).round();
+    let bottom = if is_in_gap { foot + high } else { foot };
+    let [left, right] = [x + ends[0], x + width - ends[1]].map(|x| on_device(x, scale));
+    let edges = [left, bottom - high, right.max(left), bottom];
+    Quad {
+        outer: Shape {
+            edges,
+            ..Shape::default()
+        },
+        hole: Shape::default(),
+        group: 0,
+        colour: [0; 4],
+    }
 }
 
 /// The shadow of a box, if it shows: outside its border box, or inside its padding box.
-fn cast(
+pub(crate) fn cast(
     shadow: &exact_painted::Shadow,
     shape: Shape,
     scheme: Scheme,

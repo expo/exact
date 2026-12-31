@@ -7,8 +7,10 @@
 #![forbid(unsafe_code)]
 mod again;
 mod atlas;
+mod blur;
 mod border;
 mod bytes;
+mod colours;
 mod copy;
 mod cover;
 mod gradient;
@@ -25,6 +27,9 @@ mod quick;
 mod reader;
 mod render;
 mod rest;
+mod rows;
+mod rules;
+mod shade;
 mod shadow;
 mod texts;
 mod tiles;
@@ -36,13 +41,14 @@ pub use again::{Again, Stand, Stood, again};
 pub use atlas::forget_letters;
 pub use border::{Border, Covering, Part as BorderPart, Pattern};
 pub use bytes::Bytes;
+pub use colours::{Colours, Use, in_scene};
 pub use copy::{COPY_WGSL, Copier, Pull};
 pub use cover::uncover;
 pub use exact_uniform_text::{Face, GlyphKey};
 pub use gradient::{Gradient, Ramp};
 pub use letter::{Letter, LetterKey};
 pub use lines::Lines;
-pub use links::mark_links;
+pub use links::{link_bytes, mark_links};
 pub use looks::{Change, Live, Look, Other, State, To, hovered};
 pub use lower::{
     Apart, Corners, Fade, Glyph, Group, Image, Item, Lack, Outlined, Page, Posed, Quad, Scheme,
@@ -55,6 +61,8 @@ pub use quick::{QuickMap, QuickSet};
 pub use reader::{Drawn, Kept, Known, Reader, Sheet};
 pub use render::{PAGE_WGSL, Renderer, vertex_layout};
 pub use rest::{Manner, lower_rest};
+pub use rows::RowLine;
+pub use shade::Shade;
 pub use shadow::{Blurred, Shadow};
 pub use texts::Texts;
 pub use tiles::{Layer, LayerKey, Memory, Place, Plan, Port, Shows, Tile, Tiles};

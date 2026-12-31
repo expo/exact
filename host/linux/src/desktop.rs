@@ -610,26 +610,6 @@ impl WindowState {
                 }
             }
         }
-        #[cfg(feature = "uniform")]
-        {
-            let shown = self.widgets.iter();
-            let ports = shown.filter_map(|(t, n)| Some((t.node, &n.scroll.as_ref()?.window)));
-            let modal = frame.dialog.as_ref().map(|modal| modal.target.node);
-            let around = |node: u32| match modal == Some(node) {
-                true => Some(self.card.popup().clone()),
-                false => {
-                    let mut shown = self.widgets.iter();
-                    let (_, native) = shown.find(|(target, _)| target.node == node)?;
-                    native.widget.clone().downcast().ok()
-                }
-            };
-            let widget = |node: u32| {
-                let mut shown = self.widgets.iter();
-                let (_, native) = shown.find(|(target, _)| target.node == node)?;
-                Some(native.widget.clone())
-            };
-            self.stages.present(frame.sheets, widget, around, ports);
-        }
         details::relate(&mut self.details, frame.details, &self.widgets);
         self.actions.show(frame.actions, &self.widgets);
         let folded = frame.folded;
@@ -680,6 +660,12 @@ impl WindowState {
         // The window can place a control before the box that hides it, so ask now.
         let autofocus = autofocus.into_iter().find(|w| !native::concealed(w));
         self.spare = recycle(old, self.widgets.len());
+        #[cfg(feature = "uniform")]
+        {
+            let dialog = frame.dialog.as_ref().map(|modal| modal.target.node);
+            let over = (dialog, &*self.card);
+            self.stages.present(frame.sheets, over, &self.widgets);
+        }
         self.sources.retire();
         for header in headers {
             if let Some(parent) = header.parent() {
@@ -1129,6 +1115,12 @@ async fn session(
         mounts.pages = options.pages;
     }
     let groups = groups::Keys::default();
+    let motion = options.motion.map(|install| {
+        let ends = options.motion_ends.then(|| input.clone());
+        install(&window, ends)
+    });
+    #[cfg(feature = "uniform")]
+    let tints = motion.as_ref().map(|motion| motion.tints());
     let mut state = WindowState {
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected,
@@ -1143,10 +1135,7 @@ async fn session(
         #[cfg(feature = "commands")]
         commands,
         gesture: options.gesture,
-        motion: options.motion.map(|install| {
-            let ends = options.motion_ends.then(|| input.clone());
-            install(&window, ends)
-        }),
+        motion,
         reorder: options
             .reorder
             .then(|| reorder::install(&root, groups.groups.clone(), input.clone())),
@@ -1156,7 +1145,7 @@ async fn session(
         window: window.clone(),
         ground,
         #[cfg(feature = "uniform")]
-        stages: uniform::Stages::new(stage),
+        stages: uniform::Stages::new(stage, tints),
         #[cfg(feature = "world-trial")]
         game_output,
         fixed,

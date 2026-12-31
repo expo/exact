@@ -8,6 +8,30 @@ fn an_absolute_scroll_keeps_the_clip_when_new_rows_are_shorter() {
     assert_eq!((window.offset, window.maximum), (2980., 2980.));
 }
 
+/// A desktop host reports the reader's own scrolling. Rows above that turn out taller than their
+/// estimate leave the row under the reader where it is.
+#[test]
+fn a_reported_scroll_keeps_the_row_under_the_reader() {
+    let source = VIRTUAL_LIST
+        .replace("row width=", "row testId=`item-${i}` width=")
+        .replace("height=40\n", "height=(i == 38 ? 70 : 40)\n");
+    for (reported, moved) in [(true, 30.), (false, 0.)] {
+        let (mut engine, node) = boot(&source);
+        let position = ScrollPosition {
+            offset: 1610.,
+            maximum: 3000.,
+        };
+        engine.post(Event::Scroll {
+            node,
+            motion: ScrollMotion::Offset(position.offset),
+            position: reported.then_some(position),
+        });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let window = engine.probe_window_position(node).unwrap();
+        assert_eq!(window.offset, 1610. + moved, "reported: {reported}");
+    }
+}
+
 // The unmeasured prefix can move the apparent end. Check the row
 // against the viewport, where that prefix cancels out.
 #[test]
@@ -171,10 +195,21 @@ fn a_jump_during_a_scroll_reports_only_the_measured_landing() {
 }
 
 #[test]
+fn a_scroll_command_can_shorten_the_list_at_the_landing() {
+    let source = listening("    if rows.length == 80\n      rows = range(60)\n")
+        .replace(" scrollend=done", "");
+    let (mut engine, node) = boot(&source);
+    scroll_and_take(&mut engine, node, ScrollMotion::Offset(2990.));
+    assert_eq!(engine.list_rows(node).unwrap().count, 60);
+    assert_eq!(text_of(&mut engine, "log"), " 2980/3180");
+    scroll_and_take(&mut engine, node, ScrollMotion::Offset(2200.));
+    assert_eq!(text_of(&mut engine, "log"), " 2980/3180 2200/2400");
+}
+
+#[test]
 fn a_scroll_handler_can_change_the_rows_at_the_landing() {
     use exact_scene::Phase::{Changed, Completed};
     for (count, jump, landing, applied, movement) in [
-        (60, "2990", " 2980/3180", "2200/2200", " 2200/2400"),
         (60, "2990/3000", " 2980/3180", "2200/2200", " 2200/2400"),
         (60, "3074/3084", " 3064/3264", "2284/2284", " 2284/2484"),
         (90, "2990/3000", " 2980/3180", "2980/3380", ""),
@@ -185,10 +220,8 @@ fn a_scroll_handler_can_change_the_rows_at_the_landing() {
         let (mut engine, mut list) = boot_report(&source);
         assert_eq!(report(&mut engine, list, jump, Changed), Verdict::Accepted);
         let h = engine.take_revision().unwrap().unwrap().header;
-        if jump.contains('/') {
-            // The host can repeat the old clip until it applies the edit.
-            assert_eq!(report(&mut engine, list, jump, Changed), Verdict::Accepted);
-        }
+        // The host can repeat the old clip until it applies the edit.
+        assert_eq!(report(&mut engine, list, jump, Changed), Verdict::Accepted);
         assert_eq!(text_of(&mut engine, "log"), landing);
         assert_eq!(
             engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),

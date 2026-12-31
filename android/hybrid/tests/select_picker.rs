@@ -419,3 +419,44 @@ fn a_select_has_a_fill_unless_its_appearance_is_none() {
     assert_eq!(look("none"), (true, 0));
     assert_eq!(look("both"), (true, 0xffff_0000));
 }
+
+#[cfg(all(
+    exact_native,
+    exact_select_control,
+    exact_date_input,
+    exact_dynamic_colours
+))]
+#[test]
+fn a_control_that_opens_a_menu_or_a_picker_has_the_ink_of_its_grouped_row() {
+    let source = r##"component App:
+  view:
+    list listStyle="inset-grouped" width=390 height=844:
+      section:
+        row:
+          text "Course" testId="title"
+          select value="a" aria-label="Course" testId="select":
+            option "Dinner" value="a"
+        row:
+          text "Day"
+          input type="date" value="2026-04-12" aria-label="Day" testId="date"
+        row:
+          text "Hour"
+          input type="time" value="12:30" aria-label="Hour" testId="time"
+        row:
+          text "At"
+          input type="datetime-local" value="2026-04-12T12:30" aria-label="At" testId="at"
+        row:
+          text "Own"
+          select value="a" color="#ff0000" aria-label="Own" testId="own":
+            option "Dinner" value="a"
+"##;
+    let mut session = boot(source).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let ink = |id: &str| scene.nodes[&scene.by_test_id(id).unwrap()].text_color;
+    assert_eq!(ink("title") >> 24, 0xff);
+    for id in ["select", "date", "time", "at"] {
+        assert_eq!(ink(id), ink("title"), "{id}");
+    }
+    assert_eq!(ink("own"), 0xffff_0000);
+}

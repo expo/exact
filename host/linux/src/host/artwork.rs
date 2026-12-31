@@ -374,6 +374,11 @@ impl<
             let Some(item) = self.snapshot.item(row.node) else {
                 continue;
             };
+            // Posters share the decoder, but only an image has a natural size and load events.
+            #[cfg(feature = "video-feed")]
+            if Kind::of(item.node.kind) == Some(Kind::Video) {
+                continue;
+            }
             let generation = item.node.generation;
             let outcome = match artwork.symbols.get(&row.node) {
                 Some(symbol) if symbol.caption.is_some() => None,
