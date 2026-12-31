@@ -1,0 +1,335 @@
+//! One retained TypeScript module on the Android session worker (LLP 1192 D1).
+use crate::{core_engine::CoreEngine, Session};
+use exact_core_engine::Capability;
+use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Verdict};
+use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
+use exact_js_ibex::{
+    actor::{ActorRead, ActorTicket},
+    IbexActorRuntime, IbexAppCarrier,
+};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    mpsc, Arc,
+};
+use std::time::Duration;
+
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+enum Job {
+    Reset(u64, mpsc::Sender<Vec<Event>>),
+    Call(Call<Capability>),
+    Pull(ActorTicket, bool),
+}
+
+enum Event {
+    Answer(u64, Reply),
+    Read(u64, ActorTicket, ActorRead),
+}
+
+struct Pending {
+    cap: Capability,
+    reader: Option<ActorTicket>,
+    sequence: u64,
+}
+
+struct Worker {
+    epoch: u64,
+    jobs: mpsc::Sender<Job>,
+    events: mpsc::Receiver<Vec<Event>>,
+    pending: BTreeMap<u64, Pending>,
+    current: Arc<AtomicU64>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.current.fetch_add(1, Ordering::Release);
+    }
+}
+
+pub(crate) struct Actor {
+    sources: Vec<String>,
+    wake: Wake,
+    worker: Option<Worker>,
+}
+
+fn failed(message: &str) -> Reply {
+    Reply::Called(Err(CallFailure::with_source_code(
+        CallFailureKind::Unavailable,
+        message,
+        None,
+    )))
+}
+
+impl Actor {
+    pub fn new((sources, wake): (Vec<String>, Wake)) -> Box<Self> {
+        Box::new(Self {
+            sources,
+            wake,
+            worker: None,
+        })
+    }
+
+    pub fn owns(&self, name: &str) -> bool {
+        self.sources.iter().any(|s| s == name)
+    }
+
+    pub fn issue(&mut self, engine: &mut CoreEngine, app: &IbexAppCarrier, call: Call<Capability>) {
+        self.reset(engine);
+        if self.worker.is_none() {
+            match Worker::open(engine.navigation_epoch(), app, self.wake.clone()) {
+                Ok(worker) => self.worker = Some(worker),
+                Err(error) => {
+                    engine.deliver(&call.capability, failed(&error.to_string()));
+                    return;
+                }
+            }
+        }
+        let worker = self.worker.as_mut().unwrap();
+        let cap = call.capability.clone();
+        if worker.jobs.send(Job::Call(call)).is_err() {
+            engine.deliver(&cap, failed("dataActor worker closed"));
+        } else {
+            worker.pending.insert(
+                cap.ticket(),
+                Pending {
+                    cap,
+                    reader: None,
+                    sequence: 0,
+                },
+            );
+        }
+    }
+
+    // Disconnect the old queue before retrying. A queued value cannot enter the new session.
+    pub fn reset(&mut self, engine: &mut CoreEngine) -> bool {
+        let Some(worker) = self
+            .worker
+            .as_mut()
+            .filter(|w| w.epoch != engine.navigation_epoch())
+        else {
+            return false;
+        };
+        worker.epoch = engine.navigation_epoch();
+        worker.current.store(worker.epoch, Ordering::Release);
+        let (tx, rx) = mpsc::channel();
+        worker.events = rx;
+        let _ = worker.jobs.send(Job::Reset(worker.epoch, tx));
+        let pending = std::mem::take(&mut worker.pending);
+        for Pending { cap, .. } in pending.into_values() {
+            if !engine.retry_actor_read(&cap) {
+                engine.deliver(&cap, failed("[js:retired]"));
+            }
+        }
+        true
+    }
+
+    pub fn drain(&mut self, engine: &mut CoreEngine) {
+        if self.reset(engine) {
+            return;
+        }
+        let Some(worker) = &mut self.worker else {
+            return;
+        };
+        worker.pending.retain(|_, p| {
+            if engine.accepts_reply(&p.cap) {
+                return true;
+            }
+            if let Some(reader) = p.reader.take() {
+                let _ = worker.jobs.send(Job::Pull(reader, true));
+            }
+            false
+        });
+        let batch = match worker.events.try_recv() {
+            Ok(batch) => batch,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                for pending in std::mem::take(&mut worker.pending).into_values() {
+                    engine.deliver(&pending.cap, failed("dataActor worker closed"));
+                }
+                self.worker = None;
+                return;
+            }
+        };
+        // Collect only what was waiting on entry. A pull can immediately post another value.
+        let batches = std::iter::once(batch)
+            .chain(worker.events.try_iter())
+            .collect::<Vec<_>>();
+        for event in batches.into_iter().flatten() {
+            match event {
+                Event::Answer(id, reply) => {
+                    if let Some(p) = worker.pending.remove(&id) {
+                        engine.deliver(&p.cap, reply);
+                    }
+                }
+                Event::Read(id, ticket, read) => {
+                    let Some(p) = worker.pending.get_mut(&id) else {
+                        let _ = worker.jobs.send(Job::Pull(ticket, true));
+                        continue;
+                    };
+                    let cap = &p.cap;
+                    let accepted = match read {
+                        ActorRead::Open => {
+                            p.reader = Some(ticket.clone());
+                            engine.open_actor_read(cap) == Verdict::Accepted
+                        }
+                        ActorRead::Value(bytes) => {
+                            p.sequence += 1;
+                            exact_plan::Value::from_bytes(&bytes).is_ok_and(|value| {
+                                engine.publish_module_value(cap, p.sequence, value)
+                                    == Verdict::Accepted
+                            })
+                        }
+                        ActorRead::End => {
+                            engine.finish_actor_read(cap);
+                            worker.pending.remove(&id);
+                            if worker.epoch != engine.navigation_epoch() {
+                                break;
+                            }
+                            continue;
+                        }
+                    };
+                    if !accepted && engine.accepts_reply(cap) {
+                        engine.deliver(cap, failed("Invalid dataActor iterator result"));
+                    }
+                    if worker.epoch == engine.navigation_epoch() {
+                        let _ = worker
+                            .jobs
+                            .send(Job::Pull(ticket, !accepted || !engine.accepts_reply(cap)));
+                    }
+                }
+            }
+            if worker.epoch != engine.navigation_epoch() {
+                break;
+            }
+        }
+        self.reset(engine);
+    }
+}
+
+impl Session {
+    /// Call on the session owner after the worker posts a wake.
+    pub fn wake_data_actor(&mut self, now_ms: u64) {
+        self.pump_loader(now_ms);
+    }
+}
+
+impl Worker {
+    fn open(epoch: u64, app: &IbexAppCarrier, wake: Wake) -> std::io::Result<Self> {
+        let (jobs, rx) = mpsc::channel();
+        let (tx, events) = mpsc::channel();
+        let plan = app.plan().clone();
+        let code = app.bytecode().to_vec();
+        let current = Arc::new(AtomicU64::new(epoch));
+        let active = current.clone();
+        std::thread::Builder::new()
+            .name("exact-data-actor".into())
+            .spawn(move || {
+                let digest = Sha256::digest(&code).into();
+                let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default());
+                let vm = IbexActorRuntime::new(
+                    EngineConfig::default(),
+                    epoch,
+                    ExecutionMode::StatefulActor,
+                    [],
+                );
+                let (Ok(app), Ok(mut vm)) = (app, vm) else {
+                    drop(tx);
+                    wake();
+                    return;
+                };
+                let mut calls = BTreeMap::new();
+                let mut epoch = epoch;
+                let mut tx = tx;
+                loop {
+                    let job = match vm.next_timer_ms() {
+                        Some(ms) => match rx.recv_timeout(Duration::from_secs_f64(ms / 1000.)) {
+                            Ok(job) => Some(job),
+                            Err(mpsc::RecvTimeoutError::Timeout) => None,
+                            Err(_) => break,
+                        },
+                        None => match rx.recv() {
+                            Ok(job) => Some(job),
+                            Err(_) => break,
+                        },
+                    };
+                    let mut batch = Vec::new();
+                    match job {
+                        Some(Job::Reset(next, events)) => {
+                            vm.retire();
+                            vm.take_replies();
+                            vm.take_reads();
+                            calls.clear();
+                            epoch = next;
+                            tx = events;
+                            continue;
+                        }
+                        _ if active.load(Ordering::Acquire) != epoch => continue,
+                        Some(Job::Call(call)) => {
+                            let info = call.capability.info();
+                            vm.bind(ActorIdentity {
+                                session: info.session,
+                                account_partition_epoch: epoch,
+                                bytecode_digest: digest,
+                                runtime_generation: info.generation,
+                            });
+                            match vm.start_local_call(
+                                &vm.instance(),
+                                &app,
+                                &call.source,
+                                &call.args,
+                            ) {
+                                Ok(ticket) => {
+                                    calls.insert(ticket.id, call.capability.ticket());
+                                }
+                                Err(e) => batch.push(Event::Answer(
+                                    call.capability.ticket(),
+                                    Reply::Called(Err(e.to_call_failure(&call.source))),
+                                )),
+                            }
+                        }
+                        Some(Job::Pull(ticket, cancel)) => {
+                            vm.resume_read(&ticket, cancel);
+                            if cancel {
+                                calls.remove(&ticket.id);
+                            }
+                        }
+                        None => {
+                            vm.run_timer();
+                        }
+                    }
+                    if !vm.take_requests().is_empty() || !vm.take_sockets().is_empty() {
+                        vm.retire();
+                    }
+                    for (_, fault) in vm.take_diagnostics() {
+                        eprintln!("dataActor: {fault}");
+                    }
+                    for (ticket, reply) in vm.take_replies() {
+                        if let Some(id) = calls.remove(&ticket.id) {
+                            batch.push(Event::Answer(id, reply));
+                        }
+                    }
+                    for (ticket, read) in vm.take_reads() {
+                        if let Some(&id) = calls.get(&ticket.id) {
+                            if matches!(read, ActorRead::End) {
+                                calls.remove(&ticket.id);
+                            }
+                            batch.push(Event::Read(id, ticket, read));
+                        }
+                    }
+                    if !batch.is_empty() && tx.send(batch).is_ok() {
+                        wake();
+                    }
+                }
+                vm.begin_shutdown();
+            })?;
+        Ok(Self {
+            epoch,
+            jobs,
+            events,
+            pending: BTreeMap::new(),
+            current,
+        })
+    }
+}

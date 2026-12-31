@@ -1,0 +1,163 @@
+use exact_android::{BootInputs, FixedMeasure, Session};
+use exact_engine_api::{SafeAreaInsets, Viewport};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+
+mod wire;
+
+#[test]
+fn reset_reopens_the_read_and_discards_the_queued_value() {
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  resource line = notes() as shape string else empty()
+  action again:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text line testId="line"
+      button("Reset", press=again, testId="reset")
+"#,
+    )
+    .unwrap();
+    let (names, _) = include_str!("../../../js/ts-build/src/exact-actor.mjs")
+        .rsplit_once("export {")
+        .unwrap();
+    let source = r#"
+let count = 0;
+export function notes() {
+  return { async next() {
+    await new Promise(resolve => startTimeout(resolve, 0));
+    return {value: "row" + ++count};
+  }};
+}
+"#;
+    let (mut session, mut mirror, rx) = open(&plan, &format!("{names}{source}"), &["notes"]);
+    let receive = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    // Reset before the first reply tells the engine this is an iterator.
+    receive();
+    let reset = mirror.by_test_id("reset").unwrap();
+    assert!(session.press(mirror.revision, reset, mirror.nodes[&reset].generation, 1));
+    if let Some(delta) = session.take_and_acknowledge_delta() {
+        mirror.apply(&delta);
+    }
+    for now in [2, 5] {
+        receive();
+        session.wake_data_actor(now);
+        receive();
+        session.wake_data_actor(now + 1);
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(mirror.texts_under(mirror.roots[0])[0], "row1");
+        receive();
+        let button = mirror.by_test_id("reset").unwrap();
+        assert!(session.press(
+            mirror.revision,
+            button,
+            mirror.nodes[&button].generation,
+            now + 2
+        ));
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert!(!mirror
+            .texts_under(mirror.roots[0])
+            .iter()
+            .any(|s| s.starts_with("row")));
+    }
+}
+
+fn open(
+    plan: &exact_plan::Plan,
+    source: &str,
+    sources: &[&str],
+) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
+    let code = exact_js_ibex_compile::compile_module("app.ts", source).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut session = Session::boot_with_inputs(
+        &plan.encode(),
+        1,
+        Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        },
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        BootInputs {
+            ibc: Some(code.bytes),
+            data_actor: Some((
+                sources.iter().map(|s| s.to_string()).collect(),
+                Arc::new(move || {
+                    let _ = tx.send(());
+                }),
+            )),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    (session, mirror, rx)
+}
+
+#[test]
+fn listed_exports_share_one_store_until_reset() {
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  mutation saved as shape string
+  action signIn:
+    send saved = signIn()
+  action check:
+    send saved = who()
+  action other:
+    send saved = plain()
+  action signOut:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text `User ${saved ?? "none"}`
+      button("Sign in", press=signIn, testId="in")
+      button("Read", press=check, testId="read")
+      button("Other", press=other, testId="other")
+      button("Sign out", press=signOut, testId="out")
+"#,
+    )
+    .unwrap();
+    let source = r#"
+let user = "guest";
+export function signIn() { user = "signed"; return "done"; }
+export function who() { return user; }
+export function plain() { return user; }
+"#;
+    let (mut session, mut mirror, rx) = open(&plan, source, &["signIn", "who"]);
+    for (step, (button, expected)) in [
+        ("in", "done"),
+        ("read", "signed"),
+        ("other", "guest"),
+        ("out", ""),
+        ("read", "guest"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let node = mirror.by_test_id(button).unwrap();
+        let now = step as u64 + 1;
+        assert!(session.press(mirror.revision, node, mirror.nodes[&node].generation, now));
+        if matches!(button, "in" | "read") {
+            rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            session.wake_data_actor(now);
+        }
+        if let Some(delta) = session.take_and_acknowledge_delta() {
+            mirror.apply(&delta);
+        }
+        if button != "out" {
+            assert_eq!(
+                mirror.texts_under(mirror.roots[0])[0],
+                format!("User {expected}")
+            );
+        }
+    }
+}
