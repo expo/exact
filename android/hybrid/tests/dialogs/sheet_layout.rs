@@ -1,4 +1,7 @@
-use super::*;
+use super::dialog_tests::{compile_plan, pump_all, viewport};
+use super::wire::Mirror;
+use exact_android::{FixedMeasure, Session};
+use exact_engine_api::{SafeAreaInsets, Viewport};
 
 #[cfg(exact_android_canvas)]
 #[test]
