@@ -249,7 +249,7 @@ impl Report<'_> {
         if style == StyleId::Cursor {
             let blocked = matches!(on, NodeType::TextInput | NodeType::WebView)
                 || matches!(site, AdmissionSite::NodeBinding(id, _) if self.unheard(on, &self.plan.node(id)).is_some());
-            if self.uniform || blocked {
+            if blocked {
                 return self.refuse("Windows needs a pointer target for `cursor`. Use a box in the standard window.".into(), Some(site));
             }
             let mut invalid = false;

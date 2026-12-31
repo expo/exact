@@ -2692,12 +2692,22 @@ returns an empty list. Pass a chosen file’s `id` to `readText` or
 `writeText(id=, text=)`. The ID belongs to this session. If access ends,
 keep the edit and ask the person to choose the file again. Reads require
 UTF-8 and accept up to 16 MiB. A save writes through the original file
-and can leave a partial write if interrupted. The other calls below,
-including folder operations and keeping access across launches, require Android.
+and can leave a partial write if interrupted.
 
-While `modules/documents/apple/TextDocuments.swift` is present, the Apple
-adapter exposes only those three calls. To supply the whole interface,
-replace that file with your own implementation under a different name.
+To save a new file on iOS, macOS or Android, call
+`createDocument(name=, mime=)`, then `exportDocument(id=, path=)` with a file
+of the app. If the app downloads the file first, call `createDocument` from
+the press and start the download in its `then` action, because a reply cannot
+open the picker. On iOS and macOS a name without an extension gets the usual
+one of `mime`. The other calls below, including folder operations and keeping
+access across launches, require Android.
+
+While `modules/documents/apple/AppleDocuments.swift` is present, the Apple
+adapter exposes only those five calls. An app that installed the earlier
+`TextDocuments.swift` keeps its three calls. To add the other two, run
+`exact module install documents` in an empty app and replace the file with the
+new one. To supply the whole interface, use your own implementation under a
+different name.
 
 The [editor example](schema/src/local/install/documents/editor.contract)
 opens a text file, saves it in place, works in a folder and shows the kept
@@ -2905,7 +2915,7 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail. On Android, a
-  command fails while its view is scrolled off the screen or covered, and
+  command fails while its view is scrolled off the screen or on a covered page, and
   `adb logcat -s Exact:W` shows `View command target is gone`.
 - On iOS, macOS, Android, Linux and the web, a command can answer its caller.
   Declare the type before `once`, as in `command undo() -> UndoResult once`,
@@ -2979,8 +2989,9 @@ failure that the app can act on, throw
 The code has 1 to 64 printable ASCII characters and no space. TypeScript reads
 `code` and `message` from the error, and Contract reads them from
 `failure(value)`. The app can show or log the reason, so put no token or address
-in it. Any other exception gives the message `Android module operation failed`
-and no code of its own.
+in it. A `present` call that no press started gives the message
+`Presentation needs a foreground user action`. Any other exception gives the
+message `Android module operation failed` and no code of its own.
 
 On the web, an operation can throw an error with a `code` of 1 to 64 printable
 ASCII characters and no space, as in
@@ -6428,6 +6439,30 @@ Start it from an operation of the module rather than from a view.
 
 The views `barcode-scanner`, `Viewfinder` and the installed `camera-preview`
 stop and start their camera in this way.
+
+### Show a video in a picture of a Mac page
+
+A picture from `--exact-snapshot-png` or the `snapshot` command of the control
+socket leaves an [`AVPlayerLayer`](https://developer.apple.com/documentation/avfoundation/avplayerlayer)
+out, although the video plays on the screen. Reply with the current frame from
+the view's `ExactNativeInstance`:
+
+```swift
+override func snapshot(_ reply: @escaping @MainActor (NSImage?) -> Void) {
+  guard let player = surface.player, let asset = player.currentItem?.asset else {
+    return reply(nil)
+  }
+  let size = surface.bounds.size
+  let frames = AVAssetImageGenerator(asset: asset)
+  frames.appliesPreferredTrackTransform = true
+  frames.generateCGImageAsynchronously(for: player.currentTime()) { frame, _, _ in
+    Task { @MainActor in reply(frame.map { NSImage(cgImage: $0, size: size) }) }
+  }
+}
+```
+
+Exact stretches the image over the view, so add the bars yourself if the video
+has another shape. After two seconds Exact takes the picture without the frame.
 
 ### Put the AirPlay button beside a player
 

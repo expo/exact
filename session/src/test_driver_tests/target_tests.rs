@@ -641,3 +641,66 @@ fn a_step_can_belong_to_one_platform() {
     };
     assert!(finding.message.starts_with("macos: ") && finding.message.contains("openBrwser"));
 }
+
+#[test]
+fn a_phone_refuses_a_system_screen_that_a_reply_opens() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::create_dir_all(dir.0.join("modules/places")).unwrap();
+    for (name, text) in [
+        (
+            "app.json",
+            r#"{"app":{"id":"example.places","name":"Places"},"packages":["local/places"]}"#,
+        ),
+        (
+            "modules/places/module.contract",
+            "module:\n  async prepare() -> string\n  present choose() -> string\n",
+        ),
+        (
+            "app.contract",
+            r#"use prepare, choose from "local/places"
+component App:
+  mutation ready as shape string then open
+  mutation place as shape string
+  action open(_: string):
+    send place = choose()
+  action press:
+    send place = choose()
+  action start:
+    send ready = prepare()
+  view:
+    column:
+      button "Choose" press=press testId="choose"
+      button "Prepare" press=start testId="prepare"
+      text (match failure(place) { case some(f) => f.message, case none => place ?? "none" }) testId="place"
+"#,
+        ),
+        (
+            "app.test.contract",
+            r#"test "press":
+  answer call "choose" with "Home"
+  tap "choose"
+  expect text "place" == "Home"
+  expect no failures
+
+test "reply":
+  answer call "prepare" with "ok"
+  answer call "choose" with "Home"
+  tap "prepare"
+  expect text "place" == "Home"
+"#,
+        ),
+    ] {
+        std::fs::write(dir.0.join(name), text).unwrap();
+    }
+    for target in ["ios", "macos", "android"] {
+        let failed = failures(&on(&dir, None, &[target]));
+        assert_eq!(failed[0], ("press".into(), vec![]), "{target}");
+        let why = &failed[1].1[0];
+        assert!(
+            why.contains("Presentation needs a foreground user action"),
+            "{target}: {why}"
+        );
+    }
+    // A browser lets a page open one for a moment after the press.
+    assert_eq!(failed(&on(&dir, None, &["web"])), Vec::<String>::new());
+}

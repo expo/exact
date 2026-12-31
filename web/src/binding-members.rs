@@ -16,6 +16,7 @@ pub(super) struct Membership {
     pub visit: Option<(RegionsId, u64)>,
     pub arms: BTreeMap<String, Vec<Code>>,
     pub deeper: bool,
+    pub reads: crate::expr::RangeReads,
 }
 
 pub(super) fn visit_inputs(
@@ -252,7 +253,14 @@ pub(super) fn tree(
                 arms.push(None);
                 continue;
             }
-            let inner = scope.clone().in_arm(plan, arm);
+            let mut inner = scope.clone().in_arm(plan, arm);
+            if region.kind == RegionKind::Each
+                && scope.flat
+                && !plan.facts.development
+                && !plan.facts.test_hooks
+            {
+                inner.range_reads = Some(membership.reads.clone());
+            }
             let start = membership.codes.len();
             let body = tree(plan, None, Some(arm), &inner, membership)?;
             if let Some(guard) = guard

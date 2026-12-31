@@ -162,6 +162,7 @@ struct MacPickerFocus {
 @inline(__always) func hideMacWindowIfKept(_ window: ExactWindow) -> Bool { false }
 @inline(__always) func clearMacReopen(_ window: ExactWindow) {}
 "#);
+    swift_sources!(swift; selected.ideal_window_size => [include_str!("../swift/WindowZoom.swift")]);
     let has_registry = selected.has_window_registry();
     swift_sources!(swift; has_registry && selected.named_windows => [r#"extension ExactWindow {
   override func close() {

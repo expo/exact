@@ -1151,6 +1151,29 @@ fn scroll_indicator_settings_select_the_native_writer() {
 }
 
 #[test]
+fn scroll_status_links_only_for_snapping_statuses() {
+    let source = include_str!("../../tests/accessibility/scroll-status.contract");
+    for (app, expected) in [
+        (source.to_owned(), true),
+        (source.replace("off", "polite"), false),
+        (source.replace(" scroll-snap-align=\"start\"", ""), false),
+        (source.replace(" role=\"status\"", ""), false),
+        (source.replace(" aria-live=\"off\"", ""), false),
+    ] {
+        let plan = contract::compile(&app).unwrap();
+        let mut out = String::new();
+        SwiftHooks {
+            snap: crate::selection::snap(&plan),
+            accessibility: crate::selection::accessibility(&plan),
+            owner: super::owner_policy(&plan),
+            ..Default::default()
+        }
+        .emit(&mut out);
+        assert_eq!(out.contains("UIScrollViewAccessibilityDelegate"), expected);
+    }
+}
+
+#[test]
 fn a_strip_without_a_listener_keeps_the_published_axis() {
     let plan = contract::compile(
         r#"component App

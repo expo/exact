@@ -348,7 +348,7 @@ resource list = messages("general") when account.state == "signed-in" as shape s
 
 Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
 
-A reset discards pending replies from the old client. A resource still waiting for an answer asks the new client again if it stays open, even if the first call was still queued. In a resource declared with `for`, one waiting item makes every item ask again. Pending mutations and pages of results fail without a retry. Calls outside the actor still deliver their replies.
+A reset discards pending replies from the old client. Every resource that stays open shows its `else` value and asks the new client again, also one whose answer had arrived or whose iterator had ended. Pending mutations fail without a retry. Calls outside the actor still deliver their replies.
 
 A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action. For a live list, `current(list)` stays false until the new client answers. In a resource declared with `for`, one active iterator makes the reset clear every item and ask for each again.
 

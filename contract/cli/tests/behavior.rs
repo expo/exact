@@ -431,7 +431,7 @@ fn the_scene_runner_needs_a_presenter_for_computed_outlines() {
 }
 
 #[test]
-fn apple_share_checks_each_literal_against_the_manifest_read_grants() {
+fn a_native_share_checks_each_literal_against_the_manifest_read_grants() {
     let dir = Folder::new();
     let entry = dir.join("app.contract");
     let source = r##"type Page = { canShareFiles: bool }
@@ -458,7 +458,7 @@ component App:
         contract::check_plan_target(&plan, host, Some(&map), &entry)
     };
     let read = "fs.read app:/data";
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android"] {
         check(source, read, host).unwrap();
         check(&direct, read, host).unwrap();
         for other in [
@@ -482,7 +482,6 @@ component App:
             assert!(errors[0].message.contains("fs.read"));
         }
     }
-    assert_eq!(check(&direct, read, "android").unwrap_err().len(), 2);
     let preview = r#"type Page = { canShareFiles: bool, platform: string }
 component App:
   resource page = exactPage() as shape Page
@@ -526,11 +525,7 @@ fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
     session.set_contract_overlay(path, source);
     let paths = ["\"app:/data/", "\"app:/cache/", "`app:/data/"];
     for host in ["ios", "macos", "android"] {
-        let words = if host == "android" {
-            ["cannot share files yet", "canShareFiles", "`text=`"]
-        } else {
-            ["fs.read app:/data", "app.json", "`text=`"]
-        };
+        let words = ["fs.read app:/data", "app.json", "`text=`"];
         let errors = session
             .check_target(path, Some(host), &mut Default::default())
             .err()

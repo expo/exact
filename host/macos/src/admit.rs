@@ -157,7 +157,7 @@ pub(crate) fn collection_product(
         (selected.webview, "embedded pages"),
         (selected.video, "video"),
         (selected.audio, "audio"),
-        (selected.menus, "menus"),
+        (selected.menus, "menus and keyboard shortcuts"),
         (
             selected.reads_window_geometry(plan) || selected.reads_window_preferences(),
             "viewport reads other than size, orientation and Liquid Glass availability",
