@@ -527,6 +527,9 @@ than the beta still needs that reason answered.
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
 
+- **Layout drags on Windows** (owner waiver, LLP 1271.005 D15). `pan`, `panrelease` and
+  `pancancel` follow the mouse. Gesture programs and `-exact-pan-start` stay refused there.
+
 - **Web exits and layout transitions** (LLP 1172.012 E4). The owner waiver of
   2026-12-23 releases finite web exits, including keyed rows, routed pages
   and embedded views, and `-exact-layout-transition` on ordinary web elements.

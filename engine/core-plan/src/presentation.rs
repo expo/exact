@@ -1106,6 +1106,12 @@ pub fn only_fits_document(plan: &Plan, node: &NodesRow) -> bool {
     fits_document(plan, node) && crate::page_motion::only_keys(plan, node, [FRAME_SIZING])
 }
 
+/// Whether the dataset of `node` can say where its `pan` starts.
+#[cfg(not(exact_core_no_std))]
+pub fn starts_pan_at_side(plan: &Plan, node: &NodesRow) -> bool {
+    may_have_dataset_key(plan, node, "exact-pan-start")
+}
+
 /// A data value may spell the reserved key. Only fall back to the string pool
 /// when the other bindings make the dataset opaque.
 pub fn field_graphemes(plan: &Plan, node: &NodesRow) -> bool {
