@@ -432,6 +432,7 @@ pub(crate) fn call_form(
 pub(crate) struct Helpers {
     bits: u128,
     mapped: bool,
+    uncounted: bool,
 }
 
 impl Helpers {
@@ -474,6 +475,11 @@ impl Helpers {
         self.with(Helper::Range)
     }
 
+    pub(crate) fn with_uncounted_steps(mut self) -> Self {
+        self.uncounted = true;
+        self.with(Helper::ListSteps)
+    }
+
     pub(crate) fn has(self, helper: Helper) -> bool {
         self.bits & (1 << helper as u32) != 0
     }
@@ -482,6 +488,7 @@ impl Helpers {
         Self {
             bits: self.bits | other.bits,
             mapped: self.mapped || other.mapped,
+            uncounted: self.uncounted || other.uncounted,
         }
     }
 
@@ -539,6 +546,11 @@ impl Helpers {
                     definitions.push_str(range_source(self.mapped, limited));
                 }
                 RangeLimit => (),
+                ListSteps => definitions.push_str(&crate::control_emission::select_template(
+                    helper.source(),
+                    "uncounted",
+                    self.uncounted,
+                )),
                 EscapeHtml => definitions.push_str(&format!(
                     "const $htmlLimit={};{}",
                     exact_plan::strings::MAX_STRING,

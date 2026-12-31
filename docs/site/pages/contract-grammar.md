@@ -1545,11 +1545,13 @@ video clip.url -exact-video-start="best" autoplay=true muted=true playsinline=tr
 
 The player can still switch down on a slow connection. Omit the attribute to let the player choose the start. `exact check web` and `exact check windows` refuse it. On the web, a browser that plays HLS itself chooses the rendition and gives a page no way to set it. Safari and Chrome play HLS, and Firefox does not.
 
-On Android, use an HTTPS `.m3u8` master with up to eight renditions on the same server. Each needs a `RESOLUTION`. For example, with 180p, 360p and 540p versions of a landscape clip, a 640 × 360 pixel box starts at 360p. The player can switch above or below that size later. On a metered connection Android keeps the ordinary start. On an unmetered connection the app reads the master before playback. If the order changes, it serves the master once on loopback. The player still fetches the media from the original server.
+On Android, use a simple HTTPS `.m3u8` master with up to eight renditions on the same server, each with `RESOLUTION` and `BANDWIDTH`. On unmetered connections the app serves the player a local copy of the master with only the renditions that fit, or the smallest if none fits. For example, a 200-pixel-wide box with `object-fit="contain"` keeps only 180p from a landscape clip offered at 180p, 360p, 540p and 1080p. Enlarge the box to 1920 × 1080 and the player reopens the clip at the current position with all four choices. The player fetches the media directly from the server. Metered connections keep the ordinary player behavior.
 
-On Linux, use an https `.m3u8` address, as a literal or [from data](platforms/linux.md#play-a-feed). The player reads the master once and starts at the largest `RESOLUTION` that fits the box in screen pixels, or at the smallest if none fits. Separate audio groups, encrypted streams and media on other servers work too. The size of the box affects the first choice only, and a metered connection keeps the ordinary start. [Play a video](platforms/linux.md#play-a-stream) on Linux lists what the app needs.
+Later clips in the same Android session use the transfer rate estimated while earlier clips buffered. A slow transfer can start the next clip at 180p even in the larger box. The player can still switch up. Supply `AVERAGE-BANDWIDTH` to use the average rate for this choice. Otherwise the app uses `BANDWIDTH`. Other downloads by the app during buffering can raise the estimate.
 
-In standalone iOS and macOS apps, give each clip in a feed the same `-exact-video-start="best"` preference. The first clip starts with the sharpest rendition that fits. Later clips also use recent transfer rates from that session. For example, after a transfer at 4 Mbit/s, the player can start at 360p (0.9 Mbit/s) even in a box that fits 1080p (6 Mbit/s). A faster transfer can bring the next start back to 1080p. Clips prepared before the measurement keep their original choice.
+On Linux, use an https `.m3u8` address, as a literal or [from data](platforms/linux.md#play-a-feed). The player reads the master once and starts at the largest `RESOLUTION` that fits the box in screen pixels, or at the smallest if none fits. Separate audio groups, encrypted streams and media on other servers work too. A metered connection keeps the ordinary start. [Play a video](platforms/linux.md#play-a-stream) on Linux lists what the app needs.
+
+On Linux and in standalone iOS and macOS apps, give each clip in a feed the same `-exact-video-start="best"` preference. The first clip starts with the sharpest rendition that fits. Later clips also use recent transfer rates, from the same window on Linux and from the same session on iOS and macOS. For example, after a transfer at 4 Mbit/s, the player can start at 360p (0.9 Mbit/s) even in a box that fits 1080p (6 Mbit/s). A faster transfer can bring the next start back to 1080p. Clips prepared before the measurement keep their original choice.
 
 The Apple player also uses the inline picture size as a preferred limit during playback. Use this preference with a simple `.m3u8` playlist for an unencrypted recording. Before playback, the app reads the master and up to eight media playlists on the same server to check for encryption. That can add a round trip before the first frame. Files, live or protected streams, separate audio groups, and expensive or constrained connections keep the ordinary start. External playback uses the original URL.
 
@@ -2272,7 +2274,7 @@ component App
 | `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, and on Linux also when a link of the page that is still there takes the place of the new one, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
 | `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. A web page follows the link without waiting for the action. A message can stay, as below. |
 
-Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. All three platforms leave the other fields empty.
+Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. For these documents, `navigationType` tells a link from a [form](#know-when-a-form-in-a-message-is-sent). On a web page, all three platforms leave `navigationType` empty.
 
 To keep a message visible on Android, iOS, macOS, Windows and Linux, give its `iframe` a `navigate=` action. The frame blocks the load before the action runs. Use `e.destination` to decide which links to open in the browser.
 
@@ -2285,7 +2287,7 @@ component App
     iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" height=200 navigate=follow
 ```
 
-On Android, Windows and Linux, the message reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a relative path has no public destination. The message blocks those links, automatic refreshes, forms and embedded frames, so none of them sends a request.
+On Android, Windows and Linux, the message reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a relative path has no public destination. The message blocks those links, automatic refreshes, forms and embedded frames, so none of them sends a request. Windows and Linux [report a form](#know-when-a-form-in-a-message-is-sent), and Android does not.
 
 No external page loads in the frame, so there is no server redirect to report. Use `openURL` to leave the app or change `src` to show another message. On Android, a `navigate(id, url)` command fails with `NotSupportedError`.
 
@@ -2408,7 +2410,9 @@ component App
     iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" navigate=follow
 ```
 
-On iOS and macOS, `e.navigationType` is `"push"` for a link and `"form"` for a submitted form. With either sandbox setting, tapping or clicking **Send** below shows `https://example.com/send` and leaves the message in place. The frame sends no request. The action gets the HTTP or HTTPS address of the form or its submit button, without any field values. The form must target the same frame. With `sandbox="allow-scripts"`, Return alone does not count as a tap or click. A form that cancels submission in `onsubmit` gives no report. Check the type before opening a link in the browser.
+#### Know when a form in a message is sent
+
+On iOS, macOS, Windows and Linux, `e.navigationType` is `"push"` for a link and `"form"` for a submitted form. With either sandbox setting, tapping or clicking **Send** below shows `https://example.com/send` and leaves the message in place. The frame sends no request. The action gets the HTTP or HTTPS address of the form or its submit button, without any field values. A form that cancels submission in `onsubmit` gives no report. Check the type before opening a link in the browser.
 
 ```contract
 component App
@@ -2421,6 +2425,10 @@ component App
       iframe src="data:text/html,<form action='https://example.com/send'><input name='reply'><button>Send</button></form>" sandbox="" height=120 navigate=went
       text last
 ```
+
+On iOS and macOS, the form must target the same frame, and with `sandbox="allow-scripts"`, Return alone does not count as a tap or click. On Windows and Linux, a form with `target="_blank"` reports too, and so does Enter in a field. A handler that only stops propagation still allows the report. Use `event.preventDefault()` in the document’s `submit` handler to cancel the submission. In a script, use `requestSubmit()` to run that handler. Calling `form.submit()` skips it.
+
+#### Link to a place in a message
 
 A link inside the document, such as `<a href="#note">`, scrolls to the element with that `id`, and `<a href="#">` goes to the top. This needs no `navigate=` and no scripts. The document does not load again, and no event runs. On iOS, give the frame a `height`: a frame as high as its document does not move the page around it.
 
@@ -2588,7 +2596,7 @@ The fields of each record, in order, with each field's Contract type.
 | `PanEvent` | `dx: number`, `dy: number`, `clause: number` |
 | `WheelEvent` | `offsetX: number`, `offsetY: number`, `deltaX: number`, `deltaY: number`, `deltaMode: number` (0 pixels, 1 lines, 2 pages), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `phase: string`, `momentum: bool` |
 | `KeyboardEvent` | `key: string`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `code: string`, `repeat: bool`, `isComposing: bool` |
-| `InputEvent` | `value: string`, `checked: bool`, `selectionStart: number`, `selectionEnd: number`, `selectionDirection: string` (`"forward"`, `"backward"` or `"none"`), `inputType: string`, `data: string?`, `cancelable: bool`, `isComposing: bool` |
+| `InputEvent` | `value: string`, `checked: bool`, `selectionStart: number`, `selectionEnd: number`, `selectionDirection: string` (`"forward"`, `"backward"` or `"none"`), `inputType: string`, `data: string?`, `cancelable: bool`, `isComposing: bool`, `selectionAffinity: string` (`"upstream"`, `"downstream"` or `"automatic"`) |
 | `FocusEvent` | `target: string`, `relatedTarget: string?`, `within: bool` ([every host but Windows](#focus)) |
 | `CompositionEvent` | `data: string` (at the start, the selected text that the composition replaces; at the end, the committed text) |
 | `Selection` | `text: string`, `start: number`, `end: number`, `rects: Geometry[]` |
@@ -2726,11 +2734,16 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `blur()`, `blur(id)` | Removes focus. | All five. Windows accepts `blur()` without an argument. |
 | `selectText(id)` | Focuses a field and selects its text. | All five |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux, Windows. iOS refuses the direction. On iOS, Android and Windows, call `focus(id)` first. Windows requires an `input` or `textarea` in the app and leaves marked text alone. In a Windows password field, a selection expands to whole bullets. A caret inside a bullet moves to its start. |
+| `setSelectionRange(id, at, at, affinity="upstream")` | Places a caret in a `textarea`. At a soft wrap, `"upstream"` chooses the end of the previous line and `"downstream"` the start of the next. Omit `affinity` for automatic placement. | iOS and macOS. The web has no equivalent. |
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS, Linux |
 | `setRangeText(id, text[, start, end[, mode]])` | Focuses a field and [replaces a range of it](#replace-part-of-a-field). The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Android, Linux, Windows |
 | `removeAllRanges()` | Clears the text selected in the document. Fields keep theirs. On iOS, Canvas and Origin sessions do not support this command. | Web, iOS, macOS, Linux |
 
 In a list, the field of every row can have the same `id`. On the web, iOS, macOS and Android, a command from an action of a row then takes the field in that row. On Linux and Windows, give each field its own `id`, for example ``id=`note-${note.id}` ``.
+
+To restore the caret at the beginning of a wrapped word after closing an annotation, call `focus("note")` and then `setSelectionRange("note", start, start, affinity="downstream")`. To restore the side the person chose, save `e.selectionAffinity` from the text area's `selectionchange` handler along with `e.selectionStart`. On iOS, an `input` event always reports `"automatic"`. When the event reports `"automatic"`, omit the option. Omit the direction and use the same nonnegative UTF-16 offset twice.
+
+With `affinity`, the two numbers must match before conversion or clamping. If they differ at run time, even for `1.2` and `1.8`, `then=` reports `"unavailable"` before the host checks for marked text. A valid request during composition returns `"composing"`. Equal offsets follow the usual conversion for that host. Both discard the fractional part and clamp to the text length. For `-1`, iOS uses zero and macOS converts to an unsigned 32-bit value, placing the caret at the end.
 
 When the app changes the value of a focused field, the caret stays beside the text it was next to on the web, iOS and macOS, without `setSelectionRange`. On iOS and macOS, the call does nothing while the field holds typing that the app has not received yet, because its offsets are for an older text.
 

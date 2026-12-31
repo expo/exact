@@ -238,11 +238,6 @@ pub fn check_plan_target(
             return Err(vec![error]);
         }
     }
-    if map.is_none() && exact_core_plan::access_actions(plan) {
-        if let Some(error) = access_actions_refusal(target, Span::default()) {
-            return Err(vec![error]);
-        }
-    }
     if map.is_none() && exact_core_plan::declares_text_language(plan) {
         if let Some(error) = text_language_refusal(target, Span::default()) {
             return Err(vec![error]);
@@ -345,7 +340,8 @@ pub(crate) fn check_target(
     })
 }
 
-fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
+/// Whether a native view with this tag receives the named property.
+pub fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
     use exact_core_plan::BindingKey;
     use exact_plan::bytecode::stack::{Detail, StackTypes};
     plan.nodes.iter().any(|node| {

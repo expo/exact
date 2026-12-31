@@ -384,6 +384,14 @@ pub(super) fn open(
     if let Some(exit) = plan.facts.motion.closing_exit(site.0 as usize, exit) {
         attrs.push_str(&format!(" data-exact-exit=\"{exit}\""));
     }
+    if node.style.mask.has(StyleId::AnimationStartTime) {
+        let name = crate::animation_start::ATTRIBUTE;
+        // The style holds a single-precision number. The page writes the exact one.
+        let start = crate::mode::style(plan, &authored, StyleId::AnimationStartTime)
+            .and_then(|b| runner.view_value(node.id, b.expr)?.as_number())
+            .unwrap_or(f64::from(node.style.animation_start_time));
+        attrs.push_str(&format!(" {name}=\"{start}\""));
+    }
     if plan.facts.motion.scopes_drags(plan, site) {
         attrs.push_str(" data-exact-scope");
     }

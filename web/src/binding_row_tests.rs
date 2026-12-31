@@ -75,3 +75,54 @@ component App:
     let members = version_inputs(&plan, rows, &scope, Version::Membership(&view), false).unwrap();
     assert_eq!(members.values, view);
 }
+
+#[test]
+fn checking_for_none_needs_no_structural_comparison() {
+    let compiled = contract::compile(
+        r#"type Pick = { name: string }
+component App:
+  state first: Pick? = none
+  state second: Pick? = none
+  derive empty = first == none
+  derive present = second != none
+  derive same = first == second
+  action choose:
+    first = some(Pick(name="One"))
+    second = some(Pick(name="Two"))
+  view:
+    button `${empty} ${present} ${same}` press=choose
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |i: usize| crate::expr::expr(&plan, plan.derives[i].body).unwrap();
+    assert_eq!(read(0), "(s0===null)");
+    assert_eq!(read(1), "(s1!==null)");
+    assert!(read(2).contains("equal("));
+    let keys =
+        |i: usize| crate::derive::inputs(&plan, plan.derives[i].body, &Scope::default()).unwrap();
+    assert_eq!(keys(0), ["s0===null"]);
+    assert_eq!(keys(1), ["s1===null"]);
+    assert_eq!(keys(2), ["s0", "s1"]);
+    let scope = Scope::default();
+    let view = |ids: &[usize]| {
+        let reads = ids.iter().map(|&i| plan.derives[i].body).collect();
+        inputs(&plan, reads, &scope).unwrap()
+    };
+    assert_eq!(view(&[0, 1]), ["s0===null", "s1===null"]);
+    let both = view(&[0, 2, 1]);
+    assert_eq!(both, ["s0", "s1"]);
+    let guard = vec![plan.derives[0].body];
+    let covered = version_inputs(&plan, guard, &scope, Version::Membership(&both), false).unwrap();
+    assert_eq!(covered.values, ["s0"]);
+    plan.facts.derive_cache.set(true);
+    for id in 0..3 {
+        crate::derive::call(&plan, id, &scope).unwrap();
+        assert_eq!(
+            plan.facts.derive_functions.borrow()[&id]
+                .render_raw(id)
+                .contains("derived("),
+            id == 2
+        );
+    }
+}

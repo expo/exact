@@ -55,8 +55,8 @@ else if(changed)routeBlur.restore=null;
   /*refresh{*/forced.clear();/*}else{*//*}refresh*/
   /*gate-sweep{*/if(changed&&++passes>resources.length)throw Error('resource gate cycle');}while(changed);/*}else{*//*}gate-sweep*/
 }/*}else{*/function routeGates(){forced.clear();}/*}route-gates*//*}else{*//*}route-delivery*/
-/*native-pop{*/function routePop({key}){
-  const request=pending={key,visit:routeTop()};requests.set(key,request);
+/*native-pop{*/function routePop({key}/*pending-panes{*/,panes/*}else{*//*}pending-panes*/){
+  const request=pending={key,visit:routeTop()/*pending-panes{*/,panes/*}else{*//*}pending-panes*/};requests.set(key,request);
   const release=()=>{if(pending===request)pending=null;if(requests.get(key)===request)requests.delete(key);};
   try{
     const result=navigation.traverseTo(key);
@@ -92,7 +92,7 @@ else if(changed)routeBlur.restore=null;
   if(request){
     requests.delete(key);if(active)pending=null;
     const top=routeTop(),target=active&&top!==request.visit&&routeTarget(top);
-    if(target){routePop(target);return;}
+    if(target){routePop(target/*pending-panes{*/,request.panes/*}else{*//*}pending-panes*/);return;}
     const url=top[2]!==routeAddress()&&top[2];
     if(url&&!active){
       publishing++;
@@ -131,6 +131,12 @@ else if(changed)routeBlur.restore=null;
     },true);/*}else{*//*}slide*/
   }
   routeRestore(/*continuation{*//*route-scroll{*/previous===routeTop(),/*}else{*//*}route-scroll*//*}else{*//*}continuation*//*native-pop{*/request/*}else{*//*}native-pop*/);
+  /*native-pop{*//*pending-panes{*/
+  if(active&&request){
+    backFrame=routeScrollEpoch;
+    if(request.panes?.has(routeTop()))movedPanes=request.panes;
+  }
+  /*}else{*//*}pending-panes*//*}else{*//*}native-pop*/
 });
 addEventListener('pageshow',({persisted})=>{
   if(persisted){record=null;/*startup{*/if(adoption)return;/*}else{*//*}startup*//*native-pop{*/pending=null;requests.clear();/*owner-kept{*//*}else{*//*recent-push{*/recentPush=null;/*}else{*//*}recent-push*//*}owner-kept*//*}else{*//*}native-pop*//*guards{*/routeFencePoll();/*}else{*//*}guards*//*route-scroll{*/routeScrollRestore(true);/*}else{*//*}route-scroll*/}

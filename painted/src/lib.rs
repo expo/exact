@@ -45,7 +45,9 @@ pub struct Picture {
     pub source: String,
     /// `ImageStyle`'s fit: 0 when unsaid, else CSS `object-fit` in the kernel's order from 1.
     pub fit: u32,
-    pub tinted: bool,
+    /// The light and dark colour of `-exact-tint-color`, if the image has one. It is drawn wherever the
+    /// picture is, as opaque as the picture is there.
+    pub tint: Option<[u32; 2]>,
     /// The edges that the picture is painted beyond.
     pub extend: u32,
 }
@@ -64,6 +66,9 @@ pub struct Vector {
 /// a platform colour (2), then its light and dark forms.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VectorPart {
+    pub node: u32,
+    pub parent: Option<u32>,
+    /// The element's place in the app, which every item of a loop shares.
     pub site: u32,
     /// The value of `currentColor`.
     pub current: [u32; 3],
@@ -128,6 +133,8 @@ pub struct Drawing {
     pub node: u32,
     pub rectangle: Frame,
     pub paint: Option<Paint>,
+    /// The `KernelBorderStyle` of each dashed or dotted side: a byte each, the top one in the lowest, then
+    /// clockwise.
     pub patterns: u32,
     pub decor: Option<Box<Decor>>,
     pub text: Option<String>,
@@ -385,7 +392,10 @@ impl Accum<'_> {
             node,
             rectangle,
             paint: s.row::<Paint>(node).map(|(r, _)| *r),
-            patterns: s.row::<BorderPattern>(node).map_or(0, |(r, _)| r.styles),
+            patterns: s.row::<BorderPattern>(node).map_or(0, |(r, _)| {
+                // The bits above the four sides mark the accent colour.
+                r.styles & ((1 << BorderPattern::ACCENT_SHIFT) - 1)
+            }),
             decor: decor(s, node).map(Box::new),
             text,
             glyphs,
@@ -608,7 +618,7 @@ fn picture(s: &Snapshot, node: u32) -> Option<Picture> {
         kind: row.kind,
         source: source.clone(),
         fit: style.fit,
-        tinted: style.tint != 0,
+        tint: (style.tint != 0).then_some([style.light, style.dark]),
         extend: style.extend,
     })
 }
@@ -630,6 +640,8 @@ fn vector(s: &Snapshot, node: u32, kind: Kind) -> Option<Vector> {
     while let Some(node) = left.pop() {
         let rows = s.row::<exact_scene::VectorPaint>(node);
         parts.extend(rows.map(|(row, shape)| VectorPart {
+            node,
+            parent: s.parent(node),
             site: row.site,
             current: [row.current, row.light, row.dark],
             fill: [row.fill, row.fill_light, row.fill_dark],

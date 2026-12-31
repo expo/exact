@@ -40,6 +40,7 @@ fn limits(source: &str, development: bool, cached: bool) -> (usize, usize) {
     let functions = emit_definitions(&plan);
     let helpers = plan.facts.expr_helpers.get();
     let helpers = helpers.definitions(&plan, development, true).unwrap();
+    assert!(!helpers.contains("$uncounted") && !helpers.contains("$free"));
     let script = format!(
         "const k='',$work={{derives:{{}}}};let s0=0;{}{}{}{helpers}{}{functions}\
         const accepts=size=>{{s0=size;try{{{reads}return true}}catch(error){{\
@@ -132,7 +133,10 @@ fn an_uncounted_read_does_not_hide_the_limit_from_the_page() {
         const big=n=>$derive(true,run=>derived('',[n],()=>$each(Array(n).fill(0),true,()=>true).length,0,run));
         const said=read=>{{try{{return read()}}catch(e){{return e.message.split(':')[0]}}}};
         for(const n of [65536,65537])console.log(said(()=>$uncounted(()=>big(n))),said(()=>big(n)),said(()=>$each([1],true,()=>true).length));"#,
-        crate::expr::Helper::ListSteps.source(),
+        crate::expr::Helpers::default()
+            .with_uncounted_steps()
+            .definitions(&Plan::new(&Default::default()), true, true)
+            .unwrap(),
         crate::bindings::EQUALITY,
         cache_runtime(false, false, false, false, true),
     );
@@ -365,7 +369,7 @@ if(held.some(m=>m.size))throw Error('retired key still retained');
     // Count a separate step table too, if one outlives the derive entry.
     let maps =
         "const maps=[];class Map extends globalThis.Map{constructor(){super();maps.push(this)}}";
-    let counter = crate::expr::Helper::ListSteps.source();
+    let counter = crate::tests::form(crate::expr::Helper::ListSteps.source(), &[]);
     let equality = crate::bindings::EQUALITY;
     let output = crate::tests::run_js(&format!(
         "{maps}{journal}{scopes}{retire}{runtime}{counter}{equality}{script}"

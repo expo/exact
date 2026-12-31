@@ -512,7 +512,8 @@ pub(super) fn compile_script_with_direct(
     if sources.is_empty() {
         return Err("Linux app.ts needs declared app sources".into());
     }
-    let declarations = contract::typescript_exporting(plan, None, native)?;
+    let mut declarations = contract::typescript_exporting(plan, None, native)?;
+    map.declare_stream_reads(plan, &mut declarations);
     let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
     compile(
         map.compiled_app_root(),
@@ -614,6 +615,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
     use exact_core_plan::{vocab::PropId, BindingKey};
     api::field_groups(plan)
         || api::keydown(plan)
+        || exact_core_plan::lists::uses_pins(plan)
         || plan.bindings.iter().any(|b| b.is_prop(PropId::TabIndex))
         || plan.reads_focus_pairs()
         || plan.reads_event_facts()

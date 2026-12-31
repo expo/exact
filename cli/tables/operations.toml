@@ -2727,11 +2727,14 @@ output = '''
 
 [[operation]]
 verb = "keys"
-summary = "Create a trust root and release keys."
-description = "Keep keys private outside the app. Back up root.pk8 offline. Ship only delivery.json."
+summary = "Create root and release keys."
+description = "Ship only delivery.json. Keep root.pk8 offline."
 handler = "crate::ops::signing::keys"
+flags = [
+  { name = "signed-head", help = "Static hosting, up to 30 days (default 24h)." },
+]
 hosts = []
-target = { name = "config", required = true, help = "Bootstrap JSON without root_text or root_version." }
+target = { name = "config", required = true, help = "JSON without root_text or root_version." }
 args = [
   { name = "out", type = "string", required = true, help = "New folder for unencrypted keys." },
 ]
@@ -2744,15 +2747,15 @@ output = '''{"type":"object","required":["bootstrap"],"properties":{"bootstrap":
 [[operation]]
 verb = "sign"
 summary = "Sign an update manifest offline."
-description = "Verify, reserve the sequence and write update.json beside the manifest."
+description = "Reserve the sequence. Write update.json beside the manifest."
 handler = "crate::ops::signing::sign"
 hosts = []
-target = { name = "manifest", required = true, help = "Unsigned manifest.json." }
+target = { name = "manifest", required = true, help = "manifest.json." }
 args = [
-  { name = "keys", type = "string", required = true, help = "Release folder from exact keys." },
+  { name = "keys", type = "string", required = true, help = "Release keys folder." },
   { name = "bootstrap", type = "path", required = true, help = "Bundled delivery.json." },
   { name = "sha256", type = "string", required = true, help = "Approved SHA-256 in lowercase hex." },
-  { name = "sequence", type = "integer", required = true, min = 1, max = 9223372036854775807, help = "Higher than the last signed sequence." },
+  { name = "sequence", type = "integer", required = true, min = 1, max = 9223372036854775807, help = "Above the last signed value." },
   { name = "commit", type = "string", required = true, help = "Source revision." },
 ]
 side_effects = ["writes-files"]
