@@ -277,8 +277,8 @@
            (sb1 (pv-w-list sb 4))
            (sb2 (pv-w-num sb1 (f64 (WORK_FAIL))))
            (sb3 (pv-w-num sb2 (f64 call-id)))
-           (sb4 (pv-w-str sb3 "E_OOM")))
-      (pv-w-str sb4 (cat "allocation failed in " label))))
+           (sb-4 (pv-w-str sb3 "E_OOM")))
+      (pv-w-str sb-4 (cat "allocation failed in " label))))
 
   ;; Returns (list body-str emitted-count vidx bufs slabs oom-call-ids)
   (def- emit-work-items ((ws (list WorkRec)) (sb strbuf) (vptr int) (emitted i64) (vidx i64)

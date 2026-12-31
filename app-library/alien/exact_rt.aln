@@ -376,8 +376,8 @@
            (sb1 (pv-w-list sb0 4))
            (sb2 (pv-w-num sb1 (f64 (WORK_FAIL))))
            (sb3 (pv-w-num sb2 (f64 call-id)))
-           (sb4 (pv-w-str sb3 code))
-           (sb5 (pv-w-str sb4 msg)))
+           (sb-4 (pv-w-str sb3 code))
+           (sb5 (pv-w-str sb-4 msg)))
       (push-simple-work rt (strbuf-to-str sb5))))
 
   (def enqueue-item ((rt Rt) (item RunItem)) -> Rt
@@ -875,8 +875,8 @@
                            (sb1 (pv-w-num sb0 (f64 (WORK_WS_CLOSE))))
                            (sb2 (pv-w-num sb1 (f64 ws-id)))
                            (sb3 (pv-w-num sb2 1000.0))
-                           (sb4 (pv-w-str sb3 "")))
-                      (push-simple-work rt1 (strbuf-to-str sb4))))))
+                           (sb-4 (pv-w-str sb3 "")))
+                      (push-simple-work rt1 (strbuf-to-str sb-4))))))
         (cancel-ws-owned rt2 (cdr ids)))))
 
   (def- clear-ws-recvers ((rt Rt) (sid i64) (ids (list i64))) -> Rt
@@ -971,8 +971,8 @@
              (sb1 (pv-w-num sb0 (f64 (WORK_FILE))))
              (sb2 (pv-w-num sb1 0.0))
              (sb3 (pv-w-num sb2 (f64 req-id)))
-             (sb4 (pv-w-num sb3 (f64 (FILE_WATCH_STOP))))
-             (sb5 (pv-w-str sb4 ""))
+             (sb-4 (pv-w-num sb3 (f64 (FILE_WATCH_STOP))))
+             (sb5 (pv-w-str sb-4 ""))
              (sb6 (pv-w-none sb5))
              (sb7 (pv-w-num sb6 (f64 wid))))
         (cancel-watches (push-simple-work rt2 (strbuf-to-str sb7)) (cdr ids)))))
