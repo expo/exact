@@ -1060,12 +1060,23 @@ type Reply = {
 
 api store:
   url "https://api.example.com"
+  refusal "error"
   source items() -> Item[]:
     get "/items"
     pointer "/data"
   source add(name: string) -> Reply:
     post "/items"
     body json
+
+fn why(failure: Failure?) -> string = match failure {
+  case none => "",
+  case some(f) => match f.code {
+    case "offline" => "No connection to the server. Check your network and try again.",
+    case "timeout" => "The server took too long to answer. Try again.",
+    case "not_available" => "This is not available right now.",
+    case _ => f.reason != "" ? `The server refused this (${f.reason}).` : `This did not work (${f.code}). Try again later.`,
+  },
+}
 
 component App:
   state name = ""
@@ -1083,16 +1094,18 @@ component App:
       input(value=name, input=edit, aria-label="Name")
       button(failed(added) ? "Try again" : "Add", press=save, disabled=pending(added))
       if failed(added):
-        text("We could not confirm that this was saved.", role="alert", aria-live="assertive")
+        text(`We could not confirm that this was saved. ${why(failure(added))}`, role="alert", aria-live="assertive")
       if current(items):
         for i in items key=i.id:
           text(i.name)
       elif pending(items):
         text("Loading…")
       if failed(items):
-        text("Could not load the items.")
+        text(`Could not load the items. ${why(failure(items))}`)
         button("Load again", press=reload)
 ```
+
+Copy `why` into your app, and add a `case` for each code that your server sends. `failed(added)` alone does not say whether the network or the server is at fault, so one sentence for every failure hides the reason from the person and from you. `refusal "error"` makes the server's own code, as in `{"error":"not_available"}`, the `code` and the `reason`. Exact has [six codes of its own](#limit-how-long-a-request-may-take).
 
 A write can get no answer, for example without a connection. `failed(added)` is then true until the next send, and [the action in a mutation's `then`](#send-a-mutation) does not run. Show success only from a reply, and leave the button usable so that a person can send the write again.
 

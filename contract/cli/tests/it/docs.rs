@@ -1149,3 +1149,38 @@ fn the_member_guide_forgets_the_member_and_leads_a_newcomer_to_a_page() {
     app.advance(10.).unwrap();
     assert_eq!(page(&app), [false, false, true]);
 }
+
+#[test]
+fn the_first_example_of_a_failure_says_why() {
+    use crate::exact_runner::{FailureKind, Outcome};
+    let failed = |kind| Outcome::Failed {
+        kind,
+        message: String::new(),
+    };
+    for (outcome, says) in [
+        (failed(FailureKind::Network), "No connection to the server."),
+        (failed(FailureKind::Timeout), "The server took too long"),
+        (
+            reply(409, r#"{"error":"not_available"}"#),
+            "This is not available right now.",
+        ),
+        (
+            reply(403, r#"{"error":"not_yours"}"#),
+            "The server refused this (not_yours).",
+        ),
+        (reply(200, "[]"), "This did not work (shape)."),
+        (reply(500, ""), "This did not work (error)."),
+    ] {
+        let mut app = boot_guide(&guide_app(
+            "contract.md",
+            "mutation added as shape Reply refreshes items",
+        ));
+        let items = request(&mut app).ticket;
+        app.fulfill(items, reply(200, r#"{"data":[]}"#)).unwrap();
+        app.act("save", vec![]).unwrap();
+        let saving = request(&mut app).ticket;
+        app.fulfill(saving, outcome).unwrap();
+        let tree = crate::exact_runner::agent::tree(&app);
+        assert!(tree.contains(says), "{says}: {tree}");
+    }
+}
