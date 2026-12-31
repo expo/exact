@@ -259,7 +259,12 @@ fn verify_queries(
 pub(super) fn package_for<const MOTION: bool>(
     provider: api::Provider,
 ) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg_attr(not(feature = "login-item"), allow(unused_mut))]
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(feature = "login-item")]
+    if crate::providers::login::starts(&args) {
+        args.remove(0);
+    }
     let (entry, args) = LaunchUrl::split(&args)?;
     if args.len() == 1 && args[0] == "--protocol" {
         print_protocol(provider);

@@ -20,6 +20,8 @@ struct Sources {
     image: bool,
     /// The app pastes a picture, which takes the sanitizer too.
     paste: bool,
+    /// The app's id and name.
+    app: (String, String),
     stage: Stage,
 }
 
@@ -49,6 +51,7 @@ impl Sources {
             let file = match schema.package_id.as_str() {
                 local::NOTIFICATIONS => REMINDERS,
                 local::local_network::PACKAGE_ID => NEARBY,
+                local::login_item::PACKAGE_ID => LOGIN,
                 _ => READER,
             };
             out.stage.files.insert(
@@ -84,7 +87,8 @@ impl Sources {
     }
 
     fn verified(root: &Path, plan: &Plan, app: &api::App) -> Result<(Self, [u8; 32]), String> {
-        let sources = Self::collect(root, plan)?;
+        let mut sources = Self::collect(root, plan)?;
+        sources.app = (app.id.clone(), app.name.clone());
         let input = sources.identity();
         if api::providers::input(app) != Some(input) {
             return Err("Linux provider inputs changed during the build".into());
@@ -108,6 +112,11 @@ impl Sources {
                 NEARBY,
                 local::local_network::PACKAGE_ID,
                 "src/providers/nearby.rs",
+            ),
+            (
+                LOGIN,
+                local::login_item::PACKAGE_ID,
+                "src/providers/login.rs",
             ),
         ] {
             if self.stage.files.contains_key(file) {
@@ -164,6 +173,12 @@ impl Sources {
                 "exact_linux::providers::Package::nearby_services(include_bytes!(\"nearby.json\"))?,\n",
             );
         }
+        if self.stage.files.contains_key(LOGIN) {
+            let (id, name) = &self.app;
+            packages.push_str(&format!(
+                "exact_linux::providers::Package::login_item(include_bytes!(\"login.json\"), {id:?}, {name:?})?,\n",
+            ));
+        }
         if reminders {
             packages.push_str("reminders,");
         }
@@ -202,6 +217,7 @@ impl Sources {
 const REMINDERS: &str = "src/reminders.json";
 const READER: &str = "src/clipboard.json";
 const NEARBY: &str = "src/nearby.json";
+const LOGIN: &str = "src/login.json";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 const IMAGE: &str = "src/desktop/clipboard_read/image.rs";
 const PASTE: &str = "src/desktop/clipboard_read/paste.rs";
@@ -1012,6 +1028,38 @@ fn an_app_links_the_search_for_nearby_services() {
     binds_installed_source(&mut sources, root, id, source);
 }
 
+/// The app of the guide, and one that also has reminders.
+#[test]
+fn an_app_links_the_login_item() {
+    let guide = include_str!("../../../../docs/site/pages/platforms/linux.md");
+    let section = guide.split_once("\n## Open at login\n").unwrap().1;
+    let example = section.split_once("```contract\n").unwrap().1;
+    let menu = example.split_once("```").unwrap().0;
+    let reminders = menu
+        .replace(
+            "component App:",
+            "use cancelLocal from \"@exact/notifications\"\ncomponent App:",
+        )
+        .replace("    focus()", "    focus()\n    cancelLocal(id=\"one\")");
+    for (source, service) in [(menu, "desktop\""), (&*reminders, "\"notifications\"")] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("app.json"), r#"{"app":{"id":"org.example.tray","name":"My \"tray\""},"packages":["@exact/login-item","@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
+        fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = super::compile(root, false, None).unwrap();
+        let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+        let (features, _) = linked(&sources, &app, &plan);
+        assert!(features.contains(service), "{features}");
+        assert!(features.contains("\"login-item") && features.contains("\"tray"));
+        sources.main(b"");
+        let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+        let package = r#"Package::login_item(include_bytes!("login.json"), "org.example.tray", "My \"tray\"")?"#;
+        assert!(main.contains(package), "{main}");
+        let id = local::login_item::PACKAGE_ID;
+        binds_installed_source(&mut sources, root, id, "src/providers/login.rs");
+    }
+}
+
 pub(super) fn camera(root: &Path, plan: &Plan, app: &api::App) -> Result<bool, String> {
     let (sources, _) = Sources::verified(root, plan, app)?;
     Ok(sources.camera)
@@ -1114,6 +1162,9 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     }
     if sources.stage.files.contains_key(NEARBY) {
         features.push_str(r#"", "nearby"#);
+    }
+    if sources.stage.files.contains_key(LOGIN) {
+        features.push_str(r#"", "login-item"#);
     }
     let menus = collection && api::menus(plan);
     if api::context_menus(plan) || menus {
