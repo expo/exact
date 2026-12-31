@@ -119,11 +119,41 @@ pub struct Moved {
     pub fill: u32,
 }
 
+/// The letters in Android's fonts and the app's that the new lines of a revision have, each once.
+pub fn lent(revision: &Revision) -> Vec<LetterKey> {
+    let mut wanted = vec![];
+    for row in &revision.glyph_lines {
+        let start = row.wire_offset as usize;
+        let wire = revision.utf8.get(start..start + row.wire_count as usize);
+        let wire = wire.and_then(|wire| std::str::from_utf8(wire).ok());
+        let Some(wire) = wire.filter(|wire| !wire.is_empty()) else {
+            continue;
+        };
+        let lent = |face| Face::of(face).platform().is_some();
+        let mut any = false;
+        // Applying the scene reports lines that cannot be read.
+        let _ = exgl::visit_run_fonts_base64(wire, |face, _| any |= lent(face));
+        let Some(text) = any.then(|| exgl::decode_base64(wire).ok()).flatten() else {
+            continue;
+        };
+        let runs = text.lines.iter().flat_map(|line| &line.runs);
+        for run in runs.filter(|run| lent(run.face_index)) {
+            let (face, size) = (run.face_index, run.size_bits);
+            let glyphs = run.glyphs.iter().map(|glyph| glyph.gid);
+            wanted.extend(glyphs.map(|glyph| LetterKey { face, size, glyph }));
+        }
+    }
+    let mut seen = QuickSet::default();
+    wanted.retain(|key| seen.insert(*key));
+    wanted
+}
+
 /// A whole scene and what the page shows of it, which a thread reads while the host takes the scene.
 pub struct First {
     scene: Snapshot,
     texts: Texts,
     page: Read,
+    pub letters: Vec<LetterKey>,
 }
 
 impl First {
@@ -132,7 +162,12 @@ impl First {
         let (mut scene, mut texts) = (Snapshot::default(), Texts::default());
         scene.apply(revision).ok()?;
         let page = texts.read(&scene, Part::default()).ok()?;
-        Some(Self { scene, texts, page })
+        Some(Self {
+            scene,
+            texts,
+            page,
+            letters: lent(revision),
+        })
     }
 }
 
@@ -154,6 +189,8 @@ pub struct View {
     fonts: QuickMap<u32, Option<Font>>,
     /// The app's own fonts by the names of their faces, and those that it does not have.
     own: HashMap<String, Option<Font>>,
+    /// The letters whose fonts the host is to give.
+    waits: Vec<LetterKey>,
     /// The letters that the host is to draw, and the one that it draws.
     wanted: Vec<LetterKey>,
     drawing: Option<LetterKey>,
@@ -206,6 +243,7 @@ impl View {
             faces: vec![],
             fonts: QuickMap::default(),
             own: HashMap::new(),
+            waits: vec![],
             wanted: vec![],
             drawing: None,
             scrolled: QuickMap::default(),
@@ -224,10 +262,10 @@ impl View {
         })
     }
 
-    /// The first of these faces that is in the app and that the host has not given.
-    pub fn face<'a>(&self, faces: impl IntoIterator<Item = &'a String>) -> Option<&'a String> {
-        let lacks = |face: &&String| Font::is_app(face) && !self.own.contains_key(*face);
-        faces.into_iter().find(lacks)
+    /// The face of a letter that waits for its font, which is in the app.
+    pub fn face(&self) -> Option<&String> {
+        let key = self.waits.first()?;
+        self.faces.get(Face::of(key.face).platform()? as usize)
     }
 
     /// Gives a font of the app, by the name of its face: its file, its number in it and its axes.
@@ -236,6 +274,8 @@ impl View {
         let font = font.unwrap_or_else(|| Err("the app has no such file".into()));
         let font = font.map_err(|why| self.say(format!("the font {face}: {why}")));
         self.own.insert(face, font.ok());
+        let waits = std::mem::take(&mut self.waits);
+        self.letters(waits);
     }
 
     /// Takes the engine's faces from now on.
@@ -244,35 +284,14 @@ impl View {
             self.fonts.clear();
             self.pictures.forget_letters();
             self.wanted.clear();
+            self.waits.clear();
         }
         self.faces = faces;
     }
 
-    /// Takes what the revision's new lines have in Android's fonts.
-    fn letters(&mut self, revision: &Revision) {
-        let mut wanted = vec![];
-        for row in &revision.glyph_lines {
-            let start = row.wire_offset as usize;
-            let wire = revision.utf8.get(start..start + row.wire_count as usize);
-            let wire = wire.and_then(|wire| std::str::from_utf8(wire).ok());
-            let Some(wire) = wire.filter(|wire| !wire.is_empty()) else {
-                continue;
-            };
-            let lent = |face| Face::of(face).platform().is_some();
-            let mut any = false;
-            // Applying the scene reports lines that cannot be read.
-            let _ = exgl::visit_run_fonts_base64(wire, |face, _| any |= lent(face));
-            let Some(text) = any.then(|| exgl::decode_base64(wire).ok()).flatten() else {
-                continue;
-            };
-            let runs = text.lines.iter().flat_map(|line| &line.runs);
-            for run in runs.filter(|run| lent(run.face_index)) {
-                let (face, size) = (run.face_index, run.size_bits);
-                let glyphs = run.glyphs.iter().map(|glyph| glyph.gid);
-                wanted.extend(glyphs.map(|glyph| LetterKey { face, size, glyph }));
-            }
-        }
-        for key in wanted {
+    /// Takes letters in Android's fonts and the app's.
+    fn letters(&mut self, letters: Vec<LetterKey>) {
+        for key in letters {
             if self.pictures.find_letter(&key).is_none() {
                 self.letter(key);
             }
@@ -285,6 +304,7 @@ impl View {
             let name = self.faces.get(face as usize);
             let font = match name.map(|name| (name, self.own.get(name))) {
                 Some((_, Some(own))) => own.clone(),
+                Some((name, None)) if Font::is_app(name) => return self.waits.push(key),
                 Some((name, None)) => Font::open(name).map_err(|why| self.say(why)).ok(),
                 None => {
                     self.say("a font without a name".into());
@@ -333,10 +353,14 @@ impl View {
         self.again();
     }
 
-    pub fn apply(&mut self, revision: &Revision, first: Option<First>) {
-        self.letters(revision);
+    /// Takes a revision, and the letters of its new lines that [`lent`] gives.
+    pub fn apply(&mut self, revision: &Revision, first: Option<First>, letters: Vec<LetterKey>) {
+        self.letters(letters);
         self.first = None;
-        if let Some(First { scene, texts, page }) = first {
+        if let Some(First {
+            scene, texts, page, ..
+        }) = first
+        {
             (self.scene, self.texts, self.first) = (scene, texts, Some(page));
         } else if let Err(why) = self.scene.apply(revision) {
             self.scene = Snapshot::default();
