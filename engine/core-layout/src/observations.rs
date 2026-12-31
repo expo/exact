@@ -375,8 +375,8 @@ impl CoreLayoutDriver {
             .filter(|m| m.kind.is_top_layer())
         {
             if let Some(viewport) = meta.viewport() {
-                let style = self.dialog_viewport(id, meta.root_space().unwrap_or_default());
-                self.job.txn_set_shared_style(viewport, style);
+                let size = self.dialog_size(id, meta.root_space().unwrap_or_default());
+                self.resize_viewport(viewport, size);
             }
             self.releafed.push(id);
         } else if changed_space {

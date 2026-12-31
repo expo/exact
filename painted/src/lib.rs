@@ -130,6 +130,8 @@ pub struct Drawing {
     pub node: u32,
     pub rectangle: Frame,
     pub paint: Option<Paint>,
+    /// The `KernelBorderStyle` of each dashed or dotted side: a byte each, the top one in the lowest, then
+    /// clockwise.
     pub patterns: u32,
     pub decor: Option<Box<Decor>>,
     pub text: Option<String>,
@@ -387,7 +389,10 @@ impl Accum<'_> {
             node,
             rectangle,
             paint: s.row::<Paint>(node).map(|(r, _)| *r),
-            patterns: s.row::<BorderPattern>(node).map_or(0, |(r, _)| r.styles),
+            patterns: s.row::<BorderPattern>(node).map_or(0, |(r, _)| {
+                // The bits above the four sides mark the accent colour.
+                r.styles & ((1 << BorderPattern::ACCENT_SHIFT) - 1)
+            }),
             decor: decor(s, node).map(Box::new),
             text,
             glyphs,

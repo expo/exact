@@ -203,6 +203,9 @@ pub struct MacosAppConfig {
     /// Custom URL schemes declared via `protocol_handlers` in `app.json` (`CFBundleURLTypes`).
     #[serde(default)]
     pub url_schemes: Vec<String>,
+    /// Primary macOS App Group identifier from `host.macos.appGroups[0]`, if declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_group: Option<String>,
 }
 
 // A client_mode list uses the first recognized preference.
@@ -451,6 +454,16 @@ impl MacosAppConfig {
             }
             w.background = win.get("background").map(window_background).transpose()?;
         }
+        config.app_group = macos
+            .get("appGroups")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|entry| {
+                entry
+                    .as_str()
+                    .or_else(|| entry.get("id").and_then(|id| id.as_str()))
+            })
+            .map(str::to_owned);
         config.validate()?;
         Ok(config)
     }
@@ -489,6 +502,7 @@ impl MacosAppConfig {
             prewarm_reader: false,
             explicit_otp_autofill: true,
             url_schemes: Vec::new(),
+            app_group: None,
         }
     }
 

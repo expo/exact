@@ -140,7 +140,7 @@ impl JsHttpTransport for Unsent {}
 
 struct Unkept;
 
-impl crate::capsec_secrets::SecretStore for Unkept {
+impl exact_service_secrets::SecretStore for Unkept {
     fn read(&self, _: &str) -> Result<Option<String>, String> {
         Err("a check reads no secret".into())
     }
@@ -358,7 +358,7 @@ impl IbexAppCarrier {
     /// its bytecode carries. Without a store, a module that carries those lines is refused.
     pub fn with_secret_store(
         mut self,
-        store: std::sync::Arc<dyn crate::capsec_secrets::SecretStore>,
+        store: std::sync::Arc<dyn exact_service_secrets::SecretStore>,
     ) -> Result<Self, String> {
         self.services.secrets = Some(crate::capsec_secrets::bind(store));
         self.install_services(None)?;

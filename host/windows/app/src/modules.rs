@@ -176,13 +176,11 @@ pub fn install_decoders(page: &mut Standard, names: &[&str]) {
     let (Some(artwork), Some(services)) = (&mut page.artwork, &page.modules) else {
         return;
     };
-    if artwork.folder.is_some() {
-        let mut decoders = Default::default();
-        services.add_decoders(&mut decoders, |slug| names.contains(&slug));
-        if !decoders.is_empty() {
-            let art = std::sync::Arc::make_mut(artwork);
-            art.decoders.get_or_insert_with(Default::default).0 = decoders;
-        }
+    let mut decoders = Default::default();
+    services.add_decoders(&mut decoders, |slug| names.contains(&slug));
+    if !decoders.is_empty() {
+        let art = std::sync::Arc::make_mut(artwork);
+        art.decoders.get_or_insert_with(Default::default).0 = decoders;
     }
 }
 

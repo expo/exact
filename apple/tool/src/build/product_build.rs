@@ -717,6 +717,15 @@ pub(super) fn link(
             ibex_carrier,
             app_code,
             app_code_loaded: app_code && simulator && development,
+            app_services: own.config.app_services.any(),
+            app_group: manifest
+                .json
+                .pointer("/host/ios/appGroups/0")
+                .and_then(|v| {
+                    v.as_str()
+                        .or_else(|| v.get("id").and_then(|id| id.as_str()))
+                })
+                .map(str::to_owned),
             secret_unlocks: own.config.app_secrets && own.packages.local_auth(),
             rust_queries: own.config.queries.is_some(),
             app_http,
@@ -1152,7 +1161,7 @@ pub(super) fn link(
             app_bytecode.as_deref(),
             own.packages.launches(),
         )?;
-        if app_http && !hooks.background_tasks.is_empty() {
+        if app_http && !hooks.background_tasks.is_empty() && hooks.ibex_carrier {
             header += http_links::WAKE_HTTP_HEADER;
             sources.swift(true, "background/WakeHTTP");
         }
@@ -1346,7 +1355,8 @@ pub(super) fn link(
                 || images::declared(&manifest)
                 || own.packages.writes_clipboard_image()
                 || selection::drag_assets(&plan)
-                || exact_module_schema::local::maps::has_layers(&plan),
+                || exact_module_schema::local::maps::has_layers(&plan)
+                || own.config.app_services.files,
         )?;
         given.omit_shader_sources(&bundle)?;
         haptics.stage(&bundle)?;

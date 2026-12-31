@@ -304,7 +304,7 @@ final class MacControlServer {
         host.snapshot.map { scene in
           scene.all.compactMap { id in
             let text = scene.text(id)
-            return text.isEmpty ? nil : text
+            return text.isEmpty || host.inClosedDialog(id) ? nil : text
           }
         } ?? []
       return [
