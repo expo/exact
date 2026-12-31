@@ -4,9 +4,12 @@
 use std::path::{Path, PathBuf};
 
 /// The folder for an installed app or development session below the Exact data root.
-#[inline]
+#[inline(always)]
 pub fn app_dir(root: &Path, id: &str, dev: bool) -> PathBuf {
-    root.join(if dev { "dev" } else { "apps" }).join(id)
+    let mut dir = root.to_path_buf();
+    dir.push(if dev { "dev" } else { "apps" });
+    dir.push(id);
+    dir
 }
 
 /// Exact's folder below the XDG directory named by `var`, or below `home` inside `$HOME`.
