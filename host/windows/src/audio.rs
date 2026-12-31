@@ -397,6 +397,24 @@ impl State {
         true
     }
 
+    /// A decoder can deliver its first frame inside Play or Resume.
+    /// Arm the callback first and release the lock before entering WinRT.
+    pub fn start<E>(
+        shared: &std::sync::Mutex<Self>,
+        load: u64,
+        resume: impl FnOnce() -> Result<(), E>,
+    ) -> Result<bool, E> {
+        {
+            let mut state = shared.lock().unwrap();
+            if state.load != load || state.finished || state.video && !state.validated {
+                return Ok(false);
+            }
+            state.running(load, true);
+        }
+        resume()?;
+        Ok(true)
+    }
+
     pub fn seeked(&mut self) {
         if self.timed && self.video {
             self.transitions.push_back(AudioEvent::Seeked);
@@ -506,7 +524,10 @@ impl State {
         }
     }
 
-    pub fn jump(&mut self, ticks: i64, stop: bool) {
+    pub fn part_jump(&mut self, ticks: i64, stop: bool, first: bool, seek: bool) {
+        if !first && seek {
+            self.seeked();
+        }
         self.seeks.epoch += 1;
         self.frames = 0;
         self.picture = None;
@@ -652,6 +673,8 @@ impl State {
         self.readers = None;
         if matches!(event, AudioEvent::Ended) {
             self.running(load, false);
+        } else if matches!(event, AudioEvent::Error) {
+            self.transitions.clear();
         }
         self.awaiting_frame = false;
         self.finished = true;

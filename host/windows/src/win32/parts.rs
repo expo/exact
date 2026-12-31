@@ -210,7 +210,7 @@ impl Parts {
                 if state.load != load {
                     return Ok(());
                 }
-                state.jump(at, stop);
+                state.part_jump(at, stop, first, seek.is_some());
                 drop(state);
                 self.clock = clock;
                 self.limit = 0;
@@ -222,11 +222,12 @@ impl Parts {
                 .SetDuration(&value.cast::<IReference<TimeSpan>>()?)?;
             self.limit = end;
         }
+        let mut resumed = false;
         if !self.resting {
             if paused && !self.paused {
                 self.clock.Pause()?;
             } else if !paused && (jump.is_some() || self.paused) {
-                self.clock.Resume()?;
+                resumed = State::start(shared, load, || self.clock.Resume())?;
             }
         }
         self.paused = paused;
@@ -235,11 +236,8 @@ impl Parts {
             state.joined = joined.is_some();
             state.resting = self.resting;
             state.boundaries += ends;
-            if seek.is_some() {
-                state.seeked();
-            }
-            let changed = state.running(load, !paused && !self.resting);
-            if changed || ends > 0 || jump.is_some() || state.ready() {
+            let stopped = (paused || self.resting) && state.running(load, false);
+            if resumed || stopped || ends > 0 || jump.is_some() || state.ready() {
                 drop(state);
                 wake();
             }

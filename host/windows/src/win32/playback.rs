@@ -422,14 +422,19 @@ impl Player {
             if paused {
                 self.player.Pause()?;
             } else if desired() == Some(settings) {
-                self.player.Play()?;
+                if !State::start(shared, self.load, || self.player.Play())? {
+                    return Ok(());
+                }
             } else {
                 return Ok(());
             }
             self.paused = paused;
-        }
-        if shared.lock().unwrap().running(self.load, !paused) {
-            wake();
+            if paused {
+                shared.lock().unwrap().running(self.load, false);
+            }
+            if self.reader.is_some() {
+                wake();
+            }
         }
         let target = shared.lock().unwrap().begin_seek(self.load);
         if let Some(ticks) = target {

@@ -861,14 +861,18 @@ fn packaged_video_refreshes_beside_a_picture_and_an_icon() {
     let mut app = launch(root.path(), Default::default(), plan, None, || {});
     let next = std::rc::Rc::new(std::cell::Cell::new(Some(0x0000ffff)));
     let frame = next.clone();
-    app.host.video_pictures_with(Box::new(move |key| {
-        (key == "assets/clip.mp4").then_some(())?;
-        Some(exact_linux::Picture {
-            width: 1,
-            height: 1,
-            pixels: vec![frame.take()?],
-        })
-    }));
+    let movie = |key: &str| key == "assets/clip.mp4";
+    app.host.video_pictures_with(
+        movie,
+        Box::new(move |key| {
+            assert!(movie(key));
+            Some(exact_linux::Picture {
+                width: 1,
+                height: 1,
+                pixels: vec![frame.take()?],
+            })
+        }),
+    );
     show(&mut app);
     assert_eq!(pixel(&app, 20, 20), 0xff);
     next.set(Some(0xff0000ff));
@@ -889,4 +893,14 @@ fn packaged_video_refreshes_beside_a_picture_and_an_icon() {
         app.host.text("events").as_deref(),
         Some("play playing 2.5 pause seeked")
     );
+
+    let idle = std::rc::Rc::new(std::cell::Cell::new(false));
+    let checking = idle.clone();
+    app.host.pictures_with(Box::new(move |key| {
+        assert!(!checking.get() || key != "assets/clip.mp4");
+        None
+    }));
+    idle.set(true);
+    app.host.video_pictures_with(movie, Box::new(|_| None));
+    show(&mut app);
 }

@@ -820,3 +820,89 @@ fn video_reports_one_start_pause_and_seek_on_the_current_load() {
     state.arrived(load);
     assert!(state.take_event(true).is_none());
 }
+
+fn opening_video() -> State {
+    let mut state = State::default();
+    state.video = true;
+    state.timed = true;
+    state.update(Some(&AudioTrack {
+        node: 4,
+        generation: 1,
+        source: "clip".into(),
+        paused: false,
+    }));
+    state
+}
+
+#[test]
+fn video_waits_for_validation_before_starting() {
+    let shared = std::sync::Mutex::new(opening_video());
+    let load = shared.lock().unwrap().load;
+    assert!(!State::start(&shared, load, || -> Result<(), ()> {
+        panic!("started before validation")
+    })
+    .unwrap());
+    let mut state = shared.lock().unwrap();
+    assert!(state.complete(load, AudioEvent::Error));
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Error)));
+}
+
+#[test]
+fn video_accepts_a_frame_inside_resume() {
+    let shared = std::sync::Mutex::new(opening_video());
+    let load = shared.lock().unwrap().load;
+    let resume = || {
+        State::start(&shared, load, || {
+            assert!(shared.lock().unwrap().playing(load, 0));
+            Ok::<_, ()>(())
+        })
+        .unwrap()
+    };
+    assert!(shared.lock().unwrap().validated(load));
+    assert!(resume());
+    let mut state = shared.lock().unwrap();
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Play)));
+    assert!(matches!(
+        state.take_event(true),
+        Some(AudioEvent::Playing(0.))
+    ));
+}
+
+#[test]
+fn only_a_seek_after_mount_reports_seeked_on_a_part() {
+    let mut state = opening_video();
+    let load = state.load;
+    state.validated(load);
+    state.part_jump(0, false, true, true);
+    state.running(load, true);
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Play)));
+    for at in [0, 25_000_000] {
+        state.part_jump(at, false, false, false);
+        assert!(!state.running(load, true));
+        assert!(matches!(
+            state.take_event(true),
+            Some(AudioEvent::TimeUpdate(_))
+        ));
+    }
+    state.part_jump(30_000_000, false, false, true);
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Seeked)));
+    state.part_jump(39_990_000, true, false, false);
+    state.running(load, false);
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Pause)));
+    state.part_jump(10_000_000, false, false, false);
+    state.running(load, true);
+    assert!(matches!(state.take_event(true), Some(AudioEvent::Play)));
+}
+
+#[test]
+fn failed_video_discards_undelivered_transitions() {
+    let mut state = opening_video();
+    let load = state.load;
+    state.validated(load);
+    state.running(load, true);
+    state.seeked();
+    state.minimized = true;
+    assert!(state.complete(load, AudioEvent::Error));
+    assert!(matches!(state.take_event(false), Some(AudioEvent::Error)));
+    assert!(state.take_event(true).is_none());
+}
