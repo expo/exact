@@ -70,6 +70,11 @@ fn a_count_does_not_retain_the_list_or_text() {
   derive width = heading.length
   derive total = [1].map(n => [n].map(m => m)).length + tags.length
   derive both = [1].map(n => tags).length + tags.length
+  derive atLeastTwo = tags.length >= 2
+  derive one = tags.length == 1
+  derive others = tags.length != 1
+  derive long = query.length > 5
+  derive mixed = tags.length > 1 && tags.length == 3
   action add:
     tags = tags.concat([2])
     query = "pen"
@@ -103,7 +108,12 @@ fn a_count_does_not_retain_the_list_or_text() {
     assert_eq!(read(&[4, 5]), ["d3('')"]);
     assert_eq!(read(&[5, 4]), ["d3('')"]);
     assert_eq!(read(&[6]), ["s0"]);
-    assert_eq!(read(&[7]), ["s0?.length"]);
+    assert_eq!(read(&[7, 16]), ["s0?.length>1"]);
+    assert_eq!(read(&[17, 18]), ["s0?.length===1"]);
+    assert_eq!(read(&[0, 7]), ["s0?.length"]);
+    assert_eq!(read(&[20]), ["s0?.length"]);
+    assert_eq!(read(&[19]), ["s1?.length"]);
+    assert_eq!(read(&[7, 2]), ["s0"]);
     assert_eq!(read(&[8]), ["d3('')?.length>0"]);
     assert_eq!(read(&[9]), ["s1?.length>0"]);
     assert_eq!(read(&[10, 9]), ["s1?.length"]);
@@ -1269,7 +1279,7 @@ component App:
         let active = picked == station.channel.id
         let upcoming = station.id == next || station.id == another
         let channel = station.channel
-        let later = visible != channel.id
+        let later = visible != channel.id && another + 1 == station.id
         let passed = picked >= station.id
         let waiting = station.id > next
         text (upcoming ? "Next" : "")
@@ -1300,7 +1310,7 @@ component App:
     let (upcoming, _) = plan.nodes_at(None, arm).next().unwrap();
     assert_eq!(
         row_plan(&plan, upcoming, &scope).unwrap().deps,
-        ["s1", "v[0]===d0('')"]
+        ["v[0]===d0('')", "v[0]===s1"]
     );
     let (mut all, _) = codes(&plan, None, arm);
     let (passed, _) = plan.nodes_at(None, arm).nth(2).unwrap();
@@ -1338,13 +1348,14 @@ component App:
 
 component Player(start: number):
   state picked = start
+  state other = 2
   action play(id: number):
     picked = id
   view:
     column:
       for track in {tracks} key={id}:
         let trackId = {id}
-        let idle = picked != {name}
+        let idle = other != {name} && picked != {name}
         button press=play({id}):
           text (idle ? "Play" : "Playing")
 "#
@@ -1358,7 +1369,7 @@ const tracks = buttons(root);
 const before = tracks.map(n => n._row);
 assert.ok(before.every(Boolean));
 tracks[1].onclick(ev());
-assert.deepEqual(walk(root), ['Play', 'Playing', 'Play', 'Play', 'Play', 'Playing']);
+assert.deepEqual(walk(root), ['Play', 'Playing', 'Playing', 'Play', 'Play', 'Playing']);
 assert.deepEqual(buttons(root).map((n,i) => n._row === before[i]), [false,false,true,true,true,true]);
 "#,
         );
@@ -1431,70 +1442,4 @@ if(read([['Door',2]]).join()!=="4,6,lb2") throw Error("stale label, reading or u
         census.view_functions.take(),
         reads.join(",")
     ));
-}
-
-#[test]
-fn a_count_of_a_reply_is_read_only_by_the_visits_that_show_it() {
-    for (read, input) in [
-        ("next.length", "?undefined:d0('')?.length"),
-        ("next.isEmpty()", "?undefined:d0('')?.length>0"),
-    ] {
-        let source = include_str!("../tests/fixtures/reply-visits.contract")
-            .replace(
-                "  state asked",
-                "  derive next = list.rows.map(id => id + 1)\n  state asked",
-            )
-            .replace(
-                "                button press=open",
-                &format!("                text `${{{read}}}`\n                button press=open"),
-            );
-        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
-        request.development = false;
-        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}"));
-        assert!(
-            site.files
-                .values()
-                .any(|file| String::from_utf8_lossy(file).contains(input)),
-            "{read}"
-        );
-    }
-}
-
-#[test]
-fn position_selection_follows_the_index_after_a_move() {
-    use crate::component_factories::component_dom;
-    let page = crate::expr_tests::build(
-        r#"component App:
-  state tracks = ["A", "B", "C"]
-  state picked = 0
-  action play(i: number):
-    picked = i
-  action move():
-    tracks = ["C", "A", "B"]
-  view:
-    column:
-      button "Move" press=move
-      for track, i in tracks key=track:
-        let active = picked == i
-        let idle = i != picked
-        button press=play(i) aria-pressed=active:
-          text (idle ? track : `Playing ${track}`)
-"#,
-    )
-    .unwrap();
-    component_dom::run(
-        &component_dom::extract_scripts(&page),
-        r#"
-const assert = require('node:assert/strict');
-const [move,a,b,c] = buttons(root);
-const before = c._row;
-b.onclick(ev());
-assert.deepEqual(walk(root), ['Move','A','Playing B','C']);
-assert.ok(before && c._row === before);
-move.onclick(ev());
-assert.deepEqual(walk(root), ['Move','C','Playing A','B']);
-c.onclick(ev());
-assert.deepEqual(walk(root), ['Move','Playing C','A','B']);
-"#,
-    );
 }

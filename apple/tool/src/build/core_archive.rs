@@ -175,6 +175,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             plan.ibex_carrier && plan.uikit.delivery_check,
             "exact_update_script",
         ),
+        (plan.uikit.simulator_saves, "exact_phone_saves"),
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
@@ -571,6 +572,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 /// `CoreArchivePlan` when AppKit needs to include it in host reuse.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
+    pub(super) simulator_saves: bool,
     pub(super) remote_tab_icons: bool,
     pub(super) tab_placement: bool,
     pub(super) tab_customization: bool,

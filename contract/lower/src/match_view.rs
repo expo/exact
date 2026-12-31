@@ -812,6 +812,8 @@ impl Lowerer<'_> {
                     true
                 } else if TEXT_CONTROL_INHERITED.contains(&attr.name.as_str()) {
                     is_text_or_control
+                } else if crate::drawn::CAPTION.contains(&attr.name.as_str()) {
+                    tag == "text" && parent_tag == Some("button")
                 } else {
                     false
                 };

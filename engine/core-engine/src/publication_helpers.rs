@@ -262,10 +262,15 @@ pub(super) fn header_flags<const SELECT: u32>(
     site: exact_core_plan::Site,
     row: &TextNode,
 ) -> u32 {
-    if SELECT & exact_core_plan::PROPERTY_WORDS != 0
+    let android = cfg!(exact_android_canvas);
+    if (android || SELECT & exact_core_plan::PROPERTY_WORDS != 0)
         && row.layout.is_some_and(|layout| layout.sticky_top_edge())
-        && site.declaration != exact_core_plan::lists::VIEW
-        && exact_core_plan::Site::section_header(plan, exact_plan::NodesId(site.declaration))
+        && (android
+            || site.declaration != exact_core_plan::lists::VIEW
+                && exact_core_plan::Site::section_header(
+                    plan,
+                    exact_plan::NodesId(site.declaration),
+                ))
     {
         exact_scene::flag::STICKYTOPHEADER
     } else {

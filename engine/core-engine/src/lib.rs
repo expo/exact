@@ -129,7 +129,7 @@ pub use host_commands::{
     scroll_delta, EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition,
     ShareRequest, TextRange, TextReplacement, NO_DOCUMENT_SCROLLER,
 };
-#[cfg(any(exact_geometry_observers, feature = "intersections"))]
+#[cfg(any(exact_geometry_observers, feature = "text-cuts"))]
 mod content_box;
 #[cfg(exact_live_reads)]
 mod feeds;
@@ -257,6 +257,8 @@ pub mod terminal_menus;
 mod terminal_motion;
 #[cfg(not(exact_core_no_std))]
 mod terminal_reload;
+#[cfg(feature = "text-cuts")]
+pub use content_box::Cuts;
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::CarryReport;
 #[cfg(feature = "intersections")]

@@ -189,21 +189,26 @@ fn loose_sticky(plan: &Plan, target: &str, reader: &str, uses: &mut Vec<(Admissi
             // Also for a value that only the running app knows.
             let may = |word: &str| {
                 let is = |s: &str| s.starts_with(word);
-                let not = |v: Value| v.as_number() != Some(0.) && !v.as_str().is_some_and(is);
+                let not = |v: Value| {
+                    !(word == "0" && v.as_number() == Some(0.) || v.as_str().is_some_and(is))
+                };
                 binding_closed_values(plan, &binding, |v| not(v).then_some(())).is_none()
             };
             match binding.style_id() {
                 Some(PositionType) => sticky = may("sticky").then_some(id),
                 Some(Top) => top = may("0"),
-                Some(Left | Right) => side = true,
-                Some(Bottom | MarginTop | MarginBottom) => other |= !may("0"),
+                Some(Left | Right) => side |= !may("auto"),
+                Some(Bottom) => other |= !may("auto"),
+                Some(MarginTop | MarginBottom) => other |= !may("0"),
                 _ => {}
             }
         }
         let Some(id) = sticky else { continue };
         let top = top && !side && !other;
         let held = match target {
-            "android" => false,
+            "android" => {
+                top && node.node_type != NodeType::ScrollView as u8 && node.node_type != List as u8
+            }
             // A search field at the top of a page has its own place in the bar.
             "ios" | "macos" if node.node_type == NodeType::TextInput as u8 => true,
             "ios" | "macos" => top && Site::section_header(plan, row),

@@ -10,16 +10,19 @@ let uniformLinkIsSteady = true
 /// For how many refreshes after a change UIKit still moves what is in a window, as when a bar comes in.
 let uniformSettling = 30
 /// What says that a window has other colours. Tiles are in sRGB here, whatever the display has.
-let uniformDisplayChange: Notification.Name? = nil
+let uniformDisplayChanges: [Notification.Name] = []
 
 extension UniformPages {
+  /// The renderer has the system's colours itself.
+  func readColours() {}
+
   /// Whether the renderer draws what this view shows. UIKit draws every other control itself.
   static func draws(_ view: UIView) -> Bool {
     #if VECTORS
       if view is SceneVectorView { return true }
     #endif
     return view is SceneBox || view is SceneScroll || view is SceneControl
-      || view is GlyphTextView || view is UILabel || view is UIImageView
+      || view is GlyphTextView || view is UILabel || view is UIImageView || isParagraph(view)
   }
 
   /// Whether this is the solid ground of a page. UIKit draws it too, under the renderer's layers,
@@ -207,3 +210,6 @@ final class UniformTextLayer: CALayer {
   }
   override func draw(in context: CGContext) { view?.drawSelection(in: context) }
 }
+
+// An app with text that can be selected links the concrete overload.
+@inline(__always) private func isParagraph<T: UIView>(_: T) -> Bool { false }

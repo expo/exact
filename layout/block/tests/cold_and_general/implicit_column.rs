@@ -2,8 +2,8 @@
 //! `grid-auto-columns` sizes. The boxes are Chromium's.
 use super::*;
 
-/// A grid or a flex container that only its cold path may answer.
-struct Cold(Box<dyn SolverFrame>);
+/// A grid or a flex container that only its cold path may answer, unless `.1` allows more.
+struct Cold(Box<dyn SolverFrame>, fn() -> bool);
 impl SolverFrame for Cold {
     fn prepare_for_pool(&mut self) -> bool {
         self.0.prepare_for_pool()
@@ -23,8 +23,9 @@ impl SolverFrame for Cold {
     fn allows_cold_inline_dispatch(&self) -> bool {
         self.0.allows_cold_inline_dispatch()
     }
-    fn step(&mut self, _: &mut StepContext<'_>, _: &mut Budget) -> FrameStep {
-        panic!("the general solver laid out a container")
+    fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
+        assert!((self.1)(), "the general solver laid out a container");
+        self.0.step(ctx, budget)
     }
 }
 
@@ -41,14 +42,14 @@ fn registry_with_cold_flex() -> SolverRegistry {
     let mut registry = registry();
     registry.flex = |solver, kind| {
         let frame = exact_layout_flex::flex_factory(solver, kind)?;
-        Ok(Box::new(Cold(frame)))
+        Ok(Box::new(Cold(frame, || false)))
     };
     registry
 }
 
 fn cold_grid(_: NodeKey, kind: &QuestionKind) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
     let frame = Box::new(exact_layout_grid::GridFrame::new(kind));
-    Ok(Box::new(Cold(frame)))
+    Ok(Box::new(Cold(frame, || false)))
 }
 
 /// Also every flex container and every block.
@@ -56,11 +57,11 @@ pub(super) fn assert_cold_with_blocks(root: &Node) {
     let mut registry = registry();
     registry.flex = |solver, kind| {
         let frame = exact_layout_flex::flex_factory(solver, kind)?;
-        Ok(Box::new(Cold(frame)))
+        Ok(Box::new(Cold(frame, || false)))
     };
     registry.block = |solver, kind| {
         let frame = exact_layout_block::block_factory_with_measured_leaves(solver, kind)?;
-        Ok(Box::new(Cold(frame)))
+        Ok(Box::new(Cold(frame, || false)))
     };
     assert_cold_in(root, registry);
 }
@@ -156,8 +157,7 @@ fn an_item_over_two_columns_adds_one_to_a_grid_without_a_template() {
     );
 }
 
-/// The pass that records a first layout, and an edit in the grid. As a grid of many items is left
-/// to the general solver then, so are the boxes around it.
+/// The pass that records a first layout, and an edit in the grid.
 #[test]
 fn a_grid_of_few_items_without_a_template_settles_on_the_cold_path() {
     for items in 1..=4 {
@@ -188,11 +188,51 @@ fn a_grid_of_few_items_without_a_template_settles_on_the_cold_path() {
     }
 }
 
+/// A grid of many items is left to the general solver when a first layout is recorded, but not the
+/// boxes around it. A resize records less, so its fast path takes the grid.
+#[test]
+fn a_root_settles_around_a_grid_that_the_next_resize_takes_on_the_cold_path() {
+    thread_local! {
+        static GENERAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    let mut tree = SimpleTree::default();
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    let root = insert(&mut tree, None, &node(column, vec![]));
+    let grid = tree.insert(Some(root), spaced(vec![]));
+    for _ in 0..5 {
+        insert(&mut tree, Some(grid), &box_of(30., 10.));
+    }
+    let mut registry = registry_with_cold_flex();
+    registry.grid = |_, kind| {
+        let frame = Box::new(exact_layout_grid::GridFrame::new(kind));
+        Ok(Box::new(Cold(frame, || GENERAL.get())))
+    };
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    turn(&mut job, root, |_| ());
+    GENERAL.set(true);
+    job.settle();
+    GENERAL.set(false);
+    for width in [300, 280] {
+        turn_at(&mut job, root, width, |_| ());
+        let grid = job.accepted_fragment(grid).unwrap();
+        assert_eq!(job.arena().get(grid).size.width, units(width));
+    }
+}
+
 fn turn(job: &mut LayoutJob, root: NodeKey, edit: impl FnOnce(&mut LayoutJob)) {
+    turn_at(job, root, 320, edit);
+}
+
+fn turn_at(job: &mut LayoutJob, root: NodeKey, width: i32, edit: impl FnOnce(&mut LayoutJob)) {
+    let mut space = viewport();
+    let width = units(width);
+    space.available[0] = Available::Definite(width);
+    space.percent_basis[0] = Some(width);
     job.begin_txn();
     edit(job);
     let slices = LayoutCheckpoints::default();
-    let roots = [(root, viewport(), Solver::Flex)];
+    let roots = [(root, space, Solver::Flex)];
     let mut task = job.txn_revalidate_roots(&roots, &slices);
     let mut budget = Budget::new(u32::MAX);
     let result = slices.run_to_completion(task.as_mut(), &mut budget);

@@ -2,13 +2,15 @@
 use super::*;
 use exact_plan::collection::{Admission, CollectionPlan, ORIGIN};
 
-/// Whether the window needs the desktop's clock. The same sample supplies the language of `t`.
+/// Timed resource presenters also supply translations.
 pub fn needs_clock(plan: &Plan) -> bool {
-    plan.locale.is_some()
-        || plan
-            .resources
-            .iter()
-            .any(|r| plan.str(r.source) == "exactTime")
+    plan.locale.is_some() || reads_time(plan)
+}
+
+pub(super) fn reads_time(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|r| plan.str(r.source) == "exactTime")
         || has_datetime(plan)
 }
 
@@ -118,7 +120,8 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
         }
         for event in node.handlers.iter().map(|i| p.handler(i).event) {
             match event {
-                Press | Input | Change | Scroll | Focusin | Focusout | Intersect | Resize => {}
+                Press | Input | Change | Scroll | Focusin | Focusout | Intersect | Resize
+                | Truncationchange => {}
                 Contextmenu if presenter::COLLECTION_MENUS => {}
                 #[cfg(feature = "providers")]
                 Navigate if exact_module_schema::local::routed_reminders(p) => {}
@@ -200,6 +203,7 @@ pub fn field_actions(plan: &Plan) -> bool {
                 || handles(Submit)
                 || handles(Intersect)
                 || handles(Resize)
+                || handles(Truncationchange)
                 || (handles(Input) && handles(Change))
         })
 }

@@ -139,6 +139,13 @@ fn an_app_fills_replaces_and_empties_a_place() {
     );
     let unknown = app.load("uploads/other.glb", plain(LEFT)).unwrap_err();
     assert!(unknown.starts_with("E0530: the game reserves no place"));
+    for moves in [arm(LEFT), smiling(LEFT)] {
+        let moving = app.load(LEFT, moves).unwrap_err();
+        assert!(
+            moving.starts_with("E0536: the model has joints"),
+            "{moving}"
+        );
+    }
     let mut damaged = painted(LEFT, 1).bundle().unwrap();
     *damaged.last_mut().unwrap() ^= 1;
     let damaged = app.session.load_model(&mut app.uploads, LEFT, &damaged);

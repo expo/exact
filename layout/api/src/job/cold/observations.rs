@@ -1,4 +1,5 @@
 use super::*;
+use crate::incremental::ObservedNode;
 
 impl<T: LayoutTree> Asking<'_, T> {
     #[inline(never)]
@@ -129,6 +130,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         measures: Option<NodeKey>,
     ) {
         let mut last_parent: Option<(NodeKey, Epoch)> = None;
+        let settling = self.state.deferred.settling.is_some() && measures.is_none();
         let mut gaps = Vec::new();
         let mut lack_height = Vec::new();
         let mut unmatched = Vec::new();
@@ -157,7 +159,6 @@ impl<T: LayoutTree> Asking<'_, T> {
                 }
                 continue;
             }
-            let info = self.tree.node_info(rec.child);
             let parent_epoch = match last_parent {
                 Some((p, ep)) if p == rec.parent => ep,
                 _ => {
@@ -169,6 +170,30 @@ impl<T: LayoutTree> Asking<'_, T> {
                 }
             };
             let joins = shared.with(rec.parent_run);
+            let run = rec.child_run.map(NonZeroU64::get);
+            let child_run = run.map(|run| shared.with(run).unwrap_or(run));
+            #[cfg(debug_assertions)]
+            let mut first = None;
+            // A first layout left no records, and the pass that settles its root is in no turn that
+            // could be rolled back. So most of its records are a box's first and only one. A box that
+            // moved here from another root can have an earlier one.
+            if let Some(run) = child_run.filter(|_| settling && rec.reads_only_layout()) {
+                let cache = self.state.caches.cache_for(&self.state.arena, rec.child);
+                if cache.observed.is_none() {
+                    let parent = (rec.parent, parent_epoch, joins.unwrap_or(rec.parent_run));
+                    let obs = ObservedNode::first(parent, (rec.child_solver, run), rec.fragment);
+                    cache.store_first(rec.child_solver, rec.fragment, obs);
+                    #[cfg(not(debug_assertions))]
+                    {
+                        continue;
+                    }
+                    #[cfg(debug_assertions)]
+                    {
+                        first = cache.observed.take();
+                    }
+                }
+            }
+            let info = self.tree.node_info(rec.child);
             let measuring = measures == Some(rec.parent);
             let caller = Some(&Caller {
                 node: rec.parent,
@@ -179,8 +204,6 @@ impl<T: LayoutTree> Asking<'_, T> {
                 earlier: joins.is_some_and(|run| run <= self.state.txn.run_before),
                 measuring,
             });
-            let run = rec.child_run.map(NonZeroU64::get);
-            let child_run = run.map(|run| shared.with(run).unwrap_or(run));
             let space_id = self.state.arena.with(rec.fragment, |f| f.key.0);
             let intrinsic_input = rec.intrinsic_sizes.map(|sizes| {
                 let space = self.state.arena.space(space_id);
@@ -310,6 +333,13 @@ impl<T: LayoutTree> Asking<'_, T> {
             );
             if rec.intrinsic_sizes.is_some() && !self.tree.children(rec.child).is_empty() {
                 self.note_unrecorded_widths(rec.child);
+            }
+            #[cfg(debug_assertions)]
+            if let Some(mut first) = first {
+                assert!(self.state.txn.isolated.is_empty() && !self.state.txn.active);
+                let obs = self.state.caches.observation(&rec.child);
+                assert_eq!(obs, Some(&*first), "of {:?} by {:?}", rec.child, rec.parent);
+                first.release_all(&self.state.arena);
             }
             #[cfg(debug_assertions)]
             if ineligible {

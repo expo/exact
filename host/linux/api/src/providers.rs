@@ -1,13 +1,19 @@
 //! A linked presenter accepts only its own app and provider inputs (LLP 1231.000 D29).
 use super::*;
 use exact_module_schema::local::{
-    clipboard, links_call, local_network, provider_interface, request_slice, NOTIFICATIONS,
+    clipboard, links_call, local_network, login_item, provider_interface, request_slice,
+    NOTIFICATIONS,
 };
 
 pub fn reminders(plan: &Plan) -> bool {
     plan.modules
         .iter()
         .any(|m| provider_interface(plan.str(m.package)) == NOTIFICATIONS)
+}
+
+pub fn login_item(plan: &Plan) -> bool {
+    let mut modules = plan.modules.iter();
+    modules.any(|m| provider_interface(plan.str(m.package)) == login_item::PACKAGE_ID)
 }
 
 /// Whether the app calls the clipboard package or `copyText`.
@@ -230,7 +236,10 @@ impl WindowServices {
         } else if presenter::commands(plan).open_window {
             "openWindow"
         } else if !plan.views.is_empty()
-            || uses(&|package| !matches!(package, NOTIFICATIONS | clipboard::PACKAGE_ID))
+            || uses(&|package| {
+                !matches!(package, NOTIFICATIONS | clipboard::PACKAGE_ID)
+                    && (self.collection() || package != login_item::PACKAGE_ID)
+            })
         {
             "other native modules and views"
         } else {
@@ -250,10 +259,8 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         _ => return Err("Missing Linux module binding".into()),
     };
     if data.has_queries() {
-        if data.collection.is_some() || data.module.is_some() || reminders(plan) {
-            return Err(
-                "Linux Rust queries need an app without a collection, app.ts and reminders.".into(),
-            );
+        if data.collection.is_some() || data.module.is_some() {
+            return Err("Linux Rust queries need an app without a collection or app.ts.".into());
         }
         if !exact_core_plan::has_app_sources(plan) {
             return Err(
@@ -351,6 +358,11 @@ fn check_modules(app: &App, plan: &Plan) -> Result<(), String> {
                     || declared != local_network::NEARBY
                     || !plan.str(m.request).starts_with("schema:core:");
             }
+            if provider_interface(plan.str(m.package)) == login_item::PACKAGE_ID {
+                return !plan.str(m.package).starts_with("local/")
+                    || m.live != (declared == "loginItem")
+                    || !plan.str(m.request).starts_with("schema:core:");
+            }
             let own = plan.str(m.package).starts_with("local/");
             (m.live && !own)
                 || !(own || exact_core_plan::clipboard_module(plan, m))
@@ -358,7 +370,7 @@ fn check_modules(app: &App, plan: &Plan) -> Result<(), String> {
         })
     {
         return Err(
-            "Use Linux providers for the operations, streams and views of local modules, for local reminders and app badges, for the clipboard or for nearbyServices.".into(),
+            "Use Linux providers for the operations, streams and views of local modules, for local reminders and app badges, for the clipboard, for nearbyServices or for the login item.".into(),
         );
     }
     Ok(())
@@ -414,16 +426,10 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
         None => Plan::decode(bytes).map_err(|e| format!("{e:?}"))?,
     };
     header.app.payload = Some(Payload::Providers(linked));
-    Ok((validate_header::<false, true>(header, &plan)?, plan))
+    Ok((validate_header::<true, true>(header, &plan)?, plan))
 }
 
-/// Files the app can show, and the decoder of each module that owns them.
-#[derive(Clone)]
-pub struct Saved {
-    /// None if the session has no folder for the app's data.
-    pub root: Option<std::path::PathBuf>,
-    pub decoders: std::collections::BTreeMap<String, Decoder>,
-}
+pub use super::images::Saved;
 
 pub type Decoder = std::sync::Arc<
     dyn Fn(&[u8], (u32, u32)) -> Option<Result<(Raster, (u32, u32)), String>>
@@ -431,12 +437,6 @@ pub type Decoder = std::sync::Arc<
         + Sync
         + std::panic::RefUnwindSafe,
 >;
-
-impl std::fmt::Debug for Saved {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Saved").field(&self.root).finish()
-    }
-}
 
 impl Saved {
     /// What can decode the picture of `source`. A file that a module saved is for that module

@@ -693,7 +693,7 @@ impl Closing {
 
     fn rules(&self, site: usize) -> String {
         use std::fmt::Write;
-        let owner = format!(r#"[data-exact-control="{site}"]"#);
+        let owner = format!("[data-exact-control-{site}]");
         let mut css = String::from("@media (prefers-reduced-motion:no-preference){");
         if self.dialog {
             write!(

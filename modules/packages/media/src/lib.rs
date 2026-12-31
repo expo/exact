@@ -595,7 +595,7 @@ pub fn schema() -> ModuleSchema {
             props: vec![
                 option("active", TypeRef::Bool, "Run the camera while visible."),
                 option("facingMode", TypeRef::Named { name: "VideoFacingMode".into() }, "Use the back camera by default."),
-                option("frameRate", TypeRef::Float { min: Some(1.0), max: None }, "Preferred preview frames per second on Android and the web."),
+                option("frameRate", TypeRef::Float { min: Some(1.0), max: None }, "Preferred preview frames per second."),
                 option("src", TypeRef::String { max_bytes: Some(1024) }, "Show the last photo. Clear it to discard the still."),
                 option("object-fit", TypeRef::Named { name: "ViewfinderFit".into() }, "On the web, fill the view (cover) or show the whole picture (contain)."),
                 option("zoom", TypeRef::Float { min: Some(1.0), max: Some(20.0) }, "On the web, magnify the preview and the photo. The default is 1."),
@@ -608,7 +608,7 @@ pub fn schema() -> ModuleSchema {
             }, ViewEventDecl {
                 name: "settingschange".into(),
                 payload: TypeRef::Named { name: "CameraReport".into() },
-                doc: "The camera opened, the web video changed size or the preview rate changed.".into(),
+                doc: "The camera opened or the preview size or rate changed.".into(),
             }],
             grants: vec![GrantSpec::Capability {
                 name: "media.camera".into(),
@@ -693,7 +693,7 @@ pub fn schema() -> ModuleSchema {
         if matches!(target.target, Target::Web | Target::Ios) {
             served.push(CAMERA.into());
         } else {
-            hint = format!("{hint} Use Viewfinder on iOS, Android or the web. Set `frameRate` on the preview only on Android or the web.");
+            hint = format!("{hint} Use Viewfinder on iOS, Android or the web. Set `frameRate` on the preview on those hosts.");
         }
         target.predicates.push(SupportPredicate {
             field: SLICE_PREDICATE.into(),
