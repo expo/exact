@@ -777,12 +777,22 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         // end, the patch is not the one that later steps look for to add the page's commit work.
         None => "prepared=view();patch(r,prepared)",
     };
+    // A refused undo can leave a mark half removed or half placed. Finish
+    // the reset before repainting. Retry once only if a patch is still open.
+    let recover = |paint: String| {
+        if crate::viewport_list::enabled(plan) {
+            format!("for(let i=0;i<2;i++)try{{viewportReset(1);{paint}break}}catch(e){{if(!viewportOpen||i)throw e}}")
+        } else {
+            paint
+        }
+    };
     // Rebuilding a committed view here would retire the mounted owners before the blur rollback
     // restores its rows. A refused first paint has no rows yet.
     if route_blur {
+        let first = recover(format!("{{{first}}}"));
         runtime.patch(
             "putBack(saved);forced.clear();",
-            &format!("putBack(saved);if(!saved.rows){drawable}{{{first}}}forced.clear();"),
+            &format!("putBack(saved);if(!saved.rows){drawable}{first}forced.clear();"),
         )?;
         return Ok(runtime);
     }
@@ -798,6 +808,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     if awaits {
         rollback = format!("if(awaitingSample){{{first}}}else{{{rollback}}}");
     }
+    rollback = recover(rollback);
     if guarded {
         rollback = format!("{drawable}{{{rollback}}}");
     }

@@ -166,3 +166,42 @@ fn an_edit_of_a_span_that_was_a_box_reaches_its_lines() {
         }
     }
 }
+
+/// A box in a span stands on a line by its baseline. The page, which asks the box, reads that for
+/// the span.
+#[test]
+fn a_box_in_a_span_moves_with_its_baseline() {
+    let [block, flex, span, none] = [
+        Display::Block,
+        Display::Flex,
+        Display::Inline,
+        Display::None,
+    ]
+    .map(|d| (d, Position::Static));
+    for holder in [block, flex] {
+        let two_lines = "one two three four five six seven eight";
+        let mut page = vec![(0, block, "word"), (0, span, ""), (1, holder, "")];
+        page.extend([(2, block, "one"), (2, block, two_lines)]);
+        // None changes the size of the holder.
+        let edits: [&dyn Fn(&mut Page); 5] = [
+            &|p| p[3].2 = "",
+            &|p| p[3].1 = none,
+            &|p| p[4].1 = flex,
+            &|p| p[4].1 = block,
+            &|p| p[3] = (2, block, "one"),
+        ];
+        for fast in [true, false] {
+            let mut shown = Shown::new(&page, fast);
+            shown.turn(&page, &page, 300, false);
+            let mut at = page.clone();
+            for (n, edit) in edits.iter().enumerate() {
+                let mut next = at.clone();
+                edit(&mut next);
+                let edited = shown.turn(&at, &next, 300, false);
+                let fresh = Shown::new(&next, fast).turn(&next, &next, 300, false);
+                assert_eq!(edited, fresh, "{holder:?} edit {n}");
+                at = next;
+            }
+        }
+    }
+}

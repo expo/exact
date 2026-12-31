@@ -37,9 +37,20 @@ pub trait Calls {
     fn poll(&mut self) {}
 
     #[cfg(feature = "app-code")]
+    fn poll_frame(&mut self) {}
+
+    #[cfg(feature = "app-code")]
+    fn has_pending_latest_streams(&self) -> bool {
+        false
+    }
+
+    #[cfg(feature = "app-code")]
     fn dev_nav_dir(&self) -> Option<&std::path::Path> {
         None
     }
+
+    #[cfg(feature = "app-code")]
+    fn attach_platform_main(&self, _hook: crate::app_code::DesktopPlatformMainHook) {}
 
     /// The streams that the app's package declares.
     #[cfg(feature = "event-streams")]

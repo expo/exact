@@ -21,10 +21,10 @@ fn directory() -> PathBuf {
         .unwrap_or_else(|| "<directory>".into())
 }
 
-/// The message for an installed program that is older than this one.
+/// The message for an installed program of another build, which is almost always an older one.
 pub(crate) fn outdated() -> String {
     format!(
-        "The installed exact-ts-build is older than this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root \"{}\"",
+        "The installed exact-ts-build does not match this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root \"{}\"",
         directory().display()
     )
 }

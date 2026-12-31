@@ -115,6 +115,11 @@ pub(crate) fn render_plan_plist(
     for (name, value) in &packages.purposes {
         string_entry(&mut menus, name, value);
     }
+    for (name, value) in &config.apple_permissions {
+        if !packages.purposes.contains_key(name) {
+            string_entry(&mut menus, name, value);
+        }
+    }
     for binding in plan.bindings.iter().filter(|b| b.kind == Prop) {
         let key = match PropId::from_wire(binding.id) {
             Some(PropId::MenuKeys) => "ExactMenuKeys",

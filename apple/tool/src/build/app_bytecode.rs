@@ -63,6 +63,11 @@ pub fn admit_kept(host: &str, bytes: &[u8], reserved: &Reservations) -> Result<(
     exact_js_ts_build::unapplied_policy(host, kept).map_or(Ok(()), Err)
 }
 
+pub fn admit_release_sockets(module: &Path, bytes: &[u8]) -> Result<(), String> {
+    let lines = exact_js_ibex::socket_grants(bytes).map_err(|why| format!("{why:?}"))?;
+    contract::Manifest::admit_release_sockets(module, lines)
+}
+
 pub fn admit_account_actor(bytes: &[u8]) -> Result<(), String> {
     reject_if!(super::app_secrets(Some(bytes)) =>
         "An account dataActor cannot load `exact:secrets`. The account keeps the login and adds it to requests at the issuer origin. Remove the import.");

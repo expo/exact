@@ -17,12 +17,12 @@ use exact_painted::{APART, Part, Read, movers};
 use exact_scene::{Kind, Placed, Revision, Snapshot};
 use exact_uniform::{
     Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
-    QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
+    QuickSet, RasterKey, Said, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
 };
 use exact_vector::shapes;
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     ffi::{CString, c_char, c_int},
     path::PathBuf,
     sync::Arc,
@@ -181,7 +181,7 @@ pub struct View {
     /// The scroller that it stretched.
     pulled: Option<u32>,
     /// What the view has said that it does not draw.
-    said: HashSet<String>,
+    said: Said,
 }
 
 impl View {
@@ -226,7 +226,7 @@ impl View {
             stands: vec![],
             ground: [0; 3],
             pulled: None,
-            said: HashSet::new(),
+            said: Said::default(),
         })
     }
 
@@ -987,10 +987,15 @@ impl View {
         self.update(node, &mut surface, look, size, at);
         let scrolled = self.scrolled(look.scale);
         let mut busy = false;
-        if self.roots.contains_key(&node) || reaches(surface.extent, at, size) {
-            if !self.roots.contains_key(&node) {
-                surface.tiles.look_at(window(surface.extent, at, size));
-            }
+        let root = self.roots.contains_key(&node);
+        if root || reaches(surface.extent, at, size) {
+            // The surface of a dialog can have been that of a box that moved, which looks elsewhere.
+            let corner = if root {
+                [0; 2]
+            } else {
+                window(surface.extent, at, size)
+            };
+            surface.tiles.look_at(corner);
             let (wanted, more) = surface.draw(&mut self.gpu, size, ground, scrolled);
             self.ask(&mut surface, wanted);
             busy = more || !surface.asked.is_empty();
@@ -1184,9 +1189,8 @@ impl View {
     }
 
     fn say(&mut self, why: String) {
-        if !self.said.contains(&why) {
+        if self.said.is_new(&why) {
             log(&format!("The uniform renderer leaves this out: {why}"));
-            self.said.insert(why);
         }
     }
 }

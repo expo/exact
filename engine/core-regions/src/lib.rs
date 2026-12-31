@@ -543,7 +543,13 @@ impl Region {
             prefixes.push(template::address(path, id));
         });
         if let Some((parts, _)) = scope.siblings() {
-            parts.occurrences(&prefixes, &items, exact_core_eval::equivalent);
+            let tabs = template::over_tabs(p, region);
+            parts.occurrences(
+                &prefixes,
+                &items,
+                exact_core_eval::equivalent,
+                |old, new| tabs && template::same_tab(old, new),
+            );
         }
         for ((index, value), prefix) in items.iter().enumerate().zip(prefixes) {
             let mut frame = Item::row(scope, Some(region), value, index);

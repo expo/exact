@@ -1529,7 +1529,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
-| `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All six. Linux swaps pictures without a fade. On Linux, `placeholder` needs the default renderer. Windows refuses both. |
+| `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All six. Linux swaps pictures without a fade. Windows refuses both. |
 | `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android, [Linux](platforms/linux.md#play-a-video) and [Windows](platforms/windows.md#play-part-of-a-video). On iOS and macOS, `poster` needs a standalone app. Linux and Windows refuse every `controls` value except the literal `false`. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
@@ -1844,7 +1844,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 
 Each physical side in the table has a logical spelling. Replace `top` with `block-start`, `bottom` with `block-end`, `left` with `inline-start` and `right` with `inline-end` throughout a value, including after `span-`. Keep `span-all` as written. In a right-to-left document, `inline-start` is right and `inline-end` is left. Physical sides stay fixed.
 
-The web follows the document direction. Linux and Windows menus take a literal area and follow the root view’s direction. On iOS and macOS the first word gives an anchored panel its preferred side in the root view’s direction. The system centers the panel on that side and places menus itself. Omit the property or use `center` or `none` for the system default on Apple devices. Android places panels and menus in a literal area, in the root view’s direction, and centers those without a `position-area` or a `position-anchor` on the screen.
+The web follows the document direction. Linux and Windows menus take a literal area and follow the root view’s direction. On iOS and macOS the first word gives an anchored panel its preferred side in the root view’s direction. The system centers the panel on that side and places menus itself. Omit the property or use `center` or `none` for the system default on Apple devices. Android places panels and menus in a literal area, in the root view’s direction, and centers a panel without a `position-area` or a `position-anchor` on the screen. On the web and Android, a `role="menu"` without a place of its own opens below its button.
 
 | Side | Values |
 | --- | --- |
@@ -2302,9 +2302,27 @@ component App
     iframe src="data:text/html,<p id='page'>Page 1</p><button onclick='page.textContent=`Page 2`'>Turn</button> <a href='https://example.com/'>Notes</a>" sandbox="allow-scripts" height=200 navigate=follow
 ```
 
-A script that clicks a link by itself gets no report. It can use a person’s press to click a different link, so check `e.destination` before opening it. On iOS and macOS, the first navigation within half a second of a tap or click in that frame can report a same-frame HTTP or HTTPS link or form. A later script cannot reuse the press. On Windows a new window or a change of `location` during a press can also produce a report.
+By default, a script that clicks a link by itself gets no report. It can use a person’s press to click a different link, so check `e.destination` before opening it. On iOS and macOS, the first navigation within half a second of a tap or click in that frame can report a same-frame HTTP or HTTPS link or form. A later script cannot reuse the press. On Windows a new window or a change of `location` during a press can also produce a report.
 
 Use `sandbox="allow-scripts"` only with scripts you trust. On iOS it requires `navigate=`. On macOS, Windows and Linux you can use `message=` instead or together with `navigate=`.
+
+On Android, add `-exact-navigation="all"` to hear about attempts to leave a message without a press. Put `preventDefault()` before any branch. The message stays visible. This example shows `automatic https://example.com/next` for the refresh and opens the browser only for a press on **Read more**.
+
+```contract
+component App
+  state last = ""
+  action went(e: FrameNavigation)
+    preventDefault()
+    last = e.navigationType + " " + e.destination
+    if e.navigationType == "push" && e.destination == "https://example.com/"
+      openURL(e.destination)
+  view
+    column
+      iframe src="data:text/html,<meta http-equiv='refresh' content='0;url=https://example.com/next'><a href='https://example.com/'>Read more</a>" sandbox="" navigate=went -exact-navigation="all" height=120
+      text last
+```
+
+A meta refresh or a script setting `location` without a gesture reports `"automatic"`. WebView reports a gesture as `"push"`, even when a script uses the press to choose the address. Check both fields before opening it. The same rules apply with `sandbox="allow-scripts"`. Form reports still omit field values. Omit `-exact-navigation` to keep automatic attempts out of the action.
 
 On Android, you can decide which addresses an HTTPS page opens in the frame. Use `sandbox=""`, `sandbox="allow-scripts"` or a [partition](#give-a-tab-its-own-storage) such as `partition="persist:work"`. Omit `messageOrigins` and `newwindow=`. Links that ask for a new window go through the same tab. Put `preventDefault()` before any branch. Android stops each top-level HTTP or HTTPS navigation that WebView reports. To approve a destination, start a fresh GET with `navigate`.
 

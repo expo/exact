@@ -163,7 +163,7 @@ test-receipts = []
 surface-snapshots = ["app-surfaces","exact-core-engine/desktop-capture"]
 # The uniform renderer draws the page (LLP 1172.023.007 D18). The build sets `--cfg exact_tier2_text` and
 # the switches of the scene that it reads.
-uniform = ["desktop", "dep:exact-layout", "dep:exact-uniform-linux", "dep:exact-uniform-text"]
+uniform = ["desktop", "exact-linux-api/uniform", "dep:exact-layout", "dep:exact-uniform-linux", "dep:exact-uniform-text"]
 # A window that paints its controls itself has its page's boxes, texts and pictures drawn elsewhere
 # (LLP 1172.023.007 D19).
 drawn-elsewhere = ["artwork", "drawn-tiles", "pointing", "text-links"]
@@ -322,7 +322,18 @@ swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
 script-worker = ["dep:base64", "dep:exact-js-ibex", "dep:exact-service-http"]
 # Compiled app code (`app.rs`, `app.c`) loaded as a shared library (LLP 1279).
-app-code = ["dep:exact-library-session", "dep:sha2", "exact-linux-api?/app-code"]
+app-code = [
+    "dep:base64",
+    "dep:exact-library-session",
+    "exact-library-session/packages",
+    "exact-library-session/platform",
+    "exact-library-session/streams",
+    "exact-library-session/refresh",
+    "exact-core-engine/app-modules",
+    "exact-engine-origin?/app-modules",
+    "dep:sha2",
+    "exact-linux-api?/app-code",
+]
 # Outbound HTTP, background transfers, and WebSockets for compiled app code (zero JS engine).
 app-code-http = [
     "app-code",

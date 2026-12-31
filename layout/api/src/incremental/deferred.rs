@@ -566,7 +566,11 @@ impl JobState {
             };
             of.anew += 1;
             if of.anew < ENDED {
-                obs.release_layouts(&self.arena);
+                // The cache of the parent can answer with a measure from before `resize`. Only what
+                // stands here tells a later edit what that measure read.
+                if obs.standing == 0 {
+                    obs.release_layouts(&self.arena);
+                }
             } else if let Some(cache) = self.caches.get_mut(&rec.child) {
                 cache.forget_up_to(layout);
             }

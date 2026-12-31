@@ -766,7 +766,7 @@ fn a_display_key_opens_each_picker_as_a_press_does() {
         };
         for (key, repeat, opens) in [
             ("Escape", false, None),
-            ("o", true, None),
+            ("o", true, Some(docs)),
             ("o", false, Some(docs)),
             ("t", false, Some(time)),
         ] {
@@ -783,6 +783,40 @@ fn a_display_key_opens_each_picker_as_a_press_does() {
         let heard = engine.dispatch_display_release(None, None, "o", [false; 4], 0);
         assert_eq!(heard, Ok(true));
         assert_eq!(opened(&mut engine), []);
+    }
+}
+
+/// The key route of the iOS, macOS and Android hosts.
+#[cfg(any(exact_show_picker, not(exact_core_product)))]
+#[test]
+fn a_native_key_opens_a_file_picker_unless_it_is_escape() {
+    use exact_core_engine::HostCommand::ShowPicker;
+    let source = KEYS.replace(" keydown=inner", " keydown=outer");
+    let (mut engine, mut scene, nodes) = mount(contract::compile(&source).unwrap(), &["go"]);
+    engine.install_key_receiver();
+    let go = nodes[0];
+    for (stroke, opens) in [
+        ("Escape\nEscape\nfalse", false),
+        ("Shift+Escape\nEscape\nfalse", false),
+        ("o\nKeyO\nfalse", true),
+        ("o\nKeyO\ntrue", true),
+    ] {
+        let generation = scene.item(go).unwrap().node.generation;
+        let target = Target::new(scene.header.revision, go, generation);
+        assert_eq!(
+            engine.post(Event::Native {
+                target,
+                kind: NativeEvent::Key,
+                request: 0,
+                value: stroke.into(),
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted, "{stroke:?}");
+        apply_next(&mut engine, &mut scene);
+        let commands = engine.take_host_commands().into_iter();
+        let pickers = commands.filter(|command| matches!(command, ShowPicker { .. }));
+        assert_eq!(pickers.count(), usize::from(opens), "{stroke:?}");
     }
 }
 

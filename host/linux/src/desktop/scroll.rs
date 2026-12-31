@@ -786,6 +786,9 @@ impl WidgetImpl for LayerData {
             .get()
             .is_some_and(|s| s.paint(&self.obj(), snapshot))
         {
+            #[cfg(feature = "uniform")]
+            uniform::paint_others(&*self.obj(), snapshot);
+            #[cfg(not(feature = "uniform"))]
             self.parent_snapshot(snapshot);
         }
     }
