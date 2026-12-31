@@ -515,6 +515,14 @@ pub(crate) fn option_refusals<'a>(
     }))
 }
 
+pub(crate) fn bottom_bar_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("Only iOS and macOS reserve room for a bottom bar. On `{target}`, remove `-exact-scroll-content-inset` from the bar and place it in flow below the scroller."),
+    }.into())
+}
+
 pub(crate) fn scroller_style_refusal(target: &str, span: Span) -> Option<CompileError> {
     (target != "macos").then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
