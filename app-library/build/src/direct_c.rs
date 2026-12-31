@@ -235,14 +235,16 @@ pub(crate) fn inspect_c_direct(
         let raw_params = split_c_params(&params_raw);
 
         let (param_specs, ret, is_fallible) = if ret_tok == "int32_t" {
-            let Some((last, rest)) = raw_params.split_last() else {
-                return Err(sig_err(
-                    name,
-                    "in app.c returning `int32_t` must end with an output pointer parameter such as `double *out`.",
-                ));
-            };
-            let out_ty = parse_c_out_param(name, last, &table_map, &shapes.unit_fields)?;
-            (rest, out_ty, true)
+            if let Some((last, rest)) = raw_params.split_last() {
+                if last.contains('*') {
+                    let out_ty = parse_c_out_param(name, last, &table_map, &shapes.unit_fields)?;
+                    (rest, out_ty, true)
+                } else {
+                    (raw_params.as_slice(), DirectReturn::Unit, true)
+                }
+            } else {
+                (raw_params.as_slice(), DirectReturn::Unit, true)
+            }
         } else {
             let r = parse_c_return_type(name, &ret_tok, &table_map, &shapes.unit_fields)?;
             (raw_params.as_slice(), r, false)
@@ -497,8 +499,10 @@ fn parse_c_return_type(
     unit_fields: &BTreeMap<String, String>,
 ) -> Result<DirectReturn, String> {
     match ty {
+        "void" => Ok(DirectReturn::Unit),
         "double" => Ok(DirectReturn::Number),
         "bool" | "_Bool" => Ok(DirectReturn::Bool),
+        "exact_str" => Ok(DirectReturn::String),
         other => {
             if let Some(rec_name) = other.strip_suffix("Table") {
                 if let Some(field) = unit_fields.get(rec_name) {

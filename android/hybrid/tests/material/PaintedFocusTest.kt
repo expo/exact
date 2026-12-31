@@ -18,3 +18,6 @@ class PaintedFocusTest : FocusStopCases() {
         }
     }
 }
+
+// Only a Material button waits for window focus events before dispatching a press.
+internal val SceneState.focus: FocusQueue get() = error("Painted buttons dispatch synchronously")

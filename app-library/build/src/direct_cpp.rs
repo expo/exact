@@ -413,7 +413,7 @@ fn find_cpp_fn_signature(clean: &str, fn_name: &str) -> Option<(String, String)>
                 brace_depth = brace_depth.saturating_sub(1);
                 i += 1;
             }
-            _ if brace_depth == 0 && clean[i..].starts_with(fn_name) => {
+            _ if brace_depth == 0 && bytes[i..].starts_with(fn_name.as_bytes()) => {
                 let before_ok = i == 0
                     || !(bytes[i - 1].is_ascii_alphanumeric()
                         || bytes[i - 1] == b'_'
@@ -445,7 +445,7 @@ fn find_cpp_fn_signature(clean: &str, fn_name: &str) -> Option<(String, String)>
                                 k += 1;
                             }
                             // Allow `noexcept` before `{`.
-                            if clean[k..].starts_with("noexcept") {
+                            if bytes[k..].starts_with(b"noexcept") {
                                 k += "noexcept".len();
                                 while k < bytes.len() && bytes[k].is_ascii_whitespace() {
                                     k += 1;

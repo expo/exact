@@ -634,7 +634,7 @@ fn seeded_macos_capture_entitlements_remain_independent_of_apple_sign_in() {
             ] {
                 if granted {
                     packages.entitlements.insert(name);
-                    keys += &format!("<key>{name}</key><true/>");
+                    keys += &format!("<key>{name}</key><true/>\n");
                 }
             }
             packages.apple_sign_in = false;

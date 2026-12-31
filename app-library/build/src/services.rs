@@ -278,6 +278,55 @@ pub(crate) fn collect_c_sources(dir: &Path, root: &Path, out: &mut String) {
     }
 }
 
+pub(crate) fn collect_sibling_sources(app: &Path, ext: &str, skip_name: &str, out: &mut String) {
+    let Ok(entries) = fs::read_dir(app) else {
+        return;
+    };
+    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if !path.is_file() || path.extension().and_then(|s| s.to_str()) != Some(ext) {
+            continue;
+        }
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if name == skip_name {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(&path) {
+            out.push('\n');
+            out.push_str(&strip_comments_and_strings_for(&text, true));
+        }
+    }
+}
+
+pub(crate) fn collect_manifest_extra_sources(app: &Path, section: &str, out: &mut String) {
+    let Ok(raw) = fs::read_to_string(app.join("app.json")) else {
+        return;
+    };
+    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    let Some(sources) = manifest
+        .get("code")
+        .and_then(|c| c.get(section))
+        .and_then(|s| s.get("sources"))
+        .and_then(|v| v.as_array())
+    else {
+        return;
+    };
+    for entry in sources {
+        if let Some(rel) = entry.as_str() {
+            let path = app.join(rel);
+            if path.is_file() {
+                if let Ok(text) = fs::read_to_string(&path) {
+                    out.push('\n');
+                    out.push_str(&strip_comments_and_strings_for(&text, true));
+                }
+            }
+        }
+    }
+}
+
 fn compiled_code_text(app: &Path) -> Option<String> {
     let entries = detect_all(app).ok()?;
     if entries.is_empty() {
@@ -286,16 +335,20 @@ fn compiled_code_text(app: &Path) -> Option<String> {
     let mut code = String::new();
     let mut has_rust = false;
     let mut has_c = false;
+    let mut has_swift = false;
+    let mut has_kotlin = false;
     for (lang, entry) in entries {
         let nested_block = !matches!(lang, Language::C | Language::Cpp);
         if let Ok(raw) = fs::read_to_string(&entry) {
             code.push('\n');
             code.push_str(&strip_comments_and_strings_for(&raw, nested_block));
         }
-        if lang == Language::Rust {
-            has_rust = true;
-        } else if matches!(lang, Language::C | Language::Cpp) {
-            has_c = true;
+        match lang {
+            Language::Rust => has_rust = true,
+            Language::C | Language::Cpp => has_c = true,
+            Language::Swift => has_swift = true,
+            Language::Kotlin => has_kotlin = true,
+            _ => {}
         }
     }
     if has_rust {
@@ -303,6 +356,14 @@ fn compiled_code_text(app: &Path) -> Option<String> {
     }
     if has_c {
         collect_c_sources(app, app, &mut code);
+    }
+    if has_swift {
+        collect_sibling_sources(app, "swift", "app.swift", &mut code);
+        collect_manifest_extra_sources(app, "swift", &mut code);
+    }
+    if has_kotlin {
+        collect_sibling_sources(app, "kt", "app.kt", &mut code);
+        collect_manifest_extra_sources(app, "kotlin", &mut code);
     }
     Some(code)
 }
@@ -347,6 +408,7 @@ fn uses_http_code(code: &str) -> bool {
             "EXACT_SEND",
             "EXACT_HTTP_OPEN",
             "EXACT_TRANSFER",
+            "Http.Request(",
             "Http.get(",
             "Http.post(",
             "Http.put(",
@@ -354,6 +416,30 @@ fn uses_http_code(code: &str) -> bool {
             "Http.delete(",
             "Http.request(",
             "Http.send(",
+            "Http.backgroundDownload(",
+            "Http.backgroundUpload(",
+            "Http.backgroundTransfers(",
+            "Http.backgroundTransfer(",
+            "Http.cancelBackgroundTransfer(",
+            "Http.forgetBackgroundTransfer(",
+            "Http.transferEvents(",
+            "HTTP.Request(",
+            "HTTP.get(",
+            "HTTP.post(",
+            "HTTP.put(",
+            "HTTP.patch(",
+            "HTTP.delete(",
+            "HTTP.request(",
+            "HTTP.send(",
+            "HTTP.backgroundDownload(",
+            "HTTP.backgroundUpload(",
+            "HTTP.backgroundTransfers(",
+            "HTTP.backgroundTransfer(",
+            "HTTP.cancelBackgroundTransfer(",
+            "HTTP.forgetBackgroundTransfer(",
+            "HTTP.transferEvents(",
+            "WORK_HTTP_OPEN",
+            "WORK_TRANSFER",
             "Abi.SEND",
         ],
     )
@@ -365,10 +451,14 @@ fn uses_sockets_code(code: &str) -> bool {
         &[
             "exact_app::socket",
             "socket::connect(",
+            "Socket.connect(",
+            "Socket.open(",
             "EXACT_WS_CONNECT",
             "EXACT_WS_SEND",
             "EXACT_WS_READ",
             "EXACT_WS_CLOSE",
+            "WORK_WS_CONNECT",
+            "WORK_WS_SEND",
             "WS_CONNECT",
         ],
     )
@@ -392,11 +482,26 @@ fn uses_background_transfer_code(code: &str) -> bool {
             "cancel_background_transfer(",
             "forget_background_transfer(",
             "transfer_events(",
+            "HTTP.backgroundDownload(",
+            "HTTP.backgroundUpload(",
+            "HTTP.backgroundTransfers(",
+            "HTTP.backgroundTransfer(",
+            "HTTP.cancelBackgroundTransfer(",
+            "HTTP.forgetBackgroundTransfer(",
+            "HTTP.transferEvents(",
+            "Http.backgroundDownload(",
+            "Http.backgroundUpload(",
+            "Http.backgroundTransfers(",
+            "Http.backgroundTransfer(",
+            "Http.cancelBackgroundTransfer(",
+            "Http.forgetBackgroundTransfer(",
+            "Http.transferEvents(",
             "exact_transfer_forget(",
             "EXACT_TRANSFER",
             "EXACT_TRANSFER_START_DOWNLOAD",
             "EXACT_TRANSFER_START_UPLOAD",
             "EXACT_TRANSFER_FORGET",
+            "WORK_TRANSFER",
         ],
     )
 }
@@ -415,6 +520,13 @@ fn uses_tcp_udp_code(code: &str) -> bool {
             "AF_INET6",
             "SOCK_STREAM",
             "SOCK_DGRAM",
+            "ServerSocket",
+            "DatagramSocket",
+            "java.net.Socket",
+            "SocketChannel",
+            "DatagramChannel",
+            "NWListener",
+            "NWConnection",
         ],
     )
 }
@@ -448,9 +560,15 @@ fn uses_timers_code(code: &str) -> bool {
             "sleep(",
             "sleepMs(",
             "interval(",
+            "intervalMs(",
             "timeout(",
+            "withTimeout(",
+            "withTimeoutMs(",
+            "Time.",
+            "ExactInstant",
             "now_ms(",
             "nowMs(",
+            "nowDuration(",
             "mono_ns(",
             "monoNs(",
             "random_bytes(",
@@ -557,6 +675,13 @@ fn uses_packages_code(code: &str) -> bool {
             "exact_package_subscribe(",
             "EXACT_PACKAGE_CALL",
             "EXACT_PACKAGE_SUBSCRIBE",
+            "import ExactPackages",
+            "ExactPackages.",
+            "Packages.call(",
+            "Packages.subscribe(",
+            "exact.packages.",
+            "WORK_PACKAGE_CALL",
+            "WORK_PACKAGE_SUBSCRIBE",
         ],
     )
 }
@@ -602,11 +727,15 @@ fn uses_refresh_code(code: &str) -> bool {
             "refresh(",
             "refresh_all(",
             "refresh_many(",
+            "refreshAll(",
+            "refreshMany(",
             "refresher(",
+            "Refresher",
             "exact_refresh(",
             "exact_refresh_all(",
             "exact_refresh_many(",
             "EXACT_REFRESH",
+            "WORK_REFRESH",
         ],
     )
 }
@@ -652,6 +781,15 @@ fn uses_biometric_unlock(code: &str) -> bool {
             "UnlockPolicy::UserPresence",
             "UnlockPolicy::BiometryAny",
             "UnlockPolicy::BiometryCurrentSet",
+            "UnlockPolicy.userPresence",
+            "UnlockPolicy.biometryAny",
+            "UnlockPolicy.biometryCurrentSet",
+            ".userPresence",
+            ".biometryAny",
+            ".biometryCurrentSet",
+            "UnlockPolicy.USER_PRESENCE",
+            "UnlockPolicy.BIOMETRY_ANY",
+            "UnlockPolicy.BIOMETRY_CURRENT_SET",
             "EXACT_SECRET_UNLOCK_USER_PRESENCE",
             "EXACT_SECRET_UNLOCK_BIOMETRY_ANY",
             "EXACT_SECRET_UNLOCK_BIOMETRY_CURRENT_SET",
@@ -660,7 +798,15 @@ fn uses_biometric_unlock(code: &str) -> bool {
 }
 
 fn uses_keychain_access_group(code: &str) -> bool {
-    has_any(code, &[".access_group(", "EXACT_SECRET_ACCESS_GROUP"])
+    has_any(
+        code,
+        &[
+            ".access_group(",
+            "accessGroup:",
+            "accessGroup =",
+            "EXACT_SECRET_ACCESS_GROUP",
+        ],
+    )
 }
 
 fn uses_shared_app_group_dir(code: &str) -> bool {

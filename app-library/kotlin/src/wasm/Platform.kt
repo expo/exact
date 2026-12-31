@@ -63,6 +63,23 @@ internal fun popAfterFailureFlag(previous: Boolean) {
 
 internal fun discoverCoroutinesBridge(): CoroutinesBridge? = null
 
+internal fun platformCloseFd(fd: Int) {}
+
+internal fun platformWallTimeMs(): Long = 0L
+
+/** Runs [work] inline on single-threaded WebAssembly (matching `exact_app::blocking` on wasm32). */
+suspend fun <T> blocking(work: () -> T): T {
+    val ctx = currentCallContext()
+    ctx.runtime.checkNotCancelled(ctx.callId)
+    return try {
+        work()
+    } catch (e: ExactError) {
+        throw e
+    } catch (t: Throwable) {
+        throw ExactError("E_PANIC", t.message ?: "blocking work threw an exception")
+    }
+}
+
 /**
  * Unified little-endian IBSL v1 byte reader over either a Kotlin [ByteArray] or zero-copy Wasm
  * linear memory (`linearBase != 0`).
@@ -111,6 +128,27 @@ class SlabAccess private constructor(
         return readLinearBytes(linearBase + offset, length).decodeToString(0, length)
     }
 
+    internal fun copyRangeCheckingAscii(srcOffset: Int, length: Int, dst: ByteArray, dstOffset: Int): Boolean {
+        val b = array
+        var orBits = 0
+        if (b != null) {
+            for (i in 0 until length) {
+                val byte = b[srcOffset + i]
+                dst[dstOffset + i] = byte
+                orBits = orBits or byte.toInt()
+            }
+            return (orBits and 0x80) == 0
+        }
+        var p = Pointer((linearBase + srcOffset).toUInt())
+        for (i in 0 until length) {
+            val byte = p.loadByte()
+            dst[dstOffset + i] = byte
+            orBits = orBits or byte.toInt()
+            p += 1
+        }
+        return (orBits and 0x80) == 0
+    }
+
     fun copyAllBytes(): ByteArray {
         val b = array
         if (b != null) return b.copyOf(byteLength)
@@ -125,24 +163,54 @@ class SlabAccess private constructor(
     }
 }
 
-internal class PlatformAutoHold(
-    private val runtime: Runtime,
+internal fun platformReachabilityFence(ref: Any?) {}
+
+internal class PlatformAutoHold private constructor(
+    private val runtime: Runtime?,
     private val originTurn: Long,
     val handle: Long,
+    private val isDirectScope: Boolean,
 ) {
-    fun checkValid() {}
-    fun release() {}
+    private var invalidated = false
+
+    internal constructor(runtime: Runtime, originTurn: Long, handle: Long) :
+        this(runtime, originTurn, handle, isDirectScope = false)
+
+    fun checkValid() {
+        if (invalidated) {
+            if (isDirectScope) {
+                throw IllegalStateException(
+                    "these rows were only valid during the direct call; copy with toList() or toOwned()"
+                )
+            }
+            throw IllegalStateException("this table was released or its library closed")
+        }
+    }
+
+    fun release() {
+        invalidated = true
+    }
+
     fun passthroughValue(): Value? {
+        checkValid()
+        val rt = runtime ?: return null
         // Same-turn pass-through avoids copying the table back across linear memory.
-        return if (runtime.shared.isOnTurnThread() && runtime.currentTurn == originTurn) {
+        return if (rt.shared.isOnTurnThread() && rt.currentTurn == originTurn) {
             Value.TableHandle(handle)
         } else {
             null
         }
     }
+
+    companion object {
+        internal fun forDirect(): PlatformAutoHold =
+            PlatformAutoHold(null, 0L, 0L, isDirectScope = true)
+
+        internal fun forNativeSlab(handle: Long): PlatformAutoHold? = null
+    }
 }
 
-internal fun <R : Any> openTypedTableFromRaw(schema: RowSchema<R, *>, raw: RawTable): Table<R> {
+internal fun <R : Any> openTypedTableFromRaw(schema: RowSchema<R>, raw: RawTable): Table<R> {
     raw.validateTurn()
     val bytes = raw.read { it }
     val access = SlabAccess.fromBytes(bytes)
@@ -173,6 +241,17 @@ internal class PlatformLock {
     inline fun <T> withLock(block: () -> T): T = block()
 }
 
+internal class PlatformConditionLock {
+    inline fun <T> withLock(block: () -> T): T = block()
+    fun awaitUninterruptibly(): Nothing {
+        throw ExactError.code(
+            "E_WOULD_DEADLOCK",
+            "sendBlocking cannot block on single-threaded WebAssembly; use suspend send()",
+        )
+    }
+    fun signalAll() {}
+}
+
 internal class PlatformView {
     fun <T> readRange(handle: Long, start: Int, end: Int, block: (RawBytes) -> T): T {
         val length = end - start
@@ -200,10 +279,37 @@ internal class SharedState(val opening: Long) {
     private var closed = false
     private val held = HashMap<Long, Int>()
     private val free = ArrayList<Long>()
+    private val cancelledTimers = ArrayList<Long>()
+    private val endedLifeTasks = ArrayList<Long>()
+    private val closedPickedLeases = ArrayList<Long>()
+    private val stoppedWatches = ArrayList<Long>()
+    private val unsubscribedLifeSubs = ArrayList<Long>()
+    private val cancelledHttp = ArrayList<Long>()
+    private val httpBodyEofs = ArrayList<UploadChannelState>()
+    private val closedSockets = ArrayList<Long>()
+    private val unsubscribedTransfers = ArrayList<Long>()
+    private val unsubscribedPackages = ArrayList<Long>()
+    private val readyStreams = LinkedHashSet<Long>()
+    private var refreshAllFlag = false
+    private val refreshNames = ArrayList<String>()
 
     fun wakeHost() {
         hostWake(opening)
     }
+
+    fun hasQueued(): Boolean = queue.isNotEmpty()
+
+    fun hasDeferredCleanups(): Boolean =
+        cancelledTimers.isNotEmpty() ||
+            endedLifeTasks.isNotEmpty() ||
+            closedPickedLeases.isNotEmpty() ||
+            stoppedWatches.isNotEmpty() ||
+            unsubscribedLifeSubs.isNotEmpty() ||
+            cancelledHttp.isNotEmpty() ||
+            httpBodyEofs.isNotEmpty() ||
+            closedSockets.isNotEmpty() ||
+            unsubscribedTransfers.isNotEmpty() ||
+            unsubscribedPackages.isNotEmpty()
 
     fun enqueue(task: () -> Unit) {
         if (closed) return
@@ -240,7 +346,182 @@ internal class SharedState(val opening: Long) {
 
     fun endTurn(): Boolean {
         turning = false
-        return queue.isNotEmpty() || free.isNotEmpty()
+        return queue.isNotEmpty() ||
+            free.isNotEmpty() ||
+            hasDeferredCleanups() ||
+            readyStreams.isNotEmpty() ||
+            refreshAllFlag ||
+            refreshNames.isNotEmpty()
+    }
+
+    fun scheduleTimerClear(timerId: Long) {
+        if (timerId == 0L || closed) return
+        cancelledTimers.add(timerId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainCancelledTimers(): List<Long> {
+        if (cancelledTimers.isEmpty()) return emptyList()
+        val out = ArrayList(cancelledTimers)
+        cancelledTimers.clear()
+        return out
+    }
+
+    fun scheduleLifeEndTask(taskId: Long) {
+        if (taskId == 0L || closed) return
+        endedLifeTasks.add(taskId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainEndedLifeTasks(): List<Long> {
+        if (endedLifeTasks.isEmpty()) return emptyList()
+        val out = ArrayList(endedLifeTasks)
+        endedLifeTasks.clear()
+        return out
+    }
+
+    fun scheduleClosePicked(leaseId: Long) {
+        if (leaseId == 0L || closed) return
+        closedPickedLeases.add(leaseId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainClosedPickedLeases(): List<Long> {
+        if (closedPickedLeases.isEmpty()) return emptyList()
+        val out = ArrayList(closedPickedLeases)
+        closedPickedLeases.clear()
+        return out
+    }
+
+    fun scheduleStopWatch(watchId: Long) {
+        if (watchId == 0L || closed) return
+        stoppedWatches.add(watchId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainStoppedWatches(): List<Long> {
+        if (stoppedWatches.isEmpty()) return emptyList()
+        val out = ArrayList(stoppedWatches)
+        stoppedWatches.clear()
+        return out
+    }
+
+    fun scheduleUnsubscribeLife(subId: Long) {
+        if (subId == 0L || closed) return
+        unsubscribedLifeSubs.add(subId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainUnsubscribedLifeSubs(): List<Long> {
+        if (unsubscribedLifeSubs.isEmpty()) return emptyList()
+        val out = ArrayList(unsubscribedLifeSubs)
+        unsubscribedLifeSubs.clear()
+        return out
+    }
+
+    fun scheduleHttpCancel(reqId: Long) {
+        if (reqId == 0L || closed) return
+        cancelledHttp.add(reqId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainCancelledHttp(): List<Long> {
+        if (cancelledHttp.isEmpty()) return emptyList()
+        val out = ArrayList(cancelledHttp)
+        cancelledHttp.clear()
+        return out
+    }
+
+    fun scheduleHttpBodyEof(state: UploadChannelState) {
+        if (closed) return
+        httpBodyEofs.add(state)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainHttpBodyEofs(): List<UploadChannelState> {
+        if (httpBodyEofs.isEmpty()) return emptyList()
+        val out = ArrayList(httpBodyEofs)
+        httpBodyEofs.clear()
+        return out
+    }
+
+    fun scheduleWsClose(socketId: Long) {
+        if (socketId == 0L || closed) return
+        closedSockets.add(socketId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainClosedSockets(): List<Long> {
+        if (closedSockets.isEmpty()) return emptyList()
+        val out = ArrayList(closedSockets)
+        closedSockets.clear()
+        return out
+    }
+
+    fun scheduleUnsubscribeTransfer(subId: Long) {
+        if (subId == 0L || closed) return
+        unsubscribedTransfers.add(subId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainUnsubscribedTransfers(): List<Long> {
+        if (unsubscribedTransfers.isEmpty()) return emptyList()
+        val out = ArrayList(unsubscribedTransfers)
+        unsubscribedTransfers.clear()
+        return out
+    }
+
+    fun scheduleUnsubscribePackage(subId: Long) {
+        if (subId == 0L || closed) return
+        unsubscribedPackages.add(subId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainUnsubscribedPackages(): List<Long> {
+        if (unsubscribedPackages.isEmpty()) return emptyList()
+        val out = ArrayList(unsubscribedPackages)
+        unsubscribedPackages.clear()
+        return out
+    }
+
+    fun wakeStream(callId: Long) {
+        if (closed) return
+        if (readyStreams.add(callId) && !turning && !closing) wakeHost()
+    }
+
+    fun drainReadyStreams(): List<Long> {
+        if (readyStreams.isEmpty()) return emptyList()
+        val out = ArrayList(readyStreams)
+        readyStreams.clear()
+        return out
+    }
+
+    fun pushRefreshAll() {
+        if (closed) return
+        val needed = !refreshAllFlag && refreshNames.isEmpty()
+        refreshAllFlag = true
+        refreshNames.clear()
+        if (needed && !turning && !closing) wakeHost()
+    }
+
+    fun pushRefreshNames(names: Iterable<String>) {
+        if (closed || refreshAllFlag) return
+        val wasEmpty = refreshNames.isEmpty()
+        for (name in names) {
+            if (name.isNotEmpty() && !refreshNames.contains(name)) {
+                refreshNames.add(name)
+            }
+        }
+        if (wasEmpty && refreshNames.isNotEmpty() && !turning && !closing) wakeHost()
+    }
+
+    fun drainRefreshes(): Pair<Boolean, List<String>> {
+        if (!refreshAllFlag && refreshNames.isEmpty()) return Pair(false, emptyList())
+        val all = refreshAllFlag
+        refreshAllFlag = false
+        val names = ArrayList(refreshNames)
+        refreshNames.clear()
+        return Pair(all, names)
     }
 
     fun beginClosing() {
@@ -298,7 +579,8 @@ internal object WasmArena {
     private var reserveLen: Int = 0
     private var scratchPtr: Int = 0
     private var scratchLen: Int = 0
-    private val freeBlocks = ArrayList<Long>() // packed (addr << 32) | size
+    // Packed (addr << 32) | size, in the order of their addresses. No two of them touch.
+    private val freeBlocks = ArrayList<Long>()
     private val viewSizes = HashMap<Long, Int>()
 
     fun align8(n: Int): Int = (n + 7) and 7.inv()
@@ -316,12 +598,12 @@ internal object WasmArena {
         val aligned = align8(length.coerceAtLeast(8))
         for (i in freeBlocks.indices) {
             val entry = freeBlocks[i]
-            val addr = (entry ushr 32).toInt()
-            val sz = (entry and 0xffff_ffffL).toInt()
+            val addr = blockStart(entry)
+            val sz = blockSize(entry)
             if (sz >= aligned) {
                 val rem = sz - aligned
-                if (rem >= 16) {
-                    freeBlocks[i] = ((addr + aligned).toLong() shl 32) or (rem.toLong() and 0xffff_ffffL)
+                if (rem > 0) {
+                    freeBlocks[i] = packBlock(addr + aligned, rem)
                 } else {
                     freeBlocks.removeAt(i)
                 }
@@ -337,13 +619,32 @@ internal object WasmArena {
 
     fun free(ptr: Int, length: Int) {
         if (ptr == 0 || length < 0) return
-        val aligned = align8(length.coerceAtLeast(8))
-        if (ptr + aligned == heapEnd) {
-            heapEnd = ptr
-            return
+        var start = ptr
+        var end = ptr + align8(length.coerceAtLeast(8))
+        var after = -freeBlocks.binarySearch(packBlock(start, 0)) - 1
+        if (after < freeBlocks.size && blockStart(freeBlocks[after]) == end) {
+            end += blockSize(freeBlocks.removeAt(after))
         }
-        freeBlocks.add((ptr.toLong() shl 32) or (aligned.toLong() and 0xffff_ffffL))
+        if (after > 0) {
+            val before = freeBlocks[after - 1]
+            if (blockStart(before) + blockSize(before) == start) {
+                start = blockStart(before)
+                freeBlocks.removeAt(--after)
+            }
+        }
+        if (end == heapEnd) {
+            heapEnd = start
+        } else {
+            freeBlocks.add(after, packBlock(start, end - start))
+        }
     }
+
+    private fun packBlock(start: Int, size: Int): Long =
+        (start.toLong() shl 32) or (size.toLong() and 0xffff_ffffL)
+
+    private fun blockStart(block: Long): Int = (block ushr 32).toInt()
+
+    private fun blockSize(block: Long): Int = (block and 0xffff_ffffL).toInt()
 
     fun reserve(length: Int): Int {
         if (reservePtr != 0) {
@@ -601,7 +902,7 @@ object WasmDirect {
         }
     }
 
-    fun <R : Any> readRows(schema: RowSchema<R, *>, argsPtr: Int, index: Int): Rows<R>? {
+    fun <R : Any> readRows(schema: RowSchema<R>, argsPtr: Int, index: Int): Rows<R>? {
         val slot = Pointer((argsPtr + index * 16).toUInt())
         val ptr = (slot + 8).loadInt()
         val len = (slot + 12).loadInt()
@@ -609,7 +910,7 @@ object WasmDirect {
         return Rows.openDirect(schema, SlabAccess.fromLinearMemory(ptr, len))
     }
 
-    fun <R : Any> readTable(schema: RowSchema<R, *>, argsPtr: Int, index: Int): Table<R>? {
+    fun <R : Any> readTable(schema: RowSchema<R>, argsPtr: Int, index: Int): Table<R>? {
         val slot = Pointer((argsPtr + index * 16).toUInt())
         val ptr = (slot + 8).loadInt()
         val len = (slot + 12).loadInt()
@@ -640,6 +941,23 @@ object WasmDirect {
         val (handle, ptr) = WasmArena.allocView(bytes)
         if (handle == 0L) return false
         val out = Pointer(outPtr.toUInt())
+        out.storeLong(handle)
+        (out + 8).storeInt(ptr)
+        (out + 12).storeInt(bytes.size)
+        return true
+    }
+
+    fun writeString(outPtr: Int, text: String): Boolean {
+        val out = Pointer(outPtr.toUInt())
+        if (text.isEmpty()) {
+            out.storeLong(0L)
+            (out + 8).storeInt(0)
+            (out + 12).storeInt(0)
+            return true
+        }
+        val bytes = text.encodeToByteArray()
+        val (handle, ptr) = WasmArena.allocView(bytes)
+        if (handle == 0L) return false
         out.storeLong(handle)
         (out + 8).storeInt(ptr)
         (out + 12).storeInt(bytes.size)

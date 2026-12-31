@@ -13,6 +13,25 @@
       "unavailable",
       "invalidRequest",
       "failed"
+    ],
+    "PlayAgeStatus": [
+      "shared",
+      "notRequired",
+      "unknown",
+      "notShared",
+      "verificationRequired",
+      "playServicesMissing",
+      "playServicesOutdated",
+      "playStoreMissing",
+      "playStoreOutdated",
+      "networkError",
+      "unavailable",
+      "failed"
+    ],
+    "SignificantChangeStatus": [
+      "approved",
+      "pending",
+      "declined"
     ]
   },
   "kind": "module-schema",
@@ -55,6 +74,26 @@
         "name": "AgeRangeResult"
       },
       "slice": "request"
+    },
+    {
+      "activation": true,
+      "answers": "PlayAgeSignals",
+      "grants": [],
+      "name": "requestPlayAgeSignals",
+      "options": {
+        "mandatoryOnly": {
+          "optional": false,
+          "type": "bool",
+          "wire": {
+            "kind": "bool"
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "PlayAgeSignals"
+      },
+      "slice": "play"
     },
     {
       "answers": "AgeRequirements",
@@ -165,6 +204,51 @@
           "name": "AgeCheckStatus"
         }
       }
+    },
+    "PlayAgeSignals": {
+      "lowerBound": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "int",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      },
+      "significantChangeStatus": {
+        "optional": false,
+        "type": "option<enum<approved|pending|declined>>",
+        "wire": {
+          "inner": {
+            "kind": "named",
+            "name": "SignificantChangeStatus"
+          },
+          "kind": "option"
+        }
+      },
+      "status": {
+        "optional": false,
+        "type": "enum<shared|notRequired|unknown|notShared|verificationRequired|playServicesMissing|playServicesOutdated|playStoreMissing|playStoreOutdated|networkError|unavailable|failed>",
+        "wire": {
+          "kind": "named",
+          "name": "PlayAgeStatus"
+        }
+      },
+      "upperBound": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "int",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      }
     }
   },
   "slices": {
@@ -181,7 +265,27 @@
           "name": "device.age-range"
         }
       ],
-      "linkUnit": "exact_pkg_age_range_eligibility"
+      "linkUnit": "exact_pkg_age_range_eligibility",
+      "targetRefusals": {
+        "android": "Use requestPlayAgeSignals on Android. The other age checks and request require iOS."
+      }
+    },
+    "play": {
+      "adapterSources": {
+        "android": [
+          "android/PlayAge.kt"
+        ]
+      },
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "device.age-range"
+        }
+      ],
+      "linkUnit": "exact_pkg_age_range_play",
+      "targetRefusals": {
+        "ios": "Use requestAgeRange on iOS. Only Android supports requestPlayAgeSignals."
+      }
     },
     "request": {
       "adapterSources": {
@@ -196,7 +300,10 @@
           "name": "device.age-range"
         }
       ],
-      "linkUnit": "exact_pkg_age_range_request"
+      "linkUnit": "exact_pkg_age_range_request",
+      "targetRefusals": {
+        "android": "Use requestPlayAgeSignals on Android. The other age checks and request require iOS."
+      }
     },
     "requirements": {
       "adapterSources": {
@@ -211,17 +318,19 @@
           "name": "device.age-range"
         }
       ],
-      "linkUnit": "exact_pkg_age_range_requirements"
+      "linkUnit": "exact_pkg_age_range_requirements",
+      "targetRefusals": {
+        "android": "Use requestPlayAgeSignals on Android. The other age checks and request require iOS."
+      }
     }
   },
   "streams": {},
   "targetRefusals": {
-    "android": "Use @exact/age-range in a standalone iOS app. On this host, omit the age checks and request.",
-    "linux": "Use @exact/age-range in a standalone iOS app. On this host, omit the age checks and request.",
-    "macos": "Use @exact/age-range in a standalone iOS app. On this host, omit the age checks and request.",
-    "tvos": "Use @exact/age-range in a standalone iOS app. On this host, omit the age checks and request.",
-    "web": "Use @exact/age-range in a standalone iOS app. On this host, omit the age checks and request.",
-    "windows": "Use @exact/age-range in a standalone iOS app. On this host, omit the age checks and request."
+    "linux": "Use @exact/age-range in a standalone iOS or Android app. On this host, omit the age checks and request.",
+    "macos": "Use @exact/age-range in a standalone iOS or Android app. On this host, omit the age checks and request.",
+    "tvos": "Use @exact/age-range in a standalone iOS or Android app. On this host, omit the age checks and request.",
+    "web": "Use @exact/age-range in a standalone iOS or Android app. On this host, omit the age checks and request.",
+    "windows": "Use @exact/age-range in a standalone iOS or Android app. On this host, omit the age checks and request."
   },
   "version": "0.1.0",
   "views": {}

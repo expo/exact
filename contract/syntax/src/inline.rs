@@ -31,6 +31,7 @@ pub fn visible_prop<'a>(c: &'a Component, name: &str, locals: &[&str]) -> Option
 
 mod arms;
 pub mod calls;
+mod counts;
 mod derives;
 pub mod forget;
 mod owned;
@@ -751,6 +752,7 @@ fn expand_once<'a>(
         misplaced: BTreeSet::new(),
         parted_slots: std::cell::OnceCell::new(),
         sites: 0,
+        count_at: usize::MAX,
         copies: owned::Copies::default(),
         popover_child: false,
         in_element: false,
@@ -764,6 +766,7 @@ fn expand_once<'a>(
             span: None,
         }],
     };
+    ctx.begin_counts();
     let defaults = vnext::root_defaults(app_root, &mut root, &mut ctx);
     let default_names = defaults.keys().cloned().collect();
     let mut subst = Subst::new(&defaults, &records).with_value_only(&default_names);
@@ -780,6 +783,7 @@ fn expand_once<'a>(
     let source_view = screen.as_deref().unwrap_or(view_after_outlet);
     let renamed = rename_nodes(source_view, &BTreeMap::new(), 0, &discarded_slots);
     root.view = inline_nodes(&renamed, &mut subst, &mut ctx);
+    ctx.end_counts();
     let misplaced = (!ctx.too_many_sites()).then(|| std::mem::take(&mut ctx.misplaced));
     let mut owners = vec![Owner::Root; root.states.len()];
     let mut state_instances = vec![0; root.states.len()];
@@ -959,6 +963,8 @@ struct Ctx<'a> {
     parted_slots: std::cell::OnceCell<BTreeSet<&'a str>>,
     /// How many sites the expansion has so far.
     sites: usize,
+    /// The number of sites at which the next [`Ctx::count`] is due.
+    count_at: usize,
     copies: owned::Copies,
     popover_child: bool,
     /// Whether the current site is a child of an element of the same component and region arm.
@@ -1114,6 +1120,9 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         }
         ctx.site_depth += usize::from(is_site);
         ctx.sites += usize::from(is_site);
+        if ctx.sites >= ctx.count_at {
+            ctx.count();
+        }
         match n {
             Node::Use {
                 name,

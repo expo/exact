@@ -349,3 +349,353 @@ let exactApp = exactExport(IosApp.self, "info")
     let lock_err = remote_pkg.build_lang(Language::Swift, true).err().unwrap();
     assert!(lock_err.contains("Package.resolved"), "{lock_err}");
 }
+
+fn run_swift_dylib_info(dylib: &Path, scratch: &Path) -> String {
+    let driver_c = scratch.join("swift_info_driver.c");
+    let driver_bin = scratch.join("swift_info_driver");
+    if !driver_bin.is_file() {
+        fs::write(
+            &driver_c,
+            r#"#include "exact_library.h"
+#include <dlfcn.h>
+#include <stdio.h>
+#include <string.h>
+
+static void wake_noop(void *c, uint64_t o) { (void)c; (void)o; }
+static size_t put_u32(uint8_t *b, size_t n, uint32_t v) {
+    b[n]=v&0xff; b[n+1]=(v>>8)&0xff; b[n+2]=(v>>16)&0xff; b[n+3]=(v>>24)&0xff; return n+4;
+}
+static size_t put_f64(uint8_t *b, size_t n, double v) {
+    uint64_t u; memcpy(&u, &v, 8);
+    for (int i=0;i<8;i++) b[n+i]=(uint8_t)(u>>(i*8));
+    return n+8;
+}
+static size_t put_text(uint8_t *b, size_t n, const char *s) {
+    size_t len = strlen(s);
+    b[n++] = EXACT_TEXT; n = put_u32(b, n, (uint32_t)len);
+    memcpy(b + n, s, len); return n + len;
+}
+
+int main(int argc, char **argv) {
+    void *dl = dlopen(argv[1], RTLD_NOW);
+    if (!dl) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 2; }
+    typedef const exact_library *(*entry_fn)(const exact_platform *);
+    entry_fn fn = (entry_fn)dlsym(dl, "exact_library_swift");
+    if (!fn) return 3;
+    const exact_library *lib = fn(NULL);
+    if (!lib) return 4;
+    exact_host host = { 1, NULL, wake_noop };
+    void *app = lib->open(&host);
+    if (!app) return 5;
+    uint8_t ev[256]; size_t n = 0;
+    ev[n++] = EXACT_LIST; n = put_u32(ev, n, 2);
+    ev[n++] = EXACT_LIST; n = put_u32(ev, n, 2);
+    ev[n++] = EXACT_NUMBER; n = put_f64(ev, n, (double)EXACT_OPENED);
+    ev[n++] = EXACT_BOOL; ev[n++] = 0;
+    ev[n++] = EXACT_LIST; n = put_u32(ev, n, 5);
+    ev[n++] = EXACT_NUMBER; n = put_f64(ev, n, (double)EXACT_CALL);
+    ev[n++] = EXACT_NUMBER; n = put_f64(ev, n, 1.0);
+    n = put_text(ev, n, "info");
+    ev[n++] = EXACT_LIST; n = put_u32(ev, n, 0);
+    ev[n++] = EXACT_LIST; n = put_u32(ev, n, 0);
+    exact_batch in = { { ev, n }, NULL, 0 };
+    exact_batch out = { { NULL, 0 }, NULL, 0 };
+    if (lib->turn(app, &in, &out) != 0) return 6;
+    /* Print all printable ASCII text payload after EXACT_TEXT tag. */
+    for (size_t i = 0; out.records.data && i + 5 <= out.records.length; i++) {
+        if (out.records.data[i] == EXACT_TEXT) {
+            uint32_t len = (uint32_t)out.records.data[i+1]
+                | ((uint32_t)out.records.data[i+2] << 8)
+                | ((uint32_t)out.records.data[i+3] << 16)
+                | ((uint32_t)out.records.data[i+4] << 24);
+            if (i + 5 + len <= out.records.length) {
+                fwrite(out.records.data + i + 5, 1, len, stdout);
+                fputc('\n', stdout);
+                break;
+            }
+        }
+    }
+    lib->release(app);
+    lib->close(app);
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let mut cc = Command::new("xcrun");
+        cc.args(["clang", "-std=c11", "-I"])
+            .arg(repo_root().join("app-library/abi/include"))
+            .arg(&driver_c)
+            .args(["-o"])
+            .arg(&driver_bin);
+        run(cc, "compile Swift info driver").unwrap();
+    }
+    let out = Command::new(&driver_bin).arg(dylib).output().unwrap();
+    assert!(
+        out.status.success(),
+        "driver failed: status={:?}\nstdout={}\nstderr={}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+#[test]
+fn seeded_swift_package_watches_custom_target_paths_resources_and_omits_libcxx_without_cpp() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let pkg_dir = app.join("Packages/CustomKit");
+    fs::create_dir_all(pkg_dir.join("CustomSrc/Assets")).unwrap();
+    fs::write(
+        pkg_dir.join("Package.swift"),
+        r#"// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(
+  name: "CustomKit",
+  platforms: [.macOS(.v14), .iOS(.v16)],
+  products: [.library(name: "CustomKit", targets: ["CustomKit"])],
+  targets: [
+    .target(
+      name: "CustomKit",
+      path: "CustomSrc",
+      resources: [.copy("Assets")]
+    )
+  ]
+)
+"#,
+    )
+    .unwrap();
+    fs::write(pkg_dir.join("CustomSrc/Assets/tag.txt"), "v1-alpha").unwrap();
+    fs::write(
+        pkg_dir.join("CustomSrc/CustomKit.swift"),
+        r#"import Foundation
+public func customTag() -> String {
+    guard let url = Bundle.module.url(forResource: "tag", withExtension: "txt", subdirectory: "Assets"),
+          let text = try? String(contentsOf: url, encoding: .utf8)
+    else { return "missing" }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.custom","name":"Custom"},"code":{"swift":{"packages":["Packages/CustomKit"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  resource info = info() as shape string\n  view:\n    text info\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.swift"),
+        "import ExactApp\nimport CustomKit\nfinal class App { func info() -> String { customTag() } }\nlet exactApp = exactExport(App.self, \"info\")\n",
+    )
+    .unwrap();
+
+    let plans = simple_string_plans(&["info"]);
+    let work = dir.path().join("work");
+    let target = host_target();
+    let pkg = Package {
+        app: &app,
+        root: repo_root(),
+        work: &work,
+        target: &target,
+        crate_type: CrateType::Cdylib,
+        env: &[],
+        plans: Some(&plans),
+    };
+
+    let built1 = pkg.build_lang(Language::Swift, false).unwrap();
+    // Pure Swift package MUST NOT link `-lc++`!
+    assert!(
+        !built1.link_flags.iter().any(|f| f == "-lc++" || f == "c++"),
+        "pure-Swift package must not receive -lc++: {:?}",
+        built1.link_flags
+    );
+    assert_eq!(
+        built1.resource_bundles.len(),
+        1,
+        "{:?}",
+        built1.resource_bundles
+    );
+    let custom_swift = pkg_dir
+        .join("CustomSrc/CustomKit.swift")
+        .canonicalize()
+        .unwrap();
+    let custom_res = pkg_dir
+        .join("CustomSrc/Assets/tag.txt")
+        .canonicalize()
+        .unwrap();
+    assert!(
+        built1.files.contains(&custom_swift),
+        "missing custom path in watch_files: {:?}",
+        built1.files
+    );
+    assert!(
+        built1.files.contains(&custom_res),
+        "missing resource file in watch_files: {:?}",
+        built1.files
+    );
+    assert_eq!(
+        run_swift_dylib_info(&built1.library, dir.path()),
+        "v1-alpha"
+    );
+
+    // Seeded edit to resource under custom path MUST invalidate stamp and update Bundle.module output!
+    fs::write(pkg_dir.join("CustomSrc/Assets/tag.txt"), "v2-beta").unwrap();
+    let built2 = pkg.build_lang(Language::Swift, false).unwrap();
+    assert_eq!(run_swift_dylib_info(&built2.library, dir.path()), "v2-beta");
+}
+
+#[test]
+fn seeded_swift_package_with_cpp_and_macro_adds_libcxx_and_expands_macro() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+
+    // 1. C + C++ package using `std::string` and `std::vector` (genuinely requires `-lc++`).
+    let cxx_pkg = app.join("Packages/CxxKit");
+    fs::create_dir_all(cxx_pkg.join("Sources/CCore/include")).unwrap();
+    fs::create_dir_all(cxx_pkg.join("Sources/CxxCore/include")).unwrap();
+    fs::create_dir_all(cxx_pkg.join("Sources/CxxKit")).unwrap();
+    fs::write(
+        cxx_pkg.join("Package.swift"),
+        r#"// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(
+  name: "CxxKit",
+  platforms: [.macOS(.v14), .iOS(.v16)],
+  products: [.library(name: "CxxKit", targets: ["CxxKit"])],
+  targets: [
+    .target(name: "CCore", publicHeadersPath: "include"),
+    .target(name: "CxxCore", publicHeadersPath: "include"),
+    .target(name: "CxxKit", dependencies: ["CCore", "CxxCore"])
+  ]
+)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        cxx_pkg.join("Sources/CCore/include/ccore.h"),
+        "int c_add(int a, int b);\n",
+    )
+    .unwrap();
+    fs::write(
+        cxx_pkg.join("Sources/CCore/ccore.c"),
+        "#include \"ccore.h\"\nint c_add(int a, int b) { return a + b; }\n",
+    )
+    .unwrap();
+    fs::write(
+        cxx_pkg.join("Sources/CxxCore/include/cxxcore.h"),
+        "#ifdef __cplusplus\nextern \"C\" {\n#endif\nint cxx_sorted_sum(int a, int b, int c);\n#ifdef __cplusplus\n}\n#endif\n",
+    )
+    .unwrap();
+    fs::write(
+        cxx_pkg.join("Sources/CxxCore/cxxcore.cpp"),
+        r#"#include "cxxcore.h"
+#include <algorithm>
+#include <string>
+#include <vector>
+
+extern "C" int cxx_sorted_sum(int a, int b, int c) {
+    std::vector<int> v = {a, b, c};
+    std::sort(v.begin(), v.end());
+    std::string label = "sum=" + std::to_string(v[0] + v[2]);
+    return (int)label.size() * 100 + v[0] + v[2];
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        cxx_pkg.join("Sources/CxxKit/CxxKit.swift"),
+        "import CCore\nimport CxxCore\npublic func cAndCxx() -> String { \"c=\\(c_add(19, 23)),cxx=\\(cxx_sorted_sum(9, 2, 5))\" }\n",
+    )
+    .unwrap();
+
+    // 2. Swift macro package (self-contained compiler plugin protocol, zero network).
+    let macro_pkg = app.join("Packages/MacroKit");
+    fs::create_dir_all(macro_pkg.join("Sources/AnswerMacro")).unwrap();
+    fs::create_dir_all(macro_pkg.join("Sources/MacroKit")).unwrap();
+    fs::write(
+        macro_pkg.join("Package.swift"),
+        r#"// swift-tools-version: 6.0
+import PackageDescription
+import CompilerPluginSupport
+let package = Package(
+  name: "MacroKit",
+  platforms: [.macOS(.v14), .iOS(.v16)],
+  products: [.library(name: "MacroKit", targets: ["MacroKit"])],
+  targets: [
+    .macro(name: "AnswerMacro"),
+    .target(name: "MacroKit", dependencies: ["AnswerMacro"])
+  ]
+)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        macro_pkg.join("Sources/AnswerMacro/main.swift"),
+        r##"import Foundation
+let input = FileHandle.standardInput
+let output = FileHandle.standardOutput
+while let header = try input.read(upToCount: 8), header.count == 8 {
+  let size = header.withUnsafeBytes { $0.loadUnaligned(as: Int.self) }
+  let req = try JSONSerialization.jsonObject(with: input.readData(ofLength: size)) as! [String: Any]
+  let reply = req["getCapability"] != nil
+    ? #"{"getCapabilityResult":{"capability":{"protocolVersion":5}}}"#
+    : #"{"expandFreestandingMacroResult":{"expandedSource":"42","diagnostics":[]}}"#
+  let data = Data(reply.utf8)
+  withUnsafeBytes(of: data.count) { output.write(Data($0)) }
+  output.write(data)
+}
+"##,
+    )
+    .unwrap();
+    fs::write(
+        macro_pkg.join("Sources/MacroKit/MacroKit.swift"),
+        "@freestanding(expression)\npublic macro answer() -> Int = #externalMacro(module: \"AnswerMacro\", type: \"Answer\")\n",
+    )
+    .unwrap();
+
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.cxxmacro","name":"CxxMacro"},"code":{"swift":{"packages":["Packages/CxxKit","Packages/MacroKit"]}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  resource info = info() as shape string\n  view:\n    text info\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.swift"),
+        "import ExactApp\nimport CxxKit\nimport MacroKit\nfinal class App { func info() -> String { \"\\(cAndCxx()),macro=\\(#answer())\" } }\nlet exactApp = exactExport(App.self, \"info\")\n",
+    )
+    .unwrap();
+
+    let plans = simple_string_plans(&["info"]);
+    let work = dir.path().join("work");
+    let target = host_target();
+    let pkg = Package {
+        app: &app,
+        root: repo_root(),
+        work: &work,
+        target: &target,
+        crate_type: CrateType::Cdylib,
+        env: &[],
+        plans: Some(&plans),
+    };
+    pkg.check_all(false).unwrap();
+    let built = pkg.build_lang(Language::Swift, false).unwrap();
+    assert!(
+        built.link_flags.iter().any(|f| f == "-lc++"),
+        "C++ package must receive -lc++: {:?}",
+        built.link_flags
+    );
+    assert_eq!(
+        run_swift_dylib_info(&built.library, dir.path()),
+        "c=42,cxx=611,macro=42"
+    );
+}
