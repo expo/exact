@@ -699,7 +699,12 @@ fn pushmessage_needs_a_standalone_single_window_in_checks_and_builds() {
     let configure = |plan: &Plan, canvas, world, origin| {
         let mut own = Selected::of(&BuildAction::Link);
         own.set_worlds(world);
-        own.configure_plan_providers(plan, &serde_json::Value::Null, (canvas, false, origin))
+        let manifest = if world {
+            serde_json::json!({"worlds": {"world": "exact-game-vector-swarm"}})
+        } else {
+            serde_json::Value::Null
+        };
+        own.configure_plan_providers(plan, &manifest, (canvas, false, origin))
             .map(|()| own.config.uikit.push_wakes)
     };
     assert!(configure(&single, false, false, false).unwrap());
