@@ -242,10 +242,10 @@ fn a_table_answer_is_shown() {
     let engine = session.engine().unwrap();
     let mut scene = Snapshot::default();
     present(engine, &mut scene, &mut Vec::new());
-    let calls = engine.take_calls();
+    let calls = engine.engine.take_calls();
     let answer = Reply::CalledTable(SharedBytes::new(bytes));
     assert_eq!(
-        engine.deliver(&calls[0].capability, answer),
+        engine.engine.deliver(&calls[0].capability, answer),
         Verdict::Accepted
     );
     present(engine, &mut scene, &mut Vec::new());
