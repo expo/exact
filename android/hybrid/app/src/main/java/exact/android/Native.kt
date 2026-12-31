@@ -155,6 +155,7 @@ object Native {
 
     // Multi-window ExactApp, NavSnapshot, WindowIntent, auth-fence, and foldable hinge bindings (LLP 1212.003 D3).
     @JvmStatic external fun appCreate(planBytes: ByteArray): Long
+    @JvmStatic external fun appOpensCovered(appHandle: Long): Boolean
     @JvmStatic external fun appDestroy(appHandle: Long)
     @JvmStatic external fun appFindWindowByTarget(appHandle: Long, target: String): Long
     @JvmStatic external fun appAuthEpoch(appHandle: Long): Long
