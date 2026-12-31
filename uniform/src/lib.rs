@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 mod again;
 mod atlas;
+mod blur;
 mod border;
 mod bytes;
 mod copy;
@@ -20,10 +21,12 @@ mod lower;
 mod outline;
 mod parts;
 mod picture;
+mod pose;
 mod quick;
 mod reader;
 mod render;
 mod rest;
+mod shade;
 mod shadow;
 mod texts;
 mod tiles;
@@ -44,15 +47,17 @@ pub use lines::Lines;
 pub use links::mark_links;
 pub use looks::{Change, Live, Look, Other, State, To, hovered};
 pub use lower::{
-    Apart, Corners, Fade, Glyph, Group, Image, Item, Lack, Outlined, Page, Quad, Scheme, Shape,
-    lower,
+    Apart, Corners, Fade, Glyph, Group, Image, Item, Lack, Outlined, Page, Posed, Quad, Scheme,
+    Shape, lower,
 };
 pub use outline::Outline;
 pub use picture::{Enlarged, Picture, Pictures, RasterKey};
+pub use pose::{POSE_WGSL, Pose, Poser};
 pub use quick::{QuickMap, QuickSet};
 pub use reader::{Drawn, Kept, Known, Reader, Sheet};
 pub use render::{PAGE_WGSL, Renderer, vertex_layout};
 pub use rest::{Manner, lower_rest};
+pub use shade::Shade;
 pub use shadow::{Blurred, Shadow};
 pub use texts::Texts;
 pub use tiles::{Layer, LayerKey, Memory, Place, Plan, Port, Shows, Tile, Tiles};

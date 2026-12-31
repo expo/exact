@@ -125,7 +125,7 @@ pub(crate) fn compile_mapped(
             {
                 if config
                     .deployment_target()
-                    .is_ok_and(|ver| ver[0] < req.major)
+                    .map_or(true, |ver| ver[0] < req.major)
                 {
                     return Err(req.refusal.to_owned().into());
                 }

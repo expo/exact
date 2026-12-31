@@ -18,7 +18,10 @@ mod support;
 use area::Seen;
 use device::{Pages, Screen, Step, Window};
 use exact_painted::{Part, Read, read_part};
-use exact_scene::{ClipRect, Placed, ScrollExtent, Snapshot};
+use exact_scene::{
+    BoxShadow, ClipRect, Placed, Producer, ScrollExtent, Snapshot,
+    shadow::{ShadowLayer, encode_base64_wire},
+};
 use exact_uniform::{
     Again, Corners, Glyph, Item, Page, Picture, Pictures, Pull, Scheme, Texts, Vectors, lower,
 };
@@ -112,6 +115,8 @@ const OWN: &[Own] = &[
     },
     fade("fade", &[]),
     fade("fade-end", &[[0; 2], [0, -41]]),
+    shade("shade", &[]),
+    shade("shade-end", &[[0, -37]]),
 ];
 const fn fade(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
     Own {
@@ -136,6 +141,15 @@ const fn shadow(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
         name,
         page: "shadow",
         size: [200, 304],
+        moved,
+    }
+}
+
+const fn shade(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
+    Own {
+        name,
+        page: "shade",
+        size: [200, 300],
         moved,
     }
 }
@@ -220,8 +234,58 @@ fn with_scene<R>(plan: exact_plan::Plan, read: impl FnOnce(&Snapshot) -> R) -> R
         };
         engine.set_tier2_layout_factory(Box::new(driver), Box::new(()));
     });
-    read(session.snapshot())
+    let mut tables = session.snapshot().tables();
+    let nodes = session.engine.style_snapshot().unwrap();
+    let mut casts = vec![];
+    for (name, glyph, [offset_x, offset_y, blur], colour) in CASTS {
+        let Some(node) = nodes.find_by_test_id(name) else {
+            continue;
+        };
+        let layer = ShadowLayer {
+            drop: true,
+            glyph,
+            offset_x,
+            offset_y,
+            blur,
+            light_rgba: colour,
+            dark_rgba: colour,
+            ..ShadowLayer::default()
+        };
+        casts.push((node, encode_base64_wire(&[layer]).unwrap()));
+    }
+    if casts.is_empty() {
+        return read(session.snapshot());
+    }
+    for (node, wire) in casts {
+        let row = BoxShadow {
+            node,
+            ..BoxShadow::default()
+        };
+        tables.sides.shadows.insert(node.into(), (row, wire));
+    }
+    let mut scene = Snapshot::default();
+    let whole = Producer::new(1, 1).unwrap().walked(tables);
+    scene.apply(&whole.unwrap().unwrap()).unwrap();
+    read(&scene)
 }
+
+/// The shadows of a page's texts, and those of the content of other elements, by the `testId` of each. An
+/// engine for AppKit has no such styles, so they are put into its scene. After the offset is the deviation.
+const CASTS: [(&str, bool, [f32; 3], u32); 13] = [
+    ("sharp", true, [2., 2., 0.], 0xffb0_00ff),
+    ("glow", true, [0., 0., 4.], 0x0a62_d6ff),
+    ("soft", true, [0., 1., 1.5], 0x0000_00ff),
+    ("card", false, [0., 4., 5.], 0x0000_0066),
+    ("open", false, [3., 4., 3.], 0x0a62_d6ff),
+    ("clear", false, [0., 4., 4.], 0x0000_0099),
+    ("round", false, [4., 4., 0.], 0xd62a_0aff),
+    ("border", false, [0., 3., 2.], 0xd62a_0aff),
+    ("twice", false, [5., 5., 0.], 0x0a62_d6ff),
+    ("inner", false, [0., 0., 2.], 0x0000_00ff),
+    ("scrolled", true, [0., 2., 2.], 0xd62a_0aff),
+    ("photo", false, [0., 6., 10.], 0x0000_0080),
+    ("end", true, [1., 1., 0.], 0x22a0_6bff),
+];
 
 fn vectors(plan: &exact_plan::Plan) -> Result<Vectors, String> {
     let (records, refused) = lower_catalogue(plan, None, Catalogue::Desktop);
@@ -489,6 +553,14 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     page.borders[*index as usize].colours = [[255; 4], [0; 4], [255; 4], [0; 4]];
                     frames.push(vec![item]);
                 }
+                Item::Shade(index) => {
+                    let shade = &mut page.shades[*index as usize];
+                    shade.colour = [255; 4];
+                    for image in &mut shade.images {
+                        image.tint = Some([255; 4]);
+                    }
+                    frames.push(vec![item]);
+                }
                 Item::Outlined(outlined) => {
                     outlined.colour = [255; 4];
                     frames.push(vec![item]);
@@ -511,6 +583,7 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     gradients: page.gradients.clone(),
                     shadows: page.shadows.clone(),
                     borders: page.borders.clone(),
+                    shades: page.shades.clone(),
                     groups: page.groups.clone(),
                     ..Page::default()
                 },
