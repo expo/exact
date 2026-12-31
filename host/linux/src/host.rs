@@ -618,6 +618,8 @@ impl<
     pub fn set_focus(&mut self, node: Option<u32>) {
         #[cfg(feature = "focus-groups")]
         self.leave_stop();
+        #[cfg(feature = "dialogs")]
+        self.start_tab_at(None);
         self.focus = node.filter(|&id| !self.inactive_pane(id));
         #[cfg(feature = "pages")]
         self.focus_moved(pages::At::Last);
@@ -964,6 +966,8 @@ impl<
         };
         #[cfg(feature = "focus-groups")]
         let stops = matches!(taken, Some((_, Some(_)))).then(|| self.hold_stops());
+        #[cfg(feature = "dialogs")]
+        let spot = taken.as_ref().and_then(|_| self.keep_spots());
         if let Some((revision, companion)) = taken {
             self.restore_panes();
             let held = self
@@ -1039,6 +1043,10 @@ impl<
         self.apply_aims();
         #[cfg(feature = "focus-groups")]
         self.recover_stops(stops.unwrap_or_default());
+        #[cfg(feature = "dialogs")]
+        if let Some(spot) = spot {
+            self.fix_focus(spot);
+        }
         #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
         {
             let commands = self.engine.take_host_commands();

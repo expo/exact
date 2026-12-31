@@ -7,6 +7,10 @@ use std::hash::BuildHasherDefault;
 pub(super) type NodeSet =
     std::collections::HashSet<u32, BuildHasherDefault<exact_schema::IdHasher>>;
 
+/// A node and its generation.
+#[cfg(any(feature = "dialogs", feature = "focus-groups"))]
+pub(super) type Mount = (u32, u32);
+
 pub(crate) fn displayed(scene: &exact_scene::Snapshot, node: u32) -> bool {
     !std::iter::successors(Some(node), |&id| scene.parent(id)).any(|id| scene.display_none(id))
 }
@@ -20,6 +24,11 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
+    #[cfg(any(feature = "dialogs", feature = "focus-groups"))]
+    pub(super) fn mount(&self, node: u32) -> Option<Mount> {
+        Some((node, self.snapshot.item(node)?.node.generation))
+    }
+
     pub(super) fn focused_control(&self) -> Option<&Control> {
         let focus = self.focus?;
         let shown = self.presented.as_ref()?;

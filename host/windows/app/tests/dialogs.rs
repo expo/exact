@@ -579,6 +579,172 @@ fn seeded_another_item_opens_the_dialog_anew() {
     told(&display, false, "", "B34;A12;B34;", "1");
 }
 
+/// What has the focus, by its label or text.
+fn focused(display: &Display<Standard>) -> String {
+    let host = &display.host;
+    let name = host.focus().and_then(|node| host.snapshot().name(node));
+    name.unwrap_or_else(|| "nothing".into())
+}
+
+fn walk(display: &mut Display<Standard>, steps: &[(&'static str, &str)]) {
+    for (at, &(chord, name)) in steps.iter().enumerate() {
+        let key = chord.strip_prefix("shift+");
+        let held = Held {
+            shift: key.is_some(),
+            ..Held::default()
+        };
+        send(display, Input::Stroke(key.unwrap_or(chord), held, false));
+        show(display);
+        assert_eq!(focused(display), name, "step {at}: {chord}");
+    }
+}
+
+const ROWS: &str = r##"component App:
+  state rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  state pending: number? = none
+  state held = false
+  derive target = match pending { case some(row) => row, case none => 0 }
+  action ask(row: number):
+    pending = some(row)
+  action remove:
+    rows = rows.filter(row => row != target)
+    close("confirm")
+  action early:
+    rows = rows.filter(row => row != target && row != 4)
+  action hold:
+    held = true
+  view:
+    column align-items="start":
+      for row in rows key=row:
+        row:
+          text `Row ${row}`
+          button `Delete ${row}` press=ask(row) disabled=(held && row == 2)
+      dialog id="confirm" bind=pending aria-label="Delete the row?":
+        button "Remove" press=remove
+        button "Early" press=early
+        button "Hold" press=hold
+"##;
+
+#[test]
+fn seeded_tab_goes_on_from_a_row_that_its_dialog_deleted() {
+    let mut display = open(ROWS);
+    let reach = |display: &mut Display<Standard>, name: &str| {
+        for _ in 0..10 {
+            key(display, "Tab");
+            if focused(display) == name {
+                return;
+            }
+        }
+        panic!("Tab does not reach {name}");
+    };
+    reach(&mut display, "Delete 5");
+    walk(
+        &mut display,
+        &[
+            ("Enter", "Remove"),
+            ("Enter", "nothing"),
+            ("Tab", "Delete 6"),
+            // The row before it goes too, while the dialog is open.
+            ("Enter", "Remove"),
+            ("Tab", "Early"),
+            ("Enter", "Early"),
+            ("Escape", "nothing"),
+            ("shift+Tab", "Delete 3"),
+            ("shift+Tab", "Delete 2"),
+            ("shift+Tab", "Delete 1"),
+            ("shift+Tab", "Delete 10"),
+            ("Enter", "Remove"),
+            ("Enter", "nothing"),
+            // Nothing follows the last row, so Tab goes around.
+            ("Tab", "Delete 1"),
+            // An opener that is off cannot take the focus back, and keeps its place.
+            ("Tab", "Delete 2"),
+            ("Enter", "Remove"),
+            ("shift+Tab", "Hold"),
+            ("Enter", "Hold"),
+            ("Escape", "nothing"),
+            ("Tab", "Delete 3"),
+        ],
+    );
+}
+
+#[test]
+fn seeded_a_control_that_cannot_keep_the_focus_leaves_its_place_to_tab() {
+    let mut display = open(
+        r##"component App:
+  state off = ""
+  action turn(name: string):
+    off = name
+  view:
+    column align-items="start":
+      button "First"
+      box inert=(off == "inert"):
+        button "Inert" press=turn("inert")
+      button "Second"
+      button "Disabled" press=turn("disabled") disabled=(off == "disabled")
+      button "Third"
+      column display=(off == "gone" ? "none" : "flex"):
+        button "Gone" press=turn("gone")
+      button "Last"
+"##,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "First"),
+            ("Tab", "Inert"),
+            ("Enter", "nothing"),
+            ("Tab", "Second"),
+            ("Tab", "Disabled"),
+            ("Enter", "nothing"),
+            ("shift+Tab", "Second"),
+            ("Tab", "Third"),
+            ("Tab", "Gone"),
+            ("Enter", "nothing"),
+            ("Tab", "Last"),
+        ],
+    );
+    // A press on the page itself starts Tab at the top again.
+    walk(&mut display, &[("shift+Tab", "Third")]);
+    press(&mut display, 390, 390);
+    walk(&mut display, &[("Tab", "First")]);
+}
+
+#[test]
+fn seeded_a_toolbar_button_that_its_dialog_removes_gives_its_neighbour_the_focus() {
+    let mut display = open(
+        r##"component App:
+  state tools: string[4] = ["Bold", "Italic", "Code"]
+  state pending: string? = none
+  action ask(tool: string):
+    pending = some(tool)
+  action remove:
+    tools = tools.filter(tool => some(tool) != pending)
+    close("confirm")
+  view:
+    column:
+      button "Before"
+      row role="toolbar" aria-label="Format":
+        for tool in tools key=tool:
+          button tool press=ask(tool)
+      dialog id="confirm" bind=pending aria-label="Remove?":
+        button "Remove" press=remove
+"##,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Before"),
+            ("Tab", "Bold"),
+            ("ArrowRight", "Italic"),
+            ("Enter", "Remove"),
+            ("Enter", "Code"),
+            ("Enter", "Remove"),
+            ("Enter", "Bold"),
+        ],
+    );
+}
+
 const DRAWER: &str = r##"component App:
   view:
     column background-color="#fff" height="100%":
