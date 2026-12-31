@@ -163,3 +163,16 @@ fn an_open_panel_changes_radius() {
         );
     }
 }
+
+#[test]
+fn a_bound_radius_can_clear_the_top_corners() {
+    for (radius, written) in [("", false), (" ", false), ("unset", false), ("0px", true)] {
+        let state = format!("  state radius = \"{radius}\"\n");
+        let (_, scene, _) = open("border-radius=radius", "", &state);
+        assert_eq!(
+            scene.dialogs.unwrap().dialogs[0].radius_written,
+            written,
+            "{radius:?}"
+        );
+    }
+}

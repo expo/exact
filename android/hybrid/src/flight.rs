@@ -398,6 +398,8 @@ impl Session {
             return Some(&self.delta_buf);
         }
         self.take_failed = false;
+        #[cfg(all(exact_native, exact_dialogs))]
+        let check_radius = self.engine.dialog_styles_pending();
         let mut chosen = None;
         for _attempt in 0..2 {
             let previous = self
@@ -508,7 +510,9 @@ impl Session {
         #[cfg(any(exact_app_scheme, not(exact_core_product)))]
         self.follow_app_scheme();
         #[cfg(all(exact_native, exact_dialogs))]
-        self.dialogs.sync_radius(&self.engine);
+        if check_radius || chosen.is_some() {
+            self.dialogs.sync_radius(&self.engine);
+        }
         let Some((rev, ack, renamed, rev_has_pos_only_move)) = chosen else {
             let hdr = self.snapshot.header;
             if self.roots.is_empty() {
