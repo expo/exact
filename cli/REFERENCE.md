@@ -6171,6 +6171,11 @@ Its result, when it passes:
     },
     "ios_styles": {
       "properties": {
+        "missing_bindings": {
+          "description": "Counts each element and property pair with a missing style value or reader once.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "status": {
           "enum": [
             "partial",
