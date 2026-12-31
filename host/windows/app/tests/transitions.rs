@@ -1050,3 +1050,51 @@ component App:
     assert!(tree.items.iter().any(|i| i.name == "About people"));
     assert!(!tree.items.iter().any(|i| i.name == "About places"));
 }
+
+#[test]
+fn visibility_leaves_hidden_words_out_of_accessible_names() {
+    let mut w = Window::open(
+        r#"component App:
+  state busy = false
+  action toggle:
+    busy = !busy
+  view:
+    column:
+      button testId="save" press=toggle aria-describedby="help":
+        text "Save"
+        text "now" visibility=(busy ? "visible" : "hidden") transition="visibility 0s 600ms"
+      row role="heading" aria-level=2:
+        text "Files"
+        row visibility=(busy ? "visible" : "hidden") transition="visibility 0s 600ms":
+          box role="img" aria-label="Busy" width=8 height=8
+          text "2 left"
+      column id="help":
+        text "Saves the file"
+        text "Wait" visibility=(busy ? "visible" : "hidden") transition="visibility 0s 600ms"
+"#,
+    );
+    let watch = w.display.targets().watch();
+    send(&mut w.display, Expose);
+    let read = || {
+        let tree = watch.tree();
+        let name = |start: &str| {
+            let mut items = tree.items.iter();
+            let item = items.find(|i| i.name.starts_with(start)).unwrap();
+            [item.name.clone(), item.description.clone()]
+        };
+        [name("Save"), name("Files")].concat()
+    };
+    let hidden = ["Save", "Saves the file", "Files", ""];
+    let shown = ["Save now", "Saves the file Wait", "Files Busy 2 left", ""];
+    assert_eq!(read(), hidden);
+    w.click("save");
+    w.wait(599.);
+    assert_eq!(read(), hidden);
+    w.wait(1.);
+    assert_eq!(read(), shown);
+    w.click("save");
+    w.wait(599.);
+    assert_eq!(read(), shown);
+    w.wait(1.);
+    assert_eq!(read(), hidden);
+}

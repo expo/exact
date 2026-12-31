@@ -586,7 +586,7 @@ impl Report<'_> {
                     || node_bindings(p, &parent).any(|b| b.is_prop(PropId::Popover))
             });
             if native && (inside || owners.contains(&id)) || special && owners.contains(&id) {
-                self.refuse("Windows applies visibility to painted boxes and whole paragraphs. Keep fields, native views, dialogs and system menus outside the box. To hide a text run, put it under an if.".into(), Some(AdmissionSite::Node(id)));
+                self.refuse("Windows applies visibility to painted boxes and whole paragraphs. Keep fields, native views, dialogs, popovers and menus outside the box. To hide a text run, put it under an if.".into(), Some(AdmissionSite::Node(id)));
             }
         }
     }
