@@ -624,6 +624,94 @@ fn a_menu_with_a_limited_height_scrolls() {
     );
 }
 
+const DIALOG: &str = r#"component App:
+  state picks = 0
+  state seen = ""
+  state closes = 0
+  action inspect:
+    showModal("tools")
+  action pick:
+    picks = picks + 1
+    seen = elementsFromPoint(290, 280).join(" ")
+  action closed:
+    closes = closes + 1
+  view:
+    column id="page" width=300 height=300:
+      button "Review" commandfor="tools" command="show-modal" width=100
+      button "Options" popovertarget="tools" width=100
+      button "Inspect" press=inspect width=100
+      text `Picked ${picks}, ${closes} closed, saw ${seen}`
+      dialog id="tools" popover="auto" role="menu" aria-label="Tools" position="absolute" close=closed:
+        button "Rename" role="menuitem" press=pick popovertarget="tools" popovertargetaction="hide"
+        button "Done" role="menuitem" commandfor="tools" command="close"
+"#;
+
+async fn open_a_dialog_both_ways() {
+    let hand = Hand::opened("Options").await;
+    let gone = async || {
+        let shows = |window: &Window| labelled(window.upcast_ref(), "Rename").is_some();
+        hand.eventually(|window| !shows(window)).await;
+    };
+    let usable = |text: &str| {
+        let label = labelled(hand.0.upcast_ref(), text).unwrap();
+        label.is_sensitive()
+    };
+    // As a menu it stands below its button, and the page stays in use.
+    hand.click("1", "Options").await;
+    hand.focused("Rename").await;
+    assert!(usable("Review"));
+    hand.eventually(|window| {
+        let place = |text: &str| {
+            let label = labelled(window.upcast_ref(), text)?;
+            bounds(&label.parent()?, window)
+        };
+        let below = |[x, y, _, h]: [i32; 4], [left, top, ..]: [i32; 4]| {
+            (0..40).contains(&(left - x)) && (0..40).contains(&(top - y - h))
+        };
+        place("Options")
+            .zip(place("Rename"))
+            .is_some_and(|(button, item)| below(button, item))
+    })
+    .await;
+    hand.click("1", "Done").await;
+    hand.focused("Done").await;
+    hand.key("Escape").await;
+    gone().await;
+    hand.focused("Options").await;
+    hand.click("1", "Options").await;
+    hand.click("1", "Rename").await;
+    gone().await;
+    hand.shows("Picked 1, 0 closed, saw page").await;
+    // `show-modal` closes the menu and opens the dialog, which covers the page.
+    hand.click("1", "Options").await;
+    hand.focused("Rename").await;
+    hand.click("1", "Review").await;
+    hand.eventually(|_| !usable("Options")).await;
+    hand.click("1", "Rename").await;
+    hand.shows("Picked 2, 0 closed, saw tools").await;
+    hand.click("1", "Done").await;
+    gone().await;
+    hand.shows("Picked 2, 1 closed, saw tools").await;
+    assert!(usable("Options"));
+    hand.click("1", "Inspect").await;
+    hand.eventually(|_| !usable("Options")).await;
+    hand.click("1", "Done").await;
+    gone().await;
+    hand.shows("Picked 2, 2 closed, saw tools").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_dialog_with_the_menu_role_opens_as_a_menu_and_as_a_modal() {
+    let name = "layers::tests::seeded_a_dialog_with_the_menu_role_opens_as_a_menu_and_as_a_modal";
+    in_window(
+        name,
+        contract::compile(DIALOG).unwrap(),
+        open_a_dialog_both_ways(),
+    );
+}
+
 async fn use_named_anchors() {
     let hand = Hand::opened("Row A").await;
     let place = |text: &str| {

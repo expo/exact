@@ -111,9 +111,13 @@ final class Sentence: LocalReadingText_ReadingText {
       #endif
     case let raw?: ink = try paint(raw, field: "color")
     }
-    // Canonically equivalent bases can have different span offsets.
-    let sameRuns = props?.runs.elementsEqual(next.runs) {
-      $0 == $1 && $0.base.utf16.elementsEqual($1.base.utf16)
+    // Contract keys preserve their bytes. Span offsets refer to the original UTF-16 base.
+    let sameRuns = props?.runs.elementsEqual(next.runs) { old, new in
+      old.id.utf8.elementsEqual(new.id.utf8) && old.base.utf16.elementsEqual(new.base.utf16)
+        && old.reading == new.reading
+        && old.spans.elementsEqual(new.spans) {
+          $0.start == $1.start && $0.end == $1.end && $0.id.utf8.elementsEqual($1.id.utf8)
+        }
     }
     let replace = sameRuns != true || props?.singleLine != next.singleLine
     if replace { document = try Document(next.runs) }
@@ -122,11 +126,17 @@ final class Sentence: LocalReadingText_ReadingText {
       || props?.color != next.color
     typography = nextFont
     foreground = ink
-    let reveal = restyle || props?.revealed != next.revealed
+    let reveal =
+      restyle
+      || props?.revealed.elementsEqual(next.revealed) {
+        $0.utf8.elementsEqual($1.utf8)
+      } != true
     props = next
     guard let document else { return }
-    let marked = Set(next.highlighted ?? [])
-    marks = (document.bases + document.spans).filter { marked.contains($0.id) }
+    let marked = Set((next.highlighted ?? []).map { Data($0.utf8) })
+    marks =
+      marked.isEmpty
+      ? [] : (document.bases + document.spans).filter { marked.contains(Data($0.id.utf8)) }
     color = fill
     if restyle || (reveal && next.singleLine) {
       style(replace: replace)
@@ -179,13 +189,13 @@ final class Sentence: LocalReadingText_ReadingText {
 
   private func annotate() {
     guard let document, let props else { return }
-    let visible = Set(props.revealed)
+    let visible = Set(props.revealed.map { Data($0.utf8) })
     let storage = page.storage
     storage.beginEditing()
     var spoken: [String] = []
     for (base, reading) in document.readings {
       var attributes: [CFString: Any] = [kCTRubyAnnotationSizeFactorAttributeName: props.scale]
-      if visible.contains(base.id) {
+      if !visible.isEmpty && visible.contains(Data(base.id.utf8)) {
         if !props.singleLine {
           spoken.append("\((document.text as NSString).substring(with: base.range)) \(reading)")
         }

@@ -166,6 +166,11 @@ impl SourceMap {
         }
         errors.extend(
             sites
+                .bottom_bar
+                .and_then(|span| crate::module_targets::bottom_bar_refusal(target, span)),
+        );
+        errors.extend(
+            sites
                 .scroller_style
                 .and_then(|span| crate::module_targets::scroller_style_refusal(target, span)),
         );
