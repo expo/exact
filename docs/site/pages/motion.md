@@ -51,6 +51,7 @@ component Card:
 - [Windows](./platforms/windows.md#move-an-awning) plays a `transition` that is a literal or a choice of literals, except on a text field. `exact check windows` refuses transforms, and keyframes that move a box, on or around a text field, a slider, a `scroll`, a list, an `iframe`, a `canvas` or an element with a sticky or fixed `position`. A `dialog` cannot have a transform. A transform on an outer box leaves the dialog and its contents unchanged.
 - `transform` takes a CSS list of 2D functions. For example, `transform="skewX(-3deg) scaleY(1.06)"` combines a shear with a vertical stretch. A box takes up to 8 of `translate()`, `translateX()`, `translateY()`, `scale()`, `scaleX()`, `scaleY()`, `rotate()`, `skew()`, `skewX()`, `skewY()` and `matrix()`, as a literal or a choice between literals. They apply after the box's own `translate`, `rotate` and `scale`, around `transform-origin`. A press lands where the box is drawn. For a transition that works across hosts, give both ends the same functions in the same order, or use `none` at one end. For a percentage, a viewport unit or a calculation, use the `translate` property.
 - Exact splits a list of `translate()`, `rotate()` and `scale()` into individual properties if each appears at most once and in that order. It keeps the list if the box has its own `translate`, `rotate` or `scale` or a transition or animation of `transform`. The web, iOS, macOS, Android canvas boxes, Linux and Windows draw these lists at rest, in `keyframes` and in transitions.
+- On the web, iOS and macOS, a box can also [tilt during a pan](interactions.md#gestures-and-pointer-events). Set `transform="perspective(800px) rotateY(6deg)"` and choose the opposite angle as the drag crosses the starting point. These turns work as literal choices without a `transform` transition or keyframes.
 - macOS animates `scale` when the box keeps its size, or when the same list names `rotate` or `height`. It hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
 - macOS turns a box about its center, also while the box moves, scales or changes size. Each property keeps its own timing, and any of them can be a spring.
 - On iOS and macOS, a row directly below a box in the same container keeps its gap as the box changes `height`. On iOS the row may move to its new place at once if its own height changes too or if two boxes above it grow together. On macOS a box around them also grows with them.
@@ -297,6 +298,21 @@ component Ring:
 - On iOS the bound geometry of one shape moves as one outline, so its properties share one duration, easing and delay. A bound `width` cannot move, so it is refused beside geometry that does. A height or radius of 0 hides the shape, and a transition can start or end there.
 - On iOS `d` moves between two paths with the same kinds of segments in the same order. Any other change shows at once. The handles of a curve turn on their way instead of moving in a line.
 - On iOS a shape with both dashes and `pathLength` changes its geometry at once. `exact check ios` refuses a transition of it, because the length of a dash would change in every frame.
+
+To animate a colour on iOS, put the transition on the shape that binds `fill`. This also works with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). Press Turn once. After three seconds the left rectangle matches the blue one on the right. Press again to turn it back to red.
+
+```contract
+component App:
+  state blue = false
+  action turn:
+    blue = !blue
+  view:
+    column padding=24 gap=16:
+      svg width=300 height=100 viewBox="0 0 300 100":
+        rect width=140 height=100 fill=(blue ? "#0000ff" : "#ff0000") transition="fill 3s linear"
+        rect x=160 width=140 height=100 fill="#0000ff"
+      button "Turn" press=turn
+```
 
 `pathLength` states how long the outline is in the unit of its dashes. With a length of 1, one dash of 1 covers any outline, also one that comes from data, and the offset says how much of it is still missing. This line is drawn up to `progress` on iOS, macOS, Android, Linux and Windows:
 

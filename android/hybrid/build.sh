@@ -388,6 +388,7 @@ for row in \
     has_quiet_push:quiet-push \
     has_share_pictures:SharedPngs.kt \
     has_show_file:ShownFiles.kt \
+    has_share_target:ShareTarget.kt \
     has_share_files:share-files \
     has_canvas_capture:capture/CaptureGrants.kt \
     has_reminder_clicks:reminder-clicks \
@@ -1377,8 +1378,8 @@ elif [ "$has_surfaces" = 1 ]; then
 fi
 [ "$has_quiet_push" = 0 ] || set -- "$@" "$host_dir/push/QuietPush.kt"
 # release.kt constructs the messaging service. Compile them together when the app has modules.
-module_inputs=$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file
-if [ "$module_inputs" = 00000 ] && [ -f "$nv_stage/src/CarMessagingService.kt" ]; then
+module_inputs=$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file$has_share_target
+if [ "$module_inputs" = 000000 ] && [ -f "$nv_stage/src/CarMessagingService.kt" ]; then
     set -- "$@" "$nv_stage/src/CarMessagingService.kt"
 fi
 if [ "$has_native_views$has_local_calls" = 00 ]; then
@@ -1405,7 +1406,7 @@ else
         compile_host "$@"
     fi
 
-    if [ "$module_inputs" != "00000" ]; then
+    if [ "$module_inputs" != "000000" ]; then
         mkdir -p "$stage/app-module-classes"
         app_module_cp="$android_jar:$kotlin_stdlib"
         for lib in "$nv_stage/exact-native-api.jar" "$nv_stage"/src/*.jar; do

@@ -60,6 +60,22 @@ pub unsafe extern "C" fn exact_library_sockets_install(
     true
 }
 
+/// Gives the libraries the services of the host that their grants name.
+///
+/// # Safety
+/// The owner exclusively borrows a live worker before installing libraries. The hooks live for the
+/// process lifetime, and `host` is released through them.
+#[cfg(any(
+    exact_app_timers,
+    exact_app_life,
+    exact_app_library_secrets,
+    exact_app_files,
+    exact_app_background,
+    exact_app_packages,
+    exact_app_platform,
+    exact_app_streams,
+    exact_app_refresh
+))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_library_services_install(
     raw: *mut c_void,

@@ -74,6 +74,8 @@ struct PublishedMeta {
     error: Option<String>,
     closed: bool,
     wake: Option<Arc<WakeBox>>,
+    #[cfg(any(test, feature = "uniform"))]
+    ahead: Option<Arc<ahead::Ahead>>,
     ready_cond: bool,
     publish_seq: u64,
 }
@@ -1454,6 +1456,9 @@ pub unsafe extern "C" fn exact_worker_free(raw: *mut c_void) {
 mod boot;
 #[cfg(target_os = "macos")]
 pub use boot::exact_worker_scroll_active;
+#[cfg(any(test, feature = "uniform"))]
+#[path = "worker_ahead.rs"]
+mod ahead;
 #[path = "worker_commands.rs"]
 mod commands;
 #[cfg(any(test, feature = "worker-haptics"))]

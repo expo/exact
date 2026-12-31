@@ -4,6 +4,7 @@
 //! emitted view of a node carries its key, so the check reads the published files: the
 //! script each document holds and the modules its first load names. It asks no splitter
 //! what it moved.
+use crate::census::Census;
 use crate::plan::Plan;
 use crate::regions::{self, RouteTargets};
 use serde::Serialize;
@@ -54,6 +55,26 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
     let data_only = regions::guards_need_data_split(plan) || data.len() < links.len();
     shared.extend(if data_only { data } else { links });
     shared
+}
+
+/// The rules that keep any app whole. `signs_in` says that a page of its own signs in.
+pub(crate) fn app_rules(
+    census: &Census,
+    signs_in: bool,
+    server_driven: bool,
+    snapshots: bool,
+) -> [(bool, &'static str); 3] {
+    let browser = (census.web_auth.as_ref()).is_some_and(|auth| auth.pkce.is_some());
+    let sign_in = if browser {
+        "Browser sign-in needs its worker on the page's first script"
+    } else {
+        "Cookie sign-in needs every request on the page's first script"
+    };
+    [
+        (signs_in, sign_in),
+        (server_driven, "The app has server-driven views"),
+        (snapshots, "The build publishes web.snapshots"),
+    ]
 }
 
 /// A client shell has one document. Its first load carries every view that is in no route's

@@ -1023,10 +1023,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let root = format!("r.querySelector('[data-k=n{root}]')");
     let adaptive = !plan.route_splits.is_empty();
     let split = plan.facts.split_navigation;
-    let frames = plan
-        .nodes
-        .iter()
-        .enumerate()
+    let sites = || plan.nodes.iter().enumerate();
+    let frames = sites()
         .filter(|(_, node)| visit_row(plan, node).is_some() || single_visit(plan, node))
         .map(|(site, _)| format!("[data-k^='n{site}[']"))
         .collect::<Vec<_>>();
@@ -1178,17 +1176,19 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "stamp-skip", !slots.is_empty());
     let mut index = Default::default();
     let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(plan, &mut index);
-    let dialogs = framed
-        && plan.nodes.iter().enumerate().any(|(site, node)| {
-            props::dialog(plan, &node)
-                && mounts.can_mount_through(exact_plan::NodesId(site as u32), |id| {
-                    !entry_frame(plan, &plan.node(id))
-                })
-        });
+    let outside = |id| !entry_frame(plan, &plan.node(id));
+    let above = |i| mounts.can_mount_through(exact_plan::NodesId(i as u32), outside);
+    let popover = framed
+        && (0..plan.nodes.len()).any(|i| props::has_prop(plan, i, PropId::Popover) && above(i));
+    let keep = popover || framed && sites().any(|(i, node)| props::dialog(plan, &node) && above(i));
     // With blur handlers the old panes are still mounted. Otherwise the list can already be
     // the top pane when Back decides whether to leave its control focused.
     let source = select_template(&source, "split-return", native && split);
-    let source = select_template(&source, "page-dialog", dialogs);
+    // :is() ignores an unknown :popover-open. Match :focus so a nested field still blurs.
+    let widgets = popover && (has_href(plan) || crate::press_keys::selected(plan));
+    let source = select_template(&source, "popover-widgets", widgets);
+    let source = select_template(&source, "page-popover", popover);
+    let source = select_template(&source, "page-overlay", keep);
     // A pending request has no state for the next Back. Look up its new destination only
     // if it is still on screen at the end of the task.
     let source = select_template(&source, "native-pop", native);
@@ -1229,7 +1229,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "visit-frame", framed);
     // The templates use explicit statement boundaries. Authored strings enter after this step.
     let source: String = source.lines().map(str::trim).collect();
-    const OVERLAY: &str = "||Array.from(r.querySelectorAll('dialog[open],:popover-open,[role=menu]:not([popover])')).some(routeVisible)";
+    const OVERLAY: &str = "||[...r.querySelectorAll(':is(dialog[open],:popover-open),[role=menu]:not([popover])')].some(routeVisible)";
     const EMBED_MODAL: &str = "||!!(typeof document==='object'&&document.querySelector?.('dialog:modal')&&!r.closest?.('dialog:modal'))";
     let arrival_overlay = [pick(overlay, OVERLAY), pick(embed, EMBED_MODAL)].concat();
     // A navigationSplit push moves focus into the detail. Adaptive columns
