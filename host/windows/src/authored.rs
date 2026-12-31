@@ -27,6 +27,40 @@ pub(super) fn observe<C: Sources>(
     }
 }
 
+pub(super) type Missing<'a> = std::collections::BTreeMap<&'a str, &'static str>;
+
+pub(super) fn mounted<C: Sources>(host: &crate::Host<C>) -> Missing<'_> {
+    let scene = host.snapshot();
+    let mut missing = Missing::new();
+    for (&node, meta) in &host.companion().nodes {
+        let Some(id) = meta.test_id.as_deref() else {
+            continue;
+        };
+        if meta.secure || scene.item(node).is_none() {
+            continue;
+        }
+        let hidden = std::iter::successors(Some(node), |&n| scene.parent(n))
+            .any(|n| scene.display_none(n) || host.hides(n));
+        missing.insert(
+            id,
+            if hidden {
+                "hidden"
+            } else {
+                "without a painted box"
+            },
+        );
+    }
+    missing
+}
+
+pub(super) fn fragment(missing: &mut Missing<'_>, id: &str, visible: bool, empty: bool) {
+    if visible {
+        missing.remove(id);
+    } else if let Some(reason) = missing.get_mut(id) {
+        *reason = if empty { "zero-sized" } else { "clipped" };
+    }
+}
+
 pub(super) fn disabled<C: Sources>(host: &crate::Host<C>, node: u32) -> bool {
     !host.usable(node)
 }
@@ -82,6 +116,29 @@ pub(super) fn key_message(state: &mut [u8; 256], vk: u16, down: bool, scan: u32)
 mod tests {
     use super::*;
     use crate::{Button, Held};
+
+    #[test]
+    fn hidden_parent_explains_a_missing_child() {
+        let plan = contract::compile(
+            r#"component App:
+  view:
+    column display="none":
+      button "Stage" testId="stage"
+"#,
+        )
+        .unwrap();
+        let mut page = Display::boot(plan, (100, 100), 96).unwrap();
+        page.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
+        assert_eq!(mounted(&page.host)["stage"], "hidden");
+    }
+
+    #[test]
+    fn a_clipped_fragment_cannot_hide_a_visible_link() {
+        let mut missing = Missing::from([("link", "without a painted box")]);
+        fragment(&mut missing, "link", true, false);
+        fragment(&mut missing, "link", false, false);
+        assert!(missing.is_empty());
+    }
 
     #[test]
     fn only_a_drag_can_finish_with_a_lift_after_layout_moves() {

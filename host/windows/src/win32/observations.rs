@@ -129,19 +129,7 @@ pub(super) fn publish<C: crate::Sources>(
     let mut seen = std::collections::HashMap::new();
     let mut covers = Vec::new();
     let mut passwords = Vec::new();
-    let mut unpainted = std::collections::BTreeMap::new();
-    for (&node, meta) in &host.companion().nodes {
-        if !meta.secure && host.snapshot().item(node).is_some() {
-            if let Some(id) = meta.test_id.as_deref() {
-                let reason = if host.snapshot().display_none(node) || host.hides(node) {
-                    "hidden"
-                } else {
-                    "without a painted box"
-                };
-                unpainted.insert(id, reason);
-            }
-        }
-    }
+    let mut unpainted = crate::authored::mounted(host);
     #[cfg(feature = "surfaces")]
     let drawing: Vec<_> = display.view.surfaces.drawing().collect();
     #[cfg(not(feature = "surfaces"))]
@@ -149,26 +137,21 @@ pub(super) fn publish<C: crate::Sources>(
     for place in &frame.places {
         let shown = place.rect.intersect(place.clip);
         let bounds = grid.rect(shown);
+        let meta = host.companion().nodes.get(&place.node).map(AsRef::as_ref);
+        if let Some(id) = meta
+            .filter(|m| !m.secure)
+            .and_then(|m| m.test_id.as_deref())
+        {
+            crate::authored::fragment(
+                &mut unpainted,
+                id,
+                !bounds.is_empty(),
+                place.rect.is_empty(),
+            );
+        }
         if bounds.is_empty() {
-            if let Some(id) = host
-                .companion()
-                .nodes
-                .get(&place.node)
-                .filter(|m| !m.secure)
-                .and_then(|m| m.test_id.as_deref())
-            {
-                unpainted.insert(
-                    id,
-                    if place.rect.is_empty() {
-                        "zero-sized"
-                    } else {
-                        "clipped"
-                    },
-                );
-            }
             continue;
         }
-        let meta = host.companion().nodes.get(&place.node).map(AsRef::as_ref);
         let secure = meta.is_some_and(|m| m.secure);
         let item = host.snapshot().item(place.node);
         let kind = item.and_then(|i| Kind::of(i.node.kind));
@@ -187,7 +170,6 @@ pub(super) fn publish<C: crate::Sources>(
             passwords.push(id);
             continue;
         }
-        unpainted.remove(id);
         // A wrapped link has one hit rectangle per fragment. Tap inside
         // the first visible one, since the union can include another link.
         if let Some(&at) = seen.get(&place.node) {

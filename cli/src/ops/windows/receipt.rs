@@ -450,7 +450,7 @@ mod tests {
     fn display_file_is_decoded_before_launch() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fixture.png");
-        fs::write(&path, b"not a PNG").unwrap();
+        fs::write(&path, [0; 24]).unwrap();
         assert!(prepare_display(&path, dir.path()).is_err());
         let display = dir.path().join("display.png");
         assert!(!display.exists());

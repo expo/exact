@@ -1,23 +1,28 @@
 // Compiled in place of the installed screen reader for authored tests.
 use super::api::{CaptureScreensArgs, Context, Operations, ReleaseScreensArgs, Snapshot, Still};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 #[derive(Default)]
 pub struct Provider {
-    held: Option<PathBuf>,
+    #[cfg(windows)]
+    held: Option<fs::File>,
+    #[cfg(not(windows))]
+    held: Option<std::path::PathBuf>,
     calls: u32,
 }
 
 impl Provider {
     fn release(&mut self) -> Result<bool, String> {
-        let Some(path) = &self.held else {
+        let Some(still) = self.held.take() else {
             return Ok(false);
         };
-        fs::remove_file(path).map_err(|e| e.to_string())?;
-        self.held = None;
+        #[cfg(windows)]
+        drop(still);
+        #[cfg(not(windows))]
+        match fs::remove_file(still) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => (),
+        }
         Ok(true)
     }
 
@@ -33,10 +38,25 @@ impl Provider {
         self.calls += 1;
         let name = format!("{}-0.png", self.calls);
         let file = folder.join(&name);
-        fs::create_dir_all(folder)
-            .and_then(|()| fs::write(&file, image))
-            .map_err(|e| e.to_string())?;
-        self.held = Some(file);
+        fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        {
+            use super::api::windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+            use std::{io::Write, os::windows::fs::OpenOptionsExt};
+            let mut still = fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+                .open(file)
+                .map_err(|e| e.to_string())?;
+            still.write_all(&image).map_err(|e| e.to_string())?;
+            self.held = Some(still);
+        }
+        #[cfg(not(windows))]
+        {
+            fs::write(&file, image).map_err(|e| e.to_string())?;
+            self.held = Some(file);
+        }
         Ok(Snapshot {
             left: 0.,
             top: 0.,

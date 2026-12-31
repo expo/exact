@@ -940,7 +940,7 @@ fn reader_rebuilds_for_workspace_edits() {
         inputs.rebuild(false, |_| builds += 1);
         let after = super::super::compile(&app, true).unwrap();
         let (_, plan) = before.modules.unwrap();
-        let changed = super::verify_providers(&app, &plan, &before.app).is_err();
+        let changed = super::verify_providers(&app, &plan, &before.app, before.testing).is_err();
         assert_eq!(
             (builds, before.app.providers != after.app.providers, changed),
             (1, true, true),
@@ -1280,8 +1280,8 @@ component App:
 
 #[test]
 fn only_the_installed_app_can_read_the_desktop() {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
+    let app = reader();
+    let root = &app.path().join("app");
     for (name, text) in exact_module_schema::local::install::files("screen-capture").unwrap() {
         let file = root.join("modules/screen-capture").join(name);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1289,21 +1289,24 @@ fn only_the_installed_app_can_read_the_desktop() {
     }
     fs::write(
         root.join("app.contract"),
-        r#"use Snapshot, captureScreens from "local/screen-capture"
+        r#"use Snapshot, captureScreens as snap from "local/screen-capture"
 
 component App:
+  resource count = articles(1) as shape number
   mutation taken as shape Snapshot
   action take:
-    send taken = captureScreens()
+    send taken = snap()
   view:
-    button "Capture" press=take
+    button count.toString() press=take
 "#,
     )
     .unwrap();
-    fs::write(root.join("app.json"),r#"{"app":{"id":"dev.exact.shot","name":"Shot"},"packages":["local/screen-capture"],"grants":["device.screen-capture"]}"#).unwrap();
+    fs::write(root.join("app.json"),r#"{"app":{"id":"dev.exact.shot","name":"Shot"},"rust":{"module":{"package":"reader-logic"}},"packages":["local/screen-capture"],"grants":["device.screen-capture"]}"#).unwrap();
     for testing in [false, true] {
         let package = super::super::compile_for(root, false, testing).unwrap();
-        let (stage, _) = package.modules.unwrap();
+        let (stage, plan) = package.modules.unwrap();
+        assert!(stage.queries.is_some());
+        super::verify_providers(root, &plan, &package.app, package.testing).unwrap();
         let source = String::from_utf8_lossy(&stage.files["src/provider0/implementation.rs"]);
         assert_eq!(source.contains("BitBlt"), !testing);
         assert_eq!(source.contains("display.png"), testing);

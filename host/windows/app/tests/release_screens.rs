@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 mod api {
-    #[cfg(all(windows, feature = "modules"))]
+    #[cfg(windows)]
     pub use windows_sys;
     pub struct Context;
     impl Context {
@@ -99,8 +99,16 @@ mod authored {
             .path()
             .join(display.image.strip_prefix("app:/data/").unwrap());
         assert_eq!(fs::read(&file).unwrap(), bytes);
+        let reader = fs::File::open(&file).unwrap();
+        #[cfg(not(windows))]
+        fs::remove_file(&file).unwrap();
+        assert!(provider.release().unwrap());
+        assert!(!provider.release().unwrap());
+        drop(reader);
+        assert!(!file.exists());
+        take(&mut provider).unwrap();
         fs::remove_file(dir.path().join("display.png")).unwrap();
         assert!(take(&mut provider).is_err());
-        assert!(!file.exists());
+        assert!(!folder.join("2-0.png").exists());
     }
 }

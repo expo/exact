@@ -599,15 +599,15 @@ pub(super) fn link(
         },
     )?;
     if stage.queries.is_some() || !stage.libraries.is_empty() {
-        verify_providers(root, plan, app)?;
+        verify_providers(root, plan, app, testing)?;
     }
     Ok(built_surface)
 }
 
-fn verify_providers(root: &Path, plan: &Plan, app: &api::App) -> Result<(), String> {
+fn verify_providers(root: &Path, plan: &Plan, app: &api::App, testing: bool) -> Result<(), String> {
     let mut now = app.clone();
     now.providers = None;
-    collect(root, plan, &mut now)?;
+    stage(root, plan, &mut now, testing, false)?;
     if now.providers != app.providers {
         return Err("A Rust provider changed during the build. Build again.".into());
     }
