@@ -327,7 +327,7 @@ impl Groups {
         // The focus of a field is in the text inside it.
         let listed = focus.iter().flat_map(around).find_map(|w| {
             let at = order.iter().rposition(|spot| spot.widget == w)?;
-            Some((at, focus.as_ref() == Some(&w)))
+            Some((at, focus.as_ref() == Some(native::front(&w))))
         });
         let (mut before, mut after) = (order.len(), 0);
         if let Some((at, own)) = listed {
@@ -402,7 +402,8 @@ fn walk<'a>(
         {
             continue;
         }
-        let here = on.filter(|(w, _)| *w == widget || !holds && w.is_ancestor(widget));
+        let here =
+            on.filter(|(w, _)| *w == native::front(widget) || !holds && w.is_ancestor(widget));
         // The walk can start inside a scroller, and then meets it only once.
         let empty = || {
             !on.is_some_and(|(w, _)| w.is_ancestor(widget))

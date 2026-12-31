@@ -485,9 +485,13 @@ style shy:
     opacity=1
 
 component App:
+  state plays = 0
+  action play:
+    plays = plays + 1
   view:
     column width="100%" background-color="#ffffff":
-      button aria-label="First" appearance="none" width=101 height=51 margin=20 flex-shrink=0 style=key
+      button aria-label="First" id="first" press=play appearance="none" width=101 height=51 margin=20 flex-shrink=0 style=key
+      button aria-label="Acts" press=play aria-actions="first" appearance="none" width=102 height=51 margin=20 flex-shrink=0 style=key
       row width=77 height=33 flex-shrink=0 style=shy:
         box width=60 height=30 background-color="#0f766e"
 "##;
@@ -499,16 +503,20 @@ fn a_widgets_states_change_the_page() {
     in_window(name, contract::compile(STATES).unwrap(), async {
         use gtk4::StateFlags as Flags;
         let window = window().await;
-        let first = shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
-        first.set_state_flags(Flags::PRELIGHT, false);
-        shows(&window, FIRST, [0x0a, 0x62, 0xd6]).await;
-        first.set_state_flags(Flags::ACTIVE, false);
-        shows(&window, FIRST, [0xb4, 0x36, 0x1e]).await;
-        first.unset_state_flags(Flags::ACTIVE | Flags::PRELIGHT);
-        shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
+        for size in [FIRST, (102, 51)] {
+            let widget = shows(&window, size, [0x58, 0x56, 0xd6]).await;
+            // GTK gives the states to the button that an element with `aria-actions` holds.
+            let button = native::front(&widget);
+            button.set_state_flags(Flags::PRELIGHT, false);
+            shows(&window, size, [0x0a, 0x62, 0xd6]).await;
+            button.set_state_flags(Flags::ACTIVE, false);
+            shows(&window, size, [0xb4, 0x36, 0x1e]).await;
+            button.unset_state_flags(Flags::ACTIVE | Flags::PRELIGHT);
+            shows(&window, size, [0x58, 0x56, 0xd6]).await;
 
-        first.add_css_class("exact-keyed");
-        shows(&window, FIRST, [0x1c, 0x7a, 0x3c]).await;
+            button.add_css_class("exact-keyed");
+            shows(&window, size, [0x1c, 0x7a, 0x3c]).await;
+        }
 
         // What is in a box takes the box's opacity.
         let shy = sized(&window, LAST).unwrap();
