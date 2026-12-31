@@ -1,6 +1,6 @@
-/*late-field{*/if(moved||traversing===true)routeLanded=null;
-else if(routeLanded&&!routeLanded.isConnected){
-  routeLanded=false;
+/*late-field{*/if(moved||traversing===true)r._routeLanded=null;
+else if(r._routeLanded?.node&&!r._routeLanded.node.isConnected){
+  r._routeLanded.node=null;
   routeArrive(top);
 }
 /*}else{*//*}late-field*/

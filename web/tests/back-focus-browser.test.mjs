@@ -60,14 +60,22 @@ describe('an autofocus field that replaces the heading of its page takes the foc
   plain "/plain" render=client
 component App:
   state ready = false
+  state waiting = false
   action load:
     ready = !ready
+  action wait:
+    waiting = true
+  action dismiss:
+    ready = true
+    blur()
   action follow(url: string):
     ready = false
     nav = push(nav, url)
   view:
     column navigationKey=\`\${top(nav).id}\` navigate=follow:
       button "Load" press=load
+      button "Dismiss" press=dismiss
+      button "Wait" press=wait
       for visit in stack(nav) key=visit.id:
         column navigationKey=\`\${visit.id}\` inert=(visit.id != top(nav).id):
           header:
@@ -76,6 +84,8 @@ component App:
               link "Plain" href="/plain"
             elif ready:
               input aria-label="Reply" autofocus=(visit.name == "book")
+            elif waiting:
+              text "Waiting"
             else:
               h1 "Loading"
           text \`Words of \${visit.name}\`
@@ -133,6 +143,23 @@ component App:
         await load();
         await load();
         expect(await focused(), 'a second field').toBe('body');
+
+        await visit('Book');
+        await page.evaluate(clickQuietly, 'Dismiss');
+        expect(await page.getByLabel('Reply').isVisible()).toBe(true);
+        expect(await focused(), 'blur in the action that replaces the heading').toBe('body');
+        for (const step of ['blur', 'remove']) {
+          await visit('Book');
+          await page.evaluate(step => {
+            const [load, , wait] = document.querySelectorAll('button');
+            if (step === 'blur') document.activeElement.blur();
+            else wait.click();
+            load.click();
+            return new Promise(resolve => requestAnimationFrame(resolve));
+          }, step);
+          expect(await page.getByLabel('Reply').isVisible()).toBe(true);
+          expect(await focused(), `${step} before the field arrives in the same task`).toBe('body');
+        }
 
         await visit('Plain');
         await load();

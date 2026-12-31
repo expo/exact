@@ -708,11 +708,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
                 links(false)?
             };
             if census.split_regions {
-                page.region_edits.push(crate::regions::Edit::at(
-                    body.len(),
-                    &helpers,
-                    links(true)?,
-                ));
+                let edit = crate::regions::Edit::at(body.len(), &helpers, links(true)?);
+                page.region_edits.push(edit);
             }
             page.boot.links = helpers.len();
             page.boot.extend_tail(helpers.len());
@@ -728,27 +725,23 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let [open, fragment, stamp, follow] =
         own.map_or_else(own_location, crate::route_embed::own_address);
     let reads_depth = reached(plan).depth;
+    let reserved = reads_depth && plan.facts.route_options.reserve_literals;
     let choices = [
         ("own", own.is_none()),
-        (
-            "reserved",
-            reads_depth && plan.facts.route_options.reserve_literals,
-        ),
+        ("reserved", reserved),
         ("depth", reads_depth),
         ("tabs", expanded(plan)),
     ];
     let mut js = crate::expr::SCRIPT_START.to_owned();
     js.push_script(&select(include_str!("route-page.js"), &choices));
     // The prelude holds text that the author wrote, so it comes in last.
+    let prelude = prelude(plan, page.covered, split::active(plan, census));
     let mut js = js
         .replace("/*route.ancestor*/", ROUTE_ANCESTOR)
         .replace("/*embed.open*/", &open)
         .replace("/*embed.fragment*/", &fragment)
         .replace("/*embed.stamp*/", &stamp)
-        .replace(
-            "/*prelude*/",
-            &prelude(plan, page.covered, split::active(plan, census)),
-        );
+        .replace("/*prelude*/", &prelude);
     let mut regions = plan.regions.iter();
     let repeats = regions.any(|r| r.kind == exact_plan::RegionKind::Each);
     let helper = choose(repeats, "function each(", "function patch(");
@@ -1001,6 +994,12 @@ pub(crate) fn tab_contexts(plan: &Plan) -> bool {
     plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
 }
 
+pub(crate) fn late_field(plan: &Plan) -> bool {
+    plan.facts.route_options.client_shell
+        && has_prop(plan.view_bindings(), PropId::Autofocus)
+        && crate::resource_heading::possible(plan)
+}
+
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let first = plan.nodes_at(None, None).next();
     let (root, _) = first.ok_or("route landing needs a root node")?;
@@ -1088,6 +1087,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "split-editor", editor);
     let source = select_template(&source, "split-ime", split::composition(plan));
     let source = select_template(&source, "editor-only", !shell);
+    let source = select_template(&source, "late-field", late_field(plan));
     let source = select_template(&source, "arrival-autofocus", autofocus);
     let source = select_template(&source, "field-blur", !blur.is_empty());
     let source = select_template(&source, "blur-handler", embed || !blur.is_empty());
@@ -1208,10 +1208,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "frame-walk", framed);
     let headed = crate::resource_heading::possible(plan);
     let source = select_template(&source, "headings", headed);
-    // `routeLanded` is the heading that the latest arrival focused, until the person leaves it. A
-    // blurred window keeps its active element. When a turn removes the heading, it is false, and an
-    // autofocus field gets one chance to take the focus.
-    let source = select_template(&source, "late-field", headed && shell && autofocus);
     let framed = framed || visits.is_some();
     let source = select_template(&source, "frame-record", plan.facts.development || framed);
     let source = select_template(&source, "visit-frame", framed);
