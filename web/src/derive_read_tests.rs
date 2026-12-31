@@ -379,3 +379,47 @@ if(deriveCache.size)throw Error("extra resource cache");
         prelude(&plan),
     ));
 }
+
+#[test]
+fn a_small_state_test_needs_no_row_cache() {
+    let compiled = contract::compile(
+        r#"type Filter = { category: string, tags: string[] }
+component App:
+  state selected = Filter(category="All", tags=[])
+  state other = Filter(category="Sale", tags=[])
+  derive sale = selected.category == "Sale"
+  derive clear = selected == Filter(category="All", tags=[])
+  derive same = selected == other
+  view:
+    text (clear ? "All" : (sale || same ? "Sale" : "Other"))
+"#,
+    )
+    .unwrap();
+    for development in [false, true] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        plan.facts.joined.set(true).unwrap();
+        plan.facts.derive_cache.set(true);
+        for id in 0..3 {
+            define(&plan, id).unwrap();
+        }
+        let script = format!(
+            r#"{}{}
+const $work={{derives:{{}}}}, s1=["Sale",[]];
+let s0;
+function check(filter, sale, clear, same) {{
+    s0=filter;
+    if(d0('')!==sale||d1('')!==clear||d2('')!==same) process.exit(1);
+}}
+check(["All",[]],false,true,false);
+check(["All",["new"]],false,false,false);
+check(["Sale",[]],true,false,true);
+if(deriveCache.size!=={}) process.exit(2);
+"#,
+            prelude(&plan),
+            runtime(false, false, false),
+            if development { 3 } else { 1 },
+        );
+        assert!(execute(&script), "{script}");
+    }
+}
