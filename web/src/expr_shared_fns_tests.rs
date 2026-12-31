@@ -1436,11 +1436,16 @@ component App:
   view:
     column:
       button "Open" press=open
-      text label(nav, "Now")
-      text label(saved, "Start")
-      text label(nav, "End")
+      text label(nav, "Now") testId="now"
+      text label(saved, "Start") testId="start"
+      text label(nav, "End") testId="end"
 "#;
     let html = build(source).unwrap();
     assert_eq!(shared(&html).len(), 1);
-    assert!(html.len() < in_place(source).unwrap().len());
+    let plain = in_place(source).unwrap();
+    assert!(html.len() < plain.len());
+    let ids = ["now", "start", "end"].map(str::to_owned);
+    let [shared, plain] = pages(&[html, plain], &ids).try_into().unwrap();
+    assert_eq!(shared, plain);
+    assert_eq!(shared["now"], "Now: home / home (1)", "{shared:?}");
 }

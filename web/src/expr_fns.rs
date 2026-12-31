@@ -48,7 +48,7 @@ pub(crate) type Printed = BTreeMap<String, Function>;
 
 #[derive(Clone)]
 pub(crate) struct Function {
-    definition: String,
+    pub(super) definition: String,
     helpers: Helpers,
     traps: bool,
     refuses: bool,

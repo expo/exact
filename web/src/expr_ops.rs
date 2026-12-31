@@ -301,15 +301,24 @@ pub(super) fn lower_ops(
                     let simple = !scope.page
                         && statements.len() == start
                         && !(ordered && call.starts_with("$range("));
+                    // The outer scan owns these locals. Keep them inside its
+                    // branch so repeated branches can still share a function.
+                    let reads = (action && callbacks.is_empty() && !callback_reads.is_empty())
+                        .then(|| {
+                            let names = std::mem::take(&mut callback_reads);
+                            names.into_iter().collect::<Vec<_>>().join(",")
+                        });
                     // A different branch can supply the list or the count at a join.
                     if let (Some(from), Some(test)) = (predicate, ops.get(end + 2)) {
                         if simple
                             && joins.last().is_none_or(|j| j.end > test.pc)
                             && callbacks.last().is_none_or(|c| c.0 > test.pc)
                         {
-                            if let Some(hit) =
-                                printer::filtered_count(plan, ops, from..end, &call, at, &body.js)
-                            {
+                            let range = from..end;
+                            let reads = reads.as_deref();
+                            if let Some(hit) = printer::filtered_count(
+                                plan, ops, range, &call, at, &body.js, reads,
+                            ) {
                                 stack.push(hit);
                                 return Ok(true);
                             }
@@ -322,13 +331,7 @@ pub(super) fn lower_ops(
                         format!("{{{effects}return {};}}", body.js)
                     };
                     let mut callback = format!("(a{at},a{})=>{value}", at + 1);
-                    if action && callbacks.is_empty() && !callback_reads.is_empty() {
-                        // The outer scan owns these locals. Keep them inside its
-                        // branch so repeated branches can still share a function.
-                        let names = std::mem::take(&mut callback_reads)
-                            .into_iter()
-                            .collect::<Vec<_>>()
-                            .join(",");
+                    if let Some(names) = reads {
                         callback = format!("(({names})=>{callback})()");
                     }
                     let call = format!("{call}{callback})");

@@ -390,3 +390,23 @@ component App:
     assert_eq!(shown, engine(source, &ids));
     assert_eq!(shown["result"], "true 1 1 false -1 true");
 }
+
+#[test]
+fn a_search_for_a_literal_argument_leaves_no_list() {
+    let source = r#"fn known(name: string) -> bool =
+  ["Spring", "Summer", "Autumn", "Summer"].includes(name)
+component App:
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    column:
+      button "More" press=more
+      text `${count} ${known("Summer")} ${known("Winter")}` testId="result"
+"#;
+    let html = build(source).unwrap();
+    assert!(!html.contains("Autumn"), "{html}");
+    let ids = ["result".to_owned()];
+    let [shown] = pages(&[html], &ids).try_into().unwrap();
+    assert_eq!(shown["result"], "0 true false");
+}

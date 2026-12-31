@@ -323,3 +323,27 @@ fn filtered_count_stops_after_crossing_a_positive_limit() {
         assert!(lower(other, false).contains(".filter("));
     }
 }
+
+#[test]
+fn a_filtered_count_in_an_action_declares_the_values_it_keeps() {
+    // The build refuses a script that reads an undeclared name.
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state rows = [4, 2, 2]
+  state base = 2
+  state many = false
+  state marks = [0]
+  derive target = base == 3 ? 4 : base
+  action check:
+    many = rows.filter(x => x == target).length > 1
+    marks = rows.map(x => x == target ? 1 : 0)
+  view:
+    column:
+      button "Check" press=check
+      text `${many} ${marks.length} ${target}`
+"#,
+    )
+    .unwrap();
+    assert!(html.contains("(($hits,$d0)=>"), "{html}");
+    assert!(html.contains("(($d0)=>"), "{html}");
+}

@@ -461,7 +461,8 @@ pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> Option
         .then_some(call.pc)
 }
 
-/// Stop at the first match beyond a literal limit. The counter belongs to this scan.
+/// Stop at the first match beyond a literal limit. The scan owns its counter
+/// and the names in `reads`.
 pub(super) fn filtered_count(
     plan: &Plan,
     ops: &[Instruction],
@@ -469,6 +470,7 @@ pub(super) fn filtered_count(
     call: &str,
     item: usize,
     body: &str,
+    reads: Option<&str>,
 ) -> Option<Entry> {
     let list = call.strip_suffix(".filter(")?;
     let [length, limit, test, ..] = &ops[predicate.end..] else {
@@ -484,8 +486,9 @@ pub(super) fn filtered_count(
         return None;
     }
     let limit = exact_plan::bytecode::js_number_expr(limit.number);
+    let owned = reads.map_or("$hits".into(), |reads| format!("($hits,{reads})"));
     let js = format!(
-        "{list}.some(($hits=>(a{item},a{})=>({body})&&++$hits>{limit})(0))",
+        "{list}.some(({owned}=>(a{item},a{})=>({body})&&++$hits>{limit})(0))",
         item + 1
     );
     Some(Entry {
@@ -656,8 +659,7 @@ pub(super) fn collection(
         && fns::is_closed_const_literal(&raw_js);
     let const_bounded = is_const && bounded_const_literal(&raw_js);
     let mut js = fns::shared_list(plan, scope, ops, at, raw_js);
-    // A literal search key can fold at the call. Only name smaller lists
-    // when the search reads its key at run time.
+    // Only name smaller lists when the search reads its key.
     let candidate =
         js.len() >= 48 || js.len() >= 32 && ops[at].op == Opcode::List && searches(&ops[at + 1..]);
     if is_const && candidate && fns::shares(scope) {
@@ -985,9 +987,14 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
 
 // Only a complete literal can be erased. A checked list or a word produced by
 // a call must still run, even when the value of that call is known.
-fn literal_membership(args: &[Entry]) -> Option<(bool, usize)> {
+fn literal_membership(plan: &Plan, args: &[Entry]) -> Option<(bool, usize)> {
     let word = args[1].value.as_ref()?.as_str()?;
-    let list = &args[0].js;
+    let name = &args[0].js;
+    let tables = plan.facts.printed_fns.borrow();
+    let list = tables
+        .get(name)
+        .and_then(|table| table.definition.split_once('=')?.1.strip_suffix(';'))
+        .unwrap_or(name);
     if !list.starts_with("[\"") || args[1].js != quote(word) {
         return None;
     }
@@ -1009,7 +1016,7 @@ pub(super) fn call(
 ) -> Checked<Entry> {
     let args = stack.split_off(stack.len().checked_sub(f.arity()).ok_or("call arguments")?);
     if f == Stdlib::Includes && !plan.facts.development {
-        if let Some((found, steps)) = literal_membership(&args) {
+        if let Some((found, steps)) = literal_membership(plan, &args) {
             if budget.is_some() {
                 *traps = true;
                 return Ok(entry(format!("($step({steps}),{found})"), true));
