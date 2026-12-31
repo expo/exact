@@ -939,3 +939,17 @@ fn a_guard_on_an_answer_that_takes_a_token_is_told_every_line_to_write() {
         contract::compile(&fixed).unwrap_or_else(|e| panic!("{e}\n{fixed}"));
     }
 }
+
+#[test]
+fn an_app_behind_a_condition_is_told_of_guards() {
+    let source = "routes nav:\n  home \"/\" Home\ncomponent App:\n  state ready = false persist\n  action enter:\n    ready = true\n  action close:\n    nav = back(nav)\n  view:\n    column:\n      if ready:\n        main navigationKey=`${top(nav).id}` navigationBack=\"back\":\n          outlet\n          button#back \"Back\" press=close\n      else:\n        button \"Enter\" press=enter\ncomponent Home:\n  view:\n    text \"Home\"\n";
+    let e = refused(source);
+    assert_eq!(e.id, "lower-route-place", "{e}");
+    for says in [
+        "`when signedIn else redirect login`",
+        "`contract vocab guard`",
+        "docs/site/pages/sign-in.md",
+    ] {
+        assert!(e.message.contains(says), "{says}: {e}");
+    }
+}
