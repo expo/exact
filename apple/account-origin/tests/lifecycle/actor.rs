@@ -149,8 +149,10 @@ fn login_changes(target: &str) {
     check(&mut host, 1.);
     assert_eq!(host.profile().as_deref(), Some(ACCOUNTS[1]));
     let sent = host.carrier.bearers();
-    assert_eq!(sent.len(), 3);
-    assert!(sent[0] != sent[1] && !sent[..2].contains(&sent[2]));
+    // Restarting asks for the profile again under the same login.
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[1], sent[2]);
+    assert!(sent[0] != sent[1] && !sent[..3].contains(&sent[3]));
 }
 
 fn queue_replies(host: &mut Host, button: &str) {
@@ -197,7 +199,6 @@ fn reset_by_second_reply_retires_the_mutation_queued_by_the_first() {
     host.origin.pump();
     assert_ne!(host.engine().navigation_epoch(), epoch);
     host.settle();
-    host.press("read");
     check_retired(&mut host);
 }
 
@@ -207,7 +208,6 @@ fn two_actions_before_one_pump_keep_their_own_epochs() {
     post(host.engine(), "issue", None);
     post(host.engine(), "reset", None);
     host.settle();
-    host.press("read");
     check_reset(&mut host);
 
     // A mutation in the reset action itself belongs to the new realm.
