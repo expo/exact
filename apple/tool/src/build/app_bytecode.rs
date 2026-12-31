@@ -47,11 +47,7 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
 /// select the store. A precompiled module can be older than the names that `app.json` and the
 /// plan reserve now, and `app.ts` can import a file that the check of the Contract does not read.
 /// `host` names the platform in a refusal of a presence policy.
-pub fn admit_kept(
-    host: &str,
-    bytes: &[u8],
-    reserved: &Reservations,
-) -> Result<(), String> {
+pub fn admit_kept(host: &str, bytes: &[u8], reserved: &Reservations) -> Result<(), String> {
     let kept = &exact_js_ibex::secret_grants(bytes).unwrap_or_default();
     return_if!(kept.is_empty() => Ok(()));
     let names = kept
@@ -74,6 +70,23 @@ pub fn admit_account_actor(dir: &Path, bytes: &[u8]) -> Result<(), String> {
         return Err("An account dataActor cannot stream a response with exact:fetch or transfer files. Use fetch from exact:http with an in-memory body.".into());
     }
     Ok(())
+}
+
+/// Check unused public settings across the entries shipped together.
+pub(super) fn public_env(dir: &Path, map: &SourceMap, entry: &str) -> Result<PublicEnv, String> {
+    let mut env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+    let manifest = map.admitted_manifest().map(|(m, _)| &m.json);
+    for (file, key) in [
+        ("app.ts", ""),
+        ("share.ts", "/share_target/handle"),
+        ("watchos.ts", "/watch"),
+    ] {
+        if file != entry && (key.is_empty() || manifest.is_some_and(|m| m.pointer(key).is_some())) {
+            env.include_reads(dir, file)
+                .map_err(|e| format!("{file}: {e}"))?;
+        }
+    }
+    Ok(env)
 }
 
 /// Select one byte stream for both the delivery manifest and the installed carrier.
@@ -112,14 +125,7 @@ pub fn resolve(
         let mut expected =
             exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
         expected.retain(|source| !own.contains(source));
-        let mut env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
-        if map
-            .admitted_manifest()
-            .is_some_and(|(m, _)| m.json.pointer("/share_target/handle").is_some())
-        {
-            env.include_reads(dir, "share.ts")
-                .map_err(|e| format!("share.ts: {e}"))?;
-        }
+        let env = public_env(dir, map, "app.ts")?;
         let reserved = reserved()?;
         let direct_surface = if super::app_code::file(dir).is_some() {
             let inspected = super::app_code::direct::inspect(dir)?;

@@ -160,9 +160,17 @@ private func string(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?
     private let lock = NSLock()
     private var handler: (@Sendable () -> Void)?
     private var pending = false
+    private var refused = false
 
-    func fire() {
+    func check() throws {
       lock.lock()
+      defer { lock.unlock() }
+      if refused { throw WatchRefusal("Cannot load watch.ibc. Rebuild the watch app.") }
+    }
+
+    func fire(refused: Bool) {
+      lock.lock()
+      self.refused = self.refused || refused
       let handler = self.handler
       if handler == nil { pending = true }
       lock.unlock()
@@ -235,6 +243,9 @@ actor WatchDriver {
   #endif
 
   func send(_ event: WatchEvent) throws -> WatchFrame? {
+    #if WATCH_APP_CODE && WATCH_IBEX
+      if case .library = event { try wake.check() }
+    #endif
     if let session { return try session.send(event) }
     guard case .size(let size) = event else {
       throw WatchRefusal("Supply the watch viewport before input.")
@@ -311,9 +322,9 @@ private final class Session {
         exact_mac_calls_start(
           plan.bindMemory(to: UInt8.self).baseAddress, plan.count,
           input.bindMemory(to: UInt8.self).baseAddress, input.count, nil, context,
-          { raw, _ in
+          { raw, refused in
             guard let raw else { return }
-            Unmanaged<WatchWake>.fromOpaque(raw).takeUnretainedValue().fire()
+            Unmanaged<WatchWake>.fromOpaque(raw).takeUnretainedValue().fire(refused: refused)
           },
           { raw in
             guard let raw else { return }

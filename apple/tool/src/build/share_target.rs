@@ -279,7 +279,7 @@ pub(super) fn compile(
     map: &contract::SourceMap,
     development: bool,
 ) -> std::result::Result<ShareCode, String> {
-    use exact_js_ts_build::{build_app, compile_to_ibc, BuildMode, BuildRequest, PublicEnv};
+    use exact_js_ts_build::{build_app, compile_to_ibc, BuildMode, BuildRequest};
     let Handler {
         export,
         field,
@@ -312,9 +312,7 @@ export type TypeScriptSources = {{
 }};
 "#
     );
-    let mut env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
-    env.include_reads(dir, "app.ts")
-        .map_err(|e| refuse(&e.to_string()))?;
+    let env = super::app_bytecode::public_env(dir, map, "share.ts").map_err(|e| refuse(&e))?;
     let mode = if development {
         BuildMode::Development {
             skip_typecheck: false,

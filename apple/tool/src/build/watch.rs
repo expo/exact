@@ -188,17 +188,28 @@ fn script(
     plan: &exact_plan::Plan,
     manifest: &contract::Manifest,
 ) -> std::result::Result<Script, String> {
-    use exact_js_ts_build::{build_with_hoisted_packages, compile_to_ibc, BuildMode, BuildRequest};
+    use exact_js_ts_build::{build_app, compile_to_ibc, BuildMode, BuildRequest};
     let worker = manifest.placement("typescript", "watchos")? == "worker";
-    let built = build_with_hoisted_packages(&BuildRequest {
-        app_dir: app,
-        entry_file: "watchos.ts",
-        contract_dts: &contract::typescript(plan)?,
-        expected_sources: &exact_core_plan::app_sources(plan),
-        dep_root: None,
-        grants: Default::default(),
-        mode: BuildMode::Release,
-    })
+    let env = if manifest.json.get("env").is_some() {
+        // The phone plan records public settings used as Contract API bases.
+        let (_, map) = contract::compile_path_mapped(&app.join("app.contract"))
+            .map_err(|error| error.message)?;
+        app_bytecode::public_env(app, &map, "watchos.ts")?
+    } else {
+        Default::default()
+    };
+    let built = build_app(
+        &BuildRequest {
+            app_dir: app,
+            entry_file: "watchos.ts",
+            contract_dts: &contract::typescript(plan)?,
+            expected_sources: &exact_core_plan::app_sources(plan),
+            dep_root: None,
+            grants: Default::default(),
+            mode: BuildMode::Release,
+        },
+        &env,
+    )
     .map_err(|e| format!("watchos.ts: {e}"))?;
     if built.needs_host_capabilities() {
         return Err("watchos.ts supports local calls only. Move calls that need host capabilities to app.ts and send their results through watch.sync.".into());

@@ -274,7 +274,17 @@ fn a_watch_reinstalls_when_only_its_typescript_changes() {
     )
     .unwrap();
     let mut session = WatchApp::default();
-    for (title, expected) in [("First", true), ("First", false), ("Next", true)] {
+    let mut manifest = contract::Manifest::read(app).unwrap().json;
+    for (title, placement, expected) in [
+        ("First", "main", true),
+        ("First", "main", false),
+        ("Next", "main", true),
+        ("Next", "worker", true),
+        ("Next", "worker", false),
+    ] {
+        manifest["typescript"] =
+            serde_json::json!({"platforms":{"watchos":{"placement":placement}}});
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         fs::write(
             app.join("watchos.ts"),
             format!("export function title(): string {{ return '{title}'; }}"),
