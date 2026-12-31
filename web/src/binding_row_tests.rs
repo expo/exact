@@ -482,3 +482,60 @@ if(same(row,retry,first))throw Error('reused a refused version');
 "#
     ));
 }
+
+#[test]
+fn repeated_readers_recheck_the_field_that_changed() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(
+        r#"type Screen = { width: number }
+type Reading = { id: number, name: string, height: number }
+source latest() -> Reading[]:
+  url "https://numbers.example/rows"
+component App:
+  resource screen = exactViewport() as shape Screen
+  resource readings = latest() as shape Reading[]
+  action update:
+    refresh readings
+  view:
+    column:
+      text `${screen.width}`
+      button "Refresh" press=update
+      text match readings.at(readings.length - 1) { case some(r) => `${r.height}`, case none => "Loading" }
+      for i in range(222) key=i:
+        column:
+          for j in [i] key=j:
+            text match readings.at(j) { case some(r) => `${r.name} ${r.height}`, case none => "Waiting" }
+"#,
+    );
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    let (_, after_equality) = html.split_once("&&shapeSameInputs(a,b));").unwrap();
+    let (runtime, _) = after_equality.split_once("const bindingCache=").unwrap();
+    let check = r#"
+let reads=0;
+const cacheEqual=(a,b)=>{reads++;return Object.is(a,b)||Array.isArray(a)&&Array.isArray(b)&&shapeSameInputs(a,b)};
+const a=Array.from({length:256},(_,i)=>[i]),b=a.slice();
+b[255]=[-0];
+for(let i=0;i<20;i++){
+  if(cacheEqual([a],[b])||cacheEqual([b],[a]))throw Error('changed');
+}
+if(reads>=512)throw Error('prefix');
+const first=Array(257).fill(0);
+if(cacheEqual(first,first.with(0,-0)))throw Error('first field');
+const shorter=Array(64).fill(0);
+if(cacheEqual(shorter,shorter.with(1,1)))throw Error('collision');
+b[255]=[255];
+if(!cacheEqual(a,b))throw Error('stale');
+b[255]=[-0];
+if(cacheEqual(a,b)||!cacheEqual(b,b.slice()))throw Error('different pair');
+b[255]=[255];
+b[0]=[NaN];
+if(cacheEqual(a,b))throw Error('earlier change');
+const deep=n=>n?[...Array(63).fill(0),deep(n-1)]:[1];
+const x=deep(12),y=deep(12);
+if(cacheEqual(shorter,shorter.with(63,1)))throw Error('tail');
+reads=0;
+if(!cacheEqual(x,y)||reads>2000)throw Error('nested');
+"#;
+    crate::tests::run_js(&format!("{runtime}{check}"));
+}

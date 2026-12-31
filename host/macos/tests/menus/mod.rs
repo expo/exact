@@ -860,6 +860,7 @@ fn hidden_title_survives_reopening_and_toolbar_changes() {
             "app": {"name": "Hidden", "id": "org.example.hidden"},
             "host": {"macos": {"workerEngine": false, "window": {
                 "hiddenTitle": true,
+                "named": {"compose": {"idealWidth": 50000, "idealHeight": 480}},
                 "background": {"light": "#f8fafc", "dark": "#0f172a"}
             }}}
         })
@@ -1361,6 +1362,77 @@ fn directional_shortcuts_follow_the_page() {
   }
 }
 "#,
+        false,
+    );
+}
+
+#[test]
+#[ignore = "zooms a resizable AppKit window offscreen"]
+fn zoom_uses_the_ideal_content_size() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Document\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Zoom","id":"org.example.zoom"},"host":{"macos":{"window":{
+            "width":600,"height":500,"idealWidth":900,"idealHeight":700
+        }}}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-ideal-window"),
+        "Zoom",
+        include_str!("IdealWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "zooms pages below and behind a sidebar toolbar in offscreen AppKit windows"]
+fn zoom_accounts_for_the_sidebar_toolbar() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  library "/" split Library minWidth=600 default=all:
+    all "/all" Document
+
+component App:
+  state cover = false
+  action toggle:
+    cover = !cover
+  view:
+    main viewport-fit=(cover ? "cover" : "auto") width="100%" height="100%":
+      outlet
+      button "Cover" testId="cover" press=toggle
+
+component Library:
+  view:
+    link "Draft" href="/all" target="draft"
+
+component Document:
+  view:
+    link "New" href="/all" target="_blank"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"SidebarZoom","id":"org.example.sidebarzoom"},
+        "host":{"macos":{"workerEngine":false,"window":{
+            "width":800,"height":500,"idealWidth":900,"idealHeight":700
+        }}}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-sidebar-zoom"),
+        "SidebarZoom",
+        include_str!("SidebarZoom.swift"),
         false,
     );
 }

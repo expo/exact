@@ -331,6 +331,10 @@ pub(crate) fn needs_control(
     site: usize,
     node: &exact_plan::NodesRow,
 ) -> bool {
+    // A module view can supply its own tag.
+    if node.node_type != NodeType::Control as u8 && node.node_type != NodeType::NativeView as u8 {
+        return false;
+    }
     let Ok((tag, _)) = plan_element(plan, node) else {
         return false;
     };
