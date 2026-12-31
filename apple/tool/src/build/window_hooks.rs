@@ -809,6 +809,9 @@ func groupedMargin(_ view: SessionView) -> UInt32 {
         live || insets.opening_display => [&inset_reader("readsOpeningDisplay", "opening_display", true)];
         live || insets.keyboard => [&inset_reader("readsKeyboardHeight", "keyboard", true)];
         hooks.snap => [include_str!("../../../swift/SnapAreas.swift")];
+        hooks.snap && hooks.accessibility && (policy.scroll_status || universal) => [
+            include_str!("../../../accessibility/ScrollStatus.swift")
+        ];
         hooks.snap && policy.snap_changes => [
             include_str!("../../../scroll/SnapChanges.swift"),
             r#"@MainActor private func postSnapChange(
@@ -1045,9 +1048,13 @@ impl super::SwiftHooks {
         self.chrome_prominence = chrome
             && self.button
             && self.native_hints
-            && (reloadable || selection::prominent_header_button(plan));
+            && (reloadable || selection::prominent_bar_button(plan));
         self.chrome_readouts = chrome && (reloadable || selection::has_role(plan, &["status"]));
         sources.swift(self.chrome_readouts, "swift/ChromeReadout");
+        sources.swift(
+            chrome && (reloadable || selection::headers::bottom_action_title(plan)),
+            "toolbar/BottomAction",
+        );
     }
 
     pub(super) fn emit_scroll_base(&self, out: &mut String, scroll: &str) {

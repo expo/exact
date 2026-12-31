@@ -17,6 +17,28 @@ On startup, it runs every non-interactive probe (`timers`, `life`, `secret`, `en
 11. **Streams to a Screen** — drives live `Stream<Price>` at 1, 100, and 10,000 values/s from a worker thread alongside `EveryStream<f64>`, zero-copy `Stream<Table<StreamRow>>`, and zero-copy `Stream<Bytes>`.
 12. **Resource Refresh** — verifies `exact_app::refresh("refreshProbe")` on the turn thread and `Refresher::refresh` from a worker thread.
 
+## Run the daily checks locally
+
+Run these commands from the repository root on an Apple silicon Mac. Each test
+creates its own device and deletes it after the run. The iOS test uses Xcode
+and an installed iOS simulator runtime.
+
+```sh
+cargo test -p exact-apple-tool --test phone_check_simulator -- --ignored --nocapture
+```
+
+For Android, install the Android Emulator and an arm64 system image for
+Android 36.1 with Google Play or Android 36 with Google APIs. The test builds
+a release APK with the local CLI.
+
+```sh
+cargo test -p exact-android --test phone_check_emulator -- --ignored --nocapture
+```
+
+The separate macOS benchmark measures timer lateness and secret reads.
+Running it writes to the login keychain. To compile it without running it, use
+`cargo build -p exact-library-session --example bench_services --features timers,secrets`.
+
 ## Build and install
 
 From `app-library/phone-check/`:

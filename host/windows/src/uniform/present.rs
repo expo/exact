@@ -24,6 +24,16 @@ pub(super) struct Update {
     pub frame: uniform::Update<File>,
 }
 
+/// The pixels of the window, each `[r, g, b, a]`, and how many a row has.
+#[cfg(feature = "authored-tests")]
+pub(crate) type Picture = (u32, Vec<u8>);
+
+enum Order {
+    Show(Update),
+    #[cfg(feature = "authored-tests")]
+    Read(mpsc::Sender<Picture>),
+}
+
 #[derive(Default)]
 struct State {
     lost: AtomicBool,
@@ -32,7 +42,7 @@ struct State {
 
 /// Shows frames in a window.
 pub(crate) struct Presenter {
-    updates: Option<SyncSender<Update>>,
+    orders: Option<SyncSender<Order>>,
     state: Arc<State>,
     thread: Option<JoinHandle<()>>,
 }
@@ -41,7 +51,7 @@ impl Presenter {
     /// `window` is an `HWND`. `wake` asks the engine for a frame, after the GPU was lost.
     pub fn start(window: usize, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
         // The engine gives its next frame once this thread can draw it, so none waits long.
-        let (updates, incoming) = mpsc::sync_channel(0);
+        let (orders, incoming) = mpsc::sync_channel(0);
         let state = Arc::new(State::default());
         let shared = state.clone();
         let show = move || {
@@ -68,7 +78,7 @@ impl Presenter {
         };
         let thread = std::thread::Builder::new().name("exact-uniform".into());
         Ok(Self {
-            updates: Some(updates),
+            orders: Some(orders),
             state,
             thread: Some(thread.spawn(show).map_err(|e| e.to_string())?),
         })
@@ -87,15 +97,26 @@ impl Presenter {
             self.state.lost.store(false, Ordering::Release);
         }
         // A thread that stopped has said why, or says so to the frame that it wakes the engine for.
-        let updates = self.updates.as_ref().expect("a presenter that runs");
-        let _ = updates.send(update);
+        let _ = self.orders().send(Order::Show(update));
         Ok(())
+    }
+
+    fn orders(&self) -> &SyncSender<Order> {
+        self.orders.as_ref().expect("a presenter that runs")
+    }
+
+    /// What the window shows without its child windows. None if the GPU was lost.
+    #[cfg(feature = "authored-tests")]
+    pub fn picture(&self) -> Option<Picture> {
+        let (sender, picture) = mpsc::channel();
+        self.orders().send(Order::Read(sender)).ok()?;
+        picture.recv().ok()
     }
 }
 
 impl Drop for Presenter {
     fn drop(&mut self) {
-        self.updates = None;
+        self.orders = None;
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -103,26 +124,28 @@ impl Drop for Presenter {
 }
 
 /// Shows frames until the engine gives no more.
-fn show(view: &mut View<File>, updates: &Receiver<Update>, losses: &mut u32) -> Result<(), String> {
+fn show(view: &mut View<File>, orders: &Receiver<Order>, losses: &mut u32) -> Result<(), String> {
     // A frame that waited while the last GPU was lost has only a part of the page.
     let mut next = loop {
-        match updates.recv() {
-            Ok(update) if update.fresh => break Some(update),
+        match orders.recv() {
+            Ok(Order::Show(update)) if update.fresh => break Some(Order::Show(update)),
             Ok(_) => (),
             Err(_) => return Ok(()),
         }
     };
     let (mut more, mut rested) = (false, true);
+    #[cfg(feature = "authored-tests")]
+    let mut asked = None;
     loop {
-        let update = match next.take() {
-            Some(update) => Some(update),
-            None if more => updates.try_recv().ok(),
-            None if rested => match updates.recv() {
-                Ok(update) => Some(update),
+        let order = match next.take() {
+            Some(order) => Some(order),
+            None if more => orders.try_recv().ok(),
+            None if rested => match orders.recv() {
+                Ok(order) => Some(order),
                 Err(_) => return Ok(()),
             },
-            None => match updates.recv_timeout(REST) {
-                Ok(update) => Some(update),
+            None => match orders.recv_timeout(REST) {
+                Ok(order) => Some(order),
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => {
                     view.rest()?;
@@ -131,10 +154,20 @@ fn show(view: &mut View<File>, updates: &Receiver<Update>, losses: &mut u32) -> 
                 }
             },
         };
-        if let Some(update) = update {
-            view.update(update.frame)?;
+        match order {
+            Some(Order::Show(update)) => view.update(update.frame)?,
+            #[cfg(feature = "authored-tests")]
+            Some(Order::Read(to)) => asked = Some(to),
+            None => (),
         }
         more = view.refresh()?;
+        #[cfg(feature = "authored-tests")]
+        if asked.is_some() {
+            if let Some(picture) = view.picture()? {
+                let _ = asked.take().map(|to| to.send(picture));
+            }
+            more |= asked.is_some();
+        }
         (*losses, rested) = (0, false);
         view.wait(REFRESH)?;
     }

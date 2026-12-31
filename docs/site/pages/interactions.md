@@ -163,6 +163,24 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 - In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, for a key pressed without Control, Alt or Meta. Put the action on the field itself, because `exact check linux` refuses it on another element. It also refuses `keyup` and `keycapture` there. `preventDefault()` does not keep the key from the field. In an app with `worlds`, `exact check linux` refuses all three.
 - Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. `exact check windows` refuses `keyup` and `keycapture`. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
 
+On Windows a toolbar can read `e.target` to tell which button has focus and
+`e.defaultPrevented` to tell whether it used the key. Focus Save and press Enter.
+The page shows `save Enter true`. Press Down and it shows `save ArrowDown false`.
+
+```contract
+component App:
+  state log = ""
+  action keep(key: string):
+    if key == "Enter":
+      preventDefault()
+  action hear(key: string, e: KeyboardEvent):
+    log = `${e.target} ${key} ${e.defaultPrevented}`
+  view:
+    column keydown=hear:
+      button "Save" id="save" keydown=keep
+      text log
+```
+
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
 
 On iPhone, iPad and Mac, leave navigation shortcuts automatic. For a command that moves something in a physical direction, start the chord with `Physical+`. Use the same literal in `formatShortcut`.
@@ -402,6 +420,8 @@ component Share:
 If no button is titled Cancel, as here, iOS and macOS add the system's own. It runs the dialog's `cancel` action and then `close`. On iOS, a tap outside the sheet does the same. On macOS, Escape presses the added button. If a button is titled Cancel and has a `press`, a tap outside or Escape runs that `press`. The `cancel` action cannot keep the sheet open with `preventDefault()`, because the system has already closed it.
 
 If you add an action while this sheet is open, iOS shows the sheet again with the new action before its Cancel.
+
+On macOS, add `-exact-prevents-app-termination=true` to a `dialog` with `role="alertdialog"` to require an answer before Quit, for example after a failed save. Use `false` to let someone quit while an optional prompt is open. Other windows still ask about unsaved changes. Leave the attribute out to keep AppKit’s default.
 
 On macOS, `-exact-severity="critical"` on the `dialog` adds the caution symbol to the alert. Keep it for an unexpected loss of data, such as quitting after a save that failed. A Delete that the person chose needs none, and `destructive=true` on its button is enough. iOS has no such symbol and shows the alert as usual. The other hosts refuse the word.
 
@@ -1166,6 +1186,8 @@ component App:
 
 On iOS and macOS, put the bar and the list in the same relative column. The list fills the column, so rows can scroll behind the bar. On the bar, `-exact-scroll-content-inset="bottom #books 8px"` reserves the bar’s height for the list with `id="books"` and its vertical scroll indicator. The last row gets another 8 points of space. Omit `8px` for no extra gap.
 
+If a bar stays mounted as the pane changes, use the same condition for the list’s `id=(compact ? "books" : "detail-books")` and the bar’s `-exact-scroll-content-inset=(compact ? "bottom #books 8px" : "bottom #detail-books 8px")`. Both choices must be literal declarations. The previous list loses the bar’s inset as the new list gains it.
+
 ```contract
 component App:
   view:
@@ -1248,8 +1270,12 @@ component Photos:
 - `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` give the projected stop. A second drag can interrupt that motion and has its own start and end.
 - A drag that the system cancels has no velocity, and `settling` is `false`.
 - A finger that rests on the list without moving it is not a drag. A finger that stops partway through a drag still holds the list.
-- On Android and iOS a mouse wheel and a keyboard send neither event. On every host, `scrollIntoView`, a write to `scrollTop` and a change of layout send neither event.
+- On Android a mouse wheel and a keyboard send neither event. On every host, `scrollIntoView`, a write to `scrollTop` and a change of layout send neither event.
 - If the list leaves the page during the drag, no `scrolldragend` runs.
+
+In standalone iOS and iPadOS apps, the scroll view also reports wheel pans and keyboard gestures it recognizes, such as Option–Down Arrow on iPad. They send `scrolldragstart` on the first movement within the scroll range. A key handled by an app command, a key that leaves the view in place and a bounce at the edge send neither event.
+
+On key release, `scrolldragend` reports zero velocity, the position at release and `settling` set to `false`. UIKit can keep moving the view after release. Use `scrollend` for the final position.
 
 On macOS, a trackpad gesture, a mouse wheel or a scroll bar drag sends `scrolldragstart` before the first `scroll` on the view that moves. In a nested list, the outer view starts only when it takes the input and moves. A key counts when AppKit starts a live scroll. In a selectable list, Home, End, Page Up and Page Down also count when they move the list.
 
@@ -1265,7 +1291,7 @@ In an app that also runs on Linux or Windows, put the list with these handlers u
 
 ### Follow until a person scrolls
 
-A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over.
+A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over. On iPadOS this also covers keyboard paging and wheel pans between two calls to `scrollIntoView`.
 
 ```contract
 component Transcript:
@@ -1367,6 +1393,8 @@ component Days:
 `mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. With `mandatory` on iOS, macOS and Android, a quick flick or trackpad swipe moves on to the next element even when it is short, and a strong one can pass several. A finger that stops before it lifts leaves the scroller at the nearest element. On the web, iOS, Android and macOS, a scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`.
 
 On the web, iOS, macOS and Android, set `scroll-snap-stop="always"` on each card to advance one card per flick. On macOS, the trackpad can carry the rail past a card during momentum. When momentum ends, the rail settles on the first marked card it crossed. Other hosts refuse the attribute at `exact check`.
+
+On iOS, VoiceOver can announce the month a calendar scrolls to in place of the page number. Put `role="status" aria-live="off"` on the snap target in a `scroll` or `list`. Give it an `aria-label` such as `"March 2027"`, or let a `text` target supply its own words. UIKit asks for the status at the new position, even when a flick skips several months. With `aria-live="off"`, updating the month sends no separate live announcement. Leave off the status to keep the system announcement.
 
 ### Know which card a scroll rests on
 
@@ -1656,7 +1684,9 @@ On macOS, build a standalone app without an origin. Linux and Windows refuse a v
 
 A strip can also [run from right to left](#run-a-strip-from-right-to-left).
 
-On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
+On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list. When its value is `none`, tapping a row runs the row’s own `press` action. Assign `some([])` to start selecting rows with no keys selected. Assign `none` to finish.
+
+In this example, tapping B outside selection mode calls `open("B")`, which stores `"B"` in `opened`. In selection mode, tapping B changes `selected` instead.
 
 ```contract
 component Cards:
@@ -2374,6 +2404,20 @@ component Meal:
 
 Write a nonnegative number literal. With `cardInset=8`, the card starts 24 points from the panel edge. Headers and footers add the platform’s row inset to the card inset on each side. Padding on a header or footer overrides that side’s default. The list still respects safe areas. The `"grouped"` style keeps its platform margins.
 
+To measure padding from the card edges, put `margin-inline="-exact-card"` directly on a section’s `header` or `footer` in an `inset-grouped` or `grouped` list. The label takes the card’s margins and starts with zero horizontal padding. Keep other horizontal margins off the label and its classes. For example, `margin-inline-start=8` replaces the card’s leading margin with 8 points.
+
+This title wraps 10 points inside the leading edge and 6 inside the trailing edge, even when the sheet resizes. The two distances swap sides in right-to-left text.
+
+```contract
+component Sample:
+  view:
+    list listStyle="inset-grouped" width="100%" height="100%":
+      section:
+        header margin-inline="-exact-card" padding-inline="10px 6px":
+          text "Section"
+        text "One serving"
+```
+
 ### Compact sections and prominent headings
 
 Write a word after the style in `listStyle` to change the space of the whole list. Put a `strong` in a section's `header` to make that heading stand out from the others:
@@ -2835,13 +2879,13 @@ component App:
       text report
 ```
 
-On Windows, `pointerType` is `"mouse"`. Read `clientX` and `clientY` for the position in the window, or `offsetX` and `offsetY` for the position in the item. Both use layout pixels at any display scale. If the mouse leaves the window, the action gets its last position inside. Bind the row’s ID as an argument on Windows because `PointerEvent.target` is unavailable there.
+On Windows, `pointerType` is `"mouse"`. Read `clientX` and `clientY` for the position in the window, or `offsetX` and `offsetY` for the position in the item. Both use layout pixels at any display scale. If the mouse leaves the window, the action gets its last position inside.
 
 On Android, take both arguments on the canvas. A handler that takes only the boolean can receive events from a module’s native view, but the canvas won’t call it. Android refuses the pointer on text fields, `iframe` elements, native views and inline text. For a word in a paragraph, put `hover` on the outer `text`.
 
 A mouse click on the item keeps it hovered. If the item becomes disabled or covered, it gets one leave. A removed item gets no event. If an item moves under a resting pointer, it gets its entry on the next pointer event.
 
-On the web, iOS, macOS and Linux, read `e.target` to identify the row.
+Read `e.target` to identify the row.
 
 ```contract
 component App:

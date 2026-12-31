@@ -341,7 +341,7 @@ pub(super) fn add_sources(
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
                     if slug == "face-tracking" && schema.operations.iter().any(|op| op.name == "startFaceTracking") {
-                        return "local/face-tracking requires iOS or Android. Import the component that calls startFaceTracking by platform and provide manual controls here.".into();
+                        return "local/face-tracking requires iOS, macOS or Android. Import the component that calls startFaceTracking by platform and provide manual controls here.".into();
                     }
                     if slug == "global-pointer" && schema.streams.iter().any(|s| s.name == "presses") {
                         let why = match target {

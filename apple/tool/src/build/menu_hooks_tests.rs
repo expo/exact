@@ -58,9 +58,11 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
         );
         let mut routed = String::new();
         sources.clear();
-        hooks.images = true;
+        (hooks.images, hooks.button) = (true, true);
         hooks.select_menus(&mut routed, &mut sources, true, true, false);
-        hooks.images = false;
+        (hooks.images, hooks.button) = (false, false);
+        let stands_in = |swift: &str| swift.contains("class SceneButton");
+        assert!(stands_in(&plain) && !stands_in(&routed));
         assert!(routed.contains("host.buttonSymbol"));
         assert!(!plain.contains("host.buttonSymbol"));
         assert!(routed.contains("BarPop.settle(host, accepted)"));
@@ -315,6 +317,13 @@ fn bar_setters_follow_each_request() {
             false,
             true,
             false,
+        ),
+        (
+            with(r#"toolbarPlacement="center""#)
+                .replace("header:", r#"header toolbarPlacement="browser":"#),
+            false,
+            false,
+            true,
         ),
         (with(r#"toolbarPlacement="overflow""#), false, false, true),
         (

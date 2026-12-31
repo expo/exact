@@ -20,7 +20,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Default)]
-struct MemNativeSecrets {
+pub(super) struct MemNativeSecrets {
     items: Mutex<BTreeMap<String, (Vec<u8>, SecretOptions)>>,
 }
 
@@ -428,7 +428,9 @@ fn apple_host_services_timers_life_secrets_files_and_headless_background() {
     let bg_out = run_background_task(
         test_library(),
         |replies| compose_apple_services(NoNetwork(replies.clone()), replies, None, None),
+        None,
         "bg_wake",
+        &[],
         Duration::from_secs(3),
         None,
     )
@@ -447,7 +449,9 @@ fn apple_host_services_timers_life_secrets_files_and_headless_background() {
     let expired = run_background_task(
         test_library(),
         |replies| compose_apple_services(NoNetwork(replies.clone()), replies, None, None),
+        None,
         "bg_hang",
+        &[],
         Duration::from_secs(10),
         Some(cancel),
     );

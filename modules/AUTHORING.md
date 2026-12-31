@@ -178,9 +178,10 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 
 | Name | Hosts | Grants | Apple purpose keys |
 | --- | --- | --- | --- |
+| [`alarms`](#ring-an-alarm-on-ios) | Standalone iOS 26+, development builds without another widget extension | `device.alarms` | `NSAlarmKitUsageDescription` |
 | [`audio`](#schedule-short-sounds) | Standalone iOS, macOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
-| `face-tracking` | Standalone iOS, Android | `media.camera` | `NSCameraUsageDescription` |
+| `face-tracking` | Standalone iOS, macOS, Android | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
@@ -219,8 +220,8 @@ Import the members you use, for example
 Start permission requests from a button press. Show a fallback when the
 call fails or the user declines.
 
-- Run `exact module install face-tracking` to animate one avatar on iOS or Android.
-  Add `media.camera` to `grants`. On iOS, set `apple.permissions.NSCameraUsageDescription`
+- Run `exact module install face-tracking` to animate one avatar on iOS, macOS or Android.
+  Add `media.camera` to `grants`. On iOS and macOS, set `apple.permissions.NSCameraUsageDescription`
   to a sentence such as “Use your expressions to animate your avatar on this device.”
   Explain how you use face data in your privacy policy. The installed provider
   keeps only the latest sample in memory. The generated `PrivacyInfo.xcprivacy`
@@ -230,13 +231,14 @@ call fails or the user declines.
   Release any camera preview first. From a button action, use
   `send started = startFaceTracking()` with `mutation started as shape bool`.
   On Android, disable Start until the call finishes. The host rejects a
-  second presentation while the first is pending. On iOS, starts that
+  second presentation while the first is pending. On iOS and macOS, starts that
   overlap a permission request share its result.
   Starting again during capture returns true. Offer manual controls on
   unsupported devices or after denial.
   Call `stopFaceTracking()` when leaving the avatar.
   After an interruption or failure, start again from a press.
-- Edit the installed file `modules/face-tracking/ios/Provider.swift`. Give
+- Edit `modules/face-tracking/ios/Provider.swift` on iOS or
+  `modules/face-tracking/macos/Provider.swift` on macOS. Give
   `FaceTrackingModule` a reference to your renderer and replace the body of
   `receive(_:at:)` with these lines, adapting the method names to your renderer.
 
@@ -246,16 +248,30 @@ call fails or the user declines.
   renderer.update(values, at: time)
   ```
 
-  Keep this callback short. It runs on the main queue at up to 60 frames per
-  second. Reset the avatar when the face leaves view or capture ends. Ignore
+  Keep this callback short. It runs on the main queue.
+  Reset the avatar when the face leaves view or capture ends. Ignore
   the timestamp on reset. For a binary input queue, copy the bytes of the
   unwrapped `values` with `withUnsafeBytes(of:)`
   before returning. Use `time` for the frame timestamp in seconds.
   The 256 bytes are 64 little-endian floats. Slots 0–51 are weights in
-  `FaceReader.locations` order, each from zero to one. Slots 52–55 give the
-  head rotation in ARKit world space. Slots 56–59 and 60–63 give the left
-  and right eye rotations relative to the head. Each quaternion is x, y, z, w.
+  the iOS `FaceReader.locations` order, each from zero to one. Slots 52–55 give the
+  head rotation in ARKit world space on iOS and relative to the camera on macOS.
+  Slots 56–59 and 60–63 give the left and right eye rotations relative to the
+  head. Each quaternion is x, y, z, w.
+  In an unmirrored image, positive rotations about x, y and z lower the chin,
+  turn the face toward image right and tilt the head counterclockwise, respectively.
   No sample passes through Contract.
+- On macOS, Vision tracks the largest face in the default camera feed.
+  Use a camera that delivers an upright picture.
+  The provider estimates brow down (0–1), outer brow up (3–4), blink (8–9),
+  wide eyes (20–21), jaw opening (24), pucker (37) and mouth stretch (45–46).
+  For example, use `values[24]` for jaw opening and `values[8]` for left blink.
+  Other weights stay at zero and both eye rotations stay at identity.
+  These estimates use landmark proportions and can vary by face and angle.
+  The provider requests up to 60 frames a second where the camera allows it
+  and drops late frames.
+  If you already installed the module, copy the `macos` directory from a fresh
+  install to preserve your renderer edits.
 - On Android, approve `android.permission.CAMERA` in `android.permissions`.
   The installer supplies the Kotlin files and locked Gradle project.
   Follow the [model and manifest steps](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md#bundle-the-model)
@@ -787,11 +803,68 @@ either way. Retry a slow read. You can reuse the shift for later cues
 while the app stays active. Measure again on resume. Output latency,
 clock resolution and playback stalls can still affect what you hear.
 
-On iOS and the web, `start + shift` is also the start of the take for
+On iOS, macOS, Android and the web, `start + shift` is also the start of the take for
 [keyframes](https://exact.expo.dev/docs/learn/motion#start-with-a-sound). A note whose
 animation reaches the playhead after one second takes
-`-exact-animation-start-time=(start + shift + beatMs - 1000)`. Android
-and macOS refuse it.
+`-exact-animation-start-time=(start + shift + beatMs - 1000)`.
+
+### Ring an alarm on iOS
+
+Run `exact module install alarms` in a standalone iOS app. Add
+`device.alarms` to `grants` and say why the app rings in
+`apple.permissions.NSAlarmKitUsageDescription`. This app starts a
+ten-minute countdown and lists its current alarms.
+
+```contract
+use alarmReport, scheduleAlarm, cancelAlarm, AlarmReport from "local/alarms"
+
+component App:
+  resource report = alarmReport() as shape AlarmReport
+  action start:
+    scheduleAlarm(tag="practice", title="Practice", duration=600000, snooze=60000)
+  action stop:
+    cancelAlarm(tag="practice")
+  view:
+    scroll width="100%" height="100%":
+      column padding=16 gap=12:
+        if report.available:
+          for alarm in report.alarms key=alarm.tag:
+            text `${alarm.title}: ${alarm.state}`
+          button "Start 10 minutes" press=start
+          button "Cancel" press=stop
+        else:
+          text "Alarms need iOS 26."
+```
+
+- Call `scheduleAlarm`, `resumeAlarm` and `requestAlarmPermission` from a
+  press while the app is in front. The first `scheduleAlarm` asks for
+  permission if the person has not answered yet.
+- Give `scheduleAlarm` either a `duration` in milliseconds or a future time
+  `at` in milliseconds since the epoch. With `snooze`, also in milliseconds,
+  the alert adds a Repeat button to a countdown and a Snooze button to an
+  alarm at a time. Either button starts a countdown of `snooze`
+  milliseconds. `duration` and `snooze` must be at least 1000.
+- Each alarm has a `tag`. Scheduling the same tag again replaces its alarm.
+  `cancelAlarm` takes the tag. So do `pauseAlarm`, which needs a running
+  countdown, and `resumeAlarm`, which needs a paused one.
+- `alarmReport()` never asks for permission. While `available` is `true`,
+  `state` in the report is `"prompt"`, `"granted"` or `"denied"`, and the
+  alarms are listed only once it is `"granted"`. An alarm's `state` is
+  `"scheduled"`, `"countdown"`, `"paused"` or `"alerting"`.
+- Before iOS 26 `available` is `false`, `state` is `"unknown"` and the calls
+  fail, so show another way to keep time there.
+
+The build adds the Live Activity that shows the countdown. It takes the
+app's one WidgetKit bundle, so `exact check ios` refuses an app that uses
+the module beside `widgets`, `live_activities`, `controls` or
+`host.ios.widgetBundle`. Release builds and builds that link the whole app
+from source refuse it too.
+
+For a phone, build with `exact build ios --sdk device --unsigned`. With a
+CLI built from an Exact checkout, also pass a device host pack with
+`--host-pack`. Sign `PlugIns/ExactWidgets.appex` with its own profile and
+`widgets-entitlements.plist`, then [sign the app](#sign-externally). Exact
+cannot sign this app for a phone with `--sign-identity`.
 
 ### Read notes from a MIDI keyboard
 
@@ -2634,12 +2707,22 @@ returns an empty list. Pass a chosen file’s `id` to `readText` or
 `writeText(id=, text=)`. The ID belongs to this session. If access ends,
 keep the edit and ask the person to choose the file again. Reads require
 UTF-8 and accept up to 16 MiB. A save writes through the original file
-and can leave a partial write if interrupted. The other calls below,
-including folder operations and keeping access across launches, require Android.
+and can leave a partial write if interrupted.
 
-While `modules/documents/apple/TextDocuments.swift` is present, the Apple
-adapter exposes only those three calls. To supply the whole interface,
-replace that file with your own implementation under a different name.
+To save a new file on iOS, macOS or Android, call
+`createDocument(name=, mime=)`, then `exportDocument(id=, path=)` with a file
+of the app. If the app downloads the file first, call `createDocument` from
+the press and start the download in its `then` action, because a reply cannot
+open the picker. On iOS and macOS a name without an extension gets the usual
+one of `mime`. The other calls below, including folder operations and keeping
+access across launches, require Android.
+
+While `modules/documents/apple/AppleDocuments.swift` is present, the Apple
+adapter exposes only those five calls. An app that installed the earlier
+`TextDocuments.swift` keeps its three calls. To add the other two, run
+`exact module install documents` in an empty app and replace the file with the
+new one. To supply the whole interface, use your own implementation under a
+different name.
 
 The [editor example](schema/src/local/install/documents/editor.contract)
 opens a text file, saves it in place, works in a folder and shows the kept
@@ -2847,7 +2930,7 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail. On Android, a
-  command fails while its view is scrolled off the screen or covered, and
+  command fails while its view is scrolled off the screen or on a covered page, and
   `adb logcat -s Exact:W` shows `View command target is gone`.
 - On iOS, macOS, Android, Linux and the web, a command can answer its caller.
   Declare the type before `once`, as in `command undo() -> UndoResult once`,
@@ -2921,8 +3004,9 @@ failure that the app can act on, throw
 The code has 1 to 64 printable ASCII characters and no space. TypeScript reads
 `code` and `message` from the error, and Contract reads them from
 `failure(value)`. The app can show or log the reason, so put no token or address
-in it. Any other exception gives the message `Android module operation failed`
-and no code of its own.
+in it. A `present` call that no press started gives the message
+`Presentation needs a foreground user action`. Any other exception gives the
+message `Android module operation failed` and no code of its own.
 
 On the web, an operation can throw an error with a `code` of 1 to 64 printable
 ASCII characters and no space, as in
@@ -5346,9 +5430,12 @@ component App:
 Resources that read a `latest-value` stream with the same arguments share one
 call of your provider and take each value together. This holds on iOS, macOS,
 tvOS, Android, Windows and the web, and in `exact test`. Linux has no module
-streams. The list and the count below both ask for every bird, so Exact calls
-`observeDeck` once. A search gives the list a call of its own, and the count
-keeps the first one. The first call ends when neither reads it.
+streams.
+
+In this example, the app defines the `observeDeck` stream and its result type
+`DeckPage` in `modules/cards`. The list and the count both ask for every bird,
+so Exact calls `observeDeck` once. A search gives the list a call of its own,
+and the count keeps the first one. The first call ends when neither reads it.
 
 Declare the stream in `modules/cards/module.contract`.
 
@@ -6367,6 +6454,30 @@ Start it from an operation of the module rather than from a view.
 
 The views `barcode-scanner`, `Viewfinder` and the installed `camera-preview`
 stop and start their camera in this way.
+
+### Show a video in a picture of a Mac page
+
+A picture from `--exact-snapshot-png` or the `snapshot` command of the control
+socket leaves an [`AVPlayerLayer`](https://developer.apple.com/documentation/avfoundation/avplayerlayer)
+out, although the video plays on the screen. Reply with the current frame from
+the view's `ExactNativeInstance`:
+
+```swift
+override func snapshot(_ reply: @escaping @MainActor (NSImage?) -> Void) {
+  guard let player = surface.player, let asset = player.currentItem?.asset else {
+    return reply(nil)
+  }
+  let size = surface.bounds.size
+  let frames = AVAssetImageGenerator(asset: asset)
+  frames.appliesPreferredTrackTransform = true
+  frames.generateCGImageAsynchronously(for: player.currentTime()) { frame, _, _ in
+    Task { @MainActor in reply(frame.map { NSImage(cgImage: $0, size: size) }) }
+  }
+}
+```
+
+Exact stretches the image over the view, so add the bars yourself if the video
+has another shape. After two seconds Exact takes the picture without the frame.
 
 ### Put the AirPlay button beside a player
 
@@ -7886,6 +7997,10 @@ Ask for access from the foreground request. For example, call
 `try await self.context.request(.camera, for: call)` in Swift or
 `context.requestPermission("android.permission.CAMERA")` in Kotlin.
 
+`exact check android` refuses a call that names a permission which the module
+does not declare. If the name is in a variable, the call fails, and
+`adb logcat -s Exact:W` says which permission to declare and where.
+
 In Kotlin, `requestPermission` returns `false` when access is denied. It
 throws `SecurityException` if Android interrupts the request without an
 answer, and the call fails unless you catch it. To report that case, catch
@@ -8530,17 +8645,19 @@ provider that requires both `speech.recognize` and `media.microphone` can
 replace the call's audio session. Exact refuses to link them alongside the
 transport. This includes the installed `local/speech` provider.
 
-To ring a stopped app, add [`@exact/calls`](packages/calls/README.md).
-It uses `app.launch` and `device.calls-push` to register with PushKit before
-the first window opens. Keep `device.calls` on the transport. Follow the
-[call events example](packages/calls/README.md) to run a transport operation
-on Answer or Decline while the phone is locked. Call the Swift module
-directly from a Contract action. It must work without a window or a user
-gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
-need a scene. A [local call history](packages/calls/tests/ios/history.contract)
-can record the event before the first window opens. Account collections
-cannot use `callEvents` on iOS. Canvas apps need a scene. Request
-microphone access beforehand.
+To ring a stopped app, add
+[`@exact/calls`](https://exact.expo.dev/docs/packages#exactcalls). It uses
+`app.launch` and `device.calls-push` to register with PushKit before the first
+window opens. Keep `device.calls` on the transport. Follow the
+[call events example](https://exact.expo.dev/docs/packages#exactcalls) to run
+a transport operation on Answer or Decline while the phone is locked. Call the
+Swift module directly from a Contract action. It must work without a window or
+a user gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
+need a scene. A
+[local call history](https://exact.expo.dev/docs/packages#keep-a-local-call-history)
+can record the event before the first window opens. Account collections cannot
+use `callEvents` on iOS. Canvas apps need a scene. Request microphone access
+beforehand.
 
 To follow CallKit audio activation, import `ExactCalls` and `AVFAudio` in
 the transport's iOS source and conform its `ExactModule` subclass to

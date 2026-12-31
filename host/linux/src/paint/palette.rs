@@ -86,6 +86,25 @@ impl Palette {
             .fold(self, |p, id| p.enter(companion, id))
     }
 
+    /// The palette of each node, where this is the page's. A reader can ask for the same node several times
+    /// over.
+    pub fn each<'a>(
+        self,
+        scene: &'a Snapshot,
+        companion: &'a TerminalCompanion,
+    ) -> impl Fn(u32) -> Self + 'a {
+        let last = std::cell::Cell::new((0, self));
+        move |node| {
+            if last.get().0 != node {
+                let palette = self.at(scene, companion, Some(node));
+                #[cfg(feature = "contrast")]
+                let palette = palette.around(scene, node);
+                last.set((node, palette));
+            }
+            last.get().1
+        }
+    }
+
     pub fn enter(mut self, companion: &TerminalCompanion, node: u32) -> Self {
         use exact_core_plan::paint::ScopeColor;
         let Some(scope) = companion.colour_scope(node) else {
@@ -123,6 +142,37 @@ impl Palette {
         if let Some(c) = &mut self.contrast {
             (c.text, c.link) = (c.disabled, c.disabled);
         }
+        self
+    }
+
+    /// High contrast has colours of its own for a link, for a button with a ground and for what is disabled.
+    /// These are for `node`, which may be in one.
+    #[cfg(feature = "contrast")]
+    fn around(mut self, scene: &Snapshot, node: u32) -> Self {
+        use exact_scene::Role;
+        let Some(mut c) = self.contrast else {
+            return self;
+        };
+        let mut found = false;
+        for node in std::iter::successors(Some(node), |&node| scene.parent(node)) {
+            let disabled = |item: &exact_scene::Item| {
+                let pressable = Kind::of(item.node.kind) == Some(Kind::Pressable);
+                pressable && item.node.flags & exact_scene::flag::DISABLED != 0
+            };
+            if scene.item(node).is_some_and(disabled) {
+                self.contrast = Some(c);
+                return self.quiet();
+            }
+            match scene.role(node) {
+                Some(Role::Link) if !found => c.text = c.link,
+                Some(Role::Button) if !found && grounded(scene, node) => {
+                    (c.window, c.text) = (c.button, c.button_text);
+                }
+                _ => continue,
+            }
+            found = true;
+        }
+        self.contrast = Some(c);
         self
     }
 
@@ -311,36 +361,54 @@ impl Palette {
         )
     }
 
+    /// The colour of a part of the page: the platform's if it has a `role`, or the app's own. High
+    /// contrast replaces one that shows with `system`.
+    pub fn shade(
+        self,
+        role: exact_scene::ColourRole,
+        own: [u32; 2],
+        system: impl Fn(Contrast) -> u32,
+    ) -> u32 {
+        let own = self.app_role(role).unwrap_or_else(|| self.pick(own));
+        self.contrast().map_or(own, |c| shown(own, system(c)))
+    }
+
+    /// As [`Self::shade`], for text and what is drawn in its colour.
+    pub fn words(self, role: exact_scene::ColourRole, own: [u32; 2]) -> u32 {
+        self.shade(role, own, |c| c.text_role(role).unwrap_or(c.text))
+    }
+
     pub fn box_paint(self, scene: &Snapshot, id: u32) -> Option<Paint> {
         Some(self.resolve(scene, id, scene.row::<Paint>(id)?.0))
     }
     pub(crate) fn resolve(self, scene: &Snapshot, id: u32, mut p: Paint) -> Paint {
-        if let Some(c) = self.contrast() {
-            // What the app shows stays shown, in the system's colours.
-            let paint = |light, dark, ink| shown(self.pick([light, dark]), ink);
-            p.background_light = paint(p.background_light, p.background_dark, c.window);
-            p.top_light = paint(p.top_light, p.top_dark, c.text);
-            p.right_light = paint(p.right_light, p.right_dark, c.text);
-            p.bottom_light = paint(p.bottom_light, p.bottom_dark, c.text);
-            p.left_light = paint(p.left_light, p.left_dark, c.text);
-            return p;
-        }
-        if !self.dark && scene.rows::<exact_scene::ColourRoles>().is_empty() {
+        let plain = !self.dark && self.contrast().is_none();
+        if plain && scene.rows::<exact_scene::ColourRoles>().is_empty() {
             return p;
         }
         let roles = scene
             .row::<exact_scene::ColourRoles>(id)
             .map(|(r, _)| *r)
             .unwrap_or_default();
-        let color = |light, dark, role| self.role(role).unwrap_or_else(|| self.pick([light, dark]));
+        let color = |light, dark, role| self.shade(role, [light, dark], |c| c.text);
         // The rasterizer and the GTK box both read the light slots of this local copy.
-        p.background_light = color(p.background_light, p.background_dark, roles.background);
+        let ground = [p.background_light, p.background_dark];
+        p.background_light = self.shade(roles.background, ground, |c| c.window);
         p.top_light = color(p.top_light, p.top_dark, roles.top);
         p.right_light = color(p.right_light, p.right_dark, roles.right);
         p.bottom_light = color(p.bottom_light, p.bottom_dark, roles.bottom);
         p.left_light = color(p.left_light, p.left_dark, roles.left);
         p
     }
+}
+
+/// Whether a node shows a background.
+#[cfg(feature = "contrast")]
+fn grounded(scene: &Snapshot, node: u32) -> bool {
+    let paint = scene.row::<Paint>(node);
+    let roles = scene.row::<exact_scene::ColourRoles>(node);
+    paint.is_some_and(|(it, _)| (it.background_light | it.background_dark) & 255 != 0)
+        || roles.is_some_and(|(it, _)| it.background != exact_scene::ColourRole::None)
 }
 
 /// A contrast theme replaces visible colours and leaves transparent areas clear.
@@ -351,3 +419,7 @@ fn shown(rgba: u32, ink: u32) -> u32 {
         ink
     }
 }
+
+#[cfg(test)]
+#[path = "palette_tests.rs"]
+mod tests;

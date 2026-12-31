@@ -75,7 +75,7 @@ fn file_roots(app: &App) -> Result<[PathBuf; 3], String> {
 #[derive(Default)]
 pub struct Standard {
     #[cfg(feature = "video")]
-    video: Option<exact_windows::AudioFiles>,
+    video: Option<exact_windows::MediaFiles>,
     #[cfg(feature = "surfaces")]
     surface: Option<exact_windows::SurfaceLibrary>,
     #[cfg(feature = "standard")]
@@ -248,13 +248,15 @@ impl Calls for Standard {
                 .set(modules::foreground(std::process::id()));
             return modules.call(source, args, answer);
         }
+        #[cfg(feature = "queries")]
+        if let Some(queries) = self.queries.as_mut().filter(|q| q.names.contains(&source)) {
+            if let Some(worker) = queries.worker.as_mut() {
+                return worker.call(source, args, answer);
+            }
+        }
         #[cfg(feature = "script")]
         if let Some(script) = &mut self.script {
             return script.call(source, args, answer);
-        }
-        #[cfg(feature = "queries")]
-        if let Some(worker) = self.queries.as_mut().and_then(|q| q.worker.as_mut()) {
-            return worker.call(source, args, answer);
         }
         ().call(source, args, answer);
     }
@@ -308,8 +310,8 @@ impl Sources for Standard {
     #[cfg(feature = "video")]
     const MEDIA_RATE: bool = true;
     #[cfg(feature = "video")]
-    fn audio(&self) -> Option<&exact_windows::AudioFiles> {
-        self.video.as_ref()
+    fn media(&self) -> Option<exact_windows::MediaFiles> {
+        self.video.clone()
     }
 
     #[cfg(any(feature = "queries", feature = "script", feature = "app-code"))]
@@ -326,7 +328,9 @@ impl Sources for Standard {
         }
         #[cfg(feature = "queries")]
         if let Some(queries) = &self.queries {
-            return queries.names.contains(&_name);
+            if queries.names.contains(&_name) {
+                return true;
+            }
         }
         #[cfg(feature = "script")]
         if self.script.is_some()
@@ -584,14 +588,24 @@ fn check_linked_for(
     let joined = false;
     let mut page = Standard {
         #[cfg(feature = "video")]
-        video: exact_windows_api::video_source(&plan)
+        video: exact_windows_api::Videos::read(&plan, &app)
             .map_err(|e| e.message)?
-            .map(|key| {
-                let file = exact_windows::AudioFile {
-                    mime: "video/mp4",
-                    bytes: _art.video.into_boxed_slice(),
-                };
-                std::sync::Arc::new([(key.to_owned(), file)].into())
+            .map(|videos| {
+                let mut snapshots = std::collections::HashMap::new();
+                if let Some(key) = &videos.bundled {
+                    snapshots.insert(
+                        key.clone(),
+                        exact_windows::AudioFile {
+                            mime: "video/mp4",
+                            bytes: _art.video.into_boxed_slice(),
+                        },
+                    );
+                }
+                let files = std::sync::Arc::new(snapshots);
+                exact_windows::MediaFiles::Online(
+                    files,
+                    std::sync::Arc::new(move |url| videos.permits(url)),
+                )
             }),
         #[cfg(feature = "surfaces")]
         surface: None,

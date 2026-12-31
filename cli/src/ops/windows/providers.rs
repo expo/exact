@@ -97,9 +97,8 @@ pub(super) fn stage(
     let modules = api::needs_modules(plan);
     let app_code_host = app.app_code.is_some()
         && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
-    if uniform {
-        drawn(plan)?;
-    } else if !custom_sidebar
+    if !uniform
+        && !custom_sidebar
         && !testing
         && !modules
         && plan.surfaces.is_empty()
@@ -117,12 +116,7 @@ pub(super) fn stage(
                 schema.validate().map_err(|errors| errors[0].to_string())?;
                 stage.app_icon(&schema, "exact_windows_app::modules")?;
             } else if local::provider_interface(id) == local::login_item::PACKAGE_ID {
-                let mut schema = local::login_item::provider(plan, id)?;
-                // A press in a tray menu belongs to the person even with the main window hidden.
-                for op in &mut schema.operations {
-                    op.affinity = exact_module_schema::ExecutionAffinity::Pool;
-                    op.requires_foreground = false;
-                }
+                let schema = local::login_item::desktop_provider(plan, id)?;
                 schema.validate().map_err(|errors| errors[0].to_string())?;
                 let mut bindings = schema.clone();
                 bindings.streams = local::login_item::schema().streams;
@@ -213,7 +207,14 @@ pub(super) fn stage(
     }
     let mut identity = app.id.clone();
     if let Some(selected) = queries {
-        let names = exact_core_plan::app_sources(plan);
+        let names: Vec<String> = exact_core_plan::app_sources(plan)
+            .into_iter()
+            .filter(|name| {
+                !app.app_code
+                    .as_ref()
+                    .is_some_and(|c| c.sources.iter().any(|s| s == name))
+            })
+            .collect();
         // An edit to the data crate replaces the program even when the plan stays the same.
         let hash = if selected.supply == exact_engine_carrier::Supply::Sdk {
             let mut hash = Sha256::new();
@@ -323,7 +324,15 @@ fn queries(
     app: &mut api::App,
 ) -> Result<Option<exact_engine_carrier::live::Selection>, String> {
     use exact_engine_carrier::live;
-    if !exact_core_plan::has_app_sources(plan) || !live::unanswered(root) {
+    let remaining: Vec<String> = exact_core_plan::app_sources(plan)
+        .into_iter()
+        .filter(|name| {
+            !app.app_code
+                .as_ref()
+                .is_some_and(|c| c.sources.iter().any(|s| s == name))
+        })
+        .collect();
+    if remaining.is_empty() || !live::unanswered(root) {
         return Ok(None);
     }
     let manifest = contract::Manifest::read(root)?;
@@ -337,7 +346,7 @@ fn queries(
     // Admission still checks the rest of the plan if this provider fails.
     // The author chose Rust, so a missing app.ts export is no further error.
     app.providers = Some("queries:".into());
-    let names = exact_core_plan::app_sources(plan).join(", ");
+    let names = remaining.join(", ");
     if !manifest.data_actor().is_empty() {
         return Err(format!(
             "Remove dataActor for rust.module.package `{package}` or export {names} from app.ts."
@@ -348,14 +357,6 @@ fn queries(
         .map_err(|why| format!("Windows cannot answer {names}. {why}"))?;
     selected.grants = grants;
     Ok(Some(selected))
-}
-
-/// Refuses what the uniform renderer does not draw on Windows yet (LLP 1172.023.007 D19).
-fn drawn(plan: &Plan) -> Result<(), String> {
-    match plan.surfaces.is_empty() {
-        true => Ok(()),
-        false => Err("The uniform renderer does not draw a canvas on Windows yet. Remove it, or remove `renderer` from app.json.".into()),
-    }
 }
 
 /// Cargo, once everything that compiles a program of this kind is here.

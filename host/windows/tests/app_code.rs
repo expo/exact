@@ -241,3 +241,8 @@ impl WinRsApp {
     drop(host);
     let _ = ui_thread.join();
 }
+
+#[test]
+fn windows_app_rs_combines_with_rust_queries() {
+    suite::run_queries_combine(exact_library_build::Host::Windows, "windows");
+}

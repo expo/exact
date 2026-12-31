@@ -216,7 +216,7 @@ function withoutFlag(source, flag, tag) {
   const text = node => node ? source.slice(node.start, node.end) : '';
   const replace = node => {
     const condition = value(node.test);
-    if (node.type === 'IfStatement' && condition === false) return text(node.alternate);
+    if (node.type === 'IfStatement' && condition === false) return text(node.alternate) || ';'; // The `else` before it still needs a statement.
     if (flag === 'EMBED') return value(node)?.toString();
     if (node.type === 'ExportNamedDeclaration' && node.declaration?.declarations?.some(d => d.id.name === flag)) return `export const ${flag} = false;`;
     if (condition !== undefined && (node.type === 'IfStatement' || node.type === 'ConditionalExpression')) return text(condition ? node.consequent : node.alternate);

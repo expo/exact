@@ -10,6 +10,10 @@ publish = false
 doctest = false
 bench = false
 
+[[example]]
+name = "bench_services"
+required-features = ["timers", "secrets"]
+
 [features]
 http = ["dep:exact-grants", "dep:exact-service-authority", "dep:exact-service-http"]
 host-load = ["dep:libloading"]

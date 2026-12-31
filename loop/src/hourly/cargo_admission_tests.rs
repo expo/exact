@@ -150,6 +150,22 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     repo.write("target/linking-control/.keep", "");
     let cases: &[(&[&str], &str, i32)] = &[
         (
+            &["apple-tool-phone-check"],
+            r#"cargo build --help --target-dir "$EXACT_HOURLY_PRODUCTS/simulator-phone-check-release/app-code/17.0/cargo""#,
+            0,
+        ),
+        (
+            &["apple-tool-phone-check"],
+            r#"cargo build --help --target-dir "$fixture/products/simulator-phone-check-release/app-code/17.0/cargo""#,
+            125,
+        ),
+        (
+            &["android-hybrid-phone-check"],
+            r#"test "$EXACT_HOURLY_DEVICE_RECIPE" = 1 &&
+cargo build --help --target-dir "$PWD/target/android/app-code-arm64/cargo""#,
+            0,
+        ),
+        (
             &["apple-tool-scene-admission"],
             r#"cargo test --help --config "build.rustflags=['--cfg','exact_scene_admission']""#,
             0,
@@ -204,6 +220,11 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             &["apple-tool-literal-hatch", "apple-tool-publish-simulator"],
             r#"cargo rustc --help --target-dir "$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release/rust-core""#,
             125,
+        ),
+        (
+            &["apple-tool-uniform"],
+            r#"cargo rustc --help --target-dir "$EXACT_HOURLY_PRODUCTS/simulator-uniform-tier2-release/rust-core-tier2""#,
+            0,
         ),
         (
             &["apple-tool-app-worker", "apple-tool-paste-ignored"],
@@ -860,6 +881,23 @@ fn device_wrapper_refusals_name_their_cause() {
             "--config 'build.fingerprint=\"content\"'".into(),
             None,
         ),
+        // A module's Rust provider keeps its record's paths as they are.
+        (
+            "record paths",
+            &admitted,
+            555,
+            valid,
+            "--config 'build.dep-info-basedir=\"/dev/null\"'".into(),
+            None,
+        ),
+        (
+            "record paths elsewhere",
+            &admitted,
+            555,
+            valid,
+            "--config 'build.dep-info-basedir=\"/tmp\"'".into(),
+            Some(other),
+        ),
         (
             "another build setting",
             &admitted,
@@ -876,6 +914,7 @@ fn device_wrapper_refusals_name_their_cause() {
         "quoted key",
         "escaped key",
         "second line",
+        "record paths elsewhere",
         "another build setting",
     ];
     let mut failures = Vec::new();

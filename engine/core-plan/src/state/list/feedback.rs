@@ -781,8 +781,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !remeasure
             && list.port == Some((height, row_width(&port), self.core.body_font()))
             && self.spacing_stands(list, &index, id, &port)
-            // New rows can replace a tall header without changing the outer size.
-            && (!list.sections.grouped() || list.sections_measured())
+            // New rows can replace a tall header without changing the outer size, and a shorter
+            // loop can replace a taller one and leave no row where the reader is.
+            && (!list.sections.grouped() || list.sections_measured() && list.sections_stand())
         {
             return None;
         }
@@ -839,6 +840,25 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let index = l.index.borrow();
         let offset = (l.offset + index.leading()).max(0.0);
         Some((offset, physical_max(&index, &self.list_port(id)?)))
+    }
+
+    /// The host can repeat its clip while a scroll handler's edits await
+    /// acknowledgement. Those edits belong to a different revision.
+    pub fn list_report_maximum(&self, id: SlotId, revision: u64, limit: f64) -> f64 {
+        self.list(id)
+            .and_then(|list| list.jump_range.as_deref())
+            .filter(|range| range.revision == revision && range.limit == limit)
+            .map_or(limit, |range| range.end)
+    }
+
+    pub fn remember_list_jump(&mut self, id: SlotId, revision: u64, limit: f64, end: f64) {
+        if let Some((list, _)) = self.window_mut(id) {
+            list.jump_range = Some(Rc::new(JumpRange {
+                revision,
+                limit,
+                end,
+            }));
+        }
     }
 
     /// A native inset can move the clip past the last full window of rows.

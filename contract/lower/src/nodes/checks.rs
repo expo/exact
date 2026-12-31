@@ -91,12 +91,12 @@ impl Lowerer<'_> {
             if tag != "video"
                 || !matches!(
                     self.cx.shortcut_platform,
-                    None | Some("ios" | "macos" | "android" | "linux")
+                    None | Some("ios" | "macos" | "android" | "linux" | "windows")
                 )
             {
                 let why = match self.cx.shortcut_platform {
                     Some("web") => "Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream.",
-                    _ => "Remove `-exact-video-start`. It belongs on a video in an Android, Linux or standalone iOS or macOS app.",
+                    _ => "Remove `-exact-video-start`. It belongs on a video in an Android, Linux, Windows or standalone iOS or macOS app.",
                 };
                 return err("lower-attr-tag", why, a.span);
             }
@@ -181,12 +181,27 @@ impl Lowerer<'_> {
             }
             if words
                 .iter()
-                .any(|(word, _)| matches!(*word, "pinned-trailing" | "overflow"))
+                .any(|(word, _)| matches!(*word, "editor" | "browser"))
+            {
+                if tag != "header" || !matches!(attr.value, Expr::Str(..)) {
+                    return Err(LowerError {
+                        id: "lower-attr-tag",
+                        message: r#"Write toolbarPlacement="editor" or toolbarPlacement="browser" as a literal on the route's first native header. Remove it elsewhere."#.into(),
+                        span: attr.span,
+                    });
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.bar_placement.get_or_insert(attr.span);
+                }
+            }
+            if words
+                .iter()
+                .any(|(word, _)| matches!(*word, "pinned-trailing" | "overflow" | "center"))
             {
                 if !self.in_header || tag != "button" || !matches!(attr.value, Expr::Str(..)) {
                     return Err(LowerError {
                         id: "lower-attr-tag",
-                        message: r#"Write toolbarPlacement="pinned-trailing" or toolbarPlacement="overflow" as a literal on an action button in the route's first native header. Elsewhere use a button that opens a menu."#.into(),
+                        message: r#"Write toolbarPlacement="center", toolbarPlacement="pinned-trailing" or toolbarPlacement="overflow" as a literal on an action button in the route's first native header. Elsewhere use a button that opens a menu."#.into(),
                         span: attr.span,
                     });
                 }

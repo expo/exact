@@ -154,6 +154,11 @@ impl<
         Ok(())
     }
 
+    #[cfg(feature = "motion-ends")]
+    pub fn swap_target_poses(&mut self, poses: &mut motion::TargetPoses) -> bool {
+        self.engine.swap_target_poses(poses)
+    }
+
     /// Exchange `frame` with the presented one, so that a press goes to what a person saw then.
     #[cfg(feature = "motion-ends")]
     pub fn swap_presented(&mut self, frame: &mut crate::paint::Painted) {

@@ -774,9 +774,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "uniform")]
                 let sheets = {
-                    let dialog = dialog.as_ref().map(|modal| modal.target.node);
                     let page = (scene, surface.view.companion);
-                    painter.read(page, (&controls, dialog), rows, &cache, palette)
+                    let edges = |node: u32| surface.engine.grouped_edges(node);
+                    let bits = lines.is_some().then_some(edges);
+                    let boxes = (&controls[..], &parts, dialog.as_ref());
+                    painter.read(page, boxes, rows, &cache, (palette, bits))
                 };
                 if grouped == Some(lines::Rows::Computed) {
                     drawn_lines = lines;

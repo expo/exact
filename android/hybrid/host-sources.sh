@@ -41,7 +41,8 @@ for f in "$host_dir"/*.kt; do
         UniformStub.kt)
             [ "$has_uniform" != 1 ] || {
                 set -- "$@" "$host_dir/uniform/UniformScreen.kt" "$host_dir/uniform/FieldPictures.kt" \
-                    "$host_dir/uniform/KnownPictures.kt"
+                    "$host_dir/uniform/KnownPictures.kt" "$host_dir/uniform/ControlPictures.kt" \
+                    "$host_dir/uniform/HostLetters.kt"
                 [ "$has_images" = 0 ] || set -- "$@" "$host_dir/uniform/PictureDecoder.kt"
                 f="$host_dir/uniform/Uniform.kt"
             }
@@ -258,6 +259,7 @@ for f in "$host_dir"/*.kt; do
         "$has_colour_roles:ExactDynamicPaletteStub.kt" \
         "$has_clipboard:ExactClipboardWriterStub.kt" \
         "$has_hit_slop:geometry/HitSlop.kt" \
+        "$has_animation_start:keyframes/AnimationStart.kt" \
         "$has_keyframes:keyframes/Keyframes.kt" \
         "$has_list_transitions:transforms/ListTransitions.kt" \
         "$has_box_lists:transforms/BoxLists.kt" \

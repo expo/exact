@@ -771,3 +771,31 @@ fn best_start_on_linux_needs_a_stream() {
     let mut messages = out.findings.iter().map(|f| &f.message);
     assert!(messages.any(|m| m.contains(repair)), "{:?}", out.findings);
 }
+
+#[test]
+fn windows_accepts_a_granted_feed_and_checks_every_literal() {
+    let check = |server: &str| {
+        let page = format!(
+            r#"component App:
+  state url = "https://example.com/intro.mp4"
+  view:
+    column:
+      video url poster="https://example.com/cover.jpg" autoplay=true width=320 height=180
+      video "https://{server}/master.m3u8" -exact-video-start="best" playsinline=true muted=true width=640 height=360 object-fit="cover"
+"#
+        );
+        run("exact check windows --strict", &[
+            ("app.contract", page.as_bytes()),
+            ("app.json", br#"{"app":{"id":"org.example.player","name":"Player"},"grants":["net.fetch https://example.com"]}"#)
+        ]).0
+    };
+    let out = check("example.com");
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = check("example.org");
+    assert_eq!(out.exit_code, 1);
+    assert!(
+        out.findings.iter().any(|f| f.message.contains("net.fetch")),
+        "{:?}",
+        out.findings
+    );
+}

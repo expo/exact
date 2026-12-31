@@ -20,6 +20,10 @@ pub fn run_sends() -> Result<(), String> {
     with_sends(app, plan, (), catalogue, options)
 }
 
+/// Whether a program linked for an app plays motion.
+#[cfg(any(feature = "providers", feature = "sends"))]
+const LINKED_MOTION: bool = cfg!(feature = "uniform");
+
 #[cfg(feature = "sends")]
 fn with_sends(
     app: api::App,
@@ -31,8 +35,8 @@ fn with_sends(
     let (sender, notices) = unbounded();
     options.drain_on_close = true;
     options.notices = Some(notices);
-    let name = app.name.clone();
-    let start = worker::work::<false, _, _>(plan, false, catalogue, move |plan| {
+    let (name, reorder) = (app.name.clone(), options.reorder);
+    let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |plan| {
         let path = data_dir(&app)?.join("submissions");
         let http = crate::sends::Service::open(&path, plan)?.window(
             1,
@@ -56,6 +60,8 @@ pub fn run_queries(provider: api::Provider) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .with_file_name(api::live::FILE);
     let (app, plan) = bundle.decode(|data| api::live::decode(data, &file, provider))?;
+    #[cfg(feature = "query-files")]
+    let app = query_pictures(app, &plan)?;
     entry.admit(&plan)?;
     if dev && !app.dev {
         return Err("wrong Linux query launch mode".into());
@@ -84,6 +90,8 @@ pub fn run_query_windows() -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .with_file_name(api::live::FILE);
     let (app, plan) = bundle.decode(|data| api::live::decode(data, &file, provider))?;
+    #[cfg(feature = "query-files")]
+    let app = query_pictures(app, &plan)?;
     if dev && !app.dev {
         return Err("wrong Linux query launch mode".into());
     }
@@ -157,9 +165,18 @@ pub(super) fn linked_transport(
     Ok(transport)
 }
 
+#[cfg(feature = "query-files")]
+fn query_pictures(mut app: api::App, plan: &exact_plan::Plan) -> Result<api::App, String> {
+    if api::live::keeps_files(&app) {
+        let folder = data_dir(&app)?;
+        api::live::open_pictures(&mut app, plan, Some(folder));
+    }
+    Ok(app)
+}
+
 /// What the live queries of `app` may ask for.
 #[cfg(feature = "queries")]
-fn query_needs(app: &api::App) -> Result<crate::live::Needs, String> {
+pub(super) fn query_needs(app: &api::App) -> Result<crate::live::Needs, String> {
     let secrets = query_secrets(app)?;
     if !api::live::keeps_files(app) {
         return Ok(secrets);
@@ -360,7 +377,11 @@ pub(super) fn show_providers(
         folder,
         size,
     } = launch;
-    app.images.open_saved(&plan, data_dir(&app).ok());
+    let data = data_dir(&app).ok();
+    #[cfg(feature = "queries")]
+    api::live::open_pictures(&mut app, &plan, data);
+    #[cfg(not(feature = "queries"))]
+    app.images.open_saved(&plan, data);
     entry.check(&plan)?;
     if dev && !app.dev {
         return Err("wrong Linux module launch mode".into());
@@ -470,7 +491,7 @@ pub(super) fn show_providers(
     } else {
         false
     };
-    #[cfg(not(feature = "app-code"))]
+    #[cfg(all(not(feature = "app-code"), feature = "script"))]
     let opened_app_code = false;
     #[cfg(feature = "script")]
     if !opened_app_code {
@@ -491,7 +512,11 @@ pub(super) fn show_providers(
     };
     #[cfg(feature = "origin")]
     if let Some(api::Payload::Providers(data)) = &app.payload {
-        if let Some(envelope) = data.envelope()? {
+        #[cfg(feature = "app-code")]
+        let has_app_code = app.app_code.is_some();
+        #[cfg(not(feature = "app-code"))]
+        let has_app_code = false;
+        if let Some(envelope) = data.envelope_for(has_app_code)? {
             fonts()?;
             let mut options = Options::collection(&app.id, commands, &plan, dev);
             options.entry = entry;
@@ -536,7 +561,8 @@ pub(super) fn show_providers(
     use api::Transport;
     let transport = linked_transport(&app, &plan)?;
     fonts()?;
-    let options = Options {
+    #[cfg_attr(not(feature = "uniform"), allow(unused_mut))]
+    let mut options = Options {
         settings: settings::open(&plan, || data_dir(&app)),
         #[cfg(feature = "notifications")]
         reminders: receiver,
@@ -559,20 +585,23 @@ pub(super) fn show_providers(
         hint_delays: app.hint_delays,
         ..Options::of(&plan)
     };
+    #[cfg(feature = "uniform")]
+    options.motion::<true>(&plan);
+    let reorder = options.reorder;
     #[cfg(feature = "queries")]
     let supervisor = worker
         .map(|(file, needs)| calls.run_queries(file, needs))
         .transpose()?;
     let result = match transport {
         Transport::Offline => {
-            let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
+            let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |_| {
                 Ok((app.images, calls, ()))
             });
             window(app.name, options, start)
         }
         #[cfg(feature = "reads")]
         Transport::Reads => {
-            let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
+            let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |_| {
                 let reads = crate::reads::Reads::open()?;
                 Ok((app.images, calls, reads))
             });

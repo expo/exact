@@ -85,7 +85,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         hosts: IOS,
         used: exact_core_plan::bar_placement,
         site: |sites| sites.bar_placement,
-        message: r#"cannot use toolbarPlacement="pinned-trailing" or toolbarPlacement="overflow". On macOS prefer -exact-visibility-priority="high" for a pin. For overflow use a button that opens a menu"#,
+        message: r#"cannot use toolbarPlacement="editor", "browser", "center", "pinned-trailing" or "overflow". Remove toolbarPlacement to keep actions on either side of the heading. On macOS prefer -exact-visibility-priority="high" for a pin. For overflow use a button that opens a menu"#,
     },
     AppleOnly {
         hosts: IOS,
@@ -229,6 +229,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: exact_core_plan::activation_point,
         site: |sites| sites.activation_point,
         message: "has no touch of VoiceOver to place. Remove `-exact-accessibility-activation-point`",
+    },
+    AppleOnly {
+        hosts: (&["macos"], "a macOS"),
+        used: exact_core_plan::alert_quit,
+        site: |sites| sites.alert_quit,
+        message: "cannot set Quit behavior for an alert. Remove `-exact-prevents-app-termination`",
     },
     AppleOnly {
         hosts: APPLE,
@@ -511,18 +517,11 @@ pub(crate) fn option_refusals<'a>(
         matches!(target, "ios" | "android") && plan.str(v.package) == local::MEDIA_PROVIDER
     });
     calls.chain(preview.into_iter().flat_map(move |view| {
-        let report = target == "ios" && exact_core_plan::native_tables::handles_view_event(
-            plan, plan.str(view.tag), "settingschange",
-        );
-        let refusal = report.then(|| (local::media::VIEW,
-            "Remove `settingschange` from Viewfinder on iOS. Live camera settings are available on Android and the web.".to_owned()));
-        let rate = (target == "ios" && uses_view_prop(plan, plan.str(view.tag), "frameRate"))
-            .then(|| (local::media::VIEW, format!("Remove `frameRate` from Viewfinder on `{target}`. Choose a preview rate on Android or the web.")));
-        refusal.into_iter().chain(rate).chain(local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
+        local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
             uses_view_prop(plan, plan.str(view.tag), prop).then(|| {
                 (local::media::VIEW, format!("Viewfinder supports `{prop}` only on the web. Remove `{prop}` on `{target}` to use the default framing."))
             })
-        }))
+        })
     }))
 }
 

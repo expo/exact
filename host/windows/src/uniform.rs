@@ -14,7 +14,7 @@ use display::{
     Calls, Frame, Rect,
 };
 use exact_scene::{exgl, flag, GlyphLines, Kind};
-use exact_uniform_windows::{self as uniform, Look, Other, State};
+use exact_uniform_windows::{self as uniform, Colours, Look, Other, State, Use};
 pub(crate) use files::{File, Files};
 pub(crate) use present::Presenter;
 use sheets::Sheets;
@@ -31,16 +31,19 @@ use turned::Turned;
 #[cfg(not(exact_tier2_text))]
 compile_error!("the uniform renderer lays its own text out, which needs --cfg exact_tier2_text");
 
-/// Names the page among the parts of a window, whose other parts have the names of their nodes.
+/// Names the page among the parts of a window, whose other parts have the names of their nodes. What is raised
+/// over one has its name with every bit turned.
 const PAGE: u32 = u32::MAX;
 
 /// What the last page was made from.
 #[derive(PartialEq)]
 struct Made {
     revision: u64,
-    dark: bool,
+    palette: Palette,
     scale: f32,
     parts: Vec<u32>,
+    /// The nodes that are over what the host has painted, in order.
+    raised: Vec<u32>,
     links: Vec<Links>,
     /// The boxes that are turned, and what motion shows of which nodes, both in order.
     turned: Vec<u32>,
@@ -101,6 +104,12 @@ impl Uniform {
         self.presenter = Some(presenter);
     }
 
+    /// What the window shows without its child windows.
+    #[cfg(feature = "authored-tests")]
+    pub fn picture(&self) -> Option<present::Picture> {
+        self.presenter.as_ref()?.picture()
+    }
+
     /// Whether the window shows nothing until it gets all of the page again.
     pub fn is_lost(&self) -> bool {
         self.presenter.as_ref().is_some_and(Presenter::is_lost)
@@ -150,6 +159,15 @@ impl Uniform {
         let held = host.active().map(|node| (State::Held, node));
         let all = over.chain(keyed).chain(held);
         all.filter(|state| self.states.contains(state)).collect()
+    }
+
+    /// A node shows something in a part of the page, which may hide all that is under it.
+    pub fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) {
+        match kind {
+            Kind::Canvas => self.sheets.paint(seen),
+            _ if kind.drawn_by_role() || self.symbols.contains(&id) => self.sheets.paint(seen),
+            _ => self.sheets.show(id, seen, hides),
+        }
     }
 
     /// Whether the renderer draws what this node shows.
@@ -246,16 +264,24 @@ impl Uniform {
         let boxes = sheets.iter().flat_map(|sheet| &sheet.boxes);
         let tops: HashSet<u32> = boxes.clone().map(|(node, _)| *node).collect();
         let before = &self.turned;
-        let now = changes.find(host, opacity, &self.looks, before, self.scale, &tops);
+        let mut now = changes.find(host, opacity, &self.looks, before, self.scale, &tops);
+        if palette.contrast().is_some() {
+            let coloured = |look: &Look| matches!(look.other, Other::Background(_));
+            now.played.retain(|look| !coloured(look));
+        }
         let before = std::mem::replace(&mut self.turned, now);
         let mut turned: Vec<u32> = self.turned.poses.keys().copied().collect();
         turned.sort_unstable();
         let played = self.turned.played.iter();
+        let raised = sheets.iter().flat_map(|sheet| &sheet.raised);
+        let mut raised: Vec<u32> = raised.map(|(node, _)| *node).collect();
+        raised.sort_unstable();
         let made = Made {
             revision: scene.header.revision,
-            dark: palette.dark,
+            palette,
             scale: self.scale,
             parts: boxes.map(|(node, _)| *node).collect(),
+            raised,
             links: std::mem::take(&mut self.links),
             turned,
             played: played
@@ -282,21 +308,28 @@ impl Uniform {
         looks.sort_by_key(|look| look.node);
         let known = uniform::Known {
             layers: &layers,
+            moving: &[],
             links: &made.links,
             faded: &faded,
             looks: &looks,
+            lines: &[],
             posed: &made.turned,
-            role: &roles(palette),
+            raised: &made.raised,
+            colours: Colours {
+                of: &colours(host, palette),
+                all: varies(host, palette),
+            },
+            forced: palette.contrast().map(|system| system.link),
         };
         let scheme = match palette.dark {
             true => uniform::Scheme::Dark,
             false => uniform::Scheme::Light,
         };
         let (reader, scale, now) = (&mut self.reader, self.scale, &self.turned);
-        let mut part = |top: Option<u32>, (x, y): (f32, f32)| {
+        let mut part = |top: Option<u32>, (x, y): (f32, f32), raised: bool| {
             let frame = top.and_then(|top| scene.window_frame(top));
             let place = frame.map_or([0.; 2], |(left, top, ..)| [left - x, top - y]);
-            let ground = top.is_none().then(|| palette.canvas().to_be_bytes());
+            let ground = (top.is_none() && !raised).then(|| palette.canvas().to_be_bytes());
             let sheet = match top.filter(|top| now.poses.contains_key(top)) {
                 Some(top) => {
                     let mut played = now.played.iter().filter(|look| look.node == top);
@@ -304,26 +337,35 @@ impl Uniform {
                     let own = own.unwrap_or_else(|| opacity(top, None));
                     Some(uniform::Sheet::of_posed(top, own))
                 }
+                None if again && raised => reader.read_raised(scene, top, &known, scheme, scale),
                 None if again => reader.read(scene, top, &known, scheme, scale),
                 None => None,
             };
             uniform::Part {
-                name: top.unwrap_or(PAGE),
+                name: match raised {
+                    true => !top.unwrap_or(PAGE),
+                    false => top.unwrap_or(PAGE),
+                },
                 sheet,
                 corner: place.map(|by| (by * scale).round() as i32),
                 ground: ground.map(|[red, green, blue, _]| [red, green, blue]),
             }
         };
         let storeys = sheets.into_iter().enumerate().map(|(at, sheet)| {
-            let parts = match at {
-                0 => vec![part(None, (0., 0.))],
+            let mut parts = |raised| match at {
+                0 => vec![part(None, (0., 0.), raised)],
                 _ => {
                     let boxes = sheet.boxes.iter();
-                    boxes.map(|(top, place)| part(Some(*top), *place)).collect()
+                    let boxes = boxes.map(|(top, place)| part(Some(*top), *place, raised));
+                    boxes.collect()
                 }
             };
             uniform::Storey {
-                parts,
+                parts: parts(false),
+                raised: match sheet.raised.is_empty() {
+                    true => vec![],
+                    false => parts(true),
+                },
                 over: sheet.changes,
             }
         });
@@ -372,23 +414,43 @@ impl Uniform {
     }
 }
 
-/// The light and the dark form of a colour of the platform's, which this palette has for one of them.
-fn roles(palette: Palette) -> impl Fn(u32) -> Option<[u32; 2]> + Copy {
-    move |role| {
+/// Each node's colours, as the host has them for what it paints itself.
+fn colours<C: Calls>(
+    host: &Host<C>,
+    palette: Palette,
+) -> impl Fn(u32, Use, u32, [u32; 2]) -> Option<[u32; 2]> + '_ {
+    let palettes = palette.each(host.snapshot(), host.companion());
+    move |node, of, role, own| {
+        let palette = palettes(node);
         let role = exact_scene::ColourRole::of(role)?;
-        palette.role(role).map(|colour| [colour; 2])
+        let colour = match of {
+            Use::Ground => palette.shade(role, own, |c| c.window),
+            Use::Edge => palette.shade(role, own, |c| c.text),
+            Use::Ink | Use::Tint => palette.words(role, own),
+            Use::Line if palette.contrast().is_some() => return None,
+            Use::Line | Use::Own => palette.role(role).unwrap_or_else(|| palette.pick(own)),
+        };
+        Some([colour; 2])
     }
+}
+
+/// Whether a part of the page has other colours than its scheme says.
+fn varies<C: Calls>(host: &Host<C>, palette: Palette) -> bool {
+    host.companion().has_colour_scopes() || palette.contrast().is_some()
 }
 
 /// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
 fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
     let scene = host.snapshot();
-    let role = roles(palette);
-    let mut looks = uniform::hovered(scene, role);
+    let colours = Colours {
+        of: &colours(host, palette),
+        all: varies(host, palette),
+    };
+    let mut looks = uniform::hovered(scene, colours);
     for (node, meta) in &host.companion().nodes {
         if let Some(held) = meta.held.as_deref() {
             for (state, row) in [(State::Keyed, held.focus), (State::Held, held.press)] {
-                looks.extend(Look::of(scene, state, *node, &row, role));
+                looks.extend(Look::of(scene, state, *node, &row, colours));
             }
         }
     }

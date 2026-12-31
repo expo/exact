@@ -1674,11 +1674,13 @@ dependencies = [
  "exact-shader-build",
  "exact-surface-build",
  "exact-toolchain-api",
+ "exact-trust",
  "exact-vector",
  "flate2",
  "libc",
  "ring",
  "roxmltree",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1735,6 +1737,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-library-session",
  "exact-module-schema",
  "exact-origin-start",
  "exact-plan",
@@ -3340,6 +3343,7 @@ dependencies = [
  "oxc_span",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "syn 2.0.119",
  "tempfile",
  "toml",
@@ -3863,6 +3867,7 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-core-link",
  "exact-core-plan",
  "exact-core-route",
  "exact-engine-api",
@@ -3871,6 +3876,7 @@ dependencies = [
  "exact-op",
  "exact-plan",
  "exact-scene",
+ "exact-schema",
  "exact-static-web",
  "png",
  "serde_json",
@@ -4626,10 +4632,10 @@ dependencies = [
  "exact-style",
  "exact-style-api",
  "exact-toolchain",
+ "exact-web-readers",
  "exact-web-sdui",
  "icu_casemap",
  "icu_normalizer",
- "jobserver",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",
@@ -5129,6 +5135,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-web-readers"
+version = "0.1.0"
+dependencies = [
+ "jobserver",
+]
+
+[[package]]
 name = "exact-web-routes-check"
 version = "0.1.0"
 dependencies = [
@@ -5188,6 +5201,7 @@ dependencies = [
  "exact-windows-editor",
  "exact-windows-password",
  "exact-windows-raster",
+ "flate2",
  "getrandom 0.4.4",
  "image",
  "png",
@@ -5197,6 +5211,7 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core",
+ "windows-future",
  "windows-numerics",
  "windows-sys 0.61.2",
 ]

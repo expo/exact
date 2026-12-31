@@ -1047,7 +1047,7 @@ fn generate_esm(
         let sources: Vec<String> = sources.collect();
         writeln!(
             js,
-            "export function create(){{const g=$g,of=f=>async(...a)=>{{if(g!==$g)throw $gone();return f(...a);}};return {{{},{close}:$close,{with}:$with,{host}:$host}};}}",
+            "export function create(){{const g=$g,of=f=>async(...a)=>{{if(g!==$g)throw $gone();return f(...a);}};return {{{},{close}:$close,{with}:$with,{host}:$host}};}}\nexport {{$close as {close},$host as {host}}};",
             sources.join(",")
         )
         .unwrap();

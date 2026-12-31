@@ -186,6 +186,8 @@ open class ExactActivity : SourcePictureActivity() {
             Native.ensureLoaded()
             true
         }
+        // The first page is the longest turn that the owner has.
+        keepOwnerAwake()
 
         darkMode = isNightMode(resources.configuration)
         val bootPalette = themeState.initFrom(this)
@@ -278,7 +280,7 @@ open class ExactActivity : SourcePictureActivity() {
                     return@postBoot false
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
-                if (UNIFORM) scene.uniform.join(h, codeCacheDir)
+                if (UNIFORM) scene.uniform.join(h, codeCacheDir, density, bootDark, bootPalette)
                 if (VIDEO_PICTURE) offerPicture(h)
                 if (FRAME_COUNTS) countFrames(h)
                 // `run` keeps the captures in the order of their first use, which R8 packs best.
@@ -779,6 +781,10 @@ open class ExactActivity : SourcePictureActivity() {
 
     override fun onUserInteraction() {
         super.onUserInteraction()
+        keepOwnerAwake()
+    }
+
+    private fun keepOwnerAwake() {
         owner.wake()
         presentations.removeCallbacks(restOwner)
         presentations.postDelayed(restOwner, AWAKE_MS)

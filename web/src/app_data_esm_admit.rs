@@ -2,9 +2,6 @@
 use oxc_ast::ast;
 use std::collections::BTreeSet;
 
-/// The names of the consts declared above, each checked already.
-pub(super) type Known = BTreeSet<String>;
-
 pub(super) const FORBIDDEN_GLOBALS: &[&str] = &[
     "__exactNativeCall",
     "__exactDirect",
@@ -42,6 +39,9 @@ pub(super) const FORBIDDEN_GLOBALS: &[&str] = &[
     "parent",
     "frames",
 ];
+
+/// The names of the consts declared above, each checked already.
+pub(super) type Known = BTreeSet<String>;
 
 pub(super) fn check_pure_top_const_init(
     expr: &ast::Expression<'_>,

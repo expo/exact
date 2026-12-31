@@ -7,8 +7,9 @@ use exact_library_build::{
     CrateType, Package, WorkLock,
 };
 pub use exact_library_build::{
-    capabilities, check_all_sources, check_service_grants, detect_all, detect_all_for, direct,
-    drawing_only_module, file, sends, services_need, sources, Host, Language,
+    capabilities, check_all_sources, check_service_grants, delivery_digest, detect_all,
+    detect_all_for, direct, drawing_only_module, file, sends, services_need, sources, Host,
+    Language,
 };
 use std::{process::Command, result::Result};
 
@@ -25,34 +26,8 @@ pub fn standalone(file: &str) -> String {
 
 pub fn ios_standalone(file: &str) -> String {
     format!(
-        "An app with {file} needs a standalone iOS build with the direct profile. Build from source without a host pack. {} Add `--release` for an unsigned release.",
+        "An app with {file} needs a standalone iOS build. Build from source without a host pack (or supply `--store-input` for `--profile app-store`). {} Add `--release` for a release.",
         exact_apple_stamp::classify::STANDALONE_BUILD
-    )
-}
-
-pub fn no_collections(file: &str) -> String {
-    format!("Use {file} in a standalone app without collections.")
-}
-
-pub fn no_delivery(file: &str) -> String {
-    format!("An app with {file} takes no signed updates yet. Remove delivery.json.")
-}
-
-pub fn no_queries(file: &str) -> String {
-    format!("Use either {file} or rust.module.package, not both.")
-}
-
-pub fn no_data_actor(file: &str) -> String {
-    format!("Remove dataActor from app.json when using {file}.")
-}
-
-pub fn no_canvas(file: &str) -> String {
-    format!("Use {file} without a GPU canvas, Rust world or Canvas drawer.")
-}
-
-pub fn no_press(file: &str) -> String {
-    format!(
-        "Export the source that `press` in live_activities names from app.ts. {file} cannot answer it yet."
     )
 }
 
@@ -64,6 +39,23 @@ pub fn uses_any(app: &Path, plan: &exact_plan::Plan) -> bool {
         return true;
     }
     exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app)
+}
+
+pub fn has_compiled_press(app: &Path, manifest: &contract::Manifest) -> bool {
+    let Ok(activities) = manifest.live_activities() else {
+        return false;
+    };
+    if !activities.iter().any(|a| a.press.is_some()) {
+        return false;
+    }
+    let Ok(exported) = sources(app) else {
+        return false;
+    };
+    activities.iter().any(|a| {
+        a.press
+            .as_deref()
+            .is_some_and(|p| exported.iter().any(|name| name == p))
+    })
 }
 
 pub fn c_headers(app: &Path, target: &str, minimum: &str) -> Vec<PathBuf> {
@@ -98,6 +90,54 @@ pub fn file_name_in(app: &Path) -> &'static str {
 }
 
 pub const HEADER: &str = "bool exact_app_libraries_install(void *, const void *);\nconst void *exact_app_libraries(void);\n";
+
+pub const ACCOUNT_HEADER: &str =
+    "bool exact_account_origin_install_app_libraries(void *, const void *);\nconst void *exact_app_libraries(void);\n";
+
+pub const ACCOUNT_HTTP_HEADER: &str =
+    "bool exact_account_origin_install_library_http(void *, void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), void (*)(void *, uint64_t), void (*)(void *));\n";
+
+/// Emits the C declarations and concrete `installAccountAppCode` Swift overload for an Apple
+/// account-origin app that uses compiled app code.
+pub fn account_links(development: bool, http: bool, header: &mut String, swift: &mut String) {
+    header.push_str(ACCOUNT_HEADER);
+    if http {
+        header.push_str(http_links::LIBRARY_HTTP_HEADER);
+        header.push_str(ACCOUNT_HTTP_HEADER);
+    }
+    swift.push_str(&account_swift(development, http));
+}
+
+pub fn account_swift(development: bool, http: bool) -> String {
+    let http_install = if http {
+        "  _ = exact_account_origin_install_library_http(\n    origin, openLibraryHTTP, startLibraryHTTP, cancelLibraryHTTP, closeLibraryHTTP)\n"
+    } else {
+        ""
+    };
+    if development {
+        format!(
+            r#"private let accountAppCode = Bundle.main.privateFrameworksPath.map {{ $0 + "/AppCode.dylib" }}
+func installAccountAppCode(_ origin: UnsafeMutableRawPointer) {{
+{http_install}  guard let accountAppCode, FileManager.default.fileExists(atPath: accountAppCode) else {{ return }}
+  typealias Entry = @convention(c) () -> UnsafeRawPointer?
+  guard let library = dlopen(accountAppCode, RTLD_NOW), let entry = dlsym(library, "exact_app_libraries")
+  else {{
+    fputs("exact: \(dlerror().map {{ String(cString: $0) }} ?? "AppCode.dylib has no entry")\n", stderr)
+    return
+  }}
+  _ = exact_account_origin_install_app_libraries(origin, unsafeBitCast(entry, to: Entry.self)())
+}}
+"#
+        )
+    } else {
+        format!(
+            r#"func installAccountAppCode(_ origin: UnsafeMutableRawPointer) {{
+{http_install}  _ = exact_account_origin_install_app_libraries(origin, exact_app_libraries())
+}}
+"#
+        )
+    }
+}
 
 pub const WIDGET_LIBRARY_HEADER: &str =
     "const void *exact_app_libraries(void);\n\
@@ -142,50 +182,40 @@ func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
 
 pub const NONE: &str = "let hasAppCode = false\n@inline(__always) func loadAppCodeLibraries() -> UnsafeRawPointer? { nil }\n@inline(__always) func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n";
 
-/// Refuses iOS combinations that compiled app code cannot run yet, and returns its exported source
-/// names.
+/// Checks compiled app code on iOS (host support, minimum OS, grants, source ownership, and
+/// `dataActor` disjointness) and returns its exported source names.
 pub fn check_ios(
     app: &Path,
     plan: &exact_plan::Plan,
     manifest: &contract::Manifest,
-    origin: bool,
-    canvas: bool,
+    _origin: bool,
+    _canvas: bool,
 ) -> Result<Vec<String>, String> {
     let langs = detect_all_for(app, Host::Ios)?;
     if langs.is_empty() {
         return Ok(Vec::new());
     }
-    let file = langs[0].0.file_name();
     for (lang, _) in &langs {
         if let Some(req) = capabilities::minimum_os(lang.id(), Host::Ios) {
             let below = exact_apple_stamp::plist::minimum_os(manifest, Some(req.version)).is_err();
             reject_if!(below => req.refusal.into());
         }
     }
-    reject_if!(origin => no_collections(file));
-    reject_if!(contract::delivery_file(app).exists() => no_delivery(file));
-    let drawing_only = drawing_only_module(app);
-    reject_if!(
-        !drawing_only
-            && manifest
-                .json
-                .pointer("/rust/module/package")
-                .and_then(|v| v.as_str())
-                .is_some()
-            => no_queries(file)
-    );
-    reject_if!(!manifest.data_actor().is_empty() => no_data_actor(file));
-    reject_if!(draws_with_gpu(manifest, plan) || (canvas && !drawing_only) => no_canvas(file));
-    let press = |row: &serde_json::Value| row["press"].is_string();
-    let activities = manifest.json["live_activities"].as_array();
-    reject_if!(!app.join("app.ts").is_file() && !app.join("app.ibc").is_file()
-        && activities.is_some_and(|rows| rows.iter().any(press)) => no_press(file));
     grants(&manifest.json)?;
     check_service_grants(app, &manifest.json, Some(Host::Ios))?;
-    Ok(check_all_sources(app, &exact_core_plan::app_sources(plan))?
-        .into_iter()
-        .flat_map(|(_, srcs)| srcs)
-        .collect())
+    let by_lang = check_all_sources(app, &exact_core_plan::app_sources(plan))?;
+    for name in manifest.data_actor() {
+        if let Some((lang, _)) = by_lang
+            .iter()
+            .find(|(_, srcs)| srcs.iter().any(|s| s == &name))
+        {
+            let owner = lang.file_name();
+            return Err(format!(
+                "dataActor names `{name}`, which is exported by {owner}; remove `{name}` from dataActor.sources ({owner} keeps its own state) or export `{name}` from app.ts."
+            ));
+        }
+    }
+    Ok(by_lang.into_iter().flat_map(|(_, srcs)| srcs).collect())
 }
 
 pub struct Build<'a> {
@@ -250,6 +280,7 @@ impl<'a> Build<'a> {
                     self.minimum,
                     &keep,
                     lang == Language::Rust,
+                    false,
                     &obj,
                 )?;
                 link.arg(&obj);
@@ -295,8 +326,21 @@ impl<'a> Build<'a> {
     }
 
     /// The objects and extra link flags for a link into the app. Each compiled library hides every
-    /// name except its per-language entry symbol.
+    /// name except its per-language entry symbol. Keeps DWARF line tables on macOS release links
+    /// and on iOS release links when `EXACT_DEVICE_DSYM` is set so `dsymutil` captures compiled
+    /// library symbols before the shipped executable is stripped.
     pub fn objects_with_flags(&self, release: bool) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+        let keep_debug = release
+            && (self.target.ends_with("-darwin")
+                || std::env::var_os("EXACT_DEVICE_DSYM").is_some());
+        self.objects_with_debug(release, keep_debug)
+    }
+
+    pub fn objects_with_debug(
+        &self,
+        release: bool,
+        keep_debug: bool,
+    ) -> Result<(Vec<PathBuf>, Vec<String>), String> {
         let lock = lock_work(&self.work)?;
         let langs = self.languages()?;
         let expected = sources(self.app)?;
@@ -304,9 +348,11 @@ impl<'a> Build<'a> {
         let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
         let entry = self.work.join("entry.o");
         let mut compile = self.clang()?;
-        compile
-            .args(["-c", if release { "-Os" } else { "-O1" }])
-            .arg(write_entry(&self.work, self.manifest, &symbols, &expected)?);
+        compile.args(["-c", if release { "-Os" } else { "-O1" }]);
+        if keep_debug {
+            compile.arg("-gline-tables-only");
+        }
+        compile.arg(write_entry(&self.work, self.manifest, &symbols, &expected)?);
         compile.arg("-o").arg(&entry);
         let label: Vec<_> = langs.iter().map(|l| l.file_name()).collect();
         run(
@@ -329,6 +375,7 @@ impl<'a> Build<'a> {
                 self.minimum,
                 &calls,
                 lang == Language::Rust,
+                keep_debug,
                 &object,
             )?;
             out_objs.push(object);

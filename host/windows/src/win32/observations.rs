@@ -177,9 +177,22 @@ pub(super) fn publish<C: crate::Sources>(
             "editable": editable,
             "canvas": kind == Some(Kind::Canvas),
             "point": [bounds.x + bounds.w / 2, bounds.y + bounds.h / 2],
-            "text": crate::tree::visible_text(host.snapshot(), place.node),
+            "text": crate::tree::visible_text(host, place.node),
             "boxes": [[edges(place.rect), edges(shown)]],
         }));
+    }
+    let dir = directory()?;
+    #[cfg(feature = "uniform")]
+    if held.is_some() && !bitmap {
+        // Without the file the driver says that there is no picture.
+        let file = dir.join("picture");
+        let _ = fs::remove_file(&file);
+        let labels = display.view.labels.as_ref();
+        let uniform = labels.and_then(|labels| labels.uniform.as_ref());
+        if let Some((width, pixels)) = uniform.and_then(|uniform| uniform.picture()) {
+            fs::write(file, [&width.to_le_bytes()[..], &pixels].concat())
+                .map_err(|e| e.to_string())?;
+        }
     }
     // A change of focus alone can move an editor, so both counts tell a page from the next.
     let version = display
@@ -200,7 +213,6 @@ pub(super) fn publish<C: crate::Sources>(
         "passwords": passwords,
         "covers": covers,
     });
-    let dir = directory()?;
     let next = dir.join("next");
     fs::write(&next, shown.to_string())
         .and_then(|()| replace(|| fs::rename(&next, dir.join("shown"))))

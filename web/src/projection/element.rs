@@ -382,7 +382,7 @@ pub(super) fn open(
     });
     if let Some(number) = census.control_number(site.0 as usize) {
         page.control_sites.insert(number);
-        attrs.push_str(&format!(" data-exact-control=\"{number}\""));
+        attrs.push_str(&format!(" data-exact-control-{number}"));
     }
     let exit = &node.style.rare.exit_animation;
     if let Some(exit) = plan.facts.motion.closing_exit(site.0 as usize, exit) {
@@ -523,8 +523,9 @@ pub(super) fn open(
                     attrs.push_str(&fields);
                 }
                 PropId::ImageSource if inline_symbol => {
-                    let art =
-                        props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
+                    let art = props::symbol(plan, value.as_str().unwrap_or_default())
+                        .map_err(needs)?
+                        .at_site(plan, site);
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
                     art.note_retry(&mut page.file_symbol);
                     symbol = Some(art);
@@ -655,6 +656,20 @@ pub(super) fn open(
                     );
                     if collect_links && !sibling {
                         region_link = Some(href);
+                    }
+                }
+                PropId::ScrollTop | PropId::ScrollLeft
+                    if !crate::page_scroll::scrolls(plan, site) =>
+                {
+                    page.bound_scroll = true;
+                    if !*live || census.split_regions || census.data_regions {
+                        let axis = if id == PropId::ScrollTop {
+                            "top"
+                        } else {
+                            "left"
+                        };
+                        let offset = value.as_float().expect("scroll offsets are numbers");
+                        attrs.push_str(&format!(" data-exact-{axis}=\"{offset}\""));
                     }
                 }
                 PropId::ScrollStart => attrs.push_if(

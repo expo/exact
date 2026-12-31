@@ -572,8 +572,6 @@ struct ChromeBarItemsMain {
     archive.menu = nil
     archive.isEnabled = false
     UIView.performWithoutAnimation { search.isActive = false }
-    window.isHidden = true
-    window.rootViewController = nil
     navigation.searchController = nil
     if #available(iOS 17, *) {
       nav.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
@@ -601,6 +599,9 @@ struct ChromeBarItemsMain {
     check(
       navigation.pinnedTrailingGroup == nil && navigation.additionalOverflowItems == nil,
       "retired commands still occupy the navigation bar")
+    checkCenter(session, snap, navigation)
+    window.isHidden = true
+    window.rootViewController = nil
     let module = UIDeferredMenuElement.uncached { $0([]) }
     navigation.additionalOverflowItems = module
     snap.chromeItems[22]?.flags = 1
@@ -1376,8 +1377,9 @@ struct ChromeBarItemsMain {
 
     // A toolbar can be the only bar on a page. A removed item cannot dispatch.
     snap.kids[20] = [21, 40]
-    snap.kids[40] = [41, 42]
     snap.covered[40] = ExactSceneCovered(node: 40, whole: 1)
+    checkBottomTitle(session, snap, detailVC)
+    snap.kids[40] = [41, 42]
     snap.chromeItems[41] = ExactSceneChromeItem(
       node: 41, route: 20, header: 40, ordinal: 0, flags: (1 << 6) | (1 << 7))
     snap.chromeItems[42] = ExactSceneChromeItem(
@@ -1446,8 +1448,10 @@ struct ChromeBarItemsMain {
         node: 43, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
       session.applyNavigationChrome(changed: true, coverage: [40])
       check(
-        !nav.isToolbarHidden && detailVC.toolbarItems?.count == 2,
-        "a toolbar that draws only search must show")
+        UIDevice.current.userInterfaceIdiom == .phone
+          ? !nav.isToolbarHidden && detailVC.toolbarItems?.count == 2
+          : nav.isToolbarHidden && detailVC.toolbarItems == nil,
+        "a toolbar with only search must follow the field’s placement")
       // On a tab's stack the navigation bar shows the search.
       detailVC.navigationItem.searchBarPlacementAllowsToolbarIntegration = false
       session.applyNavigationChrome(changed: true, coverage: [40])

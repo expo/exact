@@ -291,6 +291,8 @@ pub(in crate::desktop) enum Action {
     Intersect(Target, exact_core_engine::Intersection),
     /// An element with a `resize` action has another size.
     Resize(Target),
+    /// A text with a `truncationchange` action is cut or whole again.
+    Truncation(Target),
     Moved(Ended),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),

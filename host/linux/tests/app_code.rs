@@ -17,3 +17,8 @@ fn linux_session_runs_app_rs_and_app_c_end_to_end() {
 fn linux_session_runs_step5c_app_rs_and_app_c() {
     step5c::run_step5c_desktop_session(exact_library_build::Host::Linux, "linux");
 }
+
+#[test]
+fn linux_app_rs_combines_with_rust_queries() {
+    suite::run_queries_combine(exact_library_build::Host::Linux, "linux");
+}

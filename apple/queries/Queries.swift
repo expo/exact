@@ -20,11 +20,15 @@ extension SessionView: AppWorkerOwner {
   }
 }
 
-@MainActor func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) {
+@MainActor func installQueriesWorker(_ view: SessionView) {
   view.queries = AppWorker(owner: view, plan: .init(start: nil, count: 0), ibc: Data())
   if view.queries == nil {
     view.refuse("The Rust code of this app could not start. Reopen this screen.")
   }
+}
+
+@MainActor func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) {
+  installQueriesWorker(view)
 }
 
 @MainActor func closeIbexCarrierHost(_ view: SessionView) {
