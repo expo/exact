@@ -354,7 +354,8 @@ impl WindowState {
             .unwrap_or_default();
         let held_groups = &self.groups.groups;
         held_groups.hold(&controls, frame.dialog.is_some());
-        let left = held_groups.hold_places(&self.window, &old, &controls);
+        let roots = self.roots(frame.dialog.is_some());
+        let left = held_groups.hold_places(&self.window, focused, &old, &controls, &roots);
         let left = left.filter(|place| !turned || !place.vacant());
         let had = gtk4::prelude::GtkWindowExt::focus(&self.window);
         let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
@@ -714,7 +715,11 @@ impl WindowState {
                 .take()
                 .and_then(|weak| weak.upgrade())
                 .filter(|w| w.is_ancestor(&self.body) && w.is_visible() && w.is_sensitive())
-                .or_else(|| self.groups.groups.neighbour())
+                .or_else(|| {
+                    // The action's own `focus` comes once the frame is drawn.
+                    let aimed = native::aim::focuses(&aim, &self.widgets);
+                    self.groups.groups.neighbour().filter(|_| !aimed)
+                })
             {
                 layers::refocus(&widget);
             }
@@ -736,7 +741,7 @@ impl WindowState {
         }
         let closed = modal_changed && frame.dialog.is_none();
         self.groups
-            .settle_places(&self.window, &self.widgets, left, closed);
+            .settle_places(&self.window, &self.widgets, &roots, left, closed);
         #[cfg(feature = "reader")]
         for (node, ask) in frame.asks {
             let mut shown = self.widgets.iter_mut();

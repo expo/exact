@@ -18,12 +18,29 @@ enum Side {
 }
 
 #[derive(Clone, Copy)]
+enum At {
+    Element(Node),
+    Root(usize),
+}
+
+/// The boxes of the window around the elements of the page and of the open dialog. A box that
+/// draws nothing has no widget, so its elements can be right in one of these.
+pub(super) type Roots = [Option<Fixed>; 3];
+
+#[derive(Clone, Copy)]
 pub(super) struct Place {
-    at: Node,
+    at: At,
     side: Side,
 }
 
 impl Place {
+    fn own(at: Node) -> Self {
+        Self {
+            at: At::Element(at),
+            side: Side::Own,
+        }
+    }
+
     /// The control that has the focus.
     fn read(window: &Window, widgets: &Widgets) -> Option<Self> {
         let focus = GtkWindowExt::focus(window)?;
@@ -31,28 +48,31 @@ impl Place {
         let depth = |n: &Native| around.iter().position(|w| *w == n.widget);
         let held = widgets.iter();
         let held = held.filter_map(|(t, n)| Some((depth(n)?, node(*t))));
-        let (_, at) = held.min()?;
-        let side = Side::Own;
-        Some(Self { at, side })
+        Some(Self::own(held.min()?.1))
     }
 
     /// The same place once the frame of `controls` is shown. `old` is what the window shows now.
-    fn follow(self, old: &Widgets, controls: &[Control]) -> Option<Self> {
+    fn follow(self, old: &Widgets, controls: &[Control], roots: &Roots) -> Option<Self> {
+        let At::Element(at) = self.at else {
+            return Some(self);
+        };
         let live = |at: Node| controls.iter().any(|c| node(c.target) == at);
-        if live(self.at) {
+        if live(at) {
             return Some(self);
         }
         let nodes = mounted(old);
         let left = |w: &Widget| nodes.get(w).map(|(t, _)| node(*t)).filter(|at| live(*at));
-        let mut widget = widget(old, self.at)?.clone();
+        let mut widget = widget(old, at)?.clone();
         loop {
             let mut before = std::iter::successors(widget.prev_sibling(), |w| w.prev_sibling());
             if let Some(at) = before.find_map(|w| left(&w)) {
-                let side = Side::After;
+                let (at, side) = (At::Element(at), Side::After);
                 return Some(Self { at, side });
             }
             widget = widget.parent()?;
-            if let Some(at) = left(&widget) {
+            let root = |root: &Option<Fixed>| root.as_ref().is_some_and(|root| widget == *root);
+            let around = left(&widget).map(At::Element);
+            if let Some(at) = around.or_else(|| roots.iter().position(root).map(At::Root)) {
                 let side = Side::Inside;
                 return Some(Self { at, side });
             }
@@ -96,32 +116,38 @@ impl Groups {
     pub(super) fn cover(&self, window: &Window, widgets: &Widgets, row: Option<Target>) {
         let mut places = self.places.borrow_mut();
         let start = places.as_mut().and_then(|places| places.start.take());
-        let row = row.map(|t| Place {
-            at: node(t),
-            side: Side::Own,
-        });
+        let row = row.map(|t| Place::own(node(t)));
         let place = row.or_else(|| Place::read(window, widgets));
         let place = place.or(start.map(|(place, _)| place));
         if let Some(place) = place {
-            let group = self.group_left_at(place.at);
+            let group = match place.at {
+                At::Element(at) => self.group_left_at(at),
+                At::Root(_) => None,
+            };
             places.get_or_insert_default().opener = Some((place, group));
         }
     }
 
-    /// Before the widgets change, follow each place to the next frame. Returns that of the focus.
+    /// Before the widgets change, follow each place to the next frame. Returns that of the focus,
+    /// which `focused` has if it is known.
     pub(super) fn hold_places(
         &self,
         window: &Window,
+        focused: Option<Target>,
         old: &Widgets,
         controls: &[Control],
+        roots: &Roots,
     ) -> Option<Place> {
         if let Some(places) = self.places.borrow_mut().as_mut() {
             let opener = places.opener.take();
-            places.opener = opener.and_then(|(p, group)| Some((p.follow(old, controls)?, group)));
+            places.opener =
+                opener.and_then(|(p, group)| Some((p.follow(old, controls, roots)?, group)));
             let start = places.start.take();
-            places.start = start.and_then(|(p, w)| Some((p.follow(old, controls)?, w)));
+            places.start = start.and_then(|(p, w)| Some((p.follow(old, controls, roots)?, w)));
         }
-        Place::read(window, old)?.follow(old, controls)
+        let place = focused.map(|t| Place::own(node(t)));
+        let place = place.or_else(|| Place::read(window, old))?;
+        place.follow(old, controls, roots)
     }
 
     /// The neighbour that takes the place of a dialog's opener in its toolbar or grid.
@@ -193,6 +219,7 @@ impl Keys {
         &mut self,
         window: &Window,
         widgets: &Widgets,
+        roots: &Roots,
         focus: Option<Place>,
         closed: bool,
     ) {
@@ -212,7 +239,13 @@ impl Keys {
             return;
         }
         let place = opener.or(focus).or(start.map(|(place, _)| place));
-        let shown = place.and_then(|place| Some((place, widget(widgets, place.at)?)));
+        let shown = place.and_then(|place| {
+            let widget = match place.at {
+                At::Element(at) => widget(widgets, at)?,
+                At::Root(at) => roots[at].as_ref()?.upcast_ref(),
+            };
+            Some((place, widget))
+        });
         // An action that calls `blur()` leaves no place.
         let kept = |(place, w): &(Place, &Widget)| place.vacant() || native::stop(w).is_none();
         let Some((place, widget)) = shown.filter(kept) else {

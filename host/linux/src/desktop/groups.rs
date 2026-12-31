@@ -970,4 +970,109 @@ mod tests {
             hand.0.close();
         });
     }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn seeded_the_first_control_of_a_page_leaves_its_place_to_tab_on_gtk() {
+        let source = r#"routes nav:
+  home "/" Home:
+    note "/note" Note
+
+component App:
+  view:
+    column:
+      outlet
+
+component Home:
+  action enter:
+    nav = push(nav, "/note")
+  view:
+    column:
+      button "Enter" press=enter
+
+component Note:
+  state gone = 0
+  action drop:
+    gone = gone + 1
+  view:
+    column:
+      if gone < 1:
+        button "One" press=drop
+      if gone < 2:
+        button "Two" press=drop
+      button "Three" commandfor="card" command="show-modal"
+      button "Four"
+      dialog id="card" aria-label="Card":
+        if gone < 3:
+          button "Five" press=drop
+        button "Six"
+        button "Seven"
+"#;
+        let name =
+            "groups::tests::seeded_the_first_control_of_a_page_leaves_its_place_to_tab_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("Enter").await;
+            hand.click("1", "Enter").await;
+            hand.shows("Back").await;
+            for (gone, key, next) in [("One", "Tab", "Two"), ("Two", "shift+Tab", "Back")] {
+                hand.click("1", gone).await;
+                hand.eventually(|w| labelled(w.upcast_ref(), gone).is_none())
+                    .await;
+                glib::timeout_future(std::time::Duration::from_millis(200)).await;
+                assert!(GtkWindowExt::focus(&hand.0).is_none(), "{gone}");
+                hand.key(key).await;
+                hand.focused(next).await;
+            }
+            hand.click("1", "Three").await;
+            hand.focused("Five").await;
+            hand.key("space").await;
+            hand.eventually(|w| labelled(w.upcast_ref(), "Five").is_none())
+                .await;
+            glib::timeout_future(std::time::Duration::from_millis(200)).await;
+            assert!(GtkWindowExt::focus(&hand.0).is_none(), "Five");
+            hand.key("Tab").await;
+            hand.focused("Six").await;
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn seeded_a_focus_in_the_action_of_a_dialog_passes_no_neighbour_on_gtk() {
+        let source = r#"component App:
+  state tools: string[4] = ["Bold", "Italic", "Code"]
+  state pending: string? = none
+  action ask(tool: string):
+    pending = some(tool)
+  action remove:
+    tools = tools.filter(tool => some(tool) != pending)
+    close("confirm")
+    focus("other")
+  view:
+    column:
+      row role="toolbar" aria-label="Format":
+        for tool in tools key=tool:
+          button tool press=ask(tool)
+      button "Other" id="other"
+      dialog id="confirm" bind=pending aria-label="Remove?" width=200:
+        button "Remove" press=remove
+"#;
+        let name =
+            "groups::tests::seeded_a_focus_in_the_action_of_a_dialog_passes_no_neighbour_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("Other").await;
+            hand.click("1", "Italic").await;
+            hand.focused("Remove").await;
+            let button = labelled(hand.0.upcast_ref(), "Code").unwrap().parent();
+            let passed = Rc::new(Cell::new(false));
+            let code = passed.clone();
+            button
+                .unwrap()
+                .connect_has_focus_notify(move |_| code.set(true));
+            hand.key("space").await;
+            hand.focused("Other").await;
+            assert!(!passed.get(), "the focus went by way of Code");
+            hand.0.close();
+        });
+    }
 }
