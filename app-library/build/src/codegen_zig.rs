@@ -826,6 +826,9 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                  \x20   dst.* = res.intoDirectView() catch return exact.slab.ERR_TABLE;\n",
             );
         }
+        DirectReturnIr::Unit | DirectReturnIr::String => {
+            unreachable!("direct unit/string return not yet enabled for Zig")
+        }
     }
     out.push_str("    return 0;\n}\n\n");
 }

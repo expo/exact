@@ -1,8 +1,19 @@
-// Kotlin gap program for `files` (LLP 1279 step 5).
 import exact.app.*
 
 class FilesApp {
-    fun fileOp(op: String): String = "unsupported"
+    suspend fun fileOp(op: String): String = when (op) {
+        "write" -> {
+            Files.Private.write("notes/hello.txt", "from-files")
+            "wrote"
+        }
+        "read" -> Files.Private.readString("notes/hello.txt") ?: "missing"
+        "list" -> Files.Private.list("notes").joinToString(",")
+        "remove" -> {
+            Files.Private.remove("notes/hello.txt")
+            "removed"
+        }
+        else -> throw ExactError.code("E_BAD_OP", op)
+    }
 }
 
 val exactApp = exactExport(::FilesApp, "fileOp")

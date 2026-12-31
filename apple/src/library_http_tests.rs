@@ -34,7 +34,11 @@ pub(super) struct SwiftHooks {
 }
 
 pub(super) fn load_swift_hooks() -> SwiftHooks {
-    let sources = ["LibraryHttp.swift", "LibraryHttpTransfers.swift"];
+    let sources = [
+        "LibraryHttp.swift",
+        "../transport/RequestProof.swift",
+        "LibraryHttpTransfers.swift",
+    ];
     let sym = crate::swift_test_library::load("library-http", &sources, compile_swift_hooks);
     let http = ExactLibraryHttpHooks {
         open: unsafe { std::mem::transmute(sym("test_library_http_open")) },
@@ -356,6 +360,63 @@ pub(super) fn collect_hop(
             HopEvent::FileDone { .. } | HopEvent::BodyWant { .. } | HopEvent::Progress { .. } => {}
         }
     }
+}
+
+#[test]
+fn a_redirected_compiled_write_cannot_be_unsent() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let target = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let location = target.clone();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(HANG)).unwrap();
+        let mut reader = BufReader::new(stream);
+        let (method, _, _, body) = read_http_request(&mut reader).unwrap();
+        assert_eq!(method, "POST");
+        assert_eq!(body, b"payload");
+        write!(reader.get_mut(), "HTTP/1.1 307 Temporary Redirect\r\nLocation: {location}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+    });
+    let policy = AppGrantPolicy {
+        app: GrantSet::parse(&format!("net.fetch {origin}\nnet.fetch {target}")).unwrap(),
+        ..AppGrantPolicy::empty()
+    }
+    .resolve(&Default::default())
+    .unwrap();
+    let mut exchange = HttpExchange::new(
+        CapSecSession::new(Arc::new(policy)),
+        exact_grants::policy::APP_PRINCIPAL,
+        format!("{origin}/"),
+        "POST",
+        vec![],
+        HopBody::from_bytes(b"payload".to_vec()),
+        HopDest::Stream,
+        None,
+        HopTimeout::Idle,
+    )
+    .unwrap();
+    let client = load_swift_hooks().default.open_client().unwrap();
+    let mut first = exchange.next_hop().unwrap();
+    let reply = collect_hop(&client, 1, first.request.clone(), HANG).unwrap();
+    assert_eq!(
+        exchange
+            .accept_head(&mut first, reply.status, reply.headers)
+            .unwrap(),
+        HeadOutcome::Redirect
+    );
+    let next = exchange.next_hop().unwrap();
+    let error = match collect_hop(&client, 2, next.request.clone(), HANG) {
+        Err(error) => error,
+        Ok(_) => panic!("the redirect target is closed"),
+    };
+    assert_eq!(error.kind, NetErrorKind::Unsent);
+    assert_eq!(
+        exchange.fail_hop(&next, error).0,
+        NetErrorKind::NoConnection
+    );
+    server.join().unwrap();
 }
 
 #[test]

@@ -1213,5 +1213,8 @@ fn emit_direct_door(out: &mut String, f: &DirectFnIr) {
                  \treturn 0\n\n",
             );
         }
+        DirectReturnIr::Unit | DirectReturnIr::String => {
+            unreachable!("direct unit/string return not yet enabled for Laser S")
+        }
     }
 }

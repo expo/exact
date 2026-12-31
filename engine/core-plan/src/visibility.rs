@@ -77,6 +77,16 @@ pub fn fade(p: &Plan, b: &BindingsRow) -> Option<f64> {
 }
 
 #[cfg(not(exact_core_no_std))]
+pub fn has_hidden_stop(p: &Plan, b: &BindingsRow) -> bool {
+    track(p, b).is_some_and(|a| {
+        a.keyframes
+            .0
+            .iter()
+            .any(|frame| shows(frame) == Some(false))
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
 pub(crate) fn track(p: &Plan, b: &BindingsRow) -> Option<exact_motion::Animation> {
     use exact_motion::{Easing, Property, StepPosition};
     if !cfg!(exact_visibility_keyframes) || !b.is_style(StyleId::Animation) {
@@ -134,6 +144,19 @@ fn has_opacity(track: &exact_motion::Animation) -> bool {
             .iter()
             .any(|(key, _)| *key == exact_motion::Property::Opacity)
     })
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn android_track(a: &exact_motion::Animation) -> bool {
+    use exact_motion::{Direction, Easing, FillMode};
+    let frames = &a.keyframes.0;
+    let hide = a.iterations == 1.
+        && a.direction == Direction::Normal
+        && a.fill == FillMode::Both
+        && frames.len() == 2
+        && shows(&frames[0]) == Some(true)
+        && shows(&frames[1]) == Some(false);
+    !matches!(a.easing, Easing::Steps { .. }) && (hide || !has_opacity(a))
 }
 
 /// A reveal can attach the layer partway through playback. A fade that
@@ -196,6 +219,7 @@ pub fn fades(p: &Plan) -> bool {
         && p.bindings.unique_iter().any(|b| fade(p, &b).is_some())
 }
 
+#[cfg(not(exact_core_no_std))]
 pub(crate) fn owns_fade(p: &Plan, node: &NodesRow) -> bool {
     !awaited(p, node)
         && node_bindings(p, node).all(|b| {
@@ -224,7 +248,7 @@ pub(crate) fn changing_panel(p: &Plan, node: &NodesRow) -> Option<BindingsRow> {
 }
 
 pub fn has_changing_panel(p: &Plan) -> bool {
-    p.nodes.iter().any(|n| changing_panel(p, &n).is_some())
+    fades(p) || p.nodes.iter().any(|n| changing_panel(p, &n).is_some())
 }
 
 /// A hidden layer keeps the transform from which its next transition starts.

@@ -884,3 +884,186 @@ fn serial_executor_fallback_runs_concurrent_fanout_and_keeps_tables() {
 
     close_bounded(session.carrier);
 }
+
+#[test]
+fn swift_service_protocol_edge_cases_cleanup_same_batch_and_mismatch() {
+    use exact_library_carrier::{
+        BgReply, FileChangeEvent, FileReply, LifeTaskReply, ServiceOp, ServiceReply,
+    };
+    use std::io::Read as _;
+    use std::os::unix::{io::IntoRawFd as _, net::UnixStream};
+
+    enum SvcHeard {
+        Http(Token),
+        Op(ServiceOp),
+    }
+    struct SvcServer(Sender<SvcHeard>);
+    impl Services for SvcServer {
+        fn send(&mut self, _: Token, _: Request) {}
+        fn stop(&mut self, _: Token) {}
+        fn close_opening(&mut self, _: u64) {}
+        fn clock(&mut self) -> Option<exact_library_carrier::ClockSample> {
+            None
+        }
+        fn service(&mut self, op: ServiceOp) {
+            let _ = self.0.send(match op {
+                ServiceOp::HttpOpen { token, .. } => SvcHeard::Http(token),
+                op => SvcHeard::Op(op),
+            });
+        }
+    }
+
+    let library =
+        unsafe { Library::new(exact_library_careless_swift(&abi::Platform::NONE)) }.unwrap();
+    let (tx, rx) = channel();
+    let (rtx, rrx) = channel();
+    let carrier = Carrier::start(library, move |replies| {
+        rtx.send(replies).unwrap();
+        SvcServer(tx)
+    });
+    let replies = rrx.recv().unwrap();
+    let ask = |source: &str| {
+        let (atx, arx) = channel();
+        let id = carrier.ask(source, Value::list(vec![]).to_bytes(), vec![], move |v| {
+            let _ = atx.send(v);
+        });
+        (id, arx)
+    };
+    let next_op = || match rx.recv_timeout(LONG).expect("service op") {
+        SvcHeard::Op(op) => op,
+        SvcHeard::Http(_) => panic!("expected service op, got HTTP"),
+    };
+
+    // 1. Early-cancel of Life.beginBackgroundTask -> late LIFE_TASK_BEGUN emits LIFE_END_TASK.
+    let (id, _ans) = ask("svc begin task");
+    let ServiceOp::LifeBeginTask { token, .. } = next_op() else {
+        panic!("expected LifeBeginTask");
+    };
+    carrier.drop_call(id);
+    replies.give_service(
+        token,
+        ServiceReply::LifeTask(Ok(LifeTaskReply {
+            task_id: 77,
+            remaining_ms: Some(10_000),
+        })),
+    );
+    let ServiceOp::LifeEndTask { task_id, .. } = next_op() else {
+        panic!("expected LifeEndTask after late reply to cancelled beginBackgroundTask");
+    };
+    assert_eq!(task_id, 77);
+
+    // 2. Early-cancel of Files.openPicked -> late reply emits FILE_CLOSE_PICKED AND closes fd.
+    let (mut peer_read, peer_write) = UnixStream::pair().unwrap();
+    peer_read
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let raw_fd = peer_write.into_raw_fd();
+    let (id, _ans) = ask("svc open picked");
+    let ServiceOp::File { token, .. } = next_op() else {
+        panic!("expected File op for openPicked");
+    };
+    carrier.drop_call(id);
+    let meta = Value::list(vec![
+        Value::Number(88.0),
+        Value::some(Value::str("/tmp/picked.txt")),
+        Value::some(Value::Number(raw_fd as f64)),
+    ])
+    .to_bytes();
+    replies.give_service(
+        token,
+        ServiceReply::File(Ok(FileReply { data: None, meta })),
+    );
+    let ServiceOp::File { req, .. } = next_op() else {
+        panic!("expected File close-picked op");
+    };
+    assert_eq!(req.action, abi::file_action::CLOSE_PICKED);
+    assert_eq!(Value::from_bytes(&req.extra), Ok(Value::Number(88.0)));
+    // Peer EOF confirms `raw_fd` was genuinely closed by the SDK.
+    let mut b = [0u8; 1];
+    assert_eq!(peer_read.read(&mut b).unwrap(), 0, "fd should be closed");
+
+    // 3. Early-cancel of Files.watch -> late reply emits FILE_WATCH_STOP.
+    let (id, _ans) = ask("svc watch first");
+    let ServiceOp::File { token, .. } = next_op() else {
+        panic!("expected File watch-start op");
+    };
+    carrier.drop_call(id);
+    replies.give_service(
+        token,
+        ServiceReply::File(Ok(FileReply {
+            data: None,
+            meta: Value::Number(99.0).to_bytes(),
+        })),
+    );
+    let ServiceOp::File { req, .. } = next_op() else {
+        panic!("expected File watch-stop op");
+    };
+    assert_eq!(req.action, abi::file_action::WATCH_STOP);
+    assert_eq!(Value::from_bytes(&req.extra), Ok(Value::Number(99.0)));
+
+    // 4. Same-batch FILE_WATCH_STARTED + FILE_CHANGED delivers event without loss.
+    let (_id, watch_ans) = ask("svc watch first");
+    let ServiceOp::File { token, .. } = next_op() else {
+        panic!("expected File watch-start op");
+    };
+    replies.give_service(
+        token,
+        ServiceReply::File(Ok(FileReply {
+            data: None,
+            meta: Value::Number(101.0).to_bytes(),
+        })),
+    );
+    replies.push_file_changed(
+        token.opening(),
+        FileChangeEvent {
+            watch_id: 101,
+            kind: abi::file_change::MODIFIED,
+            path: "hello.txt".into(),
+        },
+    );
+    assert_eq!(value(&watch_ans), Ok(Value::str("modified:hello.txt")));
+    // Consume watch-stop emitted on defer close.
+    let ServiceOp::File { req, .. } = next_op() else {
+        panic!("expected File watch-stop on defer close");
+    };
+    assert_eq!(req.action, abi::file_action::WATCH_STOP);
+
+    // 5. withTimeout winning early emits TIMER_CLEAR for the unused timer.
+    let (_id, fast_ans) = ask("svc with timeout fast");
+    let mut http_tok = None;
+    let mut timer_id = None;
+    for _ in 0..2 {
+        match rx.recv_timeout(LONG).expect("timer + http") {
+            SvcHeard::Http(t) => http_tok = Some(t),
+            SvcHeard::Op(ServiceOp::TimerSet { timer_id: tid, .. }) => timer_id = Some(tid),
+            SvcHeard::Op(_) => panic!("unexpected op"),
+        }
+    }
+    replies.give(http_tok.unwrap(), ok(200, "ok"));
+    assert_eq!(value(&fast_ans), Ok(Value::Number(7.0)));
+    let ServiceOp::TimerClear {
+        timer_id: cleared, ..
+    } = next_op()
+    else {
+        panic!("expected TimerClear when withTimeout work finished early");
+    };
+    assert_eq!(cleared, timer_id.unwrap());
+
+    // 6. Mismatched service reply kind fails the call with E_PROTOCOL.
+    let (_id, bad_ans) = ask("svc secrets get");
+    let ServiceOp::Secret { token, .. } = next_op() else {
+        panic!("expected Secret op");
+    };
+    replies.give_service(
+        token,
+        ServiceReply::Bg(Ok(BgReply {
+            value: Value::Unit.to_bytes(),
+        })),
+    );
+    assert!(
+        matches!(value(&bad_ans), Err(Failure::App { ref code, .. }) if code == "E_PROTOCOL"),
+        "expected E_PROTOCOL on mismatched reply kind"
+    );
+
+    close_bounded(carrier);
+}

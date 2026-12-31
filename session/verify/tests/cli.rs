@@ -11,6 +11,8 @@ use std::process::Command;
 mod outlet;
 #[path = "support/program.rs"]
 mod program;
+// The package that owns this file formats it with other settings.
+#[rustfmt::skip]
 #[path = "../../../cli/tests/support/mod.rs"]
 mod schema;
 use program::{envelope, exact};

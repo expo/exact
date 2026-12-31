@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn library_widget_http_includes_request_proof_on_each_host() {
+    let (app, entries) = card();
+    for (sdk, triple) in [
+        ("iphonesimulator", "arm64-apple-ios17.0-simulator"),
+        ("macosx", "arm64-apple-macos14.0"),
+        ("watchsimulator", "arm64-apple-watchos26.0-simulator"),
+    ] {
+        let (args, _) = module(
+            &app.path().join(sdk),
+            &entries,
+            &[],
+            sdk,
+            "/sdk",
+            triple,
+            sdk == "watchsimulator",
+            RefreshLink::Library { http: true },
+        )
+        .unwrap();
+        for source in ["LibraryHttp.swift", "RequestProof.swift"] {
+            assert!(
+                args.iter().any(|arg| arg.ends_with(source)),
+                "{sdk}: missing {source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn each_entry_becomes_a_widget_of_the_bundle() {
     let row = |kind: String| {
         json!({"kind": kind, "component": "Card", "props": "Props", "refresh": "card",
