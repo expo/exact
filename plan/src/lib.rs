@@ -320,7 +320,7 @@ pub mod generated {
     mod validation_tests;
 
     #[cfg(not(any(exact_flat_code, exact_text_root)))]
-    fn validation_slot(slots: &mut [u64], key: u64, hash: u64) -> &mut u64 {
+    fn validation_slot(slots: &[u64], key: u64, hash: u64) -> usize {
         // Bound work on colliding input. Replacing a checked range costs a
         // rescan on its next use. Only a full range match can skip a check.
         let mask = slots.len() - 1;
@@ -331,7 +331,7 @@ pub mod generated {
             }
             index = (index + 1) & mask;
         }
-        &mut slots[index]
+        index
     }
 
     // Reused across a validation pass. Each bit marks an instruction

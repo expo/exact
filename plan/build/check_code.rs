@@ -33,14 +33,16 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
         // entry and must still go through the empty body check.
         let key = (u64::from(c.offset) << 32) | u64::from(c.len);
         let hash = key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        let slot = &mut scratch.validated[(hash >> 55) as usize];
+        let slot = (hash >> 55) as usize;
+        let validated = &mut scratch.validated;
         #[cfg(not(any(exact_flat_code, exact_text_root)))]
-        let slot = if scratch.wide.is_empty() {
-            slot
+        let (validated, slot) = if scratch.wide.is_empty() {
+            (&mut validated[..], slot)
         } else {
-            validation_slot(&mut scratch.wide, key, hash)
+            let slot = validation_slot(&scratch.wide, key, hash);
+            (&mut scratch.wide[..], slot)
         };
-        if key != 0 && *slot == key {
+        if key != 0 && validated[slot] == key {
             return Ok(());
         }
         let bytes = code.get(c).ok_or(CodeError::Truncated { pc: 0 })?;
@@ -113,7 +115,7 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
             }
         }
         check_callbacks(jumps, bodies)?;
-        *slot = key;
+        validated[slot] = key;
         Ok(())
     }
 "#,
