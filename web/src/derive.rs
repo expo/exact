@@ -361,7 +361,7 @@ pub(crate) fn binding_inputs(
                         pending.push((body, offset, reads));
                         continue;
                     }
-                    call(plan, id, scope)?
+                    read(plan, id, scope, projection.suffix.starts_with("?.["))?
                 }
                 op => match request_input(plan, op, id) {
                     Some(value) => value,
@@ -687,7 +687,11 @@ pub(crate) enum Reader {
     Field(usize, u64),
 }
 
-pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, String> {
+pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String> {
+    read(plan, id, scope, false)
+}
+
+pub(crate) fn read(plan: &Plan, mut id: u32, scope: &Scope, field: bool) -> Result<String, String> {
     // A settled root already answers for its own refusal. Stop at an
     // ownership boundary or an operation with a check of its own.
     if !plan.facts.development && !plan.facts.test_hooks && plan.router.is_none() {
@@ -757,7 +761,11 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
             && !plan.facts.test_hooks
             && !scope.fixed_fields
             && scope.uses_route_frames(plan)
-            && matches!(plan.type_(d.ty).kind, TypeKind::Bool | TypeKind::String)
+            && (matches!(plan.type_(d.ty).kind, TypeKind::Bool | TypeKind::String)
+                || field
+                    && scope.flat
+                    && plan.type_(d.ty).kind == TypeKind::Record
+                    && !finite_writes::needs_derive_check(plan, id))
         {
             if let Some([load, field]) = crate::plan::pair(plan, d.body) {
                 if load.op == Opcode::LoadItem && field.op == Opcode::Field {

@@ -963,3 +963,52 @@ component App:
         assert_eq!(keys, expected);
     }
 }
+
+#[test]
+fn a_field_of_a_row_alias_reads_the_declaring_frame() {
+    let mut compiled = contract::compile(
+        r#"type Product = { title: string, price: number }
+type Offer = { product: Product }
+component App:
+  state offers = [Offer(product=Product(title="Mug", price=4))]
+  view:
+    column:
+      for offer in offers key=offer.product.title:
+        let product = offer.product
+        for size in ["S", "L"] key=size:
+          let caption = product.title
+          text caption
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    plan.facts.flat_view.set(true);
+    let label = &plan.derives[1];
+    let mut scope = Scope::at_arm(&plan, label.owner);
+    scope.flat = true;
+    let body = crate::expr::lower(&plan, label.body, &scope).unwrap();
+    let deps = inputs(&plan, label.body, &scope).unwrap();
+    assert_eq!(deps, ["items[1][0]?.[0]"]);
+    let outer = scope.frame_region(1).unwrap();
+    let inner = scope.frame_region(0).unwrap();
+    assert!(plan.facts.outer_item_reads.borrow()[&(outer, inner)].contains(&Some(0)));
+    assert_eq!(body, "items[1][0][0]");
+    assert!(crate::binding_elide::elide_value_binding(&plan, label.body, &scope, false).unwrap());
+    assert!(!crate::binding_elide::elide_value_binding(&plan, label.body, &scope, true).unwrap());
+    assert!(call(&plan, 0, &scope).unwrap().starts_with("d0("));
+
+    // A settled record without a proof of finite prices must check every field.
+    compiled.derives[0].unsettled = false;
+    let checked = Plan::new(&compiled);
+    checked.facts.joined.set(true).unwrap();
+    checked.facts.derive_cache.set(true);
+    checked.facts.guarded.set(true).unwrap();
+    assert!(checked.facts.finite_writes.set(None).is_ok());
+    assert!(finite_writes::needs_derive_check(&checked, 0));
+    let code = checked.derives[1].body;
+    let expr = crate::expr::lower(&checked, code, &scope).unwrap();
+    assert!(expr.starts_with("d0("));
+    assert!(inputs(&checked, code, &scope).unwrap()[0].starts_with("d0("));
+}
