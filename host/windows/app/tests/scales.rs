@@ -8,12 +8,7 @@ use support::{click, open, pixel, send};
 type Display = exact_windows::Display<Standard>;
 
 const RED: u32 = 0xff0000;
-const NONE: Held = Held {
-    control: false,
-    alt: false,
-    shift: false,
-    meta: false,
-};
+const NONE: Held = Held::NONE;
 
 /// The rectangle that holds every red pixel: left, top, right and bottom.
 fn red(display: &Display) -> Option<[i32; 4]> {
@@ -74,7 +69,9 @@ fn a_box_grows_on_one_axis_and_takes_the_pointer_where_it_shows() {
     let mut display = open(&page("scale=\"2 1\""));
     assert_eq!(red(&display), Some([80, 50, 160, 70]));
     // The half that the scale added. The offset is in the box's own units.
-    press(&mut display, 84, 60);
+    send(&mut display, MouseDown(84, 60, NONE));
+    send(&mut display, MouseMove(84, 60, NONE, Button::Down));
+    send(&mut display, MouseUp(84, 60, NONE));
     assert_eq!(heard(&mut display), "down 2,10 at 84,60 in press 2,10");
     // The height is that of the layout.
     press(&mut display, 84, 48);
@@ -318,7 +315,9 @@ fn a_turned_button_leaves_its_empty_corner_to_the_button_below() {
     send(&mut display, MouseMove(102, 76, NONE, Button::Up));
     press(&mut display, 102, 76);
     assert_eq!(heard(&mut display), "down 12,46 at 102,76 press 12,46");
-    press(&mut display, 120, 60);
+    send(&mut display, MouseDown(120, 60, NONE));
+    send(&mut display, MouseMove(120, 60, NONE, Button::Down));
+    send(&mut display, MouseUp(120, 60, NONE));
     assert_eq!(heard(&mut display), "down 20,10 at 120,60 in press 20,10");
 }
 

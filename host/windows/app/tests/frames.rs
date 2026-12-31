@@ -58,9 +58,7 @@ fn hear(display: &mut Display<Standard>, heard: Heard) {
 const fn held(shift: bool) -> Held {
     Held {
         shift,
-        control: false,
-        alt: false,
-        meta: false,
+        ..Held::NONE
     }
 }
 

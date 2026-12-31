@@ -399,9 +399,7 @@ than the beta still needs that reason answered.
 - **What an event was meant for and what sent it** (LLP 1190 C10,
   LLP 1172.011). The owner waiver of 2026-12-23 covers `target`,
   `defaultPrevented` and the lock keys of a `KeyboardEvent` and a
-  `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android and Linux.
-  On Windows the owner waiver also covers `MouseEvent.target` and
-  `MouseEvent.defaultPrevented` as a press reaches enclosing buttons.
+  `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android, Linux and Windows.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
   the boolean on `hover`. The same waiver covers `PointerEvent.samples` on iOS
@@ -410,7 +408,8 @@ than the beta still needs that reason answered.
   released the pointer record and its fields for `hover`, the four touch
   handlers and `contextmenu` on iOS.
   On Android the owner released the ordinary pointer record for mouse and pen crossings.
-  On Windows the owner released `PointerEvent` and `HoverEvent` after the boolean on `hover`.
+  On Windows the owner released `PointerEvent` and `HoverEvent` after the boolean on `hover`,
+  and the target, contact size, movement and lock keys of a `PointerEvent`.
 
 - **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
   of 2026-12-23 releases a private process tap and aggregate device for the

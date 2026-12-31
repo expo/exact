@@ -504,7 +504,9 @@ impl<
     ///    Backspace takes its last character. Enter and Space press a focused control.
     ///    Escape dismisses an open dialog. The Back key, and Alt with the left arrow, go
     ///    one step back. The arrows, Page Up, Page Down, Home and End scroll.
-    pub fn stroke(&mut self, name: &str, held: Held, repeat: bool) -> Result<After, String> {
+    pub fn stroke(&mut self, name: &str, mut held: Held, repeat: bool) -> Result<After, String> {
+        // Lock keys belong to the record but do not change a shortcut or a navigation key.
+        let locks = std::mem::take(&mut held.locks);
         #[cfg(feature = "slider")]
         if self.slider_key(name, held, repeat)? {
             return Ok(self.after());
@@ -524,7 +526,7 @@ impl<
         let reveal = !modifier && !std::mem::replace(&mut self.ring, true);
         #[cfg(feature = "app-surfaces")]
         let canvas = self.live_focus().and_then(|node| self.kind(node)) == Some(Kind::Canvas);
-        if self.heard(name, held, repeat, typed)? || modifier {
+        if self.heard(name, held, repeat, typed, locks)? || modifier {
             self.stale |= reveal;
             return Ok(self.after());
         }

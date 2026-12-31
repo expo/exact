@@ -878,3 +878,23 @@ fn bitmap_blur_uses_the_grid_of_the_frame() {
     assert_ne!(page.pixel(26, 8), Some(0xff000000));
     assert_eq!(scaled.pixels, page.pixels);
 }
+
+#[cfg(any(windows, test))]
+pub(super) fn with_locks(held: Held, caps: u8, num: u8) -> Held {
+    let toggle = |state: u8, flag| if state & 1 != 0 { flag } else { 0 };
+    let locks = toggle(caps, exact_core_plan::CAPS_LOCK) | toggle(num, exact_core_plan::NUM_LOCK);
+    Held { locks, ..held }
+}
+
+#[test]
+fn a_lock_uses_the_toggle_bit_even_while_the_key_is_down() {
+    let shift = Held {
+        shift: true,
+        ..Held::NONE
+    };
+    let down = 0x80;
+    let locks = with_locks(shift, down | 1, down);
+    assert!(locks.shift);
+    assert_eq!(locks.locks, exact_core_plan::CAPS_LOCK);
+    assert_eq!(with_locks(shift, 0, 1).locks, exact_core_plan::NUM_LOCK);
+}

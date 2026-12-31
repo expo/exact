@@ -1144,7 +1144,7 @@ impl<
             return Ok(self.after());
         }
         if let Some(name) = key.name() {
-            if self.heard(name, Held::default(), repeat, false)? {
+            if self.heard(name, Held::default(), repeat, false, 0)? {
                 return Ok(self.after());
             }
         }
@@ -1174,14 +1174,21 @@ impl<
     }
 
     /// A shortcut takes priority over keydown unless the focused field is typing.
-    fn heard(&mut self, name: &str, held: Held, repeat: bool, typed: bool) -> Result<bool, String> {
+    fn heard(
+        &mut self,
+        name: &str,
+        held: Held,
+        repeat: bool,
+        typed: bool,
+        locks: u8,
+    ) -> Result<bool, String> {
         if let Some(button) = self.answers(name, held, typed) {
             if !repeat && self.enabled(button) {
                 self.press(button)?;
             }
             return Ok(true);
         }
-        self.dispatch_key(self.live_focus(), name, held, repeat, 0)
+        self.dispatch_key(self.live_focus(), name, held, repeat, locks)
     }
 
     /// GTK supplies its own focus and runs the default only if the action allows it.

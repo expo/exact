@@ -591,7 +591,7 @@ fn android_refuses_optional_pointer_fields_on_hover() {
     let error = finding(&out, "[event-field-target]").unwrap();
     assert_eq!(
         error.message,
-        r#"[event-field-target] `android` does not send `PointerEvent.target`. Put the handler on the element itself and bind its name, as in `press=choose("title")`. Or target web, macOS, iOS or Linux."#
+        r#"[event-field-target] `android` does not send `PointerEvent.target`. Put the handler on the element itself and bind its name, as in `press=choose("title")`. Or target web, macOS, iOS, Linux or Windows."#
     );
 }
 
@@ -619,7 +619,7 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
         r#"e.getModifierState("CapsLock")"#,
         r#"e.getModifierState("NumLock")"#,
     ];
-    let sent = ["web", "macos", "android", "linux", "ios"];
+    let sent = ["web", "macos", "android", "linux", "ios", "windows"];
     for (record, node, reads, hosts) in [
         (
             "KeyboardEvent",
@@ -643,7 +643,7 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
                 "e.movementX",
                 "e.movementY",
             ],
-            &["web", "macos", "ios", "linux"],
+            &["web", "macos", "ios", "linux", "windows"],
         ),
     ] {
         for read in reads.iter().chain(&locks) {

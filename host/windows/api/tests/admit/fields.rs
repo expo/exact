@@ -185,12 +185,40 @@ fn a_decorated_package_needs_a_runner_that_knows_ranges() {
         let value: serde_json::Value = serde_json::from_slice(&bytes[32..32 + end]).unwrap();
         value["protocol"].as_str().unwrap().to_owned()
     };
+    let reading = |source: &str| {
+        package(
+            &source
+                .replace(
+                    "  view:",
+                    r#"  action hear(k: string, e: KeyboardEvent):
+    draft = e.target
+  view:"#,
+                )
+                .replace("textarea value=", "textarea keydown=hear value="),
+        )
+    };
+    let both = reading(source);
+    let keys = reading(&bare);
+    assert_ne!(header(&both), header(&decorated));
+    assert_ne!(header(&keys), header(&plain));
+    let pad = r#"component App:
+  state log = ""
+  action hear(e: PointerEvent):
+    log = `${e.isPrimary}`
+  view:
+    column:
+      input aria-label="Name"
+      box width=100 height=40 pointerdown=hear
+      text log
+"#;
+    assert_eq!(header(&package(pad)), header(&plain));
     assert_eq!(
-        header(&decorated),
-        exact_windows_api::protocol(Runner::Standard)
+        header(&package(&pad.replace("isPrimary", "target"))),
+        header(&keys)
     );
+    assert_eq!(header(&both), exact_windows_api::protocol(Runner::Standard));
     assert_ne!(header(&decorated), header(&plain));
-    for bytes in [&plain, &decorated] {
+    for bytes in [&plain, &decorated, &keys, &both] {
         decode(bytes, Runner::Standard).unwrap();
     }
     let protocol = header(&decorated);

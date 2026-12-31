@@ -13,7 +13,7 @@ fn sends(target: &str, record: &str, field: &str) -> bool {
         return target == "ios";
     }
     match target {
-        "macos" | "ios" | "linux" => true,
+        "macos" | "ios" | "linux" | "windows" => true,
         "android" => record != "PointerEvent",
         _ => false,
     }
@@ -59,8 +59,8 @@ pub(super) fn refusals(
             let hosts = match record {
                 "ClipboardEvent" => "macOS or iOS",
                 "PointerEvent" if field == "samples" => "web or iOS",
-                "PointerEvent" => "web, macOS, iOS or Linux",
-                _ => "web, macOS, iOS, Android or Linux",
+                "PointerEvent" => "web, macOS, iOS, Linux or Windows",
+                _ => "web, macOS, iOS, Android, Linux or Windows",
             };
             let remedy = remedy(record, field);
             let message = format!("`{target}` does not send `{name}`. {remedy} Or target {hosts}.");

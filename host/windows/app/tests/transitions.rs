@@ -12,12 +12,7 @@ use support::{click, open, pixel, send};
 type Display = exact_windows::Display<Standard>;
 
 const RED: u32 = 0xff0000;
-const NONE: Held = Held {
-    control: false,
-    alt: false,
-    shift: false,
-    meta: false,
-};
+const NONE: Held = Held::NONE;
 /// How long the display of these tests shows a frame, in milliseconds.
 const FRAME: f64 = 10.;
 
@@ -345,6 +340,8 @@ fn a_press_and_the_pointer_follow_the_box() {
     send(&mut window.display, MouseMove(180, 60, NONE, Button::Up));
     assert_eq!(window.text("log"), "in ");
     window.press(110, 60);
+    send(&mut window.display, MouseMove(180, 60, NONE, Button::Up));
+    assert_eq!(window.text("log"), "in out in ");
     window.press(180, 60);
     // A person pressed on the last frame, and the next one came first.
     let targets = window.display.targets();
