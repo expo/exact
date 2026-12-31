@@ -66,6 +66,14 @@ private let scaleAxes: [String: CAValueFunctionName] = [
   fileprivate let timelines = MacTimelines()
   private var states: [UInt32: State] = [:]
 
+  // Search only the parent that still holds the picture. Removing the
+  // parent or ending the animation also discards the address.
+  private final class Departure: CALayer {
+    var address: [UInt8]?
+    var start: Double = 0
+    var fade: MotionAnimSpec?
+  }
+
   // An implicit stop takes the new placement's scale at the same local time.
   func scale(_ id: UInt32, at time: Double? = nil, resting: CGFloat) -> CGFloat? {
     guard let state = states[id], let i = state.channels.scale, let layer = state.layer,
@@ -183,7 +191,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       }
       if parent == nil {
         depart(
-          layer, old.exit, old.basis, shown(old, layer), scale: host.textScale,
+          layer, old.exit, old.wire, old.basis, shown(old, layer), scale: host.textScale,
           finish: macExitResult(host, id))
       }
     }
@@ -248,6 +256,17 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         timelines.remove(id)
         states.removeValue(forKey: id)?.clear()
         continue
+      }
+      // AppKit attaches the view before it attaches the backing layer.
+      if old == nil, let address = decoded.exitAddress,
+        let departure = (layer.superlayer ?? view.superview?.layer)?.sublayers?.first(where: {
+          ($0 as? Departure)?.address == address
+        }) as? Departure
+      {
+        if !reduced, Channels(decoded.enter).opacity == nil {
+          returnOpacity(departure, to: layer)
+        }
+        departure.removeFromSuperlayer()
       }
       let wasDriven = timelines.drives(id)
       let driven = timelines.update(id, decoded.timeline, decoded.enter)
@@ -515,10 +534,36 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     add(anim, key: key)
   }
 
+  private func returnOpacity(_ departure: Departure, to layer: CALayer) {
+    guard var spec = departure.fade, let parent = departure.superlayer else { return }
+    let opacity = (departure.presentation() ?? departure).opacity
+    let elapsed = parent.convertTime(CACurrentMediaTime(), from: nil) - departure.start
+    let delay = Double(spec.delayMs) / 1000
+    let held = spec.fillsBefore && spec.stops.contains { $0.offset == 0 && $0.opacity != nil }
+    let duration = min(Double(spec.durationMs) / 1000, elapsed - (held ? min(0, delay) : delay))
+    guard opacity != layer.opacity, duration > 0 else { return }
+    spec.stops = [
+      MotionStopSpec(
+        offset: 0, easing: nil, opacity: opacity, translate: nil, scale: nil, rotate: nil,
+        background: nil)
+    ]
+    guard
+      let frames = buildTrack(
+        spec: spec, reverse: false, delayed: false, resting: layer.opacity, extract: { $0.opacity })
+    else { return }
+    let animation = CAKeyframeAnimation(keyPath: "opacity")
+    animation.duration = duration
+    animation.keyTimes = frames.times
+    animation.values = frames.values
+    animation.timingFunctions = frames.timings
+    if spec.discrete { animation.calculationMode = .discrete }
+    layer.add(animation, forKey: "exact.keyframe.return.opacity")
+  }
+
   // Only the image outlives the view. An exiting card neither receives
   // events nor remains in AppKit's accessibility tree.
   private func depart(
-    _ source: CALayer, _ specs: [MotionAnimSpec], _ b: Basis,
+    _ source: CALayer, _ specs: [MotionAnimSpec], _ wire: String, _ b: Basis,
     _ pose: Pose?, scale: CGFloat, finish: @autoclosure () -> () -> Void
   ) {
     let visible = specs.contains {
@@ -532,7 +577,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       let context = macBitmapContext(
         Int(ceil(bounds.width * factor)), Int(ceil(bounds.height * factor)))
     else { return }
-    let ghost = CALayer()
+    let ghost = Departure()
     ghost.name = "exact.exit"
     // Before the first frame the model position has no additive scale offset.
     let correction = live === source ? .zero : pose?.correction ?? .zero
@@ -558,11 +603,14 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     parent.insertSublayer(ghost, above: source)
     CATransaction.begin()
     let finish = finish()
+    let now = parent.convertTime(CACurrentMediaTime(), from: nil)
+    ghost.start = now
+    ghost.address = MotionWire.decode(wire)?.exitAddress
+    ghost.fade = Channels(specs).opacity.map { specs[$0] }
     CATransaction.setCompletionBlock { [weak ghost] in
       ghost?.removeFromSuperlayer()
       finish()
     }
-    let now = parent.convertTime(CACurrentMediaTime(), from: nil)
     play(specs, ghost, pose?.basis ?? b.shown(live.affineTransform()), now)
     CATransaction.commit()
   }

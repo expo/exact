@@ -32,6 +32,28 @@ extension ExactMacAppDelegate {
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
       }
     }
+    func departing() -> CALayer? {
+      layers("holder").first { $0.name == "exact.exit" }
+    }
+    press("toggle")
+    until("Tooltip did not fade") {
+      guard let opacity = departing()?.presentation()?.opacity else { return false }
+      return opacity < 0.65
+    }
+    let turn = departing()!.presentation()!.opacity
+    let returned = CACurrentMediaTime()
+    press("toggle")
+    until("Tooltip did not return") { find("tip") != nil }
+    guard departing() == nil else { fatalError("two copies of Tooltip") }
+    let tip = layers("tip")[0]
+    until("missing Tooltip layer") { tip.superlayer != nil && tip.presentation() != nil }
+    let first = tip.presentation()!.opacity
+    guard abs(first - turn) < 0.1 else { fatalError("Tooltip jumped from \(turn) to \(first)") }
+    until("Tooltip stayed faded") { tip.presentation()?.opacity == 1 }
+    let duration = CACurrentMediaTime() - returned
+    guard abs(duration - 2 * Double(1 - turn)) < 0.25 else {
+      fatalError("Tooltip took \(duration) seconds to return from \(turn)")
+    }
     func run(
       _ name: String, atLeast seconds: Double, older: String? = nil, _ during: () -> Void = {}
     ) {

@@ -8,6 +8,15 @@ use exact_core::scene_delta::{
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Cache this with the displayed exit before the mount goes away. Match it
+    /// only against active departures in this session and under the same parent.
+    #[cfg(not(exact_core_no_std))]
+    pub fn exit_address(&self, node: u32, generation: u32) -> Option<Vec<u8>> {
+        let (session, slot) = self.shown_node(node, generation)?;
+        let (_, site) = self.view.sites.site(session.core(), slot)?;
+        Some(exit_address(session.core(), slot, site.declaration))
+    }
+
     /// The session's journal lines, for a comparison of what each engine journals.
     #[doc(hidden)]
     pub fn journal_lines(&self) -> Vec<String> {
@@ -718,16 +727,34 @@ fn pivot_offset(
     [x * by_x, y * by_y, x_pct * by_x, y_pct * by_y]
 }
 
+/// A declaration can occur under several nested keys and component uses. The
+/// region address already includes their types, lengths and duplicate ordinals.
+#[cfg(any(exact_native, not(exact_core_no_std)))]
+pub(super) fn exit_address(
+    core: &exact_core::CoreSession,
+    slot: exact_core::SlotId,
+    declaration: u32,
+) -> Vec<u8> {
+    let mut address = declaration.to_le_bytes().to_vec();
+    if let Some(exact_core::keyed::Scalar::Utf8(path)) =
+        core.repeated_row(slot).and_then(|row| row.key(0))
+    {
+        address.extend_from_slice(path.as_bytes());
+    }
+    address
+}
+
 /// Resolved CSS keyframe animations (`animation` and `-exact-exit-animation`) projected onto
 /// `Table::KeyframeAnim` via the `EXKA` wire format.
 #[cfg(exact_native)]
 pub(super) fn keyframe_anim_row(
     node: u32,
+    address: impl FnOnce() -> Option<Vec<u8>>,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
 ) -> Result<Option<(exact_scene::KeyframeAnim, String)>, String> {
     use exact_core_plan::paint::{AnimEasing, AnimEntry};
     use exact_scene::motion::{
-        anim_flag, encode_base64_motion, WireAnim, WireEasing, WireStop, WireTimeline,
+        anim_flag, encode_base64_addressed, WireAnim, WireEasing, WireStop, WireTimeline,
     };
     let Some(paint) = paint else {
         return Ok(None);
@@ -843,8 +870,18 @@ pub(super) fn keyframe_anim_row(
     let flags = u32::from(!enter_wire.is_empty()) * anim_flag::HAS_ENTER
         | u32::from(!exit_wire.is_empty()) * anim_flag::HAS_EXIT
         | u32::from(start.is_some()) * anim_flag::HAS_START;
-    let wire = encode_base64_motion(&enter_wire, &exit_wire, timeline.as_ref())
-        .map_err(|e| format!("node {node} keyframe animation wire encoding failed: {e}"))?;
+    let address = if exit_wire.is_empty() {
+        None
+    } else {
+        address()
+    };
+    let wire = encode_base64_addressed(
+        &enter_wire,
+        &exit_wire,
+        timeline.as_ref(),
+        address.as_deref(),
+    )
+    .map_err(|e| format!("node {node} keyframe animation wire encoding failed: {e}"))?;
     let row = exact_scene::KeyframeAnim::new(node, flags, start.unwrap_or_default());
     Ok(Some((row, wire)))
 }
