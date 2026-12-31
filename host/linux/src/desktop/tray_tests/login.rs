@@ -153,3 +153,29 @@ fn seeded_the_login_opens_a_collection_from_the_status_item() {
         run_collection(root.path(), |options| options.entry = started());
     });
 }
+
+/// `launch` opens the window of an app with an account, whose item is on the page of the account.
+#[cfg(feature = "account")]
+pub(in crate::desktop) fn start_an_account(signed_in: bool, launch: impl FnOnce(LaunchUrl)) {
+    let operate = move |context: &glib::MainContext| {
+        let mut panel = Panel::new(context);
+        if signed_in {
+            panel.open();
+            panel.until("the account's item", |p| p.tip() == "Signed in");
+            outwait(&panel);
+            assert_eq!(windows(), 0);
+            panel.call(ITEM_PATH, ITEM, "Activate", (0i32, 0i32).to_variant());
+        }
+        let start = Instant::now();
+        panel.window(true);
+        assert!(start.elapsed() < PANEL, "the window waited for a panel");
+        let page = if signed_in {
+            "Signed in as north"
+        } else {
+            "Sign in"
+        };
+        panel.until(page, |_| on_gtk(move |w| says(w, page)));
+        press("Leave");
+    };
+    with_panel(operate, || launch(started()));
+}

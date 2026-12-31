@@ -285,13 +285,15 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             );
         }
     }
+    let packages = reminders(plan) || clipboard(plan) || login_item(plan);
+    if data.collection.is_some() && !packages {
+        return Err(
+            "Use only local reminders, the clipboard and the login item with Linux collections."
+                .into(),
+        );
+    }
     #[cfg(feature = "app-code")]
     if let Some(code) = &app.app_code {
-        if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
-            return Err(
-                "Use only local reminders and the clipboard with Linux collections.".into(),
-            );
-        }
         if let Some(module) = &data.module {
             #[cfg(not(feature = "script"))]
             {
@@ -323,13 +325,6 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         };
     }
     if data.collection.is_some() || data.module.is_some() {
-        let packages = reminders(plan) || clipboard(plan) || login_item(plan);
-        if data.collection.is_some() && !packages {
-            return Err(
-                "Use only local reminders, the clipboard and the login item with Linux collections."
-                    .into(),
-            );
-        }
         #[cfg(not(feature = "script"))]
         if data.module.is_some() {
             return Err("Use a Linux provider linked with app.ts.".into());

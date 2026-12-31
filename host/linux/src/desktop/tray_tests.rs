@@ -774,7 +774,7 @@ component Notebook:
 // Its app copies nothing, so its presenter links no clipboard.
 #[cfg(all(feature = "login-item", not(feature = "clipboard")))]
 #[path = "tray_tests/login.rs"]
-mod login;
+pub(in crate::desktop) mod login;
 
 #[cfg(feature = "origin")]
 #[test]
