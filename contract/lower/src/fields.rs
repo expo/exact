@@ -63,7 +63,7 @@ pub(crate) fn placeholder_refusal(name: &str, tag: &str, control: Option<&str>) 
     let field = control == Some("field") || tag == "textarea";
     (name.starts_with("::placeholder ") && !field).then(|| {
         let what = control.filter(|_| tag == "input").map_or(format!("`{tag}`"), |c| format!("an `input` of type `{c}`"));
-        format!("`::placeholder` colours a text field's placeholder (an `input` of a text type, a `textarea`); {what} has none")
+        format!("`::placeholder` styles a text field's hint. Use a text `input` or a `textarea`. {what} has no placeholder")
     })
 }
 

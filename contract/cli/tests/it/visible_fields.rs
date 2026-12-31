@@ -579,7 +579,7 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
             "",
             "input type=\"checkbox\"\n  ::placeholder\n    font-size=16",
             "lower-attr-tag",
-            "text field",
+            "styles a text field",
         ),
         (
             "",
@@ -646,4 +646,52 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
         assert_eq!(e.id, refusal, "{body}: {}", e.message);
         assert!(e.message.contains(says), "{body}: {}", e.message);
     }
+}
+
+#[test]
+fn placeholder_size_requires_a_web_target() {
+    let src = app("", "input\n  ::placeholder\n    font-size=16");
+    for result in [contract::compile(&src), contract::compile_terminal(&src)] {
+        let e = result.unwrap_err();
+        assert_eq!(e.id, "lower-attr-tag", "{e:?}");
+        assert!(e.message.contains("requires the web"), "{e:?}");
+        assert!(e.message.contains("Remove it"), "{e:?}");
+    }
+}
+
+#[test]
+fn placeholder_size_requires_a_literal_the_browser_can_use() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\ntheme\n  hint = 14px\n  space.md = 40px\n",
+    )
+    .unwrap();
+    let mut failures = Vec::new();
+    for value in [
+        r#""hint""#,
+        r#""space.md""#,
+        r#""16""#,
+        "99999999",
+        r#""99999999px""#,
+        r#""bad""#,
+        "(on ? 14 : 16)",
+    ] {
+        let src = app(
+            "",
+            &format!("input\n  ::placeholder\n    font-size={value}"),
+        );
+        std::fs::write(&path, src).unwrap();
+        let errors = contract::compile_web_source(&path, None, false)
+            .0
+            .err()
+            .unwrap_or_default();
+        if !errors.iter().any(|e| {
+            e.id == "lower-attr-value" && e.message.contains("literal `::placeholder font-size`")
+        }) {
+            failures.push((value, errors));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
 }

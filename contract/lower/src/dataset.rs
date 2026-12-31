@@ -550,7 +550,12 @@ pub fn hint_size(value: &str) -> Option<String> {
     };
     let mut style = StyleProps::default();
     let id = StyleId::FontSize;
+    // The publisher reads this literal without the app's theme.
+    if exact_kernel_style::style::theme::measured(id, &input).is_some() {
+        return None;
+    }
     style.set_dynamic(id, &input).ok()?;
+    crate::cx::check_range(id, &style).ok()?;
     if !style.mask.has(id) || !style.font_size.is_finite() || style.font_size < 0.0 {
         return None;
     }
@@ -920,6 +925,8 @@ impl Lowerer<'_> {
                 true
             };
             let literal = match &a.value {
+                // The dataset stores both numbers and strings as text. Only a number implies px.
+                Expr::Str(text, _) if hint && text.parse::<f64>().is_ok() => None,
                 Expr::Str(text, _) => Some(text.clone()),
                 Expr::Number(n, _) if swatch || slider || hint => Some(n.to_string()),
                 _ => None,
@@ -932,7 +939,7 @@ impl Lowerer<'_> {
                 words.push(a);
             } else {
                 self.errors.push(LowerError {
-                    id: "lower-attr-tag",
+                    id: if hint { "lower-attr-value" } else { "lower-attr-tag" },
                     message: if hint {
                         "Use a literal `::placeholder font-size` such as 16, \"0.9rem\" or \"-exact-body\".".into()
                     } else if a.name.starts_with("::selection ") {

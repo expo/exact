@@ -64,13 +64,18 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
     if property == "font-size" {
         let size =
             contract_lower::dataset::hint_size(value).ok_or_else(|| format!("invalid {part}"))?;
+        let size = crate::projection::styles::comparison_css(
+            plan,
+            exact_kernel_style::StyleId::FontSize,
+            size,
+        )?;
         let mut rules = plan.facts.part_rules.borrow_mut();
         let field = format!("[{name}=\"{value}\"]");
         // WebKit can keep the old rem size on a pseudo-element when the field's font
         // stays fixed. Compute the length on the field so a root resize reaches the hint.
         let size = if size.contains("rem") {
             rules.insert(
-                r#"@property --exact-hint-size{syntax:"<length>";inherits:true;initial-value:0px}"#
+                r#"@property --exact-hint-size{syntax:"<length-percentage>";inherits:true;initial-value:0px}"#
                     .into(),
             );
             rules.insert(format!("{field}{{--exact-hint-size:{size}}}"));

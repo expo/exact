@@ -1240,10 +1240,13 @@ component App:
       input placeholder="Title" aria-label="Title" font-size=14:
         ::placeholder:
           font-size="-exact-body"
+      input placeholder="Author" aria-label="Author" font-size=14:
+        ::placeholder:
+          font-size="calc(50% + 1rem)"
 `, '/', async page => {
     for (const root of [20, 24]) {
       await page.evaluate(size => document.documentElement.style.fontSize = size + 'px', root);
-      for (const [label, hint, body] of [['Search', 16, root], ['Notes', root * 0.75, root], ['Title', root, 14]]) {
+      for (const [label, hint, body] of [['Search', 16, root], ['Notes', root * 0.75, root], ['Title', root, 14], ['Author', root + 7, 14]]) {
         const field = page.getByLabel(label, {exact: true});
         const read = () => field.evaluate(el => [
           getComputedStyle(el, '::placeholder').fontSize, getComputedStyle(el).fontSize,
