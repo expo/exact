@@ -80,10 +80,21 @@ pub(super) struct Painter {
 }
 
 impl Painter {
-    pub fn new(drawings: &vector::Catalogue, scale: i32) -> Self {
+    pub fn new(
+        drawings: &vector::Catalogue,
+        symbols: &HashMap<String, Arc<exact_vector::record::Record>>,
+        scale: i32,
+    ) -> Self {
         let mut vectors = uniform::Vectors::default();
         for (site, drawing) in drawings {
             vectors.insert(*site, drawing.as_ref().clone());
+        }
+        for (source, symbol) in symbols {
+            let name = source.strip_prefix("symbol:").unwrap_or(source);
+            vectors.symbol(name, |_| {
+                let bytes = exact_vector::record::try_encode(symbol).ok()?;
+                exact_vector::shapes::Drawing::read(&bytes).ok()
+            });
         }
         Self {
             reader: uniform::Reader::new(vectors, fonts::letter),
@@ -306,8 +317,10 @@ pub(super) fn lines(scene: &exact_scene::Snapshot, node: u32) -> String {
     lines.map_or_else(String::new, |(_, lines)| lines.clone())
 }
 
-/// Measures the page's text in the fonts that the renderer draws.
+/// Has the page say what the renderer reads: its text is measured in the fonts that are drawn, and a
+/// symbol has the name of its drawing in the package.
 pub(super) fn measure(engine: &mut CoreEngine) {
+    engine.set_portable_symbols(true);
     engine.set_tier2_layout_factory(
         Box::new(|| {
             exact_core_layout::driver_all_with_inline(Rc::new(RefCell::new(fonts::shaper())))

@@ -346,6 +346,7 @@ fn describe_build(
             vectors.insert(item.site, item.encode()?);
         }
     }
+    let uniform = json["renderer"] == "uniform";
     let mut app = App {
         world: world::binding(&json)?,
         surfaces: surfaces::Surfaces::declared(&json, plan),
@@ -356,10 +357,10 @@ fn describe_build(
         data_actor: strings(&json["dataActor"]["sources"]),
         drag_reads: String::new(),
         regions: regions::request(&json)?,
-        images: Images::collect(root, plan, payload.as_ref())?,
+        images: Images::collect(root, plan, (payload.as_ref(), uniform))?,
         vectors,
         hint_delays: hints::delays(&json, plan)?,
-        uniform: json["renderer"] == "uniform",
+        uniform,
         id,
         name,
         workspace: workspace::Workspace::read(&json)?,
@@ -475,7 +476,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             );
         }
     }
-    app.images.check(p, app.payload.as_ref())?;
+    app.images.check(p, (app.payload.as_ref(), app.uniform))?;
     #[cfg(feature = "photos")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);

@@ -319,6 +319,60 @@ fn a_clear_heading_has_no_background() {
     headed("uniform::tests::a_clear_heading_has_no_background", "clear");
 }
 
+/// Opens a page as the build packages it, with these files beside it.
+fn packaged(
+    name: &str,
+    page: &str,
+    files: &[(&str, &[u8])],
+    hand: impl std::future::Future<Output = ()> + 'static,
+) {
+    let plan = contract::compile(page).unwrap();
+    alone(name, hand, |name| {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("assets")).unwrap();
+        let app = br#"{"app":{"id":"org.example.page","name":"Page"},"renderer":"uniform"}"#;
+        for (path, bytes) in files.iter().copied().chain([("app.json", &app[..])]) {
+            std::fs::write(root.path().join(path), bytes).unwrap();
+        }
+        let mut app = api::describe(root.path(), &plan, false).unwrap();
+        app.name = name;
+        start::show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_symbol_of_the_theme_is_in_the_page_too() {
+    let page = r##"component App:
+  view:
+    column width="100%" background-color="#ffffff" color="#ff00ff":
+      image "symbol:search" alt="Search" width=77 height=33
+      button aria-label="Find" appearance="none" width=78 height=33:
+        image "symbol:search" alt="" width=30 height=30
+      button aria-label="First" appearance="none" width=101 height=51 background-color="#0a62d6"
+"##;
+    let name = "uniform::tests::a_symbol_of_the_theme_is_in_the_page_too";
+    packaged(name, page, &[], async {
+        let window = window().await;
+        let first = shows(&window, FIRST, ROW).await;
+        let page = scroller(&first).unwrap();
+        let icon = find(page.upcast_ref(), &|w| w.is::<gtk4::Image>());
+        assert!(icon.is_none(), "GTK shows one");
+        let (all, across) = pixels(&window).unwrap();
+        for width in [77, 78] {
+            let place = sized(&window, (width, 33)).unwrap();
+            let place = place.compute_bounds(&window).unwrap();
+            let [left, top] = [place.x(), place.y()].map(|side| side as usize);
+            let rows = (top..top + 33).map(|y| &all[(y * across + left) * 4..][..77 * 4]);
+            let ink = rows
+                .flat_map(|row| row.chunks(4))
+                .filter(|it| it[..3] == [0xff, 0, 0xff]);
+            assert!(ink.count() > 40, "nothing at {place:?}");
+        }
+        std::process::exit(0);
+    });
+}
+
 const STATES: &str = r##"style key:
   background-color="#5856d6"
   :hover:
