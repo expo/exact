@@ -13,7 +13,6 @@ use std::{
 #[derive(Debug, Clone, PartialEq)]
 pub struct Package {
     manifest: PathBuf,
-    package: String,
     id: String,
     library: String,
     local_work: Option<PathBuf>,
@@ -73,7 +72,6 @@ impl Package {
         Ok(Self {
             local_work: None,
             manifest,
-            package: package.to_owned(),
             id: local["id"]
                 .as_str()
                 .ok_or("Cargo supplied no package identity")?
@@ -108,7 +106,7 @@ impl Package {
             "--manifest-path",
             path_text(&self.manifest)?,
             "-p",
-            &self.package,
+            &self.id,
             "--target",
             target,
             "--target-dir",
@@ -183,11 +181,7 @@ impl Package {
                 return Ok(path);
             }
         }
-        Err(format!(
-            "Cargo reported no executable for {} --bin {name}",
-            self.package
-        )
-        .into())
+        Err(format!("Cargo reported no executable for the app’s `{name}` binary.").into())
     }
 
     pub(super) fn link(
@@ -269,8 +263,12 @@ impl Package {
                 }
             }
         }
-        let library =
-            library.ok_or_else(|| format!("Cargo emitted no rlib for {}.", self.package))?;
+        let library = library.ok_or_else(|| {
+            format!(
+                "Cargo reported no rlib for the app’s `{}` library.",
+                self.library
+            )
+        })?;
         let mut hash = Sha256::new();
         for path in inputs {
             directories.insert(path.parent().ok_or("missing library directory")?.to_owned());

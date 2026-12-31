@@ -18,7 +18,6 @@ fn seeded_store_rejects_another_packages_library_and_tracks_its_inputs() {
     let module = Package {
         local_work: None,
         manifest: root.path().join("Cargo.toml"),
-        package: "journal".into(),
         id: "local".into(),
         library: "journal".into(),
     };
@@ -59,13 +58,12 @@ fn seeded_store_rejects_another_packages_library_and_tracks_its_inputs() {
 }
 
 #[test]
-fn macos_release_store_package_uses_size_profile_and_disjoint_metadata() {
+fn macos_release_store_selects_its_package_id_size_profile_and_disjoint_metadata() {
     let dir = Path::new("/work/rust-mac-data");
     let base = Package {
         local_work: None,
         manifest: PathBuf::from("/app/Cargo.toml"),
-        package: "store-data".into(),
-        id: "local".into(),
+        id: "path+file:///app#store-data@1.0.0".into(),
         library: "store_data".into(),
     };
     let mut shared = base.clone();
@@ -74,6 +72,7 @@ fn macos_release_store_package_uses_size_profile_and_disjoint_metadata() {
     let rel = base
         .build_args(dir, "aarch64-apple-darwin", true, true)
         .unwrap();
+    assert!(rel.windows(2).any(|pair| pair == ["-p", &base.id]));
     assert!(!rel.iter().any(|arg| arg.contains("machine-outliner")));
     for expected in [
         "profile.release.lto=\"fat\"",
@@ -127,7 +126,6 @@ fn an_app_library_and_the_mac_archive_share_one_standard_library() {
     let package = Package {
         local_work: None,
         manifest: PathBuf::from("/app/Cargo.toml"),
-        package: "store-data".into(),
         id: "local".into(),
         library: "store_data".into(),
     };
@@ -155,7 +153,6 @@ fn binary_artifact_must_match_the_package_target_and_directory() {
     let module = Package {
         local_work: None,
         manifest: root.join("Cargo.toml"),
-        package: "data".into(),
         id: "local".into(),
         library: "data".into(),
     };
