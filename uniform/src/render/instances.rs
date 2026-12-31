@@ -234,6 +234,10 @@ impl<'a> Instances<'a> {
             }
             Item::Image(index) => {
                 let image = &self.page.images[*index as usize];
+                // A box that is posed, and not near the screen.
+                if image.shape.is_empty() {
+                    return;
+                }
                 let shows = Shows::Picture(image.key);
                 // The mask is all of its texture.
                 let mask = match image.tint {

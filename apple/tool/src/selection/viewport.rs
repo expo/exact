@@ -96,19 +96,20 @@ pub(crate) fn resource_usage(plan: &Plan) -> bool {
 
 /// Preferences need reports on trait changes even at a fixed window size.
 pub fn viewport_preferences(plan: &Plan) -> bool {
-    reads_viewport(
-        plan,
-        &[
-            "screenReader",
-            "prefersReducedMotion",
-            "prefersReducedResourceUsage",
-            "prefersReducedTransparency",
-            "prefersContrast",
-            "differentiateWithoutColor",
-            "showBorders",
-            "prefersColorScheme",
-        ],
-    )
+    exact_core_plan::visibility::timed(plan)
+        || reads_viewport(
+            plan,
+            &[
+                "screenReader",
+                "prefersReducedMotion",
+                "prefersReducedResourceUsage",
+                "prefersReducedTransparency",
+                "prefersContrast",
+                "differentiateWithoutColor",
+                "showBorders",
+                "prefersColorScheme",
+            ],
+        )
 }
 
 pub use super::inset_readers::glass_availability;
