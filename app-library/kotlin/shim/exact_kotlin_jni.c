@@ -375,10 +375,12 @@ const exact_library *exact_library_notes_kotlin(const exact_platform *platform) 
 
 static const uint8_t g_empty_exports[5] = {EXACT_LIST, 0, 0, 0, 0};
 
-static const exact_library g_careless_library = {
+static uint8_t g_careless_exports[256];
+
+static exact_library g_careless_library = {
     EXACT_LIBRARY_VERSION,
     sizeof(exact_library),
-    {g_empty_exports, sizeof(g_empty_exports)},
+    {g_careless_exports, 0},
     NULL,
     0,
     open_careless,
@@ -387,6 +389,22 @@ static const exact_library g_careless_library = {
     kotlin_close,
     kotlin_drop_view,
 };
+
+static void init_careless_exports(void) {
+    static const char *const names[] = {"notes", "a", "b"};
+    const uint32_t count = (uint32_t)(sizeof(names) / sizeof(names[0]));
+    size_t pos = 0;
+    put_u8(g_careless_exports, &pos, EXACT_LIST);
+    put_u32(g_careless_exports, &pos, count);
+    for (uint32_t i = 0; i < count; i++) {
+        put_u8(g_careless_exports, &pos, EXACT_LIST);
+        put_u32(g_careless_exports, &pos, 3);
+        put_f64(g_careless_exports, &pos, EXACT_EXPORT_SOURCE);
+        put_str(g_careless_exports, &pos, names[i]);
+        put_str(g_careless_exports, &pos, "");
+    }
+    g_careless_library.exports.length = pos;
+}
 
 static const exact_library g_waiting_library = {
     EXACT_LIBRARY_VERSION,
@@ -402,7 +420,10 @@ static const exact_library g_waiting_library = {
 };
 
 const exact_library *exact_library_careless_kotlin(const exact_platform *platform) {
-    return kotlin_slot_take_platform(&g_careless_slot, platform) ? &g_careless_library : NULL;
+    if (!kotlin_slot_take_platform(&g_careless_slot, platform)) return NULL;
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, init_careless_exports);
+    return &g_careless_library;
 }
 const exact_library *exact_library_waiting_kotlin(const exact_platform *platform) {
     return kotlin_slot_take_platform(&g_waiting_slot, platform) ? &g_waiting_library : NULL;

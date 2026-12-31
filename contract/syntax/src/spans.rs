@@ -85,6 +85,7 @@ macro_rules! leaves {
 }
 leaves!(
     crate::StreamEvent,
+    crate::SocketAnswer,
     crate::SocketCheck,
     FetchCheck,
     crate::SecretValue,
@@ -333,7 +334,7 @@ record_variants! {
         StoredSecret { name, value, span }, ExpectStoredSecret { name, span },
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
         AnswerEvents { resource, events, span },
-        AnswerSocket { prefix, events, code, span }, ExpectSocket { prefix, check, span },
+        AnswerSocket { prefix, answer, span }, ExpectSocket { prefix, check, span },
         Capture { id, path, clip, width, height, error, message, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },

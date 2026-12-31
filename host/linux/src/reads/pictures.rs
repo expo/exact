@@ -18,12 +18,22 @@ impl super::Reads {
         root: std::path::PathBuf,
         policy: exact_linux_api::PictureCache,
     ) -> Result<Self, String> {
+        let mut reads = Self::open()?;
+        reads.keep(root, policy)?;
+        Ok(reads)
+    }
+
+    /// Save pictures below `root`. Call it before the display or a worker shares the carrier.
+    pub(crate) fn keep(
+        &mut self,
+        root: std::path::PathBuf,
+        policy: exact_linux_api::PictureCache,
+    ) -> Result<(), String> {
         let path = root.display().to_string();
         let cache = cache::Cache::open(root, policy)
             .map_err(|e| format!("Cannot open pictureCache in {path}: {e}"))?;
-        let mut reads = Self::open()?;
-        Arc::get_mut(&mut reads.pictures).unwrap().cache = Some(Box::new(cache));
-        Ok(reads)
+        Arc::get_mut(&mut self.pictures).unwrap().cache = Some(Box::new(cache));
+        Ok(())
     }
 }
 

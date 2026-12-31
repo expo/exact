@@ -44,8 +44,30 @@ const MFLIMIT: usize = 12;
 
 #[cfg(not(exact_flat_code))]
 mod pages;
+#[cfg(exact_code_shapes)]
+mod shapes;
 #[cfg(not(exact_flat_code))]
 use pages::{PagedCode, SharedPage, SharedPaged};
+#[cfg(exact_code_shapes)]
+use shapes::Shapes;
+
+#[cfg(all(exact_code_shapes, not(exact_core_no_std)))]
+type SharedShapes = alloc::sync::Arc<Shapes>;
+#[cfg(all(exact_code_shapes, exact_core_no_std))]
+type SharedShapes = alloc::rc::Rc<Shapes>;
+
+/// The bit of a plan's `pool_mask` for the shapes that its code shares.
+pub(crate) const SHAPES_BIT: u8 = 8;
+
+/// The name and version by which a host pack says that it reads those shapes.
+pub const CODE_SHAPES: (&str, u64) = ("code_shapes", 1);
+
+/// The bits that this build reads: strings, code, data and, if linked, shapes.
+pub(crate) const POOL_BITS: u8 = if cfg!(exact_code_shapes) {
+    7 | SHAPES_BIT
+} else {
+    7
+};
 
 /// Bytecode storage. A write to a clone leaves the original mapping or pages intact.
 #[derive(Debug, Clone)]
@@ -56,6 +78,8 @@ enum Storage {
     Flat(Cow<'static, [u8]>),
     #[cfg(not(exact_flat_code))]
     Paged(SharedPaged),
+    #[cfg(exact_code_shapes)]
+    Shaped(SharedShapes),
 }
 
 impl Default for CodePool {
@@ -84,6 +108,8 @@ impl Deref for CodePool {
             Storage::Flat(bytes) => bytes,
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.materialize(),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.materialize(),
         }
     }
 }
@@ -99,6 +125,10 @@ impl PartialEq for CodePool {
             #[cfg(not(exact_flat_code))]
             (Storage::Paged(p), Storage::Flat(b)) | (Storage::Flat(b), Storage::Paged(p)) => {
                 p.eq_slice(b)
+            }
+            #[cfg(exact_code_shapes)]
+            (Storage::Shaped(_), _) | (_, Storage::Shaped(_)) => {
+                self.contiguous() == other.contiguous()
             }
         }
     }
@@ -120,6 +150,19 @@ impl CodePool {
             Storage::Flat(bytes) => bytes.len(),
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.data().len(),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.len(),
+        }
+    }
+
+    fn owned_bytes(&self) -> usize {
+        match &self.0 {
+            Storage::Flat(Cow::Borrowed(_)) => 0,
+            Storage::Flat(Cow::Owned(bytes)) => bytes.len(),
+            #[cfg(not(exact_flat_code))]
+            Storage::Paged(pages) => pages.data().owned_bytes(),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.owned_bytes(),
         }
     }
 
@@ -138,19 +181,49 @@ impl CodePool {
             Storage::Flat(bytes) => Cow::Borrowed(bytes),
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => Cow::Owned(pages.to_vec()),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => {
+                let mut out = Vec::with_capacity(shapes.len());
+                shapes.write_all(&mut out);
+                Cow::Owned(out)
+            }
         }
+    }
+
+    /// The bytes that a plan stores: the whole pool, or each shared shape once.
+    pub(crate) fn stored(&self) -> &Self {
+        match &self.0 {
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.stored(),
+            _ => self,
+        }
+    }
+
+    /// The shapes of a pool that shares some, in their wire form.
+    pub(crate) fn shapes(&self) -> Option<&[u8]> {
+        match &self.0 {
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => Some(shapes.wire()),
+            _ => None,
+        }
+    }
+
+    /// Put the uses that `wire` describes among the bytes of this pool.
+    #[cfg(exact_code_shapes)]
+    pub(crate) fn with_shapes(self, wire: Cow<'static, [u8]>) -> Result<Self, crate::PlanError> {
+        Shapes::new(self, wire).map(|shapes| Self(Storage::Shaped(SharedShapes::new(shapes))))
     }
 
     /// Detach for editing. The returned vector becomes the only source of bytecode.
     pub fn to_mut(&mut self) -> &mut Vec<u8> {
         #[cfg(not(exact_flat_code))]
-        if let Storage::Paged(pages) = &self.0 {
-            *self = pages.to_vec().into();
+        if !matches!(self.0, Storage::Flat(_)) {
+            *self = self.to_vec().into();
         }
         match &mut self.0 {
             Storage::Flat(bytes) => bytes.to_mut(),
             #[cfg(not(exact_flat_code))]
-            Storage::Paged(_) => unreachable!(),
+            _ => unreachable!(),
         }
     }
 
@@ -159,6 +232,8 @@ impl CodePool {
             Storage::Flat(bytes) => out.extend_from_slice(bytes),
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.write_all(out),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.write_all(out),
         }
     }
 
@@ -171,6 +246,8 @@ impl CodePool {
                 .map(CodeSlice::borrowed),
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.get(start, len),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.get(c),
         }
     }
 
@@ -179,6 +256,8 @@ impl CodePool {
             Storage::Flat(bytes) => CodeReader::Flat(bytes),
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.reader(),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.reader(),
         }
     }
 }
@@ -189,6 +268,11 @@ pub(crate) enum CodeReader<'a> {
     Flat(&'a [u8]),
     #[cfg(not(exact_flat_code))]
     Paged(usize, pages::ReadRange<'a>),
+    #[cfg(exact_code_shapes)]
+    Shaped(
+        &'a Shapes,
+        alloc::boxed::Box<(CodeReader<'a>, shapes::LastLock)>,
+    ),
 }
 
 impl<'a> CodeReader<'a> {
@@ -197,6 +281,8 @@ impl<'a> CodeReader<'a> {
             Self::Flat(bytes) => bytes.len(),
             #[cfg(not(exact_flat_code))]
             Self::Paged(len, _) => *len,
+            #[cfg(exact_code_shapes)]
+            Self::Shaped(shapes, _) => shapes.len(),
         }
     }
 
@@ -209,6 +295,20 @@ impl<'a> CodeReader<'a> {
                 .map(CodeSlice::borrowed),
             #[cfg(not(exact_flat_code))]
             Self::Paged(_, read) => read(start, len),
+            #[cfg(exact_code_shapes)]
+            Self::Shaped(shapes, own) => {
+                let (read, last) = &mut **own;
+                shapes.get_with(c, last, |c| read.get(c))
+            }
+        }
+    }
+
+    /// See [`Shapes::changed`].
+    #[cfg(exact_code_shapes)]
+    pub(crate) fn changed(&mut self, c: Code) -> Option<(Code, Vec<u8>)> {
+        match self {
+            Self::Shaped(shapes, own) => shapes.changed(c, |c| own.0.get(c)),
+            _ => None,
         }
     }
 }
@@ -217,6 +317,37 @@ impl Plan {
     /// Whether this plan benefits from the paged owned decoder at build time.
     pub fn needs_code_paging(&self) -> bool {
         self.is_code_paged() || fits_paged_budget(&self.code)
+    }
+
+    /// Store one body for all the long ones that differ only in their operands, if that makes
+    /// the plan at least 32 KiB smaller. Every [`Code`] keeps its address and reads as before.
+    /// A pool below 64 KiB stays as it is, so that its host needs no reader of parts.
+    /// An edit of the bytecode stores each body in full again.
+    pub fn share_code_shapes(&mut self) {
+        #[cfg(exact_code_shapes)]
+        self.share_shapes();
+    }
+
+    #[cfg(exact_code_shapes)]
+    fn share_shapes(&mut self) {
+        if self.shares_code_shapes() || self.code.len() < PAGED_CODE_THRESHOLD {
+            return;
+        }
+        let mut ranges = Vec::new();
+        self.each_code(&mut |c| ranges.push(c));
+        if let Some(shapes) = shapes::share(&self.code.contiguous(), ranges) {
+            self.code = CodePool(Storage::Shaped(SharedShapes::new(shapes)));
+        }
+    }
+
+    /// Whether bodies of this plan share a shape.
+    pub fn shares_code_shapes(&self) -> bool {
+        self.code.shapes().is_some()
+    }
+
+    /// The bytes of bytecode that the plan stores.
+    pub fn code_stored_len(&self) -> usize {
+        self.code.stored().len() + self.code.shapes().map_or(0, <[u8]>::len)
     }
 
     /// Read the entire pool without retaining a flat copy or warming the page cache.
@@ -246,20 +377,15 @@ impl Plan {
 
     /// Payload, offsets, cached bytes and any contiguous copy retained by the pool.
     pub fn code_owned_bytes(&self) -> usize {
-        match &self.code.0 {
-            Storage::Flat(Cow::Borrowed(_)) => 0,
-            Storage::Flat(Cow::Owned(bytes)) => bytes.len(),
-            #[cfg(not(exact_flat_code))]
-            Storage::Paged(pages) => pages.data().owned_bytes(),
-        }
+        self.code.owned_bytes()
     }
 
-    /// Whether the bytecode uses compressed pages.
+    /// Whether the pool is read in parts: from compressed pages or shared shapes.
     pub fn is_code_paged(&self) -> bool {
         match &self.code.0 {
             Storage::Flat(_) => false,
             #[cfg(not(exact_flat_code))]
-            Storage::Paged(_) => true,
+            _ => true,
         }
     }
 
@@ -269,15 +395,19 @@ impl Plan {
             Storage::Flat(_) => false,
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.data().is_materialized(),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(shapes) => shapes.is_materialized(),
         }
     }
 
     /// Number of decompressed pages held for reuse.
     pub fn code_cache_pages(&self) -> usize {
-        match &self.code.0 {
+        match &self.code.stored().0 {
             Storage::Flat(_) => 0,
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.data().cached_pages(),
+            #[cfg(exact_code_shapes)]
+            Storage::Shaped(_) => unreachable!("stored pools share nothing"),
         }
     }
 }

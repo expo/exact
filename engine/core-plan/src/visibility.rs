@@ -77,6 +77,16 @@ pub fn fade(p: &Plan, b: &BindingsRow) -> Option<f64> {
 }
 
 #[cfg(not(exact_core_no_std))]
+pub fn has_hidden_stop(p: &Plan, b: &BindingsRow) -> bool {
+    track(p, b).is_some_and(|a| {
+        a.keyframes
+            .0
+            .iter()
+            .any(|frame| shows(frame) == Some(false))
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
 pub(crate) fn track(p: &Plan, b: &BindingsRow) -> Option<exact_motion::Animation> {
     use exact_motion::{Direction, Easing, FillMode, Property};
     if !cfg!(exact_visibility_keyframes) || !b.is_style(StyleId::Animation) {
@@ -173,7 +183,7 @@ pub(crate) fn changing_panel(p: &Plan, node: &NodesRow) -> Option<BindingsRow> {
 }
 
 pub fn has_changing_panel(p: &Plan) -> bool {
-    p.nodes.iter().any(|n| changing_panel(p, &n).is_some())
+    fades(p) || p.nodes.iter().any(|n| changing_panel(p, &n).is_some())
 }
 
 /// A hidden layer keeps the transform from which its next transition starts.
