@@ -39,7 +39,7 @@ pub(crate) fn inputs(
     product: Product,
     app_dir: &Path,
 ) -> Result<Option<Delivery>> {
-    let path = app_dir.join("delivery.json");
+    let path = contract::delivery_file(app_dir);
     if matches!(product, Product::Reference) || !path.is_file() {
         return Ok(None);
     }
@@ -126,7 +126,7 @@ pub fn stage_assets(app: &Path, stage: &Path) -> Result<()> {
 /// `stage` holds the APK's `assets`, `lib` and `dex`. `facts` has the build's `name=value`
 /// answers, one per line, and `modules` the sources it generated for the app's modules.
 pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) -> Result<()> {
-    let source = app.join("delivery.json");
+    let source = contract::delivery_file(app);
     let assets = &stage.join("assets");
     let facts = io(fs::read_to_string(facts), "read the build's facts")?;
     let mut facts: BTreeMap<&str, &str> = facts.lines().filter_map(|l| l.split_once('=')).collect();
@@ -153,6 +153,7 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
         ));
     }
     let mut bootstrap = read(&source)?;
+    contract::check_delivery_domain(app, &bootstrap.domain)?;
     if bootstrap.target != "android-arm64" {
         return Err(format!(
             "{} is for {:?}. Sign one with target \"android-arm64\" for this APK.",

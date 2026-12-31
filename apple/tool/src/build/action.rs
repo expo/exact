@@ -88,7 +88,7 @@ impl EmbeddedSwift {
     pub fn check_inputs(app: &Path, plan: &exact_plan::Plan) -> std::result::Result<(), String> {
         let unsupported = [
             app_code::file(app).map(|_| "app.rs"),
-            app.join("delivery.json")
+            contract::delivery_file(app)
                 .is_file()
                 .then_some("delivery.json"),
             exact_apple_stamp::vectors::needed(plan).then_some("svg or template images"),

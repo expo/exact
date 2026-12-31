@@ -170,11 +170,12 @@ pub use contract_types::strings::Strings;
 pub use exact_data_seam::DataSource;
 pub use image_sources::{needs_network_source, uses_image_data};
 pub use manifest::{
-    admit_external_paths, external_paths, separate_routes, shared_urls_refusal, web_auth, Activity,
-    AlternateIcon, AuthManifest, CapturedManifest, CarAppService, Configuration, EntityKind,
-    EventStream, LauncherIcons, LiveUpdate, Manifest, Parameter, ResolvedStream, StreamRefusal,
-    TooltipPlacement, TooltipSettings, WatchEntry, WebAuth, Widget, RELEASED_ICONS, WEB_FIX,
-    WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
+    admit_external_paths, apply_variant, check_delivery_domain, delivery_file, external_paths,
+    for_variant, separate_routes, shared_urls_refusal, variant, web_auth, Activity, AlternateIcon,
+    AuthManifest, CapturedManifest, CarAppService, Configuration, EntityKind, EventStream,
+    LauncherIcons, LiveUpdate, Manifest, Parameter, ResolvedStream, StreamRefusal,
+    TooltipPlacement, TooltipSettings, WatchEntry, WebAuth, Widget, RELEASED_ICONS, VARIANT,
+    WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
     binding_declarations, by_message, cache_only_image, compile_path_mapped_inline,

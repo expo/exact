@@ -314,7 +314,7 @@ fn classify_compiled(
             native_views,
             &mut reasons,
         );
-        if req.app_dir.join("delivery.json").is_file() {
+        if contract::delivery_file(&req.app_dir).is_file() {
             push(
                 &mut reasons,
                 "ota_store_requires_native_binary",

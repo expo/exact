@@ -134,7 +134,10 @@ pub fn run(args: &[String], cwd: &Path) -> Envelope {
     let started = Instant::now();
     match parse::parse(&grammar(), args, cwd) {
         Ok((op, request)) => {
-            let outcome = (op.handler)(&request);
+            let outcome = match undeclared_variant(op, &request) {
+                Some(refusal) => Outcome::refused(vec![refusal]),
+                None => (op.handler)(&request),
+            };
             let strict = request.flag("strict");
             let host = request.host;
             let input = op.receipt_input(&request);
@@ -155,6 +158,45 @@ pub fn run(args: &[String], cwd: &Path) -> Envelope {
             )
         }
     }
+}
+
+/// Without this, an app that declares no `variants` would be built as the released one.
+fn undeclared_variant(op: &spec::OpSpec, request: &exact_op::Request) -> Option<Diagnostic> {
+    if !op.args.iter().any(|arg| arg.name == "variant") {
+        return None;
+    }
+    let chosen = contract::variant();
+    let name = request.string("variant").or(chosen.as_deref())?;
+    let start = request.cwd.join(request.target.as_deref().unwrap_or("."));
+    let file = start.ancestors().map(|dir| dir.join("app.json"));
+    let json = file
+        .filter_map(|path| std::fs::read(path).ok())
+        .next()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let declared = json.as_ref().map(|json| &json["variants"]);
+    if declared.is_some_and(|variants| variants.get(name).is_some()) {
+        return None;
+    }
+    let names = declared.and_then(Value::as_object);
+    let names: Vec<_> = names.into_iter().flat_map(|all| all.keys()).collect();
+    let expected = if names.is_empty() {
+        "a name in `variants` of app.json, which declares none".to_owned()
+    } else {
+        format!("one of {names:?}")
+    };
+    Some(
+        Diagnostic::new(
+            ids::CLI_ARGUMENT_MALFORMED,
+            format!("app.json declares no variant `{name}`"),
+        )
+        .lost("The command did not start.")
+        .expected(expected)
+        .fix(Fix::command(
+            "Read how to declare a variant",
+            Applicability::None,
+            ["exact", "help", op.verb],
+        )),
+    )
 }
 
 /// A source location fit to print: a path inside the workspace as it is, and

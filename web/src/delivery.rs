@@ -35,7 +35,7 @@ pub(crate) fn prepare_for_build(
 /// (including `exact_trust::verify_root_self_signature`), returning canonical JSON bytes
 /// if and only if the app opted in.
 pub(crate) fn prepare(app_dir: &Path) -> Result<Option<Vec<u8>>, Box<Diagnostic>> {
-    let config_path = app_dir.join("delivery.json");
+    let config_path = contract::delivery_file(app_dir);
     if !config_path.is_file() {
         return Ok(None);
     }
@@ -51,6 +51,13 @@ pub(crate) fn prepare(app_dir: &Path) -> Result<Option<Vec<u8>>, Box<Diagnostic>
             IO,
             format!("Invalid delivery.json: {e}"),
             "Fix delivery.json fields or signed root_text (exact-trust-v1:root)",
+        ))
+    })?;
+    contract::check_delivery_domain(app_dir, &cfg.domain).map_err(|e| {
+        Box::new(refusal(
+            IO,
+            e,
+            "Sign a root with the id of the variant as its domain",
         ))
     })?;
     let canonical = serde_json::to_vec(&cfg).map_err(|e| {

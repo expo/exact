@@ -1158,14 +1158,18 @@ const BUILD_NUMBER: &str =
 fn check_options(r: &Request) -> Result<(), String> {
     if r.string("profile").unwrap_or("direct") != "direct"
         || r.args.iter().any(|(&k, v)| {
-            v.is_some() && !matches!(k, "profile" | "out" | "version" | "build-number")
+            v.is_some()
+                && !matches!(
+                    k,
+                    "profile" | "out" | "variant" | "version" | "build-number"
+                )
         })
         || ["allow-unpinned-host-pack", "export-host-pack", "dmg"]
             .iter()
             .any(|key| r.flag(key))
     {
         return Err(
-            "Linux accepts direct builds with --out, --plan, --release, --unsigned, --version and --build-number"
+            "Linux accepts direct builds with --out, --plan, --release, --unsigned, --variant, --version and --build-number"
                 .into(),
         );
     }

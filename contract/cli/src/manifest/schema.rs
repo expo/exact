@@ -233,7 +233,15 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
         "/start_url",
         "/host/ios/localNetworking",
     ];
-    for at in texts.map(String::from).into_iter().chain(shortcuts) {
+    let variants = value["variants"].as_object();
+    let variants = variants.into_iter().flat_map(|names| names.keys());
+    let variants = variants.map(|name| format!("/variants/{}/name", segment(name)));
+    for at in texts
+        .map(String::from)
+        .into_iter()
+        .chain(shortcuts)
+        .chain(variants)
+    {
         let text = value.pointer(&at).and_then(Value::as_str);
         if let Some(c) = text.and_then(|text| text.chars().find(outside_xml)) {
             let message = format!(

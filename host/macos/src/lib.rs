@@ -285,8 +285,9 @@ impl MacosAppConfig {
     }
 
     fn parse_manifest(text: &str, fallback_slug: &str) -> Result<Self, MacosAdmissionRefusal> {
-        let value = serde_json::from_str(text)
+        let mut value = serde_json::from_str(text)
             .map_err(|e| admit::keyed("host.macos.manifest", format!("parse app.json: {e}")))?;
+        contract::apply_variant(&mut value).map_err(|e| admit::keyed("host.macos.manifest", e))?;
         Self::from_value(&value, fallback_slug)
     }
 

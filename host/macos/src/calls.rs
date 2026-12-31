@@ -133,7 +133,7 @@ pub(crate) fn compile_mapped(
         }
         reject_if!(origin || config.store =>
             format!("Use {file} in a standalone app without collections and without host.macos.store.").into());
-        reject_if!(dir.join("delivery.json").exists() =>
+        reject_if!(contract::delivery_file(dir).exists() =>
             format!("An app with {file} takes no signed updates yet. Remove delivery.json.").into());
         let own: Vec<String> = app_code::check_all_sources(dir, &all_sources)?
             .into_iter()

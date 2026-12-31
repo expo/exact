@@ -252,11 +252,7 @@ pub(crate) const UNNAMED: &str = "local.exact.app";
 
 /// Read the app's identity and window from `app.json`.
 pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
-    let json = match std::fs::read(root.join("app.json")) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("app.json: {e}"))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Null,
-        Err(e) => return Err(format!("app.json: {e}")),
-    };
+    let json = exact_linux_api::manifest(root)?;
     let declared = json["app"]["id"].as_str();
     if !json.is_null() && declared.is_none() {
         return Err("set app.id in app.json to a unique dotted id".into());

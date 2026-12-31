@@ -746,8 +746,9 @@ fn authored_id(app: &Path) -> Result<Option<String>, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    let json: serde_json::Value =
+    let mut json: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    contract::apply_variant(&mut json)?;
     let id = json.pointer("/app/id").and_then(serde_json::Value::as_str);
     Ok(id.filter(|id| !id.is_empty()).map(str::to_owned))
 }

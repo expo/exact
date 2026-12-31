@@ -617,8 +617,7 @@ pub fn build(request: &Request) -> Outcome {
         };
         sign::ios_output(request, sdk)
     } else {
-        let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
-        request.cwd.join(request.string("out").unwrap_or(&default))
+        output(request, request.host.unwrap_or("web"))
     };
     // The Apple build writes its property list last: a bundle without one was never finished.
     let built = |p: &PathBuf| match p.extension() {
@@ -634,6 +633,12 @@ pub fn build(request: &Request) -> Outcome {
     let warning = old.map(|p| Diagnostic::new(ids::CHECK_WARNING, note(p)));
     outcome.findings.extend(warning);
     outcome
+}
+
+/// Where a build for `host` goes. A variant has a folder of its own.
+fn output(request: &Request, host: &str) -> PathBuf {
+    let default = format!(".exact/build/{}", contract::for_variant(host));
+    request.cwd.join(request.string("out").unwrap_or(&default))
 }
 
 /// Plan the same standalone link that the build will use. Only the build
@@ -711,6 +716,9 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
         return usage("--link-resources requires android --host-pack STAGE.");
     }
     let release = request.flag("release");
+    if contract::variant().is_some() && request.string("store-input").is_some() {
+        return usage("A build from --store-input has the identity of its approved input. Leave out --variant and unset EXACT_VARIANT.");
+    }
     let manifest = contract::Manifest::read_diagnostics(&request.cwd);
     if host_str == "android" {
         let configured = match manifest
@@ -1038,7 +1046,7 @@ fn package_refusal(
 
 /// Why `delivery.sh` leaves the app's `delivery.json` out of an APK.
 fn no_android_updates(app: &Path) -> Option<String> {
-    let bytes = std::fs::read(app.join("delivery.json")).ok()?;
+    let bytes = std::fs::read(contract::delivery_file(app)).ok()?;
     let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
     match file["target"].as_str() {
         Some(target) if target != "android-arm64" => {
@@ -1251,7 +1259,7 @@ fn build_android(
         let explicit = request.string("host-pack").is_some();
         android::prepare(app, root, explicit, request.flag("link-resources"))?
     };
-    let out = app.join(request.string("out").unwrap_or(".exact/build/android"));
+    let out = output(request, "android");
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let staged = tempfile::tempdir_in(&out).map_err(|e| e.to_string())?;
     let apk = staged.path().join("app.apk");
@@ -1383,9 +1391,7 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
     let profile = profile.as_str();
     let options = exact_static_web::Build {
         app: request.cwd.clone(),
-        out: request
-            .cwd
-            .join(request.string("out").unwrap_or(".exact/build/web")),
+        out: output(request, "web"),
         development: !release,
         fragment: None,
     };

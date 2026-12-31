@@ -317,7 +317,7 @@ pub(super) fn prepare(
     configuration.widget_values = widget_values;
     configuration.live_queries = queries.is_some();
     if let Host::Standalone { ibex_carrier, .. } = host {
-        configuration.delivery_check = app.join("delivery.json").is_file();
+        configuration.delivery_check = contract::delivery_file(app).is_file();
         configuration.update_script = ibex_carrier && configuration.delivery_check;
     }
     let shim = Shim::write(app, out, host, selected.has_undrawn, queries)?;

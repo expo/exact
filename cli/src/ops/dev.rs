@@ -419,10 +419,16 @@ pub(crate) fn dev_cache(app: &Path, host: &str) -> PathBuf {
             && root.join("cli/tables/operations.toml").is_file()
         {
             let relative = app.strip_prefix(root).unwrap();
-            return root.join("target").join(host).join(relative).join("host");
+            let own = contract::variant().unwrap_or_default();
+            return root
+                .join("target")
+                .join(host)
+                .join(relative)
+                .join(own)
+                .join("host");
         }
     }
-    app.join(".exact").join(host)
+    app.join(".exact").join(contract::for_variant(host))
 }
 
 fn run_id() -> String {
@@ -1335,7 +1341,10 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
                 ));
         }
     };
-    let output = format!(".exact/build/ios/simulator/{bundle}");
+    let output = format!(
+        ".exact/build/{}/simulator/{bundle}",
+        contract::for_variant("ios")
+    );
     let mut guidance = String::from(
         "The prebuilt iOS development host cannot load this provider. With Xcode and one booted simulator, run these commands in order from the app directory.",
     );
@@ -1362,7 +1371,8 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
 }
 
 fn stamped_bundle_id(app: &Path) -> Option<String> {
-    let value: Value = serde_json::from_slice(&fs::read(app.join("app.json")).ok()?).ok()?;
+    let mut value: Value = serde_json::from_slice(&fs::read(app.join("app.json")).ok()?).ok()?;
+    contract::apply_variant(&mut value).ok()?;
     let id = value
         .pointer("/app/id")
         .or_else(|| value.get("id"))?
