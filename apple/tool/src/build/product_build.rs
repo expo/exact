@@ -900,9 +900,6 @@ pub(super) fn link(
                 false,
                 hooks.state_only_scene,
             );
-            if hooks.resizable_split() || hooks.hides_panes() {
-                selected.emit_split_width(&mut header, &mut registry);
-            }
         }
         sources.swift(
             flags.authored_inert && !hooks.accessibility,
@@ -926,6 +923,13 @@ pub(super) fn link(
             None => format!("exact_session_create{style}"),
         };
         let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
+        if hooks.resizable_split() || hooks.hides_panes() {
+            if let Some(prefix) =
+                origin_prefix.or_else(|| captured_inputs.map(CapturedInputs::prefix))
+            {
+                CapturedInputs::emit_split_width(prefix, &mut header, &mut registry);
+            }
+        }
         if let Some(prefix) = origin_prefix {
             let host = origin::HostCalls::of(
                 native_input,

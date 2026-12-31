@@ -1419,3 +1419,58 @@ fn a_local_app_that_can_open_another_window_shares_its_origin() {
         assert!(links("OriginRecord.swift") && !links("WindowHost.swift"));
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn collection_delivery_lasts_until_the_last_scene_leaves() {
+    use super::swift_hooks::{DeliveryHooks, SwiftHooks};
+    let mut hooks = String::new();
+    SwiftHooks {
+        local_collection: true,
+        account_windows: true,
+        delivery: DeliveryHooks::Origin,
+        ..Default::default()
+    }
+    .emit(&mut hooks);
+    let body = super::swift_hooks::SCENE_DELIVERY_HOOKS;
+    assert!(hooks.contains(body));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Delivery.swift");
+    let probe = r#"
+class OriginStartup { var host: DeliveryHost? }
+typealias SessionView = OriginStartup
+class OriginScenes: OriginStartup {
+  static let scenes = OriginScenes()
+  static func shared() -> OriginScenes { scenes }
+}
+class DeliveryHost {
+  var closed = false
+  static func originPlanPath(attachedTo owner: OriginStartup) -> String? {
+    owner.host = DeliveryHost()
+    return "plan"
+  }
+  static func attached(to owner: OriginStartup) -> DeliveryHost? { owner.host }
+  static func attach(_ host: DeliveryHost?, to owner: OriginStartup) { owner.host = host }
+  static func detach(from owner: OriginStartup) {
+    owner.host?.closed = true
+    owner.host = nil
+  }
+}
+MainActor.assumeIsolated {
+  let scenes = OriginScenes.shared()
+  let a = SessionView(), b = SessionView()
+  precondition(originDeliveryPlan(scenes) == "plan")
+  let host = scenes.host!
+  transferOriginDelivery(a, to: a)
+  transferOriginDelivery(b, to: b)
+  precondition(a.host === host && b.host === host)
+  releaseCollectionDelivery(a)
+  precondition(a.host == nil && b.host === host && scenes.host === host && !host.closed)
+  releaseCollectionDelivery(b)
+  closeCollectionDelivery(scenes)
+  precondition(b.host == nil && scenes.host == nil && host.closed)
+}
+"#;
+    std::fs::write(&path, format!("{body}\n{probe}")).unwrap();
+    crate::run("xcrun", &["swift".into(), path.display().to_string()]).unwrap();
+}

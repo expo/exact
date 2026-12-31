@@ -656,12 +656,14 @@ pub fn origin_session_links(header: &mut String, swift: &mut String, clock: bool
 
 pub(super) fn navigation(header: &mut String, registry: &mut String, windows: bool) {
     header.push_str("bool exact_origin_view_back(void *);\n\
+        int32_t exact_origin_view_attach_inspector(void *, uint64_t, ExactContentOwnerId, bool);\n\
         bool exact_origin_view_traverse(void *, ExactSceneAcknowledgement, uint32_t, uint64_t, uint64_t);\n\
         bool exact_origin_view_dismiss_modal(void *, uint64_t, uint32_t);\n\
         int32_t exact_origin_view_set_modal_bounds(void *, uint32_t, float, float);\n\
         const uint8_t *exact_origin_view_url(void *, size_t *);\n");
     for entry in [
         "back",
+        "attach_inspector",
         "traverse",
         "dismiss_modal",
         "set_modal_bounds",

@@ -67,8 +67,10 @@ import UIKit
   func run(_ first: LocalScene) async throws {
     try await wait("first read") { ids(first).contains("add") }
     let launch = stringBytes { exact_session_url(first.mounted!.session!, $0) }
+    guard launch == "/note" else {
+      throw Failure(reason: "launch " + launch)
+    }
     if !UIApplication.shared.supportsMultipleScenes {
-      guard launch == "/note" else { throw Failure(reason: "launch " + launch) }
       try press(first, "new")
       try await wait("open in place") {
         stringBytes { exact_session_url(first.mounted!.session!, $0) } == "/"
@@ -77,9 +79,7 @@ import UIKit
     }
     let acceptsNew = first.window!.windowScene!.activationConditions
       .canActivateForTargetContentIdentifierPredicate.evaluate(with: "exact.window.open new")
-    guard launch == "/note", !acceptsNew else {
-      throw Failure(reason: "launch \(launch), accepts new \(acceptsNew)")
-    }
+    if acceptsNew { throw Failure(reason: "existing scene accepts a new window request") }
     try press(first, "new")
     func other() -> LocalScene? {
       UIApplication.shared.connectedScenes.compactMap { $0.delegate as? LocalScene }
@@ -152,5 +152,15 @@ import UIKit
     let returning = reopen()
     defer { returning.sceneDidDisconnect(windowScene) }
     try await wait("reopened store") { rows(returning) == expected }
+
+    // A late history gesture and dismissal cannot move a newly opened window.
+    let raw = returning.mounted!.session!
+    guard exact_session_set_split_width(raw, 1, 360) >= 0,
+      exact_session_set_modal_bounds(raw, 1, -1, 200) == -1,
+      exact_session_set_modal_bounds(raw, 0, 0, 0) == 0,
+      exact_session_traverse(raw, ExactSceneAcknowledgement(), 1, 42, 41),
+      exact_session_dismiss_modal(raw, 42, 1), exact_session_run(raw),
+      stringBytes({ exact_session_url(raw, $0) }) == "/"
+    else { throw Failure(reason: "stale navigation after reopen") }
   }
 }

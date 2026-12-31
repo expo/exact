@@ -560,6 +560,11 @@ entry!(exact_origin_view_url(s, len: *mut usize) -> *const u8 {
 });
 
 #[cfg(target_os = "ios")]
+entry!(exact_origin_view_attach_inspector(s, visit: u64, owner: exact_apple_session::ContentOwnerId, attached: bool) -> i32 {
+    s.report_layout(|engine| engine.attach_inspector(visit, owner, attached))
+});
+
+#[cfg(target_os = "ios")]
 entry!(exact_origin_view_traverse(s, shown: Acknowledgement, outlet: u32, source: u64, destination: u64) -> bool {
     s.navigate(Event::Traverse { shown, outlet, source, destination })
 });

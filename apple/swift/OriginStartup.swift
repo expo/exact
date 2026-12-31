@@ -84,7 +84,7 @@ class OriginStartup: UIViewController, UIWindowSceneDelegate {
       let shortcut = openingShortcut(self, takeOriginLink(self) ?? "")
       let record = takeOriginRecord(self)
       if !shortcut.isEmpty {
-        mounted.open(shortcut)
+        mounted.open(shortcut, launching: true)
       } else if record.map(mounted.restoreWindowActivity) != true {
         mounted.take()
       }

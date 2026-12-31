@@ -450,14 +450,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 [include_str!("../../../delivery/swift/ScriptCheck.swift")];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin && !self.account_windows => [ORIGIN_DELIVERY_HOOKS];
-            self.delivery == DeliveryHooks::Origin && self.account_windows => [r#"
-func originDeliveryPlan(_ startup: OriginStartup) -> String? { DeliveryHost.originPlanPath(attachedTo: startup) }
-@MainActor func transferOriginDelivery(_: OriginStartup, to view: SessionView) {
-  DeliveryHost.attach(DeliveryHost.attached(to: OriginScenes.shared()), to: view)
-}
-func releaseCollectionDelivery(_ view: SessionView) { DeliveryHost.attach(nil, to: view) }
-func closeCollectionDelivery(_ scenes: OriginScenes) { DeliveryHost.detach(from: scenes) }
-"#];
+            self.delivery == DeliveryHooks::Origin && self.account_windows => [SCENE_DELIVERY_HOOKS];
             matches!(self.delivery, DeliveryHooks::Account { .. }) => [account_delivery_hooks()];
             self.delivery != DeliveryHooks::None && self.vectors => [PLAN_FILE_HOOKS];
         }

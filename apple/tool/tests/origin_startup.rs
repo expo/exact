@@ -674,8 +674,8 @@ fn local_notebook_scenes() -> Result<()> {
         .replace(
             "component Notebook:",
             r#"routes nav:
-  library "/"
-  note "/note"
+  library "/" split Library width=320 minPane=240 maxPane=440:
+    note "/note" Detail
 component Notebook:
   state collapsed = false restore
   action collapse:
@@ -693,7 +693,15 @@ component Notebook:
       button "Edit B" press=typeTitle("BB") testId="bb"
       button "Collapse" press=collapse testId="collapse"
       text opened testId=`selected-${opened}-${collapsed ? "closed" : "open"}`"#,
-        );
+        )
+        + r#"
+component Library:
+  view:
+    text "Library"
+component Detail:
+  view:
+    text "Note"
+"#;
     let path = app.path().join("app.contract");
     fs::write(&path, source)?;
     let product = exact_apple_tool::build::build_app_from(RELEASE, "notebook-scenes", &path)?;
