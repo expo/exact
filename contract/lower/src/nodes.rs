@@ -299,7 +299,10 @@ impl Lowerer<'_> {
         let undrawn;
         let attrs = if drawn {
             let said: Vec<_> = class.iter().chain(attrs).collect();
-            sheet.splice(0..0, crate::drawn::button(&said, *span));
+            sheet.splice(
+                0..0,
+                crate::drawn::button(&said, self.row_depth == 1, *span),
+            );
             let face = |a: &Attr| crate::drawn::FACE.contains(&&*a.name);
             expanded
                 .iter_mut()
