@@ -11,7 +11,7 @@ use exact_js_api::direct::{DirectFunction, DirectParam, DirectReturn, MAX_DIRECT
 const HELP: &str = "app.blood names its sources in a line starting with `pub const EXACT_SOURCES: str = \"notes, addNote\"` (or `pub const EXACT_DIRECT: str = \"total\"` for direct functions).";
 
 /// Optional callback/lifecycle hooks declared in `app.blood`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BloodHooks {
     pub has_app_init_rt: bool,
     pub has_on_http: bool,
@@ -28,6 +28,8 @@ pub(crate) struct BloodHooks {
     pub has_on_platform: bool,
     pub has_on_stream_demand: bool,
     pub has_on_wake: bool,
+    /// Author `pub extern service <Name>` declarations in `app.blood` / sibling files.
+    pub extern_services: Vec<String>,
 }
 
 /// Scans `app.blood` for optional callback hooks at column 0.
@@ -70,6 +72,15 @@ pub(crate) fn scan_blood_hooks(text: &str) -> BloodHooks {
             h.has_on_stream_demand = true;
         } else if l.starts_with("pub fn on_wake(") {
             h.has_on_wake = true;
+        } else if let Some(rest) = l.strip_prefix("pub extern service ") {
+            let name = rest
+                .trim_start()
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("");
+            if !name.is_empty() && !h.extern_services.iter().any(|s| s == name) {
+                h.extern_services.push(name.to_owned());
+            }
         }
     }
     h

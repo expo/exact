@@ -29,7 +29,7 @@ pub(crate) fn generate_blood_files(
     plans: &ContractPlans,
     export: &ExportDecl,
     direct: &AppDirectSurface,
-    hooks: BloodHooks,
+    hooks: &BloodHooks,
     pkgs_c: &str,
 ) -> Result<GeneratedBlood, String> {
     let ir = crate::ir::build(plans, export, direct)?;
@@ -938,7 +938,12 @@ fn emit_source_answer(out: &mut String, s: &SourceIr) {
     }
 }
 
-fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> String {
+fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: &BloodHooks) -> String {
+    let mut services = vec!["exact.Host".to_owned()];
+    for svc in &hooks.extern_services {
+        services.push(format!("app.{svc}"));
+    }
+    let provide_list = services.join(", ");
     let mut out = String::from(
         "// Generated Exact entry for app.blood (LLP 1279 D1, D6). Do not edit.\n\
          namespace exact_entry\n\n",
@@ -960,7 +965,7 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
             out,
             "@export(\"exact_blood_entry_open\")\n\
              pub fn exact_blood_entry_open(rt: u64) -> u64 {{\n\
-             \x20   provide {{ exact.Host }} {{\n\
+             \x20   provide {{ {provide_list} }} {{\n\
              {init_stmt}\n\
              \x20       match std.hot.try_box_new_shared(move inst) {{\n\
              \x20           .Ok(h) => h,\n\
@@ -975,8 +980,9 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         );
 
         let mut tmp = 0;
-        out.push_str(
-            "fn dispatch_inner(mut inst: app.App, call: exact.Call, source: str, data: [u8], views: [u64]) -> bool needs { exact.Host } {\n",
+        let _ = writeln!(
+            out,
+            "fn dispatch_inner(mut inst: app.App, call: exact.Call, source: str, data: [u8], views: [u64]) -> bool needs {{ {provide_list} }} {{"
         );
         for s in ir.sources.iter().filter(|s| s.exported && s.active) {
             let fn_name = bld_ident(&s.name);
@@ -1034,22 +1040,23 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         }
         out.push_str("    false\n}\n\n");
 
-        out.push_str(
+        let _ = writeln!(
+            out,
             "@export(\"exact_blood_entry_dispatch\")\n\
-             pub fn exact_blood_entry_dispatch(box_h: u64, call_h: u64, source: [u8], data: [u8], views: [u64]) -> bool {\n\
-             \x20   provide { exact.Host } {\n\
-             \x20       let s = try { std.text.from_utf8_slice(source)? } catch { _ => return false }\n\
-             \x20       match std.hot.try_with_box_mut<app.App, bool>(box_h, |mut inst: app.App| {\n\
-             \x20           dispatch_inner(mut inst, exact.Call { raw: call_h }, s, data, views)\n\
-             \x20       }) {\n\
+             pub fn exact_blood_entry_dispatch(box_h: u64, call_h: u64, source: [u8], data: [u8], views: [u64]) -> bool {{\n\
+             \x20   provide {{ {provide_list} }} {{\n\
+             \x20       let s = try {{ std.text.from_utf8_slice(source)? }} catch {{ _ => return false }}\n\
+             \x20       match std.hot.try_with_box_mut<app.App, bool>(box_h, |mut inst: app.App| {{\n\
+             \x20           dispatch_inner(mut inst, exact.Call {{ raw: call_h }}, s, data, views)\n\
+             \x20       }}) {{\n\
              \x20           .Some(handled) => handled,\n\
              \x20           .None => false,\n\
-             \x20       }\n\
-             \x20   }\n\
-             }\n\n\
+             \x20       }}\n\
+             \x20   }}\n\
+             }}\n\n\
              @export(\"exact_blood_entry_http\")\n\
-             pub fn exact_blood_entry_http(box_h: u64, call_h: u64, tag: u64, ctx: u64, rep_h: u64, status: u32, ok: bool) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_http(box_h: u64, call_h: u64, tag: u64, ctx: u64, rep_h: u64, status: u32, ok: bool) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_http {
             out.push_str(
@@ -1060,11 +1067,12 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         } else {
             out.push_str("        let _ = (box_h, call_h, tag, ctx, rep_h, status, ok)\n");
         }
-        out.push_str(
-            "    }\n}\n\n\
+        let _ = writeln!(
+            out,
+            "    }}\n}}\n\n\
              @export(\"exact_blood_entry_drop\")\n\
-             pub fn exact_blood_entry_drop(box_h: u64, tag: u64, ctx: u64) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_drop(box_h: u64, tag: u64, ctx: u64) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_drop {
             out.push_str(
@@ -1078,10 +1086,11 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         out.push_str("    }\n}\n\n");
 
         // Optional service / timer / life / streaming / transfer / ws / package / platform hooks.
-        out.push_str(
+        let _ = writeln!(
+            out,
             "@export(\"exact_blood_entry_timer\")\n\
-             pub fn exact_blood_entry_timer(box_h: u64, call_h: u64, tid: u64, tag: u64, ctx: u64) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_timer(box_h: u64, call_h: u64, tid: u64, tag: u64, ctx: u64) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_timer {
             out.push_str(
@@ -1092,11 +1101,12 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         } else {
             out.push_str("        let _ = (box_h, call_h, tid, tag, ctx)\n");
         }
-        out.push_str(
-            "    }\n}\n\n\
+        let _ = writeln!(
+            out,
+            "    }}\n}}\n\n\
              @export(\"exact_blood_entry_life\")\n\
-             pub fn exact_blood_entry_life(box_h: u64, rt_h: u64, kind: u32, task_id: u64, tag: u64, ctx: u64) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_life(box_h: u64, rt_h: u64, kind: u32, task_id: u64, tag: u64, ctx: u64) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_life {
             out.push_str(
@@ -1107,11 +1117,12 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         } else {
             out.push_str("        let _ = (box_h, rt_h, kind, task_id, tag, ctx)\n");
         }
-        out.push_str(
-            "    }\n}\n\n\
+        let _ = writeln!(
+            out,
+            "    }}\n}}\n\n\
              @export(\"exact_blood_entry_service\")\n\
-             pub fn exact_blood_entry_service(box_h: u64, call_h: u64, tag: u64, ctx: u64, rep_h: u64, task_id: u64, remaining_ms: u64, ok: bool, has_data: bool, has_remaining_ms: bool) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_service(box_h: u64, call_h: u64, tag: u64, ctx: u64, rep_h: u64, task_id: u64, remaining_ms: u64, ok: bool, has_data: bool, has_remaining_ms: bool) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_service {
             out.push_str(
@@ -1122,11 +1133,12 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         } else {
             out.push_str("        let _ = (box_h, call_h, tag, ctx, rep_h, task_id, remaining_ms, ok, has_data, has_remaining_ms)\n");
         }
-        out.push_str(
-            "    }\n}\n\n\
+        let _ = writeln!(
+            out,
+            "    }}\n}}\n\n\
              @export(\"exact_blood_entry_http_stream\")\n\
-             pub fn exact_blood_entry_http_stream(box_h: u64, call_h: u64, req_id: u64, kind: u32, flags: u32, handle: u64, a: u64, b: u64, tag: u64, ctx: u64) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_http_stream(box_h: u64, call_h: u64, req_id: u64, kind: u32, flags: u32, handle: u64, a: u64, b: u64, tag: u64, ctx: u64) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_http_stream {
             out.push_str(
@@ -1139,11 +1151,12 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
                 "        let _ = (box_h, call_h, req_id, kind, flags, handle, a, b, tag, ctx)\n",
             );
         }
-        out.push_str(
-            "    }\n}\n\n\
+        let _ = writeln!(
+            out,
+            "    }}\n}}\n\n\
              @export(\"exact_blood_entry_transfer\")\n\
-             pub fn exact_blood_entry_transfer(box_h: u64, call_h: u64, tag: u64, ctx: u64, kind: u32, handle: u64, ok: bool) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_transfer(box_h: u64, call_h: u64, tag: u64, ctx: u64, kind: u32, handle: u64, ok: bool) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_transfer {
             out.push_str(
@@ -1154,11 +1167,12 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         } else {
             out.push_str("        let _ = (box_h, call_h, tag, ctx, kind, handle, ok)\n");
         }
-        out.push_str(
-            "    }\n}\n\n\
+        let _ = writeln!(
+            out,
+            "    }}\n}}\n\n\
              @export(\"exact_blood_entry_ws\")\n\
-             pub fn exact_blood_entry_ws(box_h: u64, rt_h: u64, sock_id: u64, kind: u32, code: u32, handle: u64, tag: u64, ctx: u64) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_ws(box_h: u64, rt_h: u64, sock_id: u64, kind: u32, code: u32, handle: u64, tag: u64, ctx: u64) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_ws {
             out.push_str(
@@ -1169,11 +1183,12 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         } else {
             out.push_str("        let _ = (box_h, rt_h, sock_id, kind, code, handle, tag, ctx)\n");
         }
-        out.push_str(
-            "    }\n}\n\n\
+        let _ = writeln!(
+            out,
+            "    }}\n}}\n\n\
              @export(\"exact_blood_entry_package\")\n\
-             pub fn exact_blood_entry_package(box_h: u64, rt_h: u64, call_h: u64, tag: u64, ctx: u64, ev_kind: u32, rep_h: u64, ok: bool) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_package(box_h: u64, rt_h: u64, call_h: u64, tag: u64, ctx: u64, ev_kind: u32, rep_h: u64, ok: bool) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_package {
             out.push_str(
@@ -1184,11 +1199,12 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         } else {
             out.push_str("        let _ = (box_h, rt_h, call_h, tag, ctx, ev_kind, rep_h, ok)\n");
         }
-        out.push_str(
-            "    }\n}\n\n\
+        let _ = writeln!(
+            out,
+            "    }}\n}}\n\n\
              @export(\"exact_blood_entry_file_change\")\n\
-             pub fn exact_blood_entry_file_change(box_h: u64, rt_h: u64, watch_id: u64, change_kind: u32, path_bytes: [u8], tag: u64, ctx: u64) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_file_change(box_h: u64, rt_h: u64, watch_id: u64, change_kind: u32, path_bytes: [u8], tag: u64, ctx: u64) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_file_change {
             out.push_str(
@@ -1202,16 +1218,17 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
                 "        let _ = (box_h, rt_h, watch_id, change_kind, path_bytes, tag, ctx)\n",
             );
         }
-        out.push_str(
-            "    }\n}\n\n\
+        let _ = writeln!(
+            out,
+            "    }}\n}}\n\n\
              @export(\"exact_blood_entry_on_main\")\n\
              pub fn exact_blood_entry_on_main(\n\
              \x20   platform_kind: u32, android_application: u64, android_activity: u64,\n\
              \x20   java_vm: u64, class_loader: u64, ios_window_scene: u64, ios_window: u64,\n\
              \x20   ios_view_controller: u64, macos_window: u64, windows_hwnd: u64,\n\
              \x20   linux_gtk_window: u64, tag: u64, ctx: u64\n\
-             ) -> u64 {\n\
-             \x20   provide { exact.Host } {\n",
+             ) -> u64 {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_main {
             out.push_str(
@@ -1235,11 +1252,12 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
                  \x20       platform_kind.to_u64()\n",
             );
         }
-        out.push_str(
-            "    }\n}\n\n\
+        let _ = writeln!(
+            out,
+            "    }}\n}}\n\n\
              @export(\"exact_blood_entry_platform\")\n\
-             pub fn exact_blood_entry_platform(box_h: u64, call_h: u64, tag: u64, ctx: u64, result: u64, ok: bool) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_platform(box_h: u64, call_h: u64, tag: u64, ctx: u64, result: u64, ok: bool) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_platform {
             out.push_str(
@@ -1250,11 +1268,12 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         } else {
             out.push_str("        let _ = (box_h, call_h, tag, ctx, result, ok)\n");
         }
-        out.push_str(
-            "    }\n}\n\n\
+        let _ = writeln!(
+            out,
+            "    }}\n}}\n\n\
              @export(\"exact_blood_entry_stream_demand\")\n\
-             pub fn exact_blood_entry_stream_demand(box_h: u64, call_h: u64, credits: u32, tag: u64, ctx: u64) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_stream_demand(box_h: u64, call_h: u64, credits: u32, tag: u64, ctx: u64) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_stream_demand {
             out.push_str(
@@ -1265,11 +1284,12 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         } else {
             out.push_str("        let _ = (box_h, call_h, credits, tag, ctx)\n");
         }
-        out.push_str(
-            "    }\n}\n\n\
+        let _ = writeln!(
+            out,
+            "    }}\n}}\n\n\
              @export(\"exact_blood_entry_wake\")\n\
-             pub fn exact_blood_entry_wake(box_h: u64, rt_h: u64, tag: u64, ctx: u64) {\n\
-             \x20   provide { exact.Host } {\n",
+             pub fn exact_blood_entry_wake(box_h: u64, rt_h: u64, tag: u64, ctx: u64) {{\n\
+             \x20   provide {{ {provide_list} }} {{"
         );
         if hooks.has_on_wake {
             out.push_str(
@@ -1284,13 +1304,13 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
     }
 
     for f in &ir.direct_functions {
-        emit_blood_direct_export(&mut out, f);
+        emit_blood_direct_export(&mut out, f, &provide_list);
     }
 
     out
 }
 
-fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr) {
+fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr, provide_list: &str) {
     let fname = bld_ident(&f.name);
     let mut params = Vec::new();
     let mut prep = String::new();
@@ -1333,7 +1353,7 @@ fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr) {
         out,
         "@export(\"exact_blood_entry_direct_{fname}\")\n\
          pub fn exact_blood_entry_direct_{fname}({}) -> i32 {{\n\
-         \x20   provide {{ exact.Host }} {{",
+         \x20   provide {{ {provide_list} }} {{",
         params.join(", ")
     );
     out.push_str(&prep);

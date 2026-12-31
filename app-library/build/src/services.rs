@@ -403,15 +403,20 @@ fn compiled_code_text(app: &Path) -> Option<String> {
     }
     if has_c {
         collect_c_sources(app, app, &mut code);
+        collect_manifest_extra_sources(app, "c", &mut code);
+        collect_manifest_extra_sources(app, "cpp", &mut code);
     }
     if has_zig {
         collect_lang_sources(app, app, "zig", "app.zig", false, &mut code);
+        collect_manifest_extra_sources(app, "zig", &mut code);
     }
     if has_laser {
         collect_lang_sources(app, app, "lsr", "app.lsr", false, &mut code);
+        collect_manifest_extra_sources(app, "laser", &mut code);
     }
     if has_blood {
         collect_lang_sources(app, app, "blood", "app.blood", true, &mut code);
+        collect_manifest_extra_sources(app, "blood", &mut code);
     }
     if has_swift {
         collect_sibling_sources(app, "swift", "app.swift", &mut code);
@@ -475,6 +480,8 @@ fn uses_http_code(code: &str) -> bool {
             "http_del(",
             "http_request(",
             "http_open(",
+            "http_open_",
+            "transfer_new(",
             "transfer_start_",
             "transfer_status(",
             "transfer_list(",
@@ -530,7 +537,9 @@ fn uses_sockets_code(code: &str) -> bool {
             "exact::socket::",
             "exact.ws.",
             "exact_ws_",
+            "ws_new(",
             "ws_connect(",
+            "ws_connect_req(",
             "ws_send(",
             "ws_read(",
             "ws_close(",
@@ -663,6 +672,7 @@ fn uses_timers_code(code: &str) -> bool {
             "exact.timers.",
             "exact.clock(",
             "timer_set(",
+            "timer_set_session(",
             "timer_clear(",
             "clock_now(",
             "sleep(",
@@ -728,8 +738,11 @@ fn uses_secrets_code(code: &str) -> bool {
             "exact.secrets.",
             "secrets::",
             "secret_read(",
+            "secret_read_opts(",
             "secret_write(",
+            "secret_write_opts(",
             "secret_delete(",
+            "secret_delete_opts(",
             "secret_key_",
             "Secrets.",
             "EXACT_SECRET",
@@ -757,6 +770,7 @@ fn uses_files_code(code: &str) -> bool {
             "file_pick(",
             "file_open_picked(",
             "file_close_picked(",
+            "file_on_change(",
             "file_watch_",
             "exact_app::blocking",
             "blocking(",
@@ -813,6 +827,8 @@ fn uses_packages_code(code: &str) -> bool {
             "package_call_raw(",
             "package_subscribe(",
             "package_subscribe_raw(",
+            "pkg_call(",
+            "pkg_subscribe(",
             "exact_pkg_",
             "exact_package_call(",
             "exact_package_subscribe(",
@@ -857,6 +873,9 @@ fn uses_streams_code(code: &str) -> bool {
             "exact::EveryStream<",
             "exact.stream.",
             "stream_open(",
+            "stream_open_latest(",
+            "stream_open_every(",
+            "stream_on_demand(",
             "stream_emit",
             "stream_end(",
             "exact_stream_open(",
@@ -884,7 +903,12 @@ fn uses_refresh_code(code: &str) -> bool {
             "refreshAll(",
             "refreshMany(",
             "refresher(",
+            "refresher_new(",
             "Refresher",
+            "on_wake(",
+            "on_wake_register(",
+            "exact_on_wake(",
+            "exact_refresher_",
             "exact_refresh(",
             "exact_refresh_all(",
             "exact_refresh_many(",

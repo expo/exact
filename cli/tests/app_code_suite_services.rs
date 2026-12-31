@@ -3,7 +3,7 @@
 
 use super::{
     assert_all_tests_passed, assert_seeded_mistakes_caught, check_suite_layout, exact, lang_file,
-    repo_root, run_cell, stage_cell, suite_root, SHARED_FILES, SUITE_LANGUAGES,
+    manifest_extra_files, run_cell, stage_cell, suite_root, SHARED_FILES, SUITE_LANGUAGES,
 };
 use exact_library_build::capabilities;
 use std::fs;
@@ -22,6 +22,9 @@ fn seeded_suite_completeness_refuses_missing_and_orphan_programs() {
             for &lang in SUITE_LANGUAGES {
                 let file = lang_file(lang);
                 fs::copy(src.join(file), dst.join(file)).unwrap();
+            }
+            for extra in manifest_extra_files(&src, None) {
+                fs::copy(src.join(&extra), dst.join(&extra)).unwrap();
             }
         }
         tmp

@@ -48,6 +48,35 @@ fn exact(args: &[&str], cwd: &Path) -> exact_op::Envelope {
     exact_cli::run(&owned, cwd)
 }
 
+/// Extra author source files declared under `code.<lang>.sources` in `<cap_dir>/app.json`.
+pub(crate) fn manifest_extra_files(cap_dir: &Path, lang_filter: Option<&str>) -> Vec<String> {
+    let Ok(raw) = fs::read_to_string(cap_dir.join("app.json")) else {
+        return Vec::new();
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    let Some(code) = json.get("code").and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (lang, section) in code {
+        if lang_filter.is_some_and(|want| want != lang) {
+            continue;
+        }
+        if let Some(arr) = section.get("sources").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(rel) = item.as_str() {
+                    if !out.iter().any(|s| s == rel) {
+                        out.push(rel.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Checks that `dir` matches `app-library/tables/capabilities.toml`: every suite capability cell
 /// has its program file, and every folder and program file in `dir` belongs to a table cell.
 fn check_suite_layout(dir: &Path) -> Result<(), String> {
@@ -109,6 +138,14 @@ fn check_suite_layout(dir: &Path) -> Result<(), String> {
                 ));
             }
         }
+        let extras = manifest_extra_files(&cap_dir, None);
+        for rel in &extras {
+            if !cap_dir.join(rel).is_file() {
+                return Err(format!(
+                    "suite `{cap}` app.json names extra source `{rel}` which is missing"
+                ));
+            }
+        }
         let mut seen = BTreeSet::new();
         for entry in fs::read_dir(&cap_dir).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
@@ -119,7 +156,7 @@ fn check_suite_layout(dir: &Path) -> Result<(), String> {
             seen.insert(name);
         }
         for file in seen {
-            if !allowed_files.contains(file.as_str()) {
+            if !allowed_files.contains(file.as_str()) && !extras.iter().any(|e| e == &file) {
                 return Err(format!(
                     "suite program `{cap}/{file}` has no matching cell in capabilities.toml"
                 ));
@@ -141,6 +178,10 @@ fn stage_cell(cap: &str, lang: &str) -> tempfile::TempDir {
     let file = lang_file(lang);
     fs::copy(src.join(file), tmp.path().join(file))
         .unwrap_or_else(|e| panic!("copy {cap}/{file}: {e}"));
+    for extra in manifest_extra_files(&src, Some(lang)) {
+        fs::copy(src.join(&extra), tmp.path().join(&extra))
+            .unwrap_or_else(|e| panic!("copy {cap}/{extra}: {e}"));
+    }
     tmp
 }
 

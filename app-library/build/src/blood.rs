@@ -202,7 +202,7 @@ fn render_blood_all(
         .into_keys()
         .collect();
     let pkgs_c = crate::codegen_packages::render_blood_packages_c(&used_pkgs)?;
-    let gen = codegen_blood::generate_blood_files(plans, &decl, &direct_surface, hooks, &pkgs_c)?;
+    let gen = codegen_blood::generate_blood_files(plans, &decl, &direct_surface, &hooks, &pkgs_c)?;
     Ok((gen, used_pkgs))
 }
 
@@ -218,6 +218,35 @@ pub fn blood_types_source(app: &Path, plans: &ContractPlans) -> Result<String, S
 
 fn quote_blood_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn collect_blood_extern_symbols(src: &str, out: &mut Vec<String>) {
+    let mut in_extern = false;
+    for raw in src.lines() {
+        let line = raw.trim();
+        if line.starts_with("//") {
+            continue;
+        }
+        if line.contains("extern service ") {
+            in_extern = true;
+        }
+        if in_extern {
+            if let Some((_, rhs)) = line.split_once('=') {
+                let rhs = rhs.trim();
+                if let Some(rest) = rhs.strip_prefix('"') {
+                    if let Some(end) = rest.find('"') {
+                        let sym = &rest[..end];
+                        if !sym.is_empty() && !out.iter().any(|s| s == sym) {
+                            out.push(sym.to_owned());
+                        }
+                    }
+                }
+            }
+            if line == "}" {
+                in_extern = false;
+            }
+        }
+    }
 }
 
 impl Package<'_> {
@@ -414,6 +443,24 @@ impl Package<'_> {
             "exact_blood_entry_*".to_owned(),
             "exact_library_blood".to_owned(),
         ];
+        collect_blood_extern_symbols(&app_text, &mut symbols);
+        if let Ok(entries) = fs::read_dir(self.app) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("blood") {
+                    if let Ok(body) = fs::read_to_string(&p) {
+                        collect_blood_extern_symbols(&body, &mut symbols);
+                    }
+                }
+            }
+        }
+        for src in &cfg.sources {
+            if src.extension().and_then(|s| s.to_str()) == Some("blood") {
+                if let Ok(body) = fs::read_to_string(src) {
+                    collect_blood_extern_symbols(&body, &mut symbols);
+                }
+            }
+        }
         let mut ld_flags: Vec<String> = Vec::new();
         if is_wasm {
             ld_flags.push("--allow-undefined".into());
