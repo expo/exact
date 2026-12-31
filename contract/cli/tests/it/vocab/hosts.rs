@@ -5,11 +5,11 @@ use serde_json::Value;
 
 const HOSTS: [(&str, &str); 3] = [("ios", "iOS"), ("macos", "macOS"), ("android", "Android")];
 
-fn json(args: &[&str]) -> Value {
+pub(crate) fn json(args: &[&str]) -> Value {
     serde_json::from_str(&stdout(&vocab(&[args, &["--json"]].concat()))).unwrap()
 }
 
-fn refused_by(entry: &Value) -> Vec<&str> {
+pub(crate) fn refused_by(entry: &Value) -> Vec<&str> {
     let hosts = entry["refusedBy"].as_array().into_iter().flatten();
     hosts.map(|host| host.as_str().unwrap()).collect()
 }
@@ -122,33 +122,4 @@ fn a_page_with_a_refused_attribute_is_refused_by_the_hosts_it_names() {
         }
     }
     assert!(tried > 60, "only {tried} names were tried");
-}
-
-/// The guide's table names the hosts that have each command.
-#[test]
-fn no_host_refuses_a_command_that_the_guide_gives_it() {
-    let guide = include_str!("../../../../../docs/site/pages/contract-grammar.md");
-    let table = guide.split("### Text and the clipboard").nth(1).unwrap();
-    let mut read = 0;
-    for name in json(&[])["commands"].as_array().unwrap() {
-        let name = name.as_str().unwrap();
-        let call = format!("`{name}(");
-        let row = table
-            .lines()
-            .find(|line| line.starts_with('|') && line.contains(&call));
-        let Some(hosts) = row.and_then(|row| row.trim_end_matches(" |").rsplit(" | ").next())
-        else {
-            continue;
-        };
-        read += 1;
-        // What follows the first sentence is about what the hosts lack.
-        let has = hosts.split(". ").next().unwrap();
-        for host in refused_by(&json(&[name])) {
-            assert!(
-                !has.contains(host),
-                "`{name}` is refused by {host}, and the guide says: {hosts}"
-            );
-        }
-    }
-    assert!(read > 40, "only {read} commands were read");
 }
