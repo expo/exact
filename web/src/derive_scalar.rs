@@ -60,3 +60,16 @@ pub(crate) fn pending_group(plan: &Plan, id: u32) -> bool {
         flags(plan, id, &mut 128, &mut reads) && reads >= 2
     })
 }
+
+pub(super) fn complete_records(inputs: &mut BTreeSet<String>, records: BTreeMap<String, u32>) {
+    // Every direct field has to be present. A nested read can omit siblings.
+    for (slot, count) in records {
+        let field = |i| format!("{slot}?.[{i}]");
+        if count as usize <= inputs.len() && (0..count).all(|i| inputs.contains(&field(i))) {
+            for i in 0..count {
+                inputs.remove(&field(i));
+            }
+            inputs.insert(slot);
+        }
+    }
+}

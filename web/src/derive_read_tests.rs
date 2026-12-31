@@ -207,9 +207,9 @@ if(read(null)!=='New'||read([2,'Other'])!=='Other')throw Error('changed');
 fn comparing_a_record_covers_its_fields_and_keeps_siblings() {
     let compiled = contract::compile(
         r#"type Size = { width: number, height: number }
-type Card = { size: Size, label: string }
+type Card = { size: Size, label: string, hidden: bool }
 component App:
-  state card = Card(size=Size(width=1, height=2), label="new")
+  state card = Card(size=Size(width=1, height=2), label="new", hidden=false)
   derive textLabel = card.size == Size(width=1, height=2) ? card.label : `${card.size.width} x ${card.size.height}`
   view:
     text textLabel
@@ -905,4 +905,23 @@ if (!failure?.message.includes('NonFiniteValue')) throw Error('unchecked number'
         prelude(&plan),
         runtime(false, false, false)
     ));
+}
+
+#[test]
+fn only_a_complete_set_of_record_fields_compares_the_whole_slot() {
+    let compiled = contract::compile(
+        r#"type Range = { start: number, end: number, scale: number }
+component App:
+  state span = Range(start=3, end=8, scale=2)
+  derive length = span.end - span.start
+  derive width = (span.end - span.start) * span.scale
+  view:
+    text `${length} ${width}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let deps = |i: usize| inputs(&plan, plan.derives[i].body, &Scope::default()).unwrap();
+    assert_eq!(deps(0), ["s0?.[0]", "s0?.[1]"]);
+    assert_eq!(deps(1), ["s0"]);
 }

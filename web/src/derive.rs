@@ -270,6 +270,7 @@ pub(crate) fn binding_inputs(
     value_binding: bool,
 ) -> Result<BindingInputs, String> {
     let mut inputs = BTreeSet::new();
+    let mut records = BTreeMap::new();
     let root = InputBody::new(plan, code);
     let can_forward =
         scope.flat && !scope.root_text && scope.uses_route_frames(plan) && !plan.facts.development;
@@ -352,6 +353,16 @@ pub(crate) fn binding_inputs(
                     None => continue,
                 },
             };
+            if op == Opcode::LoadSlot
+                && !plan.facts.development
+                && projection.suffix == "?.[0]"
+                && value.starts_with('s')
+            {
+                let ty = plan.type_(plan.slots[id as usize].ty);
+                if ty.kind == TypeKind::Record && ty.fields.len > 1 {
+                    records.insert(value.clone(), ty.fields.len);
+                }
+            }
             value.push_str(&projection.suffix);
             // Resolve the declaring row here. Two readers can reach it at different depths.
             if let Some((depth, offset)) = projection.row_index.filter(|_| rows) {
@@ -364,6 +375,7 @@ pub(crate) fn binding_inputs(
     if lexical && !scope.flat {
         inputs.extend(scope.values(plan));
     }
+    scalar::complete_records(&mut inputs, records);
     let mut values: Vec<_> = inputs.into_iter().collect();
     // A whole value covers its fields and length. Keep development reads for
     // list step accounting.
