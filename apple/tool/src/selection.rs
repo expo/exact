@@ -653,11 +653,13 @@ pub fn inline_paragraphs(plan: &Plan) -> bool {
     container_nodes(plan).any(|parent| plan.node(parent).node_type == NodeType::Text as u8)
 }
 
-/// A leaf's authored state is already applied by the accessibility presenter.
+/// A leaf's authored state is already applied by the accessibility presenter. A box of versions
+/// hides those that layout does not choose.
 pub(crate) fn accessibility_hidden(plan: &Plan) -> bool {
     container_nodes(plan).any(|id| {
         node_bindings(plan, &plan.node(id)).any(|b| {
             b.is_prop(PropId::AccessibilityElementsHidden)
+                || b.is_style(StyleId::ViewThatFits)
                 || b.is_style(StyleId::Display) && may_return_word(plan, &b, "none")
         })
     })
@@ -990,14 +992,14 @@ pub(crate) fn style_refusals_for_product(
     let leaf = exact_core_plan::leaf_test(plan);
     let passive = mounts.hidden_content(&leaf);
     let projected = mounts.apple_visibility(true);
-    let hidden = |id| passive(id) || projected(id);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
     let gaps_lines = &exact_core_plan::gaps_lines(plan);
     classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
             let site = NodesId(i as u32);
-            let mut style = classify::uikit_node_style(site, &opt_outs, &leaf, &hidden, &anchored);
+            let mut style =
+                classify::uikit_node_style(site, &opt_outs, &leaf, &passive, &projected, &anchored);
             let reorder_handle = has_prop(plan, &n, PropId::ReorderFor);
             let (parents, promoted) = (&parents, &promoted);
             let promoted_here = std::cell::LazyCell::new(move || {

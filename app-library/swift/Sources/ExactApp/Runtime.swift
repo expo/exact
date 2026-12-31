@@ -2,7 +2,15 @@
 // LLP 1279.000 D3, D5).
 
 import CExactLibrary
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Android)
+import Android
+#elseif canImport(Musl)
+import Musl
+#endif
 
 /// Maximum job waves per `exact_turn`, bounding a task that yields forever while letting normal
 /// calls with multiple structured hops settle in one turn.
@@ -27,41 +35,12 @@ internal func currentRuntimeOnTurnThread() -> Runtime? {
 /// Maximum records emitted per batch before continuing in the next turn with `EXACT_AGAIN`.
 private let maxRecordsPerBatch = 4_096
 
-/// 8-byte aligned table buffer handed to Exact via `EXACT_ANSWER_VIEW` with a nonzero handle and
-/// freed when Exact calls `exactDropViewCallback` from any thread (including after `close`).
-internal final class OwnedTableBox {
-  let pointer: UnsafeMutableRawPointer
-  let length: Int
-
-  init(copying bytes: [UInt8]) {
-    let allocBytes = max(bytes.count, 1)
-    let raw = UnsafeMutableRawPointer.allocate(byteCount: allocBytes, alignment: 8)
-    if !bytes.isEmpty {
-      bytes.withUnsafeBytes { src in
-        if let base = src.baseAddress {
-          raw.copyMemory(from: base, byteCount: bytes.count)
-        }
-      }
-    }
-    self.pointer = raw
-    self.length = bytes.count
-  }
-
-  var data: UnsafePointer<UInt8> {
-    UnsafePointer(pointer.assumingMemoryBound(to: UInt8.self))
-  }
-
-  deinit {
-    pointer.deallocate()
-  }
-}
-
 /// An outgoing answer, failure, table handoff, HTTP send, or host service op waiting for a batch.
 private struct WorkItem {
   enum Payload {
     case record([Value])
-    case answerTable([UInt8])
-    case answerHandle(UInt64, Kept?)
+    case answerTable(SlabBox)
+    case answerHandle(UInt64, Kept?, ExactHoldBox?)
   }
 
   let call: UInt64
@@ -74,7 +53,7 @@ private struct WorkItem {
 
 private enum OutView {
   case body([UInt8])
-  case ownedTable(OwnedTableBox)
+  case ownedTable(SlabBox)
 }
 
 /// O(1) amortized FIFO deque with front push-back for batch overflow.
@@ -229,9 +208,13 @@ private final class OutBuffer {
   }
 }
 
+internal struct SpawnBox: @unchecked Sendable {
+  let run: () async -> Void
+}
+
 /// Safe wrapper for passing `any App` into call tasks that strictly execute on the single turn
-/// thread owned by `LibraryExecutor`.
-private struct AppBox: @unchecked Sendable {
+/// thread owned by this library's executor.
+internal struct AppBox: @unchecked Sendable {
   let app: any App
 }
 
@@ -248,9 +231,11 @@ private struct KeepEntry {
 /// Turn-thread runtime state of one open library.
 internal final class Runtime: @unchecked Sendable {
   let shared: SharedState
-  let executor: LibraryExecutor
+  let executor: ExecutorDriver
+  var serialActor: TurnActor?
 
   var turn: UInt64 = 0
+  var afterFailure = false
   var lastTurnJobCount = 0
   var reopenRequested = false
   var turnFailed = false
@@ -268,7 +253,7 @@ internal final class Runtime: @unchecked Sendable {
   var wallNanos: UInt32 = 0
   var monoSecs: UInt64 = 0
   var monoNanos: UInt32 = 0
-  fileprivate var rngState: UInt64 = 0x9e37_79b9_7f4a_7c15
+  var random = ChaChaRandom()
   fileprivate var nextTimer: UInt64 = 0
   fileprivate var timers: [UInt64: (call: UInt64, waiter: Waiter<Void>)] = [:]
   var lifeState: LifeState = .foreground
@@ -283,10 +268,14 @@ internal final class Runtime: @unchecked Sendable {
     shared.host.opening
   }
 
-  init(host: exact_host) {
+  init(host: exact_host, forceSerial: Bool = false) {
     let shared = SharedState(host: host)
+    let driver = ExecutorDriver(shared: shared, forceSerial: forceSerial)
     self.shared = shared
-    self.executor = LibraryExecutor(shared: shared)
+    self.executor = driver
+    if let serial = driver.serialExec {
+      self.serialActor = TurnActor(executor: serial, runtime: self)
+    }
   }
 
   func requestReopen() {
@@ -366,21 +355,7 @@ internal final class Runtime: @unchecked Sendable {
     self.wallNanos = wallNanos
     self.monoSecs = monoSecs
     self.monoNanos = monoNanos
-    for word in entropy {
-      rngState = rngState &* 6_364_136_223_846_793_005 &+ UInt64(word) &+ 1
-    }
-  }
-
-  func randomBytes(_ count: Int) -> [UInt8] {
-    var out = [UInt8](repeating: 0, count: count)
-    for i in 0..<count {
-      rngState &+= 0x9e37_79b9_7f4a_7c15
-      var z = rngState
-      z = (z ^ (z >> 30)) &* 0xbf58_476d_1ce4_e5b9
-      z = (z ^ (z >> 27)) &* 0x94d0_49bb_1331_11eb
-      out[i] = UInt8(truncatingIfNeeded: z ^ (z >> 31))
-    }
-    return out
+    random.reseed(entropy)
   }
 
   func sleep(seconds: UInt64, nanos: UInt32) async throws {
@@ -596,22 +571,35 @@ internal final class Runtime: @unchecked Sendable {
     }
   }
 
-  func startSpawned(_ body: @escaping @Sendable () async -> Void) {
+  func startSpawned(_ body: @escaping () async -> Void) {
     nextSpawned += 1
     let sid = nextSpawned
     let runtime = self
-    let executor = self.executor
-    let task = CurrentContext.$runtime.withValue(runtime) {
-      CurrentContext.$callID.withValue(UInt64(EXACT_SESSION)) {
-        Task(executorPreference: executor) {
-          _ = executor
-          defer { runtime.spawned.removeValue(forKey: sid) }
-          guard !Task.isCancelled else { return }
-          await body()
+    let driver = self.executor
+    let box = SpawnBox(run: body)
+    let task: Task<Void, Never>
+    if #available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, *),
+      let taskExec = driver.taskExecutor
+    {
+      task = CurrentContext.$runtime.withValue(runtime) {
+        CurrentContext.$callID.withValue(UInt64(EXACT_SESSION)) {
+          Task(executorPreference: taskExec) {
+            _ = driver
+            await runtime.runSpawned(sid: sid, box: box)
+          }
         }
       }
+    } else {
+      let actor = runtime.serialActor!
+      task = actor.assumeIsolated { $0.startSpawnedTask(sid: sid, box: box) }
     }
     spawned[sid] = task
+  }
+
+  internal func runSpawned(sid: UInt64, box: SpawnBox) async {
+    defer { spawned.removeValue(forKey: sid) }
+    guard !Task.isCancelled else { return }
+    await box.run()
   }
 
   fileprivate func startCall(
@@ -619,34 +607,49 @@ internal final class Runtime: @unchecked Sendable {
     app: AppBox,
     source: String,
     args: [Value],
-    tables: [Table]
+    tables: [RawTable]
   ) {
     let runtime = self
-    let executor = self.executor
-    let task = CurrentContext.$runtime.withValue(runtime) {
-      CurrentContext.$callID.withValue(id) {
-        Task(executorPreference: executor) {
-          // Retain `executor` for the full life of this task.
-          _ = executor
-          await runtime.runCall(
-            id: id,
-            app: app,
-            source: source,
-            args: args,
-            tables: tables
-          )
+    let driver = self.executor
+    let task: Task<Void, Never>
+    if #available(macOS 15.0, iOS 18.0, watchOS 11.0, tvOS 18.0, *),
+      let taskExec = driver.taskExecutor
+    {
+      task = CurrentContext.$runtime.withValue(runtime) {
+        CurrentContext.$callID.withValue(id) {
+          Task(executorPreference: taskExec) {
+            _ = driver
+            await runtime.runCall(
+              id: id,
+              app: app,
+              source: source,
+              args: args,
+              tables: tables
+            )
+          }
         }
+      }
+    } else {
+      let actor = runtime.serialActor!
+      task = actor.assumeIsolated {
+        $0.startCallTask(
+          id: id,
+          app: app,
+          source: source,
+          args: args,
+          tables: tables
+        )
       }
     }
     calls[id] = task
   }
 
-  private func runCall(
+  internal func runCall(
     id: UInt64,
     app: AppBox,
     source: String,
     args: [Value],
-    tables: [Table]
+    tables: [RawTable]
   ) async {
     defer {
       calls.removeValue(forKey: id)
@@ -658,11 +661,15 @@ internal final class Runtime: @unchecked Sendable {
       let payload: WorkItem.Payload
       switch value {
       case .table(let bytes):
-        payload = .answerTable(bytes)
+        payload = .answerTable(SlabBox(copying: bytes))
+      case .slabBox(let box):
+        payload = .answerTable(box)
       case .tableHandle(let handle):
-        payload = .answerHandle(handle, nil)
+        payload = .answerHandle(handle, nil, nil)
       case .keptTable(let kept):
-        payload = .answerHandle(kept.handle, kept)
+        payload = .answerHandle(kept.handle, kept, nil)
+      case .exactHold(let hold):
+        payload = .answerHandle(hold.handle, nil, hold)
       default:
         payload = .record([
           .number(Double(EXACT_ANSWER)),
@@ -767,16 +774,16 @@ internal final class OpenSession {
   private let outBuffer = OutBuffer()
   private var recordsScratch: [UInt8] = []
 
-  init(host: exact_host, makeApp: @escaping (Bool) -> any App) {
+  init(host: exact_host, makeApp: @escaping (Bool) -> any App, forceSerial: Bool = false) {
     self.makeApp = makeApp
-    self.runtime = Runtime(host: host)
+    self.runtime = Runtime(host: host, forceSerial: forceSerial)
   }
 
   func turn(events: UnsafePointer<exact_batch>, out: UnsafeMutablePointer<exact_batch>) -> Int32 {
     let tid = currentThreadID()
     runtime.shared.beginTurn(tid: tid)
     defer {
-      // Invalidate this turn's Table handles before returning and before any later `close`.
+      // Invalidate this turn's RawTable handles before returning and before any later `close`.
       runtime.turn &+= 1
     }
 
@@ -872,30 +879,26 @@ internal final class OpenSession {
     app?.close()
 
     // Run cancelled tasks until they exit or a bounded number of turns elapses.
-    let unowned = runtime.executor.asUnownedTaskExecutor()
     for _ in 0..<maxCloseTurns {
       let batch = runtime.shared.takeQueuedJobs()
       if batch.isEmpty { break }
-      for job in batch {
-        job.runSynchronously(on: unowned)
-      }
+      runtime.executor.runBatch(batch)
     }
 
-    // Drop `app` while `runtime.turn` is already invalidated so `deinit` cannot read a `Table`.
+    // Drop `app` while `runtime.turn` is already invalidated so `deinit` cannot read a `RawTable`.
     CurrentContext.$runtime.withValue(runtime) {
       app = nil
     }
 
     // Wait for every thread spawned through `ExactApp.thread`, then wait until no thread holds
-    // any `Kept` table (draining continuations whose cleanup drops `Kept`).
+    // any `Kept` or auto-kept `Table` (draining continuations whose cleanup drops holds).
     runtime.joinAllThreads()
     runtime.shared.waitForAllHoldsReleased { batch in
-      for job in batch {
-        job.runSynchronously(on: unowned)
-      }
+      runtime.executor.runBatch(batch)
     }
 
     runtime.shared.markClosed()
+    runtime.serialActor = nil
   }
 
   private func hear(fields: [Value], views: UnsafeBufferPointer<exact_view>) -> Bool {
@@ -904,6 +907,7 @@ internal final class OpenSession {
     switch kindCode {
     case Int32(EXACT_OPENED):
       guard fields.count == 2, let afterFailure = fields[1].bool else { return false }
+      runtime.afterFailure = afterFailure
       app = CurrentContext.$runtime.withValue(runtime) {
         makeApp(afterFailure)
       }
@@ -917,7 +921,7 @@ internal final class OpenSession {
         case .list(let places) = fields[4],
         let app
       else { return false }
-      var tables: [Table] = []
+      var tables: [RawTable] = []
       tables.reserveCapacity(places.count)
       for placeValue in places {
         guard let place = placeValue.whole, place < UInt64(views.count) else {
@@ -925,7 +929,7 @@ internal final class OpenSession {
         }
         let view = views[Int(place)]
         tables.append(
-          Table(
+          RawTable(
             opening: runtime.opening,
             turn: runtime.turn,
             handle: view.handle,
@@ -991,24 +995,30 @@ internal final class OpenSession {
     case Int32(EXACT_KEPT):
       guard fields.count == 3,
         let handle = fields[1].whole,
-        let ok = fields[2].bool,
-        let entry = runtime.keeping.removeValue(forKey: handle)
+        let ok = fields[2].bool
       else { return false }
-      if ok {
-        runtime.shared.addHolds(handle: handle, count: entry.waiters.count)
-        for waiter in entry.waiters {
-          let hold = Hold(shared: runtime.shared, handle: handle, bytes: entry.bytes)
-          // If the waiter was already cancelled, `hold` drops immediately and decrements
-          // the hold count (emitting one `EXACT_RELEASE` if no waiter remained live).
-          waiter.resolve(.success(Kept(hold: hold)))
+      if let entry = runtime.keeping.removeValue(forKey: handle) {
+        if ok {
+          runtime.shared.addHolds(handle: handle, count: entry.waiters.count)
+          for waiter in entry.waiters {
+            let hold = Hold(shared: runtime.shared, handle: handle, bytes: entry.bytes)
+            waiter.resolve(.success(Kept(hold: hold)))
+          }
+        } else {
+          let error = ExactError.code("E_MEMORY", "Exact cannot keep another table")
+          for waiter in entry.waiters {
+            waiter.resolve(.failure(error))
+          }
         }
-      } else {
-        let error = ExactError.code("E_MEMORY", "Exact cannot keep another table")
-        for waiter in entry.waiters {
-          waiter.resolve(.failure(error))
-        }
+        return true
       }
-      return true
+      if runtime.shared.consumeAutoKeepAck(handle: handle) {
+        if !ok {
+          runtime.turnFailed = true
+        }
+        return true
+      }
+      return false
 
     case Int32(EXACT_CLOCK):
       guard fields.count == 6,
@@ -1173,9 +1183,9 @@ internal final class OpenSession {
       }
       let start = recordsScratch.count
       switch item.payload {
-      case .answerTable(let bytes):
+      case .answerTable(let box):
         let place = views.count
-        views.append(.ownedTable(OwnedTableBox(copying: bytes)))
+        views.append(.ownedTable(box))
         let fields: [Value] = [
           .number(Double(EXACT_ANSWER_VIEW)),
           .number(Double(item.call)),
@@ -1185,7 +1195,7 @@ internal final class OpenSession {
         count += 1
         emittedWork += 1
 
-      case .answerHandle(let handle, _):
+      case .answerHandle(let handle, _, _):
         let fields: [Value] = [
           .number(Double(EXACT_ANSWER_HANDLE)),
           .number(Double(item.call)),
@@ -1194,8 +1204,7 @@ internal final class OpenSession {
         _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
         count += 1
         emittedWork += 1
-        // Any `Kept` attached to this item drops as `item` leaves scope, pushing `handle` onto
-        // `shared.free` so `EXACT_RELEASE` is emitted below in this same batch.
+        // Any `Kept` or `ExactHoldBox` attached to this item drops as `item` leaves scope.
 
       case .record(var fields):
         if let viewIdx = item.viewIndex {
@@ -1232,6 +1241,13 @@ internal final class OpenSession {
           views.append(.body(body))
         }
       }
+    }
+
+    // Emit `EXACT_KEEP` for any incoming typed `Table<Row>` still alive after this turn's work.
+    let autoKeeps = runtime.shared.takeAutoKeeps()
+    for handle in autoKeeps {
+      appendControlRecord(UInt8(EXACT_KEEP), handle: handle, to: &recordsScratch)
+      count += 1
     }
 
     let freed = runtime.shared.drainFree(limit: Int.max)
@@ -1290,5 +1306,5 @@ internal let exactCloseCallback: @convention(c) (UnsafeMutableRawPointer?) -> Vo
 
 internal let exactDropViewCallback: @convention(c) (UInt64) -> Void = { handle in
   guard handle != 0, let raw = UnsafeRawPointer(bitPattern: UInt(handle)) else { return }
-  Unmanaged<OwnedTableBox>.fromOpaque(raw).release()
+  Unmanaged<SlabBox>.fromOpaque(raw).release()
 }

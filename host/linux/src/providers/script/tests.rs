@@ -428,7 +428,10 @@ export function __exactLocalPump() {
 
     let mut d = open();
     assert_eq!(d.asked("leave").unwrap(), "saw 1");
-    assert_eq!([next(&d), next(&d)], ["1", "closed"]);
+    // The reader can take the value and close the stream before `send` returns to the counter.
+    let mut said = [next(&d), next(&d)];
+    said.sort();
+    assert_eq!(said, ["1", "closed"]);
 
     // The function waits for a second number when the page no longer wants its answer.
     let mut d = open();

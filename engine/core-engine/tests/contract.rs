@@ -432,6 +432,8 @@ fn host_selected_session_uses_its_generated_bodies_and_rejects_a_foreign_plan() 
 
 #[path = "contract/eager_lists.rs"]
 mod eager_lists;
+#[path = "contract/view_that_fits.rs"]
+mod view_that_fits;
 
 fn find(engine: &mut exact_core_engine::CoreEngine, id: &str) -> Option<u32> {
     use exact_engine_api::{Answered, Question};

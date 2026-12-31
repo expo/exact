@@ -661,26 +661,22 @@ EXACT_EXPORT(Notes, greeting, addNote, crash);
 
 function notesAppKt(apiOrigin, text = 'edit 0') {
   return `import exact.app.*
+import exact.types.*
 
-class Notes(private val afterFailure: Boolean) : App {
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
-        when (source) {
-            "greeting" -> {
-                Http.post("${apiOrigin}/shown", "${text}").send()
-                Value.Text("${text}")
-            }
-            "addNote" -> {
-                val title = (args.firstOrNull() as? Value.Text)?.value
-                    ?: throw ExactError.code("E_ARGUMENTS", "expected title")
-                val reply = Http.post("${apiOrigin}/notes", title).send()
-                Value.Record(listOf(
-                    Value.Number(reply.status.toDouble()),
-                    Value.Text(reply.body.decodeToString()),
-                ))
-            }
-            "crash" -> throw RuntimeException("asked for")
-            else -> throw ExactError.code("E_ARGUMENTS", source)
-        }
+class Notes {
+    suspend fun greeting(): String {
+        Http.post("${apiOrigin}/shown", "${text}").send()
+        return "${text}"
+    }
+
+    suspend fun addNote(title: String): Added {
+        val reply = Http.post("${apiOrigin}/notes", title).send()
+        return Added(status = reply.status.toDouble(), body = reply.body.decodeToString())
+    }
+
+    fun crash(): String {
+        throw RuntimeException("asked for")
+    }
 }
 
 val exactApp = exactExport(::Notes, "greeting", "addNote", "crash")
@@ -1165,7 +1161,7 @@ test.if(HAS_KOTLIN)('app.kt works on the web in dev, release, coexistence with a
   await runLanguageWebLifecycle(
     'app.kt',
     notesAppKt,
-    'import exact.app.*\nclass Notes(a: Boolean) : App { override suspend fun call(s: String, a: List<Value>, t: List<Table>): Value = missing }\nval exactApp = exactExport(::Notes, "greeting", "addNote", "crash")\n',
+    'import exact.app.*\nclass Notes { fun greeting(): String = missing }\nval exactApp = exactExport(::Notes, "greeting", "addNote", "crash")\n',
     'compile app.kt',
     true,
   );

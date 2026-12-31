@@ -28,6 +28,7 @@ package = "exact-macos"
 paths = [
     "modules/packages/notifications/swift/MacReminderTap.swift",
     "modules/packages/vision/tests/corners.png",
+    "modules/packages/vision/tests/sideways.jpg",
     "modules/packages/vision/tests/visitor/app.ts",
     "modules/schema/src/local/install/fit-actions/row.contract",
     "host/macos",

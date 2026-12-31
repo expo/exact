@@ -1,20 +1,26 @@
 //! The frames of a window: its page, the dialogs over it and what the host draws itself, each frame drawn
 //! whole into the window's surface.
-use crate::{tree::Tree, view::Stage};
+use crate::{
+    posed::{Drawn, Posing},
+    tree::Tree,
+    view::Stage,
+};
 use exact_gpu_d3d11::{D3d11Device, LayerMemory};
 use exact_gpu_device::*;
-use exact_uniform::{Copier, PAGE_WGSL, Page, RasterKey, Renderer, Tiles, Whole};
+use exact_uniform::{Copier, PAGE_WGSL, POSE_WGSL, Page, Poser, RasterKey, Renderer, Tiles, Whole};
 use std::collections::{BTreeMap, HashMap};
 use windows::Win32::Foundation::HWND;
 
-const SHADERS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.dxbc"));
+const SHADERS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders.dxbc"));
 /// The handles of what every renderer draws with, the first of the renderers', each of which has a range,
 /// and the first of the surface's textures.
 const KIT: u32 = 1;
 const FIRST: u32 = 16;
 const RANGE: u32 = 1 << 20;
-const SCREENS: u32 = 1 << 30;
-const FORMAT: Format = Format::Rgba8Unorm;
+const SCREENS: u32 = 0xe << 28;
+/// The first handles of the textures for turned boxes.
+const CANVASES: u32 = 0xf << 28;
+pub(crate) const FORMAT: Format = Format::Rgba8Unorm;
 const SURFACE: SurfaceId = SurfaceId(0);
 /// After how many frames of one size a window that is resized needs no ground.
 const SETTLED: u32 = 60;
@@ -27,6 +33,8 @@ pub enum Level {
     Page(u32),
     /// Pixels that the caller draws.
     Paper(u32),
+    /// A box that a transform moves, by its node.
+    Turned(u32),
 }
 
 /// What draws a level.
@@ -54,11 +62,18 @@ struct Screen {
 
 pub struct Host {
     screen: Option<Screen>,
-    device: D3d11Device,
+    pub(crate) device: D3d11Device,
     submissions: Submissions,
     window: HWND,
     page: ShaderKey,
-    copier: Copier,
+    pub(crate) copier: Copier,
+    pub(crate) poser: Poser,
+    /// Whether it has what it draws with, which only a page with such boxes needs.
+    pub(crate) poses: bool,
+    /// What is drawn of the boxes that are turned, by their nodes.
+    pub(crate) turned: HashMap<u32, Drawn>,
+    /// The last handle of a texture for one.
+    pub(crate) canvases: u32,
     renderers: u32,
     artists: HashMap<Level, Artist>,
     /// Those that have no level, for the next.
@@ -75,7 +90,7 @@ impl Host {
         let shaders = exact_gpu_manifest::decode_dxil_manifest(SHADERS)?;
         let mut device = D3d11Device::open(false)?;
         device.register_shaders(shaders)?;
-        let page = exact_gpu_manifest::shader_text_key(PAGE_WGSL);
+        let [page, pose] = [PAGE_WGSL, POSE_WGSL].map(exact_gpu_manifest::shader_text_key);
         let mut host = Self {
             screen: None,
             device,
@@ -84,6 +99,10 @@ impl Host {
             page,
             // Nothing here is stretched or drawn again, which are all that its own shader is for.
             copier: Copier::new(page, FORMAT, SCREENS - 1),
+            poser: Poser::new(pose, FORMAT, CANVASES - 1),
+            poses: false,
+            turned: HashMap::new(),
+            canvases: CANVASES,
             renderers: 0,
             artists: HashMap::new(),
             spare: vec![],
@@ -126,7 +145,11 @@ impl Host {
 
     /// The renderer of a level that is kept.
     pub fn tiles(&mut self, level: Level) -> &mut Tiles {
-        &mut self.artists.get_mut(&level).expect("a level").tiles
+        self.find(level).expect("a level")
+    }
+
+    pub(crate) fn find(&mut self, level: Level) -> Option<&mut Tiles> {
+        self.artists.get_mut(&level).map(|artist| &mut artist.tiles)
     }
 
     /// Writes pixels, each `0xAARRGGBB` and premultiplied, to boxes of a paper of `size` device pixels. What
@@ -167,17 +190,20 @@ impl Host {
         Ok(self.ready || self.screen.is_none())
     }
 
-    /// Shows these over each other, the lowest first, in a window of `size` that takes another frame.
-    /// `scrolled` gives how far, in device pixels, a node's content has moved right and down. Gives the
-    /// pictures that they lack, each with the index of its stage.
+    /// Shows these over each other, the lowest first, in a window of a size that takes another frame, whose
+    /// CSS pixels have so many of its own. `turned` are the boxes that their pages show turned. `scrolled`
+    /// gives how far, in device pixels, a node's content has moved right and down. Gives the pictures that
+    /// they lack.
     pub fn show(
         &mut self,
-        size: Size,
-        stages: &[Stage],
-        scrolled: impl Fn(u32) -> [i32; 2],
-    ) -> Result<Vec<(usize, Vec<RasterKey>)>, String> {
+        (size, scale): (Size, f32),
+        stages: &mut [Stage],
+        turned: &mut [Stage],
+        scrolled: &dyn Fn(u32) -> [i32; 2],
+    ) -> Result<Vec<(Level, Vec<RasterKey>)>, String> {
         let made = self.fit(size)?;
-        let (mut frame, lacks) = self.draw(size, stages, scrolled, self.screens)?;
+        let into = self.screens;
+        let (mut frame, lacks) = self.draw((size, scale), stages, turned, scrolled, into)?;
         frame.commands.splice(0..0, made);
         let target = PresentTarget::Surface {
             surface: SURFACE,
@@ -199,30 +225,46 @@ impl Host {
     /// The frame that draws them into a texture view.
     fn draw(
         &mut self,
-        size: Size,
-        stages: &[Stage],
-        scrolled: impl Fn(u32) -> [i32; 2],
+        (size, scale): (Size, f32),
+        stages: &mut [Stage],
+        turned: &mut [Stage],
+        scrolled: &dyn Fn(u32) -> [i32; 2],
         into: u32,
-    ) -> Result<(Frame, Vec<(usize, Vec<RasterKey>)>), String> {
+    ) -> Result<(Frame, Vec<(Level, Vec<RasterKey>)>), String> {
         // A ground hides all that is under it.
         let from = stages.iter().rposition(|stage| stage.ground.is_some());
         let from = from.unwrap_or(0);
-        for stage in &stages[from..] {
+        let stages = &mut stages[from..];
+        for stage in &*stages {
             while let Some(frame) = self.tiles(stage.level).feed() {
                 self.submit(&frame)?;
                 self.tiles(stage.level).reuse(frame);
             }
         }
-        let ground = stages[from].ground.unwrap_or_default();
+        let ground = stages[0].ground.unwrap_or_default();
         let screen = [0, 0, size.width as i32, size.height as i32];
         let mut whole = Whole::new(size, ground, self.tiles(stages[0].level));
         let mut lacks = vec![];
-        for (index, stage) in stages.iter().enumerate().skip(from) {
+        if !turned.is_empty() || !self.turned.is_empty() {
+            let places = turned.iter().map(|stage| stage.level).zip(0..).collect();
+            let mut posing = Posing {
+                boxes: turned,
+                places,
+                size,
+                scale,
+                scrolled,
+                frame: std::mem::take(whole.frame()),
+                lacks: vec![],
+            };
+            self.pose(stages, &mut posing)?;
+            (*whole.frame(), lacks) = (posing.frame, posing.lacks);
+        }
+        for stage in stages {
             let at = stage.corner.map(|side| -side);
             let tiles = self.tiles(stage.level);
-            let (mut spans, wanted) = tiles.whole(&mut whole, at, screen, &scrolled);
+            let (mut spans, wanted) = tiles.whole(&mut whole, at, screen, scrolled);
             tiles.draw(&mut whole, &mut spans, 0);
-            lacks.push((index, wanted));
+            lacks.push((stage.level, wanted));
         }
         Ok((whole.finish(Handle::new(into, 1), &mut self.copier), lacks))
     }
@@ -269,7 +311,7 @@ impl Host {
         ])
     }
 
-    fn submit(&mut self, frame: &Frame) -> Result<(), String> {
+    pub(crate) fn submit(&mut self, frame: &Frame) -> Result<(), String> {
         self.submissions.submit(&mut self.device, frame);
         for reply in self.device.poll() {
             match reply.body {
@@ -286,6 +328,11 @@ impl Host {
     /// Lets go of the memory for what the next frame writes, and has the window ready to grow: until its
     /// next frame it then shows a ground in the new part.
     pub fn rest(&mut self) -> Result<(), String> {
+        let mut end = frame(vec![]);
+        self.let_go(1, &mut end);
+        if !end.commands.is_empty() {
+            self.submit(&end)?;
+        }
         for artist in self.artists.values_mut() {
             artist.tiles.trim();
         }

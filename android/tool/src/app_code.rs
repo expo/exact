@@ -533,34 +533,9 @@ mod tests {
         fs::remove_file(dir.path().join("app.rs")).unwrap();
         fs::write(dir.path().join("app.c"), "EXACT_EXPORT(App, greeting);\n").unwrap();
         check_android(dir.path(), &two, false, false).unwrap();
-
-        // app.kt beside app.ts importing exact:app or exact:table is refused naming app.kt.
         fs::remove_file(dir.path().join("app.c")).unwrap();
-        fs::write(
-            dir.path().join("app.kt"),
-            "val exactApp = exactExport(::Notes, \"greeting\")\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("app.ts"),
-            "import { best } from 'exact:app';\nexport function other() { return String(best()); }\n",
-        )
-        .unwrap();
-        let err = check_android(dir.path(), &one, false, false).unwrap_err();
-        assert!(err.contains("app.kt") && err.contains("exact:app"), "{err}");
-        fs::write(
-            dir.path().join("app.ts"),
-            "import { table } from 'exact:table';\nexport function other() { return String(table); }\n",
-        )
-        .unwrap();
-        let err = check_android(dir.path(), &one, false, false).unwrap_err();
-        assert!(
-            err.contains("app.kt") && err.contains("exact:table"),
-            "{err}"
-        );
-        fs::remove_file(dir.path().join("app.kt")).unwrap();
 
-        // Direct-only and unused-source + direct app.rs / app.c keep has_app_code = true in
+        // Direct-only and unused-source + direct app.rs / app.c / app.kt keep has_app_code = true in
         // info() and uses_any() when app.ts imports exact:app, and stay skipped when it does not.
         for (file, header) in [
             (
@@ -575,9 +550,18 @@ mod tests {
                 "app.c",
                 "EXACT_EXPORT_DIRECT(best);\nstatic double best(void) { return 1.0; }\n",
             ),
+            (
+                "app.kt",
+                "fun best(): Double = 1.0\nval exactApp = exactExport(direct = listOf(\"best\"))\n",
+            ),
+            (
+                "app.kt",
+                "fun best(): Double = 1.0\nval exactApp = exactExport(::Notes, \"desktopOnly\", direct = listOf(\"best\"))\n",
+            ),
         ] {
             let _ = fs::remove_file(dir.path().join("app.rs"));
             let _ = fs::remove_file(dir.path().join("app.c"));
+            let _ = fs::remove_file(dir.path().join("app.kt"));
             fs::write(dir.path().join(file), header).unwrap();
             fs::write(
                 dir.path().join("app.ts"),

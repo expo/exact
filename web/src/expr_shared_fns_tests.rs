@@ -1417,3 +1417,35 @@ component App:
     assert_eq!(printed(&html, "routeNext(\"push\","), 1);
     assert!(html.len() < in_place(&source).unwrap().len());
 }
+
+#[test]
+fn a_label_of_the_given_stack_is_shared() {
+    let source = r#"routes nav:
+  home "/"
+    item "/item"
+  notfound render=build
+fn label(history: Router, name: string) -> string =
+  let active = top(history)
+  let parent = stack(history).at(-2) ?? active
+  `${name}: ${parent.name} / ${active.name} (${stack(history).length})`
+
+component App:
+  state saved = nav
+  action open:
+    nav = push(nav, "/item")
+  view:
+    column:
+      button "Open" press=open
+      text label(nav, "Now") testId="now"
+      text label(saved, "Start") testId="start"
+      text label(nav, "End") testId="end"
+"#;
+    let html = build(source).unwrap();
+    assert_eq!(shared(&html).len(), 1);
+    let plain = in_place(source).unwrap();
+    assert!(html.len() < plain.len());
+    let ids = ["now", "start", "end"].map(str::to_owned);
+    let [shared, plain] = pages(&[html, plain], &ids).try_into().unwrap();
+    assert_eq!(shared, plain);
+    assert_eq!(shared["now"], "Now: home / home (1)", "{shared:?}");
+}
