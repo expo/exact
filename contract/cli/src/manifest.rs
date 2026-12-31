@@ -175,14 +175,13 @@ impl Manifest {
                         && (m.frame_health_core()
                             || m.json.get("auth").is_some()
                             || m.json.get("event_streams").is_some()
+                            || m.json.get("share_target").is_some()
                             || m.json.get("watch").is_some()
                             || m.json["widgets"].get(0).is_some()
                             || m.json["live_activities"].get(0).is_some()
                             || m.json.pointer("/host/ios/widgetBundle").is_some()
                             || m.launch_needs_standalone()
                             || m.maps_spotlight()))
-                    || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
-                        && m.json.get("share_target").is_some())
             }
             Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
         }

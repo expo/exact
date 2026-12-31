@@ -773,7 +773,7 @@ component App:
 
 If the user needs to sign in, save the share in persistent app state when the route opens. An app with [records per account](../../docs/site/pages/sign-in.md#keep-records-per-account) keeps that state apart for each login, so what a signed-out person saved is not there after the sign-in. A person who signs in while the share's route is open gets that route again, with the same share. A cancelled sign-in, or one from another route, does not bring the share back.
 
-Use a single-window app without `worlds` or Canvas drawers in `data/`. Its collections, if any, must have `partition account keep-sealed`. Build from source with `exact build ios --sdk simulator`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) with two profiles. Enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. With `--unsigned`, sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
+Use a single-window app without `worlds` or Canvas drawers in `data/`. Its collections, if any, must have `partition account keep-sealed`. Build from source with `exact build ios --sdk simulator`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) with two profiles. Enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. With `--unsigned`, sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Android, macOS, Linux and Windows apps receive no shares. `exact check` warns there that `share_target` has no effect, and the build leaves it out.
 
 ### Handling text inside the iOS share sheet
 
@@ -798,7 +798,7 @@ Use one nonempty line up to 1,024 UTF-8 bytes for `done` or `refused`. A throw, 
 
 The handler can import a parser shared with `app.ts` and read public settings as `import.meta.env.NAME`. List the names in `app.json` under `env`. Only use values that can ship in the binary.
 
-Run `exact check ios` with the [TypeScript tools](../../docs/site/pages/start.md#typescript-tools) installed. Only the extension loads this module. It runs the code shipped with the binary. For sign-in, return `open` and finish in the app. Omit `handle` on other hosts.
+Run `exact check ios` with the [TypeScript tools](../../docs/site/pages/start.md#typescript-tools) installed. Only the extension loads this module. It runs the code shipped with the binary. For sign-in, return `open` and finish in the app. The web opens the action route with the shared text instead, and `exact check web` warns that `handle` has no effect.
 
 #### Posting the text from the sheet
 

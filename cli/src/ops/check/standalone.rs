@@ -212,16 +212,7 @@ pub(super) fn check_standalone(
             return Err(prebuilt(name));
         }
     }
-    if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
-        if host != "ios" {
-            if manifest.json["share_target"]["claim"] == "acknowledged" {
-                return Err("Remove share_target, including share_target.claim, for this host. Only a standalone iOS app can acknowledge a share.".into());
-            }
-            if manifest.json["share_target"].get("handle").is_some() {
-                return Err("Remove share_target, including share_target.handle, for this host. Only a standalone iOS extension runs share.ts.".into());
-            }
-            return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
-        }
+    if host == "ios" && manifest.json.get("share_target").is_some() {
         exact_apple_tool::build::check_share_handler(
             &manifest.json,
             map,
