@@ -1293,8 +1293,9 @@ fn summarize(plan: &Plan, code: Code) -> Effects {
         e.nonliteral = true;
         match i.op {
             _ if arithmetic(&i) => e.arithmetic = true,
+            // LoadParam in a request reads the request item, never the view row.
             Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => e.frames = true,
-            Opcode::LoadParam | Opcode::NativeProps => {
+            Opcode::NativeProps => {
                 e.frames = true;
                 e.instance = true;
             }

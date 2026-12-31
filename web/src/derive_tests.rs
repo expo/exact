@@ -175,7 +175,10 @@ fn forwarding_a_derived_row_field_reads_its_draft_once() {
 #[test]
 fn only_arguments_independent_of_the_row_share_a_cache_entry() {
     let compiled = contract::compile(
-        r#"component App:
+        r#"source read(part: string) -> string:
+  url "https://feed.example/{part}"
+component App:
+  resource labels = read(part) for part in ["a", "b"] key=part as shape string
   state prefix = "new"
   action change:
     prefix = "used"
@@ -183,13 +186,13 @@ fn only_arguments_independent_of_the_row_share_a_cache_entry() {
     column:
       button("Change", press=change)
       for item in ["a", "b"] key=item:
-        Entry(title=(prefix=="new" ? "n" : "u"), code=(item=="a" ? "1" : "2"))
-component Entry(title: string, code: string):
+        Entry(title=(prefix=="new" ? "n" : "u"), code=(item=="a" ? "1" : "2"), busy=(pending(labels) && prefix == "used"))
+component Entry(title: string, code: string, busy: bool):
   view:
-    Label(title=title, code=code)
-component Label(title: string, code: string):
+    Label(title=title, code=code, busy=busy)
+component Label(title: string, code: string, busy: bool):
   view:
-    text `${title} ${code}`
+    text `${title} ${code} ${busy}`
 "#,
     )
     .unwrap();
@@ -199,14 +202,21 @@ component Label(title: string, code: string):
     let scope = Scope::at_arm(&plan, plan.derives[2].owner.unwrap());
     let title = call(&plan, 1, &scope).unwrap();
     let code = call(&plan, 3, &scope).unwrap();
+    let busy = call(&plan, 5, &scope).unwrap();
     let script = format!(
         r#"{}{}
 let s0="new";
+const resources=[{{pending:true}}];
 function read(k){{const items=[k];return {title}+{code};}}
 if(read('a')!=='n1'||read('b')!=='n2')throw Error('initial');
 s0='used';
 if(read('b')!=='u2'||read('a')!=='u1')throw Error('changed');
 if(deriveCache.size!==3)throw Error('expected two codes and one title across both components');
+function pending(k){{const items=[k];return {busy};}}
+if(!pending('a')||!pending('b'))throw Error('pending');
+resources[0].pending=false;
+if(pending('b')||pending('a'))throw Error('response');
+if(deriveCache.size!==5)throw Error('the two busy readers should each share one entry');
 "#,
         runtime(false, false, false),
         prelude(&plan),
