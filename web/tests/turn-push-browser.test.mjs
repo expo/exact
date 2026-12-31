@@ -255,15 +255,15 @@ describe('routed push work', () => {
     });
     // With the arriving pane and visibility changes fixed, each retained
     // visit adds at most one kept read, retirement check and DOM comparison.
-    const over = row => {
+    const over = (row, labels = 0) => {
       const limits = {...bound, capture: 20, writes: 24,
-        reads: row.depth + 21, retire: row.depth + 15, compares: row.depth + 12};
+        reads: row.depth + 21 + labels, retire: row.depth + 15, compares: row.depth + 12};
       return workFailures(row, limits);
     };
     const release = publish('retained-visits', app, 'release');
     const dev = publish('retained-visits', app, 'development');
     dev.home = instrument(dev.home);
-    // A page that names its tab does not depend on the tab's stack.
+    // A page that names its tab does not depend on the tab's stack. The arriving one reads its label.
     const naming = resolve(temp, 'retained-visits-named');
     mkdirSync(naming);
     copyFileSync(resolve(app, 'app.json'), resolve(naming, 'app.json'));
@@ -282,7 +282,7 @@ describe('routed push work', () => {
     const results = await together(jobs);
     const rows = results.slice(0, measured.length);
     console.info('PUSH_VISITS=' + JSON.stringify(rows));
-    expect(rows.map(over)).toEqual(rows.map(() => []));
+    expect(rows.map((row, i) => over(row, i < sizes.length ? 0 : 1))).toEqual(rows.map(() => []));
     for (const app of [rows.slice(0, sizes.length), rows.slice(sizes.length)]) {
       expect(app.map(({capture, writes}) => [capture, writes])).toEqual(app.map(() => [app[0].capture, app[0].writes]));
     }

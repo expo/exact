@@ -165,6 +165,10 @@ impl super::Forest {
                     check(p.arg(arg).expr, call.arm)?;
                 }
                 if let Some(all) = all.as_deref_mut() {
+                    if all.fills {
+                        let fill = ComponentScope::unpack(self.scopes[id as usize]).slot_arm;
+                        all.cold.extend(fill.map(|arm| arm.0));
+                    }
                     if let Some(frame) = p.use_frame(ComponentUsesId(id)) {
                         for action in frame.action_args.iter() {
                             for a in p.component_use_action(action).curried.iter() {
@@ -180,8 +184,13 @@ impl super::Forest {
                 let body = Group::Arm(p.component_def(call.def).arm.0);
                 self.check_group(p, body, depth + 1, all.as_deref_mut(), check)?;
             }
-            Site::Slot(_) if all.is_some() => return Err("caller slot".into()),
-            Site::Slot(_) => {}
+            // The walk that met the call also meets the content it passes.
+            Site::Slot(id) => {
+                let def = p.component_slots[id as usize].def.0;
+                if all.is_some_and(|all| !all.fills || !all.defs.contains(&def)) {
+                    return Err("caller slot".into());
+                }
+            }
         }
         Ok(())
     }

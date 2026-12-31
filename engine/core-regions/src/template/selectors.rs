@@ -40,6 +40,8 @@ pub fn same_tab(old: &Value, new: &Value) -> bool {
 
 #[derive(Default)]
 pub(super) struct Deferred {
+    /// Walk the content that a call passes to its body too. Without it a slot ends the walk.
+    pub fills: bool,
     pub defs: BTreeSet<u32>,
     pub entered: Vec<u32>,
     pub cold: Vec<u32>,
@@ -171,9 +173,13 @@ impl Forest {
             let mut pending = vec![(code, owner)];
             while let Some((code, owner)) = pending.pop() {
                 let depth = p.frame_cut(owner, row);
-                if !seen.insert((code.offset, code.len, depth)) {
+                // The arms around the content of a call end at the call. What it reads beyond
+                // them can be the tab.
+                let own = p.frame_cut(owner, None).map_or(0, |n| n.saturating_sub(1));
+                if !seen.insert((code.offset, code.len, depth, own)) {
                     continue;
                 }
+                let tab = |id| depth.map_or(id >= own, |depth| id == depth);
                 let mut ops = instructions_of(p.code_at(code));
                 while let Some(op) = ops.next() {
                     let op = op.map_err(|_| String::new())?;
@@ -185,8 +191,8 @@ impl Forest {
                             let d = p.derives.get(id as usize).ok_or_else(String::new)?;
                             pending.push((d.body, d.owner));
                         }
-                        Opcode::LoadItem if Some(id) == depth => match ops.next() {
-                            Some(Ok(f)) if f.op == Opcode::Field && f.args[0] == NAME as u64 => {}
+                        Opcode::LoadItem if tab(id) => match ops.next() {
+                            Some(Ok(f)) if f.op == Opcode::Field && f.args[0] != STACK => {}
                             _ => return Err(String::new()),
                         },
                         _ => {}
@@ -195,7 +201,10 @@ impl Forest {
             }
             Ok(())
         };
-        let mut late = Deferred::default();
+        let mut late = Deferred {
+            fills: true,
+            ..Deferred::default()
+        };
         match site {
             Ok(site) => self.check_site(p, site, 0, Some(&mut late), &mut check)?,
             Err(arm) => late.entered.push(arm),

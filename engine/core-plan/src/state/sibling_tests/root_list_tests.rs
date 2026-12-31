@@ -603,9 +603,14 @@ component Card:
       text `${{label}} ${{count}}`
 component Frame:
   slot
+  state open = true
+  action toggle:
+    open = !open
   view:
     column:
-      children
+      button "Toggle" press=toggle
+      if open:
+        children
 "#
     ))
     .unwrap_or_else(|e| panic!("{e:?}\n{row}\n{page}"))
