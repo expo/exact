@@ -1102,8 +1102,8 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ("positive", "", ""),
         (
             "rotor-start",
-            "start !== (forward ? row : control)",
-            "false",
+            "item?.targetElement === (forward ? row : control)",
+            "true",
         ),
         ("rotor-target", "forward ? control : row", "row"),
         (
@@ -1113,8 +1113,8 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ),
         (
             "rotor-picker",
-            "(page as? UITableView)?.visibleCells ?? []",
-            "[]",
+            "return table.visibleCells",
+            "return []",
         ),
         (
             "rotor-hidden",

@@ -52,7 +52,7 @@ import UIKit
       guard let (row, control) = self?.stops() else { return nil }
       let forward = query.searchDirection == .next
       let item: UIAccessibilityCustomRotorItemResult? = query.currentItem
-      if let start = item?.targetElement, start !== (forward ? row : control) { return nil }
+      guard item?.targetElement === (forward ? row : control) else { return nil }
       return UIAccessibilityCustomRotorItemResult(
         targetElement: forward ? control : row, targetRange: nil)
     }
@@ -71,12 +71,26 @@ import UIKit
       row.isAccessibilityElement, !row.accessibilityTraits.contains(.notEnabled),
       primary.splitViewController?.isCollapsed != true,
       primary.splitViewController?.isShowing(.primary) != false,
+      primary.splitViewController?.isShowing(.secondary) != false,
+      primary.splitViewController?.displayMode != .oneOverSecondary,
+      !hasModal(primary.topViewController?.viewIfLoaded),
       let window = row.window, visible(row, in: window),
-      let page = detail.topViewController?.viewIfLoaded, visible(page, in: window)
+      let page = detail.topViewController?.viewIfLoaded, visible(page, in: window), !hasModal(page)
     else { return nil }
-    let elements = page.accessibilityElements ?? (page as? UITableView)?.visibleCells ?? []
-    guard let control = firstControl(elements, in: window) else { return nil }
+    guard let control = firstControl(children(of: page), in: window) else { return nil }
     return (row, control)
+  }
+
+  // Exact scopes a page’s accessibility tree to the open inline dialog.
+  private func hasModal(_ page: UIView?) -> Bool {
+    let first = page?.accessibilityElements?.first as? NSObject
+    return page?.accessibilityViewIsModal == true || first?.accessibilityViewIsModal == true
+  }
+
+  private func children(of element: NSObject) -> [Any] {
+    if let children = element.accessibilityElements { return children }
+    if let table = element as? UITableView { return table.visibleCells }
+    return (element as? UIView)?.subviews ?? []
   }
 
   private func visible(_ view: UIView, in window: UIWindow) -> Bool {
@@ -93,15 +107,13 @@ import UIKit
       if let view = element as? UIView, !visible(view, in: window) { continue }
       if element.isAccessibilityElement {
         if let control = element as? UIControl {
-          if control.isEnabled { return control }
+          if control.isEnabled && control.isUserInteractionEnabled { return control }
         } else if let area = element as? UITextView {
           if area.isEditable && area.isUserInteractionEnabled { return area }
         } else if !traits.intersection([.button, .link, .adjustable]).isEmpty {
           return element
         }
-      } else if let children = element.accessibilityElements,
-        let found = firstControl(children, in: window)
-      {
+      } else if let found = firstControl(children(of: element), in: window) {
         return found
       }
     }

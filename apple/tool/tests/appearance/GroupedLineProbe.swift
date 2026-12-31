@@ -461,6 +461,32 @@ final class List: UIScrollView {
       precondition(page.view.accessibilityElements as? [UIView] == [heading, cards, notes])
       precondition(
         jump(retained, heading, back: true) == nil && jump(retained, second, back: true) == nil)
+      let empty = UIAccessibilityCustomRotorSearchPredicate()
+      empty.searchDirection = .next
+      precondition(retained?.itemSearchBlock(empty) == nil)
+      precondition(jump(retained, notes, back: true) == nil)
+      notes.isUserInteractionEnabled = false
+      page.view.accessibilityElements = [notes, cards]
+      precondition(jump(retained, second) === cards, "read-only field")
+      notes.isUserInteractionEnabled = true
+      let wrapper = UIScrollView()
+      page.view.addSubview(wrapper)
+      wrapper.addSubview(cards)
+      page.view.accessibilityElements = [wrapper]
+      precondition(jump(retained, second) === cards, "native scroll container")
+      wrapper.accessibilityViewIsModal = true
+      wrapper.accessibilityElements = [cards]
+      precondition(rotor(primary) == nil && jump(retained, second) == nil, "inline modal")
+      page.view.addSubview(cards)
+      wrapper.removeFromSuperview()
+      page.view.accessibilityElements = [cards]
+      split.preferredSplitBehavior = .overlay
+      split.preferredDisplayMode = .oneOverSecondary
+      window.layoutIfNeeded()
+      precondition(split.displayMode == .oneOverSecondary && jump(retained, second) == nil)
+      split.preferredSplitBehavior = .tile
+      split.preferredDisplayMode = .oneBesideSecondary
+      window.layoutIfNeeded()
       let area = UITextView()
       area.isAccessibilityElement = true
       page.view.addSubview(area)
