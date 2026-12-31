@@ -848,7 +848,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
             match PropId::from_wire(prop.id) {
                 Some(PropId::TabIndex) => {
-                    if !refusal::button_stop(p, kind, &prop)
+                    if !(button && refusal::button_stop(p, &prop))
                         && (kind != NodeType::View
                             || literal(PropId::SemanticTag, "dialog")
                             || has(PropId::Popover)

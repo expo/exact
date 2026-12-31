@@ -1038,7 +1038,7 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
     }
     for e in &tree.items {
         let last = previous.at(e.id);
-        if !active && last == Some(e) {
+        if !active && !tree.changed(&previous, e.id) {
             continue;
         }
         let id = e.id;

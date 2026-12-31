@@ -961,3 +961,33 @@ fn a_combobox_gives_the_focus_to_its_active_option() {
         is("Apple", &["Apple"])
     );
 }
+
+/// A field that stays as it is can control another list.
+#[test]
+fn a_list_that_opens_changes_the_field_that_controls_it() {
+    let mut display = open(
+        r#"component App:
+  state shown = false
+  action show:
+    shown = !shown
+  view:
+    column width=240 height=300:
+      input role="combobox" aria-label="Find" aria-expanded=true aria-controls="all" aria-activedescendant="" height=40
+      button "Show" press=show
+      if shown:
+        column id="all" role="listbox" aria-label="Found":
+          text "Plum"
+"#,
+    );
+    let watch = read(&mut display);
+    let before = watch.tree();
+    let id = |name: &str| before.items.iter().find(|e| e.name == name).unwrap().id;
+    let field = id("Find");
+    let message = display.targets().act(id("Show"), Action::Press);
+    display.deliver(message, |frame, _| Ok(frame)).unwrap();
+    let after = watch.tree();
+    assert_eq!(before.at(field), after.at(field));
+    assert_eq!(after.controls(field).count(), 1);
+    assert!(after.changed(&before, field));
+    assert!(!after.changed(&before, id("Show")));
+}

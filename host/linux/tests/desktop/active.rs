@@ -161,3 +161,92 @@ fn the_active_option_has_the_focus_for_assistive_technology() {
         state.window.destroy();
     }
 }
+
+/// The field takes no focus in its first frame, and the option keeps its row when its text changes.
+const LATE: &str = r#"component App:
+  state batch = 1
+  action reply:
+    batch = batch + 1
+  view:
+    column width=240 height=300:
+      input role="combobox" aria-label="Find" disabled=(batch == 1) aria-controls="all" aria-activedescendant="one" testId="find" height=40
+      column id="all" role="listbox" aria-label="Found":
+        PART
+      button "Reply" press=reply testId="reply"
+"#;
+
+const BOX: &str = r#"column id="one" role="option" aria-selected=true height=30:
+          text `Plum ${batch}`"#;
+const TEXT: &str = r#"text `Plum ${batch}` id="one" role="option" aria-selected=true height=30"#;
+
+/// Whether the option has the focused state with each frame. The field gets the focus in the second.
+fn enabled_later(part: &str) -> [bool; 3] {
+    let plan = contract::compile(&LATE.replace("PART", part)).unwrap();
+    let host = Host::boot(plan, "/", (), (), (240, 300)).unwrap();
+    let (find, reply) = (target(&host, "find"), target(&host, "reply"));
+    let actions = [
+        Action::Presented(1),
+        Action::Press(reply),
+        Action::Presented(2),
+        Action::Press(reply),
+        Action::Presented(3),
+        Action::End,
+    ];
+    let frames: [Frame; 3] = replies(host, actions).try_into().ok().unwrap();
+    let mut state = button_window(mpsc::channel().0);
+    state.window.present();
+    let mut step = 0;
+    let seen = frames.map(|frame| {
+        let (option, _) = frame.active[0].option.clone().unwrap();
+        state.present(frame).unwrap();
+        let field = native::spoken(&state.widgets[&find].widget);
+        if step == 0 {
+            assert!(native::stop(&field).is_none());
+            wait_for_focus(&state.window);
+        } else if step == 1 {
+            assert!(native::stop(&field).unwrap().grab_focus());
+        }
+        step += 1;
+        let option = &state.widgets[&option].widget;
+        option.platform_state(AccessiblePlatformState::Focused)
+    });
+    state.window.destroy();
+    seen
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display with xdotool"]
+fn a_field_enabled_later_gives_its_option_the_focus() {
+    assert_eq!(enabled_later(BOX), [false, true, true]);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display with xdotool"]
+fn a_text_option_has_no_focused_state() {
+    assert_eq!(enabled_later(TEXT), [false; 3]);
+}
+
+/// What the test `name` announces, in a process of its own.
+fn said(name: &str) -> Vec<String> {
+    let module = module_path!().split_once("::").unwrap().1;
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg(format!("{module}::{name}"))
+        .args(["--exact", "--ignored", "--nocapture"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{log}");
+    let said = log.lines().filter_map(|l| l.strip_prefix("Announced: "));
+    said.map(String::from).collect()
+}
+
+#[test]
+#[ignore = "requires a GTK display with xdotool"]
+fn an_option_that_gets_no_focus_event_is_said_with_each_new_name() {
+    let all = ["Plum 2", "Plum 3"];
+    assert_eq!(said("a_text_option_has_no_focused_state"), all);
+    let events = gtk4::minor_version() >= 18;
+    let expected: &[_] = if events { &[] } else { &all };
+    let seen = said("a_field_enabled_later_gives_its_option_the_focus");
+    assert_eq!(seen, expected);
+}

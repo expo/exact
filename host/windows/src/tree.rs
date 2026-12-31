@@ -160,6 +160,12 @@ impl Tree {
         named.into_iter().flatten().filter_map(|&id| self.at(id))
     }
 
+    /// Whether an element, or what it controls, is not as it was in `before`.
+    pub fn changed(&self, before: &Tree, id: Id) -> bool {
+        let controls = |tree: &Tree| tree.controls(id).map(|e| e.id).collect::<Vec<_>>();
+        before.at(id) != self.at(id) || controls(before) != controls(self)
+    }
+
     /// The deepest element at a point of the window.
     pub fn hit(&self, x: i32, y: i32) -> Option<&Element> {
         self.items.iter().rev().find(|e| {

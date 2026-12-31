@@ -132,7 +132,7 @@ impl Shown {
 
 impl Held {
     fn new(owner: Target, widget: &Widget) -> Self {
-        let keeper = native::stop(widget).unwrap_or_else(|| native::spoken(widget));
+        let keeper = native::keeper(widget);
         let option = Rc::<RefCell<Option<Named>>>::default();
         let current = option.clone();
         // GTK has told of the keeper's own focus by now.
@@ -180,6 +180,9 @@ impl Held {
         let mut held = self.option.borrow_mut();
         let old = match (held.take(), &next) {
             (Some(old), Some(new)) if same(&old, new) => {
+                if old.name != new.name {
+                    new.tell(&keeper);
+                }
                 *held = next;
                 return;
             }
