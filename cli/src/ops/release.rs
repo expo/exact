@@ -15,6 +15,7 @@ mod sets;
 mod setup;
 #[path = "store.rs"]
 mod store;
+mod swift;
 pub(super) mod windows;
 mod xcode;
 use macos::build_macos;
@@ -22,6 +23,7 @@ pub(super) use macos::build_refusal as macos_refusal;
 pub use push::push;
 pub use setup::*;
 pub use store::publish;
+pub use swift::swift;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
 use exact_apple_stamp::classify::{

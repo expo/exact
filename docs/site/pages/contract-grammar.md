@@ -111,7 +111,7 @@ Other words, such as `state` and `view`, are keywords only where the grammar exp
 | List | `[1, 2, 3]` | A trailing comma is allowed. |
 | Colour | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` | A string literal, valid anywhere a string is accepted. |
 
-A string and the text of a template take these escapes: `\n`, `\t`, `\"`, `\\`, `` \` ``, `\$`, `\u2011` (four hex digits) and `\u{1F600}` (one to six). Any other escape is refused (`syntax-bad-escape`).
+A string and the text of a template take these escapes: `\n`, `\t`, `\"`, `\\`, `` \` ``, `\$`, `\u2011` (four hex digits) and `\u{1F600}` (one to six). Any other escape is refused (`syntax-bad-escape`). Write a carriage return as `\u000d`.
 
 `%` after a number is a unit when it touches the number and no operand follows. Otherwise it is the remainder operator, as in `n % 2`.
 
@@ -1309,7 +1309,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 
 ### State and actions
 
-- Every read in an action sees the state from before the action. To use a new value, keep it in a `let`. Reading the state after writing it is refused (`analyze-read-after-assign`).
+- Every read in an action sees the state from before the action. To use a new value, keep it in a `let`. Reading the state after writing it is refused (`analyze-read-after-assign`), so write the assignments last.
 - In one block without branches, successive `draft = draft with { … }` updates can change different fields of the same record. To change one field twice, compute its final value and write it once.
 - An action's writes take effect together when it ends.
 - One path through an action sends a mutation at most once (`analyze-send-twice`), unless the mutation is `queue` or `parallel`.
@@ -1736,7 +1736,7 @@ The compiler also refuses unsupported SVG tags (`textPath`, `feImage`, `hatch`, 
 An attribute is a CSS property (`padding`, `font-size`), an HTML or ARIA attribute (`href`, `aria-label`), an [event](#events), or one of Exact's own. Exact's own names start with `-exact-`, use camel case (such as `testId`), or use hyphenated names (such as `estimated-item-height` and `reach-margin`).
 
 - A length without a unit is in pixels: `padding=12`.
-- `position` takes `"static"`, `"relative"`, `"absolute"`, `"sticky"` or, on the web and Linux, [`"fixed"`](styles.md#pin-a-header-or-button-to-the-window).
+- `position` takes `"static"`, `"relative"`, `"absolute"`, `"sticky"` ([each native host holds only some boxes](motion.md#keep-the-first-column-and-the-header-in-sight)) or, on the web and Linux, [`"fixed"`](styles.md#pin-a-header-or-button-to-the-window).
 - `data-` attributes need an entry in the `data` list of [app.json](../../@main/contract/reference/APP-JSON.md).
 - A few attributes belong to one platform and carry its name, such as `apple.allowsMagnification` on an `iframe`.
 
@@ -2070,9 +2070,9 @@ These events end a drag that resizes or moves an element:
 | `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, standalone iOS, macOS, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five, Windows |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
-| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Linux, Android, and iOS without a `canvas` drawer, `surfaces` or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
-| `truncationchange` | `text`, `p` | `truncated: bool` | | Web, macOS, standalone iOS without a collection, a `canvas` drawer, `surfaces` or `worlds`, Android. See [when it runs](styles.md#offer-the-full-text-when-a-label-is-cut). |
-| `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, Linux, and iOS without a `canvas` drawer, `surfaces` or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
+| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Linux, Android, and iOS without a `canvas` drawer or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
+| `truncationchange` | `text`, `p` | `truncated: bool` | | Web, macOS, standalone iOS without a collection, a `canvas` drawer or `worlds`, Android. See [when it runs](styles.md#offer-the-full-text-when-a-label-is-cut). |
+| `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, Linux, and iOS without a `canvas` drawer or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
 | `keyboardgeometrychange` | The root `main` | | `KeyboardGeometryEvent` | iOS, macOS, Android, Linux |
 
 ### Drag, drop and reorder
@@ -2159,10 +2159,10 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | An optional `ImageLoadEvent` on an `image`. An `iframe` passes no record. | On an `image`, web, iOS, macOS, Android, Linux and Windows. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
 | `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a drop target for files | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Linux and Windows on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux, macOS and Windows on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS and Linux on a [drop target for files](#drag-drop-and-reorder). |
-| `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. Linux on a `video`. Windows only `ended`, on a `video`. |
+| `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
 | `waiting` | `video`, `audio` | | Web. Standalone iOS and macOS on an `audio`. |
-| `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, Android and standalone iOS and macOS. Linux on a `video`. |
-| `seeked` | `video`, `audio` | | Web. Standalone iOS and macOS on a `video` when a `fastSeek` or `currentTime` move finishes, even while paused. A newer seek or a change of `src` cancels the pending event. |
+| `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
+| `seeked` | `video`, `audio` | | Web. Standalone iOS and macOS on a `video` when a `fastSeek` or `currentTime` move finishes, even while paused. A newer seek or a change of `src` cancels the pending event. Windows on a `video` when an explicit seek lands or the player installs the requested part timeline. |
 | `loadedmetadata`, `canplay`, `seeking`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
 | `durationchange` | `video`, `audio` | `duration: number` | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
@@ -2447,6 +2447,8 @@ component App
 Give the frame a `height`. The document scrolls to each match and stays there when the person closes the bar. On macOS the bar is in the frame, and on iOS it is at the keyboard. On macOS, with the focus in the document, <kbd>⌘F</kbd> opens the bar again, and <kbd>⌘G</kbd> and <kbd>⇧⌘G</kbd> go to the next and the previous match. If a command of the app has one of these keys, it runs instead. Another document closes the bar.
 
 #### Save a picture of a canvas
+
+To test how the app handles a successful or failed write without a window, [answer the capture in a test](testing.md#answer-a-source-or-module).
 
 `captureScreenshot` saves a PNG in the app's own files. The `capture` event says when the file is there.
 
@@ -2851,7 +2853,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `copyText(text)` | Copies text. It needs the `clipboard.write` grant. The action gets no result. On the web the browser can refuse, for example on a page served over plain HTTP, and the reason is in its console. In a `copy` or `cut` action it writes to the event, which also works over plain HTTP. | All five, Windows. All but Android and Windows [refuse it in some apps](../../@main/modules/BUILTINS.md#copy-text). |
-| `copyImage("#id")` | Copies a [picture of a mounted element](../../@main/modules/BUILTINS.md#copy-a-picture). Write the ID as a literal, as in `copyImage("#chart")`. It needs the `clipboard.write` grant. iOS and macOS apps with a `collection` refuse it, as do iOS apps with `surfaces`, `worlds` or a `canvas` drawer. On the other hosts, and in an iOS app with a `collection`, copy a description with `copyText`. | iOS, macOS |
+| `copyImage("#id")` | Copies a [picture of a mounted element](../../@main/modules/BUILTINS.md#copy-a-picture). Write the ID as a literal, as in `copyImage("#chart")`. It needs the `clipboard.write` grant. iOS and macOS apps with a `collection` refuse it, as do iOS apps with `worlds` or a `canvas` drawer. On the other hosts, and in an iOS app with a `collection`, copy a description with `copyText`. | iOS, macOS |
 | `format(id, command[, value])` | Formats the selection in a Markdown editor. `"moveBlockUp"` and `"moveBlockDown"` move the block at the selection. | Web, iOS, macOS, Android, Linux |
 
 ### Events in progress
@@ -2926,7 +2928,7 @@ On Android, only a file input opens while it has `display="none"`.
 | `canOpenURL(url, id)` | Checks a scheme in `open_url.schemes` without opening the URL. The named element’s `change` receives `"available"` or `"unavailable"`. | Standalone iOS and macOS |
 | `openURL(url, id)` | Opens the URL. The named element’s `change` receives `"opened"` if the system accepted the handoff or `"failed"` otherwise. | Standalone iOS and macOS |
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In a browser without a share sheet nothing opens: call `copyText` where `canShare` of [`exactPage()`](../../@main/modules/BUILTINS.md#page-fields) is false. In `files`, iOS, macOS and Android accept `"#id"` pictures of visible elements. Standalone iOS and macOS apps also accept [app files with a read grant](../../@main/modules/BUILTINS.md#open-a-link-and-share). The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
-| `showFile(path, title=)` | Shows a file of the app in Quick Look, another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Standalone iOS and macOS (without a collection, `surfaces`, `worlds` or, on iOS, a Canvas drawer), standalone Android, Windows from a press, and web with `shareFiles` in `app.ts` |
+| `showFile(path, title=)` | Shows a file of the app in Quick Look, another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Standalone iOS (without a collection, `worlds` or a Canvas drawer), standalone macOS (without a collection, `surfaces` or `worlds`), standalone Android, Windows from a press, and web with `shareFiles` in `app.ts` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |
 | `showPicker(id)` | Opens the named picker. A file input can have `display="none"`. | iOS, Android and Linux for file, date, time and select. iOS and Android for datetime-local. iOS and Linux for color. macOS and Windows for files. Web for files with a module that picks them. |

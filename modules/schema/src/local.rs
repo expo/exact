@@ -1081,7 +1081,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         }
         (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
         | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
-            matches!(target, "ios" | "macos" | "linux")
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE)
         | (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE) => {

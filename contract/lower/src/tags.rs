@@ -419,8 +419,8 @@ pub fn style(name: &str) -> bool {
 mod host_transforms;
 pub(crate) use host_transforms::{has_context_target, host_transform_recipients};
 mod valued;
-pub(crate) use valued::requires_authored_value;
 pub use valued::{attr_valued, prop_ty, rows, PropTy};
+pub(crate) use valued::{requires_authored_value, style_rows};
 
 // Keep the literal arms that the vocabulary reads. Index them once, as for styles.
 macro_rules! indexed {

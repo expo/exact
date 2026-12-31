@@ -55,6 +55,8 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 
 | Step | What it does |
 | --- | --- |
+| `answer capture "ink" "app:/data/picture.png" with 64x32` | Delivers the requested path and PNG dimensions to the capture handler. |
+| `fail capture "ink" "app:/data/picture.png" with "UnknownError" "Disk full"` | Delivers an error and an optional message instead. |
 | `stored secret "auth.token" "abc"` | Seeds a declared secret before launch. Use a made-up value. |
 | `expect stored secret "auth.token" none` | Checks that the secret is absent. |
 | `fail secret "totp.entries" as unavailable` | Fails the next `exact:secrets` operation on that name and keeps its value. The test fails when no operation uses it. |
@@ -226,6 +228,37 @@ with `PermissionDenied`, and `clearAppBadge` still succeeds.
 An app that hears [`notificationshow`](../../@main/modules/PACKAGES.md#hear-that-a-reminder-appeared)
 hears each granted reminder at once, or when `clock` reaches its `at`. After
 `prefer visibility-state hidden` the reminder appears unheard.
+
+**Answer a screenshot request**
+
+Suppose Save calls `captureScreenshot("ink", "app:/data/picture.png")`. Its
+`capture` handler sets `result = e.error == "" ? e.path : e.error` and
+calls `writeImage` only on success. Run these tests with `exact test`.
+They need no window, pixels or files.
+
+```text
+test "a completed capture delivers its path":
+  answer call "writeImage" with null
+  tap "save"
+  clock settle
+  expect state result == "pending"
+  answer capture "ink" "app:/data/picture.png" with 64x32
+  expect state result == "app:/data/picture.png"
+  expect sent writeImage times == 1
+
+test "a failed render copies nothing":
+  tap "save"
+  fail capture "ink" "app:/data/picture.png" with "UnknownError" "Disk full"
+  expect state result == "UnknownError"
+  expect sent writeImage times == 0
+```
+
+Use the canvas or iframe’s `id`. Each reply takes the oldest pending
+request with that ID, path and clip. Omit the clip for the whole element.
+For a crop, put `clip 1 2 20 10` before `with` to check x, y, width and
+height in layout units. A full capture then fails the step. The size
+after `with` is in pixels. On failure the handler gets the requested
+path, zero dimensions, the error name and the message (empty if omitted).
 
 ### Test a local view
 
@@ -566,7 +599,7 @@ If an answer does not match the type that the app declares, the resource fails. 
 
 A reply can hold up to 8 MiB, so a test can load as many rows as the app will have after a year of use. The [evaluation limits](contract.md#evaluation-limits) apply in the test as they do on iOS and Android. If a reply takes a derive or a list past them, the app cannot use the reply and `exact test` prints a warning that names it and its line. The test fails only if one of its steps does. A text whose own expression passes the limit is left empty without a warning, so check the texts too. Write such a test file with a script.
 
-Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
+Each launch, reload, user input or capture reply starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
 
 While any `answer fetch` rule is active, every one-shot HTTP request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method, the URL and the body. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
 
@@ -1268,8 +1301,8 @@ exact type macos search "Milk"
 `exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each request, and delivers replies late, twice and out of order. It prints one claim for each fact:
 
 - `no-runtime-error`: no input made the engine fail.
-- `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit, so an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
-- `urls`: each state the walk reached matches a cold open at its URL. When a [guard](sign-in.md#show-screens-only-to-signed-in-people) redirects a new visitor, the walk opens the URL again with the values that the state keeps with `persist`, as the app's next launch does. If the guard still redirects, the claim holds and names those URLs, because the walk has not shown that their pages open again. A URL that opens another page fails, and so does a redirect that loses the address. If the page is blank, the claim is `unknown`.
+- `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit. The number of pages in `routes` is no limit either, because each `push` adds a visit, as when two pages open each other. So an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
+- `urls`: each state the walk reached matches a cold open at its URL. It compares the screens in the router, not what they show, so it does not find a screen that [reads its item from an ordinary state](contract.md#keep-the-item-in-the-route). When a [guard](sign-in.md#show-screens-only-to-signed-in-people) redirects a new visitor, the walk opens the URL again with the values that the state keeps with `persist`, as the app's next launch does. If the guard still redirects, the claim holds and names those URLs, because the walk has not shown that their pages open again. A URL that opens another page fails, and so does a redirect that loses the address. If the page is blank, the claim is `unknown`.
 - `reachability`: the walk or a passing test in `app.test.contract` reached every declared route. The walk types nothing and gets no answers, so it cannot sign in with a form. In an app with a [guard](sign-in.md#show-screens-only-to-signed-in-people), write a test that signs in and opens each page behind it. Until then the claim is `unknown` and names the pages that are left. One of them can be the not-found page: open an address that no route has.
 - `controls`: every control has a role and a name.
 - `requests`: each request the walk reaches fails once in a separate run, with each kind of failure.

@@ -96,7 +96,7 @@ fn styled_radios_keep_their_group() {
           text label
 "#,
     );
-    assert_eq!(admit(&palette, &App::default()).unwrap(), Runner::Plain);
+    assert_eq!(admit(&palette, &App::default()).unwrap(), Runner::Standard);
 
     for row in [
         r#"row role="group" appearance="none""#,
@@ -413,6 +413,14 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         (
             "box -exact-animation-start-time=500",
             "Remove `-exact-animation-start-time`",
+        ),
+        (
+            r#"image "symbol:star" -exact-symbol-variable-value-mode="draw""#,
+            "Remove `-exact-symbol-variable-value-mode`",
+        ),
+        (
+            r#"image "symbol:star" -exact-symbol-color-rendering-mode="gradient""#,
+            "Remove `-exact-symbol-color-rendering-mode`",
         ),
         (r#"box translate="1px 2px 3px""#, "Remove the third length"),
         ("text \"Photo\" rotate=\"x 5deg\"", "Remove `rotate`"),

@@ -450,6 +450,7 @@ fn command_button(plan: &Plan, letter: &str, allow_shift: bool) -> bool {
 /// A computed shortcut can name a system command after launch.
 fn takes_command(plan: &Plan, node: &NodesRow, letters: &[&str], allow_shift: bool) -> bool {
     let matches = |chord: &str| {
+        let chord = chord.strip_prefix("Physical+").unwrap_or(chord);
         let parts: Vec<_> = chord.split('+').map(str::to_ascii_lowercase).collect();
         let command = |part: &String| matches!(part.as_str(), "meta" | "command" | "cmd");
         parts.split_last().is_some_and(|(key, held)| {
@@ -1217,6 +1218,15 @@ pub fn symbol_value(plan: &Plan) -> bool {
 pub fn animation_start(plan: &Plan) -> bool {
     selects_style(plan, |style| style == StyleId::AnimationStartTime)
         && exact_core_link::plan_uses_entry_keyframes(plan)
+}
+
+pub fn symbol_modes(plan: &Plan) -> bool {
+    selects_style(plan, |style| {
+        matches!(
+            style,
+            StyleId::SymbolVariableValueMode | StyleId::SymbolColorRenderingMode
+        )
+    })
 }
 
 pub fn symbol_scale(plan: &Plan) -> bool {

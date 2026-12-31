@@ -1168,6 +1168,7 @@ fn a_world_refuses_a_share_template_at_check_and_build() {
         app.path(),
         false,
         true,
+        false,
         None,
         Vec::new(),
         &["exact", "check", "ios"],

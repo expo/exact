@@ -60,6 +60,8 @@ paint_fields! {
     "symbol_effect" => SymbolEffect(closed),
     "symbol_rendering" => SymbolRendering(closed),
     "symbol_scale" => SymbolScale(closed),
+    "symbol_color_rendering_mode" => SymbolColorRenderingMode(closed),
+    "symbol_variable_value_mode" => SymbolVariableValueMode(closed),
     "symbol_palette" => SymbolPalette(closed),
     "tint_color" => Tint(open),
     "box_shadow" | "text_shadow" => Shadows(open),

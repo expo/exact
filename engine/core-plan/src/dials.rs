@@ -143,6 +143,8 @@ pub(crate) fn has_colour(field: F) -> bool {
         F::ObjectFit
         | F::SymbolRendering
         | F::SymbolScale
+        | F::SymbolColorRenderingMode
+        | F::SymbolVariableValueMode
         | F::SymbolEffect
         | F::SymbolValue
         | F::ZIndex
