@@ -110,7 +110,7 @@ pub(crate) fn check_prop_value(
     {
         return err(
             "lower-attr-value",
-            "`status-bar-style` takes \"light-content\" (light text, for a dark surface), \"dark-content\" or \"auto\"",
+            format!("`{name}` takes {}", vocab::accepts(prop).unwrap()),
             span,
         );
     }

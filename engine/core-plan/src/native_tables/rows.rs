@@ -423,10 +423,10 @@ pub(super) fn viewport(
                     .map_or(0, |i| i as u32 + 1)
             })
         };
-        let style = code(
-            PropId::StatusBarStyle,
-            &["auto", "light-content", "dark-content"],
-        );
+        let icons = |key| code(key, &["auto", "light-content", "dark-content"]);
+        let style = icons(PropId::StatusBarStyle);
+        #[cfg(any(not(exact_core_product), exact_android_bar_styles))]
+        let style = style | (icons(PropId::NavigationBarStyle) << 2);
         let visibility = match set.get(PropId::SystemBarsHidden as u16) {
             Some(Value::Bool(false)) => 1,
             Some(Value::Bool(true)) => 2,

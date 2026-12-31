@@ -7,6 +7,8 @@ mod added_columns;
 mod declined;
 #[path = "settle/framed.rs"]
 mod framed;
+#[path = "settle/into_flow.rs"]
+mod into_flow;
 #[path = "settle/kept.rs"]
 mod kept;
 use crate::common::{block, px, registry, sized, space};

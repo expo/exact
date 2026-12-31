@@ -65,7 +65,12 @@ fn open_sends(
     plan: &Plan,
     notices: impl Fn(Notice) + Send + 'static,
 ) -> Result<Sends, String> {
-    Service::open(path, plan)?.window(1, notices, Arc::default(), || {})
+    Service::open(path, plan, crate::reads::Reads::open()?)?.window(
+        1,
+        notices,
+        Arc::default(),
+        || {},
+    )
 }
 
 fn save(host: &mut Host<(), Sends>) {
@@ -167,7 +172,7 @@ fn seeded_guarded_windows_reset_retires_a_waiting_submission() {
             .replace("      if signedIn:", "      if signedIn:\n        button \"Save\" press=save testId=\"save\"");
     let plan = contract::compile(&source).unwrap();
     let root = tempfile::tempdir().unwrap();
-    let service = Service::open(root.path(), &plan).unwrap();
+    let service = Service::open(root.path(), &plan, crate::reads::Reads::open().unwrap()).unwrap();
     let admitted = Host::<(), Sends>::admit(plan, exact_linux_api::desktop_links()).unwrap();
     let app = crate::host::ExactApp::new(admitted.selection().0);
     let window = |id| {
@@ -203,7 +208,7 @@ fn seeded_submission_windows_share_one_marker_and_transfer_the_warning() {
     let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let plan = plan(&server);
     let root = tempfile::tempdir().unwrap();
-    let service = Service::open(root.path(), &plan).unwrap();
+    let service = Service::open(root.path(), &plan, crate::reads::Reads::open().unwrap()).unwrap();
     let window = |id| {
         let (tx, notices) = futures_channel::mpsc::unbounded();
         let (wake, ready) = mpsc::channel();

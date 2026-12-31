@@ -254,7 +254,11 @@ pub(super) fn emit_checks(
     header: &mut String,
     swift: &mut String,
 ) {
-    if delivery && selected.archive_plan.update_refusals {
+    if delivery
+        && (selected.staged_update
+            || selected.archive_plan.mac_delivery_check
+            || selected.archive_plan.update_refusals)
+    {
         selected
             .archive_plan
             .link_checks(selected.session_prefix(), header, swift);
@@ -277,6 +281,7 @@ extension SessionView {
     } else {
         swift.push_str(
             r#"
+@inline(__always) func drainDeliveryChecks(_: SessionView) {}
 @inline(__always) func observeMacUpdates(_: SessionView) {}
 @inline(__always) func stopMacUpdates(_: SessionView) {}
 "#,

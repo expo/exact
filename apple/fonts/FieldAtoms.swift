@@ -38,13 +38,14 @@ private final class FieldAtom: NSObject {
 }
 
 /// The pills of a Markdown or a plain field (LLP 1045.000 D5). Its storage keeps the source, so its value,
-/// offsets, Undo and copied text need no translation. TextKit lays out each paragraph from a copy
+/// offsets and Undo need no translation. TextKit lays out each paragraph from a copy
 /// in which an attachment and word joiners, which take no room, stand for a pill's source.
 @MainActor final class FieldAtoms: NSObject, @preconcurrency NSTextContentStorageDelegate {
   private weak var host: SessionView?
   private weak var view: AtomTextView?
   private var wire = "", table = ""
   private var looks: [FieldLook] = []
+  var enabled: Bool { !looks.isEmpty }
   // A pill keeps its picture while its paragraph is laid out again.
   private var pills: [AtomPill] = []
 
@@ -197,21 +198,63 @@ private final class FieldAtom: NSObject {
     return NSRange(start..<max(start, end))
   }
 
-  /// The field's text with each pill's accessible name in the place of its source. A range that
-  /// starts inside a pill leaves its name out.
-  static func spoken(_ text: NSAttributedString, _ range: NSRange) -> String {
-    let result = NSMutableString(string: (text.string as NSString).substring(with: range))
+  static func hasPill(_ text: NSAttributedString, _ range: NSRange) -> Bool {
+    var found = false
+    text.enumerateAttribute(FieldAtom.key, in: range) { value, run, stop in
+      if value != nil, pill(run.location, text) != nil { (found, stop.pointee) = (true, true) }
+    }
+    return found
+  }
+
+  /// Offsets in the selected text. A range that starts inside a pill omits its name.
+  private static func replacements(_ text: NSAttributedString, _ range: NSRange, spoken: Bool)
+    -> [(NSRange, String)]
+  {
     var names: [(NSRange, String)] = []
     marks(text, range) { run, atom in
       guard let pill = pill(run.location, text) else { return }
-      let name = pill.location == run.location ? atom.name : ""
-      names.append((NSIntersectionRange(pill, range), name))
+      let words = spoken ? atom.name : atom.label
+      let part = NSIntersectionRange(pill, range)
+      let place = NSRange(location: part.location - range.location, length: part.length)
+      names.append((place, pill.location == run.location ? words : ""))
     }
-    for (run, name) in names.reversed() {
-      let place = NSRange(location: run.location - range.location, length: run.length)
+    return names
+  }
+
+  static func spoken(_ text: NSAttributedString, _ range: NSRange) -> String {
+    let result = NSMutableString(string: (text.string as NSString).substring(with: range))
+    for (place, name) in replacements(text, range, spoken: true).reversed() {
       result.replaceCharacters(in: place, with: name)
     }
     return result as String
+  }
+
+  /// An empty link has no text for the Markdown parser to style. Give its pill a
+  /// visible run of the same UTF-16 length so the surrounding emphasis survives.
+  static func copySource(_ text: NSTextStorage, _ range: NSRange) -> String {
+    var result: NSMutableString?
+    marks(text, range) { run, atom in
+      guard atom.source.hasPrefix("[](") || atom.source.hasPrefix("![]("),
+        let pill = pill(run.location, text), pill.location == run.location
+      else { return }
+      if result == nil { result = NSMutableString(string: text.string) }
+      result?.replaceCharacters(in: pill, with: String(repeating: "\u{FFFC}", count: pill.length))
+    }
+    return result.map { $0 as String } ?? text.string
+  }
+
+  /// Preserve surrounding styles and pictures. A link's first character can be hidden.
+  static func replacingPills(_ text: NSAttributedString, _ range: NSRange) -> NSAttributedString? {
+    let labels = replacements(text, range, spoken: false)
+    guard !labels.isEmpty else { return nil }
+    let result = NSMutableAttributedString(attributedString: text.attributedSubstring(from: range))
+    for (place, label) in labels.reversed() {
+      var attributes = visible(result, place)
+      attributes?[.link] = nil
+      result.replaceCharacters(
+        in: place, with: NSAttributedString(string: label, attributes: attributes))
+    }
+    return result
   }
 
   /// The attributes of the largest text in a range. Hidden syntax has a tiny font, and a source

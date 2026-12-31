@@ -94,3 +94,23 @@ function tokenSelection(n,token){
   const facts=editorFacts({value:n.value,selectionStart,selectionEnd});
   if(facts)return {formats:facts.formats,mixed:!link&&facts.mixed,atom,link,unavailable:'link'};
 }
+
+// Keep punctuation and line endings outside the pills verbatim, including hidden Markdown.
+const atomSourceType='application/x-exact-atom-source';
+function copyAtoms(data,value,runs,start,end){
+  let at=start,plain='';
+  for(const [i,j,label,,,kind] of runs){
+    if(i>=end)break;
+    if(!kind||i<start||j>end)continue;
+    plain+=value.slice(at,i)+label;
+    at=j;
+  }
+  if(at===start)return false;
+  const span=document.createElement('span');
+  span.style.whiteSpace='pre-wrap';
+  span.textContent=plain+value.slice(at,end);
+  data.setData('text/plain',span.textContent);
+  data.setData('text/html',span.outerHTML);
+  data.setData(atomSourceType,value.slice(start,end));
+  return true;
+}

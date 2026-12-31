@@ -88,13 +88,13 @@ a host that cannot link these providers.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
-- Linux apps, also those with collections, can [open at login](#exactlogin-item)
-  with `@exact/login-item`.
+- Linux and macOS apps, also those with collections, can
+  [open at login](#exactlogin-item) with `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
   Use Contract for buttons and text replies.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
-with MapKit, [open at login](#exactlogin-item), embed a [browser tab](#exactwebview) and
+with MapKit, embed a [browser tab](#exactwebview) and
 [translate text](#exacttranslation) on the device. Standalone iOS apps
 without collections or Canvas drawers in `data/` can display the map,
 translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.

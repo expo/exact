@@ -159,6 +159,7 @@ impl swift_hooks::SwiftHooks {
         sources.swift(self.pointer_titles, "tooltips/PointerTips");
         let enabled = required
             || self.pointer_titles
+            || self.platform_paint
             || self.apple_backdrop
             || self.colour_scopes
             || self.file_drops
@@ -523,6 +524,7 @@ pub(super) fn select_opt_in_hosts(
         playback: own.config.playback,
         apple_backdrop: own.config.apple_backdrop,
         backdrop_colour: own.config.backdrop_colour,
+        platform_paint: own.config.platform_paint,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
         popover_rect: own.config.popover_rect,

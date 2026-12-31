@@ -162,6 +162,18 @@ pub(super) fn position<C: Sources>(
     )
 }
 
+/// What made a mouse message. Windows
+/// [signs](https://learn.microsoft.com/windows/win32/tablet/system-events-and-mouse-messages) the
+/// ones that it makes from a pen or a finger in their extra information.
+#[cfg(any(windows, test))]
+pub(crate) fn pointer(extra: u32) -> crate::PointerType {
+    match (extra & 0xffff_ff00 == 0xff51_5700, extra & 0x80 != 0) {
+        (false, _) => crate::PointerType::Mouse,
+        (true, true) => crate::PointerType::Touch,
+        (true, false) => crate::PointerType::Pen,
+    }
+}
+
 /// Hit the painted cell, but report the position within it to event handlers.
 fn pointer_positions<C: Sources>(
     host: &Host<C>,
@@ -397,9 +409,9 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             };
             host.pointer_release(hit, at, held)?;
         }
-        Input::Context(at) => {
-            let at = at.map(|(x, y)| position(host, view.as_deref(), x, y));
-            host.context_menu(at)?;
+        Input::Context(at, held, pointer) => {
+            let at = at.map(|(x, y)| pointer_positions(host, view.as_deref(), x, y));
+            host.context_menu(at.map(Into::into), held, pointer)?;
         }
         #[cfg(feature = "pointers")]
         Input::MouseDown(px, py, held) => {

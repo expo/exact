@@ -15,6 +15,7 @@ use exact_kernel_style::{PropId, StyleCodec, StyleId};
 /// A prop's literal value grammar, shared by its refusal and `contract vocab`.
 pub fn accepts(prop: PropId) -> Option<&'static str> {
     match prop {
+        PropId::StatusBarStyle | PropId::NavigationBarStyle => Some(r#""light-content" for a dark surface, "dark-content" for a light surface or "auto""#),
         PropId::DeferredGestureEdges => Some(r#""none" or a space-separated list of distinct physical edges (top, left, bottom, right)"#),
         PropId::AudiovisualBackgroundPlaybackPolicy => Some(r#""automatic", "pauses" or "continuesIfPossible""#),
         PropId::Screenbrightness => Some("a number from 0 (the dimmest) to 1 (the brightest)"),
@@ -40,6 +41,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
     match name {
         "margin-inline" => Some(
             r#"Write `margin-inline="-exact-card"` directly on a section header or footer in an `inset-grouped` or `grouped` list to measure padding from the card edges. Horizontal padding then defaults to zero."#,
+        ),
+        "-exact-navigation-bar-style" => Some(
+            "Android only. Choose the navigation icons independently of the status bar. Without a declaration they follow the system theme. With `auto` they follow the local colour scheme.",
         ),
         "-exact-defer-system-gestures" => Some(
             "iOS only. The active controller asks the system to defer gestures on these edges. Use `none` to cancel an ancestor's request.",
