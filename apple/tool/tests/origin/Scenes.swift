@@ -11,7 +11,7 @@ import UIKit
       try await check.run(first)
       check.write("restored")
     } catch {
-      check.write(String(describing: error))
+      check.write((error as? LocalNotes.Failure)?.reason ?? String(describing: error))
     }
   }
 }
@@ -44,6 +44,14 @@ import UIKit
     page.dispatchPress(id, generation: node.generation, snapshot: snapshot)
   }
 
+  func tap(_ scene: LocalScene, _ name: String) async throws {
+    try press(scene, name)
+    await withCheckedContinuation { continuation in
+      DispatchQueue.main.async { continuation.resume() }
+    }
+    try await wait("present " + name) { scene.mounted?.acknowledgement == nil }
+  }
+
   func rows(_ scene: LocalScene) -> [String] {
     ids(scene).filter { $0.hasPrefix("open-") }.sorted()
   }
@@ -58,24 +66,26 @@ import UIKit
     try await wait("second scene") { other().map { ids($0).contains("add") } == true }
     let second = other()!
     for (scene, draft) in [(first, "a"), (second, "b")] {
-      try press(scene, draft)
+      try await tap(scene, draft)
       try press(scene, "add")
     }
     let both = [first, second]
     try await wait("two adds") { both.allSatisfy { rows($0) == ["open-A", "open-B"] } }
     for (scene, name) in [(first, "A"), (second, "B")] {
-      try press(scene, "open-" + name)
-      try press(scene, name.lowercased() + name.lowercased())
+      try await tap(scene, "open-" + name)
+      try await tap(scene, name.lowercased() + name.lowercased())
     }
     try press(first, "save")
     try press(second, "save")
     let saved = ["open-AA", "open-BB"]
     try await wait("two saves") { both.allSatisfy { rows($0) == saved } }
-    try press(second, "collapse")
+    try await tap(second, "collapse")
     guard let windowScene = second.window?.windowScene,
       let record = second.stateRestorationActivity(for: windowScene),
       let selection = ids(second).first(where: { $0.hasSuffix("-closed") }),
-      !ids(first).contains(selection)
+      let otherSelection = ids(first).first(where: { $0.hasSuffix("-open") }),
+      otherSelection != "selected--open",
+      otherSelection != selection.replacingOccurrences(of: "-closed", with: "-open")
     else { throw Failure(reason: "missing independent selection") }
     second.sceneDidDisconnect(windowScene)
     let fresh = LocalScene()
@@ -90,11 +100,12 @@ import UIKit
     }
     try await wait("restored selection, route and rows") {
       guard let raw = fresh.mounted?.session else { return false }
-      return ids(fresh).contains(selection) && rows(fresh) == saved
+      return ids(fresh).contains(selection) && ids(first).contains(otherSelection)
+        && rows(fresh) == saved
         && stringBytes { exact_session_url(raw, $0) } == "/note"
     }
-    try press(first, "done")
-    try press(first, "a")
+    try await tap(first, "done")
+    try await tap(first, "a")
     try press(first, "add")
     first.sceneDidDisconnect(first.window!.windowScene!)
     let expected = ["open-A"] + saved

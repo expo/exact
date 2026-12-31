@@ -149,6 +149,8 @@ class OriginStartup: UIViewController, UIWindowSceneDelegate {
     }
   }
 
+  // The store is already open while a ready scene waits for a positive layout.
+  var collectionSession: UnsafeMutableRawPointer? { mounted?.session ?? pendingReadySession }
   var identity: UInt64 { 1 }
   var location: String { "exact3:///" }
 

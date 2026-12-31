@@ -17,7 +17,7 @@ import UIKit
   }
 
   private var owner: UnsafeMutableRawPointer? {
-    members.allObjects.lazy.compactMap { $0.mounted?.session }.first
+    members.allObjects.lazy.compactMap { $0.collectionSession }.first
   }
 
   func add(_ scene: LocalScene) {
@@ -38,6 +38,7 @@ import UIKit
 
   private func finishIfEmpty() {
     if !opening && members.allObjects.isEmpty {
+      closeCollectionDelivery(self)
       objc_setAssociatedObject(
         UIApplication.shared.delegate!, Self.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
@@ -118,7 +119,9 @@ import UIKit
             return stringBytes { exact_session_url(raw, $0) } == place
           } : nil
         let activity = NSUserActivity(activityType: "exact.window.open")
+        activity.isEligibleForHandoff = false
         activity.userInfo = ["exactUrl": place]
+        activity.requiredUserInfoKeys = ["exactUrl"]
         activity.targetContentIdentifier = UUID().uuidString
         app.requestSceneSessionActivation(
           shown?.session, userActivity: activity, options: nil, errorHandler: nil)
@@ -161,9 +164,20 @@ import UIKit
   }
 
   override func sceneDidDisconnect(_ scene: UIScene) {
+    // A press posts its run to the next main queue turn. Disposal cancels that
+    // callback, so run the queued input before surrendering this membership.
+    if let mounted, let raw = mounted.session {
+      if !exact_session_run(raw) {
+        NSLog("Cannot finish collection input. %@", mounted.sessionError())
+      }
+      releaseCollectionDelivery(mounted)
+    }
     OriginScenes.shared().remove(self)
     super.sceneDidDisconnect(scene)
   }
 }
 
 func originSceneDelegate(_: OriginStartup.Type) -> AnyClass { LocalScene.self }
+
+private func releaseCollectionDelivery(_: some UIView) {}
+private func closeCollectionDelivery(_: some UIViewController) {}

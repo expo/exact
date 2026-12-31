@@ -563,9 +563,7 @@ pub(super) fn link(
         {
             return Err(message.into());
         }
-        // Only the account door can share one writer between scenes.
-        multiple_scenes = publication::supports_multiple_scenes(&plan)
-            && origin.as_ref().is_none_or(|o| o.account.is_some());
+        multiple_scenes = publication::supports_multiple_scenes(&plan);
         // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
