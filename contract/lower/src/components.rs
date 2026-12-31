@@ -650,7 +650,7 @@ impl<'a> Lowerer<'a> {
             }
             // Compile def-local derives.
             for &di in &def.derives {
-                let code = self.expr_code(&c.derives[di].expr, &scope, 0)?;
+                let code = self.sharing_general(|l| l.expr_code(&c.derives[di].expr, &scope, 0))?;
                 self.b.set_derive_body(self.derives[di], code);
             }
             // Compile def-local actions.
@@ -797,7 +797,7 @@ impl<'a> Lowerer<'a> {
                     span,
                 );
             };
-            codes.push(self.expr_code(&arg.value, scope, locals)?);
+            codes.push(self.sharing_general(|l| l.expr_code(&arg.value, scope, locals))?);
         }
         if grouped {
             let group = fieldset::condition(scope, span).unwrap_or(Expr::Bool(false, span));
