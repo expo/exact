@@ -55,11 +55,32 @@ extension ExactMacAppDelegate {
     press("review")
     wait("dialog") { macModalDialog(host) != nil }
     precondition(!host.validateMenuItem(menu) && !appMenuAllowsBack(host))
+    precondition(!host.performKeyEquivalent(with: shortcut), "modal shortcut")
     host.collectionBack(menu)
     precondition(host.routeRoots.showBack)
     press("done")
     wait("dismissal") { macModalDialog(host) == nil }
     precondition(host.performKeyEquivalent(with: shortcut))
     checkLibrary()
+    press("new")
+    let registry = windowRegistryStorage as! MacWindowRegistry
+    wait("second library") { registry.findWindow(sessionId: 2, targetId: nil)?.sessionView != nil }
+    let peer = registry.findWindow(sessionId: 2, targetId: nil)!.sessionView!
+    wait("shared book") { peer.testIds.values.contains("open-Book 1") }
+    press("open-Book 3")
+    let book = peer.testIds.first { $0.value == "open-Book 1" }!.key
+    precondition(peer.performAccessiblePress(book))
+    wait("both pushed") { peer.routeRoots.showBack && host.routeRoots.showBack }
+    precondition(NSApp.sendAction(menu.action!, to: peer, from: menu))
+    precondition(!peer.routeRoots.showBack && host.routeRoots.showBack, "wrong window")
+    window!.becomeKey()
+    press("toggle")
+    _ = node("release")
+    precondition(menu.keyEquivalent.isEmpty, "Back kept the authored shortcut")
+    precondition(host.performKeyEquivalent(with: shortcut))
+    precondition(host.routeRoots.showBack && menu.keyEquivalent == "[", "shortcut not returned")
+    precondition(host.performKeyEquivalent(with: shortcut))
+    checkLibrary()
+    precondition(!host.performKeyEquivalent(with: shortcut), "root consumed Back")
   }
 }

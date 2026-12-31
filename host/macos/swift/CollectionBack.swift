@@ -3,7 +3,12 @@ private let macCollectionBackEnabled =
   .split(whereSeparator: \.isWhitespace).contains("back")
 
 @MainActor func appMenuAllowsBack(_ host: SessionView) -> Bool {
-  macCollectionBackEnabled && macModalDialog(host) == nil
+  macCollectionBackEnabled && !host.retired && host.routeRoots.backAllowed
+    && host.routeRoots.showBack && !host.routeSheets.transitioning && macModalDialog(host) == nil
+}
+
+@MainActor func macCollectionBackItem() -> NSMenuItem? {
+  NSApp.windowsMenu?.items.first { $0.action == #selector(SessionView.collectionBack(_:)) }
 }
 
 @MainActor func addMacCollectionBack(to menu: NSMenu) {
@@ -14,12 +19,7 @@ private let macCollectionBackEnabled =
 }
 
 extension SessionView {
-  fileprivate var canGoBack: Bool {
-    !retired && routeRoots.backAllowed && routeRoots.showBack && !routeSheets.transitioning
-      && appMenuAllowsBack(self)
-  }
-
   @objc func collectionBack(_ sender: NSMenuItem) {
-    if canGoBack { _ = performNavigationBack() }
+    if appMenuAllowsBack(self) { _ = performNavigationBack() }
   }
 }

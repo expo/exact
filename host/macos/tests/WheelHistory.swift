@@ -1,7 +1,9 @@
 import AppKit
 
-let macLocalCollectionBack = true
 @MainActor func macModalDialog(_ host: SessionView) -> UInt32? { host.modal }
+@MainActor func appMenuAllowsBack(_ host: SessionView) -> Bool {
+  host.enabled && !host.transitioning && macModalDialog(host) == nil
+}
 let macCoreOffMain = false
 
 final class WheelWindow {
@@ -109,6 +111,8 @@ final class Snapshot {
   var backRoute: UInt32?
   var backAllowed = true
   var modal: UInt32?
+  var enabled = true
+  var transitioning = false
   var backs = 0
   func performNavigationBack() -> Bool {
     backs += 1
@@ -211,6 +215,21 @@ final class Snapshot {
   event.scrollingDeltaX = 12
   precondition(!gesture.route(library, event, window))
   library.backRoute = 1
+  library.inner.movable = true
+  precondition(!gesture.route(library, event, window))
+  library.inner.movable = false
+  library.snapshot!.target.history = 1
+  precondition(gesture.route(library, event, window))
+  event.track(1, .ended)
+  event.track(1, [])
+  library.snapshot!.target.history = 0
+  library.enabled = false
+  let removed = MacWheelInput().route(library, event, window)
+  library.enabled = true
+  library.transitioning = true
+  let transitioning = MacWheelInput().route(library, event, window)
+  library.transitioning = false
+  precondition(!removed && !transitioning, "removed=\(removed) transitioning=\(transitioning)")
   event.phase = .stationary
   let stationary = MacHistoryInput().beginBack(event, library)
   event.phase = .began
@@ -271,7 +290,7 @@ final class Snapshot {
           "0.0,changed,back", "0.0,cancelled,back", "0.1,began,forward", "0.0,cancelled,forward",
         ])
     precondition(b.history.count == 2 && b.history.last!.hasSuffix("0.5,ended,forward"))
-    precondition(library.backs == 1)
+    precondition(library.backs == 1 && library.history.last?.hasSuffix("ended,back") == true)
     precondition(stale.wheel.isEmpty)
     precondition(plain.wheel.count == 1)
     precondition(plain.wheel[0].hasSuffix(",4.5,0,5,none,0"))

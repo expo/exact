@@ -578,13 +578,14 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
 @inline(__always) func reconcileMacServices(_ view: SessionView, _ session: UnsafeMutableRawPointer) {}
 @inline(__always) func reviewMacServicesQuit(_ view: SessionView?) -> NSApplication.TerminateReply { .terminateNow }
 "#);
-    swift_sources!(swift; selected.router => ["func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { exact_session_back(session) && exact_session_run(session) }\n"]
+    swift_sources!(swift; selected.router && selected.account.is_none() => ["func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { exact_session_back(session) && exact_session_run(session) }\n"]
         else "@inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }\n");
 
     let collection_back = selected.local_collection_back();
     if collection_back {
         swift.push_str(include_str!("../swift/CollectionBack.swift"));
     } else {
+        swift_sources!(swift; selected.has_menu_host() => ["@inline(__always) func macCollectionBackItem() -> NSMenuItem? { nil }\n"]);
         hooks! { swift, selected.has_menu_host() && selected.native_hints;
             "appMenuAllowsBack(_ host: SessionView) -> Bool" =>
                 "(host.menuHostStorage as? MacMenuHost)?.allowsBack ?? true", "true";
@@ -593,14 +594,14 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
     if selected.workspace || collection_back {
         swift.push_str("extension SessionView: NSMenuItemValidation {\n  func validateMenuItem(_ item: NSMenuItem) -> Bool {\n");
         swift_sources!(swift;
-            collection_back => ["    if item.action == #selector(collectionBack(_:)) { return canGoBack }\n"];
+            collection_back => ["    if item.action == #selector(collectionBack(_:)) { return appMenuAllowsBack(self) }\n"];
             selected.workspace => ["    return validateWorkspaceItem(item)\n"] else "    return true\n"
         );
         swift.push_str("  }\n}\n");
     }
 
     if selected.origin {
-        if selected.router {
+        if collection_back {
             let prefix = selected.view_prefix();
             writeln!(header, "bool {prefix}back(void *);").unwrap();
             writeln!(swift, "let exact_session_back = {prefix}back").unwrap();

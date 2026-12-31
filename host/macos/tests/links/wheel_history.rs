@@ -34,6 +34,7 @@ fn only_appkit_links_wheel_and_history_input() {
         assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
         let (_, swift) = emit_links(&selected);
         assert!(swift.contains("wheelInput.route("));
+        assert!(!swift.contains("func top(_ view: SessionView)"));
         assert_eq!(swift.contains("final class MacLineWheel"), selected.scroll);
         assert!(swift.contains("var macWheelPoints:"));
         assert_eq!(
@@ -95,6 +96,7 @@ fn native_wheel_ownership_and_history_tracking_are_session_local() {
         include_str!("../../swift/WheelDelta.swift"),
         include_str!("../../swift/Wheel.swift"),
         include_str!("../../swift/HistorySwipe.swift"),
+        include_str!("../../swift/CollectionSwipe.swift"),
     ]
     .join("\n")
     .replace("NSEvent", "WheelEventDouble")

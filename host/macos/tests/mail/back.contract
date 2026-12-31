@@ -7,6 +7,9 @@ routes nav:
 component Notebook:
   state selection = "" restore
   state count = 0
+  state ownsKey = false
+  action toggle:
+    ownsKey = !ownsKey
   action review:
     showModal("review")
   action dismiss:
@@ -22,6 +25,7 @@ component Notebook:
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}` position="absolute" inset=0:
           if e.name == "library":
+            link "New" href="/" target="_blank" testId="new"
             text `Selected ${selection}` testId="selected"
             if !pending(notes) && !pending(added):
               button "Add" press=add testId="add"
@@ -31,6 +35,9 @@ component Notebook:
                   button note.title press=show(note.id) testId=`open-${note.title}`
           else:
             text selection testId="detail"
+            button "Toggle" press=toggle testId="toggle"
+            if ownsKey:
+              button "Release" aria-keyshortcuts="Meta+[" press=toggle testId="release"
             button "Review" press=review testId="review"
             dialog id="review" aria-label="Review" width=300 height=200:
               button "Done" press=dismiss testId="done"

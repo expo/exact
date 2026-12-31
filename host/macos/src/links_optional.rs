@@ -52,12 +52,6 @@ extension SceneTextView {
         }
         swift.push_str("extension SceneTextView { var wheelNode: UInt32? { nil } }\n");
     }
-    writeln!(
-        swift,
-        "let macLocalCollectionBack = {}",
-        selected.local_collection_back()
-    )
-    .unwrap();
     swift.push_str(include_str!("../swift/Wheel.swift"));
     swift_sources!(swift; selected.scroll => [r#"@MainActor func macWheelScroll(_ view: NSView, _ dx: CGFloat, _ dy: CGFloat, _ choosing: Bool) -> (UInt32?, Bool) {
   guard let scroll = view as? SceneScrollView else { return (nil, view is NSScrollView) }
@@ -67,8 +61,12 @@ extension SceneTextView {
     swift_sources!(swift; selected.history_swipe => [include_str!("../swift/HistorySwipe.swift")]
         else r#"struct MacHistoryInput {
   @inline(__always) func cancel() {}
-  @inline(__always) func beginBack(_ event: NSEvent, _ host: SessionView) -> Bool { false }
   @inline(__always) func begin(_ event: NSEvent, _ send: @escaping (String) -> Void) -> Bool { false }
+}
+"#);
+    swift_sources!(swift; selected.local_collection_back() && selected.history_swipe => [include_str!("../swift/CollectionSwipe.swift")]
+        else r#"extension MacHistoryInput {
+  @inline(__always) func beginBack(_ event: NSEvent, _ host: SessionView) -> Bool { false }
 }
 "#);
 }

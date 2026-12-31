@@ -238,7 +238,7 @@ final class MacMainMenuController: NSObject {
     if activeHost !== menuHost {
       activeHost?.removeProjectedMenusFromMainMenu()
       activeHost = menuHost
-      menuHost.offerSidebarKey(main)
+      menuHost.offerStandardKeys(main)
       activateMacDock(self, menuHost)
     }
     menuHost.syncMountedProjection()
@@ -414,7 +414,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   @MainActor private func installProjectionOnMainMenu() {
     guard let mainMenu = NSApp?.mainMenu else { return }
     removeProjectedMenusFromMainMenu()
-    offerSidebarKey(mainMenu)
+    offerStandardKeys(mainMenu)
     guard !projectedItems.isEmpty else {
       if macMenuSubmenus { updateShortcutIndex(currentCommands) }
       return
@@ -496,7 +496,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   @MainActor func refreshMenuKeys() {
     guard let main = NSApp.mainMenu else { return }
     removeMenuKeys()
-    offerSidebarKey(main)
+    offerStandardKeys(main)
     installMenuKeys(main)
   }
 
@@ -506,9 +506,6 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     if macMenuSubmenus || projectedItems.contains(where: { $0.chord != nil }) {
       let edit = mainMenu.items.first { $0.identifier?.rawValue == "Edit" }
       standard = [mainMenu.items.first, edit].flatMap { $0?.submenu?.items ?? [] }
-      if let back = NSApp.windowsMenu?.items.first(where: { $0.keyEquivalent == "[" }) {
-        standard.append(back)
-      }
     }
     func register(_ chord: MacKeyChord, _ item: NSMenuItem) {
       if keyItems[chord] == nil {
@@ -530,11 +527,17 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     syncEditorKeys(refresh: true)
   }
 
-  // A command of the app takes the sidebar's shortcut also when it has no menu item.
-  @MainActor func offerSidebarKey(_ mainMenu: NSMenu) {
-    guard let item = macSidebarItem(mainMenu) else { return }
-    keyItems[.sidebar] = KeyItems(standard: item)
-    syncKey(.sidebar)
+  // A shortcut can belong to a command with no menu item.
+  @MainActor func offerStandardKeys(_ mainMenu: NSMenu) {
+    if let item = macSidebarItem(mainMenu) {
+      keyItems[.sidebar] = KeyItems(standard: item)
+      syncKey(.sidebar)
+    }
+    if let item = macCollectionBackItem() {
+      let back = MacKeyChord(key: "[", modifiers: .command)
+      keyItems[back] = KeyItems(standard: item)
+      syncKey(back)
+    }
   }
 
   // The menus stay in the bar while the app is inactive and the window is not key.

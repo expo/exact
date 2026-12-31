@@ -574,7 +574,7 @@ action show(id: string):
   nav = push(nav, path("note"))
 ```
 
-Pass `note.id` to `show` from the row. Each window keeps its own selection. The `restore` modifier also saves the key when the system restores that window.
+Pass `note.id` to `show` from the row. Each window keeps its own selection. With `restore`, the key is part of that window's restoration record.
 
 A screen under another one stays mounted and its values stay up to date. Nobody can press or type there, but a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) on it can still send its events.
 
