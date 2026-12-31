@@ -1159,7 +1159,7 @@ fn generate_esm(
 }
 
 #[path = "app_data_code_pkg.rs"]
-mod pkg;
+pub(super) mod pkg;
 use pkg::{emit_pkg_service, BytesShape};
 
 fn emit_net_service(js: &mut String, grants: &FetchGrants) {
