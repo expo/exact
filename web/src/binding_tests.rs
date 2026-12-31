@@ -1441,6 +1441,9 @@ fn position_selection_follows_the_index_after_a_move() {
         r#"component App:
   state tracks = ["A", "B", "C"]
   state picked = 0
+  state enabled = true
+  action toggle():
+    enabled = !enabled
   action play(i: number):
     picked = i
   action move():
@@ -1448,9 +1451,10 @@ fn position_selection_follows_the_index_after_a_move() {
   view:
     column:
       button "Move" press=move
+      button "Toggle" press=toggle
       for track, i in tracks key=track:
-        let active = picked == i
-        let idle = i != picked
+        let active = enabled && picked == i
+        let idle = enabled ? i != picked : true
         button press=play(i) aria-pressed=active:
           text (idle ? track : `Playing ${track}`)
 "#,
@@ -1460,15 +1464,20 @@ fn position_selection_follows_the_index_after_a_move() {
         &component_dom::extract_scripts(&page),
         r#"
 const assert = require('node:assert/strict');
-const [move,a,b,c] = buttons(root);
+const [move,toggle,a,b,c] = buttons(root);
 const before = c._row;
 b.onclick(ev());
-assert.deepEqual(walk(root), ['Move','A','Playing B','C']);
+assert.deepEqual(walk(root), ['Move','Toggle','A','Playing B','C']);
 assert.ok(before && c._row === before);
+toggle.onclick(ev());
+assert.deepEqual(walk(root), ['Move','Toggle','A','B','C']);
+assert.equal(b.getAttribute('aria-pressed'), 'false');
+toggle.onclick(ev());
+assert.deepEqual(walk(root), ['Move','Toggle','A','Playing B','C']);
 move.onclick(ev());
-assert.deepEqual(walk(root), ['Move','C','Playing A','B']);
+assert.deepEqual(walk(root), ['Move','Toggle','C','Playing A','B']);
 c.onclick(ev());
-assert.deepEqual(walk(root), ['Move','Playing C','A','B']);
+assert.deepEqual(walk(root), ['Move','Toggle','Playing C','A','B']);
 "#,
     );
 }
