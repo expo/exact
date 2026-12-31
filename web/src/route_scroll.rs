@@ -359,7 +359,7 @@ pub(crate) fn capture_nodes(
     query: Option<&str>,
     node: &str,
     direct: bool,
-) -> (String, bool) {
+) -> (String, bool, bool) {
     let around = plan.places_of(kinds).0.into_iter();
     let around = around.flat_map(|(at, _)| crate::mode::ancestry(plan, at));
     let boxes = kinds.iter().copied().chain(around.map(|id| id.0 as usize));
@@ -383,7 +383,7 @@ pub(crate) fn capture_nodes(
         _ if direct => format!("{query}.map(n=>{node})"),
         _ => format!("Array.from({query},n=>{node})"),
     };
-    (nodes, inert)
+    (nodes, inert, overlay)
 }
 
 fn shared_paths(plan: &Plan, (places, shown): (&[Place], usize)) -> bool {
@@ -475,7 +475,7 @@ pub(crate) fn scroll_session(
 ) -> Result<String, String> {
     use crate::projection::nodes::{disposition, Disposition::Element, SVG};
     use crate::routes::select_template;
-    const FOCUS: &str = "{focus,focusVisit:routeTop()[0],focusFrame:/*frame-record{*/routeOwner(node)/*}else{*/null/*}frame-record*/}";
+    const FOCUS: &str = "{focus,focusVisit:routeTop()[0],focusFrame:/*frame-record{*//*focus-owner*//*}else{*/null/*}frame-record*/}";
     // A fragment has no split runtime, also when its routes declare a split.
     let split = plan.facts.split_navigation;
     let columns = split && !plan.route_splits.is_empty();
@@ -497,7 +497,7 @@ pub(crate) fn scroll_session(
         "const s=windowLists.get(n),a=s?.leading;if(a!==void 0)s.heights.leading=a&&[key,...a];";
     let record = keep_rows.then(|| format!("{{{leading}return {SCROLL_NODE};}}"));
     let node = record.as_deref().unwrap_or(SCROLL_NODE);
-    let (nodes, inert) = capture_nodes(plan, kinds, None, node, direct);
+    let (nodes, inert, overlay) = capture_nodes(plan, kinds, None, node, direct);
     let scroll = format!(
         "(fields??={{}}).scroll={{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}};"
     );
@@ -508,7 +508,7 @@ pub(crate) fn scroll_session(
     let (runtime, capture, restore, commit) = if !places {
         (
             String::new(),
-            format!("if(focus.length){SAVE}({FOCUS});"),
+            format!("{SAVE}({FOCUS});"),
             "",
             "if(published&&moved&&traversing!==true/*native-pop{*/&&!target/*}else{*//*}native-pop*/)scrollTo({left:0,top:0,behavior:'instant'});",
         )
@@ -540,6 +540,7 @@ pub(crate) fn scroll_session(
     let names_parts = has(Id) || has(Markup) || has(Hatch);
     let runtime = select_template(&runtime, "no-parts", !names_parts);
     let runtime = select_template(&runtime, "capture-inert", inert);
+    let runtime = select_template(&runtime, "overlay-scroll", overlay);
     let runtime = crate::page_scroll::session(plan, &runtime);
     let holds = crate::list_window::holds_end(plan);
     let runtime = select_template(&runtime, "holds-end", holds);
@@ -565,18 +566,22 @@ pub(crate) fn scroll_session(
     let source = [
         paths.as_deref().unwrap_or_default(),
         &crate::page_scroll::session(plan, &crate::routes::session_template()?),
-        r#"function routeCapture(/*startup{*/event/*}else{*//*shell-travel{*/event/*}else{*//*}shell-travel*//*}startup*/){/*startup{*/if(adoption&&event){if(!event.destination.sameDocument&&event.downloadRequest===null)adoption=event.signal;return;}/*}else{*//*}startup*/if(!published||traversing||publishing/*split-blur{*/||turn.waits?.arrival/*}else{*//*}split-blur*//*native-pop{*/||pending/*}else{*//*}native-pop*/||routeAddress()!==routeTop()[2])return;
+        r#"function routeCapture(/*startup{*/event/*}else{*//*shell-travel{*/event/*}else{*//*}shell-travel*//*}startup*/){/*startup{*/if(adoption&&event){if(!event.destination.sameDocument&&event.downloadRequest===null)adoption=event.signal;return;}/*}else{*//*}startup*/if(!published||traversing||publishing/*split-blur{*/||turn.waits?.arrival/*}else{*//*}split-blur*/||/*native-pop{*/!pending&&/*}else{*//*}native-pop*/routeAddress()!==routeTop()[2])return;
 "#,
         pick(slide, "if(slideUpdate?.arrival)return;"),
-        "const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=routePath(node);",
-        // The dialog can be gone when the person comes back. The control recorded before it stays.
-        "/*page-dialog{*/if(routeDialog()&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().focusVisit===routeTop()[0])focus.length=0;/*}else{*//*}page-dialog*/",
-        "/*native-pop{*/if(focus.length&&!navigation.traverseTo)(openers??=new WeakMap()).set(routeTop(),focus);/*}else{*//*}native-pop*/",
+        // A dialog outside the visit can be gone when the person comes back.
+        "const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=/*page-dialog{*/routeDialog()?[]:/*}else{*//*}page-dialog*/routePath(node);",
+        // Until Back arrives the browser entry still belongs to the child.
+        pick(!places, "if(!focus.length)return;"),
+        "/*native-pop{*//*route-scroll{*/if(focus.length){/*}else{*//*}route-scroll*/
+          if(pending||!navigation.traverseTo)(openers??=new WeakMap()).set(routeTop(),{focus});
+          else openers?.delete(routeTop());
+        /*route-scroll{*/}/*}else{*//*}route-scroll*/if(pending)return;/*}else{*//*}native-pop*/",
         &capture,
         r#"}
 /*page-dialog{*/const routeDialog=()=>r.querySelector(':is(dialog,[role$=dialog]):focus-within:not([/*frame*/],[/*frame*/] *)');
 /*}else{*//*}page-dialog*//*headings{*//*frame-walk{*/function routeHeading(within){return Array.from(r.querySelectorAll(within+/*headings*/)).find(routeVisible);}/*}else{*//*}frame-walk*//*}else{*//*}headings*/
-function routeRefocus(record){/*page-dialog{*/if(routeDialog())return;/*}else{*//*}page-dialog*//*focus-claim{*/const held=r._claim&&r.getRootNode().activeElement;r._claim=false;if(!held||held===r||!r.contains(held)||!routeVisible(held)){/*}else{*//*}focus-claim*/let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);/*headings{*/if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.setAttribute('tabindex','-1');}node?./*}else{*/if(routeVisible(node))node./*}headings*/focus({preventScroll:true});/*focus-claim{*/}/*}else{*//*}focus-claim*/}
+function routeRefocus(record/*native-pop{*/={}/*}else{*//*}native-pop*/){/*native-pop{*/record=openers?.get(routeTop())??record;/*}else{*//*}native-pop*//*page-dialog{*/if(routeDialog())return;/*}else{*//*}page-dialog*//*focus-claim{*/const held=r._claim&&r.getRootNode().activeElement;r._claim=false;if(!held||held===r||!r.contains(held)||!routeVisible(held)){/*}else{*//*}focus-claim*/let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);/*headings{*/if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.tabIndex=-1;}node?./*}else{*/if(routeVisible(node))node./*}headings*/focus({preventScroll:true});/*focus-claim{*/}/*}else{*//*}focus-claim*/}
 function routeRestore(/*continuation{*//*route-scroll{*/sameVisit,/*}else{*//*}route-scroll*//*}else{*//*}continuation*//*native-pop{*/request/*}else{*//*}native-pop*/){/*native-pop{*/if(!request)/*}else{*//*}native-pop*/routeRefocus(/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/());"#,
         pick(direct, "if(r.isConnected&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().scroll?.visit===routeTop()[0])routeScrollRestore(true,true);"),
         restore,

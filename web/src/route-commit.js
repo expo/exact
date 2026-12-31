@@ -26,9 +26,11 @@ function routeCommit(){publishing++;try{/*commit-blur{*//*}else{*/if(publishing>
   /*native-pop{*/const pop=now.length<old.length&&!traversing&&/*tabs{*/!tabChanged&&/*}else{*//*}tabs*/changed/*local-fence{*/&&!routeFenceNext/*}else{*//*}local-fence*/,
     target=pop&&navigation.traverseTo&&(pending||routeTarget(top));
   if(pop)queueMicrotask(()=>{
-    if(top!==routeTop()/*split-return{*/||stays&&routeVisible(held)/*}else{*//*}split-return*/)return;
-    const to=target&&!target.state?routeTarget(top):target;
-    routeRefocus(to?/*private-rows{*/{...to.state,...captures.get(to.key)}/*}else{*/to.state/*}private-rows*/:{focus:openers?.get(top)});
+    if(top===routeTop()/*split-return{*/&&!(stays&&routeVisible(held))/*}else{*//*}split-return*/)
+      /*private-rows{*/{
+        const to=target&&!target.state?routeTarget(top):target;
+        routeRefocus({...to?.state,...captures.get(to?.key)});
+      }/*}else{*/routeRefocus(target?.state||target&&routeTarget(top)?.state);/*}private-rows*/
   });
   if(target||pending&&!traversing&&!changed&&prev===top){
     if(!pending)routePop(target);

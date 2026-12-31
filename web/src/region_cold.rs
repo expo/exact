@@ -284,7 +284,7 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
     if let Some(pattern) = &private {
         script.push_str(&format!("const privateKey={pattern};"));
     }
-    let (nodes, _) = crate::route_scroll::capture_nodes(
+    let (nodes, ..) = crate::route_scroll::capture_nodes(
         plan,
         &kinds,
         Some("r.inert||r.hidden?[]:r.querySelectorAll(regionScrollers)"),
