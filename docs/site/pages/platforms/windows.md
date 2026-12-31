@@ -764,7 +764,7 @@ component App:
       iframe src="pages/terms.html" sandbox="" load=loaded width=480 aria-label="Terms of use"
 ```
 
-With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. To open a link in the browser, [take it with `navigate=`](../contract-grammar.md#frames-and-canvases). The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
+With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. To open a link in the browser, [take it with `navigate=`](../contract-grammar.md#frames-and-canvases). The action also learns [when a form is sent](../contract-grammar.md#know-when-a-form-in-a-message-is-sent). The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
 
 The check refuses `opacity`, keyframes of it, `padding` and `border-radius` on an `iframe`. Put it in a box that has them. While the pointer is over a document, the mouse wheel scrolls the document and not the page, and an open dialog hides the document behind it.
 

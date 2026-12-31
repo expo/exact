@@ -927,7 +927,7 @@ impl Open {
             let mut pressed = Default::default();
             args.IsUserInitiated(&mut pressed)?;
             if !stays && pressed.as_bool() {
-                open.presses(uri);
+                return open.presses(uri);
             }
             Ok(())
         }));
@@ -964,10 +964,10 @@ impl Open {
             args.Uri(&mut uri)?;
             let uri = take_pwstr(uri);
             args.IsUserInitiated(&mut pressed)?;
-            if let Some(open) = open.upgrade().filter(|_| pressed.as_bool()) {
-                open.presses(uri);
+            match open.upgrade().filter(|_| pressed.as_bool()) {
+                Some(open) => open.presses(uri),
+                None => Ok(()),
             }
-            Ok(())
         }));
         view.add_NewWindowRequested(&opens, &mut token)?;
         let asks = PermissionRequestedEventHandler::create(Box::new(|_, args| {

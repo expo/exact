@@ -8,15 +8,10 @@ pub(super) fn reader_navigation(request: u64, value: &str) -> (EventKind, exact_
     #[cfg(exact_reader_lost)]
     if request == 0 {
         let texts = ["about:blank", "", "", value, "the document's process ended"];
-        let record = crate::input::frames::navigation([false; 3], texts);
+        let record = crate::input::frames::navigation("", [false; 3], texts);
         return (EventKind::Navigateerror, record);
     }
-    // A link starts with its URL scheme. The Apple reader tags a form action
-    // before putting it on the same ordered queue.
-    let (kind, destination) = match value.strip_prefix("form\n") {
-        Some(action) => ("form", action),
-        None => ("push", value),
-    };
+    let (kind, destination) = crate::input::frames::followed(value);
     let record = Value::record(vec![
         Value::str("about:blank"),
         Value::str(destination),

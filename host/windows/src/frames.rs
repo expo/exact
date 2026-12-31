@@ -4,7 +4,7 @@
 use crate::{Host, Sources};
 use display::{
     frame::Grid,
-    host::pages::{Ask, Entry, Page, Told},
+    host::pages::{form_steps, Ask, Entry, Page, Told},
     Rect,
 };
 use exact_plan::EventKind;
@@ -204,11 +204,15 @@ impl Frames {
             Content::Web(page.source.clone())
         } else {
             let bundled = &self.web.as_ref().unwrap().documents;
-            let first = page.scripts.then(|| {
-                let number = document.to_string();
-                LISTENER.replace("DOCUMENT", &number)
-            });
-            let html = page.html(bundled, &first.unwrap_or_default());
+            let mut first = String::new();
+            if page.scripts {
+                first = LISTENER.replace("DOCUMENT", &document.to_string());
+                if page.listens {
+                    let steps = form_steps();
+                    first += &format!("<script>{steps}; document.currentScript.remove()</script>");
+                }
+            }
+            let html = page.html(bundled, &first);
             // WebView2 takes at most 2 MiB, with two bytes for each letter and the end.
             let html = html.filter(|html| html.len() < 1 << 20);
             html.map_or(Content::Nothing, |html| Content::Html(html.into()))

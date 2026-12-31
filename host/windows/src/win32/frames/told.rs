@@ -1,6 +1,6 @@
 //! What a page of the web in an `iframe` tells the app (LLP 1271.009 D10).
 use super::*;
-use display::host::pages::Told;
+use display::host::pages::{form_of, sent, Told};
 use exact_plan::EventKind::{self, *};
 
 /// What the app knows of the page, and what it waits for.
@@ -161,12 +161,38 @@ impl Open {
         }
     }
 
-    /// The person has pressed a link of a document, which stays.
-    pub(super) unsafe fn presses(&self, link: String) {
-        let web = link.starts_with("https://") || link.starts_with("http://");
-        if web && !self.web.get() {
-            self.tell(Navigate, link, Default::default());
+    /// The person has pressed a link of a document, or sent a form. The document stays.
+    pub(super) unsafe fn presses(self: &Rc<Self>, to: String) -> Result<()> {
+        let web = to.starts_with("https://") || to.starts_with("http://");
+        let (document, scripts, listens) = {
+            let shown = self.shown.borrow();
+            (shown.document, shown.scripts, shown.listens)
+        };
+        if !web || !listens || self.web.get() {
+            return Ok(());
         }
+        if scripts {
+            self.tell(Navigate, sent(&to).unwrap_or(to), Default::default());
+            return Ok(());
+        }
+        // Chromium runs no listener in this document, and the address of a form holds what the
+        // person wrote. The control with the focus tells a form from a link.
+        let Some((_, view)) = self.view() else {
+            return Ok(());
+        };
+        let script = HSTRING::from(form_of(&to));
+        let open = Rc::downgrade(self);
+        let found = ExecuteScriptCompletedHandler::create(Box::new(move |done, json| {
+            done?;
+            let here = |open: &Rc<Self>| open.shown.borrow().document == document;
+            if let Some(open) = open.upgrade().filter(here) {
+                let form: Option<String> = serde_json::from_str(&json).unwrap_or_default();
+                let to = form.map_or(to, |form| sent(&form).unwrap_or(form));
+                open.tell(Navigate, to, Default::default());
+            }
+            Ok(())
+        }));
+        view.ExecuteScript(&script, &found)
     }
 
     /// A page is on its way. A person can have asked for it with a link.
