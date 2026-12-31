@@ -212,6 +212,13 @@ component App:
     assert!(first.as_array().unwrap().contains(&json!("Before 1")));
     assert!(!first.to_string().contains("Selected"), "{first}");
     edit("After", 3, r#" padding-top="env(safe-area-inset-top)""#);
+    let mut fixed = manifest.clone();
+    fixed["host"]["macos"] = json!({});
+    fs::write(dir.join("app.json"), fixed.to_string()).unwrap();
+    let mismatch = run("push macos --against installed/Reader.app --check", false);
+    let why = format!("{:?}", mismatch.findings);
+    assert!(why.contains("expression code"), "{why}");
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     let valid = publish(3, "installed/Reader.app");
     let published = fs::read(&head).unwrap();
     let restored = serve(

@@ -158,8 +158,8 @@ app also refuses an update with a missing kind when it next starts, keeps
 the release that it ran before, and names the kind in its log, for example
 `node.TextInput` for a first `input`.
 
-For a Mac update, run [`exact push macos --check`](#sign-a-mac-update) against
-the shipped app. It names the features and kinds that the app lacks, and says
+For a Mac update, run [`exact push macos --against Acme.app --check`](#sign-a-mac-update)
+with the shipped app. It names the features and kinds that the app lacks, and says
 if the update needs expression code that the app lacks. The installed app also
 refuses such an update and keeps its current release.
 
@@ -353,10 +353,15 @@ also covers expressions:
   remove an expression.
 
 The check and the installed app refuse an update that lists a feature, kind or
-expression that the shipped app's list lacks. The signer applies the style
-rules of `exact check macos` and checks which values the shipped app can read.
+expression that the shipped app's list lacks. Keep the same expression setting
+in `app.json` as in the shipped build.
+
+`exact push macos --against` applies the style rules of `exact check macos`
+and checks which values the shipped app can read before signing.
 For values that need generated code, it verifies the shipped `plan.bin`
 against the digest in `delivery.json` and compares the two plans' style cases.
+The prepared release check with `--bootstrap`, `--recovery` and `--candidate`
+verifies the Mac manifest and files. It leaves plan decoding pending.
 
 For example, ship the following view with
 [the setting for new expressions](#let-updates-use-new-expressions).
@@ -377,7 +382,8 @@ the app can read or ship a new executable.
 
 A Mac app built with this check also validates the downloaded plan before
 selecting it. It quarantines an incompatible revision and keeps the current
-plan and bytecode. Publish a correction at a higher sequence.
+plan and bytecode. If the same update is offered again, `exactDelivery()`
+still reports `incompatible`. Publish a correction at a higher sequence.
 
 An app with its own `font-family` lists names the digest
 of its font table, so it refuses an update with another one. The list also
@@ -493,7 +499,8 @@ Use this workflow when a release operator has supplied all of the following.
 - `next/manifest.json` contains the proposed bundle manifest. Each generation
   has its own `blobs/<sha256>` files. Mobile manifests include `evolution.json`.
   Mac manifests keep the shipped schema version and include `plan.bin`,
-  `vectors.bin` and any `app.ibc`.
+  `vectors.bin` and any `app.ibc`. For Mac style checks, run
+  [`exact push macos --against`](#sign-a-mac-update) from source.
   Linux manifests list `app.exact` alone for next launch and also include
   the build's unchanged `evolution.json` for live updates.
 

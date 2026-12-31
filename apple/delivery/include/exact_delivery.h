@@ -32,6 +32,7 @@ bool exact_delivery_stage_metadata(void *, const uint8_t *, size_t, uint64_t, co
 bool exact_delivery_stage_blob_file(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t);
 bool exact_delivery_check_mac_plan(void *, uint64_t, const uint8_t *, size_t, bool (*)(const uint8_t *, size_t));
 bool exact_delivery_activate(void *, uint64_t, const uint8_t *, size_t);
+bool exact_delivery_stage_bundle(void *, const uint8_t *, size_t, uint64_t, const uint8_t **, size_t *);
 bool exact_delivery_apply_update(void *, const uint8_t *, size_t, uint64_t);
 const uint8_t *exact_delivery_error(void *, size_t *);
 // Available in the refusals link unit only.

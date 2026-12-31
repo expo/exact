@@ -265,10 +265,18 @@ fn only_a_fixed_label_without_worlds_or_updates_uses_the_text_session() {
     let config = super::MacosAppConfig::defaults_for("Hello");
     let hello = super::select_for_plan(&plan, &config, true);
     assert!(!hello.archive_plan.any_expression);
-    for (worlds, updates) in [(false, false), (false, true), (true, false)] {
+    for (worlds, updates) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut selected = hello.clone();
         super::finish_session(&mut selected, worlds, updates);
         let flags = selected.archive_plan.product_rustflags();
+        assert_eq!(
+            selected
+                .core_links(&plan)
+                .unwrap()
+                .contains(exact_plan::code_links::KINDS),
+            updates,
+            "worlds={worlds}, updates={updates}"
+        );
         assert_eq!(flags.contains(&"exact_apple_world"), worlds);
         assert_eq!(flags.contains(&"exact_check_update"), updates);
         assert_eq!(
@@ -294,6 +302,7 @@ fn seeded_the_updates_setting_links_every_expression() {
             .unwrap();
         assert_eq!(links.contains("lower: exact_core_eval::lower"), any);
         assert_eq!(links.contains("update_lengths::parse"), any);
+        assert!(links.contains(exact_plan::code_links::KINDS), "any={any}");
         assert_eq!(selected.viewport, any);
         let (header, swift) = crate::links::emit_with_updates(&selected, true, false, true);
         assert!(header.contains("exact_apple_check_update("));

@@ -840,8 +840,12 @@ selection_flags! {
 impl SelectedPlan {
     /// Finish archive selection and return the generated links for this plan.
     pub fn core_links(&mut self, plan: &Plan) -> Result<String, crate::MacosAdmissionRefusal> {
+        // The minimal archive was inspected before the build read delivery.json.
+        // A fixed evaluator now needs the product's kind list as well.
         if let Some(links) = self.release_links.take() {
-            return links;
+            if !self.archive_plan.mac_updates || self.archive_plan.any_expression {
+                return links;
+            }
         }
         let mut gaps = Default::default();
         self.archive_plan

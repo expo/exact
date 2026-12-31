@@ -284,14 +284,22 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
     .map(|(styles, _)| styles)
 }
 
+fn update_literal(host: AdmissionHost) -> exact_core_plan::StyleLink {
+    product_styles(false, true, host).styles.unwrap().parse
+}
+
 /// Omit a literal case only if the installed reader gives the same
 /// declaration as the full product linker.
 pub fn reads_update_length(plan: &Plan, binding: &BindingsRow) -> bool {
+    reads_apple_length(plan, binding, AdmissionHost::UIKit)
+}
+
+fn reads_apple_length(plan: &Plan, binding: &BindingsRow, host: AdmissionHost) -> bool {
     let Some(v) = exact_core_plan::literal_value(plan, binding) else {
         return false;
     };
     exact_core_plan::update_lengths::parse(plan, binding, &v)
-        .is_some_and(|d| super::style::ios_literal(plan, binding, &v) == Some(d))
+        .is_some_and(|d| update_literal(host)(plan, binding, &v) == Some(d))
 }
 
 pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Result<(), String> {
@@ -310,14 +318,7 @@ pub fn each_appkit_style(
     each_apple_style(p, AdmissionHost::AppKit, &mut |id, key| {
         if last != Some(id) {
             last = Some(id);
-            let row = p.binding(id);
-            covered = lengths
-                && exact_core_plan::literal_value(p, &row).is_some_and(|v| {
-                    exact_core_plan::update_lengths::parse(p, &row, &v).is_some_and(|d| {
-                        super::style::product_literal(p, &row, &v, StyleColumn::Mac, true)
-                            == Some(d)
-                    })
-                });
+            covered = lengths && reads_apple_length(p, &p.binding(id), AdmissionHost::AppKit);
         }
         if !covered {
             visit(id, key);

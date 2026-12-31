@@ -951,7 +951,7 @@ impl CoreArchivePlan {
             Reach::Development
         } else if self.any_expression {
             Reach::Expressions
-        } else if self.uikit.delivery_check {
+        } else if self.uikit.delivery_check || self.mac_updates {
             Reach::Updates
         } else {
             Reach::Plan

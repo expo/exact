@@ -673,6 +673,38 @@ pub unsafe fn activate_with_clock(
         .is_some()
 }
 
+/// Stages a bundle and returns the verified release identity for host admission.
+///
+/// # Safety
+/// As for [`exact_delivery_apply_update`]. Both outputs must be writable.
+#[no_mangle]
+pub unsafe extern "C" fn exact_delivery_stage_bundle(
+    raw: *mut c_void,
+    bundle: *const u8,
+    bundle_len: usize,
+    now_unix_secs: u64,
+    out_ptr: *mut *const u8,
+    out_len: *mut usize,
+) -> bool {
+    write_reply(
+        raw,
+        out_ptr,
+        out_len,
+        borrowed_slice(bundle, bundle_len),
+        |session, _refusals, bytes| {
+            let result = session.stage_bundle_json(bytes, now_unix_secs);
+            #[cfg(feature = "refusals")]
+            if let Err(error) = &result {
+                _refusals.failed(session, session.store().bundle_refusal(error, bytes));
+            }
+            result.map(|id| {
+                HostSession::active_release_json(exact_delivery::ActiveRelease::Staged(id))
+                    .into_bytes()
+            })
+        },
+    )
+}
+
 /// Verifies and stages `bundle` at `now_unix_secs`, then activates it against the host clock.
 ///
 /// # Safety

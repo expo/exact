@@ -803,7 +803,7 @@ fn refusing_a_download_quarantines_only_that_stage_and_keeps_the_running_release
     store.reject_staged(bad).unwrap();
     assert!(matches!(
         store.activate_at(bad, SCHEMA, || Some(NOW)),
-        Err(Error::Quarantined)
+        Err(Error::Envelope(reason)) if reason.contains("quarantined")
     ));
     assert_eq!(f.open().selection().unwrap(), before);
     let next = stage(&mut store, 3, b"next");

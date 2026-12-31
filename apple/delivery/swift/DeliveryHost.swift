@@ -706,13 +706,15 @@ public final class DeliveryHost: @unchecked Sendable {
   }
 
   public func applyUpdate(bundleJSON: Data, nowUnixSeconds: UInt64) throws {
-    try runBool { h in
+    let reply = try runBytes { h, p, n in
       bundleJSON.withUnsafeBytes {
-        exact_delivery_apply_update(
-          h, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, nowUnixSeconds
+        exact_delivery_stage_bundle(
+          h, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, nowUnixSeconds, p, n
         )
       }
     }
+    let (sequence, digest, _) = try Self.stageIdentity(reply)
+    try activate(sequence: sequence, manifestSha256: digest)
   }
 
   /// Two-phase bounded update on the transfer queue: verifies bounded signed metadata before
@@ -889,6 +891,15 @@ public final class DeliveryHost: @unchecked Sendable {
     }
   }
 
+  private static func stageIdentity(_ reply: Data) throws -> (UInt64, String, [String: Any]) {
+    guard
+      let obj = try JSONSerialization.jsonObject(with: reply) as? [String: Any],
+      let seq = (obj["sequence"] as? NSNumber)?.uint64Value,
+      let digest = obj["manifest_sha256"] as? String
+    else { throw Self.err("malformed delivery stage reply") }
+    return (seq, digest, obj)
+  }
+
   private func transfer(
     _ metadataURL: URL, _ blobsBaseURL: URL?, _ nowClock: () -> UInt64, _ verified: inout UInt64
   ) throws -> UInt64 {
@@ -898,12 +909,8 @@ public final class DeliveryHost: @unchecked Sendable {
     )
     guard !cancelGate.isClosed else { throw Self.err("delivery host closed") }
     let replyData = try stageMetadata(metadataJSON: metaBytes, nowUnixSeconds: nowClock())
-    guard
-      let obj = try JSONSerialization.jsonObject(with: replyData) as? [String: Any],
-      let seq = (obj["sequence"] as? NSNumber)?.uint64Value,
-      let manifestSha = obj["manifest_sha256"] as? String,
-      let missing = obj["missing_blobs"] as? [[String: Any]]
-    else {
+    let (seq, manifestSha, obj) = try Self.stageIdentity(replyData)
+    guard let missing = obj["missing_blobs"] as? [[String: Any]] else {
       throw Self.err("malformed stage_metadata reply")
     }
     verified = seq
