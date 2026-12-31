@@ -4,6 +4,7 @@ mod app_code;
 mod drawing;
 mod images;
 mod live;
+mod programs;
 mod providers;
 mod surface;
 #[cfg(test)]
@@ -55,6 +56,11 @@ fn probe_runner(runner: &str, protocol: &str, needs: &[Part]) -> Result<PathBuf,
 
 /// The end of a protocol that names an optional part, and how to get it.
 type Part = (&'static str, &'static str);
+
+/// The Cargo feature of a part, which its repair names last.
+fn feature(&(_, repair): &Part) -> &'static str {
+    repair.rsplit('`').nth(1).unwrap_or_default()
+}
 
 fn player(plan: &exact_plan::Plan) -> Option<Part> {
     api::videos::used(plan).then_some((api::videos::PART, api::videos::REPAIR))
@@ -263,19 +269,17 @@ pub(super) fn check_collection(
     plan: &exact_plan::collection::CollectionPlan,
 ) -> Result<(), api::Refusals> {
     let (app, plan) = collection(map, bytes, plan, false, false)?;
-    let more = surface::library(map, &plan, &app)?.is_some();
-    Ok(draws(map.compiled_app_root(), &app, &plan, more)?)
+    surface::library(map, &plan, &app)?;
+    Ok(draws(map.compiled_app_root(), &app)?)
 }
 
-/// Refuses what the uniform renderer does not draw on Linux yet (LLP 1172.023.007 D18). `more` says
-/// whether the app has canvases or signed updates.
-fn draws(root: &Path, app: &api::App, plan: &exact_plan::Plan, more: bool) -> Result<(), String> {
-    let more = more || api::videos::used(plan);
-    let plain = matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_none() && data.queries.is_none());
-    if plain && !more || !providers::uniform(root)? {
+/// Refuses what the uniform renderer does not draw on Linux yet (LLP 1172.023.007 D18).
+fn draws(root: &Path, app: &api::App) -> Result<(), String> {
+    let draws_itself = app.world.is_some() || api::live::drawing(app).is_some();
+    if !draws_itself || !providers::uniform(root)? {
         return Ok(());
     }
-    Err("The uniform renderer draws no Linux app with a video, a canvas, a collection, live activities, a Rust query worker or signed updates yet. Remove `renderer` from app.json.".into())
+    Err("The uniform renderer draws no Linux game and no app with `host.linux.drawing` yet. Remove `renderer` from app.json.".into())
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
@@ -293,12 +297,12 @@ pub(super) fn check(
     )?;
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         let (app, _) = setting.prepare(map, plan, None)?;
-        draws(map.compiled_app_root(), &app, plan, true)?;
+        draws(map.compiled_app_root(), &app)?;
         return Ok(app);
     }
     let (app, _) = ordinary(map, plan, false, None)?;
-    let more = surface::library(map, plan, &app)?.is_some();
-    draws(map.compiled_app_root(), &app, plan, more)?;
+    surface::library(map, plan, &app)?;
+    draws(map.compiled_app_root(), &app)?;
     Ok(app)
 }
 
@@ -440,7 +444,6 @@ fn described(
             .views
             .iter()
             .any(|v| plan.str(v.package).starts_with("local/"))
-        || providers::uniform(root)?
     {
         let app = providers::describe(
             map,
@@ -595,8 +598,7 @@ fn compile(
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, exact_plan::Plan, Extras), String> {
     let (app, plan, extras) = compiled(root, dev, release)?;
-    let more = extras.surfaces.is_some() || extras.updates.is_some();
-    draws(root, &app, &plan, more)?;
+    draws(root, &app)?;
     Ok((app, plan, extras))
 }
 
@@ -693,6 +695,14 @@ fn keeps(app: &api::App, plan: &exact_plan::Plan) -> bool {
     submits || plan.root_settings_required() || (app.app_code.is_some() && plan.router.is_some())
 }
 
+/// The program of an app.
+enum Host {
+    /// A copy of an installed presenter.
+    Installed(PathBuf),
+    /// The same presenter linked with the uniform renderer and the parts that the app needs.
+    Linked(&'static str, Vec<Part>),
+}
+
 fn stamp(
     root: &Path,
     output: &Path,
@@ -719,12 +729,17 @@ fn stamp(
                     | api::Provider::TimedQueries
             )
             || !parts(app, plan).is_empty());
-    let linked = drawing || provider == api::Provider::Providers || app_code_linked;
     let updated = signed && !drawing && !app_code_linked;
     let (runner, protocol, needs) = presenter(app, plan, updated);
-    let host = (updated || !linked)
-        .then(|| probe_runner(runner, &protocol, &needs))
-        .transpose()?;
+    let own = drawing || provider == api::Provider::Providers || app_code_linked;
+    let host = if own && !updated {
+        None
+    } else if providers::uniform(root)? {
+        Some(Host::Linked(runner, needs))
+    } else {
+        Some(Host::Installed(probe_runner(runner, &protocol, &needs)?))
+    };
+    let installed = matches!(host, Some(Host::Installed(_)));
     let worker = if drawing {
         None
     } else {
@@ -781,12 +796,19 @@ fn stamp(
             .map_err(std::io::Error::other)?;
             return Ok(dir);
         };
-        fs::copy(&host, dir.path().join("app"))?;
+        match &host {
+            Host::Installed(path) => fs::copy(path, dir.path().join("app")).map(drop),
+            Host::Linked(runner, parts) => {
+                let parts = parts.iter().map(feature);
+                programs::link_runner(root, runner, parts, release.is_some(), dir.path())
+                    .map_err(std::io::Error::other)
+            }
+        }?;
         if let Some(package) = updates {
             package.write(dir.path())?;
             return Ok(dir);
         }
-        if let Some(world) = app.world {
+        if let (Some(world), Host::Installed(host)) = (app.world, &host) {
             let files = host.with_extension("files");
             for name in world.files() {
                 fs::copy(files.join(name), dir.path().join(name)).map_err(|e| {
@@ -851,9 +873,10 @@ fn stamp(
             ));
         }
     }
-    // The presenter links these libraries whether or not this app keeps a secret or has a video.
+    // An installed presenter links these libraries whether or not this app keeps a secret or has a
+    // video.
     let links = |part| {
-        let (_, parts) = stage::installed(runner);
+        let parts = installed.then(|| stage::installed(runner).1).flatten();
         parts.is_some_and(|parts| parts.contains(part))
     };
     let mut library = String::new();
@@ -861,7 +884,7 @@ fn stamp(
     if queries && links(api::live::SECRETS) {
         library.push_str(", libsecret-1-0");
     }
-    if release.is_some() && !linked && !api::videos::used(plan) && links(api::videos::PART) {
+    if release.is_some() && !api::videos::used(plan) && links(api::videos::PART) {
         library.push_str(", libgstreamer-plugins-base1.0-0");
     }
     let package = release
@@ -1222,7 +1245,8 @@ fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, S
     let provider = app.provider(&plan);
     let camera = provider == api::Provider::Providers && providers::camera(&r.cwd, &plan, &app)?;
     let mut depends = debian_dependencies(&app, &plan, camera);
-    if provider == api::Provider::Providers && providers::uniform(&r.cwd)? {
+    let uniform = providers::uniform(&r.cwd)?;
+    if uniform {
         depends.push_str(", libvulkan1, mesa-vulkan-drivers | vulkan-icd");
     }
     if updates.is_some() && !depends.contains("ca-certificates") {
@@ -1232,7 +1256,7 @@ fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, S
         "target": "linux",
         "release": release,
         "profile": "direct",
-        "build_mode": if matches!(provider, api::Provider::Providers|api::Provider::DrawingActivities) || app.surfaces.is_some() || app.app_code.is_some() {"local-cargo"} else {"local-stamp"},
+        "build_mode": if uniform || matches!(provider, api::Provider::Providers|api::Provider::DrawingActivities) || app.surfaces.is_some() || app.app_code.is_some() {"local-cargo"} else {"local-stamp"},
         "signed": false,
         "permits_native_code_ota": false,
         "privacy_manifest": null,

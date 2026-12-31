@@ -6,6 +6,16 @@ use alloc::borrow::Cow;
 use exact_core_eval::native_props::json_string;
 use exact_plan::{page::Page, Opcode, ResourcesRow, StrId};
 
+pub const NAVIGATION_SURFACE: &str = "exact.navigation";
+
+#[cfg(exact_visible_visits)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct RouteAllocation {
+    pub visit: u64,
+    pub interactive: bool,
+    pub width: f32,
+}
+
 const MAX_JSON_DEPTH: usize = 32;
 
 /// Maximum surface record payload accepted on the host boundary (16 MiB, matching `MAX_HOST_WORK_BYTES`).
@@ -21,6 +31,21 @@ pub fn is_surface(plan: &Plan, row: &ResourcesRow, name: &str) -> bool {
 /// Whether `plan` declares at least one `exactSurface(name)` resource reading `name`.
 pub fn plan_reads_surface(plan: &Plan, name: &str) -> bool {
     plan.resources.iter().any(|row| is_surface(plan, row, name))
+}
+
+pub const NAVIGATION_REMEDY: &str = "cannot measure panes for `exact.navigation`. Remove this resource or use a standalone iOS or macOS entry.";
+
+/// The first reader, for product selection and target diagnostics.
+pub fn navigation_reader(plan: &Plan) -> Option<exact_plan::ResourcesId> {
+    let row = plan
+        .resources
+        .iter()
+        .position(|row| is_surface(plan, row, NAVIGATION_SURFACE))?;
+    Some(exact_plan::ResourcesId(row as u32))
+}
+
+pub fn reads_visible_visits(plan: &Plan) -> bool {
+    plan.router.is_some() && navigation_reader(plan).is_some()
 }
 
 /// Validate a surface JSON payload against every `exactSurface(name)` resource in `plan`.
@@ -241,6 +266,8 @@ pub struct HostFacts {
     pub floats_video: bool,
     #[cfg(any(not(exact_core_product), exact_frame_counts))]
     pub frames: FrameCounts,
+    #[cfg(exact_visible_visits)]
+    pub navigation: Option<alloc::sync::Arc<[RouteAllocation]>>,
     pub surfaces: BTreeMap<String, String>,
 }
 
@@ -284,6 +311,8 @@ impl Default for HostFacts {
             floats_video: true,
             #[cfg(any(not(exact_core_product), exact_frame_counts))]
             frames: FrameCounts::default(),
+            #[cfg(exact_visible_visits)]
+            navigation: None,
             surfaces: BTreeMap::new(),
         }
     }
@@ -471,6 +500,11 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
         exact_plan::FRAMES if row.args.len == 0 => zero(plan, row.ty),
         "exactSurface" => {
             let name = surface_name(plan, row)?;
+            #[cfg(exact_visible_visits)]
+            if name == NAVIGATION_SURFACE && plan.router.is_some() {
+                let record = facts.navigation.as_deref().map(navigation_record);
+                return project_surface(plan, row.ty, record.as_deref());
+            }
             project_surface(plan, row.ty, facts.surfaces.get(name).map(String::as_str))
         }
         exact_plan::PLACED_WIDGETS => {
@@ -655,6 +689,24 @@ fn project_activities(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Val
         Record::Activities(facts.activities_linked),
         true,
     )
+}
+
+/// The record that a browser gives, so one shape reads the same on every host.
+#[cfg(exact_visible_visits)]
+fn navigation_record(entries: &[RouteAllocation]) -> String {
+    let mut out = String::from("{\"entries\":[");
+    for (index, e) in entries.iter().enumerate() {
+        let comma = if index == 0 { "" } else { "," };
+        let RouteAllocation {
+            visit,
+            interactive,
+            width,
+        } = e;
+        out += &alloc::format!(
+            r#"{comma}{{"id":"{visit}","interactive":{interactive},"width":{width}}}"#
+        );
+    }
+    out + "]}"
 }
 
 fn project_surface(plan: &Plan, ty: TypesId, text: Option<&str>) -> Option<Value> {

@@ -32,14 +32,36 @@ pub fn emit_picker_check(header: &mut String, swift: &mut String, worker_picker:
 "#] else "@inline(__always) func macPickerAccepts(_ node: ExactSceneNode, _ snapshot: Snapshot, _ value: String) -> Bool { true }\n");
 }
 
-pub const PLAIN_ACK: &str = r#"func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {
-  exact_session_acknowledge(session, &ack)
-}
-@inline(__always) func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32], _ snapshot: Snapshot?) -> Bool { true }
-"#;
+/// Accepting a scene or moving a dialog can change what `exact.navigation` reads. A direct
+/// session has no worker that publishes such a turn, so the host takes it.
+const TAKE_AFTER_ACK: &str =
+    "  if ok { DispatchQueue.main.async { [weak host] in host?.take() } }\n";
 
-pub fn emit_dialog_ack(header: &mut String, swift: &mut String, prefix: &str) {
+pub fn emit_plain_ack(swift: &mut String, panes: bool) {
+    let ack = if panes {
+        format!("let ok = exact_session_acknowledge(session, &ack)\n{TAKE_AFTER_ACK}  return ok")
+    } else {
+        "return exact_session_acknowledge(session, &ack)".to_owned()
+    };
+    swift.push_str(&format!(
+        r#"func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {{
+  {ack}
+}}
+@inline(__always) func publishAppDialogStack(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ open: [UInt32]) -> Bool {{ true }}
+"#
+    ));
+}
+
+pub fn emit_dialog_ack(header: &mut String, swift: &mut String, prefix: &str, panes: bool) {
     super::captured_inputs::dialog_header(header, prefix);
+    let (take, stack) = if panes {
+        (
+            TAKE_AFTER_ACK,
+            "  DispatchQueue.main.async { [weak host] in host?.take() }\n",
+        )
+    } else {
+        ("", "")
+    };
     swift.push_str(&format!(
         r#"func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {{
   var commands: [MacDialogCommand] = []
@@ -51,11 +73,11 @@ pub fn emit_dialog_ack(header: &mut String, swift: &mut String, prefix: &str) {
   if ok && !commands.isEmpty {{
     applyAppDialogCommands(host, commands)
   }}
-  return ok
+{take}  return ok
 }}
-func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32], _ snapshot: Snapshot?) -> Bool {{
-  open.withUnsafeBufferPointer {{ {prefix}set_presented_dialogs(session, $0.baseAddress, $0.count, snapshot?.raw) }}
-  return true
+func publishAppDialogStack(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ open: [UInt32]) -> Bool {{
+  open.withUnsafeBufferPointer {{ {prefix}set_presented_dialogs(session, $0.baseAddress, $0.count, host.snapshot?.raw) }}
+{stack}  return true
 }}
 "#
     ));
@@ -83,9 +105,9 @@ func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: F
 "#;
     }
     if native && account.is_none() {
-        emit_dialog_ack(header, swift, "exact_origin_view_");
+        emit_dialog_ack(header, swift, "exact_origin_view_", false);
     } else {
-        swift.push_str(PLAIN_ACK);
+        emit_plain_ack(swift, false);
     }
     if native {
         let prefix = if account.is_some() {

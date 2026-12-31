@@ -744,6 +744,39 @@ fn a_view_in_a_list_moves_with_it_and_is_cut_by_it() {
 }
 
 #[test]
+fn a_framed_view_shows_over_its_box_and_inside_its_border() {
+    let paint = Paint {
+        top_left_x: 10.,
+        top_left_y: 10.,
+        ..bordered(2.)
+    };
+    let view = Drawing {
+        node: 9,
+        rectangle: (20., 30., 100., 60.),
+        unread: Some(exact_painted::FRAMED),
+        ..boxed(paint)
+    };
+    let caption = Drawing {
+        rectangle: (30., 40., 20., 10.),
+        ..boxed(filled())
+    };
+    let (pictures, vectors) = (Pictures::default(), Vectors::default());
+    let page = [view, caption];
+    let page = lower(&page, &[], &pictures, &vectors, Scheme::Light, 1.).unwrap();
+    let mut window = Window::new(&page);
+    window.rest(0);
+    let [place] = window.parts[..] else {
+        panic!("{:?}", window.parts)
+    };
+    let round = place.round.map(|round| (round.edges, round.corners.x));
+    assert_eq!((place.node, place.clip), (9, [22, 32, 118, 88]));
+    assert_eq!(round, Some(([22., 32., 118., 88.], [8., 0., 0., 0.])));
+    let each = |layer: &Layer| (layer.over, layer.tiles[0].edges);
+    let layers: Vec<_> = window.layers.iter().map(each).collect();
+    assert_eq!(layers, [(0, [20, 30, 120, 90]), (1, [30, 40, 50, 50])]);
+}
+
+#[test]
 fn a_window_over_another_place_of_a_page_draws_what_is_there() {
     let far = Drawing {
         rectangle: (3000.5, -20., 100., 40.),

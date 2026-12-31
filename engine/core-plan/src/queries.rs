@@ -357,7 +357,10 @@ pub fn root_font_command_required(plan: &Plan) -> bool {
 
 /// Select the native dialog action carrier from executable plan rows.
 pub fn dialog_commands_required(plan: &Plan) -> bool {
-    modal_back_required(plan) || direct_dialog_commands_required(plan)
+    modal_back_required(plan)
+        || direct_dialog_commands_required(plan)
+        // The carrier also reports the open dialogs, which block the panes that the app measures.
+        || crate::host_facts::reads_visible_visits(plan) && needs_dialogs(plan)
 }
 
 /// The carrier is also needed by imperative commands and buttons that acquire a target on press.

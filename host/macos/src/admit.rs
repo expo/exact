@@ -584,6 +584,12 @@ pub(super) fn plan_refusals(
             }
         }
     }
+    if is_origin && exact_core_plan::host_facts::reads_visible_visits(plan) {
+        out.push(keyed(
+            "resource.exactSurface",
+            "To measure panes with `exact.navigation`, build a standalone Mac app without a collection.",
+        ));
+    }
     if is_origin && exact_core_plan::confirms_leave(plan) {
         out.push(keyed(
             "prop.confirmLeave",
@@ -644,6 +650,12 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
+        if exact_core_plan::native_tables::video_cuts(plan) {
+            out.push(keyed(
+                "video.-exact-video-cuts",
+                "Remove `-exact-video-cuts` or build a standalone Mac app.",
+            ));
+        }
         if exact_core_plan::native_tables::video_start(plan) {
             out.push(keyed(
                 "video.-exact-video-start",
@@ -671,15 +683,10 @@ pub(super) fn plan_refusals(
     out.extend(picture.map(|(key, message)| keyed(key, message)));
     let manifest = crate::build::mapped_manifest(app_dir, map);
     let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
-    if (is_origin
-        || manifest
-            .as_ref()
-            .is_ok_and(|m| MacosAppConfig::uses_uniform(&m.json)))
-        && exact_apple_stamp::classify::unlinked_template(plan).is_some()
-    {
+    if is_origin && exact_apple_stamp::classify::unlinked_template(plan).is_some() {
         out.push(keyed(
             "node.template",
-            "For a share `template`, build a standalone Mac app with the default AppKit renderer. Remove `renderer` from app.json and build without a collection.",
+            "For a share `template`, build a standalone Mac app without a collection.",
         ));
     }
     if exact_core_plan::show_file_required(plan) {

@@ -76,7 +76,7 @@ extension ExactMacAppDelegate {
     while !done, Date() < deadline {
       _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
     }
-    let page = ["Texts", "Title", "A note to select", "Flip", "Flip"]
+    let page = ["Texts", "Title", "A note to select", "Flip"]
     check(said.starts(with: page + ["Row 0", "Row 1", "Row 2", "Row 3"]), "\(said)")
     for name in names { check(text(name) != nil, "\(name) for a reader") }
     check(scroll.contentView.scrollPosition.y == 40, "the reader scrolled the page")

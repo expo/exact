@@ -10,6 +10,7 @@ mod artwork;
 pub mod delivery;
 #[cfg(feature = "documents")]
 pub mod documents;
+mod drawn;
 mod format;
 mod frames;
 mod heif;
@@ -226,8 +227,8 @@ mod window;
 #[cfg(any(feature = "activities", feature = "signed-live"))]
 pub(crate) use window::recolours;
 pub use window::{
-    before_unload, desktop_links, keydown, opens_browser, reads_page, status_item, window_links,
-    without_browser,
+    before_unload, desktop_links, keydown, opened, opens_browser, reads_page, status_item,
+    window_links,
 };
 use window::{command_control, interactions, key_routes, Interactions};
 
@@ -345,6 +346,7 @@ fn describe_build(
             vectors.insert(item.site, item.encode()?);
         }
     }
+    let uniform = json["renderer"] == "uniform";
     let mut app = App {
         world: world::binding(&json)?,
         surfaces: surfaces::Surfaces::declared(&json, plan),
@@ -355,10 +357,10 @@ fn describe_build(
         data_actor: strings(&json["dataActor"]["sources"]),
         drag_reads: String::new(),
         regions: regions::request(&json)?,
-        images: Images::collect(root, plan, payload.as_ref())?,
+        images: Images::collect(root, plan, (payload.as_ref(), uniform))?,
         vectors,
         hint_delays: hints::delays(&json, plan)?,
-        uniform: json["renderer"] == "uniform",
+        uniform,
         id,
         name,
         workspace: workspace::Workspace::read(&json)?,
@@ -446,6 +448,9 @@ fn decorations(p: &Plan) -> Result<(), Refusals> {
 }
 
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
+    if exact_core_plan::host_facts::navigation_reader(p).is_some() {
+        return Err(format!("Linux {}", exact_core_plan::host_facts::NAVIGATION_REMEDY).into());
+    }
     presenter::check_geometry(p)?;
     if app.id.len() > 120
         || !app.id.contains('.')
@@ -471,7 +476,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             );
         }
     }
-    app.images.check(p, app.payload.as_ref())?;
+    app.images.check(p, (app.payload.as_ref(), app.uniform))?;
     #[cfg(feature = "photos")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
@@ -650,15 +655,14 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         return Err("a Linux local binding cannot open a network image".into());
     }
     surfaces::admit(app, p)?;
-    let window = |links| match opens {
-        true => links,
-        false => without_browser(p, links),
-    };
+    let window = |links| window::opened(p, links, opens, app.uniform);
     let links = match &app.payload {
         #[cfg(feature = "signed-live")]
-        Some(Payload::Live(_)) => delivery::live_links(),
+        Some(Payload::Live(_)) => delivery::live_links(app.uniform),
         #[cfg(all(feature = "signed-live", feature = "drawing-activities"))]
-        Some(Payload::ActivityQueries(_, r)) if r.live_drawing() => delivery::live_links(),
+        Some(Payload::ActivityQueries(_, r)) if r.live_drawing() => {
+            delivery::live_links(app.uniform)
+        }
         #[cfg(feature = "account")]
         Some(Payload::Account(_)) => window(account::links(p)),
         #[cfg(feature = "providers")]
@@ -928,6 +932,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             surfaces::ignores(app, kind, &b)
                 || videos::takes(p, &n, &b)
                 || exact_core_plan::presentation::optional_sidebar(p, &n, &b)
+                || app.uniform && drawn::draws(p, kind, control, &b)
         };
         checked_bindings.extend(n.bindings.iter().filter(ignored).map(|id| id.0));
         if kind == NodeType::Control
@@ -1151,6 +1156,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | BorderWidthLeft
                         | ScrollSnapType
                         | ScrollSnapAlign
+                        | ScrollSnapStop
                         | FontWeight
                         | TextAlign
                         | TextColor
@@ -1190,9 +1196,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ViewThatFits
                 ) {
                     let name = style.name().replace('_', "-");
-                    return Err(format!(
-                        "Linux does not support the style `{name}`. Remove it from the Linux entry."
-                    ));
+                    let why = app.uniform.then(|| drawn::refusal(style, &name)).flatten();
+                    return Err(why.unwrap_or_else(|| {
+                        format!("Linux does not support the style `{name}`. Remove it from the Linux entry.")
+                    }));
                 }
             }
             BindingKind::Prop => {
