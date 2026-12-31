@@ -115,9 +115,14 @@ fn command(args: Vec<OsString>) -> Result<()> {
             println!("uses_files={}", u8::from(info.services.files));
             println!("has_background={}", u8::from(info.services.background));
         }
-        [command, app_dir, work_dir, target, api_level, mode, out_so]
+        [command, app_dir, work_dir, target, api_level, mode, out_so, rest @ ..]
             if command == "build-app-code" =>
         {
+            let unstripped = match rest {
+                [] => None,
+                [flag, path] if flag == "--unstripped" => Some(Path::new(path)),
+                _ => return Err(USAGE.into()),
+            };
             let target = target.to_str().ok_or(USAGE)?;
             let api_level: u32 = api_level
                 .to_str()
@@ -129,13 +134,14 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 Some("release") => true,
                 _ => return Err(USAGE.into()),
             };
-            host::app_code::build(
+            host::app_code::build_unstripped(
                 Path::new(app_dir),
                 Path::new(work_dir),
                 target,
                 api_level,
                 release,
                 Path::new(out_so),
+                unstripped,
             )?;
         }
         [command, file] if command == "ibex-links" => {

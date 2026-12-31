@@ -1832,7 +1832,7 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 
 The table describes the default renderer. There, Windows accepts `:hover` and `:focus-visible` and shows the resting style. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer):
 
-- **Windows** draws `background-color`, `color`, `border-color` and `opacity` in `:hover` and `:focus-visible`, on the element or a child that it names, and refuses `scale` there. In `:active` it draws `background-color` and refuses the other rows and `#name:`. See [state styles on Windows](platforms/windows.md#before-you-ship).
+- **Windows** draws `background-color`, `color`, `border-color`, `opacity` and `scale` in `:hover` and `:focus-visible`, on the element or a child that it names. In `:active` it draws `background-color`, `opacity` and `scale`, and refuses the other rows and `#name:`. See [state styles on Windows](platforms/windows.md#before-you-ship).
 - **Linux** leaves out `scale` in `:hover`, `:focus-visible` and `:active`, also for a child that they name.
 - **Android** leaves out `:hover`, also for a child that it names.
 

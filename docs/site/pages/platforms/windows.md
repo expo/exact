@@ -694,7 +694,7 @@ Show the returned path in an `image`. Here `7` identifies the account. Give each
 
 ## Play part of a video
 
-You can bundle one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path on the `video`. Give it a width and height. You can show a bundled `image` or an `svg` beside the video. Leave `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `"renderer": "uniform"` or `pictureCache` cannot play one.
+You can bundle one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path on the `video`. Give it a width and height. You can show a bundled `image` or an `svg` beside the video. Leave `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `pictureCache` cannot play one.
 
 ```contract
 component App:

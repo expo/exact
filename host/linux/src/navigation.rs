@@ -22,9 +22,59 @@ pub(crate) fn check_path(plan: &exact_plan::Plan, path: &str) -> Result<(), Stri
     Ok(())
 }
 
+#[cfg(not(feature = "motion"))]
+type Hidden = BTreeSet<u32>;
+
+/// A sampled hide lasts one frame. A route or pane can keep the same node
+/// hidden after the sample changes.
+#[cfg(feature = "motion")]
+#[derive(Default)]
+pub(crate) struct Hidden(std::collections::BTreeMap<u32, bool>);
+
+#[cfg(feature = "motion")]
+impl Hidden {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn contains(&self, node: &u32) -> bool {
+        self.0.contains_key(node)
+    }
+
+    pub fn insert(&mut self, node: u32) {
+        self.0.insert(node, false);
+    }
+
+    pub fn extend(&mut self, nodes: impl IntoIterator<Item = u32>) {
+        self.0.extend(nodes.into_iter().map(|id| (id, false)));
+    }
+
+    #[cfg(test)]
+    pub fn remove(&mut self, node: &u32) {
+        self.0.remove(node);
+    }
+
+    /// A raised box can stop covering its siblings between layout revisions.
+    pub fn sample(&mut self, scene: &Snapshot, nodes: &BTreeSet<u32>) -> Option<Self> {
+        let mut recheck = false;
+        self.0.retain(|id, sampled| {
+            let keep = !*sampled || nodes.contains(id);
+            recheck |= !keep && scene.row::<PaintOrder>(*id).is_some();
+            keep
+        });
+        for &node in nodes {
+            if let std::collections::btree_map::Entry::Vacant(entry) = self.0.entry(node) {
+                entry.insert(true);
+                recheck |= scene.row::<PaintOrder>(node).is_some();
+            }
+        }
+        recheck.then(|| Self(nodes.iter().map(|&id| (id, true)).collect()))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Navigation {
-    pub hidden: BTreeSet<u32>,
+    pub hidden: Hidden,
     transparent: BTreeSet<u32>,
     pub expand: Vec<(u32, i32)>,
     pub visit: u64,
@@ -36,7 +86,17 @@ pub(crate) struct Navigation {
 
 impl Navigation {
     pub fn read(scene: &Snapshot, companion: &TerminalCompanion, palette: Palette) -> Self {
+        Self::read_with_hidden(scene, companion, palette, Hidden::default())
+    }
+
+    pub(crate) fn read_with_hidden(
+        scene: &Snapshot,
+        companion: &TerminalCompanion,
+        palette: Palette,
+        hidden: Hidden,
+    ) -> Self {
         let mut result = Self {
+            hidden,
             fixed: scene.fixed(),
             ..Self::default()
         };
@@ -118,6 +178,10 @@ impl Navigation {
         for (order, _) in scene.rows::<PaintOrder>().values() {
             let node = order.node;
             if order.rank <= 0 || order.rank % 2 != 0 || order.pinned() {
+                continue;
+            }
+            #[cfg(feature = "motion")]
+            if result.hidden.0.get(&node) == Some(&true) {
                 continue;
             }
             let Some(parent) = scene.parent(node).and_then(|id| scene.item(id)) else {

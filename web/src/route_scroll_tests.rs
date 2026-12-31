@@ -196,10 +196,7 @@ component App:
 "#;
     let compiled = contract::compile(source).unwrap();
     let plan = plan::Plan::new(&compiled);
-    let kinds = route_scroll::scroll_kinds(&plan);
-    let emitted =
-        route_scroll::scroll_session(&plan, &kinds, false, true, false, false, (false, false))
-            .unwrap();
+    let emitted = route_scroll::scroll_session(&plan, true, false, false, (false, false)).unwrap();
     assert!(
         emitted.contains(
             "still=routePagesLeft?.has(page)&&page.closest('[inert]')&&nav.stack.some(([id])=>id===routePageVisit);\nif(saved||!restore&&!still)place(window,"
@@ -227,10 +224,8 @@ component App:
         );
         let compiled = contract::compile(&source).unwrap();
         let plan = plan::Plan::new(&compiled);
-        let kinds = route_scroll::scroll_kinds(&plan);
         let emitted =
-            route_scroll::scroll_session(&plan, &kinds, false, true, false, false, (false, false))
-                .unwrap();
+            route_scroll::scroll_session(&plan, true, false, false, (false, false)).unwrap();
         assert_eq!(emitted.contains("scrollIntoView"), reveals, "{attribute}");
     }
 }
@@ -268,9 +263,11 @@ component App
         "scroll document=true must emit data-exact-scroll-document"
     );
     assert!(
-        html.contains("scrollOffsets(node,row.attrs,true);"),
+        html.contains("if(row.offsets)scrollOffsets(node,row.attrs,true);"),
         "SSR adoption must pass adopting=true to scrollOffsets"
     );
+    assert!(html.contains("if(row.offsets)scrollOffsets(node,row.attrs);"));
+    assert!(html.contains(",offsets:1"));
     assert!(
         html.contains("port=page?document.scrollingElement:node"),
         "scrollOffsets must move the window for the page"
@@ -304,9 +301,7 @@ component App:
         let compiled = contract::compile(&source).unwrap();
         assert_eq!(compiled.component_uses.len(), shared, "{source}");
         let plan = plan::Plan::new(&compiled);
-        let kinds = route_scroll::scroll_kinds(&plan);
-        route_scroll::scroll_session(&plan, &kinds, false, true, false, false, (false, false))
-            .unwrap()
+        route_scroll::scroll_session(&plan, true, false, false, (false, false)).unwrap()
     };
     let beside = "      One(id=\"a\")\n      Two(id=\"b\")\n";
     let dialog =

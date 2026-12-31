@@ -1018,7 +1018,7 @@ fn live_watch_pulse_needs_its_own_companion_even_without_grants() {
 }
 
 #[test]
-fn face_tracking_requires_camera_access_on_ios_and_android() {
+fn face_tracking_requires_camera_access() {
     let app = App::new();
     let id = "local/face-tracking";
     for (path, source) in install::files("face-tracking").unwrap() {
@@ -1026,10 +1026,13 @@ fn face_tracking_requires_camera_access_on_ios_and_android() {
     }
     let mut doc = serde_json::json!({"packages":[id],"grants":[]});
     app.file("app.json", &doc.to_string());
-    let record = || release_for(&app.0, Target::Ios, "avatar", &[id]);
-    let error = record().unwrap_err();
-    assert!(error.contains("Add media.camera to app.json"), "{error}");
-    for target in [Target::Ios, Target::Android] {
+    let record = |target| release_for(&app.0, target, "avatar", &[id]);
+    let apple = [Target::Ios, Target::Macos];
+    for target in apple {
+        let error = record(target).unwrap_err();
+        assert!(error.contains("Add media.camera to app.json"), "{error}");
+    }
+    for target in [Target::Ios, Target::Macos, Target::Android] {
         let schema = load(&app.0, id, target).unwrap();
         let start = &schema.operations[0];
         assert!(start.requires_user_activation && start.requires_foreground);
@@ -1037,22 +1040,22 @@ fn face_tracking_requires_camera_access_on_ios_and_android() {
     doc["grants"] = serde_json::json!(["media.camera"]);
     doc["android"] = serde_json::json!({"permissions":["android.permission.CAMERA"]});
     app.file("app.json", &doc.to_string());
-    let android = release_for(&app.0, Target::Android, "avatar", &[id]).unwrap();
+    let android = record(Target::Android).unwrap();
     assert!(android.grants.contains(&GrantSpec::Capability {
         name: "media.camera".into()
     }));
-    assert!(record().unwrap_err().contains("NSCameraUsageDescription"));
+    for target in apple {
+        assert!(record(target)
+            .unwrap_err()
+            .contains("NSCameraUsageDescription"));
+    }
     doc["apple"] =
         serde_json::json!({"permissions":{"NSCameraUsageDescription":"Animate your avatar."}});
     app.file("app.json", &doc.to_string());
-    record().unwrap();
-    for target in [
-        Target::Macos,
-        Target::Web,
-        Target::Linux,
-        Target::Windows,
-        Target::Tvos,
-    ] {
+    for target in apple {
+        record(target).unwrap();
+    }
+    for target in [Target::Web, Target::Linux, Target::Windows, Target::Tvos] {
         let error = load(&app.0, id, target).unwrap_err();
         assert!(error.contains("startFaceTracking"), "{target:?}: {error}");
     }

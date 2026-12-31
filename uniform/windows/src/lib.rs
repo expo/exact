@@ -3,12 +3,14 @@
 #![cfg(target_os = "windows")]
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
+mod blur;
 mod fonts;
 mod host;
 mod posed;
 mod tree;
 mod view;
 
+pub use blur::Blur;
 pub use exact_uniform::{
     Bytes, Colours, Drawn, Encoded, Known, LetterKey, Lines, Look, Other, Page, Picture, Pose,
     Reader, Scheme, Sheet, State, Use, Vectors, hovered,

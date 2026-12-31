@@ -246,12 +246,12 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
     native::check_stage(stage, receipt.as_deref(), |name, _| {
         sdk.dynamic_section(&stage.join(name), &format!("read {name} dynamic section"))
     })?;
-    jni::product(
-        &plan,
-        false,
-        &dex,
-        &dynamic_symbols(&sdk, &stage.join(HYBRID_LIB))?,
-    )
+    let hybrid_lib = if stage.join(HYBRID_LIB).is_file() {
+        stage.join(HYBRID_LIB)
+    } else {
+        stage.join("lib/armeabi-v7a/libexact_android.so")
+    };
+    jni::product(&plan, false, &dex, &dynamic_symbols(&sdk, &hybrid_lib)?)
 }
 
 fn descriptor_entry(
@@ -1161,7 +1161,13 @@ fn verify_folder(
         &dex_classes,
         &android_dynsym,
     )?;
-    collection::check(records.as_deref(), raw_plan, &dex_classes, &android_dynsym)?;
+    collection::check(
+        records.as_deref(),
+        raw_plan,
+        &dex_classes,
+        &android_dynsym,
+        options.all_features,
+    )?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);
     if let Some(expected_nv) = options.expect_native_views {

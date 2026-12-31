@@ -919,7 +919,7 @@ component App
             dom,
             true,
             None,
-            false,
+            (false, false),
             None,
             "",
             ROW_PLACEMENT,

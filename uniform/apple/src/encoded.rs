@@ -308,7 +308,6 @@ mod tests {
             source: "photo".into(),
             fit: 0,
             tint: None,
-            extend: 0,
         };
         let drawing = Drawing {
             node: 1,
