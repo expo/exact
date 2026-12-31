@@ -840,6 +840,7 @@ component App:
             assert!(expected.insert("prop.keyboardAccessory".into()));
         }
         if apple && crate::support::WRITING_SUGGESTIONS {
+            assert!(expected.insert("prop.writingTools".into()));
             assert!(expected.insert("prop.writingSuggestions".into()));
         }
         for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"]

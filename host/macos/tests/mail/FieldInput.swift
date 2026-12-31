@@ -555,3 +555,32 @@ checkPlainPaste()
   }
 }
 checkOwnPasteItem()
+
+if #available(macOS 15.0, *) {
+  let plain = SceneTextField(nodeId: 7, frame: frame)
+  let predict = SceneTextField(nodeId: 8, frame: frame)
+  func hints(_ mask: UInt32) -> MacFieldHints {
+    MacFieldHints(correctionOff: 0, substitutionsOff: mask, spellingOff: 0)
+  }
+  plain.fieldHints = hints(8)
+  predict.fieldHints = hints(32)
+  window.contentView!.addSubview(plain)
+  window.contentView!.addSubview(predict)
+  var shared: NSTextView?
+  for field in [plain, predict, plain, predict] {
+    precondition(window.makeFirstResponder(field))
+    let editor = field.currentEditor() as! NSTextView
+    if let shared { precondition(shared === editor) }
+    shared = editor
+    precondition(editor.inlinePredictionType == (field === plain ? .no : .default))
+    // AppKit can choose a more specific behavior when it attaches the shared editor.
+    precondition((editor.writingToolsBehavior == .none) == (field === predict))
+    if field === plain {
+      for mask: UInt32 in [40, 8] {
+        field.fieldHints = hints(mask)
+        precondition(editor.inlinePredictionType == .no)
+        precondition(editor.writingToolsBehavior == (mask == 40 ? .none : .default))
+      }
+    }
+  }
+}

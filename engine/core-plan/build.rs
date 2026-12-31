@@ -251,7 +251,7 @@ macro_rules! admission {
                     PropId::Maxlength => field_length,
                     PropId::KeyboardContext => env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none() || env::var_os("CARGO_CFG_EXACT_KEYBOARD_CONTEXT").is_some(),
                     PropId::KeyboardAccessory => accessory,
-                    PropId::WritingSuggestions => writing,
+                    PropId::WritingSuggestions | PropId::WritingTools => writing,
                     _ => true,
                 } {
                     writeln!(out, "{} => {},", PropId::$reader as u16, $bit).unwrap();
