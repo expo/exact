@@ -1358,7 +1358,7 @@ pub(super) fn access_options(
 }
 
 /// Whether a control of this kind shows its value as text, in its own `color`.
-pub(crate) fn shows_value(kind: exact_scene::Kind) -> bool {
+fn shows_value(kind: exact_scene::Kind) -> bool {
     use exact_scene::Kind;
     matches!(kind, Kind::Field | Kind::Select)
         || (exact_core_plan::COLOR_WELLS && kind == Kind::Color)
@@ -1366,6 +1366,11 @@ pub(crate) fn shows_value(kind: exact_scene::Kind) -> bool {
             exact_native,
             any(not(exact_core_product), exact_date_input)
         )) && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal))
+}
+
+/// Whether an element of this kind draws text in its own `color`.
+pub(crate) fn draws_text(kind: exact_scene::Kind) -> bool {
+    kind == exact_scene::Kind::Text || shows_value(kind)
 }
 
 pub(super) fn display_fields(

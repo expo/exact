@@ -351,17 +351,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_accent_roles)]
         let computed_style = paired.as_ref().or(computed_style.as_deref());
         #[cfg(feature = "development")]
-        if !self.unsupported_colours.is_empty() {
-            if let Some((_, prop, raw)) = self
-                .unsupported_colours
-                .iter()
-                .find(|(decl, _, _)| *decl == site.declaration)
-            {
-                return Err(format!(
-                    "node {node} has an unsupported colour for {prop} ({raw:?}); add its colour record to the scene"
-                ));
-            }
-        }
+        self.admit_colours(node, site.declaration)?;
         if let Some(style) = computed_style.as_ref() {
             let symbol = cfg!(exact_canvas_images)
                 && row
@@ -373,9 +363,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 crate::border::paint::<false>
             };
-            let text_like = kind == Kind::Text
-                || crate::carried::shows_value(kind)
-                || (cfg!(exact_native) && kind == Kind::Button);
+            let text_like =
+                crate::carried::draws_text(kind) || (cfg!(exact_native) && kind == Kind::Button);
             let border = extended.map_or_else(Default::default, |e| e.border);
             #[cfg(exact_accent_roles)]
             let border = accented.as_ref().map_or(border, |row| row.border(border));
