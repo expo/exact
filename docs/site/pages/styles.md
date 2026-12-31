@@ -544,19 +544,45 @@ A platform's file can also `use` a package that the other files do not. List the
 
 To test a platform's own file, [run the tests as that platform](testing.md#run-the-tests-as-another-platform).
 
-**Share a glass background between two buttons.** On iOS 26 and macOS 26 or later, put the glass on the row around Previous and Next. Give More its own glass outside that row. Both gaps can then be the same size.
+## Share one glass shape between buttons
 
-```text
-row flex-direction=direction gap=space:
-  row flex-direction=direction gap=space backgroundMaterial="glass" border-radius=999 glassInteractive=true:
-    button "Previous" buttonStyle="plain" press=prev disabled=(at == 0) width="5.5rem" height=44
-    button "Next" buttonStyle="plain" press=next width="5.5rem" height=44
-  button "More" buttonStyle="glass" press=more width="5.5rem" height=44
+On iOS and macOS, give neighbouring glass buttons the same `-exact-glass-union` name. They then share one glass shape, and every other button keeps its own:
+
+```contract
+component App:
+  state at = 0
+  state stacked = false
+  action previous:
+    at = at - 1
+  action next:
+    at = at + 1
+  action turn:
+    stacked = !stacked
+  view:
+    column padding=24 align-items="flex-start":
+      row flex-direction=(stacked ? "column" : "row") gap=8:
+        button "Previous" buttonStyle="glass" -exact-glass-union="pages" press=previous disabled=(at == 0) width="5.5rem" height=44
+        if at < 9:
+          button "Next" buttonStyle="glass" -exact-glass-union="pages" press=next width="5.5rem" height=44
+        button "More" buttonStyle="glass" press=turn width="5.5rem" height=44
 ```
 
-Set `direction` to `"row"` or `"column"` and `space` to a gap in points, such as `8` or `12`. The two plain buttons keep separate actions. Disabling Previous leaves the background in place. Giving each button `buttonStyle="glass"` would draw another surface under each label.
+- The shape stays in one piece while Previous is disabled or pressed. When Next goes on the last page, the shape shrinks to Previous in one animated move.
+- The gap plays no part, so More stays apart at the same distance.
+- Each button keeps its own action, disabled look and VoiceOver element.
+- The name joins only children of the same element. Every row of a list can use `"pages"` again.
+- The name can be an expression. An empty name or `"none"` joins nothing.
+- The buttons need `buttonStyle="glass"` or `"clear-glass"`. The first one gives the shape its style, and its `border-radius` if it has one with `appearance="auto"`. Otherwise the shape is a capsule. On macOS a glass button on its own has 8-point corners, so give More `-exact-corner-style="capsule"` to match.
 
-On a container, `glassGroup=12` asks the system to blend nearby glass surfaces with a spacing of 12 points. It cannot select a pair by name. A native glass button can stay separate even within that spacing. On iOS 26.5, More stayed separate at both gaps when we added `glassGroup=12` to the outer row. Other hosts and earlier system versions do not provide this native glass effect.
+Before iOS 26 and macOS 26, the buttons share one blurred background. Other hosts refuse the attribute. For an app that also runs there, put the background on a row around the buttons instead:
+
+```text
+row gap=8 backgroundMaterial="glass" border-radius=999 glassInteractive=true:
+  button "Previous" buttonStyle="plain" press=previous disabled=(at == 0) width="5.5rem" height=44
+  button "Next" buttonStyle="plain" press=next width="5.5rem" height=44
+```
+
+On a container, `glassGroup=12` asks the system to blend nearby glass surfaces with a spacing of 12 points. It goes by distance and cannot select a pair by name.
 
 ## Publish a value to a web stylesheet
 

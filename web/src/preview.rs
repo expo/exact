@@ -12,9 +12,35 @@ use url::Url;
 /// The source of a local document in `frame-src` and in `web_previews`.
 const LOCAL: &str = "data:";
 const SELF: &str = "'self'";
+/// The `web_previews.paths` of an app that only `exact dev` serves previews for.
+const DEV: &str = "dev";
+/// Stands in the pages of `exact dev` for the origin of its preview server, which the server
+/// writes for each request because it depends on the address that the browser used.
+pub const DEV_ORIGIN: &str = "http://exact-dev-preview.invalid";
+
+/// Whether the pages of a development site load previews from [`DEV_ORIGIN`].
+pub fn needs_dev_origin(site: &Path) -> bool {
+    let files = std::fs::read_dir(site).into_iter().flatten().flatten();
+    files
+        .filter(|file| file.file_name().to_string_lossy().starts_with(MODULE))
+        .any(|file| {
+            std::fs::read_to_string(file.path()).is_ok_and(|text| text.contains("previewPaths"))
+        })
+}
+
+const MODULE: &str = "exact-preview.";
+
+/// `web_previews` in the manifest.
+struct Policy {
+    /// Includes `paths`.
+    origins: BTreeSet<String>,
+    /// The origin that serves root-relative paths in place of the page's own.
+    paths: Option<String>,
+}
 
 pub struct Previews {
     origins: BTreeSet<String>,
+    paths: Option<String>,
     live: bool,
     messages: bool,
     local_literal: bool,
@@ -213,7 +239,7 @@ pub fn managed(plan: &Plan, node: &NodesRow) -> bool {
             || retains_origin(plan, node))
 }
 
-fn declared_origins(policy: &serde_json::Value) -> Result<BTreeSet<String>, &'static str> {
+fn declared(policy: &serde_json::Value, served: bool) -> Result<Policy, &'static str> {
     const FIELDS: &str =
         "Set exactly one of web_previews.origin or a nonempty web_previews.origins list.";
     const CANONICAL: &str = "Each web_previews origin must be a canonical HTTPS or loopback HTTP origin without a path, \"'self'\" for root-relative paths, or \"data:\" for local documents.";
@@ -222,9 +248,10 @@ fn declared_origins(policy: &serde_json::Value) -> Result<BTreeSet<String>, &'st
         (None, Some(serde_json::Value::Array(origins))) if !origins.is_empty() => {
             origins.as_slice()
         }
+        (None, None) if policy.get("paths").is_some() => &[],
         _ => return Err(FIELDS),
     };
-    entries
+    let mut origins = entries
         .iter()
         .map(|entry| {
             let text = entry.as_str().ok_or(CANONICAL)?;
@@ -233,16 +260,38 @@ fn declared_origins(policy: &serde_json::Value) -> Result<BTreeSet<String>, &'st
                 .or_else(|| url_origin(text).filter(|origin| origin == text))
                 .ok_or(CANONICAL)
         })
-        .collect()
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    let paths = policy.get("paths").map(|p| p.as_str().unwrap_or(""));
+    let paths = match paths {
+        None => None,
+        Some(_) if origins.contains(SELF) => {
+            return Err("web_previews.paths and \"'self'\" both name the origin of root-relative paths. Remove one of them.");
+        }
+        Some(text) if text != DEV && url_origin(text).as_deref() != Some(text) => {
+            return Err("web_previews.paths must be a canonical HTTPS or loopback HTTP origin without a path, or \"dev\" for previews that only exact dev shows.");
+        }
+        Some(_) if served => Some(DEV_ORIGIN.to_owned()),
+        Some(origin) => Some(origin.to_owned()),
+    };
+    origins.extend(paths.clone());
+    Ok(Policy { origins, paths })
+}
+
+fn root_relative(source: &str) -> bool {
+    source.starts_with('/')
+        && !source.starts_with("//")
+        && !source.contains(['\\', '\t', '\r', '\n'])
 }
 
 fn frame_origin(
     plan: &Plan,
     site: usize,
     node: &NodesRow,
-    declared: Option<&BTreeSet<String>>,
+    policy: Option<&Policy>,
     standalone: bool,
 ) -> Result<Option<String>, &'static str> {
+    let declared = policy.map(|policy| &policy.origins);
+    let paths = policy.and_then(|policy| policy.paths.as_ref());
     if !standalone {
         return Err("A preview needs a standalone document to set its frame navigation policy.");
     }
@@ -308,7 +357,10 @@ fn frame_origin(
     }
     let literal = source
         .map(|s| {
-            if s.starts_with('/') && !s.starts_with("//") && !s.contains(['\\', '\t', '\r', '\n']) {
+            if let Some(paths) = paths.filter(|_| root_relative(s)) {
+                return Ok(paths.clone());
+            }
+            if root_relative(s) {
                 return Ok(SELF.to_owned());
             }
             url_origin(s).ok_or(
@@ -316,6 +368,18 @@ fn frame_origin(
             )
         })
         .transpose()?;
+    let from_paths = match source {
+        Some(source) => root_relative(source),
+        None => declared.is_some_and(|origins| origins.iter().eq(paths)),
+    };
+    // A plain iframe would load the path from the page's origin, and without an origin of its own
+    // the preview could not load its modules and fonts.
+    if paths.is_some() && from_paths && !tokens.contains("allow-same-origin") {
+        return Err("Add allow-same-origin to the sandbox. The frame keeps the origin in web_previews.paths, which is not the page's.");
+    }
+    if paths.is_some_and(|paths| paths == DEV) && (from_paths || source.is_none()) {
+        return Err("web_previews.paths is \"dev\", so this build has no origin for its previews. Set it to the origin that serves them, or run exact dev web, which serves its own.");
+    }
     match declared {
         Some(origins) if literal.as_ref().is_some_and(|s| !origins.contains(s)) => {
             Err("The preview src must use an origin declared in web_previews.")
@@ -335,10 +399,11 @@ impl Previews {
         map: &contract::SourceMap,
         app: &Path,
         standalone: bool,
+        served: bool,
     ) -> Result<Self, Box<exact_diag::Diagnostic>> {
         let declared = manifest
             .get("web_previews")
-            .map(declared_origins)
+            .map(|policy| declared(policy, served))
             .transpose()
             .map_err(|message| {
                 let mut error = crate::diagnostic::refusal(
@@ -357,6 +422,7 @@ impl Previews {
         let mut has_bound_src = false;
         let mut frames = Self {
             origins: BTreeSet::new(),
+            paths: None,
             live: false,
             messages: false,
             local_literal: false,
@@ -390,10 +456,14 @@ impl Previews {
             frames.messages |= hears(plan, &node);
         }
         if has_bound_src {
-            let declared = declared.unwrap_or_default();
+            let declared = declared.as_ref().map(|policy| &policy.origins);
+            let declared = declared.cloned().unwrap_or_default();
             frames.local_binding = declared.contains(LOCAL);
             frames.origins.extend(declared);
         }
+        frames.paths = declared
+            .and_then(|policy| policy.paths)
+            .filter(|paths| frames.origins.contains(paths));
         // Every frame can navigate to any origin in the document's frame-src.
         if let Some(site) = retained_origin.filter(|_| frames.origins.contains(SELF)) {
             let mut error = crate::diagnostic::refusal(
@@ -444,23 +514,26 @@ impl Previews {
                 "element.part.add('frame');"
             };
             let source = include_str!("preview.js");
-            let module = crate::routes::select_template(source, "preview.keep", self.messages);
+            // A nested choice goes before the one around it.
+            let module =
+                crate::routes::select_template(source, "preview.paths", self.paths.is_some());
+            let module = crate::routes::select_template(&module, "preview.keep", self.messages);
             let module = crate::routes::select_template(
                 &module,
                 "preview.relative",
-                self.origins.contains(SELF),
+                self.paths.is_some() || self.origins.contains(SELF),
             );
             let local = self.local_literal || self.local_binding;
             let module = crate::routes::select_template(&module, "preview.document", local)
                 .replace("/*preview.part*/", part)
                 .replace("/*preview.warn*/", if development { DROPPED } else { "" })
                 .into_bytes();
-            let address = format!(
-                "exact-preview.{}.mjs",
-                crate::modules::digest([("", &*module)])
-            );
+            let address = format!("{MODULE}{}.mjs", crate::modules::digest([("", &*module)]));
             let origins = list(self.local_binding);
-            head.push_str(&format!(r#"<style>:where(exact-preview[data-exact-preview]){{display:inline-block}}</style><script type="module" src="/{address}" data-preview-origins="{origins}"></script>"#));
+            let paths = self.paths.as_ref().map_or_else(String::new, |paths| {
+                format!(r#" data-preview-paths="{paths}""#)
+            });
+            head.push_str(&format!(r#"<style>:where(exact-preview[data-exact-preview]){{display:inline-block}}</style><script type="module" src="/{address}" data-preview-origins="{origins}"{paths}></script>"#));
             assets.insert(address, module);
         }
         head

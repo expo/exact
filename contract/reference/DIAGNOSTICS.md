@@ -7647,6 +7647,18 @@ component App:
 4:11 [lower-glass-group] Move `glassGroup` from `image` to an enclosing `box`, `row` or `column`.
 ```
 
+### `lower-glass-union`
+
+```contract
+component App:
+  view:
+    row -exact-glass-union="pages"
+```
+
+```text
+3:9 [lower-glass-union] `-exact-glass-union` joins the glass of sibling buttons: write it on a `button` with `buttonStyle="glass"` or `"clear-glass"`
+```
+
 ### `lower-grid-columns`
 
 ```contract
@@ -11427,7 +11439,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `strings-table`
 
 ```text
-rename …: it cannot begin with a message that has arms, and then U+001F
+rename …: it cannot begin with U+001F, or with a message that has arms and then U+001F
 ```
 
 ### `strings-unknown-key`

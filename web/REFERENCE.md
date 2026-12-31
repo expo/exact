@@ -363,6 +363,19 @@ the same computer and configure it for the server's request checks:
 - Serve the preview at the root of the host. Pages ask `/__exact_dev/version`
   when to reload.
 
+An app with [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
+has a second port, the next free one after `--port`. Forward another public
+origin to it by the same rules, and set `EXACT_DEV_PREVIEW_URL` to that origin:
+
+```sh
+EXACT_DEV_PUBLIC_URL=https://preview.example.com/ \
+EXACT_DEV_PREVIEW_URL=https://stories.example.com/ exact dev web --port 8765
+```
+
+Give the two origins the same parent domain, as here. This port also accepts a
+frame whose `Sec-Fetch-Site` is `same-site`, but answers 403 if it is
+`cross-site`.
+
 ### Open without a connection
 
 Set `host.web.offline` in `app.json` for an app that people open where there is no signal:

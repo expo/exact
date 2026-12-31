@@ -111,6 +111,7 @@ mod paint_edit;
 mod paint_ranges;
 pub(crate) mod plan;
 mod preview;
+pub use preview::{needs_dev_origin, DEV_ORIGIN};
 pub(crate) mod projection;
 pub(crate) mod provenance;
 mod read_atoms;
@@ -723,7 +724,8 @@ fn prepare_inner(
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
     let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();
-    let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
+    let previews =
+        preview::Previews::admit(&plan, manifest, map, app, standalone, census.dev_previews)?;
     let runtime = resource::Runtime {
         drag: height_drag::admit(&plan, map, app, snapshot.is_some())?,
         literal_mode,

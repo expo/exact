@@ -114,6 +114,17 @@ impl<const SELECT: u32> Sites<SELECT> {
                 );
             }
         }
+        #[cfg(all(exact_native, exact_glass_unions))]
+        if kind == Kind::Button {
+            let name = carried_ref.and_then(|set| carried::column_text(set, PropId::GlassUnion));
+            if let Some(name) = name.filter(|name| name.with_str(|n| !matches!(n, "" | "none"))) {
+                insert(
+                    sides,
+                    exact_scene::GlassUnion::new(node),
+                    name.try_string().map_err(fault)?,
+                );
+            }
+        }
         #[cfg(all(exact_native, exact_list_rotors))]
         if let Some(name) = carried_ref.and_then(|set| carried::column_text(set, PropId::ListRotor))
         {
