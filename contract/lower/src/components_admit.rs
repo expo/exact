@@ -53,7 +53,7 @@ const PLAIN: &[&str] = &[
 ];
 /// What a body's root may be: its own lowering then reads `parent_tag` only to ask
 /// whether it is a paragraph, which [`ContextKey::in_text`] tells.
-const ROOTS: &[&str] = &["view", "column", "row", "text", "svg", "progress"];
+const ROOTS: &[&str] = &["view", "column", "row", "text", "image", "svg", "progress"];
 /// Attributes whose lowering reads an ancestor, a sibling or the document root.
 const PLACED_ATTRS: &[&str] = &[
     "-exact-menu-keys",
@@ -280,7 +280,9 @@ fn use_contexts<'a>(
                 let reads_place = at.dialog && around.reads_dialog(file, name, args, children)
                     || at.header && around.readouts.contains(name.as_str())
                     || at.scroller && scrollers.contains(name.as_str())
-                    || at.windowed && around.scrolled.has_window(name);
+                    || at.windowed && around.scrolled.has_window(name)
+                    || (at.in_text || at.windowed || at.tab)
+                        && around.pictures.contains(name.as_str());
                 let sized_scroll = strict
                     && around.scrolled.in_sized_box(name)
                     && around.children_may_scroll(children);
@@ -343,6 +345,12 @@ fn use_contexts<'a>(
                     .clone()
                     .any(|a| matches!(a.value, Expr::Bool(true, _)));
                 at.in_text = around.runs && crate::tags::paragraph(tag);
+                at.tab = attrs.iter().any(|a| match &a.value {
+                    // Only a search tab has this attribute, and its `role` can list fallbacks.
+                    _ if a.name == "tabPlacement" => true,
+                    Expr::Str(role, _) => a.name == "role" && role == "tab",
+                    _ => a.name == "role",
+                });
                 at.bad |= strict && crate::attrs::sizing::sets_size(tag, attrs, styles)
                     || BAD_TAGS.contains(&tag.as_str())
                     || bad_button
@@ -396,6 +404,8 @@ struct Place {
     /// Inside a virtualized list with the platform's rows.
     cell: bool,
     windowed: bool,
+    /// The nearest element is a tab, or its role is not known here.
+    tab: bool,
     /// Where a button is a box.
     boxed: bool,
     dialog: bool,
@@ -426,6 +436,10 @@ struct Around<'a> {
     grouped: BTreeSet<&'a str>,
     /// The native header counts a status readout as a bar item.
     readouts: BTreeSet<&'a str>,
+    /// Those that can put an `image` where their call stands. In a paragraph the plan takes only a
+    /// `text` from a shared body. A host finds the pictures to fetch ahead of a windowed list, and
+    /// the icon that makes a tab bar native, only as nodes of the row or tab itself.
+    pictures: BTreeSet<&'a str>,
 }
 
 /// Supply the same bare callback signatures to preview stubs and compiled components.
@@ -467,6 +481,7 @@ impl<'a> Around<'a> {
             scrolled: Scrolled::new(file, web.is_none()),
             grouped: holding(components, crate::components_frames::grouped_sections),
             readouts: holding(components, crate::components_frames::has_status),
+            pictures: crate::components_frames::image_roots(components),
             ids: holding(components, ids),
             runs,
             scroll_holders: holding(components, |c| Node::walk(&c.view).any(has_scroll)),

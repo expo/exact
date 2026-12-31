@@ -519,14 +519,16 @@ For a field in which only the tokens are special, such as a list of recipients, 
 atom mention prefix="@"
 
 component Recipients:
-  state to = "@ada and *you* "
+  state to = "Hi @ada"
   action edit(v: string):
     to = v
   view:
     textarea value=to input=edit atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")] aria-label="To"
 ```
 
-Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` and a space after the token to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
+The field shows `Hi` followed by the pill `Ada`. A prefix token starts a line or follows whitespace. It can end the text, so you can paste `@ada` into an empty field. In `Hi @ada.` the period stays outside the pill. If you type `m` after `@ada`, the field looks for a face for `@adam` and shows the source if it finds none.
+
+Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
 
 Copying a link pill such as `[Sam](who:1)` from a Markdown `textarea` or a `text` with `user-select="text"` gives `Sam` as plain text. A web `text` copies only the displayed words. On Android, both a `text` and a `textarea` copy the source as plain text.
 
@@ -1552,6 +1554,8 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file, a `data:text/html` URL or an HTTPS address with `height` and `navigate=`. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
+On all six platforms, `-exact-video-cuts="1:5,7:10"` plays two parts of one local file. The times are seconds in the file. Each end is exclusive. See [Play video and audio](../../@main/modules/BUILTINS.md#play-video-and-audio) for the file requirements and how to change the list.
+
 On Android, Linux and Windows and in standalone iOS and macOS apps, use `-exact-video-start="best"` to request the sharpest HLS rendition that fits the video’s box and `object-fit` at the start of a clip.
 
 ```text
@@ -2048,7 +2052,7 @@ Android sends them from a focused text field, or a `canvas` or `view` with `tabi
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. iOS on a [button, box, range or text](interactions.md#track-one-hold). Android: any element but a text field, an `iframe`, a native view and text inside other text. Windows: any element but a text field and text inside other text. [Linux](interactions.md#track-one-hold): as Android, and not inside a button or a link |
 | `pointercancel` | Any element | | `PointerEvent` | Web, macOS. iOS on a button, box, range or text. Android, Windows and Linux: as `pointerdown` |
 | `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) or `PointerEvent` | All six accept `PointerEvent`. The web, iOS, macOS, Linux and Windows accept `HoverEvent`, including on text inside other text. On Android, the canvas sends `hover` only to handlers that take the pointer. A module’s native view can send the boolean alone. Android refuses the pointer on a text field, an `iframe`, a native view or a `text` inside another `text`. |
-| `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
+| `contextmenu` | Any element | | `PointerEvent` | All six. [What the record says](interactions.md#open-a-menu-at-the-pointer). Windows refuses it on a text field and on a `text` inside another `text`. |
 | `dblclick` | Any element | | `TapEvent` | All five. Every host except macOS needs a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web, iOS, macOS and Android need a matching `gesture`. macOS sends it from a button, a box, a text or an image. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"` on a container. |
 | `swipeleft`, `swiperight` | Any element | | | All five, with a matching `gesture`. |
@@ -2360,7 +2364,40 @@ Omit `-exact-navigation` to hear only about presses. The web host refuses the at
 
 #### Decide where a web page goes
 
-On Android, Windows and Linux, an app can decide which addresses an HTTPS page opens in its `iframe`. Put `preventDefault()` in the `navigate=` action before any branch. The frame then refuses each step to another page before it sends a request, and the action gets the address. To allow it, load it with `navigate`.
+An app can decide which addresses an HTTPS page opens in its `iframe`. The `navigate=` action gets the address of each step to another page before the page sends its request.
+
+On Windows, Linux, macOS and iOS, call `preventDefault()` only for the steps that you refuse. The page waits for the action. A step that you allow goes on with the page’s own request, so a form arrives at its server once, with its method and the fields that it posts. Here a checkout page can post to its own site and to nothing else:
+
+```contract
+component App
+  state refused = ""
+  action went(e: FrameNavigation)
+    if !e.destination.startsWith("https://shop.example.com/")
+      preventDefault()
+      refused = e.destination
+  view
+    column
+      iframe id="checkout" src="https://shop.example.com/cart" sandbox="allow-scripts" navigate=went height=400
+      if refused != ""
+        text `Stayed here instead of opening ${refused}`
+```
+
+On Linux, a page needs `sandbox="allow-scripts allow-forms"` to send forms.
+
+Some steps cannot wait. The frame refuses them first, and if the action allows one, the frame opens its address with a new GET request, without what a form posts:
+
+| Host | Steps that start again as a GET |
+| --- | --- |
+| Windows, Linux | A link or form that asks for a new window. |
+| Windows | A link or script on a page with [speculation rules](https://developer.mozilla.org/en-US/docs/Web/API/Speculation_Rules_API), since the browser may have loaded the next page already. Forms that post still wait. |
+| Linux | A step that a script or a refresh starts, unless `sandbox` has `allow-same-origin`. A link on a page without `allow-scripts`. A step that a frame in the page starts for the whole page. |
+| Android | Every step. `exact check android` refuses a `preventDefault()` in a branch, so use the form below. |
+
+On Windows, speculation rules can make the browser fetch a page before anyone presses its link. The action does not hear of that request and cannot stop it. The page still opens only if the action allows it.
+
+On Windows, a page that waits for the action also loads without its [service worker](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API), which could answer a step without a request.
+
+On Android, Windows and Linux, you can also refuse every step at once. Put `preventDefault()` before any branch, and load what you allow with `navigate`. This also lets the app answer later, for example after it has asked the person.
 
 ```contract
 component App
@@ -2385,7 +2422,8 @@ component App
 
 - The page that is there stays until the app loads another one. An answer does nothing once the `iframe` is gone.
 - The first `src` and the app’s own commands load without asking. On Windows and Linux, so do a place in the page, a reload and a step through the history.
-- `navigate` sends a new GET request. It leaves out what a form posts. The address of a GET form holds the values of its fields.
+- `navigate` sends a new GET request. It leaves out what a form posts. The address of a GET form holds the values of its fields. To let a form post, call `preventDefault()` in a branch as above.
+- `reload`, `navigate`, `traverseHistory` or `stopLoading` on the frame, another `src` and removing the `iframe` each cancel a step that waits. On Windows and Linux, a later step of the page does too.
 - On Windows and Linux, `openURL` in the action opens a pressed link or form, and does nothing for an `"automatic"` step or a `"redirect"`.
 - A frame inside the page goes where it likes and asks for nothing.
 - A link that asks for a new window reports its address like any other, and no window opens. On Linux it needs `allow-popups` in `sandbox`, and a form needs `allow-forms`.
@@ -2751,12 +2789,12 @@ Three records have more fields. An app that reads none of them sends no more tha
 | `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS, iOS and Linux, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux, Windows |
 | `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. Before capture, a finger on the web and Linux keeps its press target. On Android and iOS a finger keeps the press point while a pen and a mouse follow the current point. In an open popover on Linux, a mouse released outside the element that heard the press names that element. | Web, macOS, iOS, Android, Linux, Windows |
 | `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. On Windows a parent can also see that a child prevented a press. On the web, other page code can prevent the click. | Web, macOS, iOS, Android, Linux, Windows |
-| `isTrusted: bool` | `MouseEvent` | On the web, the browser sets this to true for a user activation and false for a click sent by page script. On Windows, all presses come from the host, including keyboard and assistive activations, so this is always true. | Web, Windows |
+| `isTrusted: bool` | `MouseEvent` | On the web, the browser sets this to true for a user activation and false for a click sent by page script. On the other hosts every press comes from the system, so this is always true, also for a key, an assistive tool or a test driver. The host cannot tell these from each other. An empty `pointerType` says that no pointer made the press. | Web, macOS, iOS, Android, Linux, Windows |
 | `getModifierState("ScrollLock"): bool` | `PointerEvent` | Whether Scroll Lock was on when the pointer event occurred. | Web, Android, Windows |
 | `pointerType: string` | `MouseEvent` | `"mouse"`, `"touch"` or `"pen"`, and `""` for a key or an assistive tool. | Web, macOS, iOS, Android, Linux, Windows |
 | `width: number`, `height: number` | `PointerEvent` | The size of the contact in CSS pixels. A mouse has 1. Android reports a finger’s minor and major contact diameters in dp as width and height. A pen or a missing measurement gives 1. On iOS both dimensions are twice the radius UIKit reports for the touch, or 1 if it supplies no size. On Linux it is always 1 by 1, because GTK does not report the size of a finger or a pen. | Web, macOS, iOS, Android, Linux, Windows |
 | `samples: PointerSample[]` | `PointerEvent` | [Points in time order](interactions.md#track-one-hold), each with `offsetX: number`, `offsetY: number` and `timeStamp: number` in milliseconds. All belong to the event's `pointerId`. | Web, iOS |
-| `movementX: number`, `movementY: number` | `PointerEvent` | The change in position in CSS pixels. On Android a move or lift measures from the preceding point of that contact. On iOS each move and lift measures from the last point sent, starting at the press even without a `pointerdown` action. A press and a context menu give zero. On macOS, `pointerdown`, `contextmenu` and the first move over an element with no button down give zero on both axes. A drag starts at the press point even without a `pointerdown` action. Each later move and release measures from the last point delivered. A native slider measures from its last drag action even without a `pointermove` handler. With no button down, an element gets no `pointermove` after the pointer leaves it. On Linux and Windows, a press and the first move over an element give zero, and each later event measures from the last one. | Web, macOS, iOS, Android, Linux, Windows |
+| `movementX: number`, `movementY: number` | `PointerEvent` | The change in position in CSS pixels. On Android a move or lift measures from the preceding point of that contact. On iOS each move and lift measures from the last point sent, starting at the press even without a `pointerdown` action. A press and a context menu give zero. On macOS, `pointerdown`, `contextmenu` and the first move over an element with no button down give zero on both axes. A drag starts at the press point even without a `pointerdown` action. Each later move and release measures from the last point delivered. A native slider measures from its last drag action even without a `pointermove` handler. With no button down, an element gets no `pointermove` after the pointer leaves it. On Linux and Windows, a press, a context menu and the first move over an element give zero, and each later event measures from the last one. | Web, macOS, iOS, Android, Linux, Windows |
 
 On the web, iOS, macOS, Android, Linux and Windows, write `action over(inside: bool, e: PointerEvent)` for
 `hover=over` to read the pointer on entry and exit. For example, `e.shiftKey`
@@ -2825,7 +2863,7 @@ For the element's size, take a `HoverEvent` instead. The width and height of a
 
 `e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. Both work on `KeyboardEvent`, `MouseEvent` and `PointerEvent` on the web, macOS, iOS, Android, Linux and Windows. On the web, Android and Windows, a `PointerEvent` also answers `e.getModifierState("ScrollLock")`. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
 
-`exact check` refuses a field on a host that does not send it, and names what works there. On Linux, a `contextmenu` action gets no `PointerEvent`.
+`exact check` refuses a field on a host that does not send it, and names what works there.
 
 Not every element sends keys. On Android, a keyboard sends keys to a focused text field, `canvas` or `view`. It also sends them to a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids), and to a focused tab in a tab list. Such a control needs an action on it or around it. A `canvas` or `view` needs `tabindex` and its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture`, or a `keycapture` around it. On Linux, a literal `tabindex=0` lets a `view` without `press` take the focus. [Keyboard](interactions.md#keyboard) describes each host.
 
@@ -3170,6 +3208,6 @@ On Android, only a file input opens while it has `display="none"`.
 | `reload()` | Starts the app again. | iOS, macOS, Android, Linux |
 | `relaunch()` | Quits the app and opens it again. | None yet |
 | `deliveryActivate()` | Starts the update that the app has downloaded. | Linux (refused when reading `exactDelivery()` without live updates). iOS, macOS and Android accept it without effect. |
-| `deliveryCheck()` | Looks for an update. | iOS (with a signed `delivery.json`) and Linux (with live updates in `app.json`). Refused without an [update channel](../../@main/modules/BUILTINS.md), and on the web, macOS and Android. |
+| `deliveryCheck()` | Looks for an update. | iOS and macOS (with a signed `delivery.json`) and Linux (with live updates in `app.json`). Refused without an [update channel](../../@main/modules/BUILTINS.md), and on the web and Android. |
 | `observe(name[, attributes[, severity]])`, `observeAttributes(attributes)`, `observeError(message[, type])` | Records an event (`attributes` is an inline record; `severity` defaults to `"info"`), attributes or an error for monitoring. | None yet |
 | `startTrace_EXPERIMENTAL()`, `stopTrace_EXPERIMENTAL([maxBytes])` | Records how frames are drawn, and copies the result. | None yet |

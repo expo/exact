@@ -1,12 +1,34 @@
 //! The folder below `XDG_DATA_HOME` that holds the data of an app.
 use super::api;
 
-#[cfg(all(feature = "reads", feature = "picture-cache"))]
-pub fn cached_reads(app: &api::App) -> Result<crate::reads::Reads, String> {
-    let space = if app.dev { "dev" } else { "apps" };
-    let root = base("XDG_CACHE_HOME", ".cache")?.join(space).join(&app.id);
-    let cache = app.images.cache.as_deref().ok_or("missing pictureCache")?;
-    crate::reads::Reads::cached(root.join("pictures"), cache.clone())
+/// What reads for the windows of `app`, with the pictures that it keeps.
+#[cfg(feature = "reads")]
+pub fn reads(app: &api::App) -> Result<crate::reads::Reads, String> {
+    reads_in(app, || Ok(api::app_dir(&cache_root()?, &app.id, app.dev)))
+}
+
+/// As [`reads`], for a window whose account data has the name `namespace`. The pictures lie below
+/// `cache`.
+#[cfg(feature = "account")]
+pub(super) fn account_reads(
+    app: &api::App,
+    namespace: &str,
+    cache: impl FnOnce() -> Result<std::path::PathBuf, String>,
+) -> Result<crate::reads::Reads, String> {
+    reads_in(app, || Ok(cache()?.join("accounts").join(namespace)))
+}
+
+#[cfg(feature = "reads")]
+fn reads_in(
+    app: &api::App,
+    folder: impl FnOnce() -> Result<std::path::PathBuf, String>,
+) -> Result<crate::reads::Reads, String> {
+    #[cfg(feature = "picture-cache")]
+    if let Some(cache) = app.images.cache.as_deref() {
+        return crate::reads::Reads::cached(folder()?.join("pictures"), cache.clone());
+    }
+    let _ = (app, folder);
+    crate::reads::Reads::open()
 }
 
 pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
@@ -24,8 +46,7 @@ pub(super) fn query_files(
     app: &api::App,
     other: crate::live::Needs,
 ) -> Result<crate::live::Needs, String> {
-    let space = if app.dev { "dev" } else { "apps" };
-    let cache = base("XDG_CACHE_HOME", ".cache")?.join(space).join(&app.id);
+    let cache = api::app_dir(&cache_root()?, &app.id, app.dev);
     let (grants, data) = (api::live::grants(app).to_owned(), data_dir(app)?);
     let open = move || {
         Ok(exact_engine_carrier::Folders {
@@ -38,17 +59,11 @@ pub(super) fn query_files(
     Ok(Box::new(exact_engine_carrier::Files::new(other, open)))
 }
 
-pub(super) fn data_root() -> Result<std::path::PathBuf, String> {
-    base("XDG_DATA_HOME", ".local/share")
+#[cfg(any(feature = "reads", feature = "query-files"))]
+pub(super) fn cache_root() -> Result<std::path::PathBuf, String> {
+    api::xdg_root("XDG_CACHE_HOME", ".cache")
 }
 
-/// Exact's folder below the one that `name` gives, or below `home` in the home folder.
-fn base(name: &str, home: &str) -> Result<std::path::PathBuf, String> {
-    let absolute = |name| {
-        let path = std::env::var_os(name).map(std::path::PathBuf::from);
-        path.filter(|path| path.is_absolute())
-    };
-    let base = absolute(name).or_else(|| Some(absolute("HOME")?.join(home)));
-    let base = base.ok_or_else(|| format!("set HOME or {name} to an absolute path"))?;
-    Ok(base.join("exact"))
+pub(super) fn data_root() -> Result<std::path::PathBuf, String> {
+    api::xdg_root("XDG_DATA_HOME", ".local/share")
 }

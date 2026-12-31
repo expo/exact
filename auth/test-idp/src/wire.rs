@@ -17,6 +17,7 @@ pub struct Request {
 pub enum Response {
     Content(&'static str, &'static str, String),
     Redirect(String),
+    Picture(&'static [u8]),
 }
 
 impl Response {
@@ -30,6 +31,7 @@ impl Response {
         match self {
             Self::Content(status, ..) => status[..3].parse().unwrap_or(0),
             Self::Redirect(_) => 302,
+            Self::Picture(_) => 200,
         }
     }
 }
@@ -100,6 +102,15 @@ pub fn bad_request() -> Response {
 
 pub fn write(mut stream: TcpStream, response: Response) {
     let (status, header, body) = match response {
+        Response::Picture(file) => {
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                file.len()
+            );
+            let _ = stream.write_all(file);
+            return;
+        }
         Response::Content(status, kind, body) => (status, format!("Content-Type: {kind}"), body),
         Response::Redirect(url) => ("302 Found", format!("Location: {url}"), String::new()),
     };
