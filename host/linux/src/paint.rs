@@ -1007,6 +1007,8 @@ fn node<'scene, const HARDWARE: bool>(
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
     if out.rows.is_none()
         && (flags & reachable != 0
+            // The empty parts of a panel shield the page below it.
+            || (menu && view.companion.panel(id).is_some())
             || text_action(kind, meta)
             || (cfg!(feature = "app-surfaces") && kind == Kind::Canvas))
         && !navigation.inert(snapshot, view.companion, id)

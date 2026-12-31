@@ -27,17 +27,13 @@ fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
         (
             "popovertarget=\"tools\" press",
             "press",
-            "opens a popover only as a menu",
+            "give a panel an `id`",
         ),
-        (
-            "role=\"menu\"",
-            "role=\"dialog\"",
-            "opens a popover only as a menu",
-        ),
+        ("role=\"menu\"", "role=\"dialog\"", "give a panel an `id`"),
         (
             "popovertarget=\"tools\" popovertargetaction=\"hide\"",
             "popovertarget=\"tools\"",
-            "opens a popover only as a menu",
+            "give a panel an `id`",
         ),
     ] {
         assert!(PAGE.contains(from), "{from}");
@@ -71,15 +67,11 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
     );
     let row = "button \"Save\" press=save";
     for (from, to, reason) in [
-        (
-            "role=\"menu\"",
-            "role=\"dialog\"",
-            "opens a popover only as a menu",
-        ),
+        ("role=\"menu\"", "role=\"dialog\"", "give a panel an `id`"),
         (
             "popover=\"auto\"",
             "popover=\"manual\"",
-            "opens a popover only as a menu",
+            "give a panel an `id`",
         ),
         (
             "hr",
@@ -100,7 +92,7 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
         (
             "popovertargetaction=\"hide\"",
             "popovertargetaction=\"show\"",
-            "opens a popover only as a menu",
+            "give a panel an `id`",
         ),
         (
             "\"block-end span-inline-end\"",
@@ -124,9 +116,9 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
     }
 }
 
-/// A menu inside another menu would add its rows to the outer one.
+/// A menu inside another menu needs an opener in that menu.
 #[test]
-fn seeded_a_menu_inside_a_menu_is_refused() {
+fn seeded_a_menu_inside_a_menu_needs_a_row_that_opens_it() {
     let page = |icon: &str, inner: &str| {
         plan(&format!(
             r#"component App:
@@ -170,7 +162,7 @@ fn seeded_a_button_can_name_a_menu_with_a_computed_id() {
     };
     let result = admit(&page("name"), &App::default());
     assert_eq!(result.unwrap(), Runner::Standard);
-    assert!(refused(&page("\"other\"")).contains("a popover only as a menu"));
+    assert!(refused(&page("\"other\"")).contains("give a panel an `id`"));
 }
 
 /// The plain program has no menu bar, and no program receives the Windows key.

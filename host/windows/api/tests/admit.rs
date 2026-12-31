@@ -1166,11 +1166,11 @@ fn seeded_a_hint_is_text_that_a_button_names() {
         (&format!("{text} tabindex=0"), "`tabindex`"),
         (
             &format!("{text}\n      text \"Other\" id=\"other\" popover=\"hint\""),
-            "a popover only as a menu",
+            "give a panel an `id`",
         ),
         (
             &format!("{text}\n      button \"Icon\" -exact-menu=\"status\" popovertarget=\"tip\""),
-            "a popover only as a menu",
+            "give a panel an `id`",
         ),
     ] {
         let refused = refused(&page(hint));

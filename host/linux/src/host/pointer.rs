@@ -175,6 +175,10 @@ impl<
                 };
                 binding = next;
             }
+            if binding.hide && self.companion.panel(binding.root.node).is_some() {
+                self.fold_panel(binding.root.node);
+                return Ok(());
+            }
             self.menus.activate(binding);
             self.project_panes();
             self.stale = true;
@@ -262,6 +266,8 @@ impl<
             clicks.touch = false;
         }
         self.aim(self.pressed);
+        #[cfg(feature = "status-item")]
+        self.dismiss_outside_panel(x, y);
         #[cfg(feature = "dialogs")]
         self.press_outside(x, y);
         #[cfg(feature = "slider")]

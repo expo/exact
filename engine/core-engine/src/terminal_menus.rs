@@ -4,7 +4,15 @@ use exact_scene::{flag, Snapshot};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Panel {
+    pub manual: bool,
+    pub default_surface: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Popover {
+    /// A panel drawn with the page's controls, in a window with system menus.
+    pub panel: Option<Panel>,
     pub site: u32,
     pub target: Option<String>,
     pub hide: bool,
@@ -109,6 +117,10 @@ impl TerminalCompanion {
     /// The box that the `position-anchor` of this menu names.
     pub fn anchor(&self, menu: u32) -> Option<u32> {
         self.nodes.get(&menu)?.popover.as_ref()?.anchor
+    }
+
+    pub fn panel(&self, node: u32) -> Option<&Panel> {
+        self.node(node)?.popover.as_ref()?.panel.as_ref()
     }
 
     pub fn menu_root(&self, node: u32) -> bool {

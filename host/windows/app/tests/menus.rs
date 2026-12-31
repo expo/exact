@@ -376,3 +376,148 @@ fn seeded_the_keyboard_opens_a_menu() {
     }
     assert_eq!(rows(&display.popover().unwrap()), ["Save", "-", "*Pin"]);
 }
+
+const PANEL: &str = r#"component App:
+  state date = ""
+  view:
+    column gap=12 padding=20 align-items="start":
+      row anchor-name="--field" gap=8 height=50 width=300 testId="field":
+        text "Start date"
+        button "Choose" popovertarget="calendar" testId="pick"
+      column id="calendar" popover="auto" position-anchor="--field" width=240 gap=8 padding=12 testId="panel":
+        input bind=date aria-label="Date" testId="date"
+        link "Help" href="https://example.org" testId="help"
+        button "Done" popovertarget="calendar" popovertargetaction="hide" testId="done"
+      text date testId="value"
+"#;
+
+fn visible(display: &Display<Standard>, name: &str) -> bool {
+    let node = display.host.find(name).unwrap();
+    display
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .any(|c| c.node == node)
+}
+
+#[test]
+fn a_panel_edits_and_returns_focus_when_dismissed() {
+    use exact_windows_editor::draft::Draft;
+    for auto in [true, false] {
+        let source = PANEL.replace("auto", if auto { "auto" } else { "manual" });
+        let mut d = open(&source);
+        assert!(!visible(&d, "date"));
+        for escape in [true, false] {
+            click(&mut d, "pick");
+            assert!(visible(&d, "date"));
+            assert!(d.popover().is_none());
+            click(&mut d, "date");
+            let active = d.forms().active.unwrap();
+            let field = active.face.field;
+            assert_eq!(Some(field.node), d.host.find("date"));
+            if escape {
+                let mut draft = Draft::new(field, &active.published);
+                let sent = draft.edit(0..0, "Friday");
+                let edit = d.targets().draft(sent);
+                d.deliver(edit, |f, _| Ok(f)).unwrap();
+                assert_eq!(d.host.text("value").as_deref(), Some("Friday"));
+                let key = d
+                    .targets()
+                    .field_key(field, "Escape", Held::default(), false);
+                d.deliver(key, |f, _| Ok(f)).unwrap();
+            } else {
+                press(&mut d, 380, 380);
+            }
+            assert_eq!(visible(&d, "date"), !auto);
+            if !auto {
+                click(&mut d, "done");
+            }
+            assert!(!visible(&d, "date"));
+            assert_eq!(d.host.focus(), d.host.find("pick"));
+            assert!(d.forms().active.is_none());
+        }
+    }
+}
+
+#[test]
+fn a_panel_follows_its_anchor_and_scrolls_its_own_contents() {
+    let source = PANEL.replace("      row anchor", "      scroll height=380 width=340 testId=\"page\":\n        box height=280\n        row anchor")
+        .replace("        text \"Start", "          text \"Start")
+        .replace("        button \"Choose\"", "          button \"Choose\"")
+        .replace("      column id", "        box height=500\n      column id")
+        .replace("        input bind", "        scroll height=80 testId=\"list\":\n          image \"assets/sample.png\" width=80 height=40 aria-label=\"Photo\" testId=\"photo\"\n          box height=180\n        input bind");
+    let mut d = open(&source);
+    click(&mut d, "pick");
+    let (x, y) = middle(&d, "date");
+    assert!(y < 300);
+    send(&mut d, Input::Wheel(30, 60, 200.));
+    let (after_x, after_y) = middle(&d, "date");
+    assert_eq!(x, after_x);
+    assert!(after_y > 150 && after_y < 400);
+    send(&mut d, Input::Wheel(30, 60, 30.));
+    assert_eq!(middle(&d, "date"), (x, after_y - 30));
+    send(&mut d, Input::Wheel(50, 150, 30.));
+    assert_eq!(
+        d.host
+            .presented()
+            .unwrap()
+            .scrollers
+            .iter()
+            .find(|s| Some(s.node) == d.host.find("list"))
+            .unwrap()
+            .offset,
+        30.
+    );
+    assert_eq!(middle(&d, "date"), (x, after_y - 30));
+    send(&mut d, Input::Wheel(30, 60, 160.));
+    assert!(!visible(&d, "date"));
+    send(&mut d, Input::Wheel(30, 60, -160.));
+    assert!(!visible(&d, "date"));
+}
+
+#[test]
+fn a_panel_link_opens_once() {
+    use std::{cell::RefCell, rc::Rc};
+    let mut d = open(PANEL);
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let browser = opened.clone();
+    d.host
+        .on_browse(move |url| browser.borrow_mut().push(url.to_owned()));
+    click(&mut d, "pick");
+    click(&mut d, "help");
+    assert_eq!(opened.take(), ["https://example.org"]);
+}
+
+#[test]
+fn only_a_live_submenu_choice_acts() {
+    let source = r#"component App:
+  state saved = 0
+  action save:
+    saved = saved + 1
+  view:
+    column:
+      button "Actions" testId="open" popovertarget="actions"
+      column id="actions" popover="auto" role="menu":
+        button "More" popovertarget="more" aria-haspopup="menu"
+        column id="more" popover="auto" role="menu":
+          button "Save" testId="save" press=save popovertarget="actions" popovertargetaction="hide"
+          button "Locked" testId="locked" press=save disabled=true
+        button "Pin"
+      text `Count ${saved}` testId="said"
+"#;
+    let mut d = open(source);
+    for (choice, expected) in [("locked", "Count 0"), ("save", "Count 1")] {
+        let shown = press_open(&mut d);
+        assert_eq!(rows(&shown), ["More", "Pin"]);
+        let node = d.host.find(choice).unwrap();
+        let picked = Some((node, d.host.snapshot().item(node).unwrap().node.generation));
+        for _ in 0..2 {
+            d.host.close_menu(shown.menu.serial, picked).unwrap();
+            show(&mut d);
+            assert_eq!(said(&d), expected);
+            assert_eq!(d.host.focus(), d.host.find("open"));
+        }
+    }
+}

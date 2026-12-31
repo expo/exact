@@ -316,11 +316,19 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         let record = item.node;
         let (x, y) = if let Some(menu) = menu {
             let opener = menu.opener.node;
-            let button = || out.controls.iter().find(|c| c.node == opener);
+            let panel = view.companion.panel(id);
+            let button = || {
+                out.controls.iter().find(|c| {
+                    c.node == opener && (panel.is_none() || !c.rect.intersect(c.clip).is_empty())
+                })
+            };
             let asked = menu.anchor.map(|[x, y, w, h]| Rect::new(x, y, w, h));
             let named = view.companion.anchor(id);
             let named = named.and_then(|named| out.anchors.iter().find(|b| b.0 == named));
             let asked = asked.or(named.filter(|b| !b.2.is_empty()).map(|b| b.1));
+            if panel.is_some() && named.is_some() && asked.is_none() {
+                break;
+            }
             let r = match asked.or_else(|| Some(button()?.rect)) {
                 Some(anchor) => anchor,
                 // A menu lifted above a folded pane keeps its projected anchor.
@@ -394,6 +402,17 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             }
         };
         lift::<HARDWARE>(&mut out.frame, &[(id, (x, y))], &mut batch, native);
+        #[cfg(feature = "dialogs")]
+        if view.companion.panel(id).is_some_and(|p| p.default_surface) && !scene.display_none(id) {
+            finish::<HARDWARE>(&mut out.frame, &mut batch, native);
+            let rect = Rect::snap(x, y, record.width, record.height);
+            card::surface(
+                &mut out.frame,
+                native.grid(),
+                rect,
+                palette.at(scene, view.companion, Some(id)),
+            );
+        }
         let from = Inherited {
             palette: palette.at(scene, view.companion, scene.parent(id)),
             origin: (x - record.x, y - record.y),
