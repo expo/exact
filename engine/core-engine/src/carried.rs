@@ -1179,6 +1179,31 @@ pub(crate) fn progress_valued_state(
     Ok(Some((f64::from(fraction * 1e6) + 0.5) as u32))
 }
 
+#[cfg(exact_mac_combobox)]
+pub(super) fn publish_combo_reference(
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    kind: exact_scene::Kind,
+    role: u32,
+    props: &Properties,
+) -> Result<(), exact_core::CoreFault> {
+    use exact_scene::{ComboReference, Kind, Role};
+    let names = if kind == Kind::Field && role == Role::Combobox as u32 {
+        let name = |key| owned_text(props, key).unwrap_or_default();
+        let controls = name(PropId::AccessibilityControls);
+        let active = name(PropId::AccessibilityActiveDescendant);
+        Some(controls + "\0" + &active)
+    } else if role == Role::Listbox as u32 || role == Role::Option as u32 {
+        props.owned(StringProperty::Id)?
+    } else {
+        None
+    };
+    if let Some(names) = names {
+        crate::publication::insert(sides, ComboReference::new(node), names);
+    }
+    Ok(())
+}
+
 /// The text of a meter: the text it already has, else a nonempty `aria-valuetext`.
 #[cfg(any(test, exact_mac_meter))]
 pub(super) fn meter_text(

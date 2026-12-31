@@ -833,7 +833,8 @@ fn label_session() -> (exact_core::CoreSession, SlotId) {
 
 fn label_session_with(shaper: impl Shaper + 'static) -> (exact_core::CoreSession, SlotId) {
     let mut session = exact_core::CoreSession::new(1);
-    session.set_layout_driver(Some(driver_all_with_inline(Rc::new(RefCell::new(shaper)))));
+    let driver = driver_all_with_inline(Rc::new(RefCell::new(shaper)));
+    session.set_layout_driver(Some(driver));
     let space = Constraints::new(165 * 64, 600 * 64);
     let root = session
         .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))

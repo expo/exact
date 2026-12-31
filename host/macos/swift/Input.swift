@@ -361,7 +361,9 @@ extension SessionView {
     guard let session, let snapshot else { return false }
     if event.keyCode == 53, interest.dismiss(self) { return true }
     let modalOpen = macosHasDialogs && appOpenDialogsCount(self) > 0
-    if modalOpen && (event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1B}") {
+    if modalOpen && (event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1B}"),
+      !macComboEscape(self, snapshot)
+    {
       requestCloseTopmostAppDialog(self)
       return true
     }

@@ -701,6 +701,41 @@ fn hint_plan(source: &str, host: &str) -> Result<exact_plan::Plan, Vec<contract:
 }
 
 #[test]
+fn conditional_references_combine_titles_in_the_same_arm_and_row() {
+    let source = r#"component App:
+  state locked = false
+  view:
+    column:
+      for item in ["Mail", "Calls"] key=item:
+        row:
+          text item id="title"
+          if locked:
+            text "Settings" id="action"
+            text "Locked" id="reason"
+          else:
+            input aria-labelledby="action title" aria-describedby="reason help" testId=item
+            text "Allow" id="action"
+          let hint = "Receive " + item
+          text hint id="help"
+"#;
+    for host in ["ios", "macos", "android"] {
+        let r = run(hint_plan(source, host).unwrap());
+        for item in ["Mail", "Calls"] {
+            assert_eq!(
+                prop(&r, item, PropId::AccessibilityLabel),
+                Some(format!("Allow {item}")),
+                "{host}"
+            );
+            assert_eq!(
+                prop(&r, item, PropId::AccessibilityHint),
+                Some(format!("Receive {item}")),
+                "{host}"
+            );
+        }
+    }
+}
+
+#[test]
 fn interestfor_describes_boxes_paragraphs_and_inline_runs_in_reading_order() {
     let source = r#"component App:
   state saved = false

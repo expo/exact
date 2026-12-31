@@ -63,7 +63,7 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
         writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
         writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
     }
-    swift_sources!(swift; selected.live_regions || selected.access_actions || selected.list_menus || selected.archive_plan.accessibility_actions || selected.archive_plan.list_rotors => [include_str!("../swift/ShownNodes.swift")]);
+    swift_sources!(swift; selected.live_regions || selected.archive_plan.mac_combobox || selected.access_actions || selected.list_menus || selected.archive_plan.accessibility_actions || selected.archive_plan.list_rotors => [include_str!("../swift/ShownNodes.swift")]);
     swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
         else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
 }
@@ -230,6 +230,10 @@ pub(crate) fn emit_access_actions(selected: &SelectedPlan, swift: &mut String) {
 
 /// VoiceOver's details of an element, and how it reads a text.
 pub(crate) fn emit_spoken_details(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.archive_plan.mac_combobox => [
+        &format!("private let macComboExpanded: UInt32 = {}\n", exact_scene::state::EXPANDED),
+        include_str!("../swift/Combobox.swift")
+    ] else "struct MacComboboxes { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
     swift_sources!(swift; selected.access_details => [
         include_str!("../../../apple/scene/SceneDetails.swift"),
         include_str!("../swift/AccessDetails.swift")
