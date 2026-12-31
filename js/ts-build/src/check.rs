@@ -357,6 +357,11 @@ pub(super) fn export_position(source: &str, name: Option<&str>) -> (u32, u32) {
     let offset = name
         .and_then(|name| export_offset(source, name))
         .unwrap_or(0);
+    position(source, offset)
+}
+
+/// The line and the column in bytes of an offset.
+pub(super) fn position(source: &str, offset: usize) -> (u32, u32) {
     let before = &source[..offset];
     (
         before.lines().count() as u32 + u32::from(before.is_empty() || before.ends_with('\n')),

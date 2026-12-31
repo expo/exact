@@ -109,7 +109,8 @@ pub fn resource_placeholder(
 ) -> Option<exact_plan::Value> {
     match row.placeholder {
         Some(p) => resources.get(p.0 as usize).and_then(|v| v.clone()),
-        None if row.placeholder_value.len > 0 => {
+        // A family starts empty. Its constant initializes each member when it joins.
+        None if row.each.is_empty() && row.placeholder_value.len > 0 => {
             exact_plan::Value::from_bytes(plan.bytes(row.placeholder_value)).ok()
         }
         None if placeholder_row => None,

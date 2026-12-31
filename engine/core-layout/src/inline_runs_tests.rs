@@ -256,3 +256,49 @@ fn padding_counts_beside_and_in_justified_text() {
     );
     assert_eq!(justified[1], second);
 }
+
+/// The word fits and the padding after it does not, so the line ends before the space, where no break
+/// is listed.
+#[test]
+fn a_balanced_text_can_end_a_line_before_the_space_of_a_padded_element() {
+    let balance = (P::TEXT_WRAP_STYLE, V::Keyword(1));
+    let broken = |words: &str, rules: &[_]| {
+        let (mut session, root) = label_session();
+        let text = label(&mut session, root, "", rules.iter().copied());
+        label(&mut session, text, words, []);
+        label(&mut session, text, " b", [(LEFT, px(24))]);
+        let lines = lines(&session, text).into_iter();
+        let words = lines.map(|line| line.into_iter().map(|(letter, _)| letter).collect());
+        words.collect::<Vec<String>>()
+    };
+    assert_eq!(broken("abcdefghi", &[balance]), ["abcdefghi", "b"]);
+    assert_eq!(broken("z z abcdefghi", &[]), ["zz", "abcdefghi", "b"]);
+    assert_eq!(
+        broken("z z abcdefghi", &[balance]),
+        ["zz", "abcdefghi", "b"]
+    );
+}
+
+#[test]
+fn padding_follows_a_new_direction_of_the_text() {
+    let page = |first, turns: &[_]| {
+        let (mut session, root) = label_session();
+        let direction = |of| (P::DIRECTION, V::Direction(of));
+        let text = label(&mut session, root, "", [direction(first)]);
+        label(&mut session, text, "a", []);
+        let edges = [direction(Direction::Rtl), (RIGHT, px(6))];
+        label(&mut session, text, "b", edges);
+        for &turn in turns {
+            let value = Some(StyleOperand::Value(V::Direction(turn)));
+            session
+                .turn(|t| t.set_style_value(text, P::DIRECTION, value))
+                .unwrap();
+        }
+        lines(&session, text)
+    };
+    let [ltr, rtl] = [Direction::Ltr, Direction::Rtl];
+    let right = page(rtl, &[]);
+    assert_eq!(right, [[('a', 127.), ('b', 143.)]]);
+    assert_eq!(page(ltr, &[rtl]), right);
+    assert_eq!(page(rtl, &[ltr]), page(ltr, &[]));
+}

@@ -740,6 +740,7 @@ pub(super) fn project<const MOTION: bool>(
                     end: End {
                         opens,
                         follows: list.is_some_and(|list| list.end_slack > 0.),
+                        contains: host.engine.contains_scroll(node),
                         page: if across { rect.w } else { rect.h },
                     },
                     joins_press: host.joins_press,

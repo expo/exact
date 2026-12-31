@@ -902,6 +902,7 @@ impl Pieces<'_, '_> {
         let mut piece = (*frag).clone();
         drop(frag);
         piece.overflow.height = extent - piece.overflow.y;
+        piece.provisional = Some(EstimateRevision::PART);
         let id = self.ctx.arena.insert(piece);
         self.inserted.push(id);
         Ok(id)
@@ -1447,6 +1448,7 @@ impl Pieces<'_, '_> {
         }
         let id = self.ctx.arena.insert(Fragment {
             index,
+            provisional: Some(EstimateRevision::PART),
             size,
             children: children.into(),
             end_margin_strut,

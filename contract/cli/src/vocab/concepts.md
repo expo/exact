@@ -373,7 +373,7 @@ component App
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
   route's `header`, with `navigationBack="back"` on the root.
 - A deep link (`protocol_handlers` in app.json, `contract vocab app-json`) arrives at `navigate`.
-  In a session, open or deliver one directly (e.g. `exact open ios /p/sample%3A%2F%2Fp%2Fabc`, or
+  In a session, open or deliver one directly (e.g. `exact open ios '/p?url=sample%3A%2F%2Fp%2Fabc'`, or
   `type <root> sample://p/abc` against the `navigate=` root node in an authored test; a path such
   as `/recipe/Ramen` works on every host).
 
@@ -1893,7 +1893,9 @@ content behind the window. Put the material on the box around a text, image, can
 The web and Linux draw a blur that approximates each. A glass button is `buttonStyle="glass"` or
 `"prominent-glass"`, and `glassGroup=<points>` on a box merges the glass inside it as
 `GlassEffectContainer` does. On iOS a glass a tap adds to a group grows out of the
-nearest glass within that spacing, and one it removes is drawn back into it.
+nearest glass within that spacing, and one it removes is drawn back into it. To keep chosen
+buttons on one shape, give siblings with `buttonStyle="glass"` the same
+`-exact-glass-union="pages"` on iOS and macOS.
 
 ```contract
 component App

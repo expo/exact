@@ -29,6 +29,7 @@ const val HTTP_FAIL_NETWORK = 0
 const val HTTP_FAIL_REFUSED = 1
 const val HTTP_FAIL_TIMEOUT = 2
 const val HTTP_FAIL_DECODE = 3
+const val HTTP_FAIL_UNSENT = 4
 
 const val HTTP_FAIL_CATEGORY_TIMEOUT = "timeout"
 const val HTTP_FAIL_CATEGORY_NETWORK = "network"
@@ -43,22 +44,36 @@ const val HTTP_FAIL_CATEGORY_UNKNOWN = "unknown"
 internal fun classifyHttpFailureCategory(t: Throwable?): String {
     var cur: Throwable? = t
     var depth = 0
+    var category: String? = null
     while (cur != null && depth < 8) {
-        when (cur) {
+        val current = when (cur) {
             is SocketTimeoutException, is TimeoutException -> return HTTP_FAIL_CATEGORY_TIMEOUT
-            is CancellationException -> return HTTP_FAIL_CATEGORY_CANCELLED
-            is SSLException -> return HTTP_FAIL_CATEGORY_TLS
-            is ProtocolException -> return HTTP_FAIL_CATEGORY_PROTOCOL
+            is CancellationException -> HTTP_FAIL_CATEGORY_CANCELLED
+            is SSLException -> HTTP_FAIL_CATEGORY_TLS
+            is ProtocolException -> HTTP_FAIL_CATEGORY_PROTOCOL
             is java.net.ConnectException,
             is java.net.UnknownHostException,
             is java.net.NoRouteToHostException,
             is java.net.SocketException,
-            -> return HTTP_FAIL_CATEGORY_NETWORK
+            -> HTTP_FAIL_CATEGORY_NETWORK
+            else -> null
         }
+        if (category == null) category = current
         cur = cur.cause
         depth++
     }
-    return if (t is IOException) HTTP_FAIL_CATEGORY_IO else HTTP_FAIL_CATEGORY_UNKNOWN
+    return category ?: if (t is IOException) HTTP_FAIL_CATEGORY_IO else HTTP_FAIL_CATEGORY_UNKNOWN
+}
+
+internal fun classifyUrlConnectionFailure(t: Throwable, unsentAllowed: Boolean): Pair<Int, String> {
+    val category = classifyHttpFailureCategory(t)
+    val kind = when {
+        category == HTTP_FAIL_CATEGORY_TIMEOUT -> HTTP_FAIL_TIMEOUT
+        unsentAllowed && (t is java.net.ConnectException || t is java.net.UnknownHostException ||
+            t is java.net.NoRouteToHostException) -> HTTP_FAIL_UNSENT
+        else -> HTTP_FAIL_NETWORK
+    }
+    return kind to category
 }
 
 /** Bound a failure category value so routine logs never carry raw exception text or URLs. */
@@ -76,6 +91,7 @@ internal fun boundedHttpFailureCategory(failureKind: Int, category: String?): St
         HTTP_FAIL_TIMEOUT -> HTTP_FAIL_CATEGORY_TIMEOUT
         HTTP_FAIL_REFUSED -> HTTP_FAIL_CATEGORY_REFUSED
         HTTP_FAIL_NETWORK -> HTTP_FAIL_CATEGORY_NETWORK
+        HTTP_FAIL_UNSENT -> HTTP_FAIL_CATEGORY_NETWORK
         else -> HTTP_FAIL_CATEGORY_UNKNOWN
     }
 }
@@ -452,6 +468,9 @@ class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBa
         connRef: AtomicReference<HttpURLConnection?>,
     ): HttpReply {
         var conn: HttpURLConnection? = null
+        // Streaming disables automatic authentication and redirect attempts. Reads may repeat.
+        // https://developer.android.com/reference/java/net/HttpURLConnection#setFixedLengthStreamingMode(int)
+        var unsentAllowed = writes
         return try {
             val parsed = URL(url)
             val scheme = parsed.protocol.lowercase()
@@ -481,8 +500,13 @@ class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBa
                 conn.setFixedLengthStreamingMode(body.size)
                 // disconnect() can have no effect until outputStream opens the connection.
                 if (cancelled()) return cancelledReply()
-                conn.outputStream.use { it.write(body) }
+                val output = conn.outputStream
+                // Opening the stream can send partial headers and try another connection, but
+                // no body leaves before this point. An empty write can now leave whole too.
+                unsentAllowed = false
+                output.use { it.write(body) }
             }
+            unsentAllowed = false
             if (cancelled()) return cancelledReply()
             val code = conn.responseCode
             if (code in 300..399 && code != 304) {
@@ -541,8 +565,7 @@ class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBa
         } catch (t: SocketTimeoutException) {
             HttpReply(0, emptyList(), null, HTTP_FAIL_TIMEOUT, HTTP_FAIL_CATEGORY_TIMEOUT, HTTP_FAIL_CATEGORY_TIMEOUT)
         } catch (t: Throwable) {
-            val category = classifyHttpFailureCategory(t)
-            val kind = if (category == HTTP_FAIL_CATEGORY_TIMEOUT) HTTP_FAIL_TIMEOUT else HTTP_FAIL_NETWORK
+            val (kind, category) = classifyUrlConnectionFailure(t, unsentAllowed)
             HttpReply(0, emptyList(), null, kind, category, category)
         } finally {
             connRef.set(null)

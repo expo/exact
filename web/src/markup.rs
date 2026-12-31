@@ -384,6 +384,9 @@ impl Html {
                 }
                 let mut node = link.unwrap_or_else(|| Node::styled("span", &style));
                 if let Some(atom) = &p.atom {
+                    if !atom.icon.is_empty() {
+                        node.attrs.insert("data-exact-icon", atom.icon.clone());
+                    }
                     let range = p.source.filter(|_| self.press);
                     for (name, value) in crate::read_atoms::attributes(atom, range) {
                         node.attrs.insert(name, value);

@@ -52,6 +52,9 @@ impl SwiftHooks {
         if self.list_rotors {
             CoreArchivePlan::emit_list_rotor(companion, header, registry);
         }
+        if self.glass_unions {
+            CoreArchivePlan::emit_glass_union(companion, header, registry);
+        }
         for (selected, symbol, function) in [
             (self.route_motion, "route_motion", "routeMotionWire"),
             (self.keyboard_context, "keyboard_context", "keyboardContext"),
@@ -120,7 +123,7 @@ impl SwiftHooks {
         );
         config.vertical_input = enabled(exact_core_link::plan_uses_vertical_input);
         self.vertical_input = self.field && config.vertical_input;
-        self.growing_textarea = textarea && enabled(selection::growing_textarea);
+        self.growing_textarea = textarea && enabled(selection::editor_lines);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
             "swift/TextAreaDismissal",
@@ -462,6 +465,23 @@ impl CoreArchivePlan {
     pub fn emit_list_rotor(images: bool, header: &mut String, swift: &mut String) {
         let prefix = if images { "exact_images_" } else { "exact_" };
         emit_string(prefix, "list_rotor", "listRotorName", header, swift);
+    }
+
+    pub fn emit_glass_union(images: bool, header: &mut String, swift: &mut String) {
+        let prefix = if images { "exact_images_" } else { "exact_" };
+        emit_string(prefix, "glass_union", "glassUnionName", header, swift);
+        *header += &format!(
+            "typedef struct {{ uint32_t node, name_offset, name_count; }} ExactGlassUnion;\n\
+             const ExactGlassUnion *{prefix}revision_glass_unions(const void *, size_t *);\n"
+        );
+        *swift += &format!(
+            "/// The regular scan of a revision leaves out sparse rows.\n\
+             func glassUnionChanges(_ revision: Revision) -> [UInt32] {{\n  \
+               var count = 0\n  \
+               let rows = {prefix}revision_glass_unions(revision.raw, &count)\n  \
+               return UnsafeBufferPointer(start: rows, count: count).map(\\.node)\n\
+             }}\n"
+        );
     }
 }
 
