@@ -204,7 +204,7 @@ component App:
 }
 
 #[test]
-fn only_rows_reading_a_surface_record_share_list_comparisons() {
+fn only_rows_comparing_a_record_with_a_list_share_its_comparison() {
     let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},"worlds":{"world":"exact-game-plant-life"}}"#;
     let source = r#"type Hud = { coins: number }
 component App:
@@ -225,17 +225,22 @@ component App:
         )
         .replace("x.toString()", "(x + hud.coins).toString()");
     let lists = reader.replace("coins: number", "coins: number, scores: number[]");
-    let outside = lists.replace(
+    let plain = lists.replace("(x + hud.coins)", "x");
+    let outside = plain.replace(
         "      for x",
         "      text sum(hud.scores).toString()\n      for x",
     );
-    let subject = lists.replace("range(n)", "range(hud.scores.length)");
-    let key = lists.replace("key=x", "key=(x + hud.scores.length)");
+    let subject = plain.replace("range(n)", "range(hud.scores.length)");
+    let key = plain.replace("key=x", "key=(x + hud.scores.length)");
     let inside = lists.replace("hud.coins", "sum(hud.scores)");
+    let both = lists.replace("hud.coins", "hud.coins + sum(hud.scores)");
     for (page, reads) in [
         (source, false),
         (&reader, false),
+        // The one number that a row reads is compared alone.
         (&lists, false),
+        (&both, true),
+        (&plain, false),
         (&outside, false),
         (&subject, false),
         (&key, false),
@@ -246,6 +251,85 @@ component App:
         let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
         assert_eq!(html.contains("function equalLists("), reads, "{page}");
     }
+}
+
+#[test]
+fn rows_reading_two_fields_of_a_reply_compare_its_list_once() {
+    let source = r#"routes nav:
+  tab home "/" render=client
+  tab help "/help" render=client
+type Item = { id: string, price: number }
+type Shelf = { currency: string, unit: string, saved: string[], items: Item[] }
+source load() -> Shelf:
+  url "https://shop.example/shelf"
+component App:
+  resource shelf = load() as shape Shelf else empty()
+  state picked = ""
+  action again:
+    refresh shelf
+  action pick(id: string):
+    picked = id
+  view:
+    main navigationKey=top(nav).url:
+      button "Again" press=again
+      text picked
+      for item in shelf.items key=item.id:
+        button press=pick(item.id):
+          text `${item.price} ${shelf.currency} ${shelf.unit}`
+"#;
+    let shares = |source: &str| {
+        let html = crate::expr_tests::build(source).unwrap();
+        html.contains("function equalLists(")
+    };
+    assert!(shares(source));
+    // One field is compared alone, unless it is a list. So is each item.
+    let one = source.replace(" ${shelf.unit}", "");
+    assert!(!shares(&one));
+    assert!(shares(&one.replace(
+        "${shelf.currency}",
+        "${shelf.saved.includes(item.id) ? \"In\" : \"Out\"}"
+    )));
+    let items = one.replace(" ${shelf.currency}", "");
+    assert!(!shares(&items));
+    // A row that draws the list visits its items in any case.
+    let (head, list) = items.split_once("      for item").unwrap();
+    let list = list.replace("\n  ", "\n    ");
+    assert!(!shares(&format!(
+        "{head}      for shelf_id in [1, 2] key=shelf_id:\n        for item{list}"
+    )));
+    // A page that looks up its rows in a reply hints where two lists differ instead.
+    let hinted = source
+        .replace(
+            "component App:\n",
+            "type Screen = { width: number }\ncomponent App:\n  resource screen = exactViewport() as shape Screen\n",
+        )
+        .replace("      text picked\n", "      text `${screen.width}`\n");
+    assert!(shares(&hinted));
+    let looked_up = hinted
+        .replace(
+            "  state picked",
+            "  resource prices = costs() as shape number[]\n  state picked",
+        )
+        .replace(
+            "component App:",
+            "source costs() -> number[]:\n  url \"https://shop.example/costs\"\ncomponent App:",
+        )
+        + "      for i in range(9) key=i:\n        text match prices.at(i) { case some(p) => `${p}`, case none => \"-\" }\n";
+    assert!(!shares(&looked_up));
+    // A visit that reads the reply is not one of many rows.
+    let (head, page) = items
+        .split_once("    main navigationKey=top(nav).url:\n")
+        .unwrap();
+    let page = page.replace("      ", "            ");
+    assert!(!shares(&format!(
+        "{head}    main navigationKey=top(nav).id.toString():
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=visit.id.toString():
+            text shelf.currency
+            text shelf.unit
+{page}"
+    )));
 }
 
 #[test]
