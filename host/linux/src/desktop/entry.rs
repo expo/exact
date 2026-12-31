@@ -234,6 +234,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let files = Some(api::live::FILES);
     #[cfg(not(feature = "query-files"))]
     let files = None::<&str>;
+    let kept = cfg!(feature = "picture-cache").then_some(api::PICTURES);
     let sidebar = cfg!(feature = "custom-sidebar").then_some(api::SIDEBAR);
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     let linked: String = parts
@@ -246,6 +247,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
         .chain(clock)
         .chain(secrets)
         .chain(files)
+        .chain(kept)
         .chain(ranges)
         .chain(provider.into_iter().flat_map(beside_queries))
         .collect();

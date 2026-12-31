@@ -208,15 +208,28 @@ pub(super) fn expand_prepared(
     (expanded, errors)
 }
 
+/// What a compile returns when it refuses a file.
+pub trait Refusal {
+    /// Whether one of its errors is `id`.
+    fn names(&self, id: &str) -> bool;
+}
+
+impl<E: Refusal> Refusal for Vec<E> {
+    fn names(&self, id: &str) -> bool {
+        self.iter().any(|e| e.names(id))
+    }
+}
+
 /// Run `compile` on `file`. If that is refused, share every retained call and return what
 /// `compile` says then. So a file is never refused because [`expand_prepared`] inlined
-/// some of its calls.
-pub fn or_shared<T, E>(
+/// some of its calls. A page with too many copies has them in both, so it is compiled once.
+pub fn or_shared<T, E: Refusal>(
     file: &File,
     mut compile: impl FnMut(&File) -> Result<T, E>,
 ) -> Result<T, E> {
     let result = compile(file);
-    if result.is_ok() || !inlines_shared_calls(file) {
+    let shared_alike = |e: &E| e.names(COPIES) || !inlines_shared_calls(file);
+    if result.as_ref().err().is_none_or(shared_alike) {
         return result;
     }
     let mut shared = file.clone();
@@ -260,6 +273,10 @@ fn parts_fill(
     })
 }
 
+/// The refusal of a page that passes [`MAX_COPIES`]. No later pass can lift it, so a compile
+/// ends with it and the errors found before.
+pub const COPIES: &str = "syntax-inline-copies";
+
 /// The most copies an expansion makes of the content written at one place: six nested
 /// wrappers that each draw their `children` at four places.
 const MAX_COPIES: usize = 4_096;
@@ -278,6 +295,17 @@ impl Copies {
     /// Each copied fill with its copies so far, in no order.
     pub(super) fn copied(&self) -> impl Iterator<Item = (crate::Span, usize)> + '_ {
         self.copies.iter().map(|(&span, &copies)| (span, copies))
+    }
+
+    /// Count a draw, in the scope of `instance`, of the fill that begins at `span`. Whether
+    /// that is one copy too many.
+    pub(super) fn draw(&mut self, instance: u32, span: crate::Span) -> bool {
+        if self.drawn.insert((instance, span)) {
+            return false;
+        }
+        let copies = self.copies.entry(span).or_default();
+        *copies += 1;
+        *copies >= MAX_COPIES
     }
 }
 
@@ -307,14 +335,15 @@ impl Ctx<'_> {
         let Some(span) = fill.first().map(Node::span) else {
             return false;
         };
-        if self.copies.drawn.insert((instance, span)) {
-            return false;
+        let over = self.copies.draw(instance, span);
+        if over {
+            self.refuse_copies(span);
         }
-        let copies = self.copies.copies.entry(span).or_default();
-        *copies += 1;
-        if *copies < MAX_COPIES {
-            return false;
-        }
+        over
+    }
+
+    /// Refuse the copies of the fill that begins at `span`, and stop the expansion.
+    pub(super) fn refuse_copies(&mut self, span: crate::Span) {
         self.copies.over = true;
         let mut calls = Vec::new();
         let file = self.file;
@@ -335,11 +364,10 @@ impl Ctx<'_> {
             }
         }
         self.refuse(
-            "syntax-inline-copies",
+            COPIES,
             format!("The page holds more than {MAX_COPIES} copies of this, because the calls around it draw `children` at several places: {}. Draw `children` at one place in each and put the conditions on what surrounds it", names.join(", ")),
             span,
         );
-        true
     }
 
     /// How many requests, mutations and tasks are lifted so far.
@@ -352,9 +380,16 @@ impl Ctx<'_> {
     }
 
     pub(super) fn parts_fill(&self, name: &str) -> bool {
-        self.parted_slots
-            .get_or_init(|| parted_slots(self.file))
-            .contains(name)
+        self.parted().contains(name)
+    }
+
+    /// Whether any component does. Without one, no expansion copies a fill.
+    pub(super) fn parts_a_fill(&self) -> bool {
+        !self.parted().is_empty()
+    }
+
+    fn parted(&self) -> &BTreeSet<&str> {
+        self.parted_slots.get_or_init(|| parted_slots(self.file))
     }
 
     /// Check the fill of the retained call of `name` at `span`, inlined since `before`.

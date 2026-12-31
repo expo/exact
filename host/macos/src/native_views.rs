@@ -8,7 +8,7 @@ const NO_ISSUER: &str = "func exact_app_modules_issuer(_: UnsafeMutableRawPointe
 
 pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     use exact_apple_tool::build::native_views::calls::{
-        notice, FINISH_MAC_STREAMS, HEADER, VIEW_ONLY_ACK,
+        mac_collection, notice, FINISH_MAC_STREAMS, HEADER, VIEW_ONLY_ACK,
     };
     let modules = selected.archive_plan.app_modules;
     if modules && selected.worker_engine {
@@ -20,6 +20,8 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
         if selected.archive_plan.development {
             swift.push_str(NO_ISSUER);
         }
+    } else if modules && selected.origin {
+        mac_collection(header, swift);
     } else if modules {
         header.push_str(HEADER);
     }

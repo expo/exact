@@ -64,11 +64,11 @@ pub(super) fn read_windows<const MOTION: bool, C: crate::Calls + 'static>(
     dev: bool,
     calls: impl Fn() -> Result<C, String> + Send + Sync + 'static,
 ) -> Result<(), String> {
-    let pool = crate::reads::Reads::open()?;
+    let pool = super::reads(&app)?;
     let calls = std::sync::Arc::new(calls);
     windows::sessions::<MOTION, _, _, _>(app, plan, entry, dev, move |options, _, _, _| {
         options.drain_on_close = C::durable();
-        let (pool, calls) = (pool.clone(), calls.clone());
+        let (pool, calls) = (pool.window(), calls.clone());
         move |_: &Plan| Ok((calls()?, pool))
     })
 }
@@ -91,7 +91,7 @@ pub(super) fn send_windows<const MOTION: bool, C: crate::Calls + 'static>(
     calls: impl Fn() -> Result<C, String> + Send + Sync + 'static,
 ) -> Result<(), String> {
     let path = data_dir(&app)?.join("submissions");
-    let service = crate::sends::Service::open(&path, &plan)?;
+    let service = crate::sends::Service::open(&path, &plan, super::reads(&app)?)?;
     let calls = std::sync::Arc::new(calls);
     windows::sessions::<MOTION, _, _, _>(
         app,

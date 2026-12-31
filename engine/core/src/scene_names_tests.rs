@@ -37,6 +37,18 @@ fn node_numbers_retire_and_walk_prunes_unmounted_reused_slots() {
     assert!(numbers.reused.is_some());
     assert_eq!(numbers.scroll_offset(reused[0]), 42.0);
 
+    // Numbers in turn find what each finds alone, across pages, gaps and turns back.
+    let mut gaps = numbers.clone();
+    for &num in host_nums.iter().step_by(7) {
+        gaps.retire(num).unwrap();
+    }
+    let turns = host_nums.iter().copied();
+    let turns = turns.chain([1, u32::MAX, host_nums[1]]);
+    let mut id_of = gaps.ids();
+    for num in turns.chain(host_nums.iter().rev().copied()) {
+        assert_eq!(id_of(num), gaps.id(num), "{num}");
+    }
+
     // Direct retirement removes single entries and drops the reused table once empty.
     let mut direct = numbers.clone();
     for (&id, &num) in reused.iter().zip(&host_nums) {

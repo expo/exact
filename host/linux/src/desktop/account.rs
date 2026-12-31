@@ -13,6 +13,8 @@ use browser::Browser;
 #[cfg(feature = "providers")]
 #[path = "account_linked.rs"]
 mod linked;
+#[path = "account_pictures.rs"]
+mod pictures;
 #[path = "account_product.rs"]
 mod product;
 #[cfg(feature = "event-streams")]
@@ -75,6 +77,9 @@ enum Answer {
     Exchange(SignInTicket, Exchanged),
     Refresh(RefreshTicket, Refreshing),
     Profile(DoorCapability, Reply),
+    Picture(DoorCapability, Reply),
+    /// A picture that is not kept, so the server has to answer.
+    Unkept(exact_auth_door::DoorWork),
 }
 
 fn profile(reply: Reply, subject: &str) -> Reply {
@@ -95,6 +100,9 @@ fn profile(reply: Reply, subject: &str) -> Reply {
 /// What answers the calls of the app.
 #[derive(Default)]
 struct Answers {
+    images: api::Images,
+    /// Opens what fetches the pictures of an app that shows some.
+    pictures: Option<pictures::Open>,
     #[cfg(feature = "script")]
     script: Option<(exact_plan::Plan, Vec<u8>)>,
     /// Compiled app code (`app.rs` / `app.c`), re-opened fresh on each login generation.
@@ -280,6 +288,8 @@ struct Session<'a, B: LeasedBackend + 'static> {
     transport: Arc<ServiceTransport>,
     issuer: String,
     agent: ureq::Agent,
+    /// What fetches the pictures of an app that shows some.
+    pictures: Option<reads::Reads>,
     dev: bool,
     prompt: u64,
     retry_generation: Option<u64>,
@@ -326,12 +336,19 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         if let Some(engine) = self.door.engine() {
             while engine.run() != exact_engine_api::Verdict::Idle {}
         }
-        for answer in self.answers.try_iter() {
+        while let Ok(answer) = self.answers.try_recv() {
             match answer {
                 Answer::Proof(ticket, proof) => self.door.proved(&ticket, proof),
                 Answer::Exchange(ticket, reply) => self.door.exchanged(&ticket, reply),
                 Answer::Refresh(ticket, reply) => self.door.refreshed(&ticket, reply),
-                Answer::Profile(cap, reply) => self.door.deliver(&cap, reply),
+                Answer::Profile(cap, reply) | Answer::Picture(cap, reply) => {
+                    self.door.deliver(&cap, reply)
+                }
+                // What the door holds back or answers here goes out with `release` below.
+                Answer::Unkept(work) => {
+                    self.fetch(work);
+                    continue;
+                }
             };
         }
         match &mut self.calls {
@@ -360,6 +377,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
     /// Send what the shown engine asks for.
     fn release(&mut self) -> Result<(), String> {
         let outbound = self.door.take_outbound();
+        self.follow_account()?;
         let withheld = self.door.contended();
         let attempt = self.door.attempt();
         if let Some((_, ended)) = self.asking.take_if(|(asked, _)| Some(&*asked) != attempt) {
@@ -378,7 +396,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             // The outside engine may still say signed in. Its controls must never
             // represent a partition that failed to open.
             self.born = None;
-            self.view = origin::Display::default();
+            self.view = origin::Display::showing(self.pictures.is_some());
             return self.dispatch_calls(Vec::new(), Vec::new(), withheld);
         }
         // The engine tells once which calls ended, and stops their streams as it does.
@@ -410,6 +428,10 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         }
         let mut again = false;
         for work in outbound.requests {
+            if work.picture().is_some() {
+                again |= !self.show(work);
+                continue;
+            }
             if work.method() != "GET"
                 || !api::account::at_issuer(&self.issuer, work.url())
                 || !work.body().is_empty()
@@ -451,7 +473,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             || self.door.engine_ref().is_none()
         {
             self.born = None;
-            self.view = origin::Display::default();
+            self.view = origin::Display::showing(self.pictures.is_some());
         }
         // Mount only once the first read can accompany the account. Later writes
         // leave the current editor mounted while their replies are outstanding.
@@ -511,7 +533,7 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     }
 
     fn provider(&self) -> &impl Http {
-        &()
+        &self.pictures
     }
 
     fn aim(&mut self) -> Vec<(u32, crate::host::Aimed)> {
@@ -812,9 +834,10 @@ fn start<'a, B: LeasedBackend + 'static>(
     channels: &mut worker::Channels,
     size: (u32, u32),
     dev: bool,
-    answers: Answers,
+    mut answers: Answers,
 ) -> Result<Session<'a, B>, String> {
     Transport::for_issuer(&config.auth.issuer)?;
+    let pictures = answers.pictures.take().map(|open| open()).transpose()?;
     let calls = answers.open(&channels.input)?;
     let transport = Arc::new(ServiceTransport::new(&config.auth));
     let issuer = config.auth.issuer.clone();
@@ -848,7 +871,8 @@ fn start<'a, B: LeasedBackend + 'static>(
         calls,
         door,
         born: None,
-        view: Default::default(),
+        view: origin::Display::showing(pictures.is_some()),
+        pictures,
         window,
         wall,
         timed: false,
@@ -878,9 +902,10 @@ fn run<B: LeasedBackend + 'static>(
     mut channels: worker::Channels,
     size: (u32, u32),
     dev: bool,
-    answers: Answers,
+    mut answers: Answers,
 ) -> Result<(), String> {
     let row = font.row;
+    let images = std::mem::take(&mut answers.images);
     let session = start(
         config,
         store,
@@ -896,7 +921,7 @@ fn run<B: LeasedBackend + 'static>(
         session,
         Default::default(),
         Default::default(),
-        api::Images::default(),
+        images,
         row,
         zero,
         channels,

@@ -661,9 +661,22 @@ The iOS host skips this check for apps that declare an `origin`
 collection, use a Rust data crate (`data/Cargo.toml`) to draw a `canvas`
 or run the engine off the main thread.
 
-On iOS, a Check Now button can call `deliveryCheck()` with the same
+On iOS and macOS, a Check Now button can call `deliveryCheck()` with the same
 configuration. Read `checkStatus`, `staged` and the running `seq`
-through `exactDelivery()`.
+through `exactDelivery()`. A direct Mac app also checks on wake and
+about every 15 minutes while open. To show a restart prompt without a
+button, read just `staged`. It stays true if a later check fails.
+
+```contract
+type Update = { staged: bool }
+component App:
+  resource release = exactDelivery() as shape Update
+  view:
+    column:
+      text "Updates"
+      if release.staged:
+        text "Restart to update"
+```
 
 On iOS, macOS, Android and Linux, `refusedReason` and `refusedSeq` tell the app
 [why the device refused an update](../../modules/BUILTINS.md#read-the-apps-release).
@@ -672,4 +685,4 @@ Linux also supplies the version and build number. In live mode, a Linux
 app can offer an update when `staged` is true and switch to it with
 `deliveryActivate()`. That command has no effect on iOS, Android or
 macOS. See [Read the app's release](../../modules/BUILTINS.md#read-the-apps-release)
-for iOS and Linux examples.
+for iOS, macOS and Linux examples.

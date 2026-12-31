@@ -701,6 +701,26 @@ pub(crate) fn check_ios(
     linked: impl FnOnce() -> Result<bool>,
 ) -> Option<(&'static str, String)> {
     let (key, missing) = exact_apple_stamp::classify::unlinked_delivery(plan)?;
+    check_request(plan, key, missing, linked)
+}
+
+pub fn check_mac(
+    plan: &exact_plan::Plan,
+    app_dir: &Path,
+    standalone: bool,
+) -> Option<(&'static str, String)> {
+    let key = exact_core_plan::delivery_check_key(plan)?;
+    check_request(plan, key, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.", || {
+        if standalone { configured(app_dir) } else { Ok(false) }
+    })
+}
+
+fn check_request(
+    plan: &exact_plan::Plan,
+    key: &'static str,
+    missing: &str,
+    linked: impl FnOnce() -> Result<bool>,
+) -> Option<(&'static str, String)> {
     if exact_core_plan::any_command(plan, |name, n| {
         name == exact_core_plan::DELIVERY_CHECK && n != 0
     }) {

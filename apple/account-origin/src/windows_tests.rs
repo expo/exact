@@ -15,6 +15,10 @@ use support::{acknowledge, post, Backend, Loopback, Signal, World};
 #[path = "../tests/support/mod.rs"]
 mod support;
 
+#[cfg(feature = "account-modules")]
+#[path = "modules_tests.rs"]
+mod modules;
+
 /// A fault of the origin.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Seed {

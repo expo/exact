@@ -961,7 +961,7 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             #[cfg(any(not(exact_core_product), exact_delivery_check))]
-            if host == AdmissionHost::UIKit && key == DELIVERY_CHECK_KEY {
+            if (appkit || host == AdmissionHost::UIKit) && key == DELIVERY_CHECK_KEY {
                 return Some(Lower::Metadata);
             }
             #[cfg(feature = "gtk-live")]
