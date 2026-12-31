@@ -138,12 +138,17 @@ typealias UniformFont =
   @objc private func displayChanged() {
     for part in parts.values { part.look = nil }
     (colouredBy, coloured) = (nil, "")
-    alone { refresh() }
+    settingsChanged()
   }
 
   /// A setting changed, or another window has the keyboard now.
   func settingsChanged() {
-    if !applying { alone { refresh() } }
+    if !applying {
+      alone {
+        readPlatformPaint(self)
+        refresh()
+      }
+    }
   }
 
   deinit {
@@ -208,7 +213,10 @@ typealias UniformFont =
     hasShown = true
     left = Self.patience
     // The views are at their new places, and what is drawn goes with them.
-    alone(waits: true) { settle() }
+    alone(waits: true) {
+      readPlatformPaint(self)
+      settle()
+    }
   }
 
   /// Does what refreshes the pages while no other thread uses the renderer. If one does, and this does not
@@ -520,3 +528,5 @@ func uniformColour(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) -> UInt32 
   let parts = [red, green, blue].map { UInt32(min(max($0, 0), 1) * 255 + 0.5) }
   return parts.reduce(0) { $0 << 8 | $1 } << 8 | 255
 }
+
+@inline(__always) private func readPlatformPaint<T>(_: T) {}

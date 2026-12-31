@@ -888,3 +888,23 @@ fn a_game_permission_links_the_send_and_its_host_completion() {
     assert_ne!(property_mask(&links) & exact_core_plan::HOST_COMMANDS, 0);
     assert!(links.contains("data: Some(exact_core_plan::CALL_SENDS)"));
 }
+
+#[path = "../../../plan/build/product.rs"]
+#[allow(dead_code)]
+mod plan_product;
+
+#[test]
+fn kept_mutation_rows_select_only_their_product_reader() {
+    let plain = contract::compile("component App:\n  view:\n    text \"Ready\"\n").unwrap();
+    let kept = contract::compile(
+        "component App:\n  mutation saved as shape string keep 1s\n  view:\n    text \"Ready\"\n",
+    )
+    .unwrap();
+    for (plan, expected) in [(&plain, false), (&kept, true)] {
+        let links = exact_core_link::emit(plan).unwrap();
+        assert_eq!(
+            plan_product::Selection::fixed(&links).kept_mutations,
+            expected
+        );
+    }
+}

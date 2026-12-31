@@ -438,6 +438,13 @@ fn classify_compiled(
             && reasons
                 .iter()
                 .any(|r| matches!(r.kind.as_str(), "ibex_runtime_unlinked" | "app_data_source"));
+    if development && map.imports_module_stream() {
+        contract_reason(
+            &mut reasons,
+            "target_unsupported",
+            "Reading a module stream in app.ts needs a standalone iOS app. Build from an Exact checkout on a Mac.",
+        );
+    }
     let mut image_reader = false;
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);

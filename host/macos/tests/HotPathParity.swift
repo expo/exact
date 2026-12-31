@@ -150,9 +150,16 @@ struct MacInlineRuns {
 }
 
 enum MacImageResults {
-  static func reset(_ h: SessionView, id: UInt32) {}
+  static func reset(_ h: SessionView, id: UInt32, stays: Bool) {}
 }
 
+struct MacPaintedSelection {}
+extension SceneTextView {
+  var paintsSelection: Bool { false }
+  func withdrawSelection() {}
+  func takesSelection(_: NSPoint) -> Bool { false }
+  func fillSelection(in _: CGContext) {}
+}
 enum MacParagraph {
   static func reader(_ view: SceneTextView) -> NSView? { view.subviews.first }
   static func configure(

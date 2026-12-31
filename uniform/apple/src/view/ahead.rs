@@ -20,6 +20,13 @@ impl View {
     /// The host shows that when it has the revision itself. Whether it was applied. It is left to the host
     /// if it is a whole scene, or needs a font or a colour that only the host's thread can give.
     pub fn ahead(&mut self, revision: &Revision) -> bool {
+        #[cfg(exact_platform_paint)]
+        if self.system.named.is_some()
+            || !revision.platform_inks.is_empty()
+            || !revision.platform_backgrounds.is_empty()
+        {
+            return false;
+        }
         let (header, held) = (&revision.header, &self.scene.header);
         let follows = header.whole == 0
             && (header.session, header.generation, header.base)

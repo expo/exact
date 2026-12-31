@@ -315,6 +315,7 @@ pub(super) fn account_archive<'a>(
         context_events: hooks.context_events,
         apple_backdrop: hooks.apple_backdrop,
         backdrop_colour: hooks.backdrop_colour,
+        platform_paint: hooks.platform_paint,
         popover_side: hooks.popover_side,
         popover_anchor: hooks.popover_anchor,
         popover_rect: hooks.popover_rect,
@@ -410,6 +411,11 @@ pub(super) fn command(
             hooks.backdrop_colour,
             "-backdrop-colour",
             "exact_backdrop_colour",
+        ),
+        (
+            hooks.platform_paint,
+            "-platform-paint",
+            "exact_platform_paint",
         ),
         (hooks.popover_side, "-popover-side", "exact_popover_side"),
         (

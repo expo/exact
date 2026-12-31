@@ -999,6 +999,37 @@ component Feed(messages: string[], height: string = ""):
           text(message, height=44)
 ```
 
+When the feeds show different rows, let each caller write its loop and draw it with `children`. The feeds still share the list, and each keeps its own rows, scroll position and state.
+
+```contract
+component App:
+  view:
+    column height="100dvh":
+      Feed(title="Inbox"):
+        for message in ["Hello", "Lunch?", "See you at two"] key=message:
+          text(message, height=44)
+      Feed(title="Folders"):
+        for count, i in [3, 12, 7] key=i:
+          row(height=44, gap=8):
+            text(`Folder ${i + 1}`)
+            text(`${count}`, font-weight=700)
+
+component Feed(title: string):
+  slot
+  view:
+    column(flex=1, min-height=0):
+      text(title, font-weight=700)
+      list(virtualized=true, flex=1, min-height=0, listStyle="none", estimated-item-height=44):
+        children
+```
+
+The list needs `listStyle="none"` and an `estimated-item-height`, and the component draws `children` once. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+
+- The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
+- The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
+- The row is itself a component with state. Put a `column` around it.
+- The row holds a component with state that is written only once in the app.
+
 ### Let a disclosure decide when to show its body
 
 An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.
@@ -2553,7 +2584,41 @@ component LegalPage(tag: string):
 
 The build writes `en/terms/index.html` and `de/terms/index.html`, each with the text of its own language. A page with live content, such as a button, also loads a script with the whole data file, so keep long texts on pages without it.
 
-The path does not choose the table that `t` reads. The HTML has the base text of a `t` call at every address, and the open page follows the browser language or `setLocale`.
+To use `t` on a static website, name the path parameter with `lang=`. The build writes “Bedingungen” to `de/terms/index.html` and “Terms” to `en/terms/index.html`.
+
+```json strings/en.json
+{ "title": "Terms" }
+```
+
+```json strings/de.json
+{ "title": "Bedingungen" }
+```
+
+```contract
+routes nav:
+  home "/" render=build HomePage
+  legal "/:tag/terms" render=build lang=tag pages=["en", "de"] LegalPage
+  notfound render=build
+
+component App:
+  view:
+    column:
+      outlet
+
+component HomePage:
+  view:
+    link "Terms" href=path("legal", "en")
+
+component LegalPage(tag: string):
+  view:
+    column:
+      h1 t("title")
+      link "Deutsch" href=path("legal", "de")
+```
+
+The build sets the document language and direction and formats dates and numbers in that language. A listed tag such as `de-AT` tries `de-AT`, then `de`, then the base table. Only listed tags get a file. On a route with `lang=`, the table sets the document language even when the build falls back to the base and `app.json` declares another language.
+
+Links on this site open separate documents. Routes without `lang=` use the base text even when a slug matches a language. Use `render=build` on every route, including `notfound render=build` for a navigation stack. The site must have no handlers, timers or resources. Omit `lang=` on native hosts, live sites, fragments, embeds and builds with `web.snapshots`.
 
 #### The language of a section
 

@@ -68,9 +68,8 @@ impl<
         // The action can rename the opener or take the menu away.
         let shown = owner.and_then(|n| self.context_binding(n, anchor));
         if let Some(menu) = shown.filter(|menu| asked.as_ref().is_some_and(|a| a.same_menu(menu))) {
-            self.dismiss_menu(0);
-            self.menus.activate(menu);
-            self.project_panes();
+            self.menus.replace_context(&menu);
+            self.activate_menu(menu);
         }
         Ok(owner.is_none()
             && self.snapshot.item(hit).is_some()

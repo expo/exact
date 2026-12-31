@@ -79,6 +79,7 @@ pub use entry::{
 mod error;
 pub mod expr;
 mod fetches;
+mod kept_mutations;
 pub use fetches::{header_secrets, send_using};
 mod disclosure;
 mod fields;
@@ -795,7 +796,6 @@ fn lower_body<'a>(
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
         sites.access_actions = references.actions;
-        sites.pressed_access_actions = references.pressed_actions;
         sites.access_details = references.details;
         sites.slider_marks = references.marks;
         sites.field_suggestions = references.suggestions;
@@ -894,6 +894,7 @@ fn lower_body<'a>(
         l.b.set_derive_body(l.derives[i], code);
     }
     let has_account_partition = file.collections().iter().any(|c| c.partition.is_some());
+    l.kept_mutations(root, &scope)?;
     l.resource_args(root, &scope, &ex.owned, has_account_partition)?;
     // @ref LLP 1048.003 D6 — a declared placeholder is a row of its own,
     // after every authored row; its arguments read no state.
@@ -1186,6 +1187,9 @@ fn lower_body<'a>(
     }
     l.lower_component_bodies()?;
     l.visit_timers(ex)?;
+    if l.language_documents()? {
+        l.locale_slot()?;
+    }
     l.bake_texts()?;
     l.finish_transform_motion();
     // A refusal said after the elements' (none yet): never a plan beside it.

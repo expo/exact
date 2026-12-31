@@ -172,6 +172,21 @@ impl BuildRecord {
         mut missing: impl FnMut(&'static str, u32),
     ) -> std::result::Result<(), String> {
         use exact_core_plan::BindingKey;
+        self.each_missing_style_binding(plan, |id| {
+            let row = plan.binding(id);
+            missing(
+                row.style_id().map_or("style", |id| id.name()),
+                row.expr.offset,
+            );
+        })
+    }
+
+    /// Preserve the binding identity so a diagnostic can name its element.
+    pub fn each_missing_style_binding(
+        &self,
+        plan: &exact_plan::Plan,
+        mut missing: impl FnMut(exact_plan::BindingsId),
+    ) -> std::result::Result<(), String> {
         let lengths = self
             .links
             .styles
@@ -185,10 +200,7 @@ impl BuildRecord {
                 if lengths && exact_core_link::reads_update_length(plan, &row) {
                     return;
                 }
-                missing(
-                    row.style_id().map_or("style", |id| id.name()),
-                    row.expr.offset,
-                );
+                missing(id);
             }
         })
     }
@@ -903,6 +915,7 @@ pub(super) struct AccountArchive<'a> {
     pub context_events: bool,
     pub apple_backdrop: bool,
     pub backdrop_colour: bool,
+    pub platform_paint: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
@@ -983,6 +996,7 @@ fn archive_variant(
             account.is_some_and(|a| a.backdrop_colour),
             "-backdrop-colour",
         ),
+        (account.is_some_and(|a| a.platform_paint), "-platform-paint"),
         (
             account.is_some_and(|a| a.origin.account_modal_panels),
             "-modal-panels",
@@ -1158,6 +1172,7 @@ fn archive_variant(
             (account.context_events, "exact_context_events"),
             (account.apple_backdrop, "exact_apple_backdrop"),
             (account.backdrop_colour, "exact_backdrop_colour"),
+            (account.platform_paint, "exact_platform_paint"),
             (app.account_modal_panels, "exact_popovers"),
             (account.popover_side, "exact_popover_side"),
             (account.popover_anchor, "exact_popover_anchor"),

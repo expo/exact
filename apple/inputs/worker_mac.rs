@@ -622,6 +622,8 @@ impl WorkerCore {
 
     pub(super) fn finish_window_input(&mut self, verdict: Verdict) {
         self.finish_press(verdict);
+        #[cfg(exact_list_text)]
+        self.check_rows();
         let delivered = verdict == Verdict::Accepted;
         match self.requests.receipt.take() {
             #[cfg(exact_mac_reader)]
@@ -812,6 +814,9 @@ worker_ffi! {
 use reader::Readers;
 #[cfg(exact_mac_reader)]
 pub(super) use reader::{reader_target, ReaderSize};
+#[cfg(exact_mac_calls)]
+#[path = "worker_mac_calls.rs"]
+mod calls;
 #[cfg(exact_mac_reader)]
 #[path = "worker_mac_reader.rs"]
 mod reader;
@@ -881,6 +886,8 @@ pub(super) struct Projection {
     pub(super) bound: Option<fn(exact_scene::NativeEvent, usize) -> Result<(), &'static str>>,
     #[cfg(exact_native)]
     pub(super) updates: Vec<WindowUpdate>,
+    #[cfg(exact_list_text)]
+    holds: list_placement::Holds,
     #[cfg(exact_native)]
     keys: KeyCompletion,
     #[cfg(all(exact_host_appkit, exact_native))]
@@ -919,6 +926,8 @@ pub(super) struct Frame {
     scroll_targets: Arc<[(ContentOwnerId, u8, Option<ScrollMeasurement>)]>,
     #[cfg(exact_host_appkit)]
     pub(super) list_rows: Arc<[(u32, exact_apple_session::ListRows)]>,
+    #[cfg(exact_list_text)]
+    row_places: Arc<[(u32, usize)]>,
     #[cfg(all(exact_core_product, exact_tier2_text))]
     fonts: exact_apple_session::tier2_text::appkit::DrawFonts,
     has_lists: bool,
@@ -1108,6 +1117,8 @@ impl WorkerCore {
                     .take_while(|_| has_lists)
                     .filter_map(|id| Some((id, engine.list_rows(id)?))),
             ),
+            #[cfg(exact_list_text)]
+            row_places: project(prior.map(|f| &f.row_places), engine.row_places()),
             #[cfg(exact_native)]
             revision: revision.header.revision,
             #[cfg(exact_native)]
@@ -1149,42 +1160,6 @@ impl WorkerCore {
         drop(meta);
         #[cfg(all(exact_host_appkit, any(test, feature = "uniform")))]
         self.show_ahead(revision);
-    }
-
-    /// Tell main which calls the engine stopped waiting for. The loader reports only the
-    /// requests of its own.
-    #[cfg(all(exact_mac_calls, any(exact_live_queries, exact_app_library)))]
-    pub(super) fn retire_calls(&mut self) {
-        let engine = &self.loaded.engine;
-        let mut meta = self.meta.0.lock().unwrap();
-        let app = &mut meta.appkit;
-        app.calls.retain(|c| engine.accepts_reply(&c.capability));
-        let ended = app.asked.extract_if(.., |cap| !engine.accepts_reply(cap));
-        let ended: Vec<_> = ended.map(|cap| cap.ticket()).collect();
-        return_if!(ended.is_empty() => ());
-        app.retired.extend(ended);
-        let wake = meta.wake.clone();
-        drop(meta);
-        if let Some(wake) = wake {
-            wake.call();
-        }
-    }
-
-    #[cfg(all(exact_mac_calls, not(exact_mac_modules)))]
-    pub(super) fn publish_calls(&mut self) {
-        let calls = self.loaded.engine.take_calls();
-        if calls.is_empty() {
-            return;
-        }
-        // A request may have no accompanying visual revision.
-        let wake = {
-            let mut meta = self.meta.0.lock().unwrap();
-            meta.appkit.calls.extend(calls);
-            meta.wake.clone()
-        };
-        if let Some(wake) = wake {
-            wake.call();
-        }
     }
 }
 

@@ -500,7 +500,7 @@ pub fn plan_uses_head(p: &Plan) -> bool {
 pub fn plan_uses_status_bar_style(p: &Plan) -> bool {
     p.bindings
         .unique_iter()
-        .any(|b| b.is_prop(PropId::StatusBarStyle))
+        .any(|b| b.is_prop(PropId::StatusBarStyle) || b.is_prop(PropId::NavigationBarStyle))
 }
 
 pub fn plan_uses_hit_slop(p: &Plan) -> bool {

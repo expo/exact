@@ -2,9 +2,15 @@ use super::*;
 
 #[path = "expr_effects.rs"]
 mod effects;
+#[path = "expr_invoke.rs"]
+mod invoke;
 #[path = "expr_slots.rs"]
 mod slots;
 use slots::{checked_arm, list_budget, Slots};
+
+fn pop(stack: &mut Slots) -> Checked<Entry> {
+    stack.pop().ok_or("resource expression stack".to_string())
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_ops(
@@ -48,7 +54,6 @@ pub(super) fn lower_ops(
     // Deciding whether a page needs transactions can itself lower a derive
     // that calls this pure body.
     let transactional = scope.turns || scope.fn_arity == 0 && transactional(plan);
-    let pop = |s: &mut Slots| s.pop().ok_or("resource expression stack".to_string());
     let action = plan.is_action_body(code);
     let format_numbers = !scope.gesture
         && ops
@@ -1037,156 +1042,19 @@ pub(super) fn lower_ops(
                         None => printed,
                     })
                 }
-                Opcode::CallFn => {
-                    let row = plan.functions.get(id as usize).ok_or("function index")?;
-                    let at = (stack.len().checked_sub(usize::from(row.arity)))
-                        .ok_or("call_fn arguments")?;
-                    let scalar_text = stack[at..].iter().all(|a| a.scalar_text);
-                    let args = stack.write_from(at).drain(at..).map(|arg| arg.js).collect();
-                    let form = arithmetic_fn(plan, row)?;
-                    let mut value = entry(arithmetic_call(&form, args), true);
-                    value.scalar_text = scalar_text;
-                    if ordered {
-                        checked(&mut value, &mut statements);
-                    }
-                    Some(value)
-                }
-                Opcode::Call if indexed.is_some_and(|(pc, _)| pc == i.pc) => {
-                    let (_, field) = indexed.take().unwrap();
-                    let key = pop(&mut stack)?.js;
-                    let rows = pop(&mut stack)?.js;
-                    let mut index = printer::search_field(&rows, field, &key);
-                    if ordered {
-                        checked(&mut index, &mut statements);
-                    }
-                    Some(index)
-                }
-                Opcode::Call if id == Stdlib::RangeFrame as u32 => {
-                    let end = pop(&mut stack)?.js;
-                    let start = pop(&mut stack)?.js;
-                    let target = pop(&mut stack)?.js;
-                    Some(entry(
-                        format!("rangeFrame({target},{start},{end},typeof k==='undefined'?null:k)"),
-                        false,
-                    ))
-                }
-                Opcode::Call if id == Stdlib::ScrollMetrics as u32 => {
-                    let target = pop(&mut stack)?.js;
-                    let js = format!("scrollMetrics({target},typeof k==='undefined'?null:k)");
-                    let option = true;
-                    Some(Entry {
-                        option,
-                        ..entry(js, false)
-                    })
-                }
-                Opcode::Call if id == Stdlib::LangOf as u32 => {
-                    let page = pop(&mut stack)?.js;
-                    let target = pop(&mut stack)?.js;
-                    let js = format!("langOf({target},typeof k==='undefined'?null:k,{page})");
-                    Some(entry(js, false))
-                }
-                Opcode::Call if id == Stdlib::Frame as u32 || id == Stdlib::Measure as u32 => {
-                    let target = pop(&mut stack)?;
-                    let measure = id == Stdlib::Measure as u32;
-                    Some(entry(
-                        format!(
-                            "elementGeometry({},typeof k==='undefined'?null:k,{measure})",
-                            target.js
-                        ),
-                        false,
-                    ))
-                }
-                Opcode::Call if scope.numeric_style.is_some() && id == Stdlib::ToString as u32 => {
-                    let arg = pop(&mut stack)?;
-                    Some(finite_eval::Template::slot(arg))
-                }
-                Opcode::Call if scope.timer_clock && id == Stdlib::PerformanceNow as u32 => {
-                    Some(entry("$clockAt".into(), true))
-                }
-                Opcode::Call
-                    if id == Stdlib::PerformanceNow as u32
-                        && crate::admission::clock::action_clock(plan) =>
-                {
-                    Some(entry("actionElapsed()".into(), true))
-                }
-                Opcode::Call => {
-                    let function =
-                        Stdlib::from_wire(id as u8).ok_or("resource standard function")?;
-                    let mut forwards = false;
-                    if let Some(nav) = navigation.as_mut() {
-                        if matches!(
-                            function,
-                            Stdlib::Go
-                                | Stdlib::Push
-                                | Stdlib::Replace
-                                | Stdlib::Open
-                                | Stdlib::Reset
-                        ) {
-                            if let Some(address) = stack.last() {
-                                hint_values(address, nav.hints);
-                                forwards = address.carried
-                                    && matches!(function, Stdlib::Go | Stdlib::Push);
-                            }
-                        }
-                    }
-                    let known = scope
-                        .credential_alternatives
-                        .is_some()
-                        .then(|| alternatives::call(plan, id, &stack))
-                        .flatten();
-                    let list = stack.iter().nth_back(1);
-                    let among = list
-                        .filter(|_| function == Stdlib::At)
-                        .and_then(|list| list.value.clone());
-                    let short_encode = id == Stdlib::EncodeRouteSegment as u32
-                        && stack.last().is_some_and(|a| a.number_text || a.bool_text);
-                    let membership = list
-                        .filter(|_| function == Stdlib::Includes)
-                        .and_then(|list| list.callback_list);
-                    let mut printed = if let Some((kind, source)) = membership {
-                        let key = pop(&mut stack)?;
-                        let list = pop(&mut stack)?;
-                        let name = format!("$members{kind}{source}");
-                        callback_reads.insert(name.clone());
-                        Helper::Membership.require(plan);
-                        entry(
-                            format!("({name}??=$membership({}))({})", list.js, key.js),
-                            true,
-                        )
-                    } else {
-                        Entry {
-                            forwards,
-                            among,
-                            ..call(
-                                plan,
-                                stack.arguments(function.arity()),
-                                function,
-                                traps,
-                                ordered,
-                                budget,
-                                known.as_ref(),
-                            )?
-                        }
-                    };
-                    // An immediate mapping checks the range and produces the
-                    // final list at this same point, even for a discarded result.
-                    let mapped = !counted
-                        && id == Stdlib::Range as u32
-                        && ops.get(at + 1).is_some_and(|next| next.op == Opcode::Map);
-                    if ordered
-                        && !mapped
-                        && !short_encode
-                        && printer::can_refuse(plan, i)
-                        && printed.value.is_none()
-                    {
-                        checked(&mut printed, &mut statements);
-                    }
-                    Some(if let Some(known) = known {
-                        alternatives::attach(printed, known)
-                    } else {
-                        printed
-                    })
-                }
+                Opcode::CallFn | Opcode::Call => Some(invoke::lower(
+                    plan,
+                    &ops[at..],
+                    scope,
+                    &mut stack,
+                    &mut indexed,
+                    navigation.as_deref_mut(),
+                    &mut callback_reads,
+                    traps,
+                    ordered,
+                    budget,
+                    |value| checked(value, &mut statements),
+                )?),
                 Opcode::MoreResource | Opcode::RetryResource => {
                     let demand = choose(i.op == Opcode::MoreResource, "more", "retry");
                     statements.push_str(&format!("pageDemand({id},'{demand}');"));

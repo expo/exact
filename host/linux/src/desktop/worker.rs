@@ -140,6 +140,8 @@ pub(super) struct Control {
     pub photo: Option<raster::Photo>,
     pub multiline: bool,
     pub hidden: bool,
+    /// A button with `aria-actions`.
+    pub acts: bool,
     pub parent: Option<Target>,
     pub group: bool,
     pub passive: bool,
@@ -869,7 +871,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     seeks: std::mem::take(&mut seeks),
                     #[cfg(feature = "surfaces")]
                     drawn: Vec::new(),
-                    order: places::reading(scene),
+                    order: places::reading(scene, &layers::panels(&surface)),
                     parts,
                     folded: disclosure::folded(scene),
                     lost,

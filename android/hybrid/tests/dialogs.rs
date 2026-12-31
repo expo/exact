@@ -22,6 +22,10 @@ mod prompts;
 mod backdrops;
 
 #[cfg(all(exact_native, exact_dialogs))]
+#[path = "dialogs/sheet_layout.rs"]
+mod sheet_layout;
+
+#[cfg(all(exact_native, exact_dialogs))]
 #[path = "dialogs/bound.rs"]
 mod bound;
 
@@ -62,7 +66,7 @@ mod dialog_tests {
     use exact_android::{FixedMeasure, Session};
     use exact_engine_api::{SafeAreaInsets, Viewport};
 
-    fn viewport() -> Viewport {
+    pub(super) fn viewport() -> Viewport {
         Viewport {
             width: 390.0,
             height: 844.0,
@@ -70,7 +74,7 @@ mod dialog_tests {
         }
     }
 
-    fn compile_plan(source: &str) -> Vec<u8> {
+    pub(super) fn compile_plan(source: &str) -> Vec<u8> {
         contract::compile(source)
             .expect("compile dialog contract")
             .encode()
@@ -488,8 +492,6 @@ mod dialog_tests {
             assert_eq!(scene.dialogs.as_ref().unwrap().open_stack.len(), left_open);
         }
     }
-
-    mod sheet_layout;
 
     /// Two always-mounted `<dialog id="..." closedby="any">` elements alongside invoker buttons
     /// must remain hidden while closed (never painted inline at `(0, 0)` over page content),

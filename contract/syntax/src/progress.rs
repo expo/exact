@@ -14,7 +14,7 @@ pub(crate) const FIRST_COUNT: usize = 1_024;
 pub(crate) const NAMED: usize = 5;
 
 /// Whether this compile reports its progress.
-pub(crate) fn asked() -> bool {
+pub fn asked() -> bool {
     std::env::var_os("EXACT_FRAMING_CENSUS").is_some_and(|v| v == "progress")
 }
 

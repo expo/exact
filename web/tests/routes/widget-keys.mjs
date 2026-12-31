@@ -1,5 +1,55 @@
-// The keys of the ARIA toolbar and grid patterns, in the published pages of widgets.contract.
+// The keys of the ARIA toolbar and grid patterns.
 import assert from 'node:assert/strict';
+
+export function dialogRecovery({node, active, key, keyFrom, mouseClick, stop, settle}) {
+  const removed = async (p, tool, target, role = 'toolbar') => {
+    await settle(p);
+    assert.equal(await p.evaluate(node(tool)), null);
+    assert.equal(await active(p), target);
+    await stop(p, role, role === 'grid' ? 'cell-Underline' : 'Underline');
+  };
+  const remove = tool => async p => {
+    await keyFrom(p, tool, 'Enter', 'remove');
+    await key(p, 'Enter');
+    await removed(p, tool, 'Underline');
+  };
+  return {
+    'removes Italic': remove('Italic'),
+    'removes Code': remove('Code'),
+    async 'removes Code after a click'(p) {
+      await mouseClick(p, 'Code');
+      await mouseClick(p, 'remove');
+      await removed(p, 'Code', 'Underline');
+    },
+    async 'stays open after removing a grid cell'(p) {
+      await keyFrom(p, 'cell-Italic', 'Enter', 'remove');
+      await keyFrom(p, 'drop', 'Enter', 'drop');
+      assert.equal(await p.evaluate(node('cell-Italic')), null);
+      await keyFrom(p, 'keep', 'Enter');
+      await removed(p, 'cell-Italic', 'cell-Underline', 'grid');
+    },
+    async 'keeps the opener'(p) {
+      await keyFrom(p, 'Code', 'Enter', 'remove');
+      await keyFrom(p, 'keep', 'Enter');
+      await settle(p);
+      assert.equal(await active(p), 'Code');
+      await stop(p, 'toolbar', 'Code');
+    },
+    async 'follows the action’s focus'(p) {
+      await keyFrom(p, 'Code', 'Enter', 'remove');
+      await keyFrom(p, 'finish', 'Enter');
+      await removed(p, 'Code', 'after');
+    },
+    async 'non-modal close leaves focus alone'(p) {
+      await p.evaluate(`${node('Italic')}.focus();document.querySelector('dialog').show()`);
+      assert.equal(await active(p), 'remove');
+      await p.evaluate(`${node('Italic')}.remove();document.querySelector('dialog').close()`);
+      await settle(p);
+      assert.equal(await p.evaluate('document.activeElement===document.body'), true);
+      await stop(p, 'toolbar', 'Underline');
+    }
+  };
+}
 
 export const widgetKeys = ({node, focus, key, canceled, settle, walk}) => {
   const reverse = (p, id) => p.evaluate(`${node(id)}.closest('[role=toolbar],[role=grid]').style.direction='rtl'`);

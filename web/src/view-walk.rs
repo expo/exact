@@ -200,6 +200,6 @@ fn nodes(
     }
     Ok(scope
         .flat
-        .then(|| crate::list_window::lazy_parent(plan, parent, !outlet.is_empty()))
+        .then(|| crate::list_window::lazy_parent(plan, parent, arm, !outlet.is_empty()))
         .flatten())
 }

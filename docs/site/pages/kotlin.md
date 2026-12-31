@@ -576,7 +576,7 @@ val exactApp = exactExport(
 )
 ```
 
-```contract app.test.contract
+```contract-test app.test.contract
 test "Streams values and refreshes owned resources":
   clock +50
   expect text "price" == "25:USD"

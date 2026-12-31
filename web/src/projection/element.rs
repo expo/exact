@@ -117,9 +117,8 @@ pub(super) fn open(
         && node.props.bool(PropId::Virtualized) == Some(true)
         && !crate::list_window::visit_list(plan, site);
     let window = (cold_mount || census.native && node.node_type == NodeType::List)
-        .then(|| crate::list_window::pitch(plan, site))
+        .then(|| crate::list_window::shown(plan, runner, node.id))
         .flatten()
-        .map(|w| w.of(node))
         .filter(|w| *live || w.complete(runner.collection(node.id)));
     // A scalar script never patches the list, so an empty one is published whole.
     let empty = census.split_regions
@@ -222,6 +221,7 @@ pub(super) fn open(
     } else {
         None
     };
+    page.shows_live_markdown |= crate::live_replies::opens(plan, site.0 as usize, tag, node.props);
     let heading = heading_tag(node.props).map_err(|e| at(unsupported(e)))?;
     let tag = heading.as_deref().unwrap_or(tag);
     if tag == "button" && node.props.bool(PropId::Destructive) == Some(true) {

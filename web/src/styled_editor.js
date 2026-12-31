@@ -500,7 +500,8 @@ function styledEditor(){
     read();
     if(start===end)return;
     e.preventDefault();
-    e.clipboardData.setData('text/plain',value.slice(start,end));
+/*atoms{*/    if(!n._atoms||!copyAtoms(e.clipboardData,value,runs,start,end))
+  /*}else{*//*}atoms*/    e.clipboardData.setData('text/plain',value.slice(start,end));
     if(type==='cut'&&/*beforeinput{*/propose('deleteByCut')&&/*}else{*//*}beforeinput*/splice(start,end,'','deleteByCut'))input('deleteByCut');
   });
 /*}else{*//*}copy*//*task{*/  let pressed,touch;
@@ -530,14 +531,25 @@ function styledEditor(){
   });
 /*}else{*//*}task*/  n.addEventListener('paste',e=>{
     if(e.defaultPrevented||composing||!e.clipboardData)return;
-    e.preventDefault();insert(e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n'),'insertFromPaste');
+    e.preventDefault();insert(/*atoms{*/(n._atoms&&e.clipboardData.getData(atomSourceType)||/*}else{*//*}atoms*/e.clipboardData.getData('text/plain')/*atoms{*/)/*}else{*//*}atoms*/.replace(/\r\n?/g,'\n'),'insertFromPaste');
   });
   // The browser deletes dragged text before it inserts it. In a drop on this field the deletion
   // waits for the insertion, because it would replace the elements at the drop.
   let drop=null;
-  n.addEventListener('dragstart',()=>{drop=null});
+/*atoms{*/  n.addEventListener('dragstart',e=>{
+    drop=null;
+    if(!n._atoms||document.activeElement!==n||e.defaultPrevented||!e.dataTransfer||composing)return;
+    read();
+    copyAtoms(e.dataTransfer,value,runs,start,end);
+  });
+  // Some browsers expose custom types only during drop.
+  n.addEventListener('drop',e=>{
+    drop={/*task{*/x:e.clientX,y:e.clientY,/*}else{*//*}task*/source:n._atoms&&e.dataTransfer?.getData(atomSourceType).replace(/\r\n?/g,'\n')};
+  });
+/*}else{*/  n.addEventListener('dragstart',()=>{drop=null});
 /*task{*/  n.addEventListener('drop',e=>{drop={x:e.clientX,y:e.clientY}});
-  function finishDrop(){
+/*}else{*/  n.addEventListener('drop',()=>{drop={}});
+/*}task*//*}atoms*//*task{*/  function finishDrop(){
     // A refused insertion can still move the browser's caret to the drop.
     const prior=drop?.prior;
     drop=null;
@@ -547,8 +559,7 @@ function styledEditor(){
     }
   }
   n.addEventListener('dragend',finishDrop);
-/*}else{*/  n.addEventListener('drop',()=>{drop={}});
-/*}task*/  n.addEventListener('beforeinput',e=>{
+/*}else{*//*}task*/  n.addEventListener('beforeinput',e=>{
     if(e.defaultPrevented||composing||e.isComposing)return;
     read();before=snapshot();
     if(!e.cancelable)return;
@@ -559,7 +570,7 @@ function styledEditor(){
     }
     if(e.inputType==='insertFromDrop'){
       let prior=drop?.prior,[to]=e.getTargetRanges();
-      const text=e.dataTransfer?.getData('text/plain').replace(/\r\n?/g,'\n');
+      const text=/*atoms{*/drop?.source||/*}else{*//*}atoms*/e.dataTransfer?.getData('text/plain').replace(/\r\n?/g,'\n');
 /*task{*/      // WebKit can report the dragged selection as the insertion range.
       if(prior&&to&&!to.collapsed){
 /*hosted{*/        const root=n.getRootNode();
