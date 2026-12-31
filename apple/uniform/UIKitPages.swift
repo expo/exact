@@ -15,8 +15,8 @@ let uniformSettling = 30
 let uniformDisplayChanges: [Notification.Name] = []
 
 extension UniformPages {
-  /// The renderer has the system's colours itself.
-  func readColours() {}
+  /// The renderer has the system's colours itself, but for a raised contrast.
+  func readColours() { readContrast(self) }
 
   /// Whether the renderer draws what this view shows. UIKit draws every other control itself.
   static func draws(_ view: UIView) -> Bool {
@@ -234,3 +234,6 @@ final class UniformTextLayer: CALayer {
 
 // An app with text that can be selected links the concrete overload.
 @inline(__always) private func isParagraph<T: UIView>(_: T) -> Bool { false }
+
+/// An app without a colour of the system's has nothing that a raised contrast changes.
+@MainActor private func readContrast(_: some NSObject) {}

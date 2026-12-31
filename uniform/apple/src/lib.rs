@@ -21,7 +21,7 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGColorSpace, CGImage};
 use objc2_quartz_core::CALayer;
 use std::{ffi::c_void, ptr::null, slice};
-use view::{Again, SystemColour, View, Views};
+use view::{Again, RaisedPair, SystemColour, View, Views};
 
 /// Gives an array of a revision, and writes its count.
 type Rows = unsafe extern "C" fn(*const c_void, u32, *mut usize) -> *const c_void;
@@ -116,6 +116,15 @@ pub unsafe extern "C" fn exact_uniform_drawings(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_colours(view: *mut c_void, ask: SystemColour) {
     unsafe { held(view) }.colours(ask);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_contrast(
+    view: *mut c_void,
+    context: *mut c_void,
+    pair: Option<RaisedPair>,
+) {
+    unsafe { held(view) }.contrast(pair.map(|pair| (context, pair)));
 }
 
 #[unsafe(no_mangle)]

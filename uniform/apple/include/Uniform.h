@@ -32,6 +32,10 @@ void exact_uniform_idle(void *view, uint32_t top, bool idle);
 // Says whether the person asks for visible borders: the cards of grouped lists have an edge then.
 void exact_uniform_bordered(void *view, bool bordered);
 
+// Says how a raised contrast changes the light and the dark form of a colour, which `pair` gets and
+// replaces. The view calls it with `context` while it draws. Null is for no raised contrast.
+void exact_uniform_contrast(void *view, void *context, void (*pair)(void *, uint32_t *));
+
 // Says how to get a font of the platform that the engine shaped text in: `font` returns a CTFont, or
 // null, for a face index and the bits of a size in the engine's lines of glyphs. The view calls it
 // with `context` during exact_uniform_apply, and keeps what it draws of the font.
