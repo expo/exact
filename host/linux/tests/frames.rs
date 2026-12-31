@@ -770,6 +770,18 @@ component App
     let frame = band.frame();
     assert_eq!([28, 29, 30].map(|x| pixel(&frame, x, 4)[0]), [255, 128, 0]);
     assert_eq!(alphas(&frame, 4, 42)[38..], [255, 255, 0, 0]);
+    // The rows inside a layer blend with the row below as well.
+    let mut stack = open(
+        r##"component App
+  view
+    box width=40 height=8 overflow="hidden"
+      column width=80 height=20 translate="-10px -5.5px"
+        box width=80 height=10 background-color="white"
+        box width=80 height=10 background-color="red"
+"##,
+    );
+    let frame = stack.frame();
+    assert_eq!([3, 4, 5].map(|y| pixel(&frame, 20, y)[0]), [255, 128, 0]);
 }
 
 #[test]

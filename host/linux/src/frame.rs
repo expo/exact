@@ -700,12 +700,19 @@ impl Frame {
         self.rows(&[], clip.within(rect), |x, y, row| {
             let start = (y - rect.y) * rect.w + x - rect.x;
             for (pixel, &word) in row.iter_mut().zip(&words[start as usize..]) {
+                // Two 16-bit lanes hold the products and the rounding bias.
+                // For n <= 255², (n + 128) * 257 >> 16 rounds n / 255.
+                const PAIR: u32 = 0x00ff_00ff;
                 let rest = 255 - (word >> 24);
-                let channel = |shift: u32| {
-                    let under = (*pixel >> shift & 255) * rest + 127;
-                    ((word >> shift & 255) + under / 255).min(255) << shift
+                let pair = |under: u32, over: u32| {
+                    let n = (under & PAIR) * rest + 0x0080_0080;
+                    let scaled = (n + ((n >> 8) & PAIR)) >> 8;
+                    let sum = (over & PAIR) + (scaled & PAIR);
+                    // Saturate each lane independently on carry into bit eight.
+                    let carry = (sum >> 8) & 0x0001_0001;
+                    (sum | carry * 255) & PAIR
                 };
-                *pixel = channel(24) | channel(16) | channel(8) | channel(0);
+                *pixel = pair(*pixel, word) | (pair(*pixel >> 8, word >> 8) << 8);
             }
         });
     }
