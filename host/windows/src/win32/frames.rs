@@ -281,14 +281,6 @@ impl Frames {
 }
 
 impl Engine {
-    /// A web view without its scripts shows no document. The next one gets a new view.
-    unsafe fn prepared(&self, done: Result<()>) {
-        if done.is_err() {
-            self.lost.set(true);
-        }
-        self.check(done);
-    }
-
     unsafe fn place(self: &Rc<Self>, parent: HWND) {
         // A call to WebView2 can hand this thread the next message before it returns.
         self.again.set(true);
@@ -526,6 +518,14 @@ impl Open {
             eprintln!("WebView2 did not show an iframe: {e}");
             let _ = self.say(UNAVAILABLE);
         }
+    }
+
+    /// A web view without its scripts shows no document. The next one gets a new view.
+    unsafe fn prepared(&self, done: Result<()>) {
+        if done.is_err() {
+            self.lost.set(true);
+        }
+        self.check(done);
     }
 
     unsafe fn place(self: &Rc<Self>, next: Shown) -> Result<()> {
