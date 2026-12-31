@@ -177,11 +177,10 @@ pub(super) fn check(
     plan: &Plan,
     pack: bool,
 ) -> Vec<api::Refusal> {
-    let app_code =
-        match stage::check_app_code(root, exact_library_build::Host::Windows, plan, false) {
-            Ok(info) => info,
-            Err(why) => return vec![api::Refusal::from(why)],
-        };
+    let app_code = match stage::check_app_code(root, exact_library_build::Host::Windows, plan) {
+        Ok(info) => info,
+        Err(why) => return vec![api::Refusal::from(why)],
+    };
     let described = api::describe(root, false);
     let unnamed = described.as_ref().err().cloned();
     let mut app = described.unwrap_or_default();
@@ -375,7 +374,7 @@ pub(super) fn compile_with(
         let all: Vec<_> = refusals.into_iter().map(|r| r.message).collect();
         all.join("\n")
     };
-    let app_code = stage::check_app_code(root, exact_library_build::Host::Windows, &plan, false)?;
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Windows, &plan)?;
     let mut app = api::describe(root, dev)?;
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
         app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));

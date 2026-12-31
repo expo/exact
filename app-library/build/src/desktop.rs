@@ -70,7 +70,6 @@ pub fn check_desktop(
     host: Host,
     manifest: &serde_json::Value,
     plan_sources: &[String],
-    _collection: bool,
 ) -> Result<Option<DesktopAppCode>, String> {
     let langs = detect_all_for(app, host)?;
     let Some(&(language, _)) = langs.first() else {

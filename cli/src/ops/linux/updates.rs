@@ -125,7 +125,7 @@ impl Setting {
             };
             return Ok((app, Package { boot, bytes, live }));
         }
-        let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan, false)?;
+        let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan)?;
         let used_code = app_code.as_ref().filter(|c| c.used);
         if let Some(code) = used_code {
             if matches!(self, Self::Live { .. }) {

@@ -1299,7 +1299,6 @@ pub fn run_desktop_session(
                 build_host,
                 &ref_manifest,
                 &["makeItems".to_owned()],
-                false,
             )
             .expect_err(&format!("{lang} should be refused on {}", build_host.id()));
             assert_eq!(got, expected_refusal);

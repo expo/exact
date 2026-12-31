@@ -155,8 +155,7 @@ fn collection(
         ).into());
     }
     let root = map.compiled_app_root();
-    let app_code =
-        stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan(), true)?;
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan())?;
     let used_code = app_code.as_ref().filter(|c| c.used);
     let manifest = contract::Manifest::read(root)?;
     let streams = match plan.account_partition() {
@@ -292,7 +291,6 @@ pub(super) fn check(
         map.compiled_app_root(),
         exact_library_build::Host::Linux,
         plan,
-        false,
     )?;
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         let (app, _) = setting.prepare(map, plan, None)?;
@@ -387,7 +385,7 @@ fn described(
 ) -> Result<(api::App, Option<exact_plan::Plan>), api::Refusals> {
     use exact_static_web::rust_snapshot;
     let root = map.compiled_app_root();
-    let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan, false)?;
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan)?;
     let used_code = app_code.as_ref().filter(|c| c.used);
     let drawing = drawing::setting(root)?;
     if api::providers::reminders(plan) {
@@ -602,7 +600,7 @@ fn compiled(
     match compiled {
         contract::PortCompiled::Ordinary(mut plan, map) => {
             select_scroll_views(&map, &mut plan);
-            stage::check_app_code(root, exact_library_build::Host::Linux, &plan, false)?;
+            stage::check_app_code(root, exact_library_build::Host::Linux, &plan)?;
             if let Some(setting) = updates::setting(root, &plan)? {
                 if release.is_none() {
                     return Err("Use exact build linux --release for an update-enabled app. Use a test channel for rehearsal.".into());
