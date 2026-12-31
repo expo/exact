@@ -1,4 +1,5 @@
 //! Lists that leave out the items that do not match (LLP 1016.005).
+use crate::events::Template;
 use crate::plan::Plan;
 use crate::resource::Checked;
 use exact_plan::{TypeKind, TypesId};
@@ -67,9 +68,19 @@ fn holds_mark(plan: &Plan, ty: TypesId) -> bool {
                 .any(|id| plan.skips_field(id) || holds_mark(plan, plan.field(id).ty))
 }
 
-/// Leave out the items that do not match, unless they passed a limit or the app threw. An answer
-/// can hold a list many times, so the warning waits for the end of the turn.
-pub(super) const HELPER: &str = "let $threw=false;const $left=new Map();function $own(v,n){try{return v[n]}catch(e){$threw=true;throw e}}function $skip(list,decode,name){$threw=false;if(!$left.size)queueMicrotask($told);const kept=[],n=list.length,seen=$left.get(name)||[0,0,''];for(let i=0;i<n;i++){const v=list[i];try{kept.push(decode(v))}catch(e){if($threw||/ValueTooLarge$|exceeds the declared maximum \\d+$/.test(e.message))throw e;if(!seen[1]++)seen[2]='item '+i+': '+e.message}}seen[0]+=n;$left.set(name,seen);return kept}function $told(){for(const[name,[n,out,first]]of $left)if(out)console.warn(name+' left out '+out+' of '+n+' items. The first was '+first+'.'+(out===n?' The declared type is probably wrong.':''));$left.clear()}";
+/// `$told` reads one answer and then warns, because an answer can hold a list many times. `$skip`
+/// leaves out the items that do not match, unless they passed a limit or the app threw. `$own`
+/// notes what the app throws, and `$items` reads an unmarked list with it.
+pub(super) const HELPER: &str = "let $threw;const $left=new Map();function $own(v,n){try{return v[n]}catch(e){$threw=true;throw e}}function $items(list,decode){const kept=[],n=$own(list,'length');for(let i=0;i<n;i++)kept.push(decode($own(list,i)));return kept}function $skip(list,decode,name){const kept=[],n=$own(list,'length'),seen=$left.get(name)||[0,0,''];$left.set(name,seen);seen[0]+=n;for(let i=0;i<n;i++){const v=$own(list,i);try{kept.push(decode(v))}catch(e){if($threw||/ValueTooLarge$|exceeds the declared maximum \\d+$/.test(e.message))throw e;if(!seen[1]++)seen[2]='item '+i+': '+e.message}}return kept}function $told(read){$threw=false;$left.clear();const answer=read();for(const[name,[n,out,first]]of $left)if(out)console.warn(name+' left out '+out+' of '+n+' items. The first was '+first+'.'+(out===n?' The declared type is probably wrong.':''));return answer}";
+
+/// The page reader of app.ts's answers notes what the app throws as `$items` does.
+pub(super) fn page_lists(plan: &Plan, script: &mut String) -> Checked<()> {
+    if plan.has_skipped_lists() {
+        script.patch("length=input.length;", "length=$own(input,'length');")?;
+        script.patch("=decode(input[i]);", "=decode($own(input,i));")?;
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 #[path = "sources_skipped_tests.rs"]

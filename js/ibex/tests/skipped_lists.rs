@@ -15,7 +15,7 @@ fn plan() -> Plan {
     let kind = b.string_enum(&["text".into(), "image".into()]);
     let image = b.record("Image", &[("uri", string)]);
     let embed = b.option(image);
-    let tags = b.list(string);
+    let tags = b.list_with_maximum(string, NonZeroU32::new(3));
     let labels = b.list_with_maximum(string, NonZeroU32::new(3));
     let post = b.record(
         "Post",
@@ -28,7 +28,7 @@ fn plan() -> Plan {
             ("labels", labels),
         ],
     );
-    let feed = b.list(post);
+    let feed = b.list_with_maximum(post, NonZeroU32::new(4));
     let cursor = b.option(string);
     let page = b.record("Page", &[("cursor", cursor), ("feed", feed)]);
     for (record, at) in [(post, 4), (page, 1)] {

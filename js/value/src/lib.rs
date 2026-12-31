@@ -128,6 +128,8 @@ fn shape_eq(a: &Shape, b: &Shape, seen: &mut HashSet<(usize, usize)>) -> bool {
         (Shape::Skip(x, _), Shape::Skip(y, _)) => shape_eq(x, y, seen),
         #[cfg(exact_skipped_lists)]
         (Shape::OneOf(x), Shape::OneOf(y)) => x == y,
+        #[cfg(exact_skipped_lists)]
+        (Shape::AtMost(x, m), Shape::AtMost(y, n)) => m == n && shape_eq(x, y, seen),
         _ => false,
     }
 }
@@ -203,6 +205,10 @@ pub enum Shape {
     /// the check of the whole answer finds a string outside the enum.
     #[cfg(exact_skipped_lists)]
     OneOf(Arc<[Box<str>]>),
+    /// A list with a declared maximum. Only a plan with a marked list has it, because a list that
+    /// left items out no longer shows how many it received.
+    #[cfg(exact_skipped_lists)]
+    AtMost(Arc<Shape>, u32),
 }
 
 impl PartialEq for Shape {
@@ -226,6 +232,8 @@ impl PartialEq for Shape {
             (Shape::Skip(x, _), Shape::Skip(y, _)) => x == y,
             #[cfg(exact_skipped_lists)]
             (Shape::OneOf(x), Shape::OneOf(y)) => x == y,
+            #[cfg(exact_skipped_lists)]
+            (Shape::AtMost(x, m), Shape::AtMost(y, n)) => m == n && x == y,
             _ => false,
         }
     }
@@ -330,6 +338,13 @@ impl<'a> PlanShapes<'a> {
                         TypeKind::Option => Shape::Option(inner),
                         _ => Shape::List(inner),
                     };
+                    #[cfg(exact_skipped_lists)]
+                    let shape = match self.plan.list_maximum(ty) {
+                        Some(maximum) if self.answers => {
+                            Shape::AtMost(Arc::new(shape), maximum.get())
+                        }
+                        _ => shape,
+                    };
                     Ok((shape, child_depth + 1))
                 })
             }
@@ -421,7 +436,7 @@ impl Shape {
         PlanShapes::answers(plan).answer(source)
     }
 
-    /// Unwrap a field's default, and the mark of a list's item, to the underlying shape.
+    /// Unwrap a field's default, a list's maximum and the mark of its item to the underlying shape.
     #[inline]
     pub fn without_default(&self) -> &Shape {
         #[cfg(exact_field_defaults)]
@@ -430,7 +445,7 @@ impl Shape {
         }
         #[cfg(exact_skipped_lists)]
         match self {
-            Shape::Skip(inner, _) => return inner.without_default(),
+            Shape::Skip(inner, _) | Shape::AtMost(inner, _) => return inner.without_default(),
             Shape::OneOf(_) => return &Shape::String,
             _ => {}
         }
@@ -629,6 +644,10 @@ fn decode_tree<T: Tree>(j: &T, shape: &Shape, project: bool) -> Result<Value, St
     if let Kind::String(text) = j.kind() {
         shape.admits_text(text)?;
     }
+    #[cfg(exact_skipped_lists)]
+    if let Kind::Array(items) = j.kind() {
+        shape.admits_items(items.len())?;
+    }
     let shape = shape.without_default();
     Ok(match (shape, j.kind()) {
         (Shape::Number, Kind::Number(n)) => {
@@ -703,7 +722,7 @@ fn describe(shape: &Shape) -> String {
         #[cfg(exact_field_defaults)]
         Shape::Default(inner, _) => describe(inner),
         #[cfg(exact_skipped_lists)]
-        Shape::Skip(inner, _) => describe(inner),
+        Shape::Skip(inner, _) | Shape::AtMost(inner, _) => describe(inner),
         #[cfg(exact_skipped_lists)]
         Shape::OneOf(_) => describe(&Shape::String),
     }

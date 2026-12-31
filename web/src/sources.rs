@@ -244,6 +244,7 @@ fn decode_reply(
                     let list =
                         crate::list_maximum::limit(plan, ty, &format!("{array}({value})"), path);
                     match mark {
+                        None if marks && app.is_some() => format!("$items({list},v=>{item})"),
                         None => format!("{list}.map(v=>{item})"),
                         Some(name) => format!("$skip({list},v=>{item},{})", quote(&name)),
                     }
@@ -385,7 +386,7 @@ fn decode_reply(
         marks.answer(plan),
         &mut reply,
     )?;
-    Ok(if reply.tables.is_empty() {
+    let decoded = if reply.tables.is_empty() {
         decoded
     } else {
         let mut tables = vec![String::new(); reply.tables.len()];
@@ -393,6 +394,11 @@ fn decode_reply(
             tables[index] = format!("$f{index}=[{fields}]");
         }
         format!("{{const {};return {decoded}}}", tables.join(","))
+    };
+    Ok(if decoded.contains("$skip(") {
+        format!("$told(()=>{decoded})")
+    } else {
+        decoded
     })
 }
 pub(crate) fn selected(plan: &Plan, pointer: exact_plan::StrId, value: &str) -> String {
@@ -813,6 +819,7 @@ pub(crate) fn wire(
         )?;
         if app {
             runtime.patch("/*misfit*/", misfit(plan))?;
+            skipped::page_lists(plan, &mut runtime)?;
         }
     } else if context {
         runtime.push_str(pages::SCALAR);

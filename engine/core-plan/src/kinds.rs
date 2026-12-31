@@ -51,7 +51,7 @@ const OPEN: &str =
     "header. nodes. opcode. pool. slots. stdlib. style. style-binding. types. value. \
     prop.testId table.actions table.args table.bindings table.date_styles table.derives \
     table.fields table.functions table.handlers table.list_maxima table.nodes table.params \
-    table.scalar_counts table.send_keys table.skipped_lists table.slots table.time_zones table.timer_delays \
+    table.scalar_counts table.send_keys table.slots table.time_zones table.timer_delays \
     table.types table.writes";
 
 fn open(key: &str) -> bool {

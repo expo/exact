@@ -1,6 +1,6 @@
 {
  "_comment": "LLP 1016.005 D6. Each decoder reads `answer` as it reads `kept`, or refuses it where that is null, and writes `warnings`. A `why` of null differs between decoders.",
- "contract": "type Image = { uri: string }\ntype Post = { id: string, kind: enum<\"text\", \"image\">, score: number, embed: Image?, tags: string[] skip invalid, labels: string[3] }\ntype Page = { cursor: string?, feed: Post[] skip invalid }\nsource page() -> Page:\n  url \"https://a.test/page\"\nsource posts() -> Post[] skip invalid:\n  url \"https://a.test/posts\"\ncomponent App:\n  resource page = page() as shape Page\n  resource posts = posts() as shape Post[]\n  view:\n    text \"{page.feed.length} {posts.length}\"\n",
+ "contract": "type Image = { uri: string }\ntype Post = { id: string, kind: enum<\"text\", \"image\">, score: number, embed: Image?, tags: string[3] skip invalid, labels: string[3] }\ntype Page = { cursor: string?, feed: Post[4] skip invalid }\nsource page() -> Page:\n  url \"https://a.test/page\"\nsource posts() -> Post[] skip invalid:\n  url \"https://a.test/posts\"\ncomponent App:\n  resource page = page() as shape Page\n  resource posts = posts() as shape Post[]\n  view:\n    text \"{page.feed.length} {posts.length}\"\n",
  "cases": [
   {
    "name": "a good answer",
@@ -274,6 +274,63 @@
    "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[\"1\",\"2\",\"3\",\"4\"]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
    "kept": null,
    "warnings": []
+  },
+  {
+   "name": "a full marked list with a bad item",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},null,{\"id\":\"c\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"c\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 4,
+     "first": 2,
+     "path": [],
+     "why": "expected an object, got null",
+     "every": false
+    }
+   ]
+  },
+  {
+   "name": "too many items in a marked list, one of them bad",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"b\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},null,{\"id\":\"c\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": null,
+   "warnings": []
+  },
+  {
+   "name": "too many items in a marked list in an item, one of them bad",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[\"1\",2,\"3\",\"4\"],\"labels\":[]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": null,
+   "warnings": []
+  },
+  {
+   "name": "too many items in an unmarked list in an item, one of them bad",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[\"1\",2,\"3\",\"4\"]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": null,
+   "warnings": []
+  },
+  {
+   "name": "a bad field before a list with too many items",
+   "source": "page",
+   "answer": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"x\",\"kind\":\"video\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[\"1\",\"2\",\"3\",\"4\"]},{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "kept": "{\"cursor\":\"n\",\"feed\":[{\"id\":\"a\",\"kind\":\"text\",\"score\":1,\"embed\":null,\"tags\":[],\"labels\":[]}]}",
+   "warnings": [
+    {
+     "list": "Page.feed",
+     "left_out": 1,
+     "of": 2,
+     "first": 0,
+     "path": [
+      "kind"
+     ],
+     "why": null,
+     "every": false
+    }
+   ]
   },
   {
    "name": "the answer itself is a marked list",

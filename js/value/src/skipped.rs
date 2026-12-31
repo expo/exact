@@ -83,10 +83,34 @@ impl Shape {
         }
     }
 
+    /// The declared maximum of the list that this shape wraps.
+    fn maximum(&self) -> Option<usize> {
+        match self {
+            Shape::AtMost(_, maximum) => Some(*maximum as usize),
+            #[cfg(exact_field_defaults)]
+            Shape::Default(inner, _) => inner.maximum(),
+            Shape::Skip(inner, _) => inner.maximum(),
+            _ => None,
+        }
+    }
+
+    /// Refuse a list of more items than this shape declares. [`is_limit`] knows the reason.
+    pub fn admits_items(&self, received: usize) -> Result<(), String> {
+        match self.maximum() {
+            Some(maximum) if received > maximum => {
+                Err(format!("list length {received}{LIMIT}{maximum}"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Mark a list, or an optional one, as `list`.
     pub(crate) fn skipping(&self, list: String) -> Self {
         match self {
             Shape::Option(inner) => Shape::Option(Arc::new(inner.skipping(list))),
+            Shape::AtMost(inner, maximum) => {
+                Shape::AtMost(Arc::new(inner.skipping(list)), *maximum)
+            }
             Shape::List(item) => {
                 Shape::List(Arc::new(Shape::Skip(item.clone(), Skipped::new(list))))
             }
@@ -113,7 +137,7 @@ impl Shape {
                 lines.extend(list.take());
                 inner(item, lines);
             }
-            Shape::Option(item) | Shape::List(item) => inner(item, lines),
+            Shape::Option(item) | Shape::List(item) | Shape::AtMost(item, _) => inner(item, lines),
             #[cfg(exact_field_defaults)]
             Shape::Default(item, _) => inner(item, lines),
             Shape::Record(fields) => {
@@ -130,9 +154,17 @@ impl Shape {
     }
 }
 
+const LIMIT: &str = " exceeds the declared maximum ";
+
+/// Whether [`Shape::admits_items`] gave this reason, which no list can leave out.
+fn is_limit(why: &str) -> bool {
+    (why.rsplit_once(LIMIT)).is_some_and(|(_, maximum)| maximum.parse::<u32>().is_ok())
+}
+
 /// `answer`, a JSON text, without what the marked lists of `shape` leave out, for a reader
 /// that does not know them. `pointer` leads to the value of that shape. The rest keeps its
-/// spelling, so each number is read as before. None when the text is not JSON.
+/// spelling, so each number is read as before. None when the text is not JSON or an item of a
+/// marked list passes a limit.
 pub fn mend(answer: &str, pointer: &[Cow<'_, str>], shape: &Shape) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(answer).ok()?;
     let mut out = String::with_capacity(answer.len());
@@ -161,6 +193,12 @@ fn mend_at(text: &str, pointer: &[Cow<'_, str>], shape: &Shape, out: &mut String
 }
 
 fn mend_value(text: &str, shape: &Shape, out: &mut String) -> Option<()> {
+    // A list over its maximum stays whole, so the reader sees its length.
+    if let (Some(maximum), true) = (shape.maximum(), text.starts_with('[')) {
+        if parts(text)?.len() > maximum {
+            return copy(text, out);
+        }
+    }
     match shape.without_default() {
         Shape::Option(inner) => mend_value(text, inner, out),
         Shape::Record(fields) if text.starts_with('{') => members(text, out, |name, value, out| {
@@ -178,6 +216,9 @@ fn mend_value(text: &str, shape: &Shape, out: &mut String) -> Option<()> {
                 if let Some(list) = item.skipped() {
                     let json: serde_json::Value = serde_json::from_str(&out[start..]).ok()?;
                     if let Err(why) = super::decode_tree(&json, item, true) {
+                        if is_limit(&why) {
+                            return None;
+                        }
                         list.leave_out(at, || why);
                         out.truncate(start);
                     }

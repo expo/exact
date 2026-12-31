@@ -4,6 +4,14 @@ use super::super::{
 use super::Marks;
 use crate::plan::Plan;
 
+/// `pageList` as a page of `plan` has it.
+fn page_list(plan: &Plan) -> String {
+    let mut pages = include_str!("sources-pages.js").to_owned();
+    super::page_lists(plan, &mut pages).unwrap();
+    let list = &pages[pages.find("function pageList(").unwrap()..];
+    list[..list.find("/*page-app{*/").unwrap()].into()
+}
+
 /// LLP 1016.005 D6, for an answer of HTTP, of app.ts and of a page of rows.
 #[test]
 fn a_marked_list_leaves_out_the_items_that_do_not_match() {
@@ -28,9 +36,7 @@ fn a_marked_list_leaves_out_the_items_that_do_not_match() {
     }
     let maximum =
         crate::list_maximum::runtime(&plan, false, crate::list_maximum::Carrier::Transaction);
-    let pages = include_str!("sources-pages.js");
-    let page_list = &pages[pages.find("function pageList(").unwrap()..];
-    let page_list = &page_list[..page_list.find("/*page-app{*/").unwrap()];
+    let page_list = page_list(&plan);
     crate::tests::run_js(&format!(
         r#"{}{}{maximum}{page_list}
         const table={table},decoders={{{decoders}}};
@@ -68,20 +74,27 @@ fn an_exception_inside_an_item_fails_the_answer() {
         .unwrap();
     let marks = Marks::of(&plan, "posts");
     let decode = decode_app(&plan, row.ty, "posts", Some("1"), marks).unwrap();
+    let page = decode_reply(&plan, row.ty, "v", Some("posts"), true, Some("1"), marks).unwrap();
     let maximum =
         crate::list_maximum::runtime(&plan, false, crate::list_maximum::Carrier::Transaction);
+    let page_list = page_list(&plan);
     crate::tests::run_js(&format!(
-        r#"{}{}{maximum}
-        const decode=v=>{decode},said=[];console.warn=line=>said.push(line);
-        const post=()=>({{id:'a',kind:'text',score:1,embed:null,tags:[],labels:[]}});
-        const throws=(name,error)=>Object.defineProperty(post(),name,{{enumerable:true,get(){{throw error}}}});
-        const list=[post()];Object.defineProperty(list,1,{{get(){{throw Error('hunter2')}}}});
-        for(const [at,answer] of [
-          [throws('id',Error('hunter2'))],
-          [post(),{{...post(),embed:throws('uri',Error('hunter2'))}}],
-          [throws('id','hunter2')],
-          list,
+        r#"{}{}{maximum}{page_list}
+        const decoders=[v=>{decode},(v,charge=()=>{{}},text=v=>v)=>{page}],said=[];
+        console.warn=line=>said.push(line);
+        const post=(rest)=>({{id:'a',kind:'text',score:1,embed:null,tags:[],labels:[],...rest}});
+        const throws=(object,name,error)=>Object.defineProperty(object,name,{{enumerable:true,get(){{throw error}}}});
+        const secret=Error('hunter2');
+        for(const [i,decode] of decoders.entries())for(const [n,answer] of [
+          [throws(post(),'id',secret)],
+          [post(),post({{embed:throws({{}},'uri',secret)}})],
+          [throws(post(),'id','hunter2')],
+          throws([post()],1,secret),
+          [post({{tags:throws(['a'],1,secret)}})],
+          [post({{labels:throws(['a'],1,secret)}})],
+          [{{id:1}},post({{tags:throws([1],1,secret)}})],
         ].entries()){{
+          const at=i+' '+n;
           let kept;
           try{{kept=decode(answer)}}catch{{}}
           if(kept)throw Error(at+': read '+JSON.stringify(kept));
@@ -94,6 +107,31 @@ fn an_exception_inside_an_item_fails_the_answer() {
         }}"#,
         helpers(&plan),
         app_fields(&plan),
+    ));
+}
+
+/// One chunk of a stream can hold several answers, which are read in one turn.
+#[test]
+fn a_marked_list_warns_for_each_answer() {
+    let source = r#"source names() -> string[] skip invalid:
+  url "https://a.test/names"
+component App:
+  resource names = names() as shape string[]
+  view:
+    text "{names.length}"
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let decode = decode_answer(&plan, &plan.resources[0], "v", None).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}
+        const decode=v=>{decode},said=[];console.warn=line=>said.push(line);
+        decode([1]);decode(['a',1]);decode(['a']);
+        await null;
+        const want=['names left out 1 of 1 items. The first was item 0: expected a string, got a number. The declared type is probably wrong.',
+          'names left out 1 of 2 items. The first was item 1: expected a string, got a number.'];
+        if(JSON.stringify(said)!==JSON.stringify(want))throw Error(said.join());"#,
+        helpers(&plan),
     ));
 }
 

@@ -636,7 +636,7 @@ fn min_elem_bytes(shape: Option<&Shape>) -> usize {
         #[cfg(exact_field_defaults)]
         Some(Shape::Default(..)) => unreachable!("without_default unwraps Shape::Default"),
         #[cfg(exact_skipped_lists)]
-        Some(Shape::Skip(..) | Shape::OneOf(_)) => unreachable!("without_default unwraps both"),
+        Some(Shape::Skip(..) | Shape::OneOf(_) | Shape::AtMost(..)) => unreachable!("unwrapped"),
     }
 }
 
@@ -870,6 +870,8 @@ fn write_js_value(
                 return Err(expected(vm, "an array", val));
             }
             let len = array_len(vm, val.as_ptr().unwrap());
+            #[cfg(exact_skipped_lists)]
+            skipped::check_length(shape, len)?;
             out.check_collection_budget(len, min_elem_bytes(Some(inner)))?;
             let r_arr = vm.push_root(val);
             #[cfg(exact_skipped_lists)]
@@ -1072,7 +1074,7 @@ fn write_js_value(
         #[cfg(exact_field_defaults)]
         Some(Shape::Default(..)) => unreachable!("without_default unwraps Shape::Default"),
         #[cfg(exact_skipped_lists)]
-        Some(Shape::Skip(..) | Shape::OneOf(_)) => unreachable!("without_default unwraps both"),
+        Some(Shape::Skip(..) | Shape::OneOf(_) | Shape::AtMost(..)) => unreachable!("unwrapped"),
     }
 }
 

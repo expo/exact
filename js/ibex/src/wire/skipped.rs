@@ -40,6 +40,9 @@ pub(super) fn leave_out(
     let (Some(list), ReplyDecodeErr::Shape(why)) = (item.skipped(), error) else {
         return false;
     };
+    if why.limit {
+        return false;
+    }
     list.leave_out(at, || why.to_string());
     vm.pop_roots(before.roots);
     out.out.truncate(before.bytes);
@@ -48,6 +51,13 @@ pub(super) fn leave_out(
         reuse.forget_bytes(before.rows);
     }
     true
+}
+
+/// Refuse a list over its maximum before it leaves any item out.
+pub(super) fn check_length(shape: Option<&Shape>, len: usize) -> Result<(), ReplyDecodeErr> {
+    Ok(shape
+        .map_or(Ok(()), |shape| shape.admits_items(len))
+        .map_err(Mismatch::limit)?)
 }
 
 /// Refuse the string written at `start` when it is outside the enum that `shape` declares.
