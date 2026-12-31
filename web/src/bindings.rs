@@ -588,6 +588,7 @@ fn version_inputs(
     let mut record_count = |value, presence| *counts.entry(value).or_insert(true) &= presence;
     let mut slots = BTreeMap::new();
     let mut comparisons = BTreeMap::new();
+    let mut labels = BTreeMap::new();
     let mut choices = Vec::new();
     let mut pending = codes;
     let mut derives = BTreeMap::new();
@@ -620,6 +621,15 @@ fn version_inputs(
                 if let Some(presence) = count.filter(|_| crate::derive::validates(plan, id)) {
                     record_count(crate::derive::call(plan, id, scope)?, presence);
                     continue;
+                }
+                // A single label test needs only the result of the comparison.
+                // A second label or a direct read keeps the full value.
+                if kind != Version::Resource && !callback && count.is_none() {
+                    if let Some(label) = comparisons::derived_label(plan, id, &mut ops) {
+                        if *labels.entry(id).or_insert(label) == label {
+                            continue;
+                        }
+                    }
                 }
                 let field = ops
                     .peek()
@@ -767,6 +777,17 @@ fn version_inputs(
     if kind == Version::Resource {
         for (input, _) in derives.values().filter(|(_, field)| field.is_some()) {
             values.extend(input.iter().cloned());
+        }
+    }
+    for (id, label) in labels {
+        if !derives.contains_key(&id) {
+            let value = crate::derive::call(plan, id, scope)?;
+            if matches!(kind, Version::Membership(view) if view.contains(&value)) {
+                values.insert(value);
+            } else {
+                let test = format!("{}==={value}", crate::resource::quote(label));
+                choices.push((test, value));
+            }
         }
     }
     let records = slots
