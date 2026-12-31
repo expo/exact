@@ -147,7 +147,8 @@ final class Observe: XCTestCase {
   @MainActor func testKeys() {
     // XCTest loses the first chord that it sends to an app it launched before.
     app.typeKey("j", modifierFlags: .command)
-    for _ in 0..<2 { app.buttons["Grade"].tap() }
+    app.buttons["Grade"].tap()
+    expect("Score 1")
     XCTAssertFalse(app.buttons["Undo last grade"].exists)
     let undo = app.buttons["Undo"]
     let frame = undo.frame
@@ -156,6 +157,7 @@ final class Observe: XCTestCase {
     app.buttons["Toggle"].tap()
     XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
     location.tap()
+    app.buttons["Grade"].tap()
     expect("Score 2")
     app.typeKey("z", modifierFlags: .command)
     expect("Score 1")
