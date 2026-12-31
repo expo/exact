@@ -11601,7 +11601,6 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `event-field-target`
 
 ```text
-On `linux` a `contextmenu` action gets no `PointerEvent`. Omit `…` there and bind what the action needs, as in `contextmenu=open("title")`.
 On `…` a native … does not say what pressed it. Omit `…` here or use an ordinary button in the page.
 `…` does not send `…`. … Or target ….
 ```

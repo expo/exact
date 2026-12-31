@@ -1,5 +1,10 @@
 use super::*;
 
+/// The mouse, or the menu key, asks for a context menu.
+pub fn asked(at: Option<(i32, i32)>) -> exact_windows::Input {
+    Context(at, Held::NONE, exact_windows::PointerType::Mouse)
+}
+
 #[cfg(feature = "text-drag")]
 #[path = "transfer.rs"]
 mod transfer;

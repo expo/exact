@@ -436,7 +436,7 @@ impl TerminalCompanion {
                 .find(|n| self.nodes.get(n).is_some_and(|m| wants(m)))
         };
         (
-            near(|m| m.has_context),
+            near(|m| m.pointer.menu),
             near(|m| m.context_popover.is_some()),
         )
     }

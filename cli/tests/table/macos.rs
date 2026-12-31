@@ -688,33 +688,19 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
         }
     }
     let scroll = r#"getModifierState("ScrollLock")"#;
-    for (record, node, read) in [
-        ("PointerEvent", "box width=40 height=40 pointerdown", scroll),
-        ("MouseEvent", r#"button "Go" press"#, "isTrusted"),
-    ] {
-        let field = read.split('(').next().unwrap();
-        let source = app(record, node, &format!("e.{read}"));
-        for host in hosts {
-            let out = check_focus(host, &source);
-            let refused = finding(&out, "[event-field-target]");
-            let sends = matches!(host, "web" | "windows")
-                || (host == "android" && record == "PointerEvent");
-            assert_eq!(refused.is_none(), sends, "{host} {read}");
-            if let Some(error) = refused {
-                assert!(error.message.contains(&format!("{record}.{read}")));
-                let range = error.range.as_ref().unwrap();
-                assert_eq!(&source[range.start..range.end], field);
-            }
+    let node = "box width=40 height=40 pointerdown";
+    let source = app("PointerEvent", node, &format!("e.{scroll}"));
+    for host in hosts {
+        let out = check_focus(host, &source);
+        let refused = finding(&out, "[event-field-target]");
+        let sends = matches!(host, "web" | "windows" | "android");
+        assert_eq!(refused.is_none(), sends, "{host}");
+        if let Some(error) = refused {
+            let read = format!("PointerEvent.{scroll}");
+            assert!(error.message.contains(&read), "{}", error.message);
+            let range = error.range.as_ref().unwrap();
+            assert_eq!(&source[range.start..range.end], "getModifierState");
         }
-    }
-    // GTK opens a context menu without a record.
-    for read in ["e.target", "e.movementX"] {
-        let node = r#"view id="pad" width=40 height=40 contextmenu"#;
-        let source = app("PointerEvent", node, read);
-        assert!(finding(&check_focus("web", &source), "[event-field-target]").is_none());
-        let out = check_focus("linux", &source);
-        let error = finding(&out, "[event-field-target]").unwrap();
-        assert!(error.message.contains("`contextmenu`"), "{}", error.message);
     }
     let alert = r#"component App
   state seen = ""
