@@ -341,7 +341,6 @@ struct Accum<'a> {
     faded: HashMap<u32, Arc<Faded>>,
     /// The nodes so far that cast a shadow of all that they show.
     casts: HashMap<u32, Vec<Cast>>,
-    empty_text: Option<u32>,
     #[cfg(exact_tier2_text)]
     bad_glyphs: Option<(u32, &'static str)>,
 }
@@ -497,12 +496,6 @@ impl Accum<'_> {
         let (x, y) = (within.place.0 + item.node.x, within.place.1 + item.node.y);
         let rectangle = (x, y, item.node.width, item.node.height);
         let heading = s.row::<Heading>(node).map(|(r, _)| *r);
-        if !kind.drawn_by_role()
-            && text.as_ref().is_some_and(|t| !t.is_empty())
-            && (rectangle.2 <= 0. || rectangle.3 <= 0.)
-        {
-            self.empty_text.get_or_insert(node);
-        }
         let glyphs = self.glyphs(s, node);
         let inks = (glyphs.as_ref()).map_or_else(Vec::new, |lines| inks(s, node, lines));
         let picture = picture(s, node).map(Figure::Picture);
@@ -1040,6 +1033,16 @@ fn face_text(s: &Snapshot, node: u32, out: &mut Option<String>) {
 pub fn read(s: &Snapshot) -> Result<Read, String> {
     let accessibility = read_accessibility(s)?;
     let read = read_part(s, Part::default())?;
+    let unplaced = |it: &&Drawing| {
+        it.drawn_by_role.is_none()
+            && it.text.as_ref().is_some_and(|text| !text.is_empty())
+            && (it.rectangle.2 <= 0. || it.rectangle.3 <= 0.)
+    };
+    if let Some(Drawing { node, .. }) = read.display.iter().find(unplaced) {
+        return Err(format!(
+            "text node {node} has an empty frame; publish text placement before drawing it"
+        ));
+    }
     Ok(Read {
         accessibility,
         ..read
@@ -1048,7 +1051,7 @@ pub fn read(s: &Snapshot) -> Result<Read, String> {
 
 /// Reads what one part of the scene draws, without the accessibility tree. Places are those in the
 /// whole scene. A top that another entry of the navigation covers is read too, because its view can
-/// show it.
+/// show it. A text may be without a place, as the title is that a navigation bar shows.
 pub fn read_part(s: &Snapshot, part: Part) -> Result<Read, String> {
     applied(s)?;
     let mut acc = Accum {
@@ -1077,11 +1080,6 @@ pub fn read_part(s: &Snapshot, part: Part) -> Result<Read, String> {
     if let Some((node, why)) = acc.bad_glyphs {
         return Err(format!(
             "text node {node} has unreadable glyph lines: {why}"
-        ));
-    }
-    if let Some(node) = acc.empty_text {
-        return Err(format!(
-            "text node {node} has an empty frame; publish text placement before drawing it"
         ));
     }
     Ok(Read {

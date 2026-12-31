@@ -240,7 +240,7 @@ pub use theme::packages::{banded as package_band_line, unband as package_unband}
 pub use theme::retained::DesignScan;
 pub use theme::rows;
 pub use warnings::described::undescribed;
-pub use warnings::{visits::walks_visits, warnings, MAX_WARNINGS};
+pub use warnings::{unshown_app, visits::walks_visits, warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
 use contract_types::{Ref, Scope, Ty, Types};
@@ -1362,8 +1362,8 @@ impl<'a> Lowerer<'a> {
         self.swap_inside(&mut inside);
         let mut next = 0;
         let depth = self.inherited_styles.len();
-        if let Some(size) = step.control_size {
-            self.inherited_styles.push(vec![*size]);
+        if !step.carried.is_empty() {
+            self.inherited_styles.push(step.carried);
         }
         for (nodes, scope) in fieldset::parts(&step.children, scope, step.group.as_deref()) {
             self.nodes_ordered(

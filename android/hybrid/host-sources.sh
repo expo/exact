@@ -258,6 +258,7 @@ for f in "$host_dir"/*.kt; do
         "$has_colour_roles:ExactDynamicPaletteStub.kt" \
         "$has_clipboard:ExactClipboardWriterStub.kt" \
         "$has_hit_slop:geometry/HitSlop.kt" \
+        "$has_animation_start:keyframes/AnimationStart.kt" \
         "$has_keyframes:keyframes/Keyframes.kt" \
         "$has_list_transitions:transforms/ListTransitions.kt" \
         "$has_box_lists:transforms/BoxLists.kt" \

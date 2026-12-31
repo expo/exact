@@ -338,17 +338,17 @@ pub(super) fn window(
     };
     let services = api::providers::WindowServices::select(plan, collection.is_some(), script);
     let uses = services.uses;
-    if root.join("app.ibc").exists()
-        || exact_static_web::rust_snapshot::package(root)
-            .map_err(|e| e.detail)?
-            .is_some()
-    {
+    let package = exact_static_web::rust_snapshot::package(root).map_err(|e| e.detail)?;
+    services.check(plan, false)?;
+    if collection.is_none() && package.is_some() {
+        return describe(map, plan, dev, release, package.as_deref(), app_code);
+    }
+    if root.join("app.ibc").exists() || package.is_some() {
         return Err(format!("To use {uses} on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.").into());
     }
     if !contract::kept_secret_names(root).is_empty() {
         return Err(format!("To use {uses} on Linux, omit kept secrets.").into());
     }
-    services.check(plan, false)?;
     let module = if script {
         let native = app_code.map_or(&[][..], |c| c.owned.as_slice());
         let direct =
@@ -1016,7 +1016,7 @@ pub(super) fn camera(root: &Path, plan: &Plan, app: &api::App) -> Result<bool, S
 }
 
 /// The features of the presenter's services, and the lockfile that fits them.
-fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
+pub(super) fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
     use api::Transport;
     let (extra, lock) = match api::transport(app, plan) {
         Transport::Offline => ("desktop", "Provider.lock"),
@@ -1032,17 +1032,15 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
         if api::module_commands(app, plan) && api::opens_browser(plan) {
             features.push_str(r#"", "web-links"#);
         }
-        return (features, row.lock.to_owned());
-    }
-    if script {
+        lock = row.lock.to_owned();
+    } else if script {
         // app.ts takes no HTTP source beside a package, so its lockfile needs no transport.
         features.push_str(r#"", "script"#);
         if api::opens_browser(plan) {
             features.push_str(r#"", "web-links"#);
         }
         return (features, "script-Provider.lock".into());
-    }
-    if api::module_commands(app, plan) {
+    } else if api::module_commands(app, plan) {
         features.push_str(r#"", "commands"#);
         lock = format!("commands-{lock}");
         if api::opens_browser(plan) {
@@ -1061,6 +1059,14 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
                 lock = format!("{name}-{lock}");
             }
         }
+    }
+    if exact_core_plan::native_tables::plan_uses_transfers(plan) {
+        features.push_str(r#"", "transfers"#);
+        lock = format!("transfers-{lock}");
+    }
+    if api::clock(app, plan) {
+        features.push_str(r#"", "wall-clock"#);
+        lock = format!("clock-{lock}");
     }
     (features, lock)
 }
