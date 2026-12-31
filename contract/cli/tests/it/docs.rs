@@ -1026,3 +1026,76 @@ fn no_host_refuses_a_command_that_the_guide_gives_it() {
     }
     assert!(read > 40, "only {read} commands were read");
 }
+
+/// The app in `page` that contains `holds`.
+fn guide_app(page: &str, holds: &str) -> String {
+    let mut apps = blocks_of(|doc| doc.ends_with(page)).into_iter();
+    let app = apps.find(|block| block.is_app() && block.body.contains(holds));
+    app.unwrap_or_else(|| panic!("{page} shows no app with {holds}"))
+        .body
+}
+
+fn boot_guide(source: &str) -> crate::exact_runner::Runner {
+    use crate::exact_runner::{Kernel, Runner};
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+    Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap()
+}
+
+/// The one request that is out.
+fn request(app: &mut crate::exact_runner::Runner) -> crate::exact_runner::PendingRequest {
+    let mut out = app.take_requests();
+    assert_eq!(out.len(), 1, "one request");
+    out.remove(0)
+}
+
+fn reply(status: u16, body: &str) -> crate::exact_runner::Outcome {
+    crate::exact_runner::Outcome::Response(crate::exact_runner::Response {
+        status,
+        headers: vec![],
+        body: body.into(),
+    })
+}
+
+/// What `last` holds for the next person after a write answers late.
+fn after_a_late_answer(source: &str) -> String {
+    use exact_plan::Value;
+    let mut app = boot_guide(source);
+    app.act("signIn", vec![Value::str("t1")]).unwrap();
+    app.act("save", vec![Value::str("Kit's note")]).unwrap();
+    let saving = request(&mut app).ticket;
+    app.act("signOut", vec![]).unwrap();
+    app.act("signIn", vec![Value::str("t2")]).unwrap();
+    app.fulfill(saving, reply(200, r#"{"text":"Kit's note"}"#))
+        .unwrap();
+    app.slot("last").unwrap().as_str().unwrap().to_owned()
+}
+
+#[test]
+fn the_sign_out_guide_drops_the_answer_of_the_person_who_left() {
+    let app = guide_app("sign-in.md", "saved = none");
+    assert_eq!(after_a_late_answer(&app), "");
+    // Without the line that the guide names, the next person has the text.
+    let forgets = app.replace("    saved = none\n", "");
+    assert_eq!(after_a_late_answer(&forgets), "Kit's note");
+    // `none` does not stop a queue, as the guide says.
+    let queue = app.replace("shape Saved\n", "shape Saved queue\n");
+    assert_eq!(after_a_late_answer(&queue), "Kit's note");
+    // The key of a parallel mutation tells whose answer it is.
+    let parallel = [
+        ("shape Saved\n", "shape Saved parallel\n"),
+        (
+            "notes.save(token, text)",
+            "notes.save(token, text) key=token",
+        ),
+        (
+            "landed(reply: Saved):\n    last = reply.text",
+            "landed(reply: Saved, by: string):\n    if by == token:\n      last = reply.text",
+        ),
+        ("    saved = none\n", ""),
+    ];
+    let parallel = parallel.iter().fold(app, |app, (from, to)| {
+        assert!(app.contains(from), "{from}");
+        app.replace(from, to)
+    });
+    assert_eq!(after_a_late_answer(&parallel), "");
+}
