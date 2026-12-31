@@ -80,7 +80,8 @@ function drawAtom(span,run){
   span.setAttribute('data-exact-atom',kind.name);
   span.setAttribute('role',kind.role??'button');
   if(aria&&kind.role!=='none')span.setAttribute('aria-label',aria);
-  if(title)span.title=title;
+  if(title)span.title=title;/*icons{*/
+  if(run[6][1])span.dataset.exactIcon=run[6][1];/*}else{*//*}icons*/
   if(dir)span.dir=dir;
   span.style.color=/*theme{*/atomColor(color)/*}else{*/color/*}theme*/;
   span.style.backgroundColor=/*theme{*/atomColor(background)/*}else{*/background/*}theme*/;

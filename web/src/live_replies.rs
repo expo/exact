@@ -74,6 +74,7 @@ pub(crate) struct Replies {
     pub field_press: bool,
     /// The texts that draw atoms.
     pub atom_texts: BTreeSet<usize>,
+    pub(crate) icons: BTreeSet<String>,
     pub markdown_editor: bool,
     pub sites: BTreeSet<usize>,
     reader_inputs: HashSet<Code>,
@@ -157,15 +158,49 @@ impl Replies {
         Ok(dom)
     }
 
-    pub fn style(&self, css: &mut String) {
-        // A `div` takes the box and the scrolling that browsers give a `textarea`.
-        css.push_if(self.fonts, FONTS);
+    pub fn atom_style(&self, plan: &Plan, icons: &BTreeSet<String>, css: &mut String) {
+        // Only names the app supplies can select artwork. Runtime data never enters CSS.
+        for icon in icons {
+            if icon.contains(['"', '\\', '<', '>']) || icon.contains(char::is_control) {
+                continue;
+            }
+            let paint = if let Ok(symbol) = props::symbol(plan, icon) {
+                format!("background:currentColor;mask:{}", symbol.atom_mask())
+            } else {
+                let url = if let Some((name, suffix)) = crate::assets::local_asset(icon) {
+                    if suffix.contains(char::is_whitespace) {
+                        continue;
+                    }
+                    let Some(path) = plan.facts.asset_urls.get(name) else {
+                        continue;
+                    };
+                    let root = crate::embed_build::root(plan);
+                    format!("{root}{}{suffix}", crate::assets::encoded_path(path))
+                } else if icon.starts_with("https://")
+                    && !icon.contains(char::is_whitespace)
+                    && props::image_url(icon).is_ok()
+                    && url::Url::parse(icon).is_ok()
+                {
+                    icon.clone()
+                } else {
+                    continue;
+                };
+                format!(r#"background:url("{url}") center/contain no-repeat"#)
+            };
+            let selector = format!(r#"[data-exact-atom][data-exact-icon="{icon}"]"#);
+            css.push_str(&format!("{selector}{{display:inline-block;white-space:pre!important}}{selector}::before{{content:'';display:inline-block;width:1cap;height:1cap;margin-inline-end:.25em;{paint}}}"));
+        }
         // The label wraps with the words around it.
         css.push_if(!self.atom_texts.is_empty(), "[data-exact-atom]{border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent);-webkit-box-decoration-break:clone;box-decoration-break:clone}");
         css.push_if(
             !self.atom_texts.is_empty() || self.field_press,
             "[data-exact-atom-press]{cursor:pointer}",
         );
+    }
+    pub fn style(&self, plan: &Plan, icons: &BTreeSet<String>, css: &mut String) {
+        self.atom_style(plan, icons, css);
+        // A `div` takes the box and the scrolling that browsers give a `textarea`.
+        css.push_if(self.fonts, FONTS);
         css.push_if(self.atoms, "[data-exact-editor] [data-exact-atom]{display:inline-block;white-space:pre;border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent)}");
         css.push_if(self.handles(), "@media (any-hover:hover){:where([data-exact-block-handles][contenteditable=plaintext-only]){\
             box-sizing:border-box;padding-inline-start:28px;--exact-padding-inline-start:28px;\
@@ -239,6 +274,9 @@ impl Replies {
         self.handle_sites.retain(shown);
         self.markdown_editor &= areas(PropId::Markup);
         self.atoms &= areas(PropId::Atoms);
+        if !self.icons.is_empty() {
+            self.icons = crate::assets::atom_icons(page);
+        }
         self.editor = self.markdown_editor || self.atoms;
         self.fonts &= (0..page.nodes.len()).any(|i| crate::decorations::change_letters(page, i));
         self.styled &= self.editor;
@@ -627,7 +665,8 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
             .any(|&site| crate::markup::preview_paragraph(plan, site));
         let read = replies.reads_atoms();
         let formats = replies.formats(plan);
-        let mapped = preview && !formats;
+        let icons = !replies.icons.is_empty();
+        let mapped = (preview || read && icons) && !formats;
         let module: &'static [u8] = if replies.editor {
             let select = |source: &str| select_template(source, "atoms", replies.atoms);
             if replies.styled || replies.upgrades() {
@@ -696,11 +735,14 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         }
         // The sections of `theme` lie inside those of `atoms`, which lie inside the others.
         let reader = select_template(include_str!("live_markdown.js"), "theme", themed);
+        let reader = select_template(&reader, "iconRange", mapped);
+        let reader = select_template(&reader, "icons", read && icons);
         let reader = select_template(&reader, "atoms", read);
         let reader = select_template(&reader, "editor", formats);
         let reader = select_template(&reader, "preview", preview);
         let reader = select_template(&reader, "mapped", mapped);
-        let reader = select_template(&reader, "ranges", mapped || formats);
+        let reader = select_template(&reader, "offsets", mapped || formats);
+        let reader = select_template(&reader, "ranges", preview || formats);
         let reader = select_template(&reader, "dev", development);
         let reader = select_template(&reader, "file", replies.files.is_some());
         let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -718,6 +760,7 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         }
         if replies.atoms {
             let atoms = select_template(include_str!("atoms.js"), "theme", themed);
+            let atoms = select_template(&atoms, "icons", icons);
             js.push_str(&select_template(&atoms, "press", replies.field_press));
         }
     }

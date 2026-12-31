@@ -421,7 +421,6 @@ fn an_app_with_collections_and_a_sign_in_can_take_shares() {
         .any(|e| e.key.as_deref() == Some("share_target")));
 }
 
-/// A share arrives at a route, and a collection outside an account has no routes.
 #[test]
 fn a_collection_outside_an_account_takes_no_shares() {
     let app = tempfile::tempdir().unwrap();
@@ -451,19 +450,21 @@ component App:
         "share_target": {"action": "/", "params": {"text": "text"}},
     });
     fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
-    // `exact check ios` and the build refuse the collection at its declaration, with one text.
     let contract::PortCompiled::Collection(compiled) =
         contract::compile_path_ported(&source).unwrap()
     else {
         panic!("expected collections")
     };
-    let checked = origin::admit_ios_collection(&source, compiled)
-        .err()
-        .unwrap();
+    let (plan, _) = origin::admit_ios_collection(&source, compiled).unwrap();
+    let checked =
+        crate::admit::check_ios_product(&plan, app.path(), true, false, true, false).unwrap_err();
     let built = prepare_simulator(&source);
-    assert_eq!(checked.to_string(), built.to_string());
-    assert!(built.to_string().contains("app.contract:6:1"), "{built}");
-    assert!(built.to_string().contains("does not support `routes`"));
+    assert_eq!(checked.len(), 1, "{checked:?}");
+    assert_eq!(checked[0].message, built.to_string());
+    assert!(
+        built.to_string().contains("collections outside an account"),
+        "{built}"
+    );
 }
 
 #[test]

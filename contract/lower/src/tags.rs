@@ -551,6 +551,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "message" => Handler("message"),
         "contextmenu" => Handler("contextmenu"),
         "dblclick" => Handler("dblclick"),
+        "pointerdowncapture" => Handler("pointerdowncapture"),
         "pointerdown" => Handler("pointerdown"), // LLP 1005 §Events, DOM's own
         "pointerup" => Handler("pointerup"),
         "pointercancel" => Handler("pointercancel"),

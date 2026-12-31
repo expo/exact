@@ -164,7 +164,7 @@ impl<B: Copy> Declarations<B> {
             entry.start = chunk.len() as u32;
             for &(field, binding) in &self.scratch {
                 let body = lower(binding).inspect_err(|_| chunk.truncate(entry.start as usize))?;
-                entry.stored += u32::from(!field.unsets_on_refusal());
+                entry.stored += u32::from(!field.in_row_header());
                 chunk.push(FieldEntry {
                     field,
                     binding,

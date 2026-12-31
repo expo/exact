@@ -189,6 +189,7 @@ pub(super) fn script(
             }
             let ops = active::walk(plan, vec![binding.expr]);
             if !unique(site)
+                || ops.iter().any(|op| crate::expr::can_refuse(plan, op))
                 || super::uses_router_value(plan, &ops)
                 || ops.iter().any(|op| {
                     reads_frame(op)

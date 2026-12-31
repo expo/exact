@@ -353,6 +353,8 @@ open class ExactActivity : SourcePictureActivity() {
             },
             onLocalScroll = { syncOverlays(scrolled = true) },
         )
+        // The uniform renderer has its first page later then, and the pictures no sooner (LLP 1240.003 D3.6).
+        if (!UNIFORM && isPrimaryWindow && !isRootedWindow) images.expect()
         if (TRACK_OVERFLOW) scene.trackScrollMotion { node ->
             val canvas = canvasOf(node)
             canvas.personScrolls(node.id) != null || canvas.movingScroll == node.id

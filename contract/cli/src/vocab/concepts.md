@@ -373,7 +373,7 @@ component App
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
   route's `header`, with `navigationBack="back"` on the root.
 - A deep link (`protocol_handlers` in app.json, `contract vocab app-json`) arrives at `navigate`.
-  In a session, open or deliver one directly (e.g. `exact open ios /p/sample%3A%2F%2Fp%2Fabc`, or
+  In a session, open or deliver one directly (e.g. `exact open ios '/p?url=sample%3A%2F%2Fp%2Fabc'`, or
   `type <root> sample://p/abc` against the `navigate=` root node in an authored test; a path such
   as `/recipe/Ramen` works on every host).
 

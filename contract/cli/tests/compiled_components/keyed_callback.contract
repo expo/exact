@@ -1,0 +1,28 @@
+type Draft = { tags: string[], title: string? }
+
+component App:
+  state k = "a"
+  state log = ""
+  action switch:
+    k = "b"
+  action record(id: string, items: string[], note: string?, draft: Draft, mode: enum<"save", "reset">):
+    log = `${log}${id} ${items.length} ${note ?? "-"} ${draft.tags.length} ${draft.title ?? "-"} ${mode}`
+  view:
+    column:
+      button "Switch" press=switch testId="switch"
+      text log testId="log"
+      let label = `${k}!`
+      Panel(done=record(label, [], none, Draft(tags=[], title=none), "reset")) key=k
+
+component Panel(done: action()):
+  view:
+    Child(onDone=done)
+
+component Child(onDone: action()):
+  state frame = 0
+  task arm when true:
+    after(100, act)
+  action act:
+    onDone()
+  view:
+    view display="none"
