@@ -5766,6 +5766,7 @@ component App:
 `pages=` on route `…` produces `…`, which collides with a declared `redirect`
 `pages=` on route `…` produces `…`, which collides with a page of route `…`
 `pages=` on route `…` produces `…`, which collides with literal route `…`
+… Remove this page from … or declare … first.
 ```
 
 ### `route-pages-duplicate`
