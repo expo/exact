@@ -240,10 +240,17 @@ impl PhoneCheck {
         let k1 = secrets::keys::make("enclave_key", &opts).await?;
         let k2 = secrets::keys::make("peer_key", &opts).await?;
         let sig = secrets::keys::sign("enclave_key", b"exact-phone-challenge", &opts).await?;
-        let s1 = secrets::keys::agree("enclave_key", &k2.public_key, &opts).await?;
-        let s2 = secrets::keys::agree("peer_key", &k1.public_key, &opts).await?;
+        // Android offers key agreement with a hardware key from version 12.
+        let ecdh = match secrets::keys::agree("enclave_key", &k2.public_key, &opts).await {
+            Ok(s1) => {
+                let s2 = secrets::keys::agree("peer_key", &k1.public_key, &opts).await?;
+                (s1 == s2 && s1.len() == 32).to_string()
+            }
+            Err(e) if e.code == "E_UNSUPPORTED" => "needs Android 12".into(),
+            Err(e) => return Err(e),
+        };
         let elapsed_ms = t0.elapsed().as_millis();
-        let agree_ok = k1.public_key.len() == 65 && !sig.is_empty() && s1 == s2 && s1.len() == 32;
+        let agree_ok = k1.public_key.len() == 65 && !sig.is_empty() && ecdh != "false";
         secrets::keys::delete("enclave_key", &opts).await?;
         secrets::keys::delete("peer_key", &opts).await?;
         if !agree_ok {
@@ -252,7 +259,7 @@ impl PhoneCheck {
         ok(
             "HARDWARE KEYS OK",
             format!(
-                "hw={} strongbox={} | pub={}B sig={}B | ecdh_match=true | elapsed={elapsed_ms}ms",
+                "hw={} strongbox={} | pub={}B sig={}B | ecdh_match={ecdh} | elapsed={elapsed_ms}ms",
                 k1.hardware_backed,
                 k1.strong_box,
                 k1.public_key.len(),
