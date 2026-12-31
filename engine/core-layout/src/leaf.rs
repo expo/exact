@@ -43,6 +43,12 @@ pub(crate) fn has_custom_caption_style(style: &ComputedStyle) -> bool {
     if style.text.face.numeric & 6 != 0 {
         return true;
     }
+    // Layout reads these only with UIKit's button metrics; a test asks without them.
+    let written = if cfg!(exact_button_metrics) {
+        ComputedStyle::authored
+    } else {
+        ComputedStyle::written
+    };
     [
         P::FONT_SIZE,
         P::WEIGHT,
@@ -56,7 +62,7 @@ pub(crate) fn has_custom_caption_style(style: &ComputedStyle) -> bool {
         P::TEXT_ALIGN,
     ]
     .iter()
-    .any(|&p| style.written(p))
+    .any(|&p| written(style, p))
 }
 
 #[test]
