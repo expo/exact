@@ -697,6 +697,7 @@ pub struct CoreArchivePlan {
     pub mac_type_select: bool,
     /// A toolbar or a grid is one Tab stop and takes the arrow keys.
     pub mac_key_groups: bool,
+    pub mac_alert_quit: bool,
     pub mac_first_click: bool,
     /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
     pub mac_swipes: bool,
@@ -1145,6 +1146,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_save, "exact_mac_save"),
         (mac && plan.mac_meter, "exact_mac_meter"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (mac && plan.mac_alert_quit, "exact_mac_alert_quit"),
         (mac && plan.mac_first_click, "exact_mac_first_click"),
         (!mac && plan.uikit.control_focus, "exact_control_focus"),
         (mac && plan.mac_key_groups, "exact_mac_key_groups"),

@@ -1208,7 +1208,7 @@ impl<C: Sources> Display<C> {
         #[cfg(all(windows, feature = "uniform"))]
         let prepare = {
             let fonts = calls.fonts().cloned();
-            move |engine: &mut _| uniform::measure(engine, fonts)
+            move |engine: &mut _| uniform::prepare(engine, fonts)
         };
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();

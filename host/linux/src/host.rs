@@ -1199,6 +1199,18 @@ impl<
         self.navigation.hidden.contains(&node)
     }
 
+    /// The tops of what the page itself does not show: dialogs, popovers, other pages and tabs, and buttons that
+    /// the system shows.
+    pub fn apart(&self) -> Vec<u32> {
+        let nodes = self.companion.nodes.iter().filter(|(&node, meta)| {
+            // The button of a menu has the facts of a popover too, and belongs to the page.
+            meta.popover.is_some() && self.companion.menu_root(node)
+                || meta.semantic_tag.as_deref() == Some("dialog")
+                || self.hides(node)
+        });
+        nodes.map(|(&node, _)| node).collect()
+    }
+
     pub(crate) fn inert(&self, node: u32) -> bool {
         self.navigation.covered(&self.snapshot, node)
             || self.navigation.inert(&self.snapshot, &self.companion, node)

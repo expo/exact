@@ -1159,9 +1159,9 @@ impl Native for Labels {
     }
 
     #[cfg(all(windows, feature = "uniform"))]
-    fn delegate_scoped(&mut self, id: u32, kind: Kind, _: Rect, palette: Palette) -> bool {
+    fn delegate_scoped(&mut self, _: u32, kind: Kind, _: Rect, palette: Palette) -> bool {
         let uniform = self.uniform.as_mut();
-        uniform.is_some_and(|uniform| uniform.draws(id, kind, palette))
+        uniform.is_some_and(|uniform| uniform.draws(kind, palette))
     }
 
     #[cfg(all(windows, feature = "uniform"))]

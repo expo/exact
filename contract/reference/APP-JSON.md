@@ -184,7 +184,7 @@ The app's log names each of these after `The uniform renderer leaves this out:`.
 - **On Android:** the course of a `transition` of `stroke-dashoffset` in an `svg`. The dashes change at once.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
 - **On Windows:** the course of a `transition` of `color` or `border-color` that a state such as `:hover` sets.
-- **On Linux:** an `image`'s `placeholder` stand-in, and the blur of a `backgroundMaterial`. The box has a translucent colour instead, except with `"progressive-blur"`, which shows nothing.
+- **On Linux:** an `image`'s `placeholder` stand-in.
 - **On Android:** the blur of a `backgroundMaterial` other than `"progressive-blur"`. The box has the translucent colour that the default renderer gives it on most devices.
 
 ## System integration
