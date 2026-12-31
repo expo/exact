@@ -23,7 +23,9 @@ const PAGE: &str = r##"component App:
       text "العربية 日本語 text" color="#0f766e" font-size=40
       column height=900 flex-shrink=0
       button aria-label="Last" press=flip appearance="none" width=77 height=33 flex-shrink=0 background-color="#0f766e"
-      button aria-label="End" appearance="none" width=70 height=40 flex-shrink=0 background-color="#101010"
+      button aria-label="End" appearance="none" width=70 height=40 flex-shrink=0 background-color="#101010" popovertarget="menu"
+      column id="menu" popover="auto" role="menu" aria-label="Menu" width=90 height=30:
+        text "Item"
       dialog id="ask" aria-label="Question" width=200 height=100:
         column width="100%" height="100%" background-color="#e0f7ff":
           button aria-label="Inside" press=flip appearance="none" width=60 height=30 margin=10 background-color="#1c7a3c"
@@ -180,6 +182,7 @@ fn the_picture_is_where_the_widgets_are() {
         let page = scroller(&last).unwrap().vadjustment();
         page.set_value(page.upper());
         shows(&window, LAST, TEAL).await;
+        shows(&window, (70, 40), [16; 3]).await;
 
         // A press changes the page, which is then drawn again where it is.
         last.activate();

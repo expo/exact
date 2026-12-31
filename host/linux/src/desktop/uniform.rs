@@ -1,6 +1,8 @@
 //! The page as the uniform renderer draws it, behind the window's own controls (LLP 1172.023.007 D18).
 use super::*;
-use exact_core_engine::{CoreEngine, ImageNodeRow, ReorderPart};
+use exact_core_engine::{
+    CoreEngine, ImageNodeRow, ReorderPart, TerminalCompanion, TerminalNodeMeta,
+};
 use exact_uniform_linux as uniform;
 use gtk4::{gdk::prelude::*, ScrolledWindow};
 use std::{collections::HashSet, sync::Arc, time::Duration};
@@ -99,10 +101,7 @@ impl Painter {
     /// The page, the `dialog` and the popovers that are open, and the boxes that move.
     pub fn read(
         &mut self,
-        (scene, companion): (
-            &exact_scene::Snapshot,
-            &exact_core_engine::TerminalCompanion,
-        ),
+        (scene, companion): (&exact_scene::Snapshot, &TerminalCompanion),
         (controls, reorder, dialog): (&[Control], &HashMap<u32, ReorderPart>, Option<u32>),
         rows: &[ImageNodeRow],
         cache: &raster::Cache,
@@ -131,9 +130,13 @@ impl Painter {
             true => Scheme::Dark,
             false => Scheme::Light,
         };
-        let layer = |meta: &exact_core_engine::TerminalNodeMeta| {
-            meta.popover.is_some() || meta.semantic_tag.as_deref() == Some("dialog")
+        // One with a target is the button that opens it.
+        let pops = |meta: &TerminalNodeMeta| {
+            let popover = meta.popover.as_ref();
+            popover.is_some_and(|popover| popover.target.is_none())
         };
+        let layer =
+            |meta: &TerminalNodeMeta| pops(meta) || meta.semantic_tag.as_deref() == Some("dialog");
         let layers = companion.nodes.iter().filter(|(_, meta)| layer(meta));
         let layers: Vec<u32> = layers.map(|(node, _)| *node).collect();
         let links = controls.iter().filter(|c| !text::links(c).is_empty());
@@ -145,11 +148,10 @@ impl Painter {
             of: &colours(scene, companion, palette),
             all: companion.has_colour_scopes(),
         };
-        let pops = |c: &&Control| {
-            let popover = c.meta.popover.as_ref();
-            popover.is_some_and(|popover| popover.target.is_none())
-        };
-        let popovers = controls.iter().filter(pops).map(|c| c.target.node);
+        let popovers = controls
+            .iter()
+            .filter(|c| pops(&c.meta))
+            .map(|c| c.target.node);
         let over: Vec<u32> = dialog.into_iter().chain(popovers).collect();
         let looks = looks(scene, (companion, controls), (palette, colours));
         let page = (scene, companion);
@@ -198,7 +200,7 @@ fn colours<'a>(
 /// what the player can give another colour.
 fn looks(
     scene: &exact_scene::Snapshot,
-    (companion, controls): (&exact_core_engine::TerminalCompanion, &[Control]),
+    (companion, controls): (&TerminalCompanion, &[Control]),
     (palette, colours): (crate::paint::Palette, Colours),
 ) -> Vec<Look> {
     let held = companion.nodes.iter();
