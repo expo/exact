@@ -65,6 +65,8 @@ pub(crate) fn shared_constants<'a>(
 }
 
 const FLAG_FACTORY: &str = "(k,$slot)=>";
+/// With fewer uses, a page with the shared handler is larger once compressed.
+const FLAG_USES: usize = 16;
 
 impl ViewFunctions {
     // Quoted JS strings escape NUL, so only a marked argument can delimit a literal.
@@ -79,16 +81,24 @@ impl ViewFunctions {
             return;
         }
         // A flag factory has a slot at each use. Count the factory alone so
-        // a handler used once stays inline with its original slot.
+        // a handler with few uses stays inline with its original slot.
         fn flag(part: &str) -> Option<(&str, &str)> {
             part.strip_prefix('@')?.split_once(':')
         }
-        let literals = self
-            .bodies
-            .iter()
-            .chain([&*view])
-            .flat_map(|body| body.split('\0').skip(1).step_by(2))
-            .map(|part| flag(part).map_or(part, |(_, factory)| factory));
+        let parts = || {
+            self.bodies
+                .iter()
+                .chain([&*view])
+                .flat_map(|body| body.split('\0').skip(1).step_by(2))
+        };
+        let mut uses = BTreeMap::new();
+        for (_, factory) in parts().filter_map(flag) {
+            *uses.entry(factory).or_insert(0) += 1;
+        }
+        let literals = parts().filter_map(|part| match flag(part) {
+            Some((_, factory)) => (uses[factory] >= FLAG_USES).then_some(factory),
+            None => Some(part),
+        });
         let (declarations, names) = shared_constants(literals, "j", self.bodies.len());
         for body in self.bodies.iter_mut().chain([view]) {
             if body.contains('\0') {
