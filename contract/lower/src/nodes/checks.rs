@@ -157,11 +157,7 @@ impl Lowerer<'_> {
             }
         }
         search::check_header(tag, parent_tag, expanded)?;
-        search::check_placement(
-            tag,
-            self.in_header || (self.in_bottom_toolbar && parent_tag == Some("row")),
-            expanded,
-        )?;
+        search::check_placement(tag, self.in_header, self.bottom_toolbar_parent, expanded)?;
         if let Some(attr) = expanded.iter().find(|a| a.name == "toolbarPlacement") {
             let mut words = Vec::new();
             crate::values::string_leaves(&attr.value, &mut words);

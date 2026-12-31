@@ -376,22 +376,19 @@ fn check_toolbar_placement(device: &mut Simulator, source: &str, button: bool) -
         assert_eq!(state["searchToolIndex"], 1, "{state}");
         assert_eq!(state["searchActive"], false, "{state}");
         let [filter, add] = [0, 2].map(|i| &state["toolFrames"][i]);
-        if !button {
-            let field = &state["searchField"];
-            assert!(
-                frame(filter, 0) + frame(filter, 2) <= frame(field, 0),
-                "{state}"
-            );
-            assert!(
-                frame(field, 0) + frame(field, 2) <= frame(add, 0),
-                "{state}"
-            );
-            assert!(
-                frame(field, 1) > 600.,
-                "the field left the bottom toolbar: {state}"
-            );
-        }
-        for action in [filter, add] {
+        assert_eq!(state["refusal"], "");
+        // UIKit gives the placement item a zero frame. The mounted search field
+        // supplies the bounds even when it shows only the magnifying glass.
+        let field = &state["searchField"];
+        assert!(
+            frame(filter, 0) + frame(filter, 2) <= frame(field, 0),
+            "{state}"
+        );
+        assert!(
+            frame(field, 0) + frame(field, 2) <= frame(add, 0),
+            "{state}"
+        );
+        for action in [filter, field, add] {
             assert!(
                 frame(action, 1) > 600. && frame(action, 2) > 0.,
                 "an action is missing from the bottom toolbar: {state}"
