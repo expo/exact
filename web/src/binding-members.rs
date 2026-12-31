@@ -71,11 +71,11 @@ pub(super) fn visit_inputs(
         }
     }
     for dep in &mut deps.values {
-        // A count or an empty test follows the reply of its list.
-        let list = [true, false]
-            .into_iter()
-            .find_map(|presence| dep.strip_suffix(crate::derive::count_field(presence)));
-        if let Some(names) = excluded.get(list.unwrap_or(dep)) {
+        // A count and any comparison on it follow the reply of the list.
+        let input = dep
+            .split_once("?.length")
+            .map_or(dep.as_str(), |(list, _)| list);
+        if let Some(names) = excluded.get(input) {
             // Replace can change the name while keeping the visit's key.
             let guard = names
                 .iter()
