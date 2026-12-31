@@ -341,3 +341,78 @@ component App:
         );
     }
 }
+
+#[test]
+fn translation_edit_matches_a_full_dev_publication() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(include_str!(
+        "../../apps/web-fixture/texts/app.contract"
+    ));
+    request.development = true;
+    let tags = [
+        "en", "de", "fr", "es", "it", "pt", "ru", "ja", "ko", "nl", "da", "sv", "pl", "el", "tr",
+        "fi",
+    ];
+    let strings = request.app.canonicalize().unwrap().join("strings");
+    fs::create_dir(&strings).unwrap();
+    let save = |tag: &str, word: &str| {
+        let mut table = serde_json::json!({"count":format!("{{n}} {tag}"),"add":word});
+        for i in 0..998 {
+            table[format!("label{i}")] = format!("{tag} label {i}").into();
+        }
+        fs::write(
+            strings.join(format!("{tag}.json")),
+            serde_json::to_vec(&table).unwrap(),
+        )
+        .unwrap();
+    };
+    for tag in tags {
+        save(tag, tag);
+    }
+    let mut session = crate::DevSession::default();
+    let mut fast = 0;
+    for i in 0..6 {
+        save("ru", &format!("More {i}"));
+        let old = request.out.clone();
+        request.out = old.with_file_name(format!("site{i}"));
+        let start = std::time::Instant::now();
+        if session
+            .publish_translation(&old, &request.out, &strings.join("ru.json"))
+            .is_some()
+        {
+            fast += 1;
+        } else {
+            let result = session.build_observed(&request).0;
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        }
+        eprintln!("save {i} {:?}", start.elapsed());
+    }
+    assert_eq!(fast, 5);
+    assert_eq!(session.publication_work(), (1, 1));
+    let edited = request.out.clone();
+    request.out = edited.with_file_name("fresh");
+    let result = crate::build_unmeasured(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    fn files(dir: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut all = std::collections::BTreeMap::new();
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            if entry.path().is_dir() {
+                for (name, bytes) in files(&entry.path()) {
+                    all.insert(
+                        std::path::PathBuf::from(entry.file_name()).join(name),
+                        bytes,
+                    );
+                }
+            } else {
+                all.insert(entry.file_name().into(), fs::read(entry.path()).unwrap());
+            }
+        }
+        all
+    }
+    let actual = files(&edited);
+    let expected = files(&request.out);
+    assert!(actual.keys().eq(expected.keys()));
+    for (name, bytes) in expected {
+        assert!(actual[&name] == bytes, "{} differs", name.display());
+    }
+}

@@ -430,6 +430,34 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     }
     js.push('}');
     js.push_if(plan.facts.development, "if(!globalThis.exactSessionCold){");
+    if plan.facts.development && files(plan) && loads(plan) {
+        let i = slot.unwrap();
+        js.push_str(&format!(r#"
+const refreshing=new Map();
+async function refreshTexts({{detail:l}}){{
+  if(!Object.hasOwn($texts,l))return;
+  refreshing.delete(l);
+  if(l!==s{i}){{
+    delete $texts[l];
+    if(l===$wanted)await $textsSelect();
+    return;
+  }}
+  const request=fetch('/exact-texts/'+l+'.json',{{cache:'no-store'}});
+  refreshing.set(l,request);
+  try{{
+    const response=await request;
+    if(!response.ok)throw Error(response.status);
+    const table=await response.json();
+    if(refreshing.get(l)!==request||hidden||!r.isConnected)return;
+    $texts[l]=table;
+    if(s{i}===l)turn(()=>write({i},l));
+  }}catch(error){{console.error('Exact texts did not load',l,error)}}
+  finally{{if(refreshing.get(l)===request)refreshing.delete(l)}}
+}}
+addEventListener('exact-texts',refreshTexts);
+r.addEventListener('exact-retire',()=>removeEventListener('exact-texts',refreshTexts),{{once:true}});
+"#));
+    }
     js.push_str(FIRST_SELECT);
     js.push_str(concat!(
         "addEventListener('languagechange',$textsSelect);",

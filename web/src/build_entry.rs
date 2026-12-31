@@ -94,11 +94,42 @@ impl DevSession {
         self.cache.app_code.builds()
     }
 
+    /// Publish into a new generation when the watcher reports exactly one changed input.
+    /// The caller supplies the site of the last successful observed build.
+    pub fn publish_translation(
+        &mut self,
+        old: &Path,
+        out: &Path,
+        path: &Path,
+    ) -> Option<(String, Vec<PathBuf>)> {
+        if std::env::var_os("EXACT_EMIT_PLAN").is_some() {
+            return None;
+        }
+        let mut edit = self.cache.site.translation.take()?;
+        let tag = edit.publish(old, out, path, &self.cache.assets)?;
+        let paths = edit.paths.clone();
+        self.cache.site.translation = Some(edit);
+        Some((tag, paths))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publication_work(&self) -> (usize, usize) {
+        (self.cache.site.compilations, self.cache.site.projections)
+    }
+
     /// Report the actual lookups of this generation even when publication fails.
     pub fn build_observed(&mut self, options: &Build) -> (Envelope, Vec<PathBuf>) {
-        self.compiler.observe_source_paths(|session| {
+        self.cache.site.translation = None;
+        let result = self.compiler.observe_source_paths(|session| {
             build_cached(options, session, Measure::RawOnly, Some(&mut self.cache))
-        })
+        });
+        if result.0.exit_code != 0 {
+            self.cache.site.translation = None;
+        }
+        if let Some(edit) = &mut self.cache.site.translation {
+            edit.paths.clone_from(&result.1);
+        }
+        result
     }
 }
 
@@ -425,6 +456,10 @@ pub(super) fn compile_publication_warned(
     let development = census.development;
     #[cfg(test)]
     let development = development || census.seed_release_omissions;
+    #[cfg(test)]
+    if let Some(cache) = &mut census.dev_site {
+        cache.compilations += 1;
+    }
     let mut lowered_warnings = Vec::new();
     let source = match session.or(census.compile_session.as_mut()) {
         Some(session) => session.compile_path_mapped_with_omissions_and_warnings(
@@ -473,3 +508,43 @@ pub(super) fn compile_publication_warned(
 #[cfg(test)]
 #[path = "build_entry_tests.rs"]
 mod tests;
+
+pub(crate) enum OpenStage {
+    Admit,
+    Routes,
+    Project(usize, usize),
+    Assemble,
+    Publish,
+}
+
+impl OpenStage {
+    pub(crate) fn report(
+        self,
+        options: &Build,
+        census: &census::Census,
+    ) -> Result<(), Box<exact_diag::Diagnostic>> {
+        // The opening host owns the directory containing its publication.
+        let Some(dir) = options.out.parent().filter(|_| census.session_selection) else {
+            return Ok(());
+        };
+        let progress;
+        let name = match self {
+            Self::Admit => "admit web plan",
+            Self::Routes => "select routes",
+            Self::Project(index, total) => {
+                progress = format!("project document {index} of {total}");
+                &progress
+            }
+            Self::Assemble => "assemble documents",
+            Self::Publish => "publish",
+        };
+        exact_session_host::stage::advance(dir, name).map_err(|why| {
+            crate::diagnostic::refusal(
+                crate::diagnostic::IO,
+                why,
+                "Check the web session directory",
+            )
+            .into()
+        })
+    }
+}

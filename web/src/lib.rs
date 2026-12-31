@@ -101,6 +101,7 @@ mod orientation_lock;
 mod outbound;
 pub(crate) mod output;
 mod output_measure;
+mod translation_edit;
 pub use output_measure::CheckJobs;
 mod page_data;
 pub use output_measure::{report_largest_page, Measure};
@@ -197,36 +198,7 @@ pub struct Build {
     pub fragment: Option<String>,
 }
 
-enum OpenStage {
-    Admit,
-    Routes,
-    Project(usize, usize),
-    Assemble,
-    Publish,
-}
-
-impl OpenStage {
-    fn report(self, options: &Build, census: &census::Census) -> Result<(), Box<Diagnostic>> {
-        // The opening host owns the directory containing its publication.
-        let Some(dir) = options.out.parent().filter(|_| census.session_selection) else {
-            return Ok(());
-        };
-        let progress;
-        let name = match self {
-            Self::Admit => "admit web plan",
-            Self::Routes => "select routes",
-            Self::Project(index, total) => {
-                progress = format!("project document {index} of {total}");
-                &progress
-            }
-            Self::Assemble => "assemble documents",
-            Self::Publish => "publish",
-        };
-        exact_session_host::stage::advance(dir, name).map_err(|why| {
-            diagnostic::refusal(diagnostic::IO, why, "Check the web session directory").into()
-        })
-    }
-}
+use build_entry::OpenStage;
 
 #[derive(Default)]
 pub(crate) struct Prepared {
@@ -763,15 +735,7 @@ fn prepare_inner(
                 diagnostic
             },
         );
-    let mut digest = Sha256::new();
-    digest.update(b"exact-static-web-v1\0");
-    for (name, bytes) in &inputs {
-        digest.update((name.len() as u64).to_le_bytes());
-        digest.update(name);
-        digest.update((bytes.len() as u64).to_le_bytes());
-        digest.update(bytes);
-    }
-    assets::fingerprint(&mut digest, &collected.fingerprints, &inputs);
+    let mut digest = translation_edit::digest(&inputs, &collected.fingerprints);
     if let Some(wasm) = &app_data_wasm_sha256 {
         digest.update(b"exact-app-data-wasm\0");
         digest.update(wasm.as_bytes());
@@ -790,6 +754,21 @@ fn prepare_inner(
     }
     digest.update(options.fragment.as_deref().unwrap_or("").as_bytes());
     let hash = format!("{:x}", digest.finalize());
+    if let Some(cache) = &mut census.dev_site {
+        cache.translation = (standalone
+            && texts::files(&plan)
+            && snapshot.is_none()
+            && delivery_canonical.is_none()
+            && app_data_wasm_sha256.is_none()
+            && !compiled_text
+                .keys()
+                .any(|path| path.starts_with(app.join("strings")))
+            && module_inputs
+                .iter()
+                .all(|name| !name.starts_with("strings/"))
+            && !sdui::publish::plan_uses_sdui(&plan))
+        .then(|| translation_edit::Edit::new(app, &inputs, &plan));
+    }
     // Every document follows from these inputs, so a save of app.ts alone needs no projection.
     let module = module.filter(|_| {
         standalone
@@ -869,6 +848,10 @@ fn prepare_inner(
     }
     plan.router_cache = Some(router_cache.for_publication(router_key));
     let comparing = timed();
+    #[cfg(test)]
+    if let Some(cache) = &mut census.dev_site {
+        cache.projections += 1;
+    }
     census.plan(&plan);
     let enumerated_urls = static_pages::enumerated_urls(&plan)?;
     let receipt = recording
