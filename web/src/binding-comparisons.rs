@@ -155,13 +155,22 @@ pub(super) fn row_choices(
 pub(super) fn derived_label<'a>(
     plan: &'a Plan,
     id: u32,
+    kind: Version,
     ops: &mut std::iter::Peekable<impl Iterator<Item = exact_plan::bytecode::Instruction>>,
 ) -> Option<&'a str> {
+    let derive = &plan.derives[id as usize];
+    // A visit guard recognizes only the whole value of a resource's derive.
+    if kind == Version::Resource
+        || matches!(kind, Version::Visit { .. })
+            && crate::derive::effects(plan, derive.body).resource
+    {
+        return None;
+    }
     let text = ops.next_if(|i| i.op == Opcode::Str)?;
     let label = plan.str(exact_plan::StrId(text.args[0] as u32));
     (!label.is_empty()
         && matches!(ops.peek()?.op, Opcode::Eq | Opcode::Ne)
-        && plan.type_(plan.derives[id as usize].ty).kind == exact_plan::TypeKind::String
+        && plan.type_(derive.ty).kind == exact_plan::TypeKind::String
         && crate::derive::validates(plan, id))
     .then_some(label)
 }

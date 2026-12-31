@@ -665,8 +665,8 @@ fn version_inputs(
                 }
                 // A single label test needs only the result of the comparison.
                 // A second label or a direct read keeps the full value.
-                if kind != Version::Resource && !callback && count.is_none() {
-                    if let Some(label) = comparisons::derived_label(plan, id, &mut ops) {
+                if !callback && count.is_none() {
+                    if let Some(label) = comparisons::derived_label(plan, id, kind, &mut ops) {
                         if *labels.entry(id).or_insert(label) == label {
                             continue;
                         }
@@ -901,10 +901,7 @@ fn version_inputs(
     Ok(VersionInputs { values, router })
 }
 
-pub(crate) fn node_inputs<'a>(
-    plan: &'a Plan<'_>,
-    site: NodesId,
-) -> impl Iterator<Item = Code> + 'a {
+pub(crate) fn node_inputs<'a>(plan: &'a Plan, site: NodesId) -> impl Iterator<Item = Code> + 'a {
     binding_inputs(plan, site).chain(other_inputs(plan, site))
 }
 

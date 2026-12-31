@@ -22,8 +22,12 @@ fn item_label(plan: &Plan, site: exact_plan::NodesId, scope: &Scope, deps: &[Str
         || scope.root_text
         || !scope.uses_route_frames(plan)
         || scope.shift() != 0
-        // Only an enclosing loop supplies another row whose edits can be skipped.
-        || scope.frame_region(1).is_none_or(|outer| plan.region(outer).kind != exact_plan::RegionKind::Each)
+        // Only an outer loop supplies another row whose edits can be skipped.
+        || (0..2).any(|depth| {
+            scope
+                .frame_region(depth)
+                .is_none_or(|id| plan.region(id).kind != exact_plan::RegionKind::Each)
+        })
         || plan.facts.test_hooks
         || node.handlers.len != 0
         || crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some()
