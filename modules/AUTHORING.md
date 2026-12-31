@@ -123,6 +123,7 @@ Then read the part you need:
 - [Test a Swift provider](#test-a-swift-provider) through its generated adapter on a Mac.
 - [Build for a phone](#build-for-a-phone): preview builds and development signing.
 - [Build a widget](#build-a-widget): a native view with props and events.
+- [Stop the camera while the view is hidden](#stop-the-camera-while-the-view-is-hidden): what a view does when its tab is left.
 - [Ask for access](#ask-for-access): grants, permission prompts and location.
 - [Open a link in the app](#open-a-link-in-the-app): declare a route for a custom link.
 - [Rebuild after a native edit](#rebuild-after-a-native-edit): what a build can reuse.
@@ -260,7 +261,8 @@ call fails or the user declines.
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   On Android, approve `android.permission.CAMERA` in `android.permissions`.
-  On the web use HTTPS or localhost. Removing the view stops the live feed.
+  On the web use HTTPS or localhost. The live feed stops while another tab or
+  page hides the view and when you remove it. Under a sheet it goes on, except on the web.
 - To review a still in the view, give it an `id` and listen for `phase`.
   With `id="finder"`, call `camera-preview.shutter(target="finder")` from a
   button when the phase is `"live"`. The view releases the camera and reports
@@ -5920,6 +5922,98 @@ final class Card: ExactModule, ExactHatchProvider {
 }
 ```
 
+### Stop the camera while the view is hidden
+
+When a person selects another tab or opens a page over this one, the views of
+the page stay mounted with their state. Exact calls `destroy()` only when it
+removes a view, so a camera, a sensor or a socket keeps running until your view
+stops it. On the web, an `if` on a hidden page also keeps its last value, so a
+guard around the view does not remove it. `exact test` reads only the page
+that shows. Each platform tells the view itself.
+
+**Web.** The hidden page is `inert`. `start` and `stop` are your own methods.
+
+```js
+class Camera {
+  constructor({ element }) {
+    this.element = element
+    this.covers = new MutationObserver(this.sync)
+    this.covers.observe(document, { subtree: true, attributeFilter: ["inert", "hidden"] })
+    document.addEventListener("visibilitychange", this.sync)
+    this.sync()
+  }
+  sync = () => {
+    const shown = !document.hidden && !this.element.closest("[inert],[hidden]")
+    if (shown === this.shown) return
+    this.shown = shown
+    if (shown) this.start()
+    else this.stop()
+  }
+  setProps() {}
+  destroy() {
+    this.covers.disconnect()
+    document.removeEventListener("visibilitychange", this.sync)
+    this.stop()
+  }
+}
+```
+
+The view can be hidden or removed while `getUserMedia` waits for an answer. When
+the stream arrives, stop its tracks if `stop` has run since the request. To stop
+when the view scrolls away too, add an `IntersectionObserver`. The installed
+[`camera`](#install-a-device-module) module does both.
+
+**Android.** Override
+[`onVisibilityAggregated`](https://developer.android.com/reference/android/view/View#onVisibilityAggregated(boolean))
+in the view that your `ExactNativeInstance` returns. Android calls it for the
+page and for the window, so it also covers a person who leaves the app.
+
+```kotlin
+override val view = object : TextureView(context) {
+    override fun onVisibilityAggregated(visible: Boolean) {
+        super.onVisibilityAggregated(visible)
+        if (visible) start() else stop()
+    }
+}
+```
+
+**iOS.** UIKit takes the hidden page out of its window. Override
+[`didMoveToWindow`](https://developer.apple.com/documentation/uikit/uiview/didmovetowindow())
+in the view that your instance returns. It can come more than once during a
+transition, so let `start` and `stop` do nothing when there is nothing to change.
+
+```swift
+override func didMoveToWindow() {
+  super.didMoveToWindow()
+  if window == nil { stop() } else { start() }
+}
+```
+
+**macOS.** AppKit hides the page and calls
+[`viewDidHide`](https://developer.apple.com/documentation/appkit/nsview/viewdidhide())
+and `viewDidUnhide`. A view that is made on a hidden page gets neither, so ask
+when it joins the window too. Do not set `isHidden` on that view yourself:
+AppKit then skips the calls for its page.
+
+```swift
+override func viewDidMoveToWindow() { sync() }
+override func viewDidHide() { sync() }
+override func viewDidUnhide() { sync() }
+
+private func sync() {
+  if window == nil || isHiddenOrHasHiddenAncestor { stop() } else { start() }
+}
+```
+
+A sheet or a dialog leaves the page behind it in sight, so no call comes. On the
+web, a route that opens as a sheet does make the page behind it `inert`.
+
+A sound or a recording that should go on in another tab needs none of this.
+Start it from an operation of the module rather than from a view.
+
+The views `barcode-scanner`, `Viewfinder` and the installed `camera-preview`
+stop and start their camera in this way.
+
 ### Put the AirPlay button beside a player
 
 On iPhone, put an [AVRoutePickerView](https://developer.apple.com/documentation/avkit/avroutepickerview)
@@ -7321,9 +7415,8 @@ hosting controller and availability observer.
     #endif
 ```
 
-If a router keeps the camera screen mounted, set `active` to false
-when leaving it. In a recorder, mount the accessory on the existing
-camera view so both use one session.
+The camera stops while another page or tab hides this screen. In a recorder,
+mount the accessory on the existing camera view so both use one session.
 
 If the camera cannot start, the preview and its availability label stay
 hidden. To check the prompt in the simulator without a camera, temporarily
@@ -7420,7 +7513,7 @@ leave out Canvas drawers in `data/`. For `surfaces` or `worlds` on iOS or
 macOS, build from an Exact checkout.
 
 On Linux, use `scheduleLocal` with the same grant in an app that meets its
-[Linux requirements](PACKAGES.md#exactnotifications). [Windows](../docs/site/pages/platforms/windows.md#show-a-reminder)
+[Linux requirements](PACKAGES.md#exactnotifications). [Windows](https://exact.expo.dev/docs/platforms/windows#show-a-reminder)
 needs the same grant. `exact check` refuses a set time on both.
 
 On iOS and macOS, your own provider can instead request authorization directly
