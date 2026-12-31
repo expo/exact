@@ -13,8 +13,8 @@ use crate::{
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
-use exact_painted::{APART, Part, Read};
-use exact_scene::{KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform};
+use exact_painted::{APART, Part, Read, movers};
+use exact_scene::{Kind, Placed, Revision, Snapshot};
 use exact_uniform::{
     Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
     QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
@@ -897,12 +897,8 @@ impl View {
 
     /// Gives a surface of its own to each box that moves, and to no other. Whether that changed any.
     fn split(&mut self) -> bool {
-        let moved = self.scene.rows::<Transform>().values();
-        let animated = self.scene.rows::<KeyframeAnim>().values();
         let hosts = self.roots.values().flatten().map(|moved| moved.node);
-        let mut parts: QuickSet<u32> = moved
-            .map(|(row, _)| row.node)
-            .chain(animated.map(|(row, _)| row.node))
+        let mut parts: QuickSet<u32> = movers(&self.scene)
             .chain(hosts)
             .chain(self.views.iter().copied())
             .collect();

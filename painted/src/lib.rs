@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 mod inset;
 mod line_inks;
+#[cfg(exact_native)]
+mod moves;
 mod over;
 
 use exact_scene::{
@@ -11,6 +13,10 @@ use exact_scene::{
 use inset::{has_insets, inset};
 use line_inks::line_inks;
 pub use line_inks::LineInk;
+#[cfg(exact_native)]
+use moves::moved;
+#[cfg(exact_native)]
+pub use moves::{movers, stays};
 use std::{collections::HashMap, fmt::Write, sync::Arc};
 
 pub type Frame = (f32, f32, f32, f32);
@@ -819,22 +825,6 @@ fn native_effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
     ]
     .into_iter()
     .find_map(|(shown, what)| shown.then_some(what))
-}
-
-/// Whether the row of a box that stays in its place says only how its corners curve.
-#[cfg(exact_native)]
-pub fn stays(row: &exact_scene::Transform) -> bool {
-    row.continuous != 0 && row.touch_action == 0 && row.transitions == 0 && !moved(row)
-}
-
-/// Whether a box is elsewhere than the layout puts it. The row of one that is not says how it goes there.
-#[cfg(exact_native)]
-fn moved(row: &exact_scene::Transform) -> bool {
-    let by = [row.tx, row.ty, row.tx_pct, row.ty_pct, row.tz, row.angle];
-    let moved = by != [0.; 6] || [row.scale, row.scale_y] != [1.; 2];
-    #[cfg(exact_box_transforms)]
-    let moved = moved || row.has_list != 0;
-    moved
 }
 
 /// What a box shows of its `backgroundMaterial` where no view has it: a colour that lets what is behind it
