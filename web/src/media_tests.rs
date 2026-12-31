@@ -33,7 +33,9 @@ fn video_hashes_local_assets_and_wires_controlled_playback_runtime() {
     .unwrap();
     let out = temp.path().join("site");
     let html = crate::tests::publish(&app, &out);
-    assert!(html.contains("<video"), "{html}");
+    assert_eq!(html.matches("<video").count(), 1);
+    assert!(!html.contains("exact-video"));
+    assert!(!html.contains("mediaJumps"));
     assert!(!html.contains("requestPictureInPicture"));
     assert!(!html.contains("pictureInPictureElement"));
     assert!(!html.contains("mediaSession"));
@@ -108,6 +110,29 @@ fn a_player_keeps_the_files_of_its_sources() {
         assert_eq!(page.contains("lastElementChild"), several);
         assert_eq!(page.contains("replaceChildren()"), several);
         assert_eq!(page.contains("new MutationObserver("), several);
+    }
+    let moving = "      video \"assets/a.webm\" endTime=(other ? 2 : 1)";
+    for (name, view, jumps) in [
+        ("moving", format!("{moving}\n"), true),
+        (
+            "floating",
+            format!("{moving} enterpictureinpicture=swap\n"),
+            false,
+        ),
+        (
+            "fixed",
+            "      video \"assets/a.webm\" startTime=1 endTime=2\n".into(),
+            false,
+        ),
+        (
+            "choice",
+            "      video endTime=(other ? 2 : 1):\n        source \"assets/a.webm\"\n".into(),
+            false,
+        ),
+    ] {
+        let html = page(name, &view);
+        assert_eq!(html.contains("<exact-video"), jumps, "{name}");
+        assert_eq!(html.contains("mediaJumps"), jumps, "{name}");
     }
 }
 

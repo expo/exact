@@ -5,6 +5,7 @@ use exact_plan::{EventKind, NodesRow, Opcode};
 
 pub(crate) const SVG: &str = "http://www.w3.org/2000/svg";
 pub(crate) const HTML: &str = "http://www.w3.org/1999/xhtml";
+pub(crate) const CUTS: &str = "exact-video";
 const SELECT_ROLE: &str = "combobox";
 pub(crate) const FILE_INPUT: &str =
     "file inputs need picker and file-record delivery; use an app web module with pickFiles";
@@ -47,6 +48,9 @@ pub(crate) fn default_css(kind: NodeType, tag: &str, explicit_overflow: bool) ->
         (NodeType::View, _) if tag == "legend" => "padding:0;",
         (NodeType::List | NodeType::ScrollView, false) => "overflow-y:auto;",
         (NodeType::Canvas, _) => crate::drawing::WRAPPER,
+        (NodeType::Video, _) if tag == CUTS => {
+            "display:inline-block;object-fit:contain;overflow:clip;"
+        }
         _ => "",
     }
 }
@@ -867,6 +871,9 @@ pub(crate) fn plan_element_in(
         && crate::plan::first_style(plan, node, exact_kernel_style::StyleId::TintColor).is_some()
     {
         return Err(super::props::RASTER_TINT.into());
+    }
+    if crate::media::jumps(plan, node) {
+        return Ok((CUTS.into(), HTML));
     }
     if crate::preview::managed(plan, node) {
         return Ok(("exact-preview".into(), HTML));

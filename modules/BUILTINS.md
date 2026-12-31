@@ -1426,7 +1426,8 @@ component App:
 `startTime` and `endTime` play one part of a video on the web, in a
 standalone iOS, Mac or Android app, and in a Linux or
 [Windows app](../docs/site/pages/platforms/windows.md#play-part-of-a-video).
-A character can keep all its moves in one file and go from one to the next.
+A character can keep all its moves in one file. In this example the
+character waits in a loop. Press Wave to skip ahead to the wave at 5 seconds.
 
 ```contract
 component App:
@@ -1438,19 +1439,30 @@ component App:
     to = 2.5
     repeats = true
   action wave:
-    from = 2.5
-    to = 5
+    from = 5
+    to = 244 / 30
     repeats = false
   view:
     column:
-      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle
+      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle width=320 height=180
       button "Wave" press=wave
 ```
 
-The wave starts when the idle part ends. `ended` fires then, and the
-action sets the idle part as the next one, so the character never stops.
+The wave starts when the idle part ends. The first `ended` calls `idle`
+while the wave plays, so the character goes back to waiting after the wave.
+At 30 frames per second, the last idle frame is 74. The wave runs from
+frame 150 through frame 243.
 
-Both are positions in the file, in seconds. The part starts with the
+On the web, set the next part early. For one file the browser can load
+its first picture while the current part plays. For an HTTPS URL, serve
+the file with byte ranges and put a key frame at each start. If the
+picture is ready, the player switches without seeking at the join.
+A late change or a slow download can still leave the last picture on
+screen. A video with `source` children or picture-in-picture events,
+and a page with picture-in-picture commands, use the same player for
+both parts and seek at a jump.
+
+`startTime` and `endTime` are positions in the file, in seconds. The part starts with the
 picture that the file shows at `startTime` and ends with the last one
 before `endTime`. Without `startTime` the part starts with the file, and
 without `endTime` it ends with it. Do not add `controls`, because they

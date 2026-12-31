@@ -174,7 +174,9 @@ pub(super) fn open(
     } else {
         node.node_type
     };
-    let (tag, namespace) = if crate::preview::managed(plan, &authored) {
+    let (tag, namespace) = if crate::media::jumps(plan, &authored) {
+        (nodes::CUTS, nodes::HTML)
+    } else if crate::preview::managed(plan, &authored) {
         ("exact-preview", nodes::HTML)
     } else if kind == NodeType::Image
         && node
@@ -500,6 +502,7 @@ pub(super) fn open(
         .filter(|_| node.props.str(PropId::NavigationKey).is_none())
         .map(|key| (PropId::NavigationKey, key));
     let mut opening = String::new();
+    let mut video_attrs = String::new();
     for (id, value) in node.props.iter().chain(implied) {
         let key = format!("property {}:{}", site.0, id.name());
         census.want(key.clone());
@@ -711,12 +714,26 @@ pub(super) fn open(
                         attrs.push_str(&attribute()?);
                     }
                 }
+                PropId::Src
+                | PropId::Poster
+                | PropId::Muted
+                | PropId::Preload
+                | PropId::Crossorigin
+                | PropId::Disableremoteplayback
+                | PropId::Playsinline
+                    if tag == nodes::CUTS =>
+                {
+                    let attr = attribute()?;
+                    video_attrs.push_str(&attr);
+                    attrs.push_str(&attr);
+                }
                 // The page's script starts a video that plays one part of its file, since the
                 // browser would start it at the beginning of the file.
                 PropId::Autoplay
-                    if [PropId::StartTime, PropId::EndTime]
-                        .iter()
-                        .any(|id| node.props.contains(*id)) => {}
+                    if tag != nodes::CUTS
+                        && [PropId::StartTime, PropId::EndTime]
+                            .iter()
+                            .any(|id| node.props.contains(*id)) => {}
                 PropId::Type if pressable => {}
                 PropId::Type
                     if node.node_type == NodeType::Control
@@ -879,6 +896,10 @@ pub(super) fn open(
     page.html.push_str(&row_id);
     let attributes_end = page.html.len();
     page.html.push('>');
+    if tag == nodes::CUTS {
+        // The browser can load or play the first element before the page takes over.
+        page.html.push_str(&format!(r#"<template shadowrootmode="open"><div><video{video_attrs} style="width:100%;height:100%;object-fit:inherit;object-position:inherit"></video></div></template>"#));
+    }
     if let Some(href) = region_link.filter(|_| collect_links) {
         record_region_link(&mut page.region_links, &href);
     }

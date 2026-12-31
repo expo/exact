@@ -24,6 +24,7 @@ pub(crate) struct Media {
     metadata: bool,
     /// A video plays one part of its file.
     parts: bool,
+    jumps: bool,
     /// A player names several files in `source` children.
     listed: bool,
     /// A player can go on in a hidden page.
@@ -43,6 +44,7 @@ impl Media {
             media.parts |= [PropId::StartTime, PropId::EndTime]
                 .iter()
                 .any(|id| props::has_prop(plan, site, *id));
+            media.jumps |= jumps(plan, &node);
             media.listed |= sources(plan, site, &node).next().is_some();
             media.sounds |=
                 playback && props::direct(plan, site, PropId::SemanticTag) == Some("audio");
@@ -50,12 +52,7 @@ impl Media {
                 || props::has_prop(plan, site, PropId::AudiovisualBackgroundPlaybackPolicy);
             for event in plan.events(&node) {
                 media.rate_events |= event == EventKind::Ratechange;
-                if matches!(
-                    event,
-                    EventKind::Enterpictureinpicture
-                        | EventKind::Leavepictureinpicture
-                        | EventKind::Pictureinpictureerror
-                ) {
+                if picture_event(event) {
                     if !url_video(plan, site, &node) {
                         census.refuse(
                             format!("node:{site}"),
@@ -73,6 +70,28 @@ impl Media {
     pub(crate) fn enabled(&self) -> bool {
         self.enabled
     }
+}
+
+fn picture_event(event: EventKind) -> bool {
+    matches!(
+        event,
+        EventKind::Enterpictureinpicture
+            | EventKind::Leavepictureinpicture
+            | EventKind::Pictureinpictureerror
+    )
+}
+
+/// A floating window and a browser that chooses between source children both need
+/// the same native element throughout playback.
+pub(crate) fn jumps(plan: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::Video as u8
+        && first_prop(plan, node, PropId::Src).is_some()
+        && [PropId::StartTime, PropId::EndTime].iter().any(|id| {
+            first_prop(plan, node, *id)
+                .is_some_and(|b| !crate::bindings::settled(plan, b.expr, node.arm))
+        })
+        && !crate::commands::selected(plan).picture
+        && !plan.events(node).any(picture_event)
 }
 
 pub(crate) fn url_video(plan: &Plan, site: usize, node: &NodesRow) -> bool {
@@ -550,6 +569,7 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let source = crate::routes::select_template(&source, "media.loads", early.loads());
     let media = &plan.facts.media;
     let source = crate::routes::select_template(&source, "media.rate", media.rate_events);
+    let source = crate::routes::select_template(&source, "media.jump", media.jumps);
     let source = crate::routes::select_template(&source, "media.part", media.parts);
     let sounds = pick(media.sounds, "el.localName==='audio'||");
     let source = crate::routes::select_template(&source, "media.listed", media.listed);

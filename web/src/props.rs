@@ -1,4 +1,5 @@
 //! Static and live attribute rows share their element scope and value printer.
+use super::nodes;
 pub(crate) use super::nodes::Target;
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
@@ -52,7 +53,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
     let named = |name, tags| Attribute(name, Printer::String, Target::Svg(tags));
     let svg = |tags| named(id.name(), tags);
     let cell = Target::Html(&["th", "td"]);
-    let media = Target::Html(&["video", "audio"]);
+    let media = Target::Html(&["video", "audio", nodes::CUTS]);
+    let video = Target::Html(&["video", nodes::CUTS]);
     match id {
         P::Id => Attribute("id", Printer::String, Target::Any),
         P::TestId => Attribute("data-testid", Printer::String, Target::Any),
@@ -259,13 +261,13 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::TimeFormat => Attribute("data-exact-time", Printer::String, Target::Html(&["time"])),
         P::Dataset => Elsewhere("declared data words project to individual HTML attributes"),
         P::NativeId | P::Sandbox => NotYet("this element or compound value needs its browser cases"),
-        P::Src => Attribute("src", Printer::Media, Target::Html(&["video", "audio", "source"])),
-        P::Poster => Attribute("poster", Printer::Image, Target::Html(&["video"])),
+        P::Src => Attribute("src", Printer::Media, Target::Html(&["video", "audio", "source", nodes::CUTS])),
+        P::Poster => Attribute("poster", Printer::Image, video),
         P::Autoplay => Attribute("autoplay", Printer::Presence, media),
         P::Controls => Attribute("controls", Printer::Presence, media),
         P::Loop => Attribute("loop", Printer::Presence, media),
         P::Muted => Attribute("muted", Printer::Presence, media),
-        P::Playsinline => Attribute("playsinline", Printer::Presence, Target::Html(&["video"])),
+        P::Playsinline => Attribute("playsinline", Printer::Presence, video),
         P::Disablepictureinpicture => Attribute("disablepictureinpicture", Printer::Presence, media),
         P::Disableremoteplayback => Attribute("disableremoteplayback", Printer::Presence, media),
         P::Preload => Attribute("preload", Printer::String, media),
