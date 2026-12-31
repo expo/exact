@@ -405,8 +405,11 @@ pub fn tag(name: &str) -> Option<Tag> {
 pub(crate) fn paragraph(tag: &str) -> bool {
     matches!(tag, "text" | "p")
 }
-/// Whether an attribute sets style rows.
+/// Whether an attribute uses style value typing.
 pub fn style(name: &str) -> bool {
+    if name == crate::dataset::HINT_SIZE {
+        return true;
+    }
     // A state part's row (`:disabled opacity`, LLP 1121 D8) is the row it is.
     let Some((_, row)) = contract_syntax::state::state_of(name) else {
         return crate::style_names::position(name).is_some();

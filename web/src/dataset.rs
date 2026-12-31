@@ -215,9 +215,11 @@ fn hint_rules(plan: &Plan, name: &str, value: &Entry) -> Checked<()> {
         .value
         .as_ref()
         .and_then(format::text)
-        .flatten()
         .ok_or("expected a choice between hint sizes")?;
-    part_rule(plan, name, &text)
+    match text {
+        Some(text) => part_rule(plan, name, &text),
+        None => Ok(()),
+    }
 }
 
 fn attribute(plan: &Plan, name: &str, value: Entry) -> Checked<Option<String>> {

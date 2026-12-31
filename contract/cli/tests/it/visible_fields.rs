@@ -673,7 +673,7 @@ fn placeholder_size_checks_each_choice_and_resolves_length_tokens() {
     let path = dir.join("app.contract");
     std::fs::write(
         dir.join("app.forma"),
-        "forma t\n\ntheme\n  hint = 14px\n  space.md = 40px\n",
+        "forma t\n\naxes\n  mode = normal | dense\n\ntheme\n  hint = 14px\n  space.md = 40px\n  varied = 14px\n    when mode=dense: 16px\n  n = 14\n",
     )
     .unwrap();
     let errors = |value: &str| {
@@ -690,6 +690,8 @@ fn placeholder_size_checks_each_choice_and_resolves_length_tokens() {
         r#""space.md""#,
         "(on ? 14 : 16)",
         r#"(on ? "hint" : "1rem")"#,
+        r#"(on ? "hint" : 16)"#,
+        r#"(on ? 14 : "1rem")"#,
     ] {
         let found = errors(value);
         assert!(found.is_empty(), "{value}: {found:?}");
@@ -700,6 +702,8 @@ fn placeholder_size_checks_each_choice_and_resolves_length_tokens() {
         "99999999",
         r#""99999999px""#,
         r#""bad""#,
+        r#""varied""#,
+        r#""n""#,
         r#"(on ? "hint" : "bad")"#,
         "on",
     ] {
@@ -712,6 +716,30 @@ fn placeholder_size_checks_each_choice_and_resolves_length_tokens() {
         }
     }
     assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn hint_styles_check_conditions_and_allow_an_absent_class() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    std::fs::write(dir.join("app.forma"), "forma t\n\ntheme\n  hint = 14px\n").unwrap();
+    let style = |value: &str| format!("style Hint\n  ::placeholder\n    font-size={value}\n");
+    for body in ["input class=Hint", "input class=(on ? Hint : none)"] {
+        let errors = web_errors(&path, app(&style(r#""hint""#), body));
+        assert!(errors.is_empty(), "{body}: {errors:?}");
+    }
+    let errors = web_errors(&path, app(&style(r#""space.md""#), "input"));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.id == "lower-attr-value" && e.message.contains("platforms")),
+        "{errors:?}"
+    );
+    let errors = web_errors(&path, app(&style("(123 ? 14 : 16)"), "input"));
+    assert!(
+        errors.iter().any(|e| e.id == "contract-style-literal"),
+        "{errors:?}"
+    );
 }
 
 #[test]

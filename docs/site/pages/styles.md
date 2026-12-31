@@ -793,7 +793,7 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 
 On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. Use `font-size=16` to keep the hint at 16px while the entered text follows the reader’s body size. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
 
-A length token must have one value across app modes. To switch sizes while the app runs, choose between sizes on the field. This button changes only the hint.
+Use a length token with one value across app modes and platforms. A choice on the field can mix a number and a token, as in `font-size=(small ? 14 : "regular")`. If a shared style sets the hint size, `class=(small ? Compact : none)` restores the editor’s size when `small` is false. This button changes only the hint.
 
 ```contract
 theme:

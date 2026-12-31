@@ -668,6 +668,8 @@ impl Lowerer<'_> {
     // numbers and text. The browser can then use the same rules for every arm.
     fn resolve_hint_size(&self, value: &mut Expr) -> Option<()> {
         match value {
+            // An absent class leaves the hint at the editor's size.
+            Expr::None(_) => {}
             Expr::Ternary(_, yes, no, _) => {
                 self.resolve_hint_size(yes)?;
                 self.resolve_hint_size(no)?;
@@ -699,7 +701,7 @@ impl Lowerer<'_> {
             }
             (
                 "lower-attr-value",
-                r#"Set `::placeholder font-size` to a size such as 16 or "0.9rem", a length token with one value across modes, or a choice such as (compact ? 14 : 16)."#,
+                r#"Set `::placeholder font-size` to a size such as 16 or "0.9rem", a length token with one value across modes and platforms, or a choice such as (compact ? 14 : 16)."#,
             )
         };
         let error = LowerError {
