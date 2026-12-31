@@ -293,6 +293,29 @@ fn seeded_partial_painting_leaves_the_pixels_of_a_full_repaint() {
 }
 
 #[test]
+fn seeded_a_touchpad_moves_and_flings_the_page_as_gtk_does() {
+    let mut window = Window::open(CARDS, ONE);
+    let mut swipe = |pixels, time, ended| {
+        let travel = Travel {
+            pixels,
+            time,
+            ended,
+            finger: true,
+            ..Travel::default()
+        };
+        window.host.wheel(100., 150., travel);
+        window.host.offsets.values().copied().sum::<f64>()
+    };
+    let moved = [0, 10, 20].map(|time| swipe(4., time, false));
+    assert_eq!(moved, [10., 20., 30.]);
+    // A finger on the display holds the page.
+    swipe(0., 20, true);
+    assert!(window.host.fling.is_some());
+    window.host.drag(100., 150., 4., 30);
+    assert_eq!(window.host.offsets.values().copied().sum::<f64>(), 34.);
+}
+
+#[test]
 fn seeded_a_click_repaints_its_button_alone() {
     let source = CARDS.replace(
         "action like\n    liked = !liked",

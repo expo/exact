@@ -118,6 +118,16 @@ impl<
         super::displayed(&self.snapshot, node)
     }
 
+    /// Whether the page can put the focus on `node` now.
+    #[cfg(feature = "native-fields")]
+    pub fn takes_focus(&self, node: u32) -> bool {
+        let flags = self.snapshot.item(node).map_or(0, |item| item.node.flags);
+        (flags & (flag::FOCUSABLE | flag::EDITABLE) != 0 || self.text_action(node))
+            && self.enabled(node)
+            && !self.inert(node)
+            && self.displayed(node)
+    }
+
     /// A section that closes over the focus gives it to its summary, or to nothing while the
     /// summary is disabled.
     pub fn leave_closed(&mut self) {

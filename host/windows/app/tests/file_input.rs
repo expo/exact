@@ -3,8 +3,15 @@
 mod support;
 use exact_linux::folder::{Refused, MAX_FILES};
 use exact_windows::{files::Files, tree::Kind, Display, Held, Input};
+use exact_windows_api::App;
 use exact_windows_app::Standard;
-use std::{path::PathBuf, sync::mpsc, time::Duration};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::mpsc,
+    time::Duration,
+};
 use support::*;
 
 const PAGE: &str = r#"component Import:
@@ -337,4 +344,145 @@ fn a_folder_leaves_out_a_file_that_the_person_may_not_read() {
         page.host.text("log").unwrap(),
         " input b.png change b.png:image/png:1:album/b.png"
     );
+}
+
+/// An Import button for a hidden input, and what leaves the window.
+const IMPORT: &str = r#"component Import:
+  state off = false
+  state log = ""
+  action choose:
+    showPicker("docs")
+  action twice:
+    showPicker("docs")
+    showPicker("other")
+  action disable:
+    off = !off
+  action received(files: Picked[]):
+    copyText("input")
+  action failed(message: string):
+    log = log + " " + message
+    copyText(message)
+  action picked(files: Picked[]):
+    log = log + files.map(f => f.name).join("+")
+    copyText(files.map(f => f.name).join("+"))
+    openURL("https://chosen.example/")
+  action cancelled:
+    log = log + " cancel"
+    copyText("cancelled")
+  view:
+    column:
+      button "Import" press=choose aria-keyshortcuts="F6" testId="import"
+      button "Twice" press=twice testId="twice"
+      button "Disable" press=disable testId="disable"
+      input id="docs" type="file" accept=".csv" disabled=off change=picked cancel=cancelled error=failed display="none" aria-label="Document"
+      input id="other" type="file" input=received change=picked aria-label="Other"
+"#;
+
+fn import() -> (Display<Standard>, Rc<RefCell<Vec<String>>>) {
+    let app = App {
+        grants: vec!["clipboard.write".into()],
+        ..App::default()
+    };
+    let plan = contract::compile(IMPORT).unwrap();
+    let mut page = launch(Path::new("."), app, plan, None, || {});
+    let said = Rc::new(RefCell::new(Vec::new()));
+    let (copied, opened) = (said.clone(), said.clone());
+    page.host
+        .on_copy(move |text| copied.borrow_mut().push(format!("copy {text}")));
+    page.host
+        .on_browse(move |url| opened.borrow_mut().push(format!("open {url}")));
+    show(&mut page);
+    (page, said)
+}
+
+#[test]
+fn a_chosen_file_counts_as_a_press_and_cancel_does_not() {
+    let (mut page, said) = import();
+    let mut files = Files::default();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    click(&mut page, "other");
+    answer(&mut files, &mut page, |_, _, _| Ok(vec![path.clone()]));
+    assert_eq!(
+        said.take(),
+        [
+            "copy input",
+            "copy Cargo.toml",
+            "open https://chosen.example/"
+        ]
+    );
+    click(&mut page, "import");
+    answer(&mut files, &mut page, |_, _, _| Ok(vec![]));
+    assert_eq!(page.host.root_string("log"), Some("Cargo.toml cancel"));
+    assert!(said.borrow().is_empty());
+
+    click(&mut page, "import");
+    answer(&mut files, &mut page, |_, _, _| Ok(vec![path.join("gone")]));
+    assert_eq!(said.take(), ["copy copy-failed"]);
+    click(&mut page, "import");
+    answer(&mut files, &mut page, |_, _, _| {
+        Err(std::io::Error::other("dialog failed"))
+    });
+    assert_eq!(
+        page.host.root_string("log"),
+        Some("Cargo.toml cancel copy-failed copy-failed")
+    );
+    assert_eq!(said.take(), Vec::<String>::new());
+}
+
+#[test]
+fn show_picker_opens_the_dialog_of_the_input_that_it_names() {
+    let (mut page, _) = import();
+    let mut files = Files::default();
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("one.csv");
+    std::fs::write(&path, "1").unwrap();
+    click(&mut page, "import");
+    answer(&mut files, &mut page, |title, filters, multiple| {
+        assert_eq!((title, multiple), ("Document", false));
+        assert_eq!(filters, [("Matching files", "*.csv"), ("All files", "*.*")]);
+        Ok(vec![path])
+    });
+    assert_eq!(page.host.root_string("log"), Some("one.csv"));
+
+    let previous = page.host.find("twice").unwrap();
+    page.host.set_focus(Some(previous));
+    send(&mut page, Input::Stroke("F6", Held::default(), false));
+    answer(&mut files, &mut page, |_, _, _| Ok(vec![]));
+    assert_eq!(page.host.focus(), Some(previous), "a shortcut keeps focus");
+    // One press opens one dialog.
+    click(&mut page, "twice");
+    answer(&mut files, &mut page, |title, _, _| {
+        assert_eq!(title, "Document");
+        Ok(vec![])
+    });
+    show(&mut page);
+    assert!(files.take(&mut page.host).is_none());
+
+    click(&mut page, "disable");
+    click(&mut page, "import");
+    assert!(files.take(&mut page.host).is_none());
+}
+
+#[test]
+fn a_menu_choice_opens_the_dialog() {
+    let mut page = open(
+        r#"component App:
+  action choose:
+    showPicker("docs")
+  view:
+    column:
+      button "More" popovertarget="more" testId="open"
+      column id="more" popover="auto" role="menu":
+        button "Import" press=choose popovertarget="more" popovertargetaction="hide"
+      input id="docs" type="file" display="none" aria-label="Document"
+"#,
+    );
+    show(&mut page);
+    click(&mut page, "open");
+    let menu = page.popover().expect("an open menu").menu;
+    let import = menu.rows[0].as_ref().unwrap();
+    let picked = Some((import.node, import.generation));
+    page.host.close_menu(menu.serial, picked).unwrap();
+    show(&mut page);
+    answer(&mut Files::default(), &mut page, |_, _, _| Ok(vec![]));
 }
