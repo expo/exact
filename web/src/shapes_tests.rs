@@ -649,3 +649,21 @@ component App:
         .replace("set(item)", "set(item + bin)");
     assert!(emit(&indexed).contains("[k,[undefined,x]]"));
 }
+
+#[test]
+fn a_symbol_used_once_keeps_its_fields_in_its_own_record() {
+    let source = r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Change" press=flip
+      if on:
+        image "symbol:add" alt="Only"
+"#;
+    let page = document(&app(source), false);
+    let js = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(js.matches("'data-symbol':").count(), 1);
+    assert!(js.contains("attrs:{viewBox:"), "{js}");
+}
