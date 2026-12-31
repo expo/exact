@@ -216,6 +216,10 @@ name = "core_product"
 path = "tests/core_product.rs"
 
 [[test]]
+name = "failed_write"
+path = "tests/failed_write.rs"
+
+[[test]]
 name = "hot_path_parity"
 path = "tests/hot_path_parity.rs"
 
