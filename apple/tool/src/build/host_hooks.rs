@@ -85,7 +85,7 @@ impl SwiftHooks {
     pub(in crate::build) fn link_update_check(
         &self,
         plan: &exact_plan::Plan,
-        shared: bool,
+        own: &crate::build::core_product::Selected,
         header: &mut String,
         registry: &mut String,
     ) -> Result<(), String> {
@@ -95,7 +95,8 @@ impl SwiftHooks {
         // Staging runs off main. Even a deferred session can measure UIKit controls.
         header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
         let mut kinds = Vec::new();
-        if self.canvas || shared {
+        // A dynamic core links every reader. Its placeholder plan cannot select them.
+        if !own.is_dynamic_core() && (self.canvas || !own.is_core()) {
             kinds = exact_core_link::kinds(plan)?;
             kinds.extend(crate::selection::registry_kinds(plan));
         }
@@ -890,11 +891,12 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         let mut header = String::new();
         let mut registry = String::new();
         hooks
-            .link_update_check(&plan, true, &mut header, &mut registry)
+            .link_update_check(&plan, &Default::default(), &mut header, &mut registry)
             .unwrap();
         assert_eq!(header.contains("exact_apple_check_update("), session);
         assert_eq!(registry.contains("exact_apple_check_update("), session);
         assert_eq!(registry.contains("func deliveryStageRefusal("), session);
+        assert_eq!(registry.contains("node.Text"), session);
         session
     };
     let view = || SwiftHooks {
