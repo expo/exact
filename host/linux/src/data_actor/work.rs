@@ -1,15 +1,21 @@
 //! The worker of one window's actor.
-use super::{Actor, Event, Job, Network, Scope};
+use super::{Actor, Event, Job, Keep, Linked, Network, Scope, Started};
 use crate::answer::Mailbox;
 use crate::app_files::AppFiles;
 use crate::app_http::Sender;
 use crate::event_streams::socket::{leave, Message, Request, Route, Socket, Told, Why};
+#[cfg(feature = "services")]
+use crate::providers::{Packages, FROM_ACTOR};
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
 use exact_js_ibex::actor::sockets::{SocketEvent, SocketMessage, SocketRequest, MESSAGE_LIMIT};
 use exact_js_ibex::actor::{http::Fetch, ActorRead, ActorTicket};
+#[cfg(feature = "services")]
+use exact_js_ibex::{
+    actor::{ActorInstance, ActorOperation},
+    carrier::CLOSE,
+};
 use exact_js_ibex::{socket_grants, IbexActorRuntime, IbexAppCarrier};
 use exact_plan::Plan;
-use exact_service_secrets::SecretStore;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::{mpsc, Arc, Mutex, Weak};
@@ -35,22 +41,40 @@ struct Work {
     calls: BTreeMap<u64, (ActorTicket, u64)>,
     sockets: BTreeMap<u64, Socket>,
     route: Route,
+    #[cfg(feature = "services")]
+    packages: Option<Packages>,
+    /// What the module asked of packages, by the number of each request.
+    #[cfg(feature = "services")]
+    asked: BTreeMap<u64, ActorOperation>,
+    /// The instance of the module that asked.
+    #[cfg(feature = "services")]
+    asker: ActorInstance,
 }
 
-impl Actor {
-    pub(super) fn open(
+/// The realm's requests of packages belong to no call.
+#[cfg(feature = "services")]
+const REALM: u64 = 0;
+
+impl<C> Actor<C> {
+    pub(crate) fn open(
         plan: &Plan,
         module: &[u8],
         sources: Vec<String>,
         files: Arc<AppFiles>,
-        secrets: Option<Arc<dyn SecretStore>>,
+        keep: impl Keep,
         network: Network,
+        linked: Linked,
     ) -> Result<Self, String> {
         let route = network.route(&socket_grants(module).map_err(|e| e.to_string())?)?;
         let (jobs, asked) = mpsc::channel();
         let (answers, events) = mpsc::channel();
         let (ready, started) = mpsc::sync_channel(1);
-        let scope = Arc::<Scope>::default();
+        #[cfg(feature = "services")]
+        let gate = linked.clone();
+        let scope = Arc::new(Scope {
+            linked,
+            ..Scope::default()
+        });
         let mailbox = Arc::<Mutex<Weak<Mailbox>>>::default();
         let (plan, module) = (plan.clone(), module.to_owned());
         let work = (jobs.clone(), scope.clone(), mailbox.clone());
@@ -63,10 +87,7 @@ impl Actor {
                     owner: Weak::new(),
                     files: files.clone(),
                 }))?;
-                let app = match secrets {
-                    Some(store) => app.with_secret_store(store)?,
-                    None => app,
-                };
+                let app = keep(app)?;
                 let (config, mode) = (EngineConfig::default(), ExecutionMode::StatefulActor);
                 let vm = IbexActorRuntime::new(config, 0, mode, []).map_err(|e| e.to_string())?;
                 Ok((app, vm))
@@ -76,8 +97,21 @@ impl Actor {
             let Ok((app, mut vm)) = opened else { return };
             vm.enable_http();
             let (jobs, scope, mailbox) = work;
+            #[cfg(feature = "services")]
+            let app = match &gate {
+                Some(_) => app.with_local_arrays().with_local_streams(),
+                None => app,
+            };
+            #[cfg(feature = "services")]
+            let packages = gate.map(|gate| {
+                let jobs = jobs.clone();
+                let wake = Box::new(move || drop(jobs.send(Job::Replied)));
+                Packages::new(gate, FROM_ACTOR, wake)
+            });
             Work {
                 app,
+                #[cfg(feature = "services")]
+                asker: vm.instance(),
                 vm,
                 digest,
                 files,
@@ -88,6 +122,10 @@ impl Actor {
                 calls: BTreeMap::new(),
                 sockets: BTreeMap::new(),
                 route,
+                #[cfg(feature = "services")]
+                packages,
+                #[cfg(feature = "services")]
+                asked: BTreeMap::new(),
             }
             .run(&asked);
         };
@@ -110,6 +148,8 @@ impl Actor {
 impl Work {
     fn run(mut self, asked: &mpsc::Receiver<Job>) {
         loop {
+            // A press reaches what a function asks for before it first waits.
+            let mut activated = false;
             let wait = self.vm.next_timer_ms().filter(|_| !self.scope.over());
             let job = match wait.map(|ms| Duration::from_secs_f64(ms / 1000.)) {
                 Some(wait) => match asked.recv_timeout(wait) {
@@ -133,7 +173,10 @@ impl Work {
                 // The window has reset, so this belongs to the old client.
                 _ if self.scope.over() => continue,
                 None => drop(self.vm.run_timer()),
-                Some(Job::Call(call)) => self.start(call),
+                Some(Job::Call(call)) => {
+                    activated = call.activated;
+                    self.start(call);
+                }
                 Some(Job::Pull(ticket, cancel)) => {
                     self.vm.resume_read(&ticket, cancel);
                     if cancel {
@@ -152,30 +195,31 @@ impl Work {
                     }
                 }
                 Some(Job::Fetched(reply)) => self.vm.complete_fetch(reply),
+                #[cfg(feature = "services")]
+                Some(Job::Replied) => self.replied(),
             }
-            self.settle();
+            self.settle(activated);
         }
         self.vm.begin_shutdown();
     }
 
-    fn start(&mut self, call: exact_engine_api::Call<exact_core_engine::Capability>) {
-        let (id, info) = (call.capability.ticket(), call.capability.info());
+    fn start(&mut self, call: Started) {
         self.vm.bind(ActorIdentity {
-            session: info.session,
+            session: call.session,
             account_partition_epoch: 0,
             bytecode_digest: self.digest,
-            runtime_generation: info.generation,
+            runtime_generation: call.generation,
         });
         let instance = self.vm.instance();
         let started = self
             .vm
             .start_local_call(&instance, &self.app, &call.source, &call.args);
         match started {
-            Ok(ticket) => drop(self.calls.insert(ticket.id, (ticket, id))),
+            Ok(ticket) => drop(self.calls.insert(ticket.id, (ticket, call.id))),
             Err(error) => {
                 let failure = error.to_call_failure(&call.source);
                 let reply = exact_engine_api::Reply::Called(Err(failure));
-                let _ = self.answers.send(Event::Answer(id, reply));
+                let _ = self.answers.send(Event::Answer(call.id, reply));
                 self.wake();
             }
         }
@@ -189,7 +233,11 @@ impl Work {
     }
 
     /// Carry what the turn asked for, and post what it answered.
-    fn settle(&mut self) {
+    fn settle(&mut self, activated: bool) {
+        #[cfg(feature = "services")]
+        self.ask(activated);
+        #[cfg(not(feature = "services"))]
+        let _ = activated;
         while let Some(fetch) = self.vm.take_fetch() {
             if self.fetch(fetch).is_none() {
                 self.vm.retire();
@@ -219,6 +267,53 @@ impl Work {
         // After everything that can end the module, which closes its sockets.
         for (id, request) in self.vm.take_sockets() {
             self.socket(id, request);
+        }
+    }
+
+    /// Send what the module asks of packages.
+    #[cfg(feature = "services")]
+    fn ask(&mut self, activated: bool) {
+        let Some(packages) = &mut self.packages else {
+            return;
+        };
+        // A new instance numbers its requests from one again, so nothing of the old one may wait.
+        let instance = self.vm.instance();
+        if self.asker != instance {
+            self.asker = instance;
+            self.asked.clear();
+            packages.forget(REALM);
+            self.scope.cancel_packages();
+        }
+        let mut requests = Vec::new();
+        for (operation, request) in self.vm.take_requests() {
+            if request.operation != CLOSE {
+                self.asked.insert(request.id, operation);
+            }
+            requests.push(request);
+        }
+        if requests.is_empty() {
+            return;
+        }
+        let window = self.mailbox.lock().unwrap().clone();
+        let scope = &self.scope;
+        packages.ask(REALM, requests, activated, &window, |package, send| {
+            scope.ask(package, send)
+        });
+    }
+
+    #[cfg(feature = "services")]
+    fn replied(&mut self) {
+        let Some(packages) = &mut self.packages else {
+            return;
+        };
+        let replies = packages.replied();
+        let mut under_way = self.scope.packages.lock().unwrap();
+        under_way.retain(|&package| packages.awaits(package));
+        drop(under_way);
+        for reply in replies {
+            if let Some(operation) = self.asked.remove(&reply.request) {
+                self.vm.complete_reply(&operation, reply.result);
+            }
         }
     }
 

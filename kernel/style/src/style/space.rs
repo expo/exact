@@ -302,8 +302,10 @@ pub fn f32_row(
 pub enum Transform {
     /// A list of two-dimensional functions.
     Affine(crate::svg::TransformList),
-    /// A box turned about Y, optionally projected onto the screen.
+    /// A box turned about X or Y, optionally projected onto the screen.
     Tilt {
+        /// True for rotateX, false for rotateY.
+        about_x: bool,
         /// Distance in CSS pixels.
         perspective: Option<f32>,
         /// Rotation in degrees.
@@ -323,22 +325,24 @@ impl Transform {
         Self::tilt(text).or_else(|| crate::svg::TransformList::parse(text).map(Self::Affine))
     }
 
-    /// CSS Transforms 2, perspective followed by a turn about Y, or the turn alone.
+    /// CSS Transforms 2, perspective followed by a turn about X or Y, or the turn alone.
     pub fn tilt(text: &str) -> Option<Self> {
         let (name, args) = text.trim_ascii().split_once('(')?;
-        let (perspective, angle) = if name.eq_ignore_ascii_case("perspective") {
+        let (perspective, turn, angle) = if name.eq_ignore_ascii_case("perspective") {
             let (px, rest) = args.split_once(')')?;
             let distance = parse_pixel_length(px.trim_ascii())?;
             let (turn, angle) = rest.trim_ascii_start().split_once('(')?;
-            if distance < 0.0 || !turn.eq_ignore_ascii_case("rotateY") {
+            if distance < 0.0 {
                 return None;
             }
-            (Some(distance), angle)
-        } else if name.eq_ignore_ascii_case("rotateY") {
-            (None, args)
+            (Some(distance), turn, angle)
         } else {
-            return None;
+            (None, name, args)
         };
+        let about_x = turn.eq_ignore_ascii_case("rotateX");
+        if !about_x && !turn.eq_ignore_ascii_case("rotateY") {
+            return None;
+        }
         let angle = angle.strip_suffix(')')?.trim_ascii();
         if angle.contains(char::is_whitespace)
             || angle.eq_ignore_ascii_case("none")
@@ -348,6 +352,7 @@ impl Transform {
         }
         let degrees = exact_schema::rotation::angle(angle)?;
         Some(Self::Tilt {
+            about_x,
             perspective,
             degrees,
         })
@@ -359,13 +364,16 @@ impl Transform {
         match self {
             Self::Affine(list) => list.css(),
             Self::Tilt {
-                perspective: Some(px),
+                about_x,
+                perspective,
                 degrees,
-            } => format!("perspective({}px) rotateY({}deg)", n(*px), n(*degrees)),
-            Self::Tilt {
-                perspective: None,
-                degrees,
-            } => format!("rotateY({}deg)", n(*degrees)),
+            } => {
+                let turn = if *about_x { "rotateX" } else { "rotateY" };
+                match perspective {
+                    Some(px) => format!("perspective({}px) {turn}({}deg)", n(*px), n(*degrees)),
+                    None => format!("{turn}({}deg)", n(*degrees)),
+                }
+            }
         }
     }
 
@@ -381,6 +389,7 @@ impl Transform {
             Self::Tilt {
                 perspective,
                 degrees,
+                ..
             } => degrees.is_finite() && perspective.is_none_or(f32::is_finite),
         }
     }
@@ -397,6 +406,11 @@ mod tests {
             (
                 "perspective(0px) rotateY(6deg)",
                 "perspective(0px) rotateY(6deg)",
+            ),
+            ("ROTATEX(-0.25turn)", "rotateX(-90deg)"),
+            (
+                "perspective(600px) rotateX(50grad)",
+                "perspective(600px) rotateX(45deg)",
             ),
             ("rotateY(-0.25turn)", "rotateY(-90deg)"),
         ] {
@@ -417,6 +431,7 @@ mod tests {
             assert_eq!(Transform::parse(input), None);
         }
         assert!(!Transform::Tilt {
+            about_x: false,
             perspective: Some(f32::INFINITY),
             degrees: 1.0
         }

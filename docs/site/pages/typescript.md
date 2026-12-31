@@ -280,7 +280,7 @@ Name `latest` in `dataActor.sources`. The socket is the one of the web, with its
 - Without a grant for the origin, the socket fires `error` and `close`, and nothing leaves the device. The `message` of the `error` event names the grant to add.
 - Everything that discards the client closes its sockets with code 1000, and no handler runs for what arrives later. The system can close a socket while the app is suspended. Its `close` event then runs when the app returns.
 
-On iOS, macOS and Linux, each connection checks every address returned for the server name, including when you reconnect. If any address falls outside your grants, the socket fires `error` and then `close`. Read `event.message` in `onerror` for the reason. The connection uses a checked address and keeps the server name for TLS and the `Host` header.
+On iOS, macOS and Linux, each connection checks every address returned for the server name, including when you reconnect. If any address falls outside your grants, the socket fires `error` and then `close`. Read `event.message` in `onerror` for the reason. The connection uses a checked address and keeps the server name for TLS and the `Host` header. On iOS and macOS, if a connection stalls or fails, Exact [tries the next address](#what-a-function-can-use). Only the chosen connection sends the upgrade and carries subsequent messages.
 
 If the feed above runs on your local network, grant its private address as well as its name. For a feed that can move between devices on that network, use these two lines in `app.ts` instead of the single grant above.
 
@@ -380,7 +380,13 @@ sudo apt install libsecret-1-dev
 cargo install --locked --profile linux --path host/linux --features script-actor --bin exact-linux-script-actor
 ```
 
-Add `wall-clock` or another [presenter feature](platforms/linux.md#install-the-tools) to `--features` if the app needs it. Apps without `dataActor` do not use this presenter.
+An app that also has a [collection](data.md) opens in this presenter instead:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features origin,script-actor --bin exact-linux-origin-script-actor
+```
+
+Add `wall-clock` or another [presenter feature](platforms/linux.md#install-the-tools) to `--features` if the app needs it. Apps without `dataActor` use neither presenter. An app with `app.rs`, `app.c` or a package that runs Rust on Linux, such as `local/<slug>`, `@exact/clipboard` or `@exact/notifications`, needs neither, because `exact build linux` compiles its window.
 
 This app follows prices over a WebSocket and keeps a login token. Replace the two example addresses with your server.
 
@@ -459,10 +465,49 @@ component App:
 
 After a restart, the app reads the token from the keyring and connects again. The reset after `signOut` closes the socket and discards the module, so the next person starts with a new client.
 
+With this `app.contract` instead, the app also saves prices in a collection on the device:
+
+```contract
+routes nav:
+  home "/"
+
+type Mark = { id: string, price: string }
+collection marks: Mark key id origin:
+  order (id)
+
+component App:
+  state code = ""
+  resource line = price() as shape string else empty()
+  mutation entered as shape bool
+  mutation left as shape bool then finish
+  action keep:
+    write marks.add(Mark(price=line))
+  action enter:
+    send entered = signIn(code)
+  action leave:
+    send left = signOut()
+  action finish:
+    nav = reset(nav, path("home"))
+  view:
+    column(gap=8):
+      text line
+      button "Keep this price" press=keep
+      list virtualized=true height=200 estimated-item-height=24:
+        for mark in marks:
+          text mark.price height=24
+      input value=code aria-label="Code" type="password"
+      button "Sign in" press=enter
+      button "Sign out" press=leave
+```
+
+A new price can arrive while a row is saved, and the saved rows stay after a reset. Test such an app with `exact test --target linux`.
+
 - Each window has its own client. A reset, a reload in `exact dev linux` or closing the window ends it. Requests still out are cancelled, sockets close with code 1000, and late replies are dropped.
 - Each `new WebSocket` follows the [address rules of requests](#what-a-function-can-use), with `net.websocket` grants. A granted name that leads to a private address also needs a grant for that address or `net.websocket local-network`. Use `wss://`. Only `exact dev linux` opens `ws://`, and only at a granted `127.0.0.1` or `[::1]`. The `message` of the `error` event names what to change.
 - The release package names `libsecret-1-0` as a dependency. On a desktop without a running keyring, `read`, `write` and `remove` fail with the code `SecretUnavailable`. The rest of the client works.
-- `exact check linux` refuses `dataActor` in an app with a collection, compiled code (`app.rs` or `app.c`), `rust.module`, a document store, an operation of a package such as `local/<slug>` or `@exact/local-network`, reminders, live activities, drag and drop, `host.linux.updates` or `host.linux.drawing`. The message names the one to remove.
+- A device collection, `app.rs` or `app.c`, and packages work in the same window. Linux refuses a package of your own (`local/<slug>`) beside a collection, with or without a client. The sources that `dataActor` names share the client. `app.rs` answers its own sources, so `dataActor` cannot name one of them. The other sources of `app.ts` start with fresh module state on each call.
+- A reset or closing the window also cancels what the client asked of a package. It keeps the rows of a collection, so delete those that belong to a person who signs out.
+- `exact check linux` refuses `dataActor` beside `host.linux.drawing` and live activities, because those windows run no `app.ts`. It also refuses `host.linux.updates`, a collection of an account, `rust.module`, a document store, and drag and drop. The message names the one to remove.
 
 ### Keep a client on the web
 
@@ -1343,7 +1388,21 @@ A body that is [saved to an app file](#save-a-reply-to-an-app-file) or read in p
 
 Replacing the mutation or closing the session cancels its pending request.
 
-Exact opens at most one upstream connection per admitted hop. Each allowed redirect starts a new hop. If the connection is lost or times out, Exact never reconnects or resends the request. The app receives the error.
+On iOS and macOS, keep the server name in the URL. If the first address refuses the connection, Exact tries the next checked address. If the first attempt is still pending after 250 ms, Exact starts the next one, switching between IPv6 and IPv4 when both are available. Only one connection carries the request. A slow reply or a lost connection after sending does not start another attempt. Each allowed redirect starts a new hop.
+
+On an IPv6-only network with DNS64 and NAT64, Exact checks and uses the IPv6 addresses the system supplies, including ones it synthesizes for an IPv4 server. Exact does not synthesize an address for an IPv4 literal.
+
+For example, run a server on the Mac that accepts a POST to `/order` on port 48163 and returns status 201. It can listen on just `127.0.0.1`. In a Mac or iOS simulator app, grant the name and both loopback addresses. Call `order()` from a mutation with `send placed = order()`. The mutation receives `201` even if the system lists `::1` first.
+
+```ts
+import { fetch } from "exact:http"
+
+export const grants = "net.fetch http://localhost:48163\nnet.fetch http://[::1]:48163\nnet.fetch http://127.0.0.1:48163"
+
+export function order(): number {
+  return fetch("http://localhost:48163/order", { method: "POST" }).status
+}
+```
 
 Time spent waiting for `fetch` does not count toward the TypeScript call’s default two-second limit. If your code runs too long after the reply arrives, the call can still fail with `[js:timeout]` even though the server completed the write.
 

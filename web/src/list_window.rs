@@ -42,6 +42,8 @@ pub(crate) struct Window {
     pub measured: bool,
     /// Calls supply rows of different heights, so each call says how high its own are.
     by_call: bool,
+    /// The source writes the rows out, and the HTML holds them all without a window.
+    short: bool,
     /// Each item is as long as the list's own box, along the axis that scrolls.
     pub share: bool,
     /// The styles of an item that a snapping list stops at, on the item in the plan.
@@ -85,6 +87,17 @@ impl Window {
     /// Whether a row can change its height while it is out of view.
     pub fn row_content(self) -> bool {
         self.measured && (self.patch_items || self.section_gap.is_some())
+    }
+
+    /// The window of the list `node`, whose length can come from the call of a shared component.
+    pub fn of(self, node: exact_core_engine::SsrNode<'_>) -> Self {
+        let size = if self.across {
+            StyleId::Width
+        } else {
+            StyleId::Height
+        };
+        let port = self.port.or_else(|| points(node.style.get(size)));
+        Self { port, ..self }
     }
 
     // Both the viewport and the snapshot limit the number of rows in the HTML.
@@ -210,10 +223,12 @@ fn fixed_pixels(value: Value) -> Option<f64> {
     style
         .set_dynamic(StyleId::Height, &StyleValue::Text(text.into()))
         .ok()?;
-    match style.get(StyleId::Height) {
-        RowValue::Dimension(Dimension::Points(height)) if height.is_finite() && height > 0. => {
-            Some(f64::from(height))
-        }
+    points(style.get(StyleId::Height))
+}
+
+fn points(value: RowValue) -> Option<f64> {
+    match value {
+        RowValue::Dimension(Dimension::Points(n)) if n.is_finite() && n > 0. => Some(f64::from(n)),
         _ => None,
     }
 }
@@ -447,17 +462,13 @@ fn admit(
         }
     };
     let hold = hold(plan, node)?;
-    // The HTML already holds every row of a short list that is written out in the source.
-    if bounded
+    let short = bounded
         && hold == 0
         && !flex_port
         && port.is_none()
         && estimate.is_none()
         && crate::list_hint::literal_list_count(plan, region.subject)
-            .is_some_and(|count| count <= cold_rows(port, pitch))
-    {
-        return None;
-    }
+            .is_some_and(|count| count <= cold_rows(port, pitch));
     let start = plan
         .events(node)
         .any(|event| event == EventKind::Reachstart);
@@ -582,6 +593,7 @@ fn admit(
         leftward,
         measured: fixed.is_none(),
         by_call: false,
+        short,
         share,
         snap,
         exact,

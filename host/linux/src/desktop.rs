@@ -3,7 +3,7 @@
 pub mod account;
 #[cfg(any(
     feature = "desktop-app-code",
-    all(feature = "queries", feature = "app-code")
+    all(feature = "app-code", any(feature = "queries", feature = "origin"))
 ))]
 pub mod app_code;
 mod details;

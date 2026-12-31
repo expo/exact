@@ -14,6 +14,9 @@ pub(in crate::desktop) struct Guide {
     best: bool,
     rates: Rates,
     stream: Arc<Mutex<Stream>>,
+    /// Hears the sound in place of a loudspeaker.
+    #[cfg(test)]
+    pub(super) sound: Option<gst::Element>,
 }
 
 #[derive(Default)]
@@ -48,6 +51,8 @@ impl Guide {
             best,
             rates,
             stream: Arc::new(Mutex::new(stream)),
+            #[cfg(test)]
+            sound: None,
         }
     }
 
@@ -69,6 +74,10 @@ impl Guide {
     /// Guides the streams of `pipe`. The demuxer has the master playlist before it chooses, so the
     /// host reads it there and asks the server for nothing.
     pub(super) fn watch(&self, pipe: &gst::Element) {
+        #[cfg(test)]
+        if let Some(sound) = &self.sound {
+            pipe.set_property("audio-sink", sound);
+        }
         let Some(bin) = pipe.dynamic_cast_ref::<gst::Bin>() else {
             return;
         };

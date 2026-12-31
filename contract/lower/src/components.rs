@@ -196,6 +196,8 @@ pub(crate) struct Compiled<'a> {
     /// Known answers of [`Lowerer::fill_parents`].
     pub(crate) fill_parents: BTreeMap<(String, Parents), Parents>,
     pub(crate) active_component: usize,
+    /// Prop derives whose compiled representation is the tab name.
+    tab_names: BTreeSet<u32>,
     pub(crate) active_props: Vec<Option<DerivesId>>,
     pub(crate) active_action_prop_types: BTreeMap<usize, usize>,
     pub(crate) active_instance: Option<u32>,
@@ -206,6 +208,24 @@ pub(crate) struct Compiled<'a> {
 }
 
 impl<'a> Compiled<'a> {
+    pub(crate) fn tab_name_prop(
+        &self,
+        obj: &Expr,
+        scope: &contract_types::Scope,
+    ) -> Option<DerivesId> {
+        if self.tab_names.is_empty() {
+            return None;
+        }
+        let Expr::Ident(name, _) = obj else {
+            return None;
+        };
+        let (Ref::Prop(i), _) = scope.lookup(name)? else {
+            return None;
+        };
+        let id = self.active_props.get(i as usize).copied().flatten()?;
+        self.tab_names.contains(&id.0).then_some(id)
+    }
+
     /// The view of the shared component `name`.
     pub(crate) fn view(&self, name: &str) -> Option<&'a [Node]> {
         let def = self.defs.iter().find(|((shared, _), _)| shared == name);
@@ -333,6 +353,41 @@ pub(crate) fn component_reads(
     (names, order)
 }
 
+// A shared call otherwise captures the stack even when the body only names its tab.
+// Treat a forwarded record or an unexamined source of reads as a whole-record use.
+fn only_tab_name(c: &Component, prop: &str) -> bool {
+    if !c.resources.is_empty() || !c.mutations.is_empty() || !c.tasks.is_empty() {
+        return false;
+    }
+    let reads_name = |expr: &Expr| {
+        let mut nodes = expr.walk();
+        while let Some(node) = nodes.next() {
+            match node {
+                Expr::Member(base, field, _)
+                    if field == "name"
+                        && matches!(&**base, Expr::Ident(name, _) if name == prop) =>
+                {
+                    nodes.next();
+                }
+                Expr::Ident(name, _) if name == prop => return false,
+                _ => {}
+            }
+        }
+        true
+    };
+    let mut blocks: Vec<_> = c.actions.iter().map(|a| a.body.as_slice()).collect();
+    while let Some(block) = blocks.pop() {
+        for stmt in block {
+            if !stmt.exprs().all(reads_name) {
+                return false;
+            }
+            blocks.extend(stmt.blocks());
+        }
+    }
+    c.bindings().all(|b| reads_name(&b.expr))
+        && Node::walk(&c.view).flat_map(Node::exprs).all(reads_name)
+}
+
 fn derive_order<'a>(c: &'a Component, reads: &mut BTreeSet<&'a str>) -> Vec<usize> {
     let names: BTreeMap<_, _> = c
         .derives
@@ -429,9 +484,15 @@ impl<'a> Lowerer<'a> {
                 let id = if !matches!(pty, contract_types::Ty::Action(_))
                     && read.contains(p.name.as_str())
                 {
-                    let ty = self.ty_id(pty)?;
+                    let name_only = self.file.routes.is_some()
+                        && matches!(pty, Ty::Record(t) if t == "Tab")
+                        && only_tab_name(c, &p.name);
+                    let ty = self.ty_id(if name_only { &Ty::String } else { pty })?;
                     let prop = format!("{def_name}::{}", p.name);
                     let id = self.b.derive(&prop, ty, unit);
+                    if name_only {
+                        self.components.tab_names.insert(id.0);
+                    }
                     self.b.set_derive_unsettled(id, Some(arm));
                     self.derive_site(prop, p.span, instance);
                     Some(id)
@@ -896,7 +957,7 @@ impl<'a> Lowerer<'a> {
         );
         self.check_style_inputs(name, crate::components_styles::named(args), scope)?;
         let mut codes = Vec::new();
-        for (prop, _) in component_inputs(component)
+        for (prop, row) in component_inputs(component)
             .zip(&props)
             .filter(|(_, row)| row.is_some())
         {
@@ -907,7 +968,15 @@ impl<'a> Lowerer<'a> {
                     span,
                 );
             };
-            codes.push(self.sharing_general(|l| l.expr_code(&arg.value, scope, locals))?);
+            let projected;
+            let value = if row.is_some_and(|id| self.components.tab_names.contains(&id.0)) {
+                projected =
+                    Expr::Member(Box::new(arg.value.clone()), "name".into(), arg.value.span());
+                &projected
+            } else {
+                &arg.value
+            };
+            codes.push(self.sharing_general(|l| l.expr_code(value, scope, locals))?);
         }
         if grouped {
             let group = fieldset::condition(scope, span).unwrap_or(Expr::Bool(false, span));

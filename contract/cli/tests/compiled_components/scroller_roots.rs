@@ -104,9 +104,9 @@ fn a_scroller_that_reads_its_place_stays_inline() {
         ),
         ("bounded by the call", two, "    scroll flex=n:\n      text `${n}`\n"),
         (
-            "a window sized by the parent",
+            "a window that can scroll with the page",
             two,
-            "    list virtualized=true flex=1:\n      for i in [n] key=i:\n        text `${i}`\n",
+            "    list virtualized=true max-height=\"none\":\n      for i in [n] key=i:\n        text `${i}`\n",
         ),
         (
             "a grouped list",
@@ -869,10 +869,14 @@ fn a_virtual_list_that_differs_by_call_stays_inline() {
         |attrs: &str| format!("for item in items key=item:\n  column {attrs}:\n    text item");
     let kept = WINDOW.to_owned() + " keep-mounted=[\"a\"]";
     let unknown = WINDOW.replace(" estimated-item-height=30", "");
+    let filling = WINDOW.replace("height=90", "flex=1 min-height=0");
+    let whole = WINDOW.replace("height=90", "height=\"100%\"");
     let fixed = row("height=30");
     for (list, first, shared) in [
         (WINDOW, fixed.clone(), 3),
         (WINDOW, row("width=\"100%\""), 3),
+        (&filling, fixed.clone(), 3),
+        (&whole, fixed.clone(), 3),
         (&kept, fixed.clone(), 0),
         (&unknown, fixed.clone(), 0),
         (WINDOW, row("min-height=\"50%\""), 2),

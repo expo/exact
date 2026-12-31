@@ -13,6 +13,8 @@ pub(crate) mod offsets;
 mod project;
 #[cfg(all(exact_native, exact_window_rotors))]
 pub(crate) mod rotors;
+#[cfg(all(exact_tier2_text, feature = "uniform"))]
+mod run_boxes;
 mod sites;
 mod structure;
 mod typeset;
@@ -1416,7 +1418,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_tier2_text)]
         if kind == Kind::Text {
-            if let Some(wire) = core.glyph_lines(row.id) {
+            #[cfg_attr(not(feature = "uniform"), allow(unused_mut))]
+            if let Some(mut wire) = core.glyph_lines(row.id) {
+                #[cfg(feature = "uniform")]
+                self.run_boxes(core, row.id, &mut wire)?;
                 insert(sides, exact_scene::GlyphLines::new(node, 0), wire);
             }
         }

@@ -455,12 +455,13 @@ fn the_view_of_a_part_moves_and_fades_it() {
         .all(|d| d.unread.is_none() && d.faded.is_none()));
 }
 
-/// The words of a run are in the glyph lines of its paragraph, whatever is behind them.
+/// The words of a run are in the glyph lines of its paragraph. The scene says apart where what is behind
+/// them is.
 #[cfg(exact_tier2_text)]
 #[test]
-fn a_run_with_a_background_is_named_and_its_words_stay_in_the_paragraph() {
+fn a_run_with_a_background_has_a_box_in_the_drawing_of_its_paragraph() {
     use exact_scene::exgl::{encode_base64, encode_v3, ExglDocument};
-    use exact_scene::{GlyphLines, Producer};
+    use exact_scene::{run_boxes, GlyphLines, Producer};
     let page = support::source(
         "component Page:\n  view:\n    column width=200 height=200:\n      text testId=\"whole\":\n        text \"Some \"\n        text \"marked\" background-color=\"#ffd60a\" testId=\"run\"\n        text \" words\"\n      text \"After\"\n",
     );
@@ -472,13 +473,43 @@ fn a_run_with_a_background_is_named_and_its_words_stay_in_the_paragraph() {
     }));
     let row = GlyphLines::new(whole, 0);
     tables.sides.glyph_lines.insert(whole.into(), (row, lines));
-    let mut scene = exact_scene::Snapshot::default();
-    let all = Producer::new(1, 1).unwrap().walked(tables);
-    scene.apply(&all.unwrap().unwrap()).unwrap();
-    let read = read(&scene).unwrap();
-    let named = read.display.iter().filter(|d| d.unread.is_some());
-    let named: Vec<_> = named.map(|d| (d.node, d.unread.unwrap())).collect();
-    assert_eq!(named, [(run, exact_painted::RUN)]);
+    let read = |tables| {
+        let mut scene = exact_scene::Snapshot::default();
+        let all = Producer::new(1, 1).unwrap().walked(tables);
+        scene.apply(&all.unwrap().unwrap()).unwrap();
+        read(&scene).unwrap()
+    };
+    let named = |read: &Read| {
+        let named = read.display.iter().filter(|d| d.unread.is_some());
+        named
+            .map(|d| (d.node, d.unread.unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let without = read(tables.clone());
+    assert_eq!(named(&without), [(run, exact_painted::RUN)]);
+
+    // On two lines, the first with its start.
+    let pieces = vec![
+        [320, 0, 640, 1280, run_boxes::START],
+        [0, 1280, 96, 1280, run_boxes::END],
+    ];
+    let (_, wire) = tables.sides.glyph_lines.get_mut(&whole.into()).unwrap();
+    run_boxes::append(wire, &[(run, pieces)]);
+    let read = read(tables);
+    assert_eq!(named(&read), []);
+    let decor = read.display.iter().find_map(|d| d.decor.as_ref()).unwrap();
+    let [marked] = &decor.runs[..] else {
+        panic!("{decor:?}")
+    };
+    assert_eq!(
+        (marked.node, marked.paint.background_light),
+        (run, 0xffd60aff)
+    );
+    let places = [
+        ([5., 0., 10., 20.], [true, false]),
+        ([0., 20., 1.5, 20.], [false, true]),
+    ];
+    assert_eq!(marked.pieces, places);
     assert!(read.owned.contains(&(run, whole)));
     let texts = read.display.iter().filter_map(|d| d.glyphs.as_deref());
     let texts: Vec<_> = texts.map(|lines| lines.source_text.as_str()).collect();

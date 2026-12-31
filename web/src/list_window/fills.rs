@@ -27,6 +27,7 @@ impl Window {
             pitch: guess.pitch,
             estimate: guess.estimate,
             measured: guess.measured,
+            short: self.short && other.short,
             by_call: self.by_call || known.height() != guess.height(),
             pins: self.pins || other.pins,
             glides: self.glides || other.glides,
@@ -86,8 +87,9 @@ pub(super) fn all_windows<'a>(plan: &'a Plan) -> &'a Windows {
                     admit_fills(plan, id, &node, slot.def, &mut found.fills)
                 }
                 Some(_) => None,
-                None => sole_region(plan, Some(id), node.arm)
-                    .and_then(|region| admit(plan, id, &node, region)),
+                None => sole_region(plan, Some(id), node.arm).and_then(|region| {
+                    admit(plan, id, &node, region).filter(|window| !window.short)
+                }),
             };
             found.lists.extend(window.map(|window| (i, window)));
         }
@@ -118,6 +120,9 @@ fn admit_fills(
         .map(|(_, region)| admit(plan, id, node, region))
         .collect::<Option<Vec<_>>>()?;
     let window = own.iter().copied().reduce(|all, own| all.over(&own))?;
+    if window.short {
+        return None;
+    }
     fills.extend(calls.iter().zip(own).map(|(&(fill, _), own)| {
         let own = Window {
             lazy: own.lazy,
@@ -157,7 +162,7 @@ pub(crate) fn filled(plan: &Plan, arm: Option<ArmsId>) -> Option<(NodesId, Windo
     all_windows(plan).fills.get(&arm?).copied()
 }
 
-/// The window of the list at `view`, over the rows of the call that supplied them.
+/// The window of the list at `view`, with the height and the rows that its call gives it.
 pub(crate) fn shown(plan: &Plan, runner: &DevStyleSnapshot, view: u32) -> Option<Window> {
     let window = pitch(plan, runner.view_site(view)?)?;
     let supplied = || {
@@ -165,11 +170,9 @@ pub(crate) fn shown(plan: &Plan, runner: &DevStyleSnapshot, view: u32) -> Option
         let arm = plan.node(runner.view_site(row.root)?).arm?;
         filled(plan, plan.region(plan.arm(arm).region).arm)
     };
-    Some(if window.by_call {
-        supplied().map_or(window, |(_, own)| own)
-    } else {
-        window
-    })
+    let own = supplied().filter(|_| window.by_call);
+    let window = own.map_or(window, |(_, own)| own);
+    Some(window.of(runner.view_node(view)?))
 }
 
 #[cfg(test)]

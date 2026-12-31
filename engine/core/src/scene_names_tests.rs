@@ -82,16 +82,16 @@ fn published_rows_remove_trims_trailing_empty_pages() {
     for slot in 0..2_048u32 {
         rows.insert(SlotId::initial(slot), slot as usize);
     }
-    let peak_cap = rows.initial.capacity();
+    let peak_cap = rows.pages.capacity();
     assert!(peak_cap >= 32);
     for slot in 64..2_048u32 {
         rows.remove(SlotId::initial(slot));
     }
-    assert_eq!(rows.initial.len(), 1);
+    assert_eq!(rows.pages.len(), 1);
     assert!(
-        rows.initial.capacity() < peak_cap,
+        rows.pages.capacity() < peak_cap,
         "expected initial page vec to shrink from {peak_cap}, got {}",
-        rows.initial.capacity()
+        rows.pages.capacity()
     );
     for slot in 0..64u32 {
         assert_eq!(rows.index(SlotId::initial(slot)), Some(slot as usize));

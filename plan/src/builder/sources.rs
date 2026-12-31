@@ -21,7 +21,11 @@ impl Plan {
                 .iter()
                 .map(|p| retain(&mut order, self.source_param(p).ty))
                 .collect();
-            schema.source(self.str(call.name), &params, retain(&mut order, call.ty));
+            let _source = schema.source(self.str(call.name), &params, retain(&mut order, call.ty));
+            #[cfg(exact_skipped_lists)]
+            if self.skips_answer(call) {
+                schema.skip_invalid(None, Some(_source));
+            }
         }
         while let Some(&id) = order.get(schema.plan.types.len()) {
             let mut ty = self.type_(id).clone();
@@ -33,6 +37,11 @@ impl Plan {
                 let mut field = self.field(from).clone();
                 field.name = schema.str(self.str(field.name));
                 field.ty = retain(&mut order, field.ty);
+                #[cfg(exact_skipped_lists)]
+                if self.skips_field(from) {
+                    let new = crate::FieldsId(schema.plan.fields.len() as u32);
+                    schema.skip_invalid(Some(new), None);
+                }
                 #[cfg(exact_field_defaults)]
                 if let Some(d) = self.default_for(from) {
                     let new = crate::FieldsId(schema.plan.fields.len() as u32);

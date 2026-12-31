@@ -483,6 +483,8 @@ pub(crate) struct Facts {
     pub(crate) asset_dims: Arc<BTreeMap<String, (u32, u32)>>,
     /// Build-time content-hashed URLs for collected local `assets/*` files (`LLP 1240.006` D1).
     pub(crate) asset_urls: Arc<BTreeMap<String, String>>,
+    /// The fonts of an embedded app that has some.
+    pub(crate) embedded_faces: Option<Arc<crate::embed_build::Faces>>,
     pub(crate) templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
     pub(crate) image_sources:
         RefCell<HashMap<(Option<ArmsId>, Code), crate::projection::props::artwork::Sources>>,
@@ -563,6 +565,7 @@ impl Facts {
             release_single_session,
             asset_dims,
             asset_urls,
+            embedded_faces,
             templates,
             data_symbols,
             view,
@@ -573,6 +576,7 @@ impl Facts {
         target.replies.clone_from(&self.replies);
         target.asset_dims.clone_from(&self.asset_dims);
         target.asset_urls.clone_from(&self.asset_urls);
+        target.embedded_faces.clone_from(&self.embedded_faces);
         target.templates.clone_from(&self.templates);
         target.data_symbols = self.data_symbols;
         target.app_module.clone_from(&self.app_module);

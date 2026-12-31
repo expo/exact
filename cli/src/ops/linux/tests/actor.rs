@@ -69,19 +69,165 @@ fn an_app_that_keeps_a_client_gets_its_own_presenter() {
     assert!(app.data_actor.is_empty());
 }
 
+const GREETER: &str = r#"use exact_app::Error;
+#[derive(Default)]
+struct Notes;
+exact_app::export!(Notes: greeting; size);
+fn size(text: &str) -> f64 { text.len() as f64 }
+impl Notes {
+    async fn greeting(&self) -> Result<String, Error> { Ok("Hi".into()) }
+}
+"#;
+
+/// `APP` with a source for app.rs.
+fn greeted(contract: &str) -> String {
+    let resource = "  resource hello = greeting() as shape string else empty()\n  mutation saved";
+    let contract = contract.replace("  mutation saved", resource);
+    contract.replace("    column:\n", "    column:\n      text hello\n")
+}
+
+/// The features and the entry of the program that a build links for `app`.
+fn program(app: &api::App, plan: &exact_plan::Plan) -> (Vec<&'static str>, String) {
+    assert!(super::super::links_app_code(app, plan, false));
+    super::super::app_code::app_code_host(app, plan, false).unwrap()
+}
+
 #[test]
-fn the_actor_presenter_refuses_compiled_app_code() {
-    let dir = app(APP, NOTES, json!({}));
-    std::fs::write(
-        dir.path().join("app.rs"),
-        "exact_app::export!(Notes: notes);",
+fn the_client_and_app_rs_each_answer_their_own_sources() {
+    let sizing = r#"import { size } from "exact:app";
+let total = 0;
+export function addNote(text: string): number { return total += size(text); }"#;
+    for script in [NOTES, KEEPER, sizing] {
+        let dir = app(&greeted(APP), script, json!({}));
+        std::fs::write(dir.path().join("app.rs"), GREETER).unwrap();
+        for dev in [true, false] {
+            let (app, plan) = built(dir.path(), dev).unwrap();
+            assert_eq!(app.provider(&plan), api::Provider::ScriptActor);
+            assert_eq!(app.app_code.as_ref().unwrap().sources, ["greeting"]);
+            let package = api::encode(&app, &plan).unwrap();
+            api::script::decode_actor(&package).unwrap();
+            let (features, entry) = program(&app, &plan);
+            assert_eq!(features, ["desktop-script-app-code", "script-actor"]);
+            assert_eq!(entry, "exact_linux::desktop::script::actor::run()");
+        }
+    }
+    let both =
+        json!({ "dataActor": { "scope": "session-reset", "sources": ["addNote", "greeting"] } });
+    let dir = app(&greeted(APP), NOTES, both);
+    std::fs::write(dir.path().join("app.rs"), GREETER).unwrap();
+    let why = built(dir.path(), true).err().unwrap();
+    assert!(
+        why.contains("`greeting`") && why.contains("app.rs"),
+        "{why}"
+    );
+}
+
+fn collected(contract: &str) -> String {
+    let contract = contract.replace(
+        "component App:",
+        "type Note = { id: string }
+collection list: Note key id origin:
+  order (id)
+component App:",
+    );
+    contract.replace(
+        "      button \"Add\"",
+        "      list virtualized=true height=200 estimated-item-height=48:
+        for n in list:
+          row height=48:
+            text n.id
+      button \"Add\"",
     )
-    .unwrap();
-    for dev in [true, false] {
-        assert_eq!(
-            built(dir.path(), dev).err().as_deref(),
-            Some("Remove dataActor from app.json when using app.rs.")
-        );
+}
+
+#[test]
+fn the_client_keeps_its_window_beside_a_collection() {
+    for script in [NOTES, KEEPER] {
+        let dir = app(&collected(APP), script, json!({}));
+        for dev in [true, false] {
+            let (app, plan) = built(dir.path(), dev).unwrap();
+            let provider = app.provider(&plan);
+            assert_eq!(provider, api::Provider::OriginScriptActor);
+            let package = api::encode(&app, &plan).unwrap();
+            api::origin::decode_actor(&package).unwrap();
+            api::origin::decode_sending(&package).map(drop).unwrap_err();
+            let depends = super::super::debian_dependencies(&app, &plan, false);
+            for needed in ["libsecret-1-0", "ca-certificates"] {
+                assert!(depends.contains(needed), "{depends}");
+            }
+        }
+    }
+    let plain = app(&collected(APP), NOTES, json!({ "dataActor": null }));
+    let (found, plan) = built(plain.path(), true).unwrap();
+    assert_eq!(found.provider(&plan), api::Provider::OriginScript);
+
+    let dir = app(&greeted(&collected(APP)), NOTES, json!({}));
+    std::fs::write(dir.path().join("app.rs"), GREETER).unwrap();
+    let (found, plan) = built(dir.path(), true).unwrap();
+    assert_eq!(found.provider(&plan), api::Provider::OriginScriptActor);
+    let package = api::encode(&found, &plan).unwrap();
+    api::origin::decode_app_code::<false>(&package, true).unwrap();
+    let (features, entry) = program(&found, &plan);
+    assert!(features.contains(&"script-actor") && features.contains(&"origin"));
+    let run = "exact_linux::desktop::app_code::run_origin::<false, true>(true)";
+    assert_eq!(entry, run);
+}
+
+/// `contract` with `names` of `package`, which `state` reads.
+fn using(contract: &str, package: &str, names: &str, state: &str) -> String {
+    let source = format!("use {names} from \"{package}\"\n{contract}");
+    source.replacen(
+        "  mutation saved",
+        &format!("  {state}\n  mutation saved"),
+        1,
+    )
+}
+
+#[test]
+fn the_client_shares_its_window_with_packages() {
+    let near = "resource near = nearbyServices(type=\"_speaker._tcp\") as shape NearbyServices";
+    let kinds = "resource kinds = clipboardKinds() as shape ClipboardKinds";
+    let icon = "resource icon = appIcon() as shape AppIcon";
+    let badge = APP.replace("    send saved", "    setAppBadge(count=1)\n    send saved");
+    let network = "nearbyServices, NearbyServices";
+    let clipboard = "clipboardKinds, ClipboardKinds";
+    let sent = using(APP, "@exact/clipboard", clipboard, kinds);
+    for (contract, package) in [
+        (
+            using(APP, "@exact/local-network", network, near),
+            "@exact/local-network",
+        ),
+        (
+            using(APP, "@exact/app-icon", "appIcon, AppIcon", icon),
+            "@exact/app-icon",
+        ),
+        (collected(&sent), "@exact/clipboard"),
+        (greeted(&sent), "@exact/clipboard"),
+        (sent, "@exact/clipboard"),
+        (
+            format!("use setAppBadge from \"@exact/notifications\"\n{badge}"),
+            "@exact/notifications",
+        ),
+    ] {
+        let grants = match package {
+            "@exact/local-network" => vec!["net.dns-sd _speaker._tcp"],
+            "@exact/notifications" => vec!["notifications.deliver"],
+            _ => Vec::new(),
+        };
+        let more = json!({ "packages": [package], "grants": grants });
+        let dir = app(&contract, KEEPER, more);
+        if contract.contains("greeting()") {
+            std::fs::write(dir.path().join("app.rs"), GREETER).unwrap();
+        }
+        let (app, plan) = built(dir.path(), true).unwrap_or_else(|why| panic!("{package}: {why}"));
+        assert_eq!(app.provider(&plan), api::Provider::Providers, "{package}");
+        assert_eq!(app.data_actor, ["addNote"], "{package}");
+        super::super::tests::open(&app, &plan, dir.path()).unwrap();
+        let (features, lock) = super::super::providers::linked_for(dir.path(), &app, &plan);
+        assert!(features.contains("script-actor"), "{features}");
+        assert!(lock.contains("actor-"), "{lock}");
+        let depends = super::super::debian_dependencies(&app, &plan, false);
+        assert!(depends.contains("libsecret-1-0"), "{depends}");
     }
 }
 
@@ -91,69 +237,17 @@ fn what_cannot_stand_beside_the_client_is_named_with_the_remedy() {
         let dir = app(contract, script, more);
         built(dir.path(), true).err().unwrap_or_default()
     };
-    let refused = |contract: &str, more: Value, what: &str| {
-        assert_eq!(why(contract, NOTES, more), actor::refusal(what));
-    };
     let updates = json!({ "host": { "linux": { "updates": { "mode": "nextLaunch" } } } });
-    refused(APP, updates, "`host.linux.updates`");
-    let reminds = format!("use setAppBadge from \"@exact/notifications\"\n{APP}")
-        .replace("    send saved", "    setAppBadge(count=1)\n    send saved");
-    let reminders = json!({
-        "packages": ["@exact/notifications"], "grants": ["notifications.deliver"]
-    });
-    refused(
-        &reminds,
-        reminders,
-        "`scheduleLocal`, `cancelLocal` or `setAppBadge`",
-    );
-    let uses = |package: &str, names: &str, state: &str| {
-        let source = format!("use {names} from \"{package}\"\n{APP}");
-        let source = source.replace("  mutation saved", &format!("  {state}\n  mutation saved"));
-        refused(
-            &source,
-            json!({ "packages": [package], "grants": ["net.dns-sd _speaker._tcp"] }),
-            &format!("`{package}`"),
-        );
-    };
-    uses(
-        "@exact/local-network",
-        "nearbyServices, NearbyServices",
-        "resource near = nearbyServices(type=\"_speaker._tcp\") as shape NearbyServices",
-    );
-    uses(
-        "@exact/app-icon",
-        "appIcon, AppIcon",
-        "resource icon = appIcon() as shape AppIcon",
-    );
-    uses(
-        "@exact/clipboard",
-        "clipboardKinds, ClipboardKinds",
-        "resource kinds = clipboardKinds() as shape ClipboardKinds",
-    );
-    let records = APP
-        .replace(
-            "component App:",
-            "type Note = { id: string }
-collection list: Note key id origin:
-  order (id)
-component App:",
-        )
-        .replace(
-            "      button \"Add\"",
-            "      list virtualized=true height=200 estimated-item-height=48:
-        for n in list:
-          row height=48:
-            text n.id
-      button \"Add\"",
-        );
-    let refusal = why(&records, NOTES, json!({}));
-    assert!(
-        refusal.contains("Remove dataActor or the collection"),
-        "{refusal}"
+    assert_eq!(
+        why(APP, NOTES, updates),
+        actor::refusal("`host.linux.updates`")
     );
     let drags = format!("{APP}      link href=\"/\" draggable=true dataTransfer=DataTransfer(text=\"Milk\") width=99 height=70:
         text \"Milk\"\n");
-    refused(&drags, json!({}), "drag and drop");
+    assert_eq!(
+        why(&drags, NOTES, json!({})),
+        actor::refusal("drag and drop")
+    );
     let policy = KEEPER.replace("secret.keep note", "secret.keep note user-presence");
     let why = why(APP, &policy, json!({}));
     assert!(why.contains("Remove the policy from its"), "{why}");

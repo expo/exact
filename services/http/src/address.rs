@@ -14,12 +14,23 @@ pub fn check_resolved_ips(
     method: HttpMethod,
     ips: &[IpAddr],
 ) -> Result<IpAddr, CarrierError> {
+    checked_addresses(session, principal, origin, method, ips.to_vec()).map(|ips| ips[0])
+}
+
+/// Check the entire answer before selecting any candidates, even those we may never try.
+pub(crate) fn checked_addresses(
+    session: &CapSecSession,
+    principal: &str,
+    origin: &Origin,
+    method: HttpMethod,
+    mut ips: Vec<IpAddr>,
+) -> Result<Vec<IpAddr>, CarrierError> {
     if ips.is_empty() {
         return Err(CarrierError::Transport(
             "DNS resolution returned no addresses".into(),
         ));
     }
-    for &ip in ips {
+    for &ip in &ips {
         if let Err(suggested_minimal_grant) =
             check_resolved_ip(session, principal, origin, method, ip)
         {
@@ -44,7 +55,34 @@ pub fn check_resolved_ips(
             return Err(CarrierError::Denied(denial));
         }
     }
-    choose_address(origin, ips)
+    if plain(origin) {
+        // In plain HTTP a name and every fallback must belong to the same place,
+        // this device or the local network (LLP 1133.036 D5).
+        let place =
+            |host: &str| is_local_network(host, true).then(|| is_local_network(host, false));
+        let named = place(&origin.host);
+        let first = ips[0];
+        ips.retain(|ip| named.is_some() && named == place(&host_of(*ip)));
+        if ips.is_empty() {
+            return Err(CarrierError::Transport(format!(
+                "Use HTTPS for {} at {first}. Plain HTTP needs a local name and a local address",
+                origin.host
+            )));
+        }
+    }
+
+    // Keep link-local IPv6 last because IpAddr lacks the interface. Interleave
+    // the other families in resolver order, starting with its first choice (RFC 8305 §4).
+    let link = |ip: &IpAddr| matches!(ip, IpAddr::V6(v6) if v6.is_unicast_link_local());
+    ips.sort_by_key(link);
+    for i in 1..ips.len() {
+        let other = |ip: &IpAddr| !link(ip) && ip.is_ipv4() != ips[i - 1].is_ipv4();
+        let Some(offset) = ips[i..].iter().position(other) else {
+            break;
+        };
+        ips[i..=i + offset].rotate_right(1);
+    }
+    Ok(ips)
 }
 
 /// Whether the host names loopback even without a DNS lookup.
@@ -146,27 +184,7 @@ pub(crate) fn check_resolved_ip(
     Ok(())
 }
 
-/// The first address that the request may go to. In plain HTTP the name and the address belong to
-/// the same place, this device or the local network (LLP 1133.036 D5). So no name can lead such a
-/// request from one to the other, or from outside to either.
-pub(crate) fn choose_address(origin: &Origin, ips: &[IpAddr]) -> Result<IpAddr, CarrierError> {
-    let place = |host: &str| is_local_network(host, true).then(|| is_local_network(host, false));
-    let named = place(&origin.host);
-    let allowed =
-        |ip: &&IpAddr| !plain(origin) || named.is_some() && named == place(&host_of(**ip));
-    // The address of a link needs the interface, which `IpAddr` does not carry.
-    let link = |ip: &&IpAddr| matches!(ip, IpAddr::V6(v6) if v6.is_unicast_link_local());
-    let ip = ips.iter().filter(allowed).min_by_key(link);
-    ip.copied().ok_or_else(|| {
-        CarrierError::Transport(format!(
-            "Use HTTPS for {} at {}. Plain HTTP needs a local name and a local address",
-            origin.host, ips[0]
-        ))
-    })
-}
-
-/// Whether [`LOCAL_NETWORK_GRANT`] would let a request for `origin` go to `ip`. [`choose_address`]
-/// refuses a public name in plain HTTP with the grant too.
+/// Whether the local-network grant would let a request for this origin go to this address.
 fn needs_local_network(origin: &Origin, ip: IpAddr) -> bool {
     is_local_network(&host_of(ip), false)
         && (!plain(origin) || is_local_network(&origin.host, false))

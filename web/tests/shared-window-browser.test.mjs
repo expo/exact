@@ -18,7 +18,7 @@ const sections = `for group in groups key=group.id:
 const notes = `for i in range(count) key=\`n\${i}\`:
   column min-height=40 padding-bottom=(i % 3 * 10):
     Note(name=\`Note \${i}\`)`;
-const shared = `type Group = { id: string, lines: number }
+const page = size => `type Group = { id: string, lines: number }
 routes nav:
   home "/"
   other "/other"
@@ -63,15 +63,17 @@ component Feed(id: string):
   action open:
     opened = opened + 1
   view:
-    column:
+    column height=180:
       button \`Open \${id} \${opened}\` press=open
-      list testId=id height=150 listStyle="none" virtualized=true estimated-item-height=40:
+      list testId=id ${size} listStyle="none" virtualized=true estimated-item-height=40:
         children
 `;
-const [page, feed] = shared.split('component Feed(');
-let calls = 0;
-const copied = page.replace(/Feed\(/g, () => `Feed${calls++}(`)
-  + Array.from({length: calls}, (_, i) => `component Feed${i}(${feed}`).join('');
+const apart = source => {
+  const [page, feed] = source.split('component Feed(');
+  let calls = 0;
+  return page.replace(/Feed\(/g, () => `Feed${calls++}(`)
+    + Array.from({length: calls}, (_, i) => `component Feed${i}(${feed}`).join('');
+};
 
 // Everything that a reader can tell about the lists, with positions from the top of each list.
 const reading = page => page.evaluate(() => [
@@ -118,9 +120,11 @@ const steps = [
   }],
 ];
 
-for (const mode of ['release', 'development']) test(`${mode}: calls of one windowed list act as their copies`, async () => {
-  const sites = [['shared', shared], ['copied', copied]].map(([name, source]) =>
-    publish(`window-${name}`, source, ...(mode === 'development' ? ['--dev'] : [])).site);
+for (const [height, size] of [['its own height', 'height=150'], ['the height its parent leaves', 'flex=1 min-height=0']])
+for (const mode of ['release', 'development']) test(`${mode}: calls of one windowed list with ${height} act as their copies`, async () => {
+  const shared = page(size);
+  const sites = [['shared', shared], ['copied', apart(shared)]].map(([name, source]) =>
+    publish(`window-${name}-${size.length}`, source, ...(mode === 'development' ? ['--dev'] : [])).site);
   const [one, own] = sites.map(site => readFileSync(join(site, 'index.html'), 'utf8'));
   if (mode === 'release') expect(one.length).toBeLessThan(own.length);
   const seen = [];
