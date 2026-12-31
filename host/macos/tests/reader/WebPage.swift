@@ -42,7 +42,8 @@ import WebKit
         precondition(post == ["/ok", "/window"].contains(path), sent)
         MainActor.assumeIsolated { hits.append(String(path)) }
         let status = path == "/go" ? "302 Found\r\nLocation: /end" : "200 OK"
-        let attachment = path == "/attachment" ? "Content-Disposition: attachment\r\n" : ""
+        let attachment =
+          path == "/attachment" ? "Content-Disposition: \" attachment; filename=a.txt\"\r\n" : ""
         let html =
           path == "/"
           ? """
@@ -102,9 +103,15 @@ import WebKit
         loads += 1
         return true
       })
+    var cancelled = false
     gate.ask = { token, value in
+      if value.hasSuffix("/stale") {
+        precondition(!cancelled)
+        cancelled = true
+        return .cancel
+      }
       full += 1
-      if full % 3 != 0 { return false }
+      if full % 3 != 0 { return .busy }
       requests.append(value.replacingOccurrences(of: base, with: ""))
       // A stale answer must not release the suspended action.
       gate.answer(token - 1, true)
@@ -112,7 +119,7 @@ import WebKit
         gate.answer(
           token, ["/go", "/attachment", "/ok", "/window"].contains(where: value.hasSuffix))
       }
-      return true
+      return .sent
     }
     reader.present(
       session: 1, node: 2, generation: 3, document: 4, source: " \(base)/ ", width: 320,
@@ -153,8 +160,14 @@ import WebKit
     }
     refused(
       "document.getElementById('save').click(); document.getElementById('link').click()", count: 1)
+    _ = js("location='/stale'; 1")
+    wait { cancelled && !web.isLoading }
     refused("document.forms[0].submit()", count: 2)
+    _ = js("history.pushState({}, '', '/read#place'); 1")
+    wait { web.url?.fragment == "place" }
     refused("location='/go'", count: 4)
+    _ = js("history.replaceState({}, '', '/'); 1")
+    wait { web.url?.path == "/" }
     refused("location='/no'", count: 5)
     refused("location='/attachment'", count: 6)
     refused("document.getElementById('blank').click()", count: 7)
@@ -172,12 +185,14 @@ import WebKit
     precondition(web.url?.path == "/window")
     precondition(
       requests == [
-        "push\n/\n/link", "form\n/\n/post", "automatic\n/\n/go", "redirect\n/\n/end",
+        "push\n/\n/link", "form\n/\n/post", "automatic\n/read#place\n/go",
+        "redirect\n/read#place\n/end",
         "automatic\n/\n/no", "automatic\n/\n/attachment", "push\n/\n/blank", "form\n/\n/ok",
         "form\n/ok\n/window",
       ], "\(requests)")
     precondition(
-      Set(hits).isDisjoint(with: ["/link", "/file", "/post", "/end", "/no", "/blank"]), "\(hits)")
+      Set(hits).isDisjoint(with: ["/link", "/file", "/stale", "/post", "/end", "/no", "/blank"]),
+      "\(hits)")
     precondition(hits.filter { $0 == "/ok" }.count == 1 && hits.contains("/attachment"), "\(hits)")
     precondition(hits.filter { $0 == "/window" }.count == 1, "\(hits)")
     #if os(iOS)

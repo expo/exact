@@ -994,6 +994,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         let allow = allow
                             && verdict == Verdict::Accepted
                             && self.document_source(id).as_deref() == Some(previous.as_str());
+                        #[cfg(all(exact_document_commands, not(exact_core_no_std)))]
+                        let allow = allow && !self.reloads_page(target.node);
                         self.view.native_decision = NativeDecision::new(
                             request,
                             target.node,

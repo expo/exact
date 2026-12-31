@@ -609,14 +609,26 @@ fn a_reader_answers_only_the_current_page_request() {
     let plan = contract::compile(
         r#"component App
   state last = ""
+  state changed = false
+  state shown = true
   action went(e: FrameNavigation)
     last = `${e.navigationType} ${e.url} ${e.destination}`
     if e.navigationType == "redirect"
       preventDefault()
+    if e.navigationType == "form"
+      reload("page")
+    if e.navigationType == "automatic"
+      reload("other")
+    if e.destination == "https://example.com/change"
+      changed = true
+    if e.destination == "https://example.com/remove"
+      shown = false
   view
     column
-      iframe src="https://example.com/" sandbox="" navigate=went height=200
       text last
+      if shown
+        iframe id="page" src=(changed ? "https://example.com/new" : "https://example.com/") sandbox="" navigate=went height=200
+      iframe id="other" src="https://example.com/" sandbox="" navigate=went height=200
 "#,
     )
     .unwrap();
@@ -626,8 +638,19 @@ fn a_reader_answers_only_the_current_page_request() {
     let shown = received(&mut engine, &mut scene);
     assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
     let row = scene.item(scene.tables().roots[0]).unwrap();
-    let (page, label) = (row.children[0], row.children[1]);
-    for (i, kind) in ["push", "redirect", "automatic"].iter().enumerate() {
+    let (label, page) = (row.children[0], row.children[1]);
+    for (i, (kind, path, allow)) in [
+        ("push", "end", true),
+        ("redirect", "end", false),
+        ("automatic", "end", true),
+        ("push", "change", false),
+        #[cfg(exact_document_commands)]
+        ("form", "end", false),
+        ("push", "remove", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let (target, _, _) = engine.webview_grant(page).unwrap();
         let request = (1 << 63) + i as u64;
         let url = "https://example.com/";
@@ -636,7 +659,7 @@ fn a_reader_answers_only_the_current_page_request() {
                 target,
                 kind: NativeEvent::Navigate,
                 request,
-                value: format!("{kind}\n{url}\n{url}end"),
+                value: format!("{kind}\n{url}\n{url}{path}"),
             }),
             Verdict::Queued
         );
@@ -646,12 +669,20 @@ fn a_reader_answers_only_the_current_page_request() {
             (d.request, d.node, d.generation),
             (request, page, target.generation)
         );
-        assert_eq!(d.allowed, u32::from(*kind != "redirect"));
+        assert_eq!(d.allowed, u32::from(allow), "{kind} {path}");
         let shown = received(&mut engine, &mut scene);
         assert_eq!(
             scene.row::<Text>(label).unwrap().1,
-            format!("{kind} {url} {url}end")
+            format!("{kind} {url} {url}{path}")
         );
         assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+        #[cfg(exact_document_commands)]
+        if kind == "form" {
+            use exact_core_engine::{FrameCommand, HostCommand};
+            assert_eq!(
+                engine.take_acknowledged_host_commands(shown),
+                [HostCommand::Frame(page, FrameCommand::Reload)]
+            );
+        }
     }
 }

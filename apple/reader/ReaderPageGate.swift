@@ -5,7 +5,8 @@ import WebKit
   private let scripts: Bool
   private let live: @MainActor () -> Bool
   private let loaded: @MainActor () -> Bool
-  var ask: (@MainActor (UInt64, String) -> Bool)?
+  enum Post { case sent, busy, cancel }
+  var ask: (@MainActor (UInt64, String) -> Post)?
   private var initial = true
   private var approved: URL?
   private var provisional = false
@@ -47,7 +48,11 @@ import WebKit
   private func post(_ request: UInt64, _ value: String) {
     guard token == request, pending != nil else { return }
     guard !detached, live(), let ask else { return answer(request, false) }
-    guard !ask(request, value) else { return }
+    switch ask(request, value) {
+    case .sent: return
+    case .cancel: return answer(request, false)
+    case .busy: break
+    }
     Task { @MainActor [weak self] in
       try? await Task.sleep(nanoseconds: 1_000_000)
       self?.post(request, value)
@@ -84,6 +89,11 @@ import WebKit
       initial = false
       return .allow
     }
+    // Same-document changes update the URL without a commit. During a redirect
+    // WebKit already shows the destination, so keep the address we left.
+    if !provisional, committed != "about:blank", let current = webView.url {
+      committed = current.absoluteString
+    }
     let kind: String
     // WebKit changes its provisional URL before asking about the redirected request.
     if provisional && webView.url == url {
@@ -114,10 +124,10 @@ import WebKit
   func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async
     -> WKNavigationResponsePolicy
   {
-    let http = response.response as? HTTPURLResponse
-    let disposition = http?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
-    return !detached && live() && response.canShowMIMEType
-      && !disposition.lowercased().hasPrefix("attachment")
+    let disposition = (response.response as? HTTPURLResponse)?.value(
+      forHTTPHeaderField: "Content-Disposition")?.prefix { $0 != ";" }
+      .trimmingCharacters(in: CharacterSet(charactersIn: " \t\"")).lowercased()
+    return !detached && live() && response.canShowMIMEType && disposition != "attachment"
       ? .allow : .cancel
   }
 

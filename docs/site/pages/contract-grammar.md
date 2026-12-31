@@ -2384,7 +2384,7 @@ On Android, [WebView skips POST requests](https://developer.android.com/referenc
 
 On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 
-On macOS and in a standalone iOS app, give an HTTPS page a `height`, a `sandbox` and a `navigate=` action. WebKit waits for the action before leaving the page. Call `preventDefault()` to keep the current document and its scroll position. Otherwise WebKit continues the original request, including a form’s POST body.
+On macOS and in a standalone iOS app, give an HTTPS page a `height`, a `sandbox` and a `navigate=` action. Write the HTTPS address in `src` or choose between HTTPS addresses the compiler can see. A string from a field or a server can supply inline HTML only. WebKit waits for the action before leaving the page. Call `preventDefault()` to keep the current document and its scroll position. Otherwise WebKit continues the original request, including a form’s POST body.
 
 ```contract
 component App
@@ -2399,10 +2399,11 @@ component App
       text last
 ```
 
-The first `src` loads directly. A redirect asks again, even on that first load. The action gets the last committed address in `e.url` (`about:blank` before the first commit) and the requested address in `e.destination`. Check the destination for every request. A page script can activate a link or submit a form.
+The first `src` loads directly. A redirect asks again, even on that first load. The action gets the current page’s address in `e.url`, including changes to its history or fragment, and the requested address in `e.destination`. Before the first page appears, `e.url` is `about:blank`. Check the destination for every request. A page script can activate a link or submit a form.
 
 - `e.navigationType` is `"push"` for a link, `"form"` for a submission, `"redirect"` for a server redirect and `"automatic"` for other requests such as a change of `location`.
-- Use `sandbox=""` to turn off page scripts. Each page has temporary storage and no message channel. Omit `partition`, `message=` and `fetch=`.
+- Use `sandbox=""` to turn off page scripts. Each page has temporary storage and no message channel. Omit `partition`, `message=`, `close=` and `fetch=`.
+- Omit `scroll=`, `scrollTop`, `scrollLeft` and `navigateerror=` on an HTTPS frame. Calling `reload(id)` on that frame, changing its `src` or removing it cancels the pending request.
 - The action covers top-level HTTP and HTTPS navigations. A frame inside the page loads its own web pages without asking. A link marked `download` gives no event. If the server identifies a download only in its response, the action has already run, but the attachment does not replace the page.
 - A pressed link or button that opens `target="_blank"` asks too. If you approve it, the page opens in the frame. `window.open` does nothing.
 - If the system ends the page’s process, iOS loads the first `src` again. macOS shows a short notice in the frame until the app calls `reload(id)`.

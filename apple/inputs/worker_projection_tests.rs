@@ -76,18 +76,22 @@ fn reader_link_retries_only_for_the_current_document() {
         let shown = visible(s).shown.unwrap();
         assert!(exact_worker_press(s, &target, &shown, ptr::null_mut()));
         wait_revision(s, &wake);
-        let post = |target, kind: NativeEvent, value: &str| {
+        let send = |target, kind: NativeEvent, request, value: &str| {
             let mut queued = true;
             let ok = exact_worker_native(
                 s,
                 &target,
                 &shown,
                 kind as u32,
-                1,
+                request,
                 value.as_ptr(),
                 value.len(),
                 &mut queued,
             );
+            (ok, queued)
+        };
+        let post = |target, kind, value: &str| {
+            let (ok, queued) = send(target, kind, 1, value);
             assert_eq!(ok, queued);
             ok
         };
@@ -104,6 +108,8 @@ fn reader_link_retries_only_for_the_current_document() {
         let current = reader(revision);
         let url = "https://example.com/new";
         let link = || post(current, NativeEvent::Navigate, url);
+        let page_request = || send(current, NativeEvent::Navigate, 1 << 63, url);
+        let full = page_request();
         let deferred = !link();
         let error = take_worker_error(s);
         let other = [NativeEvent::Load, NativeEvent::Message, NativeEvent::Close]
@@ -121,6 +127,12 @@ fn reader_link_retries_only_for_the_current_document() {
         );
         assert_eq!(prior, "worker input QueueFull");
         settle_ack(s);
+        let session = s.cast::<WorkerSession>();
+        let worker = (*session).worker.take();
+        let closed = page_request();
+        (*session).worker = worker;
+        assert_eq!(closed, (false, false));
+        assert_eq!(full, (true, false));
         assert!(link());
         assert!(revision_texts(&wait_revision(s, &wake)).contains(&url.to_owned()));
     }

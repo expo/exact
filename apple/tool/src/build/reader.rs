@@ -259,7 +259,7 @@ impl Reader {
           guard let host, let reader, let gate, {live}host.views[id] === reader,
             reader.content?.navigationDelegate === gate,
             let current = host.session, let shown = host.snapshot, shown.header.session == sessionID,
-            shown.node(id)?.generation == target.generation, policy() else {{ return false }}
+            shown.node(id)?.generation == target.generation, policy() else {{ return .cancel }}
 {decide}        }}
         return gate
       }}
@@ -397,10 +397,7 @@ impl Reader {
                 live: "",
                 decide: r#"          guard let input = shown.nativeTarget(id),
             host.postNativeInput(input, .navigate, request: request, value: value, reportError: false)
-          else {
-            gate.answer(request, false)
-            return true
-          }
+          else { return .cancel }
           host.runPosted(shown: true) { [weak host, weak gate] _ in
             var decision = ExactSceneNativeDecision()
             let allow = host?.session == current && exact_session_native_decision(current, &decision)
@@ -408,7 +405,7 @@ impl Reader {
               && decision.generation == target.generation && decision.allowed != 0
             gate?.answer(request, allow)
           }
-          return true
+          return .sent
 "#,
                 post: r"    guard let input = shown.nativeTarget(id) else { return true }
     host.nativeInput(input, kind, request: request, value: value, reportError: false)
