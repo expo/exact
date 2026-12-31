@@ -174,6 +174,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_focus_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_zoom)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_sidebar_sections)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_combobox)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_meter)");
     println!("cargo:rustc-check-cfg=cfg(exact_inset_clip)");
     println!("cargo:rustc-check-cfg=cfg(exact_shared_labels)");
@@ -364,6 +365,7 @@ fn sides_visit() -> String {
                 Some("shared_labels") => "#[cfg(exact_shared_labels)] ".into(),
                 Some("glass_unions") => "#[cfg(exact_glass_unions)] ".into(),
                 Some("route_motion") => "#[cfg(exact_route_motion)] ".into(),
+                Some("mac_combobox") => "#[cfg(exact_mac_combobox)] ".into(),
                 Some("focus_look") => "#[cfg(exact_focus_look)] ".into(),
                 Some("box_edges") => "#[cfg(exact_box_edges)] ".into(),
                 Some("sdui") => {
@@ -399,7 +401,7 @@ fn sides_visit() -> String {
         visits += &format!("{cfg}add::<exact_scene::{name}>(scene, identities, {rows});\n");
     }
     let any =
-        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions, exact_keyboard_context, exact_list_rotors)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_focus_look, exact_scroll_zoom, exact_text_size_limit, exact_text_line_ink, exact_image_fade, exact_backdrop_colour, exact_shared_labels, exact_route_motion, exact_glass_unions, exact_box_edges, exact_mac_meter, exact_inset_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
+        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions, exact_keyboard_context, exact_list_rotors)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_focus_look, exact_scroll_zoom, exact_text_size_limit, exact_text_line_ink, exact_image_fade, exact_backdrop_colour, exact_shared_labels, exact_route_motion, exact_glass_unions, exact_box_edges, exact_mac_meter, exact_mac_combobox, exact_inset_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
     let destructure = format!(
         "let exact_scene::Sides {{\n{fields}{any}sparse,\n}} = sides;\n\
          {any}let exact_scene::SparseSides {{\n{sparse}}} = sparse.take();\n"

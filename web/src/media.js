@@ -75,13 +75,15 @@ function closePicture(el, st, removing = false) {
 
 /*}else{*//*}picture*/
 
-/*picture-command{*/
-function requestPicture(id, key) {
-  focusById(id, key, el => {
+/*picture-request{*/
+function requestPicture(id, key/*media.auto-picture{*/, film) {
+  // A `film` floats by itself, and no action hears of a refusal.
+  const start = /*}else{*/) {
+  focusById(id, key, /*}media.auto-picture*/el => {
     const st = mediaStates.get(el);
     if (!st) return;
     st.requests = (st.requests || 0) + 1;
-    queuePicture(async () => {
+    /*media.auto-picture{*/return /*}else{*//*}media.auto-picture*/queuePicture(async () => {
       try {
         if (el.localName !== 'video' || el.srcObject || !document.pictureInPictureEnabled || typeof el.requestPictureInPicture !== 'function') {
           return pictureError(el, 'NotSupportedError');
@@ -94,15 +96,18 @@ function requestPicture(id, key) {
           await settled;
         }
       } catch (error) {
-        pictureError(el, error?.name);
+        /*media.auto-picture{*/if (!film) /*}else{*//*}media.auto-picture*/pictureError(el, error?.name);
       } finally {
         st.onPicture = null;
         st.requests--;
       }
     });
-  });
+  }/*media.auto-picture{*/;
+  return /*media.film*/;/*}else{*/);/*}media.auto-picture*/
 }
+/*}else{*//*}picture-request*/
 
+/*picture-command{*/
 function exitCurrentPicture() {
   queuePicture(async () => {
     const el = currentPicture();
@@ -111,6 +116,56 @@ function exitCurrentPicture() {
   });
 }
 /*}else{*//*}picture-command*/
+
+/*media.auto-picture{*/
+// When a viewer leaves the page, Chrome hides it, checks its address for up to 0.5 s and then runs
+// the action. It asks only for a page that still sounds, so `mediaLeaving` plays on until then.
+let mediaLeaving, mediaLeaveTimer, mediaFloats = false;
+
+// `asked` is true for the browser's own button, which takes any video.
+function mediaToFloat(asked) {
+  const videos = [...r.querySelectorAll('video')].filter(el => {
+    const st = mediaStates.get(el);
+    if (!st || st.retired || el.disablePictureInPicture || el.closest('[inert],[hidden],[data-route-top="false"]')) return false;
+    if (asked) return true;
+    const box = el.getBoundingClientRect();
+    return st.props.auto && !el.paused && !el.muted && el.volume > 0
+      && box.width > 0 && box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
+  });
+  return videos.filter(el => !el.paused).pop() ?? videos.pop();
+}
+
+function mediaEnter(details) {
+  const el = mediaToFloat(details?.enterPictureInPictureReason === 'useraction');
+  if (!el || el === currentPicture()) return;
+  clearTimeout(mediaLeaveTimer);
+  mediaLeaving = el;
+  requestPicture(null, null, el).then(() => {
+    mediaLeaving = null;
+    mediaSyncAll();
+  });
+}
+
+function mediaLeave() {
+  clearTimeout(mediaLeaveTimer);
+  mediaLeaving = mediaHidden && mediaFloats && !currentPicture() ? mediaToFloat() : null;
+  if (mediaLeaving) mediaLeaveTimer = setTimeout(() => {
+    mediaLeaving = null;
+    mediaSyncAll();
+  }, 1000);
+}
+
+function mediaOffer() {
+  const wanted = [...mediaStates].some(([el, st]) => st.props.auto && !st.retired && !el.disablePictureInPicture);
+  if (wanted === mediaFloats) return;
+  try {
+    navigator.mediaSession.setActionHandler('enterpictureinpicture', wanted ? mediaEnter : null);
+    mediaFloats = wanted;
+  } catch {
+    // The browser has no such action.
+  }
+}
+/*}else{*//*}media.auto-picture*/
 
 /*media.seek{*/
 // Moves a player each time an action asks. One without metadata moves when it has them.
@@ -160,7 +215,7 @@ function mediaShow(el, st) {
 /*}else{*//*}media.session*/
 
 function mediaInactive(el) {
-  return mediaHidden/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*//*media.background{*/ && !mediaContinues(el)/*}else{*//*}media.background*/ || !el.isConnected || !!el.closest('[inert],[hidden],[data-route-top="false"]');
+  return mediaHidden/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*//*media.auto-picture{*/ && el !== mediaLeaving/*}else{*//*}media.auto-picture*//*media.background{*/ && !mediaContinues(el)/*}else{*//*}media.background*/ || !el.isConnected || !!el.closest('[inert],[hidden],[data-route-top="false"]');
 }
 
 function mediaEmitError(el, code) {
@@ -382,6 +437,7 @@ function mediaState(el) {
       mediaVisibilityHooked = true;
       document.addEventListener('visibilitychange', () => {
         mediaHidden = document.visibilityState === 'hidden';
+        /*media.auto-picture{*/mediaLeave();/*}else{*//*}media.auto-picture*/
         mediaSyncAll();
       });
     }
@@ -573,6 +629,7 @@ function mediaSync(el, props = {}/*media.listed{*/, again/*}else{*//*}media.list
   /*}else{*//*}media.early*/
   st.applied = { ...props };
   /*media.session{*/mediaShow(el, st);/*}else{*//*}media.session*/
+  /*media.auto-picture{*/mediaOffer();/*}else{*//*}media.auto-picture*/
 }
 
 function mediaSyncAll() {
@@ -590,6 +647,7 @@ function mediaUnmount(node) {
   // A closing picture keeps its entry until the browser returns the window.
   if (st/*picture{*/ && !st.retired/*}else{*//*}picture*/) {
     st.retired = true;
+    /*media.auto-picture{*/mediaOffer();/*}else{*//*}media.auto-picture*/
     /*media.session{*/
     if (node === mediaShown) {
       mediaShown = null;

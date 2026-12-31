@@ -49,15 +49,15 @@ const PLAIN: &str = "component App:
         row:
           text \"Tan\"
           image \"assets/tan.png\" height=40 alt=\"\"\n";
-/// A box with a green material over the edge between a black and a white one.
+/// A sticky box with a green material over the edge between a black and a white one.
 const GLASS: &str = "component App:
   view:
-    column width=\"100%\" height=\"100%\" padding-top=200 background-color=\"#800080\":
-      row height=120:
+    column width=\"100%\" height=\"100%\" overflow-y=\"auto\" padding-top=200 background-color=\"#800080\":
+      row height=120 flex-shrink=0:
         box width=100 background-color=\"#000000\"
         box width=100 background-color=\"#ffffff\"
-      box position=\"absolute\" top=220 left=20 width=160 height=80 backgroundMaterial=\"glass\" \
-    -exact-glass-tint=\"#00ff0040\" border-radius=20 testId=\"glass\":
+      box position=\"sticky\" top=0 margin-top=-100 margin-left=20 width=160 height=80 flex-shrink=0 \
+    backgroundMaterial=\"glass\" -exact-glass-tint=\"#00ff0040\" border-radius=20 testId=\"glass\":
         text \"Clear\" color=\"#0000ff\"\n";
 /// A list whose rows are dragged by a purple grip. The first has a picture beside it.
 const DRAGGED: &str = "component App:
@@ -76,17 +76,24 @@ const DRAGGED: &str = "component App:
               image \"assets/tan.png\" width=60 height=60 alt=\"\"
             text item\n";
 /// A list of green rows with gold fields, the text of which changes by itself, but not so often that
-/// `uiautomator` gets no answer. That waits until nothing has changed for a second.
+/// `uiautomator` gets no answer. That waits until nothing has changed for a second. A head stays over them,
+/// and has an animation that does not play.
 fn list() -> String {
     let mut page = String::from(
-        "component App:
+        "keyframes leave:
+  to opacity=0
+
+component App:
   state count = 0
   action more():
     count = count + 1
   task counts mount:
     every(3000, more)
   view:
-    column width=\"100%\" height=\"100%\" overflow-y=\"auto\" background-color=\"#00ff00\":\n",
+    column width=\"100%\" height=\"100%\" overflow-y=\"auto\" background-color=\"#00ff00\":
+      row position=\"sticky\" top=0 z-index=1 height=40 flex-shrink=0 background-color=\"#800080\" \
+    -exact-exit-animation=\"leave 1s\":
+        text \"Head\"\n",
     );
     for row in 0..60 {
         page += &format!(
@@ -588,6 +595,7 @@ fn the_drawing_is_where_the_host_says() {
             "the words of the fields stay the same"
         );
     }
+    check(serial, [("Head", PURPLE)]);
     drop(opened);
 
     // What is behind a tinted material is blurred while Android blurs, and shows through its colour otherwise.

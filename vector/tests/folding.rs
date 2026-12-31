@@ -1,3 +1,5 @@
+// The package that owns this file formats it with other settings.
+#[rustfmt::skip]
 #[path = "../../contract/lower/tests/support/fold_cases.rs"]
 mod fold_cases;
 #[path = "support/oracle.rs"]
