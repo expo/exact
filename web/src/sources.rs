@@ -188,6 +188,7 @@ fn decode_reply(
         page: bool,
         app: Option<&'a str>,
         tables: std::collections::BTreeMap<String, usize>,
+        readers: std::collections::BTreeMap<u32, (usize, String)>,
     }
     fn at(
         plan: &Plan,
@@ -203,6 +204,19 @@ fn decode_reply(
             strict, page, app, ..
         } = *reply;
         let row = plan.type_(ty);
+        // Every nested list reader takes v. A list bound can put the field path
+        // in its error message, and a deeper use must check the nesting limit.
+        let share =
+            repeated && app.is_some() && !page && path.is_none() && row.kind == TypeKind::Record;
+        if share {
+            if let Some((_, reader)) = reply
+                .readers
+                .get(&ty.0)
+                .filter(|(checked, _)| depth <= *checked)
+            {
+                return Ok(reader.clone());
+            }
+        }
         let many = repeated || row.kind == TypeKind::List;
         let mut child =
             |ty, v: &str, path: Option<&str>| at(plan, ty, v, path, depth + 1, many, reply);
@@ -358,6 +372,9 @@ fn decode_reply(
             }
             Form::Refused(why) => return Err(why.into()),
         };
+        if share {
+            reply.readers.insert(ty.0, (depth, decoded.clone()));
+        }
         Ok(if page && row.kind == TypeKind::String {
             format!("text({decoded})")
         } else {
@@ -369,6 +386,7 @@ fn decode_reply(
         page,
         app,
         tables: Default::default(),
+        readers: Default::default(),
     };
     let path = (!plan.list_maxima.is_empty()).then_some(path).flatten();
     let decoded = at(plan, ty, value, path, 0, false, &mut reply)?;

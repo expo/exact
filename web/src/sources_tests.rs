@@ -277,6 +277,39 @@ component App:
 }
 
 #[test]
+fn sibling_lists_share_a_reader_but_read_every_record_in_order() {
+    let source = r#"type Item = { label: string, enabled: bool = true, rank: number = 0 }
+type Group = { first: Item[], last: Item[] }
+component App:
+  resource group = load() as shape Group
+  view:
+    text group.first.length.toString()
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let decoder = super::decode_app(&plan, plan.resources[0].ty, "group", Some("app")).unwrap();
+    assert_eq!(
+        decoder.matches(r#"["label","enabled","rank"]"#).count(),
+        1,
+        "{decoder}"
+    );
+    crate::tests::run_js(&format!(
+        r#"{}{}
+        const decode=(v,app)=>{decoder};
+        let n=0;
+        const item=Object.create({{get label(){{return String(++n)}}}});
+        const reply={{first:[item],last:[item,{{label:'3',enabled:false}}]}};
+        if(JSON.stringify(decode(reply,1))!=='[[["1",true,0]],[["2",true,0],["3",false,0]]]')throw Error('record order');
+        let error;
+        try{{decode(reply,0)}}catch(e){{error=e.message}}
+        if(error!=='field `first`: field `label` is missing'||n!==2)throw Error(error);
+        "#,
+        super::helpers(&plan),
+        super::APP_FIELDS,
+    ));
+}
+
+#[test]
 fn each_mutation_keeps_its_own_reply_sources() {
     let raw = contract::compile(
         r#"component App:
