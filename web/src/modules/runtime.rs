@@ -107,7 +107,7 @@ pub(crate) fn note_refreshes(plan: &Plan, runtime: String) -> String {
 }
 
 /// Where a page finds a published file. Every page of a `standalone` app with routes has the root.
-fn address(plan: &Plan, file: &str, standalone: bool) -> String {
+pub(crate) fn address(plan: &Plan, file: &str, standalone: bool) -> String {
     let routed = standalone && !plan.routes.is_empty();
     format!("{}{file}", if routed { "/" } else { "./" })
 }

@@ -132,7 +132,7 @@ mod tests {
         for (at, fills) in (0..).zip(fills) {
             sheets.lift(&mut frame, &[(at, (0., 0.))]);
             for &(x, colour) in *fills {
-                let area = Rect::new(x, 0, 2, 16);
+                let area = Rect::snap(x as f32, 0., 2., 16.);
                 let clip = display::frame::Clip::to(frame.bounds());
                 frame.fill(area, [(0, 0); 4], clip, colour);
             }

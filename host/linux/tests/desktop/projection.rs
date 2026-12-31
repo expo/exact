@@ -37,6 +37,8 @@ mod intersect;
 mod lines;
 #[path = "motion.rs"]
 mod motion;
+#[path = "named_actions.rs"]
+mod named_actions;
 #[path = "offsets.rs"]
 mod offsets;
 #[path = "opacity.rs"]

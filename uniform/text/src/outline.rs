@@ -46,6 +46,8 @@ pub type Point = [f64; 2];
 pub enum Rule {
     NonZero,
     EvenOdd,
+    /// What outlines wind around so many times, all the same way.
+    AtLeast(i32),
 }
 
 /// A straight piece of an outline from its upper end to its lower one.
@@ -68,6 +70,12 @@ impl Line {
         } else {
             None
         }
+    }
+
+    /// The same, wound around so many times.
+    pub fn times(self, turns: i32) -> Self {
+        let winding = self.winding * turns;
+        Self { winding, ..self }
     }
 
     #[inline]
@@ -366,6 +374,7 @@ impl Row {
         match self.rule {
             Rule::NonZero => winding != 0,
             Rule::EvenOdd => winding % 2 != 0,
+            Rule::AtLeast(times) => winding.abs() >= times,
         }
     }
 

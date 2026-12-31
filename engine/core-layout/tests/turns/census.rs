@@ -49,6 +49,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "txn_insert_shared",
             "txn_set_style",
             "txn_set_shared_style",
+            "txn_resize_root",
             "txn_set_leaf",
             "txn_set_text",
             "txn_set_text_style",
