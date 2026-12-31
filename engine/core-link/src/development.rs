@@ -69,6 +69,7 @@ pub const fn dynamic_window(column: StyleColumn, images: bool) -> Links {
 /// whether the archive can restart the session.
 pub const fn drawing_window(column: StyleColumn, vertical: bool) -> Links {
     let mut links = dynamic_window(column, true);
+    links.columns = Some(super::apple_columns(matches!(column, StyleColumn::Web)));
     links.native = Some(if vertical {
         &super::NativeTables::UIKIT_WINDOW
     } else {

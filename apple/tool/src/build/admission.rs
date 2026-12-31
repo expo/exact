@@ -67,8 +67,16 @@ pub(super) fn admit(
     let compiled = if let BuildAction::Embed { compiled, .. } = action {
         let compiled = *compiled.take().expect("one admission per build");
         let fix = build_fix(platform);
-        (own.config.uikit.bar_menus, own.packages) =
-            crate::admit::check_product(&compiled, app_dir, false, false, None, Vec::new(), &fix)?;
+        (own.config.uikit.bar_menus, own.packages) = crate::admit::check_product(
+            &compiled,
+            app_dir,
+            false,
+            false,
+            false,
+            None,
+            Vec::new(),
+            &fix,
+        )?;
         own.configure_plan_providers(&compiled.0, &manifest.json, (false, false, false))?;
         let bytes = compiled.0.encode();
         let vectors = own.vector_data(&compiled.0, false, false)?;
@@ -153,14 +161,8 @@ pub(super) fn admit(
             compiled.0.encode()
         };
         if !shared_host {
-            app_code::check_ios(
-                app_dir,
-                &compiled.0,
-                manifest,
-                origin.is_some(),
-                canvas || gpu,
-            )
-            .map_err(|why| Failure::finding(why, &fix))?;
+            app_code::check_ios(app_dir, &compiled.0, manifest, origin.is_some(), canvas)
+                .map_err(|why| Failure::finding(why, &fix))?;
             own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())
                 .map_err(|why| Failure::finding(why, &fix))?;
         }
@@ -263,6 +265,7 @@ pub(super) fn admit(
             app_dir,
             has_canvas,
             gpu,
+            own.tools.is_some(),
             session.map(|session| (manifest, session)),
             refusals,
             &check,

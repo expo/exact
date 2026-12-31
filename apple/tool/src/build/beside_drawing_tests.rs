@@ -189,6 +189,56 @@ fn check_swift_link(app: &Path, drawing: &str, provider: bool) {
     }
 }
 
+fn release(app: &Path) -> Result<super::super::prebuilt_reader_tests::Linked> {
+    super::super::prebuilt_reader_tests::Linked::of(
+        BuildAction::LinkOwn(Own::Core),
+        Options::release(true),
+        &app.join("app.contract"),
+        &Default::default(),
+    )
+}
+
+#[test]
+fn a_surface_admits_tools_only_when_ios_turns_them_into_app_intents() {
+    let app = tempfile::tempdir().unwrap();
+    let app = app.path();
+    let mut manifest = serde_json::json!({
+        "app": {"id": "org.example.pane", "name": "Pane"},
+        "surfaces": {"pane": "pane_view::Pane"},
+        "host": {"ios": {"minimumOS": "17.0"}},
+        "intents": {"tools": {"addNote": {"title": "Add Note", "apple": {}, "doors": ["apple"]}}}
+    });
+    let write = |m: &serde_json::Value| fs::write(app.join("app.json"), m.to_string()).unwrap();
+    write(&manifest);
+    let plan = compile(
+        app,
+        r#"component App:
+  state count = 0
+  tool addNote writes additive "Add a note." = add
+    returns count
+  action add(title: string):
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+      canvas surface=pane() width=80 height=40
+"#,
+    );
+    crate::admit_ios_plan(&plan, app, false).unwrap();
+    release(app).unwrap();
+    manifest.as_object_mut().unwrap().remove("intents");
+    write(&manifest);
+    let errors = crate::admit_ios_plan(&plan, app, false).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.key.as_deref() == Some("table.tools")),
+        "{errors:?}"
+    );
+    let error = release(app).err().expect("a tool needs an App Intent");
+    assert!(error.to_string().contains("table.tools"), "{error}");
+}
+
 #[test]
 fn app_surfaces_keep_standalone_uikit_links() {
     let dir = tempfile::tempdir().unwrap();
@@ -228,15 +278,7 @@ component App:
     write(&manifest);
     let (plan, _) = contract::compile_path_source_mapped(&entry, source).unwrap();
     crate::admit_ios_plan(&plan, app, false).unwrap();
-    let link = || {
-        super::super::prebuilt_reader_tests::Linked::of(
-            BuildAction::LinkOwn(Own::Core),
-            Options::release(true),
-            &entry,
-            &Default::default(),
-        )
-    };
-    let build = link().unwrap();
+    let build = release(app).unwrap();
     let links = fs::read_to_string(build.out.path().join("Links.swift")).unwrap();
     for symbol in [
         "SurfaceView.self",
@@ -261,7 +303,9 @@ component App:
             "{errors:?}"
         );
     }
-    let error = link().err().expect("a game world must refuse the build");
+    let error = release(app)
+        .err()
+        .expect("a game world must refuse the build");
     assert!(error.to_string().contains("share_target"), "{error}");
 }
 
@@ -336,7 +380,11 @@ component App:
             .config
             .emit_links(&plan, false, None, &mut Default::default())
             .unwrap();
-        let recipe = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), false);
+        let recipe = own.ios_plan(
+            false,
+            ("rust-native", "aarch64-apple-ios", "session"),
+            false,
+        );
         let args = core_archive_recipe("out", &recipe, Some("links.rs")).unwrap();
         // The session takes vertical text from the generated links.
         let vertical = links.contains(".with_vertical_text()");
@@ -348,6 +396,10 @@ component App:
     };
     let restarts = |args: &[String]| args.iter().any(|arg| arg.contains("exact_restart_session"));
     let plain = r#"text "今日""#;
+    archive(
+        "done = true",
+        r#"text "Badge" visibility=(done ? "hidden" : "visible")"#,
+    );
     let columns = r#"text "今日" height=130 writing-mode="vertical-rl""#;
     let (args, vertical) = archive("done = true", plain);
     assert!(!restarts(&args) && !vertical);
@@ -371,7 +423,6 @@ fn a_shader_canvas_keeps_the_apps_uikit_commands() {
     let write =
         |value: &serde_json::Value| fs::write(app.join("app.json"), value.to_string()).unwrap();
     write(&manifest);
-    let entry = app.join("app.contract");
     let source = r#"use shader from "@exact/shader"
 component App:
   action copy:
@@ -383,15 +434,7 @@ component App:
 "#;
     let plan = compile(app, source);
     crate::admit_ios_plan(&plan, app, false).unwrap();
-    let build = || {
-        super::super::prebuilt_reader_tests::Linked::of(
-            BuildAction::LinkOwn(Own::Core),
-            Options::release(true),
-            &entry,
-            &Default::default(),
-        )
-    };
-    let built = build().unwrap();
+    let built = release(app).unwrap();
     let links = fs::read_to_string(built.out.path().join("Links.swift")).unwrap();
     assert!(links.contains("takeClipboardWrites"));
     assert!(links.contains("SurfaceView.self"));
@@ -401,32 +444,65 @@ component App:
     manifest["host"] = serde_json::json!({"ios": {"minimumOS": "17.0"}});
     write(&manifest);
     let refused = app_code::no_canvas("app.c");
-    let errors = crate::admit_ios_plan(&plan, app, false).unwrap_err();
-    assert!(
-        errors.iter().any(|e| e.message == refused),
-        "expected {refused}: {errors:?}"
-    );
-    let error = build().err().expect("a canvas refuses app.c");
-    assert!(error.to_string().contains(&refused), "{error}");
+    let check = || {
+        let errors = crate::admit_ios_plan(&plan, app, false).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message == refused),
+            "expected {refused}: {errors:?}"
+        );
+        let error = release(app).err().expect("a canvas refuses app.c");
+        assert!(error.to_string().contains(&refused), "{error}");
+    };
+    check();
+    fs::create_dir_all(app.join("logic/src")).unwrap();
+    fs::write(
+        app.join("logic/src/lib.rs"),
+        "exact_logic_abi::export_draw!(meter_view::Meter);",
+    )
+    .unwrap();
+    check();
 }
 
 #[test]
-fn a_construct_outside_the_gpu_session_is_refused_at_its_line() {
+fn a_construct_outside_the_gpu_session_is_refused_at_each_use() {
     let app = tempfile::tempdir().unwrap();
-    let source =
-        "component App:\n  view:\n    text \"今日\" height=130 writing-mode=\"vertical-rl\"\n";
+    let source = r#"component App:
+  state open = true
+  view:
+    column:
+      text "One" visibility=(open ? "visible" : "hidden")
+      text "Two" visibility=(open ? "visible" : "hidden")
+      text "今日" height=130 writing-mode="vertical-rl"
+      text "Oops" filter="brightness(2)"
+"#;
     let entry = app.path().join("app.contract");
     fs::write(&entry, source).unwrap();
     let (plan, map) = contract::compile_path_source_mapped(&entry, source).unwrap();
-    assert_eq!(crate::admit::unlinked_drawing(&plan, crate::admit::DRAWING_LINKS), []);
-    // Links without the reader are the seeded failure.
-    let links = exact_core_link::drawing_window(exact_core_plan::StyleColumn::Ios, false);
-    let refusals = crate::admit::unlinked_drawing(&plan, links);
-    let [refusal] = &refusals[..] else {
-        panic!("{refusals:?}");
-    };
-    let key = refusal.key.as_deref().unwrap();
-    assert_eq!(key, "style.writing_mode");
-    let ranges = map.admission_key_ranges(&plan, "ios", key);
-    assert_eq!(ranges[0].line, 3, "{ranges:?}");
+    // Seed the GPU session without the Apple visibility and vertical text readers.
+    let links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Ios, true);
+    let refusals = crate::admit::unlinked_drawing(&plan, links, false, true);
+    // A missing reader can report a key alone. The source map then locates its uses.
+    let writing = refusals
+        .iter()
+        .find(|r| r.key.as_deref() == Some("style.writing_mode"))
+        .unwrap();
+    let ranges = map.admission_key_ranges(&plan, "ios", writing.key.as_deref().unwrap());
+    assert_eq!(ranges[0].line, 7, "{ranges:?}");
+    let sites = refusals
+        .iter()
+        .filter(|r| r.key.as_deref() == Some("value.style.visibility"))
+        .flat_map(|r| r.sites())
+        .collect();
+    let ranges = map.admission_ranges(&plan, &sites);
+    assert_eq!(
+        ranges.iter().map(|r| r.line).collect::<Vec<_>>(),
+        [5, 6],
+        "{refusals:?}"
+    );
+    assert!(
+        !refusals
+            .iter()
+            .any(|r| r.key.as_deref() == Some("value.style.filter")),
+        "{refusals:?}"
+    );
 }

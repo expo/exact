@@ -106,10 +106,9 @@ const fn drawing_links(
         .with_wakelock(cfg!(any(exact_wakelock, test)))
         .with_orientationlock(orientationlock);
     // A drawing's generated columns also carry the app's named text styles.
-    links.columns = Some(match columns {
-        Some(app) => app,
-        None => exact_core_link::apple_columns(cfg!(exact_host_appkit)),
-    });
+    if columns.is_some() {
+        links.columns = columns;
+    }
     links
 }
 
