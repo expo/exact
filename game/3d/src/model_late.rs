@@ -50,6 +50,8 @@ pub enum LoadRefused {
         needs: u32,
         holds: u32,
     },
+    /// The model has joints, animations or morph targets, and this producer draws still models.
+    Moving,
     /// The catalogue or a record is refused.
     Record(Refused),
     /// Another load or an unload took the place while this one was under way.
@@ -73,6 +75,9 @@ impl fmt::Display for LoadRefused {
                     "the model needs {needs} {what}, and its place has {holds}"
                 )
             }
+            Self::Moving => f.write_str(
+                "the model moves; load a still one, or reserve with `Solids::animated_models`",
+            ),
             Self::Record(why) => write!(f, "{}: {}", why.code(), why.fix()),
             Self::Replaced => f.write_str("another load or an unload took this place"),
         }
@@ -337,9 +342,20 @@ impl ModelAssets {
         bound: u32,
     ) -> Result<ModelLoad, LoadRefused> {
         let given = (catalogue, records, bound);
-        begin(self, renderer, place, given, Arrival::record, |_, _, _| {
-            Ok(())
-        })
+        begin(
+            self,
+            renderer,
+            place,
+            given,
+            Arrival::record,
+            |_, _, record| {
+                // A record states its version here, and version 1 is a still model.
+                match record.get(5) {
+                    Some(2 | 3) => Err(LoadRefused::Moving),
+                    _ => Ok(()),
+                }
+            },
+        )
     }
 }
 

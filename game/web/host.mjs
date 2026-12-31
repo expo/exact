@@ -190,6 +190,7 @@ export async function open(canvas, options = {}) {
     const changed = down ? !buttons.has(name) && buttons.add(name) : buttons.delete(name);
     return !changed || [...held].some(c => keys[c] === name) ? Promise.resolve() : request('input', { kind: { name: down ? 'Pressed' : 'Released', 0: name }, at: performance.now() });
   });
+  let converting; // The converter, from the first GLB on.
   const game = {
     ...(BRIDGE ? {
       press: name => action(name, true), release: name => action(name, false),
@@ -216,11 +217,18 @@ export async function open(canvas, options = {}) {
     } : {}),
     ...(MODELS ? {
       async loadModel(place, upload) {
-        if (typeof place !== 'string' || !(upload instanceof ArrayBuffer || ArrayBuffer.isView(upload))) fail('invalid upload; fix: pass the name of a place and the bytes that Converted::bundle wrote');
-        const bytes = (ArrayBuffer.isView(upload) ? new Uint8Array(upload.buffer, upload.byteOffset, upload.byteLength) : new Uint8Array(upload)).slice().buffer;
+        if (typeof place !== 'string' || !(upload instanceof ArrayBuffer || ArrayBuffer.isView(upload))) fail('invalid upload; fix: pass a place and the bytes of a model');
+        const file = new Uint8Array(upload.buffer ?? upload, upload.byteOffset, upload.byteLength).slice();
+        let bytes = file.buffer;
+        // A converted model starts with E, of EXASBND1.
+        if (GLB && (converting || file[0] !== 69)) {
+          converting ??= import('./convert.mjs').then(m => m.converter(abort.signal));
+          converting.catch(() => { converting = undefined; });
+          bytes = await converting.then(c => c(place, bytes));
+        }
         return request('loadModel', { place, bytes }, [bytes]);
       },
-      unloadModel: async place => request('unloadModel', { place }),
+      unloadModel: async place => (GLB && converting?.then(c => c(place), () => {}), request('unloadModel', { place })),
     } : {}),
     ...(LOOKS ? { looks: bytes => request('looks', { bytes: [...bytes] }) } : {}),
     ...(FRAME_RATE ? { onFrame(listener) {

@@ -583,7 +583,7 @@ fn a_load_that_does_not_fit_leaves_the_old_model() {
         // Eight nodes and two joints, in a producer with eight rows.
         (same, true, converted(LEFT, &chain(5)), short(rows, 10, 8)),
         // A producer without animations has no reader for one.
-        (same, false, arm(LEFT), Refused::Version.into()),
+        (same, false, arm(LEFT), LoadRefused::Moving),
     ];
     for (take, moving, model, why) in cases {
         let plan = Plan {

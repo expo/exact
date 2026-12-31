@@ -790,7 +790,7 @@ cargo test --locked --manifest-path game/Cargo.toml -p exact-game-glb --doc
 
 To convert on a server, store what `Converted::records` gives, each record under its digest, and send the records with the catalogue. The app then needs `exact-game-asset` and `exact-game-3d` only. To show uploads beside the game's own models, pass the game's catalogue as the first argument of `catalogue`. `Converted::clips` holds the length, markers and root motion of each animation. Add them to the simulation's clip library, and play one with the `Animate` look.
 
-Conversion takes time in proportion to the file, mostly for pictures. Run it away from the thread that draws.
+Conversion takes time in proportion to the file, mostly for pictures. Run it away from the thread that draws. On the web, [the page can do that for you](WEB.md#take-a-glb-that-a-person-chooses).
 
 ### Load an upload into a running renderer
 
