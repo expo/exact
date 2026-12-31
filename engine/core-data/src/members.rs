@@ -506,11 +506,9 @@ impl Family {
         prior: Option<&Land>,
         seal: Option<&str>,
     ) -> Result<Option<Question>, Trap> {
-        let list = match demand {
-            Demand::Close => Value::list(Vec::new()),
-            _ => run(&self.list, plan, scope).map_err(|t| t.asking(QuestionSite::List))?,
-        };
-        let Value::List(items) = list else {
+        let Value::List(items) =
+            run(&self.list, plan, scope).map_err(|t| t.asking(QuestionSite::List))?
+        else {
             return Err(Trap::Malformed { pc: 0 });
         };
         let key_pc = self.key.last().map_or(0, |step| step.pc);
@@ -631,7 +629,9 @@ impl Family {
                 plan,
                 run,
                 &mut Parameters(scope, core::slice::from_ref(item)),
-                demand == Demand::Refresh || (asked_ref.owes_read() && asked_ref.active.is_none()),
+                restart
+                    || demand == Demand::Refresh
+                    || (asked_ref.owes_read() && asked_ref.active.is_none()),
                 None,
                 seal,
             )?;

@@ -180,6 +180,7 @@ impl Painter {
             lines: &lines.unwrap_or_default(),
             colours,
             posed: &[],
+            raised: &[],
             forced: None,
         };
         let [red, green, blue, _] = palette.canvas().to_be_bytes();

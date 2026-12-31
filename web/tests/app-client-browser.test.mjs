@@ -1090,18 +1090,18 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       await press('Ada');
       await shows('ada 2/false/false', 'kit/false/false');
 
-      // A completed single answer is no longer a read of the client.
+      // A completed answer is the last person's too.
       const current = () => page.getByTestId('current').textContent();
       expect(await current()).toBe('ready');
-      expect(await after('Leave')).toEqual(['/true/false', 'kit/false/false']);
+      expect(await after('Leave')).toEqual(['/true/false', '/true/false']);
       expect(await current()).toBe('waiting');
       await page.getByText('Sign in', { exact: true }).waitFor();
       await press('Kit');
       await shows('kit 2/false/false', 'kit/false/false');
       // New arguments in the same action do not keep the old value.
-      expect(await after('Switch')).toEqual(['/true/false', 'kit/false/false']);
+      expect(await after('Switch')).toEqual(['/true/false', '/true/false']);
       await press('Ada');
-      await shows('ada 3/false/false', 'kit/false/false');
+      await shows('ada 3/false/false', 'ada/false/false');
 
       const second = await page.context().newPage();
       await second.goto(server.url.href);
@@ -1234,6 +1234,40 @@ component App:
   });
 }, 15000);
 
+for (const [what, manifest] of [['on an instance', { dataActor: { scope: 'session-reset', sources: ['session'] } }], ['alone', { dataActor: undefined }]]) {
+  test(`a reset asks the source of a guard that app.ts runs ${what}`, async () => {
+    site = published(app('guard-source-' + what.split(' ')[0], manifest, {
+      'app.contract': `type Session = { name: string }
+routes nav:
+  tab home "/"
+  tab notes "/notes"
+    when who.name != "" else redirect home
+component App:
+  resource who = session() as shape Session else empty()
+  resource plain = session() as shape Session else empty()
+  action leave:
+    nav = reset(nav, "/")
+  action open:
+    nav = go(nav, "/notes")
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      text \`\${who.name}/\${pending(who)}/\${plain.name}\` testId="items"
+      button "Leave" press=leave
+      button "Notes" press=open
+`,
+      'app.ts': 'export async function session() { return { name: "ada" } }\n',
+    }));
+    await open(async ({ page, press, items, errors }) => {
+      await until('the answers', async () => await items() === 'ada/false/ada');
+      await press('Leave');
+      await until('the new answers', async () => await items() === 'ada/false/ada');
+      await press('Notes');
+      await page.waitForURL('**/notes');
+      expect(errors).toEqual([]);
+    });
+  }, 15000);
+}
+
 // Changes the script of a published page to report what it does.
 function instrument(site, code, reporting) {
   let found = 0;
@@ -1287,7 +1321,7 @@ component App:
       return globalThis.asked;
     });
     expect(await page.getByTestId('draft').textContent()).toBe('saved/');
-    expect(asked).toEqual(['mail']);
+    expect(asked).toEqual(['mail', 'profile']);
     expect(await items()).toBe('');
     await press('Kit');
     await until('the next mail', async () => await items() === 'kit 1');
@@ -1387,15 +1421,21 @@ component App:
   });
 }, 15000);
 
-test('a reset clears each item of a list once', async () => {
+test('a reset asks for each item of a list once', async () => {
   const folders = Array.from({ length: 50 }, (_, i) => i + 1);
-  site = published(app('reset-many', { dataActor: { scope: 'session-reset', sources: ['mail', 'signIn'] } }, {
-    'app.contract': `routes nav:
+  site = published(app('reset-many', { dataActor: { scope: 'session-reset', sources: ['mail', 'signIn', 'batch'] } }, {
+    'app.contract': `type Page = { token: string?, name: string }
+routes nav:
   home "/"
 
 component App:
   state folders = [${folders.join(', ')}]
   resource inboxes = mail(folder) for folder in folders key=folder as shape string
+  resource feed = batch(cursor)
+    pages cursor: string
+    next result => result.token
+    limit 1
+    as shape Page
   mutation entered as shape string
   action enter(name: string):
     send entered = signIn(name)
@@ -1404,21 +1444,25 @@ component App:
   view:
     column:
       text inboxes.join("/") testId="items"
+      text feed.map(page => page.name).join("/") testId="pages"
       button "Ada" press=enter("ada")
       button "Leave" press=leave
 `,
-    'app.ts': mailbox,
+    'app.ts': mailbox + `export function batch(cursor: string | null) { return { token: null, name: "page" } }
+`,
   }));
-  instrument(site, 'initial:()=>""', 'initial:()=>(globalThis.cleared=(globalThis.cleared??0)+1,"")');
+  instrument(site, 'const jobs=$appPending;', 'const jobs=$appPending;(globalThis.asked??=[]).push(...jobs.map(job=>job[2]));');
   await open(async ({ page, press, items }) => {
     await press('Ada');
     await until('every inbox', async () => await items() === folders.map(folder => `ada ${folder}`).join('/'));
-    const cleared = await page.getByRole('button', { name: 'Leave' }).evaluate(button => {
-      globalThis.cleared = 0;
+    const [asked, pages] = await page.getByRole('button', { name: 'Leave' }).evaluate(button => {
+      globalThis.asked = [];
       button.click();
-      return globalThis.cleared;
+      return [globalThis.asked, document.querySelector('[data-testid=pages]').textContent];
     });
     expect(await items()).toBe('/'.repeat(49));
-    expect(cleared).toBe(50);
+    expect(asked.filter(source => source === 'mail').length).toBe(50);
+    expect(pages).toBe('');
+    await until('the page of the next client', async () => await page.getByTestId('pages').textContent() === 'page');
   });
 }, 15000);

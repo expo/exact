@@ -125,12 +125,9 @@ impl<'a> ResourceRows<'a> {
             || row.family().is_some_and(|family| family.live.streams())
     }
 
-    pub fn is_family(&self, index: usize) -> bool {
-        self.rows[index].family().is_some()
-    }
-
-    pub fn actor_reads(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.rows.len()).filter(|&i| self.is_actor_read(i))
+    /// Whether the resource has members or pages, which hold its value.
+    pub fn is_list(&self, index: usize) -> bool {
+        self.rows[index].family.is_some()
     }
 
     #[cfg(exact_rereads)]

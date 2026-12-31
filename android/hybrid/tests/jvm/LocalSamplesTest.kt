@@ -167,7 +167,7 @@ private fun fails() {
         }
     }
     try {
-        // Without a press, a prompt fails for another reason.
+        // No press started the last call, which shows a prompt.
         repeat(6) { count ->
             calls.drainCalls(5, OwnerGate(posts::offer), { 5L }, { 100L }, false) {}
             val deadline = System.nanoTime() + 20_000_000_000
@@ -177,8 +177,9 @@ private fun fails() {
                 posts.poll(10, TimeUnit.MILLISECONDS)?.invoke()
             }
         }
-        check(codes == listOf(2, 2, 3, 4, 0, 0)) { "codes $codes" }
+        check(codes == listOf(2, 2, 3, 4, 0, 5)) { "codes $codes" }
         check(replies == listOf(null, null, null, "Unavailable The caf\u00e9 is closed", null, null)) { "replies $replies" }
+        check(Log.lines.last() == "ask: Presentation needs a foreground user action") { "logged ${Log.lines}" }
         for (code in listOf("", "two words", "caf\u00e9", "x".repeat(65))) {
             check(runCatching { ExactCallFailure(code, "") }.isFailure) { "took the code $code" }
         }

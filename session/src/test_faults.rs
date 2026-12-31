@@ -658,6 +658,8 @@ pub(crate) struct Table {
     /// failed. Another call can have made that request.
     pub settled: BTreeMap<Ticket, bool>,
     modules: Vec<String>,
+    /// The sources whose calls this platform refuses unless a press starts them.
+    pub presents: BTreeSet<String>,
     /// The resources whose source answers an `Image`.
     pictures: BTreeSet<String>,
     /// The app's folder, whose pictures `answer fetch` names.
