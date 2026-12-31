@@ -57,7 +57,33 @@ pub(crate) fn reader(plan: &Plan, js: &str, asked: bool) -> String {
     let check = check(&crate::web_keep::plan_digest12(plan));
     let live = crate::live_reads::enabled(plan);
     let shell = plan.facts.route_options.client_shell;
+    let app = plan
+        .resources
+        .iter()
+        .any(|row| crate::app_data::esm::resource(plan, row));
+    // A module's read has no request. The JSON of its arguments names its answer.
+    let (rows, each, read) = if app {
+        (
+            ["[index,", "]"],
+            ".entries()",
+            "??((row.appEsm||row.appMember)&&row.pending&&!row.members?{resource:index,request:{url:row.signature??row.lastKey}}:null)",
+        )
+    } else {
+        ([""; 2], "", "")
+    };
     crate::events::compact_script(include_str!("request-answers.js"))
+        .replace("/*rows*/row", &rows.join("row"))
+        .replace("/*each*/", each)
+        .replace("/*app*/", read)
+        // Each pass over the gates drops the calls of the one before it. The first turn makes those
+        // that are still due.
+        .replace(
+            "/*asks*/",
+            pick(
+                app,
+                "$appPending=[];for(const row of resources)if((row.appEsm||row.appMember)&&row.pending)row.lastKey=row.signature=row.previousArgs=null;",
+            ),
+        )
         .replace("/*plan*/", &check)
         .replace(
             "/*failure*/",

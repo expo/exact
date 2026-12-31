@@ -107,6 +107,14 @@ pub(crate) fn script_streams(plan: &Plan) -> bool {
         })
 }
 
+/// Whether each call of the source gives one value of `app.ts`, and no later one.
+pub(crate) fn answers_once(plan: &Plan, name: &str) -> bool {
+    let module = &plan.facts.app_module;
+    let streams = module.local_imports && module.iterator_sources.contains(name);
+    let shared = module.client.as_ref().is_some_and(|c| c.has_source(name));
+    !(module.has_owned_sources() || module.links_wasm() || streams || shared)
+}
+
 /// True when this plan needs the ESM dispatcher.
 pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.facts.app_module.enabled()

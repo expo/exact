@@ -413,3 +413,76 @@ fn publish_request_adoption() {
         }
     }
 }
+
+/// An app whose reads of `app.ts` the host answers (LLP 1153.004 §9). `keyed` also reads one
+/// answer for each item of a list, with a record among the arguments.
+#[test]
+fn publish_public_sources() {
+    let temp = tempfile::tempdir().unwrap();
+    let out = std::env::var_os("EXACT_REQUEST_ADOPTION_OUT")
+        .map_or_else(|| temp.path().join("out"), PathBuf::from);
+    let source = include_str!("request-public/app.contract");
+    let size =
+        "type Size = {\n  width: number,\n  unit: string,\n  note: string?,\n}\ncomponent App:";
+    let costs = r#"  resource costs = price(id, Size(width=-0.0000005, unit="\"é", note=none)) for id in (open ? ["1", "2"] : []) as shape number
+  action again"#;
+    let shown = r#"        text costs.map(cost => `${cost}`).join(" ") testId="costs"
+        SaveButton()"#;
+    let keyed = replace(
+        source,
+        &[
+            ("component App:", size),
+            ("  action again", costs),
+            ("        SaveButton()", shown),
+        ],
+    );
+    for (name, source, public) in [
+        ("public", source, &["lookup"][..]),
+        ("public-keyed", &keyed, &["lookup", "price"]),
+        ("public-part", &keyed, &["lookup"]),
+    ] {
+        let app = temp.path().join(name);
+        fs::create_dir(&app).unwrap();
+        for (file, text) in [
+            ("app.contract", source),
+            ("app.ts", include_str!("request-public/app.ts")),
+            ("app.json", include_str!("request-public/app.json")),
+        ] {
+            fs::write(app.join(file), text).unwrap();
+        }
+        let built = build(&Build {
+            app: app.clone(),
+            out: out.join(name),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(built.exit_code, 0, "{built:?}");
+        let server = request::prepare_public(&app, public).unwrap_or_else(|e| panic!("{e:?}"));
+        for page in ["answered", "failed"] {
+            let answer = request::render_public(
+                &server,
+                "/details/7",
+                LIMITS,
+                |get| -> std::io::Result<request::Upstream<std::io::Empty>> {
+                    panic!("unexpected GET {}", get.url)
+                },
+                |ask| match (page, ask.source) {
+                    ("failed", "lookup") => Err(request::CallFailure::new(
+                        request::CallFailureKind::Unavailable,
+                        "not in the map",
+                    )),
+                    (_, "lookup") => {
+                        Ok(json!({"title": format!("Host {}", ask.args[0].as_str().unwrap())}))
+                    }
+                    _ => Ok(json!(
+                        ask.args[0].as_str().unwrap().parse::<f64>().unwrap() * 100.0
+                    )),
+                },
+            )
+            .unwrap();
+            assert_eq!((answer.status, &answer.refusal), (200, &None), "{name}");
+            assert_eq!(answer.left_out.len(), usize::from(name == "public-part"));
+            fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
+        }
+    }
+}

@@ -14,6 +14,10 @@ pub(crate) struct Client {
 }
 
 impl Client {
+    pub(super) fn has_source(&self, name: &str) -> bool {
+        self.sources.iter().any(|source| source == name)
+    }
+
     pub(super) fn read(
         manifest: &serde_json::Value,
         app: &Path,
@@ -91,7 +95,7 @@ pub(crate) fn resets(plan: &Plan) -> bool {
 pub(super) fn row_restarts(plan: &Plan, row: &ResourcesRow) -> bool {
     let client = plan.facts.app_module.client.as_ref();
     let source = plan.str(row.source);
-    client.is_some_and(|client| client.sources.iter().any(|name| name == source))
+    client.is_some_and(|client| client.has_source(source))
         && (resets(plan) || !plan.route_guards.is_empty())
 }
 
