@@ -2,6 +2,7 @@
 //! because each test binary links the whole compiler.
 mod geometry_observers;
 mod hidden_views;
+mod kept_window;
 mod motion_admission;
 mod page_zoom;
 mod popover_commands;
