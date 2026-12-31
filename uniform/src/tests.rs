@@ -1134,6 +1134,7 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
             scale: 1.,
             by: [0.; 2],
             looks: &[],
+            role: &|_| None,
         },
     );
     assert_eq!((page.items.len(), page.fades.len()), (2, 0));

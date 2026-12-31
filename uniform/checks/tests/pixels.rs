@@ -63,6 +63,12 @@ const OWN: &[Own] = &[
         moved: &[],
     },
     Own {
+        name: "drawing",
+        page: "drawing",
+        size: [200, 82],
+        moved: &[],
+    },
+    Own {
         name: "button",
         page: "button",
         size: [280, 204],

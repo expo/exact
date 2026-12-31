@@ -120,11 +120,11 @@ In an app with this setting, `exact check ios`, `exact check macos` and the Andr
 
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
-- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, a radial gradient, or more than one gradient (and on iOS and macOS, a conic or repeating linear gradient). Markdown text with links that `data-markdown-links="true"` turns on and an `image` with `-exact-safe-area-extend` are left out too. So is an `svg` that repeats shapes with `for`, or that sets an `opacity` on a group of several shapes or on a shape with both a fill and a stroke.
+- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, a radial gradient, or more than one gradient (and on iOS and macOS, a conic or repeating linear gradient). Markdown text with links that `data-markdown-links="true"` turns on and an `image` with `-exact-safe-area-extend` are left out too.
 - **On iOS and Android:** anything with a `filter` blur. Android accepts one only on an `image`, and macOS refuses `filter`.
 - **On macOS and Android:** a symbol.
 - **On Android 10 and 11:** text in a font that the app brings.
-- **On Linux and Windows:** an `svg` that repeats shapes with `for`, or that sets an `opacity` on a group of several shapes or on a shape with both a fill and a stroke. On Linux, a box with a `backgroundMaterial` and Markdown text with links that `data-markdown-links="true"` turns on are left out too.
+- **On Linux:** a box with a `backgroundMaterial`, and Markdown text with links that `data-markdown-links="true"` turns on.
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
