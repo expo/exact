@@ -2,7 +2,10 @@
 #![forbid(unsafe_code)]
 mod inset;
 mod line_inks;
+#[cfg(exact_native)]
+mod moves;
 mod over;
+mod pictures;
 
 use exact_scene::{
     exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, Role, ScrollExtent,
@@ -11,6 +14,12 @@ use exact_scene::{
 use inset::{has_insets, inset};
 use line_inks::line_inks;
 pub use line_inks::LineInk;
+#[cfg(exact_native)]
+use moves::moved;
+#[cfg(exact_native)]
+pub use moves::{movers, stays};
+pub use pictures::is_symbol;
+use pictures::{ink_of, picture};
 use std::{collections::HashMap, fmt::Write, sync::Arc};
 
 pub type Frame = (f32, f32, f32, f32);
@@ -58,6 +67,8 @@ pub struct Picture {
     /// The light and dark colour of `-exact-tint-color`, or of the `color` of a symbol, if the image has
     /// one. It is drawn wherever the picture is, as opaque as the picture is there.
     pub tint: Option<[u32; 2]>,
+    /// The source that shows until this one's picture is there.
+    pub stand_in: Option<String>,
 }
 
 /// What an `svg` element shows. Its shapes are in the drawing that the app's build made of the
@@ -276,6 +287,9 @@ pub struct Part<'a> {
     /// stay in their place on the page. The page around such a part has its shadow, because UIKit's view
     /// cuts off what is outside of the box. None where no view shows a material.
     pub materials: Option<&'a [u32]>,
+    /// Whether the pages of a navigation in `apart` are under all else in their outlet but what a negative
+    /// `z-index` puts behind it. UIKit's view of a navigation is, and covers the whole outlet.
+    pub pages_under: bool,
     /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
     pub faded: &'a [(u32, f32)],
     /// Nodes in order whose opacity can change while the page is shown. They count as translucent where
@@ -340,6 +354,8 @@ fn both(a: Frame, b: Frame) -> Frame {
 #[derive(Default)]
 struct Accum<'a> {
     part: Part<'a>,
+    /// The pages that are under the rest of their outlet, and what is around them in it.
+    under: Vec<u32>,
     display: Vec<Drawing>,
     covered: Vec<u32>,
     layers: Vec<u32>,
@@ -475,7 +491,7 @@ impl Accum<'_> {
         }
         let list = if layer(s, node) && self.part.top != Some(node) {
             &mut self.layers
-        } else if hidden(s, node) {
+        } else if hidden(s, node) || template(s, node) && self.part.top != Some(node) {
             &mut self.hidden
         } else {
             return false;
@@ -519,6 +535,20 @@ impl Accum<'_> {
         } else {
             let text = s.row::<Text>(node).map(|(_, text)| text.clone());
             self.draw(s, item, kind, within, text);
+        }
+        let under = |node: &u32| self.under.contains(node);
+        if !self.under.is_empty() && item.children.iter().any(under) {
+            let mut children = item.children.to_vec();
+            children.sort_by_key(|node| match under(node) {
+                true => (0, false),
+                false => (
+                    s.row::<exact_scene::PaintOrder>(*node)
+                        .map_or(0, |(row, _)| row.rank),
+                    true,
+                ),
+            });
+            let mut children = children.into_iter();
+            return children.try_for_each(|child| self.read(s, child, inside));
         }
         let (mut few, mut many) = ([(0, 0); 16], Vec::new());
         match s.rank_children(&item.children, &mut few, &mut many) {
@@ -723,6 +753,8 @@ pub const POSED: &str = "a box that a transform moves";
 pub const RUN: &str = "the background or border of a run of text";
 /// [`Drawing::unread`] of what a view of its own shows.
 pub const VIEWS: [&str; 4] = ["a canvas", "a native view", "a web view", "a video"];
+/// [`Drawing::unread`] of such a view when the page draws its box, and the host what is in the box.
+pub const FRAMED: &str = "what a view shows in its box";
 
 fn unread(s: &Snapshot, part: Part, node: u32, kind: Kind, held: bool) -> Option<&'static str> {
     match kind {
@@ -746,6 +778,17 @@ fn layer(s: &Snapshot, node: u32) -> bool {
 fn layer(_: &Snapshot, _: u32) -> bool {
     false
 }
+
+/// Whether the node is a share's `template`, which is on no page. `share` asks for it as a part.
+#[cfg(exact_native)]
+fn template(s: &Snapshot, node: u32) -> bool {
+    let row = s.row::<exact_scene::Site>(node);
+    let edges = row.map_or(256, |(site, _)| site.grouped_edges);
+    edges & 256 == 0 && edges >> 14 & 3 != 0
+}
+
+#[cfg(not(exact_native))]
+use layer as template;
 
 /// Whether the node and what is in it have no boxes. The layout gives none to the shapes of an
 /// `svg` either, and those are drawn.
@@ -800,16 +843,6 @@ fn native_effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
     ]
     .into_iter()
     .find_map(|(shown, what)| shown.then_some(what))
-}
-
-/// Whether a box is elsewhere than the layout puts it. The row of one that is not says how it goes there.
-#[cfg(exact_native)]
-fn moved(row: &exact_scene::Transform) -> bool {
-    let by = [row.tx, row.ty, row.tx_pct, row.ty_pct, row.tz, row.angle];
-    let moved = by != [0.; 6] || [row.scale, row.scale_y] != [1.; 2] || row.continuous != 0;
-    #[cfg(exact_box_transforms)]
-    let moved = moved || row.has_list != 0;
-    moved
 }
 
 /// What a box shows of its `backgroundMaterial` where no view has it: a colour that lets what is behind it
@@ -965,68 +998,6 @@ fn opacity(_: &Snapshot, _: u32) -> Option<f32> {
 #[cfg(not(exact_native))]
 fn native_effect(_: &Snapshot, _: Part, _: u32) -> Option<&'static str> {
     None
-}
-
-#[cfg(exact_canvas_images)]
-fn picture(s: &Snapshot, node: u32) -> Option<Picture> {
-    let (row, source) = s.row::<exact_scene::ImageSource>(node)?;
-    let style = s.row::<exact_scene::ImageStyle>(node).map(|(r, _)| *r);
-    let style = style.unwrap_or_default();
-    Some(Picture {
-        kind: row.kind,
-        source: source.clone(),
-        fit: style.fit,
-        tint: (style.tint != 0).then_some([style.light, style.dark]),
-    })
-}
-
-#[cfg(not(exact_canvas_images))]
-fn picture(_: &Snapshot, _: u32) -> Option<Picture> {
-    None
-}
-
-/// Gives a symbol without a colour of its own that of a text in its place. Returns the colour's number if it
-/// is one of the platform's.
-#[cfg(exact_canvas_images)]
-fn ink_of(s: &Snapshot, node: u32, symbol: &mut Picture) -> u8 {
-    let role = symbol_role(s, node, symbol.tint.is_some());
-    let own = s.row::<TextColour>(node);
-    let own = own.map(|(colour, _)| [colour.light, colour.dark]);
-    symbol.tint = symbol
-        .tint
-        .or(own)
-        .or((role != 0).then_some(Default::default()));
-    role
-}
-
-#[cfg(not(exact_canvas_images))]
-fn ink_of(_: &Snapshot, _: u32, _: &mut Picture) -> u8 {
-    0
-}
-
-#[cfg(all(
-    exact_canvas_images,
-    not(any(target_os = "ios", exact_no_scene_colours))
-))]
-fn symbol_role(s: &Snapshot, node: u32, tinted: bool) -> u8 {
-    let style = s.row::<exact_scene::ImageStyle>(node);
-    let own = style.map_or(0, |(style, _)| style.symbol_ink as u8);
-    if own != 0 || tinted {
-        return own;
-    }
-    let roles = s.row::<exact_scene::ColourRoles>(node);
-    roles.map_or(0, |(roles, _)| roles.symbol_tint as u8)
-}
-
-// These hosts draw the symbols themselves.
-#[cfg(all(exact_canvas_images, any(target_os = "ios", exact_no_scene_colours)))]
-fn symbol_role(_: &Snapshot, _: u32, _: bool) -> u8 {
-    0
-}
-
-/// Whether the node is an icon of a set, by its name.
-pub fn is_symbol(s: &Snapshot, node: u32) -> bool {
-    picture(s, node).is_some_and(|picture| picture.kind == SYMBOL)
 }
 
 /// Only the scene of a build whose app has vectors carries these.
@@ -1237,6 +1208,14 @@ pub fn read_part(s: &Snapshot, part: Part) -> Result<Read, String> {
         part,
         ..Accum::default()
     };
+    if part.pages_under {
+        let entries = s.rows::<exact_scene::Entry>().values().map(|(row, _)| row);
+        for page in entries.filter(|row| part.apart.contains(&row.node)) {
+            let around = std::iter::successors(Some(page.node), |&node| s.parent(node));
+            acc.under
+                .extend(around.take_while(|node| *node != page.outlet));
+        }
+    }
     match part.top {
         None => {
             acc.display.reserve(s.node_count());

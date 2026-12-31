@@ -647,7 +647,12 @@ pub(crate) fn script(
         )?;
         let mut template = plan.facts.replies.transport(plan, template, launch)?;
         if transport.pictures {
-            template.before("function release(){", include_str!("pictures.js"))?;
+            let pictures = crate::control_emission::select_template(
+                include_str!("pictures.js"),
+                "decoder",
+                crate::image_decoder::selected(plan),
+            );
+            template.before("function release(){", &pictures)?;
             template.after("function release(){", "dropPictures();")?;
         }
         let mut runtime = transaction_with_requests(
@@ -660,7 +665,7 @@ pub(crate) fn script(
             plan.facts
                 .drawings
                 .enabled()
-                .then(|| crate::drawing::runtime(&plan.facts.drawings))
+                .then(|| crate::drawing::runtime(plan))
                 .as_deref()
                 .map(|runtime| (runtime, crate::viewport_list::enabled(plan))),
         )?;
@@ -855,12 +860,12 @@ pub(crate) fn script(
         && (!delivery || plan.resource_pages.is_empty())
     {
         if flat && f.binding_graph.get() {
-            // Surface replies decode fresh arrays. Share each comparison across
+            // Surface records and replies decode fresh arrays. Share each comparison across
             // retained rows without keeping either immutable input alive.
             js.push_script(&crate::control_emission::select_template(
                 include_str!("cache-lists.js"),
                 "lists",
-                f.worlds.reads_records() && crate::bindings::compares_surface_lists(plan),
+                crate::bindings::compares_lists(plan),
             ));
         } else {
             js.push_str(crate::bindings::EQUALITY);
@@ -997,7 +1002,7 @@ pub(crate) fn script(
         crate::bindings::index_rows(&mut dom, true, count_scans)?;
     }
     stages::retained_rows(plan, &mut dom, &row_hooks, split, retire)?;
-    dom = crate::viewport_list::dom(plan, dom, &range_retire)?;
+    dom = crate::viewport_list::dom(plan, dom, &range_retire, row_hooks.after_patch)?;
     if !ordered {
         dom = crate::viewport_list::preserve(plan, dom, &row_hooks)?;
     }
@@ -1255,7 +1260,11 @@ pub(crate) fn script(
     } else {
         activation.push_str("const view=");
         let start = activation.len();
-        let _ = write!(activation, "()=>{view};");
+        if crate::expr::Helper::SlotGroup.needed(plan) {
+            let _ = write!(activation, "()=>$withSlots(()=>{view});");
+        } else {
+            let _ = write!(activation, "()=>{view};");
+        }
         page.activation_view = Some(start..activation.len() - 1);
     }
     if census.split_regions {

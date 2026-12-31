@@ -121,7 +121,7 @@ pub(super) fn adopted_row(
         adopt_site.push_str(choose(
             page,
             "if(row.offsets)scrollOffsets(node,row.attrs,true);",
-            "if(row.offsets)scrollOffsets(node,row.attrs);",
+            crate::projection::props::PLACE_OFFSETS,
         ));
     }
     adopt_site.push_if(focus, "rememberFocusRow(node,row);");

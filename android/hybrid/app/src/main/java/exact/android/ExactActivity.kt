@@ -299,6 +299,7 @@ open class ExactActivity : SourcePictureActivity() {
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
                 if (LIBRARY_HTTP) installLibraryHttp(h, applicationContext)
+                if (LIBRARY_SOCKETS) installLibrarySockets(h, applicationContext)
                 if (LIBRARY_SERVICES && !owner.isClosed()) {
                     libraryServices = installLibraryServices(h, this@ExactActivity)
                 }
@@ -544,7 +545,7 @@ open class ExactActivity : SourcePictureActivity() {
         }
         if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
-            hideLateSplash(window) { splashExit.hasPage }
+            hideLateSplash(window, splashExit)
             splashScreen.setOnExitAnimationListener { view ->
                 val separateWindow = Build.VERSION.SDK_INT < 35 && view.iconView is android.view.SurfaceView
                 splashExit.handoff(separateWindow) {

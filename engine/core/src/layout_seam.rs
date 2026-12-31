@@ -196,7 +196,7 @@ pub struct MeasureFont<'a> {
     pub typography: Option<&'a TypographyRows>,
     pub runs: Option<&'a [OwnedTextRun]>,
 }
-pub use points::{font_size, point_units};
+pub use points::{collapses, font_size, point_units};
 /// The host boundary of text measurement. Every method is the host's to answer; a hostless
 /// grid measurer answers through [`Grid`].
 pub trait TextMeasurer {

@@ -1,5 +1,14 @@
 use super::*;
 
+pub(in crate::desktop) const PIXEL_LIMIT: i32 = 16_777_216;
+
+pub(in crate::desktop) fn dimensions(w: i32, h: i32) -> Result<(u32, u32), String> {
+    match w.checked_mul(h) {
+        Some(1..=PIXEL_LIMIT) if w > 0 => Ok((w as u32, h as u32)),
+        _ => Err("Linux window exceeds the 16 megapixel limit".into()),
+    }
+}
+
 pub(in crate::desktop) fn work<const MOTION: bool, C: crate::Calls + 'static, H: Http + 'static>(
     plan: exact_plan::Plan,
     reorder: bool,
@@ -91,6 +100,11 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
             engine.resize_preferences(next);
         }
         attach(engine);
+        // Its window opens from the status item.
+        #[cfg(feature = "tray")]
+        if channels.entry.at_login() && api::status_item(engine.plan()) {
+            let _ = engine.keep_window(false, false, true, 0);
+        }
     });
     #[cfg(feature = "wall-clock")]
     let wall = wall::Clock::new(&plan)?;

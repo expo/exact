@@ -27,6 +27,27 @@ mod app_store {
     include!(env!("EXACT_MAC_STORE"));
 }
 
+enum WorkerPlan {
+    Bytes(BootBytes),
+    Shared(exact_plan::input::PlanRef),
+}
+
+#[cfg(feature = "ibex-carrier")]
+impl WorkerPlan {
+    fn carrier(self, code: Vec<u8>) -> Result<IbexAppCarrier, String> {
+        match self {
+            Self::Bytes(bytes) => IbexAppCarrier::from_bytes(&bytes, code, Default::default()),
+            Self::Shared(plan) => IbexAppCarrier::from_shared_plan(plan, code, Default::default()),
+        }
+    }
+}
+
+impl From<BootBytes> for WorkerPlan {
+    fn from(bytes: BootBytes) -> Self {
+        Self::Bytes(bytes)
+    }
+}
+
 type Ticket = <Interim as Engine>::Capability;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 type Calls = exact_service_http::HttpCalls<Ticket>;
@@ -96,7 +117,7 @@ struct Runtime {
 
 impl Runtime {
     fn open(
-        plan: &[u8],
+        plan: WorkerPlan,
         bytecode: Vec<u8>,
         library: String,
         #[cfg(exact_app_secrets)] unlocks: exact_apple_keychain::Unlocks,
@@ -111,14 +132,12 @@ impl Runtime {
             #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
             http: Default::default(),
             #[cfg(feature = "ibex-carrier")]
-            ibex: IbexAppCarrier::from_bytes(plan, bytecode, Default::default()).and_then(
-                |carrier| {
-                    #[cfg(exact_app_secrets)]
-                    return crate::kept_secrets::install_with(carrier, unlocks);
-                    #[cfg(not(exact_app_secrets))]
-                    Ok(carrier)
-                },
-            ),
+            ibex: plan.carrier(bytecode).and_then(|carrier| {
+                #[cfg(exact_app_secrets)]
+                return crate::kept_secrets::install_with(carrier, unlocks);
+                #[cfg(not(exact_app_secrets))]
+                Ok(carrier)
+            }),
             #[cfg(exact_mac_store)]
             store: app_store::Store::open(library.into()),
             #[cfg(exact_live_queries)]
@@ -222,6 +241,8 @@ enum Request {
     Timer,
     #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
     Sockets(sockets::Transport),
+    #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
+    Resolved(u64, Result<sockets::Destination, String>),
     #[cfg(feature = "data-actor")]
     Socket(u64, exact_js_ibex::actor::sockets::SocketEvent),
     #[cfg(feature = "data-actor")]
@@ -261,7 +282,7 @@ struct Worker {
     #[cfg(exact_app_library)]
     libraries: library::Libraries,
     #[cfg(exact_app_library)]
-    plan_bytes: Vec<u8>,
+    library_plan: Option<WorkerPlan>,
     #[cfg(exact_app_direct)]
     bytecode: Vec<u8>,
     #[cfg(exact_live_queries)]
@@ -274,13 +295,14 @@ struct Worker {
 
 impl Worker {
     fn start(
-        plan: BootBytes,
-        #[cfg(exact_app_library)] plan_bytes: Vec<u8>,
+        plan: impl Into<WorkerPlan>,
+        #[cfg(exact_app_library)] library_plan: Option<WorkerPlan>,
         bytecode: Vec<u8>,
         library: String,
         wake: Wake,
         #[cfg(feature = "data-actor")] sources: actor::Sources,
     ) -> Result<Self, String> {
+        let plan = plan.into();
         let (requests, receive) = mpsc::channel();
         let (send, replies) = mpsc::channel();
         #[cfg(feature = "data-actor")]
@@ -334,7 +356,7 @@ impl Worker {
                 #[cfg(feature = "ibex-carrier")]
                 let scripted = !bytecode.is_empty();
                 let mut runtime = Runtime::open(
-                    &plan,
+                    plan,
                     bytecode,
                     library,
                     #[cfg(exact_app_secrets)]
@@ -344,7 +366,7 @@ impl Worker {
                     #[cfg(exact_live_queries)]
                     waiting,
                 );
-                drop(plan);
+
                 #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
                 let mut jobs = modules::Jobs::new(
                     dispatch,
@@ -402,6 +424,11 @@ impl Worker {
                         #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
                         Request::Sockets(transport) => {
                             jobs.actor.sockets.transport = Some(transport);
+                            continue;
+                        }
+                        #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
+                        Request::Resolved(id, destination) => {
+                            jobs.actor.resolved(id, destination);
                             continue;
                         }
                         #[cfg(feature = "data-actor")]
@@ -491,7 +518,7 @@ impl Worker {
             #[cfg(exact_app_library)]
             libraries,
             #[cfg(exact_app_library)]
-            plan_bytes,
+            library_plan,
             #[cfg(exact_app_direct)]
             bytecode: direct_bytecode,
             #[cfg(exact_live_queries)]
@@ -813,20 +840,51 @@ pub unsafe extern "C" fn exact_http_sender_install(
 #[no_mangle]
 pub unsafe extern "C" fn exact_library_http_install(
     raw: *mut c_void,
-    open: crate::library_http::OpenPool,
-    start: crate::library_http::StartHop,
-    cancel: crate::library_http::CancelHop,
-    close: crate::library_http::ClosePool,
+    http: *const crate::library_http::ExactLibraryHttpHooks,
+    transfers: *const crate::library_http::ExactLibraryTransferHooks,
+    data_dir: *const u8,
+    data_dir_len: usize,
+    caches_dir: *const u8,
+    caches_dir_len: usize,
 ) -> bool {
-    let Some(worker) = raw.cast::<Worker>().as_ref() else {
+    let (Some(worker), Some(http)) = (raw.cast::<Worker>().as_ref(), http.as_ref()) else {
         return false;
     };
-    worker.libraries.send_with(crate::library_http::Hooks {
-        open,
-        start,
-        cancel,
-        close,
-    });
+    let read_path = |ptr: *const u8, len: usize| -> Option<String> {
+        if ptr.is_null() || len == 0 {
+            None
+        } else {
+            let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+            std::str::from_utf8(slice).ok().map(str::to_owned)
+        }
+    };
+    worker.libraries.send_with(
+        crate::library_http::Hooks {
+            http: *http,
+            transfers: transfers.as_ref().copied(),
+        },
+        read_path(data_dir, data_dir_len),
+        read_path(caches_dir, caches_dir_len),
+    );
+    true
+}
+
+/// Installs the per-session Apple WebSocket pool (`LibrarySocketsPool`) for compiled app code
+/// (LLP 1279 step 5b, P9).
+///
+/// # Safety
+/// The owner exclusively borrows a live worker before installing libraries. The callbacks live
+/// for the process lifetime and follow the `LibrarySocketsPool` ownership contract.
+#[cfg(all(exact_app_library, exact_app_sockets))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_library_sockets_install(
+    raw: *mut c_void,
+    hooks: *const crate::library_sockets::ExactLibrarySocketsHooks,
+) -> bool {
+    let (Some(worker), Some(hooks)) = (raw.cast::<Worker>().as_ref(), hooks.as_ref()) else {
+        return false;
+    };
+    worker.libraries.sockets_with(*hooks);
     true
 }
 
@@ -968,10 +1026,14 @@ pub unsafe extern "C" fn exact_app_libraries_install(
             Some(opened)
         }
     };
-    let plan_bytes = std::mem::take(&mut worker.plan_bytes);
-    if !staged.is_empty() && !plan_bytes.is_empty() {
-        if let Ok(plan) = exact_plan::Plan::decode(&plan_bytes) {
-            staged.set_plan(&plan);
+    if let Some(plan) = worker.library_plan.take().filter(|_| !staged.is_empty()) {
+        match plan {
+            WorkerPlan::Shared(plan) => staged.set_plan(&plan),
+            WorkerPlan::Bytes(bytes) => {
+                if let Ok(plan) = exact_plan::Plan::decode(&bytes) {
+                    staged.set_plan(&plan);
+                }
+            }
         }
     }
     worker.libraries = staged;
@@ -1072,14 +1134,64 @@ pub unsafe extern "C" fn exact_mac_calls_start(
     notify: Notify,
     release: Callback,
 ) -> *mut c_void {
+    exact_mac_calls_start_in_app(
+        std::ptr::null_mut(),
+        plan,
+        plan_len,
+        input,
+        input_len,
+        library,
+        context,
+        notify,
+        release,
+    )
+}
+
+/// # Safety
+/// As for [`exact_mac_calls_start`]. A non-null app must be live for this
+/// call and own the same release as the bytecode. A Core app with
+/// a script, library or store worker can omit the plan buffer.
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_calls_start_in_app(
+    app: *mut c_void,
+    plan: *const u8,
+    plan_len: usize,
+    input: *const u8,
+    input_len: usize,
+    library: *const c_char,
+    context: *mut c_void,
+    notify: Notify,
+    release: Callback,
+) -> *mut c_void {
     let wake = Wake {
         context,
         notify,
         release,
     };
-    if (!(cfg!(exact_live_queries)
-        || (cfg!(exact_app_library) && !cfg!(feature = "ibex-carrier") && !cfg!(exact_mac_store)))
-        && (plan.is_null() || plan_len == 0))
+    #[cfg(all(
+        exact_core_product,
+        any(feature = "ibex-carrier", exact_app_library, exact_mac_store)
+    ))]
+    let shared = app
+        .cast::<crate::window::AppHandle>()
+        .as_ref()
+        .map(|handle| handle.plan().clone());
+    #[cfg(not(all(
+        exact_core_product,
+        any(feature = "ibex-carrier", exact_app_library, exact_mac_store)
+    )))]
+    let shared: Option<exact_plan::input::PlanRef> = {
+        let _ = app;
+        None
+    };
+    let bytes = if plan_len == 0 || plan.is_null() {
+        &[]
+    } else {
+        slice::from_raw_parts(plan, plan_len)
+    };
+    let requires_plan = !cfg!(exact_live_queries)
+        && (cfg!(feature = "ibex-carrier") || cfg!(exact_mac_store) || !cfg!(exact_app_library));
+    if (requires_plan && shared.is_none() && bytes.is_empty())
         || (input_len != 0 && input.is_null())
         || !cfg!(exact_app_library) && cfg!(feature = "ibex-carrier") != (input_len > 0)
         || cfg!(exact_mac_store) != !library.is_null()
@@ -1095,16 +1207,17 @@ pub unsafe extern "C" fn exact_mac_calls_start(
         }
     };
     #[cfg(exact_app_library)]
-    let plan_bytes = if plan.is_null() || plan_len == 0 {
-        Vec::new()
-    } else {
-        slice::from_raw_parts(plan, plan_len).to_vec()
-    };
-    // Only the script carrier reads the plan.
-    let plan = if cfg!(feature = "ibex-carrier") {
-        BootBytes::from(slice::from_raw_parts(plan, plan_len))
-    } else {
-        BootBytes::from(&[][..])
+    let library_plan = shared
+        .clone()
+        .map(WorkerPlan::Shared)
+        .or_else(|| (!bytes.is_empty()).then(|| WorkerPlan::Bytes(BootBytes::from(bytes))));
+    let plan = match shared {
+        Some(plan) => WorkerPlan::Shared(plan),
+        None => WorkerPlan::Bytes(BootBytes::from(if cfg!(feature = "ibex-carrier") {
+            bytes
+        } else {
+            &[]
+        })),
     };
     let input = if input_len == 0 {
         Vec::new()
@@ -1114,7 +1227,7 @@ pub unsafe extern "C" fn exact_mac_calls_start(
     Worker::start(
         plan,
         #[cfg(exact_app_library)]
-        plan_bytes,
+        library_plan,
         input,
         library,
         wake,
@@ -1262,3 +1375,38 @@ mod secret_unlocks;
 
 #[cfg(all(test, exact_live_queries, not(target_os = "watchos")))]
 mod live_tests;
+
+#[cfg(all(test, feature = "ibex-carrier"))]
+#[test]
+fn worker_uses_the_windows_decode_and_checks_replacement_bytes() {
+    use exact_core_engine::ExactApp;
+    use exact_js_ibex_compile::compile_module;
+    use exact_plan::{input::PlanInput, table_id::ALL_MASK, Value};
+    let mut builder = exact_plan::builder::PlanBuilder::new(0, 0);
+    let string = builder.primitive(exact_plan::TypeKind::String);
+    builder.source("formatNote", &[string], string);
+    let bytes = builder.finish().unwrap().encode();
+    let input = PlanInput::decode_product::<ALL_MASK, false>(&bytes).unwrap();
+    let app = ExactApp::new(input);
+    let code = compile_module(
+        "app.ts",
+        "export function formatNote(body: string): string { return body; }",
+    )
+    .unwrap()
+    .bytes;
+    let mut worker = WorkerPlan::Shared(app.plan().clone())
+        .carrier(code.clone())
+        .unwrap();
+    assert!(std::ptr::eq(worker.plan(), &**app.plan()));
+    drop(app);
+    let reload = |plan: &[u8]| WorkerPlan::Bytes(BootBytes::from(plan)).carrier(code.clone());
+    assert!(reload(&bytes[..8]).is_err());
+    let standalone = reload(&bytes).unwrap();
+    assert!(!std::ptr::eq(standalone.plan(), worker.plan()));
+    let body = Value::str("hi");
+    let args = Value::list(vec![body.clone()]).to_bytes();
+    assert_eq!(
+        worker.invoke_bytes("formatNote", &args).unwrap().0,
+        body.to_bytes()
+    );
+}

@@ -893,6 +893,10 @@ impl App {{
             .join("apple/native-views/LibraryHttp.swift")
             .to_str()
             .unwrap(),
+        root()
+            .join("apple/native-views/LibraryHttpTransfers.swift")
+            .to_str()
+            .unwrap(),
         watch_probe_src.to_str().unwrap(),
         watch_archive.to_str().unwrap(),
         app_code_objects[0].to_str().unwrap(),
@@ -951,7 +955,8 @@ impl App {{
       return withUnsafeMutablePointer(to: &output) {{ out in
         exact_widget_library_refresh_http(
           base, buf.count, exact_app_libraries(), 1_787_915_400_000,
-          openLibraryHTTP, startLibraryHTTP, cancelLibraryHTTP, closeLibraryHTTP, out, write)
+          openLibraryHTTP, startLibraryHTTP, readNextLibraryHTTP, pushBodyLibraryHTTP,
+          cancelLibraryHTTP, closeLibraryHTTP, out, write)
       }}
     }}
     precondition(ok)
@@ -1282,5 +1287,136 @@ fn watch_typescript_reads_settings_and_the_build_mode_and_refuses_what_it_cannot
     )
     .unwrap();
     let message = refusal();
-    assert!(message.contains("local calls only"), "{message}");
+    assert!(message.contains("local calls and exact:http"), "{message}");
+}
+
+#[test]
+#[ignore = "runs exact:http on a watch simulator with Xcode, AXe and the TypeScript tools"]
+fn watch_typescript_fetch() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path();
+    fs::write(app.join("app.json"), r#"{"app":{"id":"dev.exact.workout","name":"Workout"},"watch":{"source":"watch.contract","component":"Workout"}}"#).unwrap();
+    fs::write(
+        app.join("watch.contract"),
+        r#"component Workout:
+  mutation note as shape string
+  action load:
+    send note = checkSet()
+  view:
+    column:
+      text note ?? "Ready"
+      button "Check" press=load
+"#,
+    )
+    .unwrap();
+    let manifest = contract::Manifest::read(app).unwrap();
+    let entry = manifest.watch().unwrap().unwrap();
+    let ts = app.join("watchos.ts");
+    let code = r#"import { fetch } from "exact:http";
+export function checkSet(): string {
+  try {
+    return "Status " + fetch("ORIGIN/set", { method: "GET" }).status;
+  } catch {
+    return "Unavailable";
+  }
+}"#
+    .replace("ORIGIN", &origin);
+    fs::write(&ts, &code).unwrap();
+    let refusal = compile(app, &entry).err().unwrap();
+    assert!(refusal[0].message.contains("net.fetch"), "{refusal:?}");
+    fs::write(
+        &ts,
+        format!("export const grants = \"net.fetch {origin}\";\n{code}"),
+    )
+    .unwrap();
+    let product = plan(app, &entry).unwrap();
+    assert!(product.app_http && product.script.as_ref().unwrap().worker);
+    let phone = PlistOptions::minimal("dev.exact.workout", "Workout");
+    let bundle = for_host(Some(app), &manifest, &entry, &product, &phone, app).unwrap();
+    let sim = boot_watch("f3-watch-ts-network");
+    let udid = sim.0.as_str();
+    let id = "dev.exact.workout.watchkitapp";
+    run(
+        "xcrun",
+        &strings(&["simctl", "install", udid, bundle.to_str().unwrap()]),
+    )
+    .unwrap();
+    let launch = || {
+        run("xcrun", &strings(&["simctl", "launch", udid, id])).unwrap();
+        expect_watch(udid, &["Ready", "Check"]);
+    };
+    let tap = || {
+        run(
+            "axe",
+            &strings(&["tap", "--label", "Check", "--udid", udid]),
+        )
+        .unwrap();
+    };
+    launch();
+    listener.set_nonblocking(true).unwrap();
+    let request = || {
+        tap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    let mut lines = BufReader::new(&stream).lines();
+                    assert!(lines.next().unwrap().unwrap().starts_with("GET /set "));
+                    while !lines.next().unwrap().unwrap().is_empty() {}
+                    return stream;
+                }
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                Err(e) => panic!("watch request: {e}"),
+            }
+        }
+    };
+    for status in ["200 OK", "503 Unavailable"] {
+        write!(
+            request(),
+            "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        expect_watch(udid, &[&format!("Status {}", &status[..3])]);
+    }
+    let mut pending = request();
+    run("axe", &strings(&["button", "home", "--udid", udid])).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let tree = run("axe", &strings(&["describe-ui", "--udid", udid])).unwrap();
+        if !tree.contains("Status 503") && !tree.contains("\"Check\"") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{tree}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    write!(
+        pending,
+        "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    drop(pending);
+    run("xcrun", &strings(&["simctl", "launch", udid, id])).unwrap();
+    expect_watch(udid, &["Status 204"]);
+    let late = request();
+    run("xcrun", &strings(&["simctl", "terminate", udid, id])).unwrap();
+    drop(late);
+    drop(listener);
+    launch();
+    tap();
+    expect_watch(udid, &["Unavailable"]);
 }

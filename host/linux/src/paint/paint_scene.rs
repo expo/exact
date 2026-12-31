@@ -1,5 +1,34 @@
 use super::*;
 
+pub(super) fn paint_surface(
+    view: &View<'_>,
+    surface: Option<Surface>,
+    native: &mut impl Native,
+) -> Painted {
+    let palette = Palette {
+        dark: surface.is_some_and(|s| s.dark),
+        ..Palette::default()
+    };
+    paint_with::<false>(
+        view,
+        #[cfg(feature = "smooth-view-pictures")]
+        crate::frame::Sampling::Smooth,
+        #[cfg(not(feature = "smooth-view-pictures"))]
+        Default::default(),
+        &Navigation::read(view.snapshot, view.companion, palette),
+        palette,
+        None,
+        Vec::new(),
+        native,
+        None,
+        &|_| Effect::default(),
+        #[cfg(feature = "motion-ends")]
+        &[],
+        None,
+        surface,
+    )
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Facts<'a> {
     pub meta: Option<&'a TerminalNodeMeta>,
@@ -138,6 +167,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     native: &mut impl Native,
     mut batch: Option<&mut Vec<Quad>>,
     effect: &impl Fn(u32) -> Effect,
+    #[cfg(feature = "motion-ends")] exits: &[crate::host::motion::exits::Leaving],
     previous: Option<&Painted>,
     presentation: Option<Surface>,
 ) -> Painted {
@@ -251,7 +281,18 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     lift::<HARDWARE>(&mut out.frame, &[], &mut batch, native);
     for &root in scene.roots() {
         node::<HARDWARE>(
-            view, &mut out, root, main_from, false, navigation, native, &mut batch, &index, sample,
+            view,
+            &mut out,
+            root,
+            main_from,
+            false,
+            navigation,
+            native,
+            &mut batch,
+            &index,
+            sample,
+            #[cfg(feature = "motion-ends")]
+            exits,
             previous,
         );
     }
@@ -298,6 +339,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                     &mut batch,
                     &index,
                     sample,
+                    #[cfg(feature = "motion-ends")]
+                    exits,
                     None,
                 );
             } else if native.separates_sidebar() {
@@ -322,6 +365,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                     &mut None,
                     &index,
                     sample,
+                    #[cfg(feature = "motion-ends")]
+                    exits,
                     None,
                 );
                 native.set_sidebar(false);
@@ -398,8 +443,19 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                         ..whole
                     };
                     node::<HARDWARE>(
-                        view, &mut out, id, from, true, navigation, native, &mut batch, &index,
-                        sample, None,
+                        view,
+                        &mut out,
+                        id,
+                        from,
+                        true,
+                        navigation,
+                        native,
+                        &mut batch,
+                        &index,
+                        sample,
+                        #[cfg(feature = "motion-ends")]
+                        exits,
+                        None,
                     );
                 }
                 continue;
@@ -434,7 +490,19 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             ..whole
         };
         node::<HARDWARE>(
-            view, &mut out, id, from, true, navigation, native, &mut batch, &index, sample, None,
+            view,
+            &mut out,
+            id,
+            from,
+            true,
+            navigation,
+            native,
+            &mut batch,
+            &index,
+            sample,
+            #[cfg(feature = "motion-ends")]
+            exits,
+            None,
         );
     }
     if native.records() {
@@ -453,6 +521,68 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         out.frame.materialize();
     }
     out
+}
+
+#[cfg(feature = "motion-ends")]
+pub(super) fn draw_exit<const HARDWARE: bool>(
+    view: &View<'_>,
+    out: &mut Painted,
+    l: &crate::host::motion::exits::Leaving,
+    below: Inherited,
+    native: &mut impl Native,
+    batch: &mut Option<&mut Vec<Quad>>,
+) {
+    let picture = &l.picture;
+    let old = View {
+        snapshot: &picture.scene,
+        companion: &picture.companion,
+        pictures: &picture.pictures,
+        #[cfg(feature = "artwork")]
+        artwork: view.artwork.map(|(art, _)| (art, &picture.drawings)),
+        focus: None,
+        caret: None,
+        menus: None,
+        ..*view
+    };
+    let mut sample = |node| {
+        let effect = if node == l.id {
+            l.effect
+        } else {
+            picture.effects.get(&node).copied().unwrap_or_default()
+        };
+        (effect, old.snapshot.row::<Paint>(node).map(|r| &r.0))
+    };
+    // Paint over the live frame and its native windows, but keep every target local.
+    let mut swap_output = |scratch: &mut Painted| {
+        std::mem::swap(&mut out.frame, &mut scratch.frame);
+        #[cfg(feature = "native-fields")]
+        std::mem::swap(&mut out.covers, &mut scratch.covers);
+        #[cfg(feature = "pages")]
+        std::mem::swap(&mut out.pages, &mut scratch.pages);
+        #[cfg(feature = "desktop-video")]
+        std::mem::swap(&mut out.video, &mut scratch.video);
+    };
+    let mut scratch = Painted::empty(Frame::new(0, 0, 0));
+    swap_output(&mut scratch);
+    #[cfg(feature = "drawn-elsewhere")]
+    native.leaves(Some(l));
+    node::<HARDWARE>(
+        &old,
+        &mut scratch,
+        l.id,
+        below,
+        false,
+        &picture.navigation,
+        native,
+        batch,
+        &Default::default(),
+        &mut sample,
+        &[],
+        None,
+    );
+    #[cfg(feature = "drawn-elsewhere")]
+    native.leaves(None);
+    swap_output(&mut scratch);
 }
 
 /// The picture that a node shows. A video shows its poster, and `image_source` names the movie.

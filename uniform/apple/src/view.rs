@@ -1,32 +1,37 @@
 //! One view: the scene it is given, and the parts of the page that are drawn of it.
 use crate::{
+    courses::Courses,
     encoded::{Encoded, Raster},
     fonts::{Drawn, Fonts, drawn},
     layers::{Gpu, Layers},
 };
 use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
+use exact_motion::{Easing, TimingFunction, Transition, TransitionProperty, native};
 use exact_painted::{Part, Read};
 use exact_scene::{
-    Effect, KeyframeAnim, Material, ParagraphLinks, PressFeedback, Revision, Site, Snapshot,
-    Transform, exgl, motion::press_flag,
+    Effect, Gesture, KeyframeAnim, Material, ParagraphLinks, PressFeedback, Revision, Site,
+    Snapshot, Transform, exgl, motion::press_flag,
 };
 use exact_uniform::{
     Colours, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, RowLine,
     Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered, in_scene, link_bytes, lower_rest,
-    mark_links, outlined,
+    outlined,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
 use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::{CACurrentMediaTime, CALayer};
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::{HashMap, HashSet},
     ffi::c_void,
-    sync::{Arc, Mutex},
+    sync::Mutex,
     thread::JoinHandle,
 };
+
+mod still;
 
 /// `QOS_CLASS_USER_INITIATED` of `<sys/qos.h>`, as the host's own decoder has: a person waits for
 /// the pictures of a page that opens.
@@ -59,8 +64,8 @@ fn wanted_soon() {
 /// can have two refreshes.
 const GIVEN: usize = 1 << 20;
 
-/// How many of the views that the platform moves or animates have a drawing of their own.
-const MOVING: usize = 32;
+/// How long a press takes to come and to go, in seconds. The host scales the pressed view as long.
+const PRESS: f64 = 0.12;
 
 /// The number of the part that is the whole page, but for the parts beside it.
 pub const PAGE: u32 = 0;
@@ -84,6 +89,8 @@ struct Surface {
     moves: bool,
     /// Whether another window than the part's has the keyboard.
     idle: bool,
+    /// That page, while something that a state sets in it is on its way.
+    turning: Option<Page>,
     /// What views of their own show and what is in this part is over, in paint order: other parts, and
     /// nodes that the host shows itself.
     apart: Vec<u32>,
@@ -146,6 +153,10 @@ pub struct View {
     views: Option<Views>,
     workers: Workers<Encoded, Raster>,
     surfaces: HashMap<u32, Surface>,
+    /// The parts that are too far from the screen to be drawn.
+    far: HashSet<u32>,
+    /// The nodes to be drawn in their own views, in order.
+    apart: Vec<u32>,
     /// What parts that ended drew with, for the next parts.
     spare: Vec<Tiles>,
     /// The same, while the GPU still draws their last frames.
@@ -158,6 +169,7 @@ pub struct View {
     /// Whether the person asks for visible borders, which the cards of grouped lists get.
     bordered: bool,
     states: Vec<(State, u32)>,
+    courses: Courses,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
     /// Whether the page was refreshed or scrolled since the last [`Self::tidy`].
@@ -177,6 +189,7 @@ impl Surface {
             shown: None,
             moves: false,
             idle: false,
+            turning: None,
             apart: vec![],
             asked: HashSet::new(),
             placed: false,
@@ -197,10 +210,14 @@ impl Surface {
 /// that is idle, so another has the keyboard, or not.
 pub type SystemColour = extern "C" fn(u32, bool, bool) -> u32;
 
+/// Changes both forms of a colour to those of a raised contrast.
+pub type RaisedPair = unsafe extern "C" fn(*mut c_void, *mut [u32; 2]);
+
 /// The system's colours, which are UIKit's if the host does not give them.
 #[derive(Default)]
 struct System {
     ask: Option<SystemColour>,
+    raise: Option<(*mut c_void, RaisedPair)>,
     /// Both forms of those that a page has asked for, in an idle window or not.
     known: RefCell<HashMap<(u32, bool), [u32; 2]>>,
 }
@@ -210,11 +227,40 @@ impl System {
         let nth = usize::try_from(role).ok()?.checked_sub(1)?;
         let own = exact_schema::COLOR_ROLES.get(nth)?;
         let Some(ask) = self.ask else {
-            return Some([own.light, own.dark]);
+            return Some(self.raised([own.light, own.dark]));
         };
         let mut known = self.known.borrow_mut();
         let both = known.entry((role, idle));
         Some(*both.or_insert_with(|| [false, true].map(|dark| ask(role, dark, idle))))
+    }
+
+    fn raised(&self, mut both: [u32; 2]) -> [u32; 2] {
+        if let Some((context, raise)) = self.raise {
+            unsafe { raise(context, &mut both) };
+        }
+        both
+    }
+
+    /// [`in_scene`] with these colours.
+    fn of<'a>(
+        &'a self,
+        scene: &'a Snapshot,
+        idle: bool,
+    ) -> (
+        impl Fn(u32, Use, u32, [u32; 2]) -> Option<[u32; 2]> + 'a,
+        bool,
+    ) {
+        let (of, all) = in_scene(scene, move |_, role| self.colour(role, idle));
+        let of = move |node, what, role, own| {
+            // The system has no colour that is only the app's.
+            let both = if what == Use::Own {
+                own
+            } else {
+                self.raised(own)
+            };
+            of(node, what, role, both)
+        };
+        (of, all || self.raise.is_some())
     }
 }
 
@@ -243,7 +289,7 @@ fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
 /// What states change in a scene, in the order of the nodes. The host says of each node with a press of
 /// its own whether that shows, also where another control is pressed.
 fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
-    let (of, all) = in_scene(scene, |_, role| system.colour(role, false));
+    let (of, all) = system.of(scene, false);
     let colours = Colours { of: &of, all };
     let ground = |node, own| colours.pair(node, Use::Ground, 0, own).unwrap_or(own);
     let mut looks = hovered(scene, colours);
@@ -292,6 +338,43 @@ fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
     }
     looks.sort_by_key(|look| look.node);
     looks
+}
+
+/// The nodes that [`View::apart`] gives.
+fn apart(scene: &Snapshot) -> Vec<u32> {
+    let moved = scene.rows::<Transform>().values().map(|(row, _)| row);
+    let moved = moved.filter(|row| !exact_painted::stays(row));
+    let animated = scene.rows::<KeyframeAnim>().values();
+    let dragged = scene
+        .rows::<Gesture>()
+        .values()
+        .filter_map(|(row, clauses)| {
+            // The app itself answers any other gesture. A handle moves a box around it.
+            let programs = ["swipe", "detents", "height-drag", "photo-transform"];
+            let moves = row.target_depth != 0 || programs.iter().any(|it| clauses.contains(it));
+            let mut around = std::iter::successors(Some(row.node), |&node| scene.parent(node));
+            around.nth(row.target_depth as usize).filter(|_| moves)
+        });
+    let mut nodes: Vec<u32> = moved.map(|row| row.node).collect();
+    nodes.extend(animated.map(|(row, _)| row.node));
+    nodes.extend(dragged);
+    nodes.extend(scene.rows::<Material>().values().map(|(row, _)| row.node));
+    #[cfg(exact_canvas_images)]
+    {
+        let styles = scene.rows::<exact_scene::ImageStyle>().values();
+        let continued = styles.filter(|(row, _)| row.extend != 0);
+        nodes.extend(continued.map(|(row, _)| row.node));
+    }
+    #[cfg(exact_box_edges)]
+    nodes.extend(
+        scene
+            .rows::<exact_scene::BoxEdges>()
+            .values()
+            .map(|(row, _)| row.node),
+    );
+    nodes.sort_unstable();
+    nodes.dedup();
+    nodes
 }
 
 /// The thread that [`View::prepare`] has started.
@@ -347,6 +430,8 @@ impl View {
             views: None,
             workers: Workers::start(wanted_soon),
             surfaces: HashMap::from([(PAGE, Surface::open(tiles, root.clone(), root))]),
+            far: HashSet::new(),
+            apart: vec![],
             spare: vec![],
             closing: vec![],
             scrollers: HashMap::new(),
@@ -354,6 +439,7 @@ impl View {
             lines: vec![],
             bordered: false,
             states: vec![],
+            courses: Courses::default(),
             said: HashSet::new(),
             moved: false,
         })
@@ -361,9 +447,12 @@ impl View {
 
     /// Shows the node `top` and what is in it in a layer of its own from now on, and leaves it out
     /// of the part around it. `moves` says whether the platform turns or scales that layer. The second
-    /// layer is that of the view that has the node. Without layers, ends that.
+    /// layer is that of the view that has the node. Without layers, leaves out what moves while it is far
+    /// from the screen, and ends any other part.
     pub fn part(&mut self, top: u32, layers: Option<[Retained<CALayer>; 2]>, moves: bool) {
+        let mut was_apart = self.far.remove(&top);
         if let Some(mut closed) = self.surfaces.remove(&top) {
+            was_apart = true;
             closed.layers.clear();
             self.closing.push((closed.layers, closed.tiles));
             self.end_closed();
@@ -373,38 +462,20 @@ impl View {
             let mut surface = Surface::open(tiles, root, whole);
             surface.layers.moves = moves;
             self.surfaces.insert(top, surface);
+        } else if moves {
+            self.far.insert(top);
         }
+        let is_apart = self.surfaces.contains_key(&top) || self.far.contains(&top);
         for surface in self.surfaces.values_mut() {
-            (surface.changed, surface.placed) = (true, true);
+            surface.changed |= was_apart != is_apart;
+            surface.placed = true;
         }
     }
 
-    /// The nodes to be drawn in their own views: those that the platform moves, animates or continues into
-    /// the safe area, up to [`MOVING`], and those with a `backgroundMaterial`, which their view has.
-    pub fn apart(&self) -> Vec<u32> {
-        let moved = self.scene.rows::<Transform>().values();
-        let animated = self.scene.rows::<KeyframeAnim>().values();
-        let animated = animated.map(|(row, _)| row.node);
-        let mut nodes: Vec<u32> = moved.map(|(row, _)| row.node).chain(animated).collect();
-        #[cfg(exact_canvas_images)]
-        {
-            let styles = self.scene.rows::<exact_scene::ImageStyle>().values();
-            let continued = styles.filter(|(row, _)| row.extend != 0);
-            nodes.extend(continued.map(|(row, _)| row.node));
-        }
-        #[cfg(exact_box_edges)]
-        {
-            let continued = self.scene.rows::<exact_scene::BoxEdges>().values();
-            nodes.extend(continued.map(|(row, _)| row.node));
-        }
-        nodes.sort_unstable();
-        nodes.dedup();
-        nodes.truncate(MOVING);
-        let materials = self.scene.rows::<Material>().values();
-        nodes.extend(materials.map(|(row, _)| row.node));
-        nodes.sort_unstable();
-        nodes.dedup();
-        nodes
+    /// The nodes to be drawn in their own views, in order: those that the platform moves, animates or
+    /// continues into the safe area, and those with a `backgroundMaterial`, which their view has.
+    pub fn apart(&self) -> &[u32] {
+        &self.apart
     }
 
     /// Says where the corner of a part's top is in its layer, in points.
@@ -449,7 +520,8 @@ impl View {
             .map(|node| (node, self.element(node)))
             .collect();
         drop(course);
-        self.scene.apply(revision).inspect_err(|why| {
+        let applied = self.texts.apply(&mut self.scene, revision);
+        applied.inspect_err(|why| {
             self.scene = Snapshot::default();
             // The host answers any other failure with a whole scene.
             if revision.header.whole != 0 {
@@ -458,6 +530,7 @@ impl View {
         })?;
         self.looks = looks(&self.scene, &self.system);
         self.lines = lines(&self.scene, &self.system);
+        self.apart = apart(&self.scene);
         // The host says nothing more of an element that is gone, and another can get its number.
         let (mut states, mut elements) = (std::mem::take(&mut self.states), elements.into_iter());
         states.retain(|it| elements.next() == Some(self.element(it.1)));
@@ -473,20 +546,63 @@ impl View {
         self.scene.item(node).map(|item| item.node.generation)
     }
 
-    /// Says whether an element is in a state. Whether that asks for a refresh.
-    pub fn state(&mut self, state: State, element: u32, on: bool) -> bool {
+    /// Says whether an element is in a state, and whether what that changes may take its time. Whether
+    /// that asks for a refresh.
+    pub fn state(&mut self, state: State, element: u32, on: bool, moves: bool) -> bool {
         let known = self.states.iter().position(|it| *it == (state, element));
         match known {
             None if on => self.states.push((state, element)),
             Some(at) if !on => _ = self.states.swap_remove(at),
             _ => return false,
         }
-        let mut looks = self.looks.iter();
-        let changes = looks.any(|look| (look.state, look.element) == (state, element));
+        let now = CACurrentMediaTime();
+        let mut changes = false;
+        let looks = self.looks.iter();
+        for look in looks.filter(|look| (look.state, look.element) == (state, element)) {
+            let timing = if moves { self.timing(look) } else { None };
+            self.courses.turn(look, on, timing, now);
+            changes = true;
+        }
         if changes {
             self.again();
         }
         changes
+    }
+
+    /// Has the picture of an image, which was given late, come over what stood in for it.
+    pub fn arrives(&mut self, node: u32, seconds: f32) {
+        let look = Look::played(node, Other::Arrival(1.));
+        let timing = TimingFunction::Easing(Easing::Linear);
+        let timing = Transition::new(TransitionProperty::All, seconds.into(), timing);
+        let now = CACurrentMediaTime();
+        // Another picture of the image can be on its way.
+        self.courses.turn(&look, false, None, now);
+        self.courses.turn(&look, true, Some(timing), now);
+    }
+
+    /// How what a look changes comes and goes. None is at once.
+    fn timing(&self, look: &Look) -> Option<Transition> {
+        if look.state == State::Held {
+            let timing = TimingFunction::Easing(Easing::EaseOut);
+            return Some(Transition::new(TransitionProperty::All, PRESS, timing));
+        }
+        let (row, _) = self.scene.row::<Transform>(look.node)?;
+        let timing = match look.other {
+            Other::Background(_) => row.background_timing,
+            Other::Opacity(_) => row.opacity_timing,
+            _ => return None,
+        };
+        let parameters = match timing.curve {
+            5 => [timing.stiffness, timing.damping, timing.mass, 0.],
+            _ => [timing.x1, timing.y1, timing.x2, timing.y2],
+        };
+        native::transition(
+            TransitionProperty::All,
+            timing.curve as i32,
+            timing.duration.into(),
+            timing.delay.into(),
+            parameters.map(f64::from),
+        )
     }
 
     pub fn fonts(&mut self, fonts: Fonts) {
@@ -556,9 +672,20 @@ impl View {
     pub fn colours(&mut self, ask: SystemColour) {
         self.system = System {
             ask: Some(ask),
-            known: RefCell::default(),
+            ..Default::default()
         };
         self.looks = looks(&self.scene, &self.system);
+        self.again();
+    }
+
+    /// Shows the colours as `raise` changes them.
+    pub fn contrast(&mut self, raise: Option<(*mut c_void, RaisedPair)>) {
+        self.system = System {
+            raise,
+            ..Default::default()
+        };
+        self.looks = looks(&self.scene, &self.system);
+        self.lines = lines(&self.scene, &self.system);
         self.again();
     }
 
@@ -696,15 +823,16 @@ impl View {
                 surface.layers.relabel(&self.gpu);
             }
         }
+        let now = CACurrentMediaTime();
+        self.courses.settle(now);
         let Some(mut surface) = self.surfaces.remove(&top) else {
             return Again::No;
         };
         let links = !self.scene.rows::<ParagraphLinks>().is_empty();
         let turned = |(_, was): &(_, Scheme)| links && *was != scheme;
         if surface.changed || surface.read.as_ref().is_some_and(turned) {
-            let apart: Vec<u32> = self.surfaces.keys().copied().collect();
-            let mut varied: Vec<_> = self.looks.iter().filter_map(Look::fades).collect();
-            varied.dedup();
+            let apart: Vec<u32> = self.surfaces.keys().chain(&self.far).copied().collect();
+            let varied = self.varied();
             let inner = self.surfaces.iter().filter(|(_, it)| it.layers.moves);
             let inner = inner.map(|(top, _)| *top);
             let inner = inner.chain(surface.layers.moves.then_some(top));
@@ -717,6 +845,7 @@ impl View {
             let part = Part {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
+                pages_under: cfg!(target_os = "ios"),
                 varied: &varied,
                 materials: Some(&materials),
                 ..Part::default()
@@ -738,48 +867,46 @@ impl View {
             Some(scroller) => scroller.offset(scale),
             None => [0, 0],
         };
-        if surface.moves
+        let mut page = surface.turning.take();
+        // An image whose picture has come needs the one before it no longer.
+        let has_come =
+            |look: &Look| look.state == State::Played && self.courses.by(look, now).is_none();
+        let come = page.iter().flat_map(|page| &page.changes);
+        let come = come.map(|change| &change.look).any(has_come);
+        if come
+            || surface.moves
             || surface.lowered != Some((scheme, scale))
             || surface.tiles.lacks(size, [0; 2], &self.pictures, scrolled)
         {
             // The colours of the other scheme are there at once.
             let is_still = surface.shown != Some(scheme) || reduces_motion();
             let course = self.vectors.course.get_mut();
-            course.seek(CACurrentMediaTime(), is_still);
+            course.seek(now, is_still);
             let read = surface.read.as_ref();
-            let page = read.map(|(read, _)| self.page(read, shift, scheme, scale, surface.idle));
-            if let Some((page, refused)) = page {
-                surface.apart = page.apart.iter().map(|part| part.node).collect();
-                let shown = surface.tiles.show(&page.while_in(&self.states));
+            let lowered = read.map(|(read, _)| self.page(read, shift, scheme, scale, surface.idle));
+            page = lowered.map(|(page, refused)| {
                 refused.into_iter().for_each(|why| self.say(why));
-                if let Err(why) = shown {
-                    self.say(why);
-                }
-            }
+                page
+            });
             surface.lowered = Some((scheme, scale));
             surface.shown = Some(scheme);
             surface.moves = self.vectors.course.get_mut().moves();
         }
-        let moves = surface.moves;
-        self.surfaces.insert(top, surface);
-        let (surfaces, gpu) = (&mut self.surfaces, &mut self.gpu);
-        self.workers.give(GIVEN, |key, pixels| {
-            let asked = surfaces.values_mut();
-            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(it));
-            match pixels {
-                Raster::Copied(pixels) => {
-                    let Some(first) = asked.next() else { return };
-                    asked.for_each(|it| it.tiles.give(key, pixels.clone()));
-                    first.tiles.give(key, pixels);
-                }
-                Raster::Lent(lease) => asked.for_each(|it| {
-                    if let Some(texture) = it.tiles.lend(key, lease.is_opaque()) {
-                        gpu.lend(texture, lease.clone());
-                    }
-                }),
+        if let Some(page) = page {
+            surface.apart = page.apart.iter().map(|part| part.node).collect();
+            let goes = |look: &Look| self.courses.by(look, now);
+            let mut looks = page.changes.iter().map(|change| &change.look);
+            let turns = looks.any(|look| goes(look).is_some());
+            surface.turning = turns.then(|| page.clone());
+            let turned = page.turned(|look| self.by(look, now));
+            if let Err(why) = surface.tiles.show(&turned) {
+                self.say(why);
             }
-        });
-        let (scrollers, scene) = (&self.scrollers, &self.scene);
+        }
+        let moves = surface.moves || surface.turning.is_some();
+        self.surfaces.insert(top, surface);
+        self.give(GIVEN, None);
+        let (scrollers, scene, surfaces) = (&self.scrollers, &self.scene, &mut self.surfaces);
         let scrolled = |node: u32| match scrollers.get(&node) {
             Some(scroller) => scroller.offset(scale),
             None => [0, 0],
@@ -823,13 +950,55 @@ impl View {
         }
     }
 
+    /// Gives the parts what the workers have made for them, and `still` what it asked for.
+    fn give(&mut self, most: usize, mut still: Option<(&mut Tiles, &mut HashSet<RasterKey>)>) {
+        let (surfaces, gpu) = (&mut self.surfaces, &mut self.gpu);
+        self.workers.give(most, |key, pixels| {
+            let asked = surfaces.values_mut();
+            let asked = asked.map(|it| (&mut it.tiles, &mut it.asked));
+            let asked = asked.chain(
+                still
+                    .as_mut()
+                    .map(|(tiles, asked)| (&mut **tiles, &mut **asked)),
+            );
+            let mut asked = asked.filter_map(|(tiles, asked)| asked.remove(&key).then_some(tiles));
+            match pixels {
+                Raster::Copied(pixels) => {
+                    let Some(first) = asked.next() else { return };
+                    asked.for_each(|tiles| tiles.give(key, pixels.clone()));
+                    first.give(key, pixels);
+                }
+                Raster::Lent(lease) => asked.for_each(|tiles| {
+                    if let Some(texture) = tiles.lend(key, lease.is_opaque()) {
+                        gpu.lend(texture, lease.clone());
+                    }
+                }),
+            }
+        });
+    }
+
+    /// The nodes whose opacity a state can change, in order.
+    fn varied(&self) -> Vec<u32> {
+        let mut varied: Vec<_> = self.looks.iter().filter_map(Look::fades).collect();
+        varied.dedup();
+        varied
+    }
+
+    /// How much of a look shows at `now`, from 0 to 1.
+    fn by(&self, look: &Look, now: f64) -> f32 {
+        let is_in = || self.states.contains(&(look.state, look.element));
+        let on_its_way = self.courses.by(look, now);
+        on_its_way.unwrap_or_else(|| f32::from(u8::from(is_in())))
+    }
+
     /// Gives the links of the texts their look.
-    fn mark(&self, read: &mut Read, scheme: Scheme) {
+    fn mark(&mut self, read: &mut Read, scheme: Scheme) {
         for drawing in &mut read.display {
             let links = self.scene.row::<ParagraphLinks>(drawing.node);
             if let (Some((_, links)), Some(text)) = (links, &mut drawing.glyphs) {
                 let bytes = link_bytes(&text.source_text, links);
-                mark_links(Arc::make_mut(text), &bytes, scheme == Scheme::Dark, None);
+                let is_dark = scheme == Scheme::Dark;
+                self.texts.mark(drawing.node, text, &bytes, is_dark, None);
             }
         }
     }
@@ -844,6 +1013,12 @@ impl View {
         idle: bool,
     ) -> (Page, Vec<String>) {
         let (pictures, vectors) = (&self.pictures, &self.vectors);
+        let mut looks = Cow::Borrowed(&self.looks[..]);
+        if self.courses.played().next().is_some() {
+            let looks = looks.to_mut();
+            looks.extend(self.courses.played());
+            looks.sort_by_key(|look| look.node);
+        }
         let mut clippers = read.clippers.clone();
         for clipper in &mut clippers {
             let scroller = self.scrollers.get(&clipper.node);
@@ -856,7 +1031,7 @@ impl View {
                 height + top + bottom,
             );
         }
-        let (of, all) = in_scene(&self.scene, |_, role| self.system.colour(role, idle));
+        let (of, all) = self.system.of(&self.scene, idle);
         let outlined = self.bordered.then(|| {
             let bits = |node| grouped(&self.scene, node);
             // AppKit's drawing has these.
@@ -872,7 +1047,7 @@ impl View {
                 scheme,
                 scale,
                 by,
-                looks: &self.looks,
+                looks: &looks,
                 lines: &self.lines,
                 colours: Colours { of: &of, all },
             },
@@ -946,12 +1121,31 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
 }
 
 #[cfg(all(test, target_os = "macos", exact_canvas_images))]
+fn white(side: usize) -> Encoded {
+    use objc2_core_graphics::*;
+    let mut pixels = vec![255_u8; side * side * 4];
+    // SAFETY: `pixels` has the rows and outlives the context.
+    let image = unsafe {
+        let context = CGBitmapContextCreate(
+            pixels.as_mut_ptr().cast(),
+            side,
+            side,
+            8,
+            side * 4,
+            Some(&crate::display::srgb()),
+            CGImageAlphaInfo::NoneSkipLast.0,
+        );
+        CGBitmapContextCreateImage(context.as_deref()).unwrap()
+    };
+    Encoded::new(image).unwrap()
+}
+
+#[cfg(all(test, target_os = "macos", exact_canvas_images))]
 #[test]
 fn a_page_that_rests_lends_its_pictures_to_the_system() {
     use exact_scene::{
         ClipRect, ImageSource, Item, Kind, Node, Producer, ScrollExtent, Side, Tables,
     };
-    use objc2_core_graphics::*;
     const SIDE: usize = 200;
     const VIEW: [f32; 2] = [200., 640.];
     // A scroller with a photo that is past the tiles drawn ahead, and less than a screen away.
@@ -987,24 +1181,10 @@ fn a_page_that_rests_lends_its_pictures_to_the_system() {
         ..Default::default()
     };
     ImageSource::of_mut(&mut scene.sides).insert(2, (source, "photo".into()));
-    let mut pixels = vec![255; SIDE * SIDE * 4];
-    // SAFETY: `pixels` has the rows and outlives the context.
-    let photo = unsafe {
-        let context = CGBitmapContextCreate(
-            pixels.as_mut_ptr().cast(),
-            SIDE,
-            SIDE,
-            8,
-            SIDE * 4,
-            Some(&crate::display::srgb()),
-            CGImageAlphaInfo::NoneSkipLast.0,
-        );
-        CGBitmapContextCreateImage(context.as_deref()).unwrap()
-    };
     let mut view = View::open(CALayer::new()).unwrap();
     let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
     view.apply(&scene).unwrap();
-    view.picture("photo", Encoded::new(photo).unwrap());
+    view.picture("photo", white(SIDE));
     let refresh = |view: &mut View| {
         let [width, height] = VIEW.map(|side| side as u32);
         let (size, space) = (Size { width, height }, crate::display::srgb());
@@ -1025,6 +1205,27 @@ fn a_page_that_rests_lends_its_pictures_to_the_system() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert!(view.gpu.lent.is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn a_raised_contrast_changes_colours_but_not_those_of_a_shadow() {
+    unsafe extern "C" fn raise(_: *mut c_void, both: *mut [u32; 2]) {
+        let both = unsafe { &mut *both };
+        if *both == [1, 2] {
+            *both = [3, 4];
+        }
+    }
+    let system = System {
+        raise: Some((std::ptr::null_mut(), raise)),
+        ..Default::default()
+    };
+    let scene = Snapshot::default();
+    let (of, all) = system.of(&scene, false);
+    assert!(all);
+    assert_eq!(of(1, Use::Ground, 0, [1, 2]), Some([3, 4]));
+    assert_eq!(of(1, Use::Ink, 0, [5, 6]), Some([5, 6]));
+    assert_eq!(of(1, Use::Own, 0, [1, 2]), Some([1, 2]));
 }
 
 #[cfg(all(test, exact_native, exact_tier2_text))]
@@ -1089,6 +1290,150 @@ fn a_link_in_a_text_has_its_colour_for_the_scheme() {
         let shown = runs.iter().map(|run| (run.glyphs.len(), run.color_rgba));
         assert_eq!(shown.collect::<Vec<_>>(), [(1, 0), (2, ink)]);
     }
+}
+
+#[test]
+fn a_box_that_only_curves_its_corners_is_no_part() {
+    use exact_scene::{Item, Node, Producer, Side, Tables};
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    for node in 1..=4 {
+        let children = (node < 4).then_some(node + 1).into_iter().collect();
+        let node = Node {
+            node,
+            generation: 1,
+            ..Default::default()
+        };
+        scene.items.push(Item { node, children });
+        let transitions = u32::from(node.node == 3);
+        let row = Transform {
+            node: node.node,
+            scale: 1.,
+            scale_y: 1.,
+            continuous: 1,
+            transitions,
+            ..Default::default()
+        };
+        Transform::of_mut(&mut scene.sides).insert(node.node.into(), (row, Default::default()));
+    }
+    // The handle in box 2 drags that.
+    let handle = Gesture {
+        node: 4,
+        target_depth: 2,
+        ..Default::default()
+    };
+    Gesture::of_mut(&mut scene.sides).insert(4, (handle, String::new()));
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    assert_eq!(view.apart(), [2, 3]);
+}
+
+#[test]
+fn what_a_state_sets_takes_its_time() {
+    use exact_scene::{Item, Node, Producer, Side, Tables};
+    const SIDE: u32 = 20;
+    let mut scene = Tables::default();
+    for node in [1, 2] {
+        let node = Node {
+            node,
+            generation: 1,
+            width: SIDE as f32,
+            height: SIDE as f32,
+            ..Default::default()
+        };
+        scene.roots.push(node.node);
+        scene.items.push(Item {
+            node,
+            children: vec![],
+        });
+    }
+    let press = PressFeedback {
+        node: 1,
+        flags: press_flag::HAS_BG,
+        bg_light: 0xff,
+        ..Default::default()
+    };
+    PressFeedback::of_mut(&mut scene.sides).insert(1, (press, String::new()));
+    let mut moves = Transform {
+        node: 2,
+        scale: 1.,
+        scale_y: 1.,
+        ..Default::default()
+    };
+    // `transition: background-color 0.2s linear`
+    moves.background_timing.duration = 0.2;
+    Transform::of_mut(&mut scene.sides).insert(2, (moves, String::new()));
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    let time = |state, other| {
+        let look = Look {
+            node: 2,
+            element: 2,
+            state,
+            other,
+        };
+        let timing = view.timing(&look).filter(Transition::starts);
+        timing.map_or(0., |timing| timing.duration as f32)
+    };
+    let ground = Other::Background([0xff; 2]);
+    assert_eq!(time(State::Over, ground), 0.2);
+    assert_eq!(time(State::Over, Other::Opacity(0.5)), 0.);
+    assert_eq!(time(State::Held, Other::Opacity(0.5)), PRESS as f32);
+    // The view asks for the next frame until the colour is there.
+    let refresh = |view: &mut View| {
+        let (size, space) = (
+            Size {
+                width: SIDE,
+                height: SIDE,
+            },
+            crate::display::srgb(),
+        );
+        let again = view.refresh(PAGE, size, 1., Scheme::Light, None, &space);
+        view.draw();
+        (again, view.surfaces[&PAGE].turning.is_some())
+    };
+    assert!(view.state(State::Held, 1, true, true));
+    let start = CACurrentMediaTime();
+    while let (again, true) = refresh(&mut view) {
+        assert!(matches!(again, Again::Next | Again::Moves));
+    }
+    let took = CACurrentMediaTime() - start;
+    assert!((PRESS - 0.01..PRESS + 1.).contains(&took), "{took} s");
+    assert!(view.state(State::Held, 1, false, false));
+    assert!(!refresh(&mut view).1, "a still press moves");
+}
+
+#[test]
+fn a_box_that_a_finger_moves_is_a_part() {
+    use exact_scene::{Item, Node, Producer, Side, Tables};
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    for node in 1..=4 {
+        let children = (node < 4).then_some(node + 1).into_iter().collect();
+        let node = Node {
+            node,
+            generation: 1,
+            ..Default::default()
+        };
+        scene.items.push(Item { node, children });
+    }
+    let mut add = |node: u32, target_depth: u32, clauses: &str| {
+        let row = Gesture {
+            node,
+            target_depth,
+            ..Default::default()
+        };
+        Gesture::of_mut(&mut scene.sides).insert(node.into(), (row, clauses.into()));
+    };
+    add(1, 0, "tap(taps=2)");
+    add(2, 0, "swipe(both, knee=64)");
+    add(4, 1, "");
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    assert_eq!(view.apart(), [2, 3]);
 }
 
 #[test]

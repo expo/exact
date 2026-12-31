@@ -22,7 +22,8 @@ fn page(list: &[Drawing], colours: Colours) -> (Page, Vec<String>) {
         lines: &[],
         colours,
     };
-    lower_rest(list, &[], &Pictures::default(), &Vectors::default(), manner)
+    let (page, refused) = lower_rest(list, &[], &Pictures::default(), &Vectors::default(), manner);
+    (page.spelled(), refused)
 }
 
 /// The colour of each box and of each glyph in turn, one for equal ones that follow each other.
@@ -248,7 +249,7 @@ fn the_words_of_an_element_have_both_its_colours() {
         let (pictures, vectors) = (Pictures::default(), Vectors::default());
         let list = std::slice::from_ref(&text);
         let (page, _) = lower_rest(list, &[], &pictures, &vectors, manner(scheme));
-        shown(&page)
+        shown(&page.spelled())
     };
     // A link's colour is in the lines alone.
     assert_eq!(colours(Scheme::Light), [0x000000ff, GREY, 0x111111ff, RED]);

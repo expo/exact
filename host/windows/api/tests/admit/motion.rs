@@ -416,7 +416,7 @@ fn visibility_requires_a_painted_subtree() {
 }
 
 #[test]
-fn visibility_belongs_to_a_whole_paragraph_in_the_standard_renderer() {
+fn visibility_belongs_to_a_whole_paragraph() {
     let page = |body: &str| {
         plan(&format!(
             "component App:\n  state open = true\n  view:\n    {body}\n"
@@ -424,19 +424,113 @@ fn visibility_belongs_to_a_whole_paragraph_in_the_standard_renderer() {
     };
     let hidden = "visibility=(open ? \"visible\" : \"hidden\")";
     let whole = page(&format!("text \"Saved\" {hidden}"));
-    assert_eq!(admit(&whole, &App::default()).unwrap(), Runner::Standard);
+    for uniform in [false, true] {
+        let app = App {
+            uniform,
+            ..App::default()
+        };
+        assert_eq!(admit(&whole, &app).unwrap(), Runner::Standard);
+    }
 
     let run = page(&format!("text \"Saved\":\n      text \"now\" {hidden}"));
     let why = refused(&run);
     assert!(why.contains("put it under an if"), "{why}");
+}
 
-    let uniform = App {
-        uniform: true,
-        ..App::default()
+#[test]
+fn a_refused_exit_names_the_exit_and_its_remedy() {
+    let page = |element: &str| {
+        plan(&format!(
+        "keyframes leave:\n  to opacity=0\ncomponent App:\n  view:\n    column:\n      {element}\n"
+    ))
     };
-    let why = admit(&whole, &uniform).unwrap_err();
+    let exit = r#"-exact-exit-animation="leave 1s""#;
+    let mut invalid = page(&format!("row {exit}"));
+    let at = invalid
+        .strings
+        .iter()
+        .position(|s| s == "leave 1s")
+        .unwrap();
+    invalid.strings.set(at, "missing 1s");
+    let good = page(&format!("row {exit}"));
+    for uniform in [false, true] {
+        let app = App {
+            uniform,
+            ..App::default()
+        };
+        assert_eq!(admit(&good, &app).unwrap(), Runner::Standard);
+    }
+    let checks = [
+        (
+            refused(&page(&format!("input aria-label=\"a\" {exit}"))),
+            "text field",
+        ),
+        (
+            refused(&page(&format!(
+                "row {exit}:\n        input aria-label=\"a\""
+            ))),
+            "outside",
+        ),
+        (
+            refused(&page(&format!("text:\n        text \"a\" {exit}"))),
+            "paragraph",
+        ),
+        (refused(&invalid), "missing 1s"),
+    ];
     assert!(
-        why[0].message.contains("uniform renderer does not hide"),
+        checks.iter().all(|(why, fix)| why.contains(fix)
+            && why.contains("`-exact-exit-animation`")
+            && !why.contains("`animation`")),
+        "{checks:#?}"
+    );
+}
+
+#[test]
+fn both_animations_on_an_inline_run_get_a_remedy() {
+    let why = refused(&plan(
+        r#"keyframes slide:
+  to translate="20px 0"
+component App:
+  view:
+    text:
+      text "Link" animation="slide 1s" -exact-exit-animation="slide 1s"
+"#,
+    ));
+    assert!(
+        why.contains("`animation`") && why.contains("`-exact-exit-animation`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_lifted_panel_cannot_leave_in_its_parent() {
+    let why = refused(&plan(
+        r#"keyframes leave:
+  to opacity=0
+component App:
+  view:
+    column:
+      button "Open" popovertarget="p"
+      column id="p" popover="auto" -exact-exit-animation="leave 1s":
+        text "Panel"
+"#,
+    ));
+    assert!(
+        why.contains("popover") && why.contains("`-exact-exit-animation`"),
         "{why:?}"
     );
+}
+
+#[test]
+fn visibility_fade_plays_on_desktop() {
+    let source = r#"keyframes fadeAway:
+  from opacity=1 visibility="visible"
+  to opacity=0 visibility="hidden"
+
+component App:
+  view:
+    column:
+      text "x" animation="fadeAway 600ms both"
+"#;
+    admit(&plan(source), &App::default()).unwrap();
 }

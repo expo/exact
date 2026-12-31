@@ -17,6 +17,8 @@ use exact_core_plan::{
     host_facts::HostFacts, kept, ActionError, Due, TicketState, WorkCapability, WorkTarget,
 };
 use exact_plan::page::Page;
+#[cfg(exact_world_models)]
+pub use surfaces::ModelSend;
 pub(super) use surfaces::SurfaceCommand;
 
 #[derive(Clone, Debug)]

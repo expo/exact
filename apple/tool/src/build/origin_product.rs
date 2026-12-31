@@ -146,6 +146,9 @@ pub(super) fn target_directory(
     let mut directory =
         archive_directory(out, private.as_deref(), false, (selected.collection, timer));
     directory.as_mut_os_string().push(selected.colour_suffix());
+    if plan.app_modules {
+        directory.as_mut_os_string().push("-app-modules");
+    }
     if plan.app_socket {
         directory.as_mut_os_string().push("-socket");
     }
@@ -211,6 +214,9 @@ pub fn build_target_origin_archive_with_options(
         }
     }
     super::streams::archive(&plan.event_streams, &mut args, &mut flags);
+    if account && plan.app_modules {
+        args.extend(strings(&["--features", "account-modules"]));
+    }
     if account && !plan.data_actor.is_empty() {
         account_actor(&plan.data_actor, plan.app_socket, &mut args);
     }
@@ -278,6 +284,7 @@ pub(super) fn account_archive<'a>(
     hooks: &swift_hooks::SwiftHooks,
 ) -> delivery::AccountArchive<'a> {
     delivery::AccountArchive {
+        app_modules: hooks.app_modules,
         opening_display: hooks.owner.insets.opening_display,
         app_socket: hooks.app_socket,
         app_code: hooks.app_code,

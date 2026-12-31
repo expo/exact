@@ -179,7 +179,7 @@ pub(super) fn encode_motion(
 /// The keyframes with the colours of one scheme, if a box in the other one has different ones.
 #[cfg(any(test, exact_android_keyframes))]
 fn shaded(wire: &str, dark: bool) -> Option<String> {
-    use exact_scene::motion::{decode_base64_wire, encode_base64_motion};
+    use exact_scene::motion::{decode_base64_wire, encode_base64_addressed};
     let mut motion = decode_base64_wire(wire).ok()?;
     let mut differs = false;
     for stop in motion.enter.iter_mut().flat_map(|anim| &mut anim.stops) {
@@ -189,7 +189,14 @@ fn shaded(wire: &str, dark: bool) -> Option<String> {
         }
     }
     differs
-        .then(|| encode_base64_motion(&motion.enter, &motion.exit, motion.timeline.as_ref()))?
+        .then(|| {
+            encode_base64_addressed(
+                &motion.enter,
+                &motion.exit,
+                motion.timeline.as_ref(),
+                motion.exit_address.as_deref(),
+            )
+        })?
         .ok()
 }
 

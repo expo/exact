@@ -183,7 +183,11 @@ pub(super) fn validate_header<const MOTION: bool, const DATA: bool>(
     {
         return Err("incompatible Linux application".into());
     }
-    admit::<MOTION, DATA>(&mut header.app, p)?;
+    if cfg!(feature = "uniform") {
+        admit::<true, DATA>(&mut header.app, p)?;
+    } else {
+        admit::<MOTION, DATA>(&mut header.app, p)?;
+    }
     if !header.app.drag_reads.is_empty() {
         #[cfg(feature = "transfers")]
         transfers::check_reads(&header.app, p)?;

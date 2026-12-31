@@ -1,53 +1,11 @@
-//! Which rendition of an HLS stream plays (LLP 1042).
-use exact_linux_api::videos::{attribute, LIMIT};
+//! Guides the HLS demuxer of a video by the shared choice of renditions (LLP 1042).
+use exact_linux_api::videos::rendition::{best, most, renditions, Rendition, LIMIT};
+pub(in crate::desktop) use exact_linux_api::videos::rendition::{Rates, Room};
 use gstreamer::{self as gst, glib, prelude::*};
 use std::{
-    collections::VecDeque,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Instant,
 };
-
-/// The box of a video in pixels of the screen.
-#[derive(Clone, Copy, Default, PartialEq)]
-pub(in crate::desktop) struct Room {
-    pub size: (u32, u32),
-    /// The `object-fit` of the picture, as `image_box` takes it.
-    pub fit: u32,
-}
-
-/// How many measurements count, and for how long.
-const SAMPLES: usize = 4;
-const FRESH: Duration = Duration::from_secs(30);
-/// The share of a measured rate that a rendition may need. The demuxer steps down above the same
-/// share (`bandwidth-target-ratio`), so it keeps a start that this allows.
-const SHARE: f64 = 0.8;
-
-/// What the streams of one window measured last, in bits a second.
-#[derive(Clone, Default)]
-pub(in crate::desktop) struct Rates(Arc<Mutex<VecDeque<(Instant, u32)>>>);
-
-impl Rates {
-    pub(super) fn record(&self, at: Instant, rate: u32) {
-        if rate > 0 {
-            let mut all = self.0.lock().unwrap();
-            all.push_back((at, rate));
-            if all.len() > SAMPLES {
-                all.pop_front();
-            }
-        }
-    }
-
-    /// The rate that a rendition may need at `at`, or none without a recent measurement.
-    pub(super) fn budget(&self, at: Instant) -> Option<f64> {
-        let all = self.0.lock().unwrap();
-        let fresh = all
-            .iter()
-            .filter(|(then, _)| at.saturating_duration_since(*then) < FRESH);
-        fresh
-            .map(|(_, rate)| f64::from(*rate) * SHARE)
-            .reduce(f64::max)
-    }
-}
 
 /// Guides the demuxer of one player: where a stream starts, and how high it may go.
 #[derive(Clone, Default)]
@@ -70,7 +28,9 @@ impl Stream {
     /// Sets the highest rate that the demuxer may switch to.
     fn bound(&self) {
         let demuxer = self.demuxer.as_ref().and_then(|d| d.upgrade());
-        if let (Some(demuxer), Some(most)) = (demuxer, most(&self.renditions, self.room)) {
+        if let (Some(demuxer), Some(most)) =
+            (demuxer, most(&self.renditions, self.room, |r| r.rate))
+        {
             // The demuxer divides the limit by the speed and drops the fraction.
             let most = (f64::from(most) * self.speed.max(1.)) as u32;
             demuxer.set_property("max-bitrate", most.saturating_add(1));
@@ -154,7 +114,7 @@ impl Guide {
                 let budget = budget.map(|rate| rate / stream.speed.max(1.));
                 let best = best(&stream.renditions, stream.room, budget);
                 if let (Some(demuxer), Some(best)) = (demuxer.upgrade(), best) {
-                    demuxer.set_property("start-bitrate", best);
+                    demuxer.set_property("start-bitrate", best.rate);
                 }
             }
             gst::PadProbeReturn::Remove
@@ -166,72 +126,4 @@ impl Guide {
 pub(super) fn is_demuxer(object: Option<&gst::Object>) -> bool {
     let factory = object.and_then(|o| o.downcast_ref::<gst::Element>()?.factory());
     factory.is_some_and(|f| f.name() == "hlsdemux2")
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct Rendition {
-    size: (u32, u32),
-    /// The bits a second by which the demuxer knows it.
-    rate: u32,
-}
-
-impl Rendition {
-    fn pixels(&self) -> u64 {
-        u64::from(self.size.0) * u64::from(self.size.1)
-    }
-}
-
-/// The renditions of a master playlist that have a `RESOLUTION`.
-pub(super) fn renditions(master: &str) -> Vec<Rendition> {
-    let read = |line: &str| {
-        let list = line.trim_end().strip_prefix("#EXT-X-STREAM-INF:")?;
-        let (w, h) = attribute(list, "RESOLUTION")?.split_once('x')?;
-        let rate = |name| attribute(list, name)?.parse().ok().filter(|rate| *rate > 0);
-        Some(Rendition {
-            size: (w.parse().ok()?, h.parse().ok()?),
-            // The demuxer compares the average too, if the playlist has it.
-            rate: rate("AVERAGE-BANDWIDTH").or_else(|| rate("BANDWIDTH"))?,
-        })
-    };
-    master.lines().filter_map(read).collect()
-}
-
-/// The rate of the rendition to start at: the largest one that fits the room, or the smallest if
-/// none does. With a `budget`, the largest of those within it, or the cheapest if none is.
-pub(super) fn best(all: &[Rendition], room: Room, budget: Option<f64>) -> Option<u32> {
-    let (width, height) = room.size;
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let size = |r: &&Rendition| (r.pixels(), r.rate);
-    let fitting = all
-        .iter()
-        .filter(|Rendition { size: (w, h), .. }| match room.fit {
-            3 => *w <= width || *h <= height,
-            _ => *w <= width && *h <= height,
-        });
-    let affordable = |r: &&Rendition| budget.is_none_or(|budget| f64::from(r.rate) <= budget);
-    let best = fitting.clone().filter(affordable).max_by_key(size);
-    let best = best.or_else(|| fitting.min_by_key(|r| r.rate));
-    Some(best.or_else(|| all.iter().min_by_key(size))?.rate)
-}
-
-/// The highest rate that shows more in the room. The smallest rendition that the room does not
-/// enlarge is as sharp there as a larger one. Without one, every rendition is allowed, and with
-/// `none` too, because each shows at its own size.
-pub(super) fn most(all: &[Rendition], room: Room) -> Option<u32> {
-    let (width, height) = room.size;
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let enough = all
-        .iter()
-        .filter(|Rendition { size: (w, h), .. }| match room.fit {
-            2 | 5 => *w >= width || *h >= height,
-            4 => false,
-            _ => *w >= width && *h >= height,
-        });
-    let enough = enough.map(Rendition::pixels).min().unwrap_or(u64::MAX);
-    let useful = all.iter().filter(|r| r.pixels() <= enough);
-    useful.map(|r| r.rate).max()
 }

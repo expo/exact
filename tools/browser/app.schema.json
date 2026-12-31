@@ -2491,6 +2491,10 @@
           "type": "object",
           "description": "The Android host's settings.",
           "properties": {
+            "fastSound": {
+              "type": "boolean",
+              "description": "Try two silent tracks when Android refuses low latency for declared sounds. This uses power and can bypass sound effects."
+            },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
@@ -3155,7 +3159,7 @@
     },
     "env": {
       "type": "array",
-      "description": "Public settings read as `import.meta.env.NAME` in app.ts or as the entire base URL of a Contract `api` group with `url \"{env:NAME}\"`. Values come from the process environment, then the chosen variant, then `.env.local`, then `.env` beside app.json. They ship with the app. Keep secrets out of them. The trusted web source build counts both kinds of reads when checking for unused names. API bases require a value at build time and cannot be marked for launch. For TypeScript settings marked `launch: true` (LLP 1153.002), a non-empty value in the launched process environment overrides the build value on Apple, Linux and Windows. Android and the web use the build value. Launch settings cannot supply grants or have names starting with EXACT_.",
+      "description": "Public settings read as `import.meta.env.NAME` in app.ts, share.ts or watchos.ts or as the entire base URL of a Contract `api` group with `url \"{env:NAME}\"`. Values come from the process environment, then the chosen variant, then `.env.local`, then `.env` beside app.json. They ship with the app. Keep secrets out of them. The trusted web source build counts both kinds of reads when checking for unused names. API bases require a value at build time and cannot be marked for launch. For TypeScript settings marked `launch: true` (LLP 1153.002), a non-empty value in the launched process environment overrides the build value on Apple, Linux and Windows. Android and the web use the build value. Launch settings cannot supply grants or have names starting with EXACT_.",
       "uniqueItems": true,
       "items": {
         "oneOf": [

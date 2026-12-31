@@ -15,7 +15,7 @@ pub mod documents;
     all(feature = "providers", feature = "origin"),
     all(feature = "app-code", feature = "origin")
 ))]
-mod script;
+pub mod script;
 #[cfg(feature = "documents")]
 pub use documents::run as run_documents;
 #[cfg(feature = "script")]
@@ -220,7 +220,7 @@ impl WindowState {
         let turned = self.url != frame.url;
         if turned {
             // Another page starts at its top.
-            self.groups.groups.places.take();
+            self.groups.groups.places.turn();
             self.body.vadjustment().set_value(0.);
             self.body.hadjustment().set_value(0.);
             self.url = frame.url;
@@ -260,7 +260,7 @@ impl WindowState {
         if modal_changed && frame.dialog.is_some() {
             let mut shown = self.widgets.values();
             let row = shown.find_map(|n| n.scroll.as_ref()?.focused_row());
-            self.groups.groups.cover(&self.window, &self.widgets, row);
+            self.groups.groups.cover(&self.window, row);
             // Entries and scrollable editors give focus to an inner widget.
             self.return_to = gtk4::prelude::GtkWindowExt::focus(&self.window)
                 .filter(|widget| widget.is_ancestor(&self.body))
@@ -353,8 +353,7 @@ impl WindowState {
             .unwrap_or_default();
         let held_groups = &self.groups.groups;
         held_groups.hold(&controls, frame.dialog.is_some());
-        let roots = self.roots(frame.dialog.is_some());
-        let left = held_groups.hold_places(&self.window, focused, &old, &controls, &roots);
+        let left = held_groups.hold_places(&self.window, focused, &controls);
         let left = left.filter(|place| !turned || !place.vacant());
         let had = gtk4::prelude::GtkWindowExt::focus(&self.window);
         let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
@@ -508,12 +507,19 @@ impl WindowState {
             if native.mount(&c) {
                 covered.insert(target);
             }
-            if ordering && c.enabled && !c.hidden && !c.meta.negative_tab_index() {
-                let widget = native.widget.clone();
-                let holds = native.holds();
-                spots.insert(target.node, reorder::Spot { widget, holds });
-            }
-            if let Some(part) = parts.remove(&target.node) {
+            let part = parts.remove(&target.node);
+            let grip = matches!(part, Some(exact_core_engine::ReorderPart::Handle { .. }));
+            let spot = places::Spot {
+                at: groups::node(target),
+                span: Default::default(),
+                widget: native.widget.clone(),
+                // `aria-hidden` hides a control from screen readers only.
+                stops: c.enabled && !c.meta.negative_tab_index(),
+                // The button of a grip and the rows that a list paints have no place of their own.
+                holds: !grip && native.holds() && !native.paints_rows(),
+            };
+            spots.insert(target.node, spot);
+            if let Some(part) = part {
                 mounts.push(reorder::Mount {
                     target,
                     widget: native.widget.clone(),
@@ -649,7 +655,12 @@ impl WindowState {
             disclosure::reselect(selected);
         }
         self.mounts.retire(&old, &self.widgets);
-        self.groups.show(&self.window, groups, &self.widgets);
+        self.groups.groups.show(groups, &self.widgets);
+        let order = frame.order.iter().filter_map(|&(id, span)| {
+            let spot = spots.get(&id)?.clone();
+            Some(places::Spot { span, ..spot })
+        });
+        self.groups.groups.places.arrange(order.collect());
         if let Some(motion) = &self.motion {
             motion.lift(frame.lifted, &self.widgets);
             motion.commit(frame.receipt.revision);
@@ -727,7 +738,8 @@ impl WindowState {
         }
         let closed = modal_changed && frame.dialog.is_none();
         self.groups
-            .settle_places(&self.window, &self.widgets, &roots, left, closed);
+            .groups
+            .settle_places(&self.window, left, closed, recover);
         #[cfg(feature = "reader")]
         for (node, ask) in frame.asks {
             let mut shown = self.widgets.iter_mut();
@@ -765,9 +777,7 @@ impl WindowState {
             &self.input,
         ));
         if let Some(update) = &self.reorder {
-            let order = frame.order.into_iter();
-            let order = order.filter_map(|id| Some((id.into(), spots.get(&id)?.clone())));
-            update(mounts, order.collect(), frame.receipt);
+            update(mounts, frame.receipt);
         }
         self.ground.set_size_request(extent.0, extent.1);
         #[cfg(feature = "custom-sidebar")]
@@ -853,7 +863,7 @@ async fn session(
     }
     let ground: Ground = glib::Object::new();
     ground.set_size_request(320, 360);
-    let fixed = Fixed::new();
+    let fixed = native::container();
     let overlay = gtk4::Overlay::new();
     overlay.set_child(Some(&ground));
     #[cfg(feature = "world-trial")]
@@ -1111,10 +1121,10 @@ async fn session(
     {
         mounts.pages = options.pages;
     }
-    let groups = groups::Keys::default();
+    let groups = groups::Keys::attach(&window, &root);
     let motion = options.motion.map(|install| {
         let ends = options.motion_ends.then(|| input.clone());
-        install(&window, ends)
+        install(&window, groups.groups.clone(), ends)
     });
     #[cfg(feature = "uniform")]
     let player = motion.as_ref().map(|motion| motion.plays());
@@ -1135,7 +1145,7 @@ async fn session(
         motion,
         reorder: options
             .reorder
-            .then(|| reorder::install(&root, groups.groups.clone(), input.clone())),
+            .then(|| reorder::install(&root, input.clone())),
         receipt: Rc::default(),
         url: String::new(),
         name,
@@ -1216,7 +1226,21 @@ async fn session(
     }
     #[cfg(feature = "uniform")]
     state.stages.prefer_vulkan();
-    window.present();
+    #[cfg(feature = "tray")]
+    let hidden = state.tray.as_ref().is_some_and(|tray| {
+        tray.open_hidden(|width, height| {
+            #[cfg(feature = "custom-sidebar")]
+            if state.sidebar.is_some() {
+                sidebar::foretell(&state.input);
+            }
+            let _ = state.input.send(Action::Size(width, height));
+        })
+    });
+    #[cfg(not(feature = "tray"))]
+    let hidden = false;
+    if !hidden {
+        window.present();
+    }
     let receipt_tx = state.input.clone();
     #[cfg(feature = "signed-live")]
     let clock_display = display.clone();

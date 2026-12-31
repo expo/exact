@@ -6,8 +6,9 @@ use alloc::{boxed::Box, format, string::String};
 use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
-        font_size, form_control_size, native_button_size, FontSize, LayoutDriver, LayoutKind,
-        MeasureFont, Measurement, OwnedTextRun, TextSource, BUTTON_SUBTITLES, SIZING_TITLES,
+        collapses, font_size, form_control_size, native_button_size, FontSize, LayoutDriver,
+        LayoutKind, MeasureFont, Measurement, OwnedTextRun, TextSource, BUTTON_SUBTITLES,
+        SIZING_TITLES,
     },
     style_ir::{ComputedStyle, TypographyRows},
     CoreFault, SlotId,
@@ -722,10 +723,16 @@ impl super::CoreLayoutDriver {
         text: &DriverText,
         markdown: bool,
     ) -> Option<Rc<dyn MeasureLeaf>> {
-        let runs = self.text_runs.get(&id).map_or(&[][..], |runs| runs);
         let empty = matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
-            && text.is_empty()
-            && runs.iter().all(|run| run.text.is_empty());
+            && match self.text_runs.get(&id) {
+                // Padding or a border beside a run keeps its line (CSS 2.2 §9.4.2).
+                Some(runs) => {
+                    (runs.iter()).all(|r| r.room == [0.; 2] && collapses(&r.text, r.whitespace))
+                }
+                None => {
+                    text.trim_ascii().is_empty() && collapses(text, style.typography().whitespace)
+                }
+            };
         (!empty).then(|| self.make_leaf(id, kind, style, text, markdown))
     }
 

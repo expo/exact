@@ -1,7 +1,10 @@
 //! The seam's own tests, and the driver double other modules' tests mount.
 use super::*;
 use crate::{CoreFault, CoreSession, CoreVerdict, RefusalCause};
+use core::ops::Range;
 
+#[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
+mod markdown_fragments;
 mod moves;
 
 /// Every box is 100 points wide at its declared height; a scroll box's port is inset
@@ -79,6 +82,22 @@ impl LayoutDriver for MockDriver {
                 .collect(),
         );
         Ok(())
+    }
+    fn run_fragments(
+        &self,
+        _: SlotId,
+        runs: &[(SlotId, Range<usize>)],
+    ) -> Option<driver::PlacedRuns> {
+        let part = |texts: &Range<usize>| driver::RunFragment {
+            x: texts.start as f32,
+            width: texts.len() as f32,
+            ..Default::default()
+        };
+        Some(
+            (runs.iter())
+                .map(|(id, texts)| (*id, alloc::vec![part(texts)]))
+                .collect(),
+        )
     }
     fn set_kind(&mut self, _: SlotId, _: LayoutKind) -> Result<(), CoreFault> {
         Ok(())

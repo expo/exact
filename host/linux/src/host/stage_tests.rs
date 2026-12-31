@@ -856,3 +856,44 @@ component App
         assert_eq!((outer, rows), (vec![0., 200.], vec![0., 400.]));
     }
 }
+
+#[test]
+fn a_still_update_changes_the_desktop_transition_list_once() {
+    use exact_motion::Transitions;
+    let source = r#"component App:
+  state open = false
+  action jump:
+    motion(transition="none")
+    open = true
+  action reset:
+    open = false
+  view:
+    column:
+      button "Jump" testId="jump" press=jump
+      button "Reset" testId="reset" press=reset
+      box testId="card" width=40 height=20 opacity=(open ? 1 : 0) transition="opacity 1s"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut host = actions_host(plan);
+    let timed = Transitions::parse("opacity 1s").unwrap();
+    for (action, expected) in [("jump", Transitions::initial()), ("reset", timed.clone())] {
+        let previous = host.companion().revision;
+        host.press(host.find(action).unwrap()).unwrap();
+        let companion = host.companion();
+        let card = companion.node(host.find("card").unwrap()).unwrap();
+        let style = card.motion.as_ref().unwrap();
+        let declared = Transitions::parse(style.transition.as_deref().unwrap()).unwrap();
+        let list = |previous, drawn| {
+            crate::desktop_transitions(
+                &declared,
+                crate::skip_transitions(companion, previous),
+                drawn,
+            )
+        };
+        assert_eq!(list(previous, false), (expected.clone(), None), "{action}");
+        let restore = (action == "jump").then(|| timed.clone());
+        assert_eq!(list(previous, true), (expected, restore), "{action}");
+        assert_eq!(list(companion.revision, true), (timed.clone(), None));
+        host.frame().unwrap();
+    }
+}

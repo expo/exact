@@ -258,7 +258,7 @@ pub(crate) fn specialize(
     }
     esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
     let (inputs, module) = esm::prepare_with_direct(
-        app, &path, bytes, &names, client, compiled, resolve, private, None,
+        app, &path, bytes, &names, client, compiled, map, resolve, private, None,
     )
     .map_err(|refused| refused.report(|reason| ineligible(&reason)))?;
     Ok(Some(Input::TypeScript(inputs, module)))
@@ -292,6 +292,15 @@ fn specialize_app_code(
         .collect();
     let grants = code::parse_fetch_grants(manifest)
         .map_err(|why| refuse(diagnostic::INPUT, why, "Check grants in app.json"))?;
+    exact_library_build::check_service_grants(app, manifest, Some(code::Host::Web)).map_err(
+        |why| {
+            refuse(
+                diagnostic::INPUT,
+                why,
+                "Check grants and settings in app.json",
+            )
+        },
+    )?;
     let offered_by_lang = exact_library_build::check_all_sources(app, names).map_err(|why| {
         refuse(
             diagnostic::APP_CODE,
@@ -600,6 +609,7 @@ fn specialize_app_code(
             &ts_sources,
             client,
             compiled,
+            map,
             resolve,
             private,
             None,
@@ -736,6 +746,7 @@ fn specialize_app_code(
         &ts_sources,
         client,
         compiled,
+        map,
         resolve,
         private,
         direct_link,

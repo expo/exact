@@ -982,7 +982,14 @@ pub fn app_sound_session(plan: &Plan, path: &std::path::Path) -> Result<Option<S
     }
     let manifest = crate::native::app_manifest(path)?;
     match manifest["audio_session"].as_str().unwrap_or("ambient") {
-        session @ ("ambient" | "playback" | "playback-mix") => Ok(Some(session.into())),
+        session @ ("ambient" | "playback" | "playback-mix") => {
+            let fast = manifest["host"]["android"]["fastSound"] == true;
+            Ok(Some(if fast {
+                format!("{session}+fast")
+            } else {
+                session.into()
+            }))
+        }
         other => Err(format!(
             "audio_session in app.json is {other}. Use ambient, playback or playback-mix."
         )),
@@ -1170,5 +1177,5 @@ pub fn plan_uses_reduced_motion(p: &Plan) -> bool {
     p.resources.iter().any(|row| {
         p.str(row.source) == "exactViewport"
             && p.field_index(row.ty, "prefersReducedMotion").is_some()
-    })
+    }) || exact_core_plan::visibility::has_changing_panel(p)
 }

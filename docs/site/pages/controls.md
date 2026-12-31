@@ -52,7 +52,31 @@ component App:
       text status
 ```
 
-For a file input, call `showPicker` within five seconds of a press or menu choice. Each can open one picker. Enter or Space on the focused button counts as a press, as does a shortcut in the button’s `aria-keyshortcuts`. A key down also works except on Linux and Windows. For other pickers, call `showPicker` directly in the press handler.
+For a file input, call `showPicker` within five seconds of a press or menu choice. Each can open one picker. Enter or Space on the focused button counts as a press, as does a shortcut in the button’s `aria-keyshortcuts`. A key down counts too. On Linux and Windows, Escape and the repeats of a held key do not. A Linux app with a collection cannot use `keydown`.
+
+For other pickers, call `showPicker` directly in the press handler. On Linux and Windows a `keydown` action can open them too. On Windows a `color` input and a `select` open this way, but not while they have `display="none"`.
+
+```contract
+component App:
+  state tint = "#336699"
+  state status = "Press O to import or C for a color"
+  action choose(value: string):
+    tint = value
+  action hear(key: string):
+    if key == "o":
+      showPicker("notes")
+    if key == "c":
+      showPicker("tint")
+  action receive(files: Picked[]):
+    status = files.length.toString() + " selected"
+  view:
+    column keydown=hear:
+      text status
+      input id="tint" type="color" value=tint change=choose aria-label="Tint"
+      input id="notes" type="file" change=receive display="none" aria-label="Import notes"
+```
+
+A choice in the menu of a [panel icon on Linux](platforms/linux.md#put-an-icon-in-the-panel) or a [notification area icon on Windows](platforms/windows.md#put-an-icon-in-the-notification-area) brings the window to the front before the picker opens.
 
 A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. On Windows, using a shortcut leaves focus on the control that had it.
 
@@ -80,7 +104,7 @@ component App:
       text name
 ```
 
-On macOS and Windows, `showPicker` opens only file inputs. On macOS the panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
+On macOS, `showPicker` opens only file inputs. The panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
 
 On the web, call `showPicker` in the press handler and supply [`pickFiles` in a module](../../@main/web/DATA.md). The browser lets you choose the same file again.
 
@@ -225,7 +249,7 @@ A native button without a width is as wide as its title. In a narrower one, the 
 | macOS | It keeps one line, as an [AppKit push button](https://developer.apple.com/documentation/appkit/nsbutton/bezelstyle-swift.enum/push) does, and ends with an ellipsis. With `white-space="normal"` on the button, it wraps and the button grows. |
 | Android, Linux | It keeps one line and ends with an ellipsis. |
 
-A translation or a larger text size can make a title wider, so give a button a `width` only where a second line has room, and none on macOS, Android and Linux. For one line on iOS and Windows too, write `white-space="nowrap"` on the button. Windows refuses `line-clamp` there and takes it on a `text` inside the button. A `height` of your own stays as it is and can cut the title off. For a title that wraps on every host, use `appearance="none"`.
+A translation or a larger text size can make a title wider, so give a button a `width` only where a second line has room, and none on macOS, Android and Linux. For one line on iOS and Windows too, write `white-space="nowrap"` on the button. Windows refuses `line-clamp` there and takes it on a `text` inside the button. A `height` of your own stays as it is and can cut the title off, so write `min-height` instead. For a title that wraps on every host, use `appearance="none"`.
 
 On iOS and macOS, `text-fit` lets a title of one line shrink before it ends with an ellipsis. The button needs a `buttonStyle` or `appearance="auto"`, and a literal `white-space="nowrap"`:
 
@@ -463,15 +487,30 @@ On iOS and macOS, add `-exact-find=true` to search a long note with the system F
 ```contract
 component App:
   state note = "first match\nsecond match"
+  action findNote:
+    openFind("body")
   view:
-    textarea bind=note -exact-find=true aria-label="Note" height=120
+    column:
+      button "Find" press=findNote
+      textarea id="body" bind=note -exact-find=true aria-label="Note" height=120
 ```
 
-Focus the note, press ⌘F and type `match`. Use ⌘G for the next match and ⇧⌘G for the previous one. Moving between matches leaves the note and its undo history unchanged. Close Find with Escape or the close button. The last match stays selected, so typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
+For the button, build a standalone app from source. In a collection or an iOS Canvas or world app, omit the button and its action and use ⌘F in the focused editor.
+
+Tap Find or focus the note and press ⌘F. Type `match`. With several editors on screen, `openFind("body")` searches only the editor with `id="body"`. Use ⌘G for the next match and ⇧⌘G for the previous one. Moving between matches leaves the note and its undo history unchanged. Close Find with Escape or the close button. The last match stays selected, so typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
 
 `-exact-find` takes a literal `true` or `false` and defaults to `false`. Omit it on the web, Android, Linux and Windows.
 
-With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. On iOS and macOS this applies to a plain text area in a custom font with a line gap, and only the line that holds the taller letter grows. Set `line-height` to reserve the same height for every line.
+With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. Set `line-height` to reserve the same height for every line.
+
+On iOS and macOS, leave out `line-height` to give taller glyphs room in a plain text area with a fixed height. This works with a custom font that has a line gap. Leave enough height after padding for one full line of the taller font. If it won’t fit, the editor keeps the original line height and marks can clip. With Poppins loaded, only the middle line can grow here. The editor scrolls inside its 72 px box, so typing leaves the rest of the page in place.
+
+```contract
+component App:
+  state note = "One\n🧩\nthree"
+  view:
+    textarea bind=note aria-label="Note" font-family="Poppins" font-size=16 height=72
+```
 
 On Android, iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last. With separate selection ranges, iOS also reveals the paragraphs between them, while macOS reveals only the first range. When the editor loses focus, it hides the marks throughout the draft. Some stay visible, such as the numbers of a numbered list and the `|` of a table.
 
@@ -1342,9 +1381,15 @@ These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `
 
 ## Accent colour on controls
 
-An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. Without an accent from the app, Linux and Windows draw a checkbox, a switch, a slider and a progress bar in the platform's blue. The text cursor takes the accent on iOS only; elsewhere, set `caret-color`, described below. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. If the warning says to keep the token, controls of the app take it on the hosts that it names, and go back to the platform's colour without it. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
+An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider.
 
-Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. Without an accent from the app, text, fills, borders and symbols take the desktop's accent on Linux, and change when a person picks another one in the desktop's settings. On Linux and Windows, `exact check` refuses `AccentColor` in an SVG. `AccentColorText` is then black or white, whichever has more contrast with it.
+On Linux and Windows, painted checkboxes, radio buttons, switches, sliders, progress bars and links use the nearest `accent-color`, then the design’s `AccentColor`, then the desktop accent. An inner `accent-color="auto"` skips the surrounding accent and returns to the design or desktop. A Windows contrast theme supplies its own highlight and link colours. When it ends, the controls and links return to the current accent.
+
+The text cursor takes the accent on iOS only. Elsewhere, set `caret-color`, described below.
+
+When a host keeps its own accent on a control, `exact check` warns `forma-unreachable`. It checks the hosts listed under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. If the warning says to keep the token, controls of the app take it on the hosts that it names, and go back to the platform's colour without it. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
+
+Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. On Linux and Windows, a box whose design sets `AccentColor` keeps the design’s colour inside a local `accent-color`. Without an accent from the app, text, fills, borders and symbols follow changes to the desktop accent. Unless the design sets `AccentColorText`, the painter chooses black or white for contrast with the accent. On Linux and Windows, `exact check` refuses `AccentColor` in an SVG.
 
 The design's `AccentColor` can [follow a dial](forma.md#let-a-person-change-a-dial), so that a person picks the colour of the controls. In a native app, `accent-color="auto"` inside an element with another accent returns to the design's accent at the current hue. On the web, `auto` asks the browser to choose the accent. On iOS, when the design's accent follows a dial, the window takes the root element's accent. Setting `accent-color` on that element also tints alerts, menus and tab bars.
 

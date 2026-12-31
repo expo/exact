@@ -224,10 +224,42 @@ impl Manifest {
         })
     }
 
-    /// Restrict retained realms to the web and standalone Apple development hosts (LLP 1192 D1).
-    pub fn admit_data_actor(&self, standalone: bool, development: bool) -> Result<(), String> {
-        if !self.data_actor().is_empty() && !(standalone && development) {
-            return Err("app.json/dataActor requires the web or a standalone development build. Run `exact build web`, or use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release builds for iOS and macOS refuse it. Remove dataActor for other products.".into());
+    /// Restrict retained realms to products with a session worker
+    /// (LLP 1192 D1).
+    pub fn admit_data_actor(
+        &self,
+        standalone: bool,
+        supported_profile: bool,
+    ) -> Result<(), String> {
+        if !self.data_actor().is_empty() && !(standalone && supported_profile) {
+            return Err("app.json/dataActor requires the web, Linux, standalone macOS or a standalone development build for iOS. Omit host packs. On a Mac with Xcode, run `exact build macos`, `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` for a phone and sign separately. iOS release builds await testing on a physical iPhone. Remove dataActor for other products.".into());
+        }
+        Ok(())
+    }
+
+    /// The TypeScript driver drops socket grants when the bundle never opens a socket.
+    /// Check the declaration in that case and before a standalone Contract build.
+    #[cfg(feature = "ts-imports")]
+    pub fn admit_release_sockets(module: &Path, mut lines: Vec<String>) -> Result<(), String> {
+        use exact_grants::{Grant, GrantSet};
+
+        if lines.is_empty() {
+            let source = std::fs::read_to_string(module)
+                .map_err(|e| format!("{}: {e}", module.display()))?;
+            let Some(export) = exact_js_admit::check_app_grants(&source).map_err(|e| e.message)?
+            else {
+                return Ok(());
+            };
+            lines = export.sockets;
+        }
+        let grants = GrantSet::parse(&lines.join("\n"))?;
+        if grants.iter().any(|grant| match grant {
+            Grant::WebSocket(origin) | Grant::WebSocketSubdomains(origin) => origin.scheme != "wss",
+            Grant::WebSocketScheme(scheme) => scheme != "wss",
+            Grant::WebSocketLocalNetwork { .. } => true,
+            _ => false,
+        }) {
+            return Err("A release dataActor needs secure WebSockets. Replace grants that allow ws:// with `net.websocket wss://your-server` in app.ts.".into());
         }
         Ok(())
     }

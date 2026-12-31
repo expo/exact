@@ -5,7 +5,7 @@ use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote};
 use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
-use exact_plan::{ResourcesRow, TypeKind, TypesId};
+use exact_plan::{ResourcesId, ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
 use sha2::{Digest, Sha256};
@@ -30,7 +30,10 @@ pub(crate) struct AppModule {
     /// Local names backed by app.ts, app.rs or a typed package operation.
     pub(crate) exports: BTreeSet<String>,
     pub(super) assets: BTreeMap<String, Vec<u8>>,
+    /// The standalone entry includes app.ts.
+    pub(crate) typescript: bool,
     pub(crate) local_imports: bool,
+    pub(super) iterator_sources: BTreeSet<String>,
     pub(crate) owned_sources: bool,
     pub(crate) client: Option<Client>,
     pub(crate) wasm_paths: Vec<String>,
@@ -89,6 +92,19 @@ impl AppModule {
 /// True when `row` is answered by the bundled browser ESM `app.ts` carrier.
 pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.facts.app_module.enabled() && plan.facts.app_module.has_source(plan.str(row.source))
+}
+
+/// A page can use the module adapter without displaying intermediate results.
+pub(crate) fn script_streams(plan: &Plan) -> bool {
+    let module = &plan.facts.app_module;
+    let names = &module.iterator_sources;
+    module.local_imports
+        && !names.is_empty()
+        && plan.resources.iter().enumerate().any(|(i, row)| {
+            row.each.is_empty()
+                && plan.pagination(ResourcesId(i as u32)).is_none()
+                && names.contains(plan.str(row.source))
+        })
 }
 
 /// True when this plan needs the ESM dispatcher.
@@ -172,6 +188,7 @@ pub(crate) fn prepare_with_direct(
     required_exports: &[String],
     client: Option<Client>,
     plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
     resolve: &mut crate::ResolveInput,
     private: Option<&mut PrivateMaps>,
     direct: Option<DirectLink<'_>>,
@@ -186,6 +203,7 @@ pub(crate) fn prepare_with_direct(
     let mut maps = private.as_ref().map(|_| Vec::new());
     let mut grants = GrantedCapabilities::default();
     let mut local = false;
+    let mut iterator_sources = BTreeSet::new();
     let mut direct_fns = BTreeSet::new();
     let mut direct_table = false;
     let mut required = vec![(0, required_exports.to_vec())];
@@ -228,6 +246,9 @@ pub(crate) fn prepare_with_direct(
             .with_build_nodes(true)
             .build(&parsed.program)
             .semantic;
+        if modules.is_empty() && map.imports_module_stream() {
+            iterator_sources = admit::iterator_sources(&semantic, required_exports);
+        }
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
         if (imports.keys()).any(|id| id.starts_with(exact_js_ts_build::CONVEX)) {
@@ -336,7 +357,7 @@ pub(crate) fn prepare_with_direct(
     let has_direct_imports = !direct_fns.is_empty() || direct_table;
     let bundled_with_direct = has_direct_imports && (local || account || client.is_some());
     if bundled_with_direct {
-        // Esbuild wraps `local` in an IIFE (`bind`) and `account`/`client` in an async factory
+        // The bundler wraps `local` in a function (`bind`) and `account`/`client` in an async factory
         // (`create`) where nested ES imports are illegal; route through a virtual bridge module
         // reading `__exactDirect` and prepend the static ES import at the top of the output.
         let bridge_idx = modules.len();
@@ -360,7 +381,8 @@ pub(crate) fn prepare_with_direct(
     }
     if local {
         use exact_js_ts_build::{bundle_local_esm, BuildMode, BuildRequest};
-        let contract_dts = contract::typescript(plan)?;
+        let mut contract_dts = contract::typescript(plan)?;
+        map.declare_stream_reads(plan, &mut contract_dts);
         let req = BuildRequest {
             app_dir: root,
             entry_file: super::MODULE,
@@ -468,7 +490,9 @@ pub(crate) fn prepare_with_direct(
         inputs,
         AppModule {
             asset_path: path(0),
+            typescript: true,
             local_imports: local,
+            iterator_sources,
             client,
             exports: required_exports.iter().cloned().collect(),
             assets,
@@ -1038,7 +1062,11 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let module = &plan.facts.app_module;
     let account = crate::admission::auth::declared(plan);
     // Import off the session stack so the browser need not reparse it to locate the caller.
-    let path = quote(&format!("/{}", module.asset_path));
+    let path = quote(&format!(
+        "{}{}",
+        crate::embed_build::root(plan),
+        module.asset_path
+    ));
     let mut load = format!("Promise.resolve().then(()=>import({path}))");
     let owned = module.has_owned_sources();
     if owned && module.asset_path == APP_SOURCES {
@@ -1126,11 +1154,15 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         crate::resource::sources::keyed(plan),
         "familyRows(resources[row.family]);",
     );
-    let (stream, retire_stream, start) = if owned || module.client.is_some() {
-        let stream =
-            crate::routes::select_template(include_str!("source-stream.js"), "owned", owned);
+    let scripts = script_streams(plan);
+    let iterators = scripts || module.client.is_some();
+    let (stream, retire_stream, start) = if owned || iterators {
+        use crate::routes::select_template;
+        let stream = select_template(include_str!("source-stream.js"), "owned", owned);
+        let stream = select_template(&stream, "client", module.client.is_some());
+        let stream = select_template(&stream, "script", scripts);
         (
-            crate::routes::select_template(&stream, "client", module.client.is_some()),
+            select_template(&stream, "iterator", iterators),
             "$retireSources();",
             "$sourceResult(i,seq,v,settle)",
         )
@@ -1183,11 +1215,26 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                }}));\
              }}"
         );
+        // The first yield clears pending. Its iterator still owns the module calls.
+        let active = choose(
+            scripts,
+            "(resources[i].pending||$readers.get(i)?.seq===seq)",
+            "resources[i].pending",
+        );
+        let sweep = "for(const [lease,live]of $appScopes)if(hidden||!live()){$appScopes.delete(lease);lease.abort();}";
+        let (loader, retire) = if scripts {
+            (
+                format!("{loader}function $retireScopes(){{{sweep}}}"),
+                "$retireScopes();",
+            )
+        } else {
+            (loader, sweep)
+        };
         (
             "false",
             loader,
-            "for(const [lease,live]of $appScopes)if(hidden||!live()){$appScopes.delete(lease);lease.abort();}",
-            format!(",()=>{current}resources[i]?.seq===seq&&resources[i].pending"),
+            retire,
+            format!(",()=>{current}resources[i]?.seq===seq&&{active}"),
         )
     } else {
         (
@@ -1215,7 +1262,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         )
     };
     let keeps_records = plan.facts.keeps_records.get()
-        && crate::number_rows::repeats(plan, |row| resource(plan, row));
+        && crate::number_rows::repeats(plan, |_, row| resource(plan, row));
     let [answer, late_answer] = [("row", "out"), ("cur", "val")].map(|(row, value)| {
         let answer = format!("{row}.decode({value})");
         if keeps_records {

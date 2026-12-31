@@ -435,7 +435,7 @@ extension SessionView {
       let sheet = (parent.next as? UIViewController)?.inPresentedSheet == true
       guard sheet || !viewportCover else { return original }
       let wrapped = node == route || box != nil
-      if (sheet || wrapped) && snapshot?.role(id) != .list { return original }
+      if sheet && snapshot?.role(id) != .list { return original }
       // A route painting its own ground sits between the list and UIKit.
       // Both need the same backing height for automatic adjustment to reach the list.
       if wrapped {

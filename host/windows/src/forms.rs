@@ -190,6 +190,12 @@ pub(crate) struct Forms {
     asked: Vec<Field>,
     revision: Option<(u64, u64)>,
     focus: Option<Editor>,
+    /// Whether the app has heard that this editor has the focus.
+    heard: bool,
+    /// The element that had the focus at the last call, with its generation.
+    was: Option<(u32, u32)>,
+    /// Another window has the keyboard. The page keeps its focus and hears that the field lost it.
+    pub away: bool,
     serial: u64,
 }
 
@@ -205,15 +211,24 @@ impl Forms {
             if left.is_some() && left == host.focus() {
                 host.set_focus(None);
             }
-            let next = host.focused_field().and_then(|node| {
+            let known = |node| {
                 let generation = host.snapshot().item(node)?.node.generation;
                 Some((node, generation))
-            });
-            if next == self.focus.map(|f| (f.node, f.generation)) {
+            };
+            let next = host.focused_field().and_then(known);
+            let now = host.focus().and_then(known);
+            let same = next == self.focus.map(|f| (f.node, f.generation));
+            if same && (next.is_none() || self.heard != self.away) {
+                self.was = now.filter(|_| !self.away);
                 break;
             }
-            if let Some(old) = self.focus.take() {
-                host.editor_focus(old, false, None)?;
+            let old = self.focus.take();
+            if let Some(old) = old.filter(|_| std::mem::take(&mut self.heard)) {
+                let other = now.filter(|_| !self.away);
+                host.editor_focus(old, false, other)?;
+                self.was = Some((old.node, old.generation)).filter(|_| !self.away);
+                // The app can have moved the focus on.
+                continue;
             }
             if let Some((node, generation)) = next {
                 self.serial += 1;
@@ -223,7 +238,10 @@ impl Forms {
                     serial: self.serial,
                 };
                 self.focus = Some(editor);
-                host.editor_focus(editor, true, None)?;
+                if !self.away {
+                    self.heard = true;
+                    host.editor_focus(editor, true, self.was)?;
+                }
             }
         }
         Ok(())

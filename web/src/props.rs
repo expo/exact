@@ -149,6 +149,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
         P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
+        P::VideoCuts => NotYet("Remove `-exact-video-cuts` or build a standalone iOS or macOS app."),
         P::VideoStart => NotYet("Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."),
         P::VisibilityPriority => NotYet("Remove `-exact-visibility-priority` outside iOS and macOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
@@ -352,7 +353,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Start | P::End |
         P::Partition | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
-        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
+        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityDropPoints | P::AccessibilityDragPoints | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
@@ -415,6 +416,10 @@ pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool
         _ => false,
     }
 }
+
+pub(crate) const SKIP_OFFSETS: &str = "if(name==='scrollLeft'||name==='scrollTop')continue;";
+pub(crate) const PLACE_OFFSETS: &str = "if(row.offsets)scrollOffsets(node,row.attrs);";
+
 /// Compare with the last request, since user scrolling changes the DOM value. The browser places
 /// a page that it reloads or opens at a part, also when the first patch meets the printed box
 /// without an adoption, and a covered page moves no window.
@@ -1425,10 +1430,11 @@ fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str, blob: bo
     }
     let urls = serde_json::to_string(&*plan.facts.asset_urls).unwrap();
     let table = crate::sanitize::escape_inline_script(&urls);
+    let root = crate::embed_build::root(plan);
     let guard = base.replacen(
         "return s;}",
         &format!(
-            "const p=s.replace(/^\\/?(\\.\\/)*/,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'/'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
+            "const p=s.replace(/^\\/?(\\.\\/)*/,''),i=p.search(/[?#]/),k=i<0?p:p.slice(0,i);return Object.hasOwn({name},k)?'{root}'+{name}[k]+(i<0?'':p.slice(i)):s;}}"
         ),
         1,
     );

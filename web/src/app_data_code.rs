@@ -25,6 +25,7 @@ pub(crate) use link::{build_direct_module, combine_all_modules};
 
 const CARRIER_JS: &str = include_str!("../../app-library/web/carrier.mjs");
 const SERVICES_JS: &[u8] = include_bytes!("../../app-library/web/services.mjs");
+const NET_JS: &str = include_str!("../../app-library/web/net.mjs");
 const DIRECT_RUNTIME_JS: &str = include_str!("../../app-library/web/direct.mjs");
 const DIRECT_POOL_JS: &str = include_str!("../../app-library/web/direct_pool.mjs");
 const KOTLIN_ADAPTER_JS: &[u8] = include_bytes!("../../app-library/kotlin/web/adapter.mjs");
@@ -96,6 +97,7 @@ impl Cache {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FetchGrants {
     pub(crate) rules: Vec<FetchRule>,
+    pub(crate) ws_rules: Vec<RuleTarget>,
     pub(crate) csp_origins: Vec<String>,
 }
 
@@ -162,6 +164,40 @@ pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGr
         if cap == Some("background.sync") {
             return Err(exact_library_build::capabilities::host_refusal("web_background").into());
         }
+        if cap == Some("net.websocket") {
+            let rest: Vec<&str> = words.collect();
+            if rest.first().copied() == Some("self") {
+                if rest.len() != 1 {
+                    return Err(format!(
+                        "Invalid net.websocket grant `{line}`; use `net.websocket self` or one origin per line."
+                    ));
+                }
+                out.ws_rules.push(RuleTarget::SelfOrigin);
+                continue;
+            }
+            let parsed = GrantSet::parse(line)?;
+            for grant in parsed.iter() {
+                match grant {
+                    Grant::WebSocket(origin) => {
+                        push_ws_target(&mut out, FetchTarget::Origin(origin.clone()))?
+                    }
+                    Grant::WebSocketSubdomains(origin) => {
+                        push_ws_target(&mut out, FetchTarget::Subdomains(origin.clone()))?
+                    }
+                    Grant::WebSocketScheme(scheme) => {
+                        push_ws_target(&mut out, FetchTarget::Scheme(scheme.clone()))?
+                    }
+                    Grant::WebSocketLocalNetwork { .. } => {
+                        return Err(exact_library_build::capabilities::host_refusal(
+                            "web_ws_local_network",
+                        )
+                        .into());
+                    }
+                    _ => {}
+                }
+            }
+            continue;
+        }
         if cap != Some("net.fetch") {
             continue;
         }
@@ -209,10 +245,51 @@ pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGr
 
 fn format_origin(origin: &Origin) -> String {
     let port = match (origin.scheme.as_str(), origin.port) {
-        ("http", 80) | ("https", 443) => String::new(),
+        ("http", 80) | ("https", 443) | ("ws", 80) | ("wss", 443) => String::new(),
         (_, port) => format!(":{port}"),
     };
     format!("{}://{}{port}", origin.scheme, origin.host)
+}
+
+fn push_ws_target(out: &mut FetchGrants, target: FetchTarget) -> Result<(), String> {
+    let rule_target = match target {
+        FetchTarget::Origin(origin) => {
+            let formatted = format_origin(&origin);
+            if !out.csp_origins.contains(&formatted) {
+                out.csp_origins.push(formatted.clone());
+            }
+            RuleTarget::Origin(formatted)
+        }
+        FetchTarget::Subdomains(origin) => {
+            let port = match (origin.scheme.as_str(), origin.port) {
+                ("ws", 80) | ("wss", 443) => String::new(),
+                (_, port) => format!(":{port}"),
+            };
+            let formatted = format!("{}://*.{}{port}", origin.scheme, origin.host);
+            if !out.csp_origins.contains(&formatted) {
+                out.csp_origins.push(formatted);
+            }
+            RuleTarget::Subdomains {
+                proto: format!("{}:", origin.scheme),
+                host: origin.host,
+                port: origin.port.to_string(),
+            }
+        }
+        FetchTarget::Scheme(scheme) => {
+            let formatted = format!("{scheme}:");
+            if !out.csp_origins.contains(&formatted) {
+                out.csp_origins.push(formatted.clone());
+            }
+            RuleTarget::Scheme(formatted)
+        }
+        FetchTarget::LocalNetwork { .. } => {
+            return Err(
+                exact_library_build::capabilities::host_refusal("web_ws_local_network").into(),
+            );
+        }
+    };
+    out.ws_rules.push(rule_target);
+    Ok(())
 }
 
 fn push_target(
@@ -692,27 +769,66 @@ pub(super) fn direct_pool_js(runtime_file: &str) -> String {
     DIRECT_POOL_JS.replace("'./direct.mjs'", &quote(&format!("./{runtime_file}")))
 }
 
+pub(super) fn add_mjs_asset(
+    assets: &mut BTreeMap<String, Vec<u8>>,
+    extra_modules: &mut Vec<String>,
+    stem: &str,
+    bytes: Vec<u8>,
+) -> String {
+    let file = format!("{stem}.{}.mjs", hash12(&bytes));
+    let path = format!("assets/{file}");
+    assets.insert(path.clone(), bytes);
+    if !extra_modules.contains(&path) {
+        extra_modules.push(path);
+    }
+    file
+}
+
+pub(super) fn add_carrier_assets(
+    assets: &mut BTreeMap<String, Vec<u8>>,
+    extra_modules: &mut Vec<String>,
+) -> String {
+    let services_file = add_mjs_asset(
+        assets,
+        extra_modules,
+        "exact-services",
+        SERVICES_JS.to_vec(),
+    );
+    let net_src = NET_JS.replace("'./services.mjs'", &quote(&format!("./{services_file}")));
+    let net_file = add_mjs_asset(assets, extra_modules, "exact-net", net_src.into_bytes());
+    let carrier_src = CARRIER_JS
+        .replace("'./services.mjs'", &quote(&format!("./{services_file}")))
+        .replace("'./net.mjs'", &quote(&format!("./{net_file}")));
+    add_mjs_asset(
+        assets,
+        extra_modules,
+        "exact-library",
+        carrier_src.into_bytes(),
+    )
+}
+
 pub(super) fn stage_kotlin_browser_assets(
     import_object: &[u8],
     js_builtins: &[u8],
     assets: &mut BTreeMap<String, Vec<u8>>,
     extra_modules: &mut Vec<String>,
 ) -> Result<(String, String), String> {
-    let mut add_mjs = |stem: &str, bytes: Vec<u8>| -> String {
-        let file = format!("{stem}.{}.mjs", hash12(&bytes));
-        let path = format!("assets/{file}");
-        assets.insert(path.clone(), bytes);
-        if !extra_modules.contains(&path) {
-            extra_modules.push(path);
-        }
-        file
-    };
-    let adapter_file = add_mjs("exact-kotlin", KOTLIN_ADAPTER_JS.to_vec());
-    let host_file = add_mjs("exact-host", KOTLIN_HOST_STUB_JS.to_vec());
+    let adapter_file = add_mjs_asset(
+        assets,
+        extra_modules,
+        "exact-kotlin",
+        KOTLIN_ADAPTER_JS.to_vec(),
+    );
+    let host_file = add_mjs_asset(
+        assets,
+        extra_modules,
+        "exact-host",
+        KOTLIN_HOST_STUB_JS.to_vec(),
+    );
     let builtins_str = std::str::from_utf8(js_builtins)
         .map_err(|_| "Kotlin/Wasm js-builtins is not UTF-8".to_owned())?;
     verify_kotlin_js(builtins_str, &[], "js-builtins")?;
-    let builtins_file = add_mjs("app-builtins", js_builtins.to_vec());
+    let builtins_file = add_mjs_asset(assets, extra_modules, "app-builtins", js_builtins.to_vec());
 
     let raw_imports = std::str::from_utf8(import_object)
         .map_err(|_| "Kotlin/Wasm import object is not UTF-8".to_owned())?;
@@ -729,7 +845,12 @@ pub(super) fn stage_kotlin_browser_assets(
         &[host_spec.as_str(), builtins_spec.as_str()],
         "import object",
     )?;
-    let imports_file = add_mjs("app-imports", rewritten_imports.into_bytes());
+    let imports_file = add_mjs_asset(
+        assets,
+        extra_modules,
+        "app-imports",
+        rewritten_imports.into_bytes(),
+    );
     Ok((adapter_file, imports_file))
 }
 
@@ -748,31 +869,7 @@ pub(crate) fn build_code_module(
 ) -> Result<AppModule, String> {
     let mut assets = BTreeMap::new();
     let mut extra_modules = Vec::new();
-    fn add_mjs(
-        assets: &mut BTreeMap<String, Vec<u8>>,
-        extra_modules: &mut Vec<String>,
-        stem: &str,
-        bytes: Vec<u8>,
-    ) -> String {
-        let file = format!("{stem}.{}.mjs", hash12(&bytes));
-        let path = format!("assets/{file}");
-        assets.insert(path.clone(), bytes);
-        extra_modules.push(path);
-        file
-    }
-    let services_file = add_mjs(
-        &mut assets,
-        &mut extra_modules,
-        "exact-services",
-        SERVICES_JS.to_vec(),
-    );
-    let carrier_src = CARRIER_JS.replace("'./services.mjs'", &quote(&format!("./{services_file}")));
-    let carrier_file = add_mjs(
-        &mut assets,
-        &mut extra_modules,
-        "exact-library",
-        carrier_src.into_bytes(),
-    );
+    let carrier_file = add_carrier_assets(&mut assets, &mut extra_modules);
 
     let (wasm_bytes, wasm_file, kotlin_files) = match code {
         CompiledCode::Plain(wasm) => {
@@ -816,7 +913,7 @@ pub(crate) fn build_code_module(
     let js_hash = hash12(js.as_bytes());
     let asset_path = format!("assets/{module_prefix}.{js_hash}.mjs");
     if uses_direct_rt {
-        let _ = add_mjs(
+        let _ = add_mjs_asset(
             &mut assets,
             &mut extra_modules,
             "exact-direct-rt",
@@ -883,7 +980,7 @@ fn generate_esm(
     let mut js = String::new();
     writeln!(
         js,
-        "import {{start}} from {};",
+        "import {{start,createWebNetService as $net}} from {};",
         quote(&format!("./{carrier_file}"))
     )
     .unwrap();
@@ -937,11 +1034,7 @@ fn generate_esm(
         js.push_str(WRITER_JS);
     }
     js.push_str(READER_JS);
-    if grants.rules.is_empty() {
-        js.push_str(NO_FETCH_JS);
-    } else {
-        emit_fetch_service(&mut js, grants);
-    }
+    emit_net_service(&mut js, grants);
     if kotlin.is_some() {
         js.push_str(
             "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W),$KO).then($m=>$KA($m,$KI)).catch(e=>{$mod=null;throw e;});\n",
@@ -1036,47 +1129,79 @@ fn generate_esm(
     Ok((js, needs_ibsl))
 }
 
-fn emit_fetch_service(js: &mut String, grants: &FetchGrants) {
-    let checks: Vec<String> = grants
-        .rules
-        .iter()
-        .map(|rule| {
-            let target = match &rule.target {
-                RuleTarget::SelfOrigin => {
-                    "u.origin===globalThis.location?.origin".to_owned()
+fn emit_net_service(js: &mut String, grants: &FetchGrants) {
+    if grants.rules.is_empty() {
+        js.push_str("const $allow=()=>false;\n");
+    } else {
+        let checks: Vec<String> = grants
+            .rules
+            .iter()
+            .map(|rule| {
+                let target = match &rule.target {
+                    RuleTarget::SelfOrigin => "u.origin===globalThis.location?.origin".to_owned(),
+                    RuleTarget::Origin(origin) => format!("u.origin==={}", quote(origin)),
+                    RuleTarget::Subdomains { proto, host, port } => {
+                        let dot_host = format!(".{host}");
+                        format!(
+                            "(u.protocol==={}&&(u.port||(u.protocol==='https:'?'443':'80'))==={}&&!/^\\.|\\.\\./.test(u.hostname)&&u.hostname.endsWith({}))",
+                            quote(proto),
+                            quote(port),
+                            quote(&dot_host),
+                        )
+                    }
+                    RuleTarget::Scheme(scheme) => format!("u.protocol==={}", quote(scheme)),
+                };
+                match &rule.methods {
+                    Some(methods) => {
+                        let list = methods
+                            .iter()
+                            .map(|m| quote(m))
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        format!("({target}&&[{list}].includes(m))")
+                    }
+                    None => target,
                 }
+            })
+            .collect();
+        writeln!(
+            js,
+            "function $allow(u,m){{return (u.protocol==='http:'||u.protocol==='https:')&&({});}}",
+            checks.join("||")
+        )
+        .unwrap();
+    }
+    if grants.ws_rules.is_empty() {
+        js.push_str("const $allowWs=()=>false;\n");
+    } else {
+        let ws_checks: Vec<String> = grants
+            .ws_rules
+            .iter()
+            .map(|target| match target {
+                RuleTarget::SelfOrigin => "(globalThis.location&&u.host===globalThis.location.host&&((globalThis.location.protocol==='https:'&&u.protocol==='wss:')||(globalThis.location.protocol==='http:'&&u.protocol==='ws:')))".to_owned(),
                 RuleTarget::Origin(origin) => format!("u.origin==={}", quote(origin)),
                 RuleTarget::Subdomains { proto, host, port } => {
                     let dot_host = format!(".{host}");
                     format!(
-                        "(u.protocol==={}&&(u.port||(u.protocol==='https:'?'443':'80'))==={}&&!/^\\.|\\.\\./.test(u.hostname)&&u.hostname.endsWith({}))",
+                        "(u.protocol==={}&&(u.port||(u.protocol==='wss:'?'443':'80'))==={}&&!/^\\.|\\.\\./.test(u.hostname)&&u.hostname.endsWith({}))",
                         quote(proto),
                         quote(port),
                         quote(&dot_host),
                     )
                 }
                 RuleTarget::Scheme(scheme) => format!("u.protocol==={}", quote(scheme)),
-            };
-            match &rule.methods {
-                Some(methods) => {
-                    let list = methods
-                        .iter()
-                        .map(|m| quote(m))
-                        .collect::<Vec<_>>()
-                        .join(",");
-                    format!("({target}&&[{list}].includes(m))")
-                }
-                None => target,
-            }
-        })
-        .collect();
-    writeln!(
-        js,
-        "function $allow(u,m){{return (u.protocol==='http:'||u.protocol==='https:')&&({});}}",
-        checks.join("||")
-    )
-    .unwrap();
-    js.push_str(FETCH_JS);
+            })
+            .collect();
+        writeln!(
+            js,
+            "function $allowWs(u){{return (u.protocol==='ws:'||u.protocol==='wss:')&&({});}}",
+            ws_checks.join("||")
+        )
+        .unwrap();
+    }
+    js.push_str(
+        "function $open(mod){return start(mod,$net({allowHttp:$allow,allowWs:$allowWs}));}\n",
+    );
 }
 
 fn encode_value(plan: &Plan, ty: TypesId, expr: &str, depth: usize) -> Result<String, String> {
@@ -1249,62 +1374,6 @@ q(f){if(this.i>=this.b.length)throw $bad($K[5]);const g=this.b[this.i++];if(g===
 l(f){this.t(6);const n=this.k(),a=[];for(let j=0;j<n;j++)a.push(f());return a;}\n\
 r(e){this.t(7);const n=this.k();if(n!==e)throw $bad('a record of '+e+' fields');}\n\
 end(){if(this.i!==this.b.length)throw $bad('end of value');}\n\
-}\n";
-
-const NO_FETCH_JS: &str = "\
-function $open(mod){\n\
-return start(mod,(replies)=>({\n\
-send(token,req){let o=req.url;try{o=new URL(req.url,globalThis.location?.href).origin;}catch{}replies.give(token,{ok:false,reason:'Grant net.fetch for '+o});},\n\
-stop(){},\n\
-}));\n\
-}\n";
-
-/// A browser follows a redirect before a page can compare it with the grants, so none is followed.
-const FETCH_JS: &str = "\
-const $FH=/^(accept-charset|accept-encoding|access-control-request-headers|access-control-request-method|connection|content-length|cookie|cookie2|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|via|proxy-.*|sec-.*)$/;\n\
-const $MO=/^(x-http-method|x-http-method-override|x-method-override)$/;\n\
-const $FM=/^(CONNECT|TRACE|TRACK)$/;\n\
-const $MT=/^[!#$%&'*+\\-.^_`|~0-9A-Z]+$/;\n\
-async function $read(res){\n\
-const limit=16<<20;\n\
-if(!res.body){const b=new Uint8Array(await res.arrayBuffer());if(b.byteLength>limit)throw RangeError('The reply is larger than '+limit+' bytes');return b;}\n\
-const reader=res.body.getReader(),chunks=[];let size=0;\n\
-for(;;){const {done,value}=await reader.read();if(done){const out=new Uint8Array(size);let at=0;for(const c of chunks){out.set(c,at);at+=c.byteLength;}return out;}\n\
-size+=value.byteLength;if(size>limit){reader.cancel().catch(()=>{});throw RangeError('The reply is larger than '+limit+' bytes');}chunks.push(value);}\n\
-}\n\
-function $open(mod){\n\
-const active=new Map();\n\
-return start(mod,(replies)=>({\n\
-send(token,req){\n\
-let target;try{target=new URL(req.url,globalThis.location?.href);}catch{replies.give(token,{ok:false,reason:'Invalid URL: '+req.url});return;}\n\
-const method=String(req.method).toUpperCase();\n\
-if(!$MT.test(method)||$FM.test(method)){replies.give(token,{ok:false,reason:'Invalid or forbidden HTTP method: '+req.method});return;}\n\
-if(!$allow(target,method)){replies.give(token,{ok:false,reason:'Grant net.fetch for '+target.origin});return;}\n\
-let headers;\n\
-if(req.headers&&req.headers.length){\n\
-headers=new Headers();\n\
-for(const [name,value] of req.headers){\n\
-const lower=name.toLowerCase();\n\
-if($FH.test(lower)||($MO.test(lower)&&value.split(',').some(v=>$FM.test(v.trim().toUpperCase())))){replies.give(token,{ok:false,reason:'The browser forbids the `'+name+'` request header'});return;}\n\
-try{if(/[\\0-\\x08\\n-\\x1f\\x7f]/.test(value))throw 0;headers.append(name,value);}catch{replies.give(token,{ok:false,reason:'Invalid request header `'+name+'`'});return;}\n\
-}\n\
-}\n\
-const key=token.opening+':'+token.request,ac=new AbortController();\n\
-let timedOut=false,timer=null;\n\
-if(typeof req.timeout==='number'&&req.timeout>0){timer=setTimeout(()=>{timedOut=true;ac.abort();},req.timeout);}\n\
-active.set(key,{ac,timer});\n\
-const body=req.body&&req.body.byteLength?req.body:undefined;\n\
-fetch(target,{method,headers,body,credentials:'omit',redirect:'error',signal:ac.signal}).then(async(res)=>{\n\
-const bytes=await $read(res);\n\
-if(timer!==null)clearTimeout(timer);\n\
-if(active.delete(key))replies.give(token,{ok:true,status:res.status,headers:[...res.headers],body:bytes});\n\
-}).catch((err)=>{\n\
-if(timer!==null)clearTimeout(timer);\n\
-if(active.delete(key))replies.give(token,{ok:false,reason:timedOut?'The request timed out.':String(err?.message??err)});\n\
-});\n\
-},\n\
-stop(token){const key=token.opening+':'+token.request,entry=active.get(key);if(entry){active.delete(key);if(entry.timer!==null)clearTimeout(entry.timer);entry.ac.abort();}},\n\
-}));\n\
 }\n";
 
 #[cfg(test)]

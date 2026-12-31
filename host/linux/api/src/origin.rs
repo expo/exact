@@ -20,8 +20,32 @@ pub fn has_datetime(plan: &Plan) -> bool {
         .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Datetime as u16)
 }
 
+impl App {
+    /// Whether compiled app code answers sources of the app.
+    pub(super) fn has_app_code(&self) -> bool {
+        #[cfg(feature = "app-code")]
+        return self.app_code.is_some();
+        #[cfg(not(feature = "app-code"))]
+        false
+    }
+}
+
+/// The collection of an app without app code or packages. [`collection`] reads any described app.
 pub fn plan(bytes: &[u8]) -> Result<CollectionPlan, String> {
     validated(bytes, false, false)
+}
+
+/// The device collection in the package of a described or decoded `app`, or nothing if it has none.
+pub fn collection(app: &App) -> Result<Option<CollectionPlan>, String> {
+    let code = app.has_app_code();
+    match &app.payload {
+        Some(Payload::Device(bytes)) => validated(bytes, code, false).map(Some),
+        #[cfg(feature = "script")]
+        Some(Payload::DeviceScript(bytes, _)) => validated(bytes, true, false).map(Some),
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(linked)) => linked.envelope_for(code),
+        _ => Ok(None),
+    }
 }
 
 pub(super) fn validated(

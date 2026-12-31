@@ -886,6 +886,22 @@ component Panel(title: string):
 
 A build for any platform holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
+For a long feed, put the keyed loop in the component and pass the messages as a prop. Set a positive height in points directly on the list, as in `height=88`, so the two feeds can share the list body. Each keeps its own scroll position, even when both show a message with the same key.
+
+```contract
+component App:
+  view:
+    column:
+      Feed(messages=["Hello", "Lunch?", "See you at two"])
+      Feed(messages=["Hello", "On my way", "Running late"])
+
+component Feed(messages: string[]):
+  view:
+    list(virtualized=true, height=88, estimated-item-height=44):
+      for message in messages key=message:
+        text(message, height=44)
+```
+
 ### Let a disclosure decide when to show its body
 
 An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.
@@ -1793,7 +1809,7 @@ The clauses of a mutation go under it in this order: `queue` or `parallel`, `ref
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).
 - A server that limits the bytes of a text refuses a longer one every time, so "Try again" does not help. `maxlength` counts UTF-16 code units, and one can take 3 bytes in UTF-8. Set `maxlength` to a third of the limit, or count the bytes of the text that you send.
 
-  Text can grow when the app changes it before the send. Set `maxlength` to a sixth of the limit for `toUpperCase`, a ninth for `foldAccents` or `normalize`, and a 33rd for `normalize` with `"NFKC"` or `"NFKD"`. If the app makes several of these changes, use the smallest fraction. To count the bytes instead, pass the changed text to this function:
+  Text can grow when the app changes it before the send. Set `maxlength` to a sixth of the limit for `toUpperCase`, a ninth for `foldAccents`, `foldLatinAccents` or `normalize`, and a 33rd for `normalize` with `"NFKC"` or `"NFKD"`. If the app makes several of these changes, use the smallest fraction. To count the bytes instead, pass the changed text to this function:
 
   ```text
   fn byteLength(text: string) -> number = 2 * encodeURIComponent(text).replaceAll("%", "").length - encodeURIComponent(text).length
@@ -2067,7 +2083,7 @@ A row can follow a value from its parent. In `task follow key=selected:` with th
 
 A `change` task does not run in the same step as the action that changed its key. The app runs it right after. In a test, write `clock settle` after the `tap`, because [`clock data`](testing.md) lands replies and runs no timers.
 
-`every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. A `mount` task starts at launch or when its arm appears. `when cond` runs the task only while the condition is true, so you start and stop it with a state.
+`every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. `change(action)` calls it when the task starts and again after the value of `key=` changes. To do nothing the first time, let the action compare the key with a state that holds the last one it handled. A `mount` task starts at launch or when its arm appears. `when cond` runs the task only while the condition is true, so you start and stop it with a state. A task holds one timer: for two `after` lines, write two tasks.
 
 ```contract
 component App:

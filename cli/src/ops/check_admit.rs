@@ -229,11 +229,13 @@ pub(super) fn linux_findings(
         linux::providers::links(plan),
         linux::account::links(plan),
     ];
-    let closed = windows.map(|links| linux::without_browser(plan, links));
-    let links = windows
-        .into_iter()
-        .chain(closed)
-        .chain([linux::delivery::live_links()]);
+    let open = [(true, false), (false, false), (true, true), (false, true)];
+    let links = open.into_iter().flat_map(|(opens, drawn)| {
+        let windows = windows.map(|links| linux::opened(plan, links, opens, drawn));
+        windows
+            .into_iter()
+            .chain([linux::delivery::live_links(drawn)])
+    });
     let Some((missing, mut sites)) = links.into_iter().find_map(|links| {
         let mut sites = Sites::new();
         let missing = links
@@ -443,7 +445,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.motion" => exact_core_link::MOTION_REPAIR,
         "command.motion.then" => exact_core_link::MOTION_THEN_REPAIR,
         "command.captureScreenshot" | "handlers.event.capture" => "Keep `captureScreenshot` and `capture` in an entry for Android, iOS, macOS or a Windows Rust surface.",
-        "command.openFind" => "Remove `openFind` from this entry. Only iOS and macOS open the system's Find bar in an `iframe`.",
+        "command.openFind" => "Remove `openFind` from this entry. Only iOS and macOS open the system's Find bar in an `iframe` or a `textarea -exact-find=true`.",
         "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS, macOS and Linux can say what a field has selected.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.content_transition" => "Omit `-exact-content-transition` here. Use `font-variant-numeric=\"tabular-nums\"` for a readout that updates in place.",

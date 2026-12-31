@@ -30,11 +30,13 @@ use std::path::Path;
 mod links;
 mod nodes;
 mod selection;
+mod standalone;
 pub use links::*;
 pub use nodes::*;
 pub use selection::classify_and_compile;
 pub use selection::classify_selection;
 pub(crate) use selection::compile_selection;
+pub use standalone::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NativeReason {
@@ -44,96 +46,6 @@ pub struct NativeReason {
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-}
-
-pub const STANDALONE_BUILD: &str = "For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. To sign a development build locally on macOS, use `exact build ios --sdk device --sign-identity ID --provisioning-profile FILE` with one profile per bundle.";
-
-pub fn standalone_sdk(sdk: Option<&str>, device_build: bool) -> Result<SdkTarget, String> {
-    let sdk = SdkTarget::parse(sdk.unwrap_or("simulator")).map_err(|e| e.message)?;
-    if (sdk == SdkTarget::Device) != device_build {
-        return Err(STANDALONE_BUILD.into());
-    }
-    Ok(sdk)
-}
-
-/// The standalone linker uses the manifest's identity.
-pub fn standalone_plan(
-    request: &exact_op::Request,
-) -> Result<(SdkTarget, exact_op::Outcome), String> {
-    let profile = request.string("profile").unwrap_or("direct");
-    let release = request.flag("release");
-    let planning = request.flag("plan");
-    let device_build = request.flag("unsigned") || request.string("sign-identity").is_some();
-    let sdk = match profile {
-        "direct" => standalone_sdk(request.string("sdk"), device_build)?,
-        "app-drop" | "app-store" => {
-            if profile == "app-store" && !release {
-                return Err("Use `--release` with `--profile app-store`.".into());
-            }
-            let sdk = SdkTarget::parse(request.string("sdk").unwrap_or("device"))
-                .map_err(|e| e.message)?;
-            if sdk != SdkTarget::Device {
-                return Err(format!("An iOS {profile} build requires `--sdk device`."));
-            }
-            if !planning && !device_build {
-                return Err(if profile == "app-drop" {
-                    format!(
-                        "Use `--unsigned` or `--sign-identity` with `--provisioning-profile` for `--profile app-drop`. {STANDALONE_BUILD}"
-                    )
-                } else {
-                    "Use `--unsigned` or `--sign-identity` with `--provisioning-profile` for a source `--profile app-store` archive, or pass `--store-input` and `--expect`.".into()
-                });
-            }
-            sdk
-        }
-        other => {
-            return Err(format!(
-                "Unsupported iOS standalone profile `{other}`. Use `direct`, `app-drop`, or `app-store`."
-            ));
-        }
-    };
-    if [
-        "bundle-id",
-        "version",
-        "build-number",
-        "store-input",
-        "expect",
-        "notary-profile",
-    ]
-    .iter()
-    .any(|key| request.arg(key).is_some())
-        || request.flag("dmg")
-    {
-        return Err(format!(
-            "Standalone builds use the app.json identity. {STANDALONE_BUILD}"
-        ));
-    }
-    let flavor = if release { "release" } else { "development" };
-    let mut result = serde_json::json!({
-        "target":"ios","release":release,"profile":profile,"flavor":flavor,"sdk":sdk.as_str(),
-        "build_mode":"local-xcode","stampable":false,"distributable":false,
-        "permits_native_code_ota":false,"privacy_manifest":null,"symbol_archive":null
-    });
-    if profile != "direct" {
-        result["format"] = serde_json::json!("ipa");
-    }
-    if planning {
-        result["state"] = serde_json::json!("prepared");
-    }
-    let text = match profile {
-        "app-store" => {
-            "Link a standalone device release archive (.xcarchive) with symbols locally with Xcode."
-                .into()
-        }
-        "app-drop" => {
-            format!("Link a standalone device {flavor} IPA with symbols locally with Xcode.")
-        }
-        _ => format!(
-            "Link a standalone {} {flavor} bundle locally with Xcode.",
-            sdk.as_str()
-        ),
-    };
-    Ok((sdk, exact_op::Outcome::new(result, text)))
 }
 
 fn push(
@@ -422,9 +334,15 @@ fn classify_compiled(
     );
     let signs = |grant: &str| grant == APPLE_SIGN_IN || local::signs_entitlements(grant);
     if local && strings(&manifest.json["grants"]).any(signs) {
-        for id in packages.values().filter(|id| local::slug(id).is_ok()) {
-            let schema = local::interface(req.app_dir, id)
-                .map_err(|e| StampError::new("stamp.compile-failed", e))?;
+        for id in packages.values() {
+            let schema = if local::provider_interface(id) == local::age_range::PACKAGE_ID {
+                local::age_range::schema()
+            } else if local::slug(id).is_ok() {
+                local::interface(req.app_dir, id)
+                    .map_err(|e| StampError::new("stamp.compile-failed", e))?
+            } else {
+                continue;
+            };
             for grant in schema.slices.iter().flat_map(|s| &s.grants) {
                 let GrantSpec::Capability { name } = grant else {
                     continue;
@@ -1107,12 +1025,6 @@ pub const TOUCH_ACTION_HINT: &str = r#"Use a literal `touch-action`. "auto" leav
 
 pub const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph. In a button, that is a `text` inside it.";
 
-pub fn style_binding(plan: &Plan, site: u32, name: &str) -> Option<BindingsId> {
-    let style = StyleId::from_name(name)?;
-    let ids = plan.node(NodesId(site)).bindings;
-    ids.iter().find(|&id| plan.binding(id).is_style(style))
-}
-
 fn uikit_carries(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
     if binding.is_style(StyleId::TouchAction) && binding.direct_text(plan) == Some("manipulation") {
         // A zoomable scroll uses this value to turn off double-tap zoom.
@@ -1238,6 +1150,7 @@ fn classify_plan(
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),
         ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_cuts_unlinked", unlinked_video_cuts(plan)),
         ("video_start_unlinked", unlinked_video_start(plan)),
         ("video_poster_unlinked", unlinked_video_poster(plan)),
         ("video_part_unlinked", unlinked_video_part(plan)),
@@ -1249,6 +1162,7 @@ fn classify_plan(
             "split_reader_unlinked",
             unlinked_split_reader(plan).filter(|_| !template.split_presenter),
         ),
+        ("visible_visits_unlinked", unlinked_visible_visits(plan)),
         ("pane_choice_unlinked", unlinked_pane_choice(plan)),
         ("inspector_width_unlinked", unlinked_inspector_width(plan)),
         ("sidebar_unlinked", unlinked_sidebar(plan)),
@@ -1259,7 +1173,10 @@ fn classify_plan(
         ("brightness_unlinked", unlinked_brightness(plan)),
         ("scene_capture_unlinked", unlinked_scene_capture(plan)),
         ("sounds_unlinked", unlinked_sounds(plan)),
-        ("reader_unlinked", unlinked_reader(plan)),
+        (
+            "reader_unlinked",
+            unlinked_reader(plan).or_else(|| unlinked_editor_find(plan)),
+        ),
     ] {
         if let Some((_, message)) = check {
             contract_reason(reasons, kind, message);

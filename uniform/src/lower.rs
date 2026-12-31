@@ -1,13 +1,14 @@
 use crate::{
-    Border, Change, Colours, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap,
-    Shade, Shadow, To, Use, Vectors, Wash,
+    Border, Change, Colours, Gradient, LetterKey, Lettered, Letters, Look, Manner, Other, Outline,
+    Pictures, QuickMap, Shade, Shadow, To, Use, Vectors, Wash,
     border::Pattern,
     picture::{Enlarged, Fit, RasterKey},
     rules::{LINE_THROUGH, Place, UNDERLINE, rules},
+    runs,
     wash::wash,
 };
 use exact_painted::{
-    APART, Clip, Clipper, Drawing, Faded, Figure, Form, LineInk, POSED, SYMBOL, VectorPart,
+    APART, Clip, Clipper, Drawing, FRAMED, Faded, Figure, Form, LineInk, POSED, SYMBOL, VectorPart,
 };
 use exact_scene::{
     Paint,
@@ -106,6 +107,8 @@ pub enum Item {
     Border(u32),
     /// The shadow of a text or of what is in a box, which can be several masks.
     Shade(u32),
+    /// All of a text, kept from one page to the next.
+    Letters(u32),
 }
 
 impl Item {
@@ -165,6 +168,7 @@ pub struct Page {
     pub shadows: Vec<Shadow>,
     pub borders: Vec<Border>,
     pub shades: Vec<Shade>,
+    pub texts: Vec<Lettered>,
     /// What the pictures show that the renderer makes by itself.
     pub washes: Vec<Wash>,
     /// The page's own group, then each group after the one it is within.
@@ -281,6 +285,11 @@ impl Page {
         self.items.push(Item::Shade(nth));
     }
 
+    pub(crate) fn push_letters(&mut self, letters: Arc<Letters>, group: u32) {
+        let nth = keep(&mut self.texts, Lettered { letters, group });
+        self.items.push(Item::Letters(nth));
+    }
+
     /// The index of the group that an item is in.
     pub(crate) fn group_of(&self, item: &Item) -> u32 {
         match item {
@@ -292,11 +301,12 @@ impl Page {
             Item::Shadow(index) => self.shadows[*index as usize].group,
             Item::Border(index) => self.borders[*index as usize].group,
             Item::Shade(index) => self.shades[*index as usize].group,
+            Item::Letters(index) => self.texts[*index as usize].group,
         }
     }
 
     /// How long `items` and each table are.
-    fn lengths(&self) -> [usize; 8] {
+    fn lengths(&self) -> [usize; 9] {
         [
             self.items.len(),
             self.quads.len(),
@@ -306,6 +316,7 @@ impl Page {
             self.borders.len(),
             self.shades.len(),
             self.washes.len(),
+            self.texts.len(),
         ]
     }
 
@@ -321,7 +332,8 @@ impl Page {
             borders,
             shades,
             washes,
-        ]: [usize; 8],
+            texts,
+        ]: [usize; 9],
     ) {
         self.items.truncate(items);
         self.quads.truncate(quads);
@@ -331,6 +343,7 @@ impl Page {
         self.borders.truncate(borders);
         self.shades.truncate(shades);
         self.washes.truncate(washes);
+        self.texts.truncate(texts);
     }
 }
 
@@ -351,6 +364,8 @@ pub struct Apart {
     pub over: usize,
     /// The index of the group that it is in.
     pub group: usize,
+    /// The left, top, right and bottom of its box, in device pixels.
+    pub edges: [f32; 4],
 }
 
 /// A box that the page shows as a picture of a page of its own.
@@ -680,6 +695,7 @@ pub(crate) fn lower_some(
     let Manner {
         scale, by, looks, ..
     } = manner;
+    runs::begin();
     let mut groups = vec![Group::PAGE];
     // The scene gives a clip's edges. Its corners are those inside the box's border.
     let corners = |drawing: &Drawing| {
@@ -729,13 +745,13 @@ pub(crate) fn lower_some(
     let mut fades: Vec<Fade> = vec![];
     let (mut apart, mut lacks, mut refused) = (vec![], vec![], vec![]);
     let mut changes: Vec<Change> = vec![];
-    let close = |ended: Open, out: &mut Page, fades: &mut [Fade]| {
+    let close = |ended: Open, groups: &[Group], out: &mut Page, fades: &mut [Fade]| {
         if let Some(fade) = ended.fade {
             fades[fade].items.end = out.items.len();
         }
         let of = ended.of;
         let group = of.within.map_or(0, |node| indices[&node]);
-        let around = (&groups[..], &*fades, group);
+        let around = (groups, &*fades, group);
         crate::shade::cast_content(out, ended.casts, of, around, manner);
     };
     // The outermost first.
@@ -752,7 +768,7 @@ pub(crate) fn lower_some(
         let kept = kept.take_while(|(open, faded)| open.of.node == faded.node);
         let kept = kept.count();
         for ended in open.drain(kept..).rev() {
-            close(ended, &mut out, &mut fades);
+            close(ended, &groups, &mut out, &mut fades);
         }
         let opacity = crate::looks::byte;
         for faded in &around[kept..] {
@@ -792,10 +808,12 @@ pub(crate) fn lower_some(
             // What fades together is put together in one place.
             let mut fading = open.iter().filter_map(|open| open.fade);
             if fading.all(|fade| fades[fade].opacity == 255) {
+                let (x, y, width, height) = shifted(drawing.rectangle, by);
                 apart.push(Apart {
                     node: drawing.node,
                     over: out.items.len(),
                     group,
+                    edges: [x, y, x + width, y + height].map(|edge| edge * scale),
                 });
             }
             continue;
@@ -806,6 +824,7 @@ pub(crate) fn lower_some(
         }
         let before = (out.lengths(), lacks.len(), changes.len(), fades.len());
         let look = (pictures, vectors, manner);
+        let look = (look, skip_host);
         let to = (&mut out, &mut lacks, &mut changes, &mut fades);
         let mut drawn = match manner.colours.shown(drawing) {
             Ok(None) => draw(drawing, look, group as u32, to),
@@ -832,10 +851,26 @@ pub(crate) fn lower_some(
                  fix: draw this page with the platform's renderer",
                 drawing.node
             ));
+        } else if drawing.unread == Some(FRAMED) {
+            let paint = drawing.paint.unwrap_or_default();
+            let inner = padding_box(shifted(drawing.rectangle, by), &paint, scale);
+            apart.push(Apart {
+                node: drawing.node,
+                over: out.items.len(),
+                group: groups.len(),
+                edges: inner.edges,
+            });
+            groups.push(Group {
+                node: drawing.node,
+                within: group,
+                clip: inner.edges,
+                corners: inner.corners,
+                scrolls: false,
+            });
         }
     }
     for ended in open.into_iter().rev() {
-        close(ended, &mut out, &mut fades);
+        close(ended, &groups, &mut out, &mut fades);
     }
     if !changes.is_empty() {
         let mut full = 0;
@@ -877,7 +912,7 @@ fn looks_of(looks: &[Look], node: u32) -> impl Iterator<Item = &Look> + Clone {
 /// Adds what one node draws in a group, or says what of it this renderer does not draw.
 fn draw(
     drawing: &Drawing,
-    (pictures, vectors, manner): (&Pictures, &Vectors, Manner),
+    ((pictures, vectors, manner), keeps): ((&Pictures, &Vectors, Manner), bool),
     group: u32,
     (out, lacks, changes, fades): (&mut Page, &mut Vec<Lack>, &mut Vec<Change>, &mut Vec<Fade>),
 ) -> Result<(), String> {
@@ -909,8 +944,8 @@ fn draw(
     if let Some(control) = drawn_by_role {
         return Err(format!("a control ({:?})", control.role));
     }
-    if let Some(what) = unread {
-        return Err((*what).into());
+    if let Some(what) = unread.filter(|what| *what != FRAMED) {
+        return Err(what.into());
     }
     if *clip == Clip::Unspecified {
         return Err("inside a clip the scene does not state".into());
@@ -940,6 +975,9 @@ fn draw(
             ..under(line.is_in_gap, ends, rectangle, scale)
         });
     }
+    if unread.is_some() {
+        return Ok(());
+    }
     if let Some(figure) = figure {
         let shape = padding_box(rectangle, &paint.unwrap_or_default(), scale);
         let at = out.items.len();
@@ -966,15 +1004,45 @@ fn draw(
                 }
             }
             Figure::Picture(picture) => {
-                if pictures.find(&picture.source).is_none() {
-                    lacks.push(Lack {
-                        source: picture.source.clone(),
-                        edges: shape.edges,
-                        group: group as usize,
-                    });
+                let mut lack = |source: &String| {
+                    let lacks_it = pictures.find(source).is_none();
+                    if lacks_it {
+                        lacks.push(Lack {
+                            source: source.clone(),
+                            edges: shape.edges,
+                            group: group as usize,
+                        });
+                    }
+                    lacks_it
+                };
+                let waits = lack(&picture.source);
+                let mut comes = looks().filter(|look| matches!(look.other, Other::Arrival(_)));
+                let comes = comes.next().filter(|_| !waits);
+                if let Some(source) = picture
+                    .stand_in
+                    .as_ref()
+                    .filter(|_| waits || comes.is_some())
+                    && !lack(source)
+                {
+                    let other = exact_painted::Picture {
+                        source: source.clone(),
+                        ..picture.clone()
+                    };
+                    for image in images(&other, shape, pictures, group, scheme, scale)? {
+                        out.push_image(image);
+                    }
                 }
+                let own = out.items.len();
                 for image in images(picture, shape, pictures, group, scheme, scale)? {
                     out.push_image(image);
+                }
+                if let Some(look) = comes {
+                    changes.push(look.changes(To::Opacity(fades.len(), 255)));
+                    fades.push(Fade {
+                        items: own..out.items.len(),
+                        opacity: 0,
+                        group,
+                    });
                 }
             }
             Figure::Vector(vector) => {
@@ -1012,6 +1080,15 @@ fn draw(
     };
     let colour = colour.unwrap_or(INK);
     let corner = [rectangle.0, rectangle.1];
+    let name = (keeps && looks().next().is_none())
+        .then(|| {
+            let how = (scale, scheme);
+            runs::name(drawing, pictures, corner, colour[scheme as usize], how)
+        })
+        .flatten();
+    if name.is_some_and(|name| runs::again(*node, lines, name, group, out)) {
+        return Ok(());
+    }
     let inks = |letters: Range<usize>| {
         for look in looks() {
             if let Other::Ink(colours) = look.other {
@@ -1033,7 +1110,7 @@ fn draw(
         _ => own(run),
     };
     let shadow = decor.as_deref().and_then(|decor| decor.text);
-    let first = out.items.len();
+    let [first, quads] = [out.items.len(), out.quads.len()];
     if shadow.is_some() {
         out.push_shade(Shade::default());
     }
@@ -1044,6 +1121,9 @@ fn draw(
     )?;
     if let Some(shadow) = shadow {
         crate::shade::cast_text(out, first, &shadow, group, manner);
+    }
+    if let Some(name) = name {
+        runs::keep(*node, lines, name, group, [first, quads], out);
     }
     Ok(())
 }

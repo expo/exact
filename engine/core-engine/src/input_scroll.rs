@@ -79,7 +79,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         // An action can ask for the position in the middle of a gesture.
-        if self.reads_offsets() || session.moves_visible_rows(id) {
+        if self.reads_offsets(node) || session.moves_visible_rows(id) {
             return None;
         }
         if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
@@ -515,7 +515,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     || session.handler(id, Scrollend).is_some()
                     || session.handler(id, EventKind::Scrollsnapchange).is_some()
                     || Self::swipe_toggle(session, id).is_some());
-            listens || self.reads_offsets() || session.moves_visible_rows(id)
+            listens || self.reads_offsets(node) || session.moves_visible_rows(id)
         })
     }
 
@@ -687,14 +687,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             None
         };
-        #[cfg(all(exact_native, exact_core_product))]
-        let outcome = |position, _, _| ScrollOutcome { position };
-        #[cfg(any(not(exact_native), not(exact_core_product)))]
-        let outcome = |position, moved, prior_action| ScrollOutcome {
-            position,
-            scrollend: scrollend_generation
-                .filter(|_| moved)
-                .map(|g| (g, prior_action)),
+        let outcome = |_engine: &mut Self, position, _moved: bool, _prior_action| {
+            #[cfg(exact_visible_visits)]
+            if _moved && _engine.scrolls_pane(node) {
+                _engine.publish_route_allocations();
+            }
+            ScrollOutcome {
+                position,
+                #[cfg(any(not(exact_native), not(exact_core_product)))]
+                scrollend: scrollend_generation
+                    .filter(|_| _moved)
+                    .map(|g| (g, _prior_action)),
+            }
         };
         #[cfg(test)]
         if self.tests.seed == Seed::ChildWalk {
@@ -735,7 +739,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         (const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 })
                             && (session.handler(id, Scroll).is_some()
                                 || session.handler(id, Scrollend).is_some())
-                            || self.reads_offsets()
+                            || self.reads_offsets(node)
                     })
                     .map(|(limit, _, revision)| {
                         let maximum = if across {
@@ -760,7 +764,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .observe_native_offset(id, shown.offset);
                     self.view.forget_frames();
                     let dispatched = self.scroll_action(id, offset, shown, 0., axis, writes)?;
-                    return Ok(Some(outcome(shown, shown.offset != offset, dispatched)));
+                    let moved = shown.offset != offset;
+                    return Ok(Some(outcome(self, shown, moved, dispatched)));
                 }
                 if let Some(position) = native {
                     at = position.offset;
@@ -856,7 +861,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     self.view.forget_frames();
                 }
                 let dispatched = self.scroll_action(id, offset, shown, drawn, axis, writes)?;
-                return Ok(Some(outcome(position, shown.offset != offset, dispatched)));
+                let moved = shown.offset != offset;
+                return Ok(Some(outcome(self, position, moved, dispatched)));
             }
         }
         let core = session.core();
@@ -888,6 +894,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let extent = Self::children_end(session, id, &port, horizontal);
             (extent + padding - f64::from(client)).max(0.)
         };
+        #[cfg(exact_engine_development)]
+        let bottom = self.authored_test().then(|| {
+            Self::authored_bottom(session, id, if horizontal { port.maximum } else { maximum })
+        });
+        #[cfg(exact_engine_development)]
+        let maximum = match bottom {
+            Some((_, end)) if native_maximum.is_none() && !horizontal => end,
+            _ => maximum,
+        };
         // Hosts count from the left edge of the content. The engine keeps the distance from the
         // start, which is the right edge where the content continues to the left.
         let left = horizontal && style.scrolls_left();
@@ -912,9 +927,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             offset
         };
         #[cfg(exact_engine_development)]
-        if let Some(dev) = self.inspect.dev.as_mut().filter(|d| d.authored) {
+        if let (Some(dev), Some((document, end))) = (self.inspect.dev.as_mut(), bottom) {
             // The action can resize the content before the next layout.
-            dev.drag_axes.insert(id, horizontal);
+            let down = if horizontal {
+                self.view.numbers.crossed(id)
+            } else {
+                offset
+            };
+            dev.drag_axes.insert(
+                id,
+                crate::development::authored_scroll::Drag::new(horizontal, document, down, end),
+            );
         }
         self.view.numbers.remember_offsets(id, offset, reported);
         if previous != offset {
@@ -940,7 +963,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A drag along the other axis alone leaves the last report unset.
         let crossed = cfg!(not(exact_core_product)) && last_reported.is_nan();
         let moved = previous != offset || crossed;
-        Ok(Some(outcome(position, moved, prior_action)))
+        Ok(Some(outcome(self, position, moved, prior_action)))
     }
 
     /// Where the children of a scroller end, from the start of its port.

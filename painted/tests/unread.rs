@@ -60,6 +60,21 @@ fn a_drawing_names_the_effect_it_cannot_hold() {
     assert_eq!(unread(moved), ["a transform"]);
     let still = "column width=20 height=20 transition=\"translate 1s\"";
     assert_eq!(unread(still), [""; 0]);
+    let curved = "column width=20 height=20 border-radius=8 corner-shape=\"squircle\"";
+    assert_eq!(unread(curved), [""; 0]);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_box_with_a_transition_moves_only_once_it_is_elsewhere() {
+    let movers = |shown: &str| {
+        let page = support::source(&format!(
+            "component Page:\n  view:\n    column width=200 height=200:\n      column width=20 height=20 {shown}\n"
+        ));
+        exact_painted::movers(page.snapshot()).count()
+    };
+    assert_eq!(movers("transition=\"translate 1s\""), 0);
+    assert_eq!(movers("transition=\"translate 1s\" translate=\"4px 0\""), 1);
 }
 
 /// The lines of a Markdown text say how each run looks.
@@ -86,6 +101,26 @@ fn a_drawing_knows_the_translucent_boxes_around_it() {
     assert_eq!(opacities("One"), [0.5]);
     assert_eq!(opacities("Two"), [0.25, 0.5]);
     assert_eq!(opacities("Three"), [0.; 0]);
+}
+
+/// Only the hosts that can share one have the row that says what it is.
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_template_is_drawn_for_its_picture_and_on_no_page() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      text \"One\"\n      template id=\"report\" width=360 scale=2:\n        text \"Two\" testId=\"two\"\n",
+    );
+    let scene = page.snapshot();
+    let words = |read: Read| -> Vec<_> {
+        let drawn = read.display.into_iter().filter_map(|it| it.text);
+        drawn.map(|text| text.to_string()).collect()
+    };
+    assert_eq!(words(read(scene).unwrap()), ["One"]);
+    let part = Part {
+        top: scene.parent(page.find("two")),
+        ..Part::default()
+    };
+    assert_eq!(words(read_part(scene, part).unwrap()), ["Two"]);
 }
 
 /// The page of a host whose windows the uniform renderer draws.
@@ -281,6 +316,49 @@ fn each_part_of_a_page_is_read_apart_from_the_others() {
     assert_eq!(faces(&part), ["In"]);
     let text = part.display.iter().find(|it| of(it)).unwrap();
     assert!(text.faded.is_none() && text.within.is_none());
+}
+
+/// UIKit's view of a navigation covers the whole outlet, also where the pages have no box.
+#[test]
+fn a_page_can_be_under_the_rest_of_its_outlet() {
+    let page = support::source(
+        r#"routes nav:
+  tab home "/" Home
+  tab more "/more" Home
+
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      text "Behind" position="absolute" z-index=-1
+      column position="relative":
+        outlet
+        text "Beside"
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" press=pick("home"):
+          text "Tabs"
+
+component Home:
+  view:
+    text "Page"
+"#,
+    );
+    let s = page.snapshot();
+    let mut entries = s.rows::<exact_scene::Entry>().values();
+    let apart = [entries.next().unwrap().0.node];
+    let faces = |pages_under| {
+        let part = Part {
+            apart: &apart,
+            pages_under,
+            ..Part::default()
+        };
+        let read = read_part(s, part).unwrap();
+        let face = |d: &Drawing| d.unread.or(d.text.as_deref()).map(str::to_owned);
+        read.display.iter().filter_map(face).collect::<Vec<_>>()
+    };
+    assert_eq!(faces(false), ["Behind", "Tabs", "Beside", APART]);
+    assert_eq!(faces(true), ["Behind", APART, "Beside", "Tabs"]);
 }
 
 /// The page around a turned box shows it, so it clips and fades it, and the box's own page does neither.

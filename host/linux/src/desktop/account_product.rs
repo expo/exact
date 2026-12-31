@@ -94,8 +94,8 @@ pub fn run_app_code<const HTTP: bool>(commands: bool) -> Result<(), String> {
     )
 }
 
-/// The program that an app with the clipboard builds for itself. `identity` is the digest of its
-/// package.
+/// The program that an app with the clipboard or the login item builds for itself. `identity` is
+/// the digest of its package.
 #[cfg(feature = "providers")]
 pub(in crate::desktop) fn run_linked(
     identity: [u8; 32],
@@ -104,18 +104,26 @@ pub(in crate::desktop) fn run_linked(
     run_with(api::Provider::Providers, true, Some((identity, linked)))
 }
 
-fn run_with(
-    provider: api::Provider,
-    commands: bool,
-    #[cfg(feature = "providers")] linked: Option<([u8; 32], start::Linked)>,
-) -> Result<(), String> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+/// Where the app opens, and a flag or the answer of the browser.
+pub(super) fn arguments(
+    args: Vec<std::ffi::OsString>,
+) -> Result<(super::LaunchUrl, Option<String>), String> {
     let (entry, args) = super::LaunchUrl::split(&args)?;
     let arg = match args {
         [] => None,
         [one] => Some(one.to_str().ok_or("Invalid Linux account argument")?),
         _ => return Err("Unexpected Linux account arguments".into()),
     };
+    Ok((entry, arg.map(str::to_owned)))
+}
+
+fn run_with(
+    provider: api::Provider,
+    commands: bool,
+    #[cfg(feature = "providers")] linked: Option<([u8; 32], start::Linked)>,
+) -> Result<(), String> {
+    let (entry, arg) = arguments(std::env::args_os().skip(1).collect())?;
+    let arg = arg.as_deref();
     if arg == Some("--protocol") {
         entry::print_protocol(provider);
         return Ok(());

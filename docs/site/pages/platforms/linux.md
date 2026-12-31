@@ -44,6 +44,12 @@ The `linux` profile keeps the presenters small, and compiles for speed what a pa
 
 `exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one. Apps that use optional Linux capabilities such as collections or accounts need the matching Cargo features from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml).
 
+An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself.
+
+An app with [`"renderer": "uniform"`](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) uses no presenter. Each build compiles the app's window with the parts that the app needs, so skip the installs of presenters on this page. Install the development files that they name, such as those of GStreamer for a video.
+
+Such an app can also use styles that `exact check linux` refuses in other apps, on boxes, texts, pictures and buttons: `dashed` and `dotted` borders, `box-shadow`, [`text-shadow` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), [`blur()`](../styles.md#blur-a-picture) and, on boxes, [gradients](../styles.md#layer-gradients-behind-a-container). GTK draws text fields and other form controls, which refuse them.
+
 An app with [translations](../contract.md#translated-text), `exactTime()` or a countdown needs these two presenters.
 
 ```sh
@@ -132,7 +138,7 @@ component App:
 - `playbackRate` goes from 0.25 to 4, and the sound keeps its pitch. `poster` takes what the `src` of an `image` takes, except a `symbol:`.
 - `exact check linux` refuses `ratechange` and every `controls` value except the literal `false`. Put Play, Pause and the speed on buttons that change `paused` and `playbackRate`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
-- An app with a game, a drawing of its own Rust or `"renderer": "uniform"` plays no video.
+- An app with a game or a drawing of its own Rust plays no video.
 
 The app needs presenters with the `videos` feature, which need the development files of GStreamer. Install the core presenters again with it:
 
@@ -314,13 +320,25 @@ component App:
 
 `setLoginItem` needs a press, in the window or in the menu of the icon. It writes `autostart/<app id>.desktop` in `$XDG_CONFIG_HOME`, which is `.config` in the home folder by default. This [XDG Autostart](https://specifications.freedesktop.org/autostart-spec/latest/) entry starts the executable that is running. `login.enabled` follows the file, so it also changes when the person turns the app off in the desktop's settings.
 
-- `login.launchedAtLogin` stays true for as long as an app that the login started runs. The app's window opens at login too.
+- `login.launchedAtLogin` stays true for as long as an app that the login started runs.
 - After the app is removed, the desktop skips its entry. If you move the executable, turn the setting on again.
 - If another copy of the app with the same id opens at login, the stream and `setLoginItem` fail. Turn the setting off in that copy first.
 - `openLoginItemSettings()` opens the list of startup apps on GNOME, KDE Plasma, Cinnamon, MATE and Xfce. It fails if the desktop has no such program, for example on a GNOME without Tweaks.
 - In a Flatpak, `setLoginItem` asks the [Background portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Background.html). It fails if the portal refuses. The sandbox hides the desktop's own settings, so `login.enabled` then shows what the app set last.
 
-An app with a collection cannot use the package on Linux.
+At login, an app with an [icon in the panel](#put-an-icon-in-the-panel) starts without its window. A click on the icon opens it if `press` calls `focus()`, as in the example, and so does opening the app again. Until then, state and timers go on, and `exactPage()` reads `visibilityState` as `"hidden"`. The window opens by itself in two cases:
+
+- The first frame has no icon. Do not put the button in an `if` that waits for data.
+- No panel shows the icon within 10 seconds, for example on a GNOME without the extension.
+
+An app without an icon opens its window at login.
+
+An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, call `openWindow`, show remote images, or use native views and modules other than these:
+
+- With a collection that stays on the device, the clipboard and reminders. The app cannot send network requests.
+- With a collection that belongs to an account, the clipboard without `readImage`. The app can send only the `GET` request that reads the profile of the signed-in person, and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
+
+If the collection belongs to an account, the sign-in screen opens at login for a person who is signed out, unless that screen has an icon too.
 
 ## Show a sidebar
 

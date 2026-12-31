@@ -1249,3 +1249,117 @@ for (const [direction, sign, order] of [['ltr', 1, 'order=0'], ['rtl', -1, '']])
         return document.activeElement.textContent === 'Card 150' && box.left >= seen.left && box.right <= seen.right;
       })).toBe(true);
     });
+
+for (const engine of ['chromium', 'webkit', 'firefox']) {
+  published(`${engine} switches hint sizes without changing the editor`, `hint-choice-${engine}`, `theme:
+  compact="13px"
+  roomy="0.75rem"
+
+style Compact:
+  ::placeholder:
+    font-size="compact"
+
+component App:
+  state small = true
+  state count = 2
+  action toggle:
+    small = !small
+    count = count + 1
+  view:
+    column:
+      input placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+        ::placeholder:
+          font-size=(small ? "compact" : "roomy")
+      textarea placeholder="Notes" aria-label="Notes" font-size=18:
+        ::placeholder:
+          font-size=(small ? (count / 2 > 1 ? 14 : 12) : "16px")
+      input placeholder="Filter" aria-label="Filter" font-size=19 class=(small ? Compact : none)
+      button "Toggle" press=toggle
+`, '/', async page => {
+    const sizes = () => page.locator('input,textarea').evaluateAll(fields => fields.map(el => [
+      getComputedStyle(el, '::placeholder').fontSize, getComputedStyle(el).fontSize,
+    ]));
+    for (const root of [20, 24]) {
+      await page.evaluate(size => document.documentElement.style.fontSize = size + 'px', root);
+      const compact = size => [['13px', root + 'px'], [size, '18px'], ['13px', '19px']];
+      expect(await sizes()).toEqual(compact(root === 20 ? '12px' : '14px'));
+      await press(page, 'Toggle');
+      expect(await sizes()).toEqual([[root * 0.75 + 'px', root + 'px'], ['16px', '18px'], ['19px', '19px']]);
+      await press(page, 'Toggle');
+      expect(await sizes()).toEqual(compact('14px'));
+    }
+  }, [], {}, engine);
+
+  published(`${engine} keeps the hint size separate from the editor`, `hint-size-${engine}`, `style Hint:
+  ::placeholder:
+    font-size="0.75rem"
+
+component App:
+  state query = ""
+  action change(value: string):
+    query = value
+  view:
+    column:
+      input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+        ::placeholder:
+          font-size=16
+          color="#777777"
+      textarea class=Hint placeholder="Notes" aria-label="Notes" font="-exact-body"
+      input placeholder="Title" aria-label="Title" font-size=14:
+        ::placeholder:
+          font-size="-exact-body"
+      input placeholder="Author" aria-label="Author" font-size=14:
+        ::placeholder:
+          font-size="calc(50% + 1rem)"
+      input placeholder="Zero" aria-label="Zero" font-size=14:
+        ::placeholder:
+          font-size="0"
+`, '/', async page => {
+    for (const root of [20, 24]) {
+      await page.evaluate(size => document.documentElement.style.fontSize = size + 'px', root);
+      for (const [label, hint, body] of [
+        ['Search', 16, root], ['Notes', root * 0.75, root], ['Title', root, 14],
+        ['Author', root + 7, 14], ['Zero', 0, 14],
+      ]) {
+        const field = page.getByLabel(label, {exact: true});
+        const read = () => field.evaluate(el => [
+          getComputedStyle(el, '::placeholder').fontSize, getComputedStyle(el).fontSize,
+          el.getBoundingClientRect().height, el.matches(':placeholder-shown'), el.selectionStart,
+        ]);
+        await field.focus();
+        const empty = await read();
+        expect(empty.slice(0, 2)).toEqual([hint + 'px', body + 'px']);
+        expect(empty.slice(3)).toEqual([true, 0]);
+        await field.press('x');
+        expect(await read()).toEqual([...empty.slice(0, 3), false, 1]);
+        await field.press('Backspace');
+        expect(await read()).toEqual(empty);
+      }
+    }
+  }, [], {}, engine);
+}
+
+test('WebKit updates the hint size inside a shadow root with a fixed editor size', async () => {
+  const {site} = publish('hint-embed', `component App:
+  view:
+    input placeholder="Author" aria-label="Author" font-size=14:
+      ::placeholder:
+        font-size="calc(50% + 1rem)"
+`, '--embed');
+  const browser = await suiteBrowser('webkit'), page = await browser.newPage();
+  try {
+    await page.route('https://site.example/**', route => route.request().url().endsWith('.js')
+      ? route.fulfill({path: join(site, 'index.js')})
+      : route.fulfill({contentType: 'text/html', body: '<!doctype html><div id="mount"></div>'}));
+    await page.goto('https://site.example/');
+    await page.evaluate(async () => { (await import('/index.js')).mount(document.querySelector('#mount')); });
+    const field = page.getByLabel('Author');
+    for (const root of [20, 24]) {
+      await page.evaluate(size => document.documentElement.style.fontSize = size + 'px', root);
+      expect(await field.evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el, '::placeholder').fontSize]))
+        .toEqual(['14px', root + 7 + 'px']);
+    }
+  } finally {
+    await browser.close();
+  }
+}, 120000);

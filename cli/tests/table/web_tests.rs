@@ -985,8 +985,6 @@ answer capture "ink" "app:/tmp/a.png" with 64x32
 fail capture "ink" "app:/tmp/a.png" with "UnknownError"
 emit "id" done with 1
 release emit first
-answer socket "wss://a.test/" with [at 0 "a"]
-expect sent "wss://a.test/" times == 1
 request POST "/a" {}
 fresh
 seed 1
@@ -1030,6 +1028,7 @@ tap "id" mediasession "play" expect refusal
         "Stored",
         "BeforeData",
         "AnswerEvents",
+        "AnswerSocket",
         "AnswerFetch",
         "FailFetch",
         "PassFetch",
@@ -1042,6 +1041,7 @@ tap "id" mediasession "play" expect refusal
         "DeferCall",
         "ReleaseCall",
         "ExpectFetch",
+        "ExpectSocket",
         "ExpectRequest",
         "ExpectNoRequests",
         "Back",
@@ -1088,17 +1088,11 @@ tap "id" mediasession "play" expect refusal
         let hostless = [
             "emit \"id\" done with 1",
             "release emit first",
-            "answer socket \"wss://a.test/\"",
-            "expect sent \"wss://a.test/\"",
             "expect sound",
         ];
         if matches!(
             case.steps[0],
-            Step::Emit { .. }
-                | Step::ReleaseEmit { .. }
-                | Step::AnswerSocket { .. }
-                | Step::ExpectSocket { .. }
-                | Step::ExpectSound { .. }
+            Step::Emit { .. } | Step::ReleaseEmit { .. } | Step::ExpectSound { .. }
         ) {
             assert!(hostless.iter().any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));

@@ -199,6 +199,12 @@ impl Scroll {
             .unwrap_or_default()
     }
 
+    pub(in crate::desktop) fn paints_rows(&self) -> bool {
+        let layer = self.content.downcast_ref::<Layer>();
+        let surface = layer.and_then(|layer| layer.imp().surface.get());
+        surface.is_some_and(|s| !s.native.get())
+    }
+
     /// The button of a row that has the focus, or gets it for a press.
     pub(in crate::desktop) fn focused_row(&self) -> Option<Target> {
         let layer = self.content.downcast_ref::<Layer>()?;

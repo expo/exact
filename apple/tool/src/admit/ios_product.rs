@@ -177,6 +177,9 @@ pub fn check_ios_bundles(
     if !standalone_drawing && exact_core_plan::show_file_required(plan) {
         check(Some(build::sharing::SHOW_FILE));
     }
+    if !standalone_drawing && !canvas && !is_origin {
+        check(classify::unlinked_editor_find(plan));
+    }
     check(build::sharing::command_refusal(plan, canvas, is_origin));
     if selection::tab_targets(plan).any(|id| {
         last_prop(plan, &plan.node(id), PropId::DropAccept)
@@ -224,9 +227,20 @@ pub fn check_ios_bundles(
         check(classify::unlinked_atom_faces(plan));
         check(classify::unlinked_orientationlock(plan));
         check(classify::unlinked_pane_choice(plan));
+        check(classify::unlinked_visible_visits(plan));
         check(classify::unlinked_inspector_width(plan));
         check(classify::unlinked_sidebar(plan));
         check(classify::unlinked_reader(plan));
+    }
+    if account
+        && links_incoming_calls(plan)
+        && exact_apple_stamp::plist::supports_multiple_scenes(plan)
+    {
+        refusals.push(app_error(
+            Some("modules.send".into()),
+            "Account callEvents requires one iOS window.".into(),
+            Some("Remove openWindow or remove callEvents.".into()),
+        ));
     }
     if is_origin {
         refusals.extend(
@@ -254,11 +268,14 @@ pub fn check_ios_bundles(
             ..Default::default()
         });
     }
-    if exact_core_plan::opens_find(plan) && !exact_core_link::reader::selected(plan) {
+    if exact_core_plan::opens_find(plan)
+        && !exact_core_link::reader::selected(plan)
+        && !exact_core_plan::native_tables::editor_find(plan)
+    {
         refusals.push(app_error(
             Some("command.openFind".into()),
-            "On iOS, `openFind` needs an `iframe` in the app.".into(),
-            Some("Add an `iframe` with the requested id or remove `openFind`.".into()),
+            "On iOS, `openFind` needs an `iframe` or a `textarea -exact-find=true`.".into(),
+            Some("Give the requested id to a searchable document or remove `openFind`.".into()),
         ));
     }
     if standalone {
@@ -369,6 +386,7 @@ pub fn check_ios_bundles(
         refusals.extend(
             classify::unlinked_video_poster(plan)
                 .into_iter()
+                .chain(classify::unlinked_video_cuts(plan))
                 .chain(classify::unlinked_automatic_picture(plan))
                 .map(|(key, m)| app_error(Some(key.into()), m.into(), Some(m.into()))),
         );
@@ -413,7 +431,7 @@ pub fn check_ios_bundles(
         || !requests.uses.is_empty()
         || manifest.json.get("protocol_handlers").is_some()
         || manifest.json["share_target"]["claim"] == "acknowledged"
-        || (is_origin && !account && links_incoming_calls(plan))
+        || (is_origin && links_incoming_calls(plan))
         || (!is_origin
             && (link::plan_uses_native_views(plan)
                 || local::has_calls(plan)

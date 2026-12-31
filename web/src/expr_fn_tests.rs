@@ -410,3 +410,116 @@ component App:
     let [shown] = pages(&[html], &ids).try_into().unwrap();
     assert_eq!(shown["result"], "0 true false");
 }
+
+#[test]
+fn boolean_searches_stop_at_the_first_match_without_skipping_checks() {
+    use crate::expr::{expr, lower, Scope};
+    let source = r#"type Row = { id: number, images: number[] }
+component Inventory:
+  state rows: Row[] = []
+  state selected = 2
+  derive wanted = selected
+  derive found = rows.some(x => x.id == 2)
+  derive index = rows.map(x => x.id == wanted).indexOf(true)
+  derive images = rows.some(x => x.images.length > 0)
+  derive both = rows.some(x => x.id == wanted && (x.images.length > 0 || x.id == 3))
+  derive checked = rows.some(x => x.id == 2 || 10 / x.id > 1)
+  derive joined = (rows.length == 0 ? [true] : rows.map(x => x.id == 2)).includes(true)
+  derive ratio = 10 / selected
+  derive conditional = rows.some(x => x.id == 2 || x.id == ratio)
+  derive direct = rows.some(x => x.id == ratio)
+  view:
+    text index.toString()
+"#;
+    let raw = contract::compile(source).unwrap();
+    let mut plan = crate::plan::Plan::new(&raw);
+    let read = |i: usize| expr(&plan, raw.derives[i].body).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{finite}
+const lookup=(s0,s1)=>[{found},{index},{images},{both}];
+const rows=[[4,[]],[2,[1]],[2,[1]]];
+Object.defineProperty(rows,2,{{get(){{throw Error("visited a later match")}}}});
+for(const [list,key,want] of [[rows,2,"true,1,true,true"],[[[1,[]]],2,"false,-1,false,false"],
+    [[],2,"false,-1,false,false"],[[[-0,[]]],0,"false,0,false,false"],
+    [[[NaN,[]]],0,"false,-1,false,false"],[[[3,[]]],3,"false,0,false,true"]])
+  if(String(lookup(list,key))!==want)throw Error("lookup "+lookup(list,key));
+if(!((s0)=>{joined})([]))throw Error("other branch");
+const direct=(s0,s1)=>{direct}, conditional=(s0,s1)=>{conditional};
+if(direct([],0)||!conditional([[2,[]]],0))throw Error("premature read");
+for(const f of [direct,conditional]){{
+  try{{f([[2,[]],[3,[]]],0);throw Error("missed refusal")}}
+  catch(e){{if(!e.message.includes("NonFiniteValue"))throw e}}
+}}"#,
+        finite = include_str!("finite.js"),
+        conditional = read(8),
+        direct = read(9),
+        found = read(1),
+        index = read(2),
+        images = read(3),
+        both = read(4),
+        joined = read(6),
+    ));
+    assert!(read(5).contains(".map("));
+    assert!(read(9).contains(".some("));
+    let counted = |scope| lower(&plan, raw.derives[1].body, &scope).unwrap();
+    let page = counted(Scope {
+        page: true,
+        ..Default::default()
+    });
+    let shared = counted(Scope {
+        inherits_steps: true,
+        ..Default::default()
+    });
+    let helpers = plan
+        .facts
+        .expr_helpers
+        .get()
+        .definitions(&plan, false, true)
+        .unwrap();
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+const s0=[[2,[]],[3,[]],[2,[]]], pageSize=()=>0;
+const page=pageSteps=>{page};
+const shared=left=>{{
+    const $step=n=>{{if((left-=n)<0)throw Error("IterationLimit")}};
+    return {shared};
+}};
+for(const run of [page, shared]){{
+    if(!run(4))throw Error("three rows and the first match");
+    try{{run(3);throw Error("skipped list steps")}}
+    catch(e){{if(e.message!=="IterationLimit")throw e}}
+}}"#
+    ));
+    plan.facts.development = true;
+    assert!(expr(&plan, raw.derives[1].body).unwrap().contains("$each("));
+}
+
+#[test]
+fn boolean_searches_agree_with_the_engine() {
+    let ids = ["hits".to_owned()];
+    let mut htmls = Vec::new();
+    let mut expected = Vec::new();
+    for n in [0, 1, 5, 12] {
+        for key in [-1, 0, 2, 5] {
+            let source = format!(
+                r#"component App:
+  state rows = range({n}).map(i => i % 4)
+  state target = {key}
+  derive wanted = target
+  derive hit = rows.some(x => x == wanted)
+  derive index = rows.map(x => x == wanted && (x > 0 || target == 0)).indexOf(true)
+  action next:
+    target = target + 1
+  view:
+    button press=next:
+      text `${{hit}} ${{index}}` testId="hits"
+"#
+            );
+            let html = build(&source).unwrap();
+            assert!(html.contains(".findIndex(") && html.contains(".some("));
+            htmls.push(html);
+            expected.push(engine(&source, &ids));
+        }
+    }
+    assert_eq!(pages(&htmls, &ids), expected);
+}

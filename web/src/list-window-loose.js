@@ -29,8 +29,8 @@ function windowSettle(state){
 }
 // Rows taller than their estimate move the end that the End key goes to. The rows that come into
 // view there are measured before the key is done.
-function windowTail(state,y){
-  const {rows,slots}=state,end=Math.ceil(state.offsetAt(rows.length)-state.height);
-  if(end>y)state.jump=end;
+function windowTail(state,y,end){
+  const {rows,slots}=state;
+  if(end>y)state.jump=Math.ceil(end);
   return end>y||[...slots.keys()].some(i=>!state.measured(rows[i]?.key));
 }

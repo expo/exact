@@ -669,7 +669,7 @@ impl Lowerer<'_> {
             );
         }
         if let Some(why) = shorthands::text_box_trim_refusal(&a.name, tag, module)
-            .or_else(|| fields::placeholder_refusal(&a.name, tag, control))
+            .or_else(|| fields::placeholder_refusal(&a.name, tag, siblings))
         {
             return err("lower-attr-tag", why, a.span);
         }
@@ -1120,13 +1120,17 @@ impl Lowerer<'_> {
                             a.span,
                         );
                     }
-                    if let Some(sites) = &mut self.sites {
-                        sites.app_region.get_or_insert(a.span);
-                    }
                 }
-                if prop == PropId::AccessibilityActivationPoint {
-                    if let Some(sites) = &mut self.sites {
-                        sites.activation_point.get_or_insert(a.span);
+                if let Some(sites) = &mut self.sites {
+                    let first = match prop {
+                        PropId::AppRegion => Some(&mut sites.app_region),
+                        PropId::AccessibilityDragPoints => Some(&mut sites.drag_points),
+                        PropId::AccessibilityDropPoints => Some(&mut sites.drop_points),
+                        PropId::AccessibilityActivationPoint => Some(&mut sites.activation_point),
+                        _ => None,
+                    };
+                    if let Some(site) = first {
+                        site.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::AccessibilityAction {
