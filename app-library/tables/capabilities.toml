@@ -1199,7 +1199,7 @@ hostless = { status = "works", tests = ["app-library/build/src/typed_c_tests.rs:
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused"] }
 ios = { status = "works", tests = ["cli/src/ops/check_app_code_tests.rs::all_hosts_accept_direct_functions_in_check"] }
 watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
-android = { status = "works", tests = ["android/tool/src/app_code.rs::check_android_refuses_unsupported_combinations_with_actionable_sentences"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::check_android_allows_combined_features_and_refuses_host_pack_and_conflicts"] }
 web = { status = "works", tests = ["web/src/app_data_direct_tests.rs::web_direct_functions_run_survive_memory_grow_and_refuse_mismatched_wasm_on_open"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
@@ -1210,7 +1210,7 @@ macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ap
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_cpp_links_and_bundles_on_macos_and_ios"] }
 watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_cpp_shared_library_for_android_exporting_only_exact_app_libraries"] }
-web = { status = "works", tests = ["cli/tests/app_code_suite.rs::cpp_guide_example_and_mixed_rust_cpp_ts_pass_hostless_and_web"] }
+web = { status = "works", tests = ["cli/tests/app_code_langs.rs::cpp_guide_example_and_mixed_rust_cpp_ts_pass_hostless_and_web"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
@@ -2105,5 +2105,716 @@ ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "collections"
+name = "Collections beside app code"
+summary = "Declare Contract collections beside app code, reading rows and writing updates through the engine."
+grant = "none"
+suite = true
+
+[[capability.limit]]
+name = "Static web, Windows, and watchOS"
+reason = "Static web, Windows, and Apple Watch entries do not offer Contract collections for any app language."
+
+[capability.cells.ts]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-30", reason = "Origin collections on macOS cannot run app.ts yet; use app.rs or app.c." }
+ios = { status = "gap", date = "2026-12-30", reason = "Origin collections on iOS cannot run app.ts yet; use app.rs or app.c." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts or Contract collections." }
+android = { status = "works", tests = ["android/hybrid/tests/ibex_carrier.rs::session_drives_precompiled_ibex_calls_on_boot_and_events_end_to_end"] }
+web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
+linux = { status = "works", tests = ["host/linux/src/desktop/origin_tests.rs::seeded_notebook_script_recovers_and_closing_still_saves_the_note"] }
+windows = { status = "refused", sentence = "Windows does not support Contract collections." }
+
+[capability.cells.rust]
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_collection_beside_app_rs_reads_and_writes_through_engine"] }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::macos_builds_and_runs_app_rs_with_collections_data_actor_delivery_and_store"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::ios_simulator_combines_app_rs_with_collections_background_data_actor_delivery_and_worlds", "apple/account-origin/src/app_code.rs::account_origin_app_code_resets_when_scope_changes"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support Contract collections." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::check_android_allows_combined_features_and_refuses_host_pack_and_conflicts"] }
+web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::app_rs_combines_with_collection_account_updates_queries_surfaces_and_modules"] }
+windows = { status = "refused", sentence = "Windows does not support Contract collections." }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::app_rs_combines_with_store_and_delivery_and_refuses_store_overlap"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::check_ios_allows_combined_features_and_checks_source_ownership"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support Contract collections." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::check_android_allows_combined_features_and_refuses_host_pack_and_conflicts"] }
+web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::app_rs_combines_with_collection_account_updates_queries_surfaces_and_modules"] }
+windows = { status = "refused", sentence = "Windows does not support Contract collections." }
+
+[capability.cells.cpp]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support Contract collections." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::multi_language_compiled_apps_combine_on_android_and_refuse_blood"] }
+web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "refused", sentence = "Windows does not support Contract collections." }
+
+[capability.cells.zig]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support Contract collections." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::multi_language_compiled_apps_combine_on_android_and_refuse_blood"] }
+web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "refused", sentence = "Windows does not support Contract collections." }
+
+[capability.cells.laser]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support Contract collections." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::multi_language_compiled_apps_combine_on_android_and_refuse_blood"] }
+web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support Contract collections." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "refused", sentence = "Windows does not support Contract collections." }
+
+[capability.cells.swift]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside Contract collections on macOS." }
+ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside Contract collections on iOS." }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support Contract collections." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "works" }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside Contract collections on Android." }
+web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "canvas"
+name = "Canvas and drawings"
+summary = "Combine app code with 2D/3D canvases, Rust worlds, surfaces, shaders, and host drawings."
+grant = "none"
+suite = false
+
+[[capability.limit]]
+name = "Host drawing models"
+reason = "macOS uses worlds and surfaces rather than 2D export_draw!; Linux uses surfaces and host.linux.drawing rather than prebuilt game worlds; watchOS has no custom canvas surfaces."
+
+[capability.cells.ts]
+hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
+macos = { status = "works", tests = ["host/macos/tests/world_keys.rs::world_keys_name_modifiers_and_the_keypad"] }
+ios = { status = "works", tests = ["apple/tool/tests/canvas_2d.rs::recorded_canvas_matches_core_graphics"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts or custom canvas surfaces." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::check_android_allows_combined_features_and_refuses_host_pack_and_conflicts"] }
+web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::app_rs_combines_with_collection_account_updates_queries_surfaces_and_modules"] }
+windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::generated_clipboard_programs_compile_with_and_without_a_surface"] }
+
+[capability.cells.rust]
+hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
+macos = { status = "works", tests = ["host/macos/src/updates.rs::a_mac_update_keeps_the_canvas_worlds_of_the_installed_app"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::ios_simulator_combines_app_rs_with_collections_background_data_actor_delivery_and_worlds", "apple/tool/src/build/app_code_tests.rs::check_ios_allows_combined_features_and_checks_source_ownership"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support custom canvas surfaces." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::check_android_allows_combined_features_and_refuses_host_pack_and_conflicts"] }
+web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::app_rs_combines_with_collection_account_updates_queries_surfaces_and_modules"] }
+windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::app_rs_combines_with_rust_queries_surfaces_and_modules_on_windows"] }
+
+[capability.cells.c]
+hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
+macos = { status = "works", tests = ["host/macos/src/updates.rs::a_mac_update_keeps_the_canvas_worlds_of_the_installed_app"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::check_ios_allows_combined_features_and_checks_source_ownership"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support custom canvas surfaces." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::check_android_allows_combined_features_and_refuses_host_pack_and_conflicts"] }
+web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::app_rs_combines_with_collection_account_updates_queries_surfaces_and_modules"] }
+windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::app_rs_combines_with_rust_queries_surfaces_and_modules_on_windows"] }
+
+[capability.cells.cpp]
+hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support custom canvas surfaces." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::multi_language_compiled_apps_combine_on_android_and_refuse_blood"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::multi_language_compiled_apps_combine_on_windows_and_refuse_laser"] }
+
+[capability.cells.zig]
+hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support custom canvas surfaces." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::multi_language_compiled_apps_combine_on_android_and_refuse_blood"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::multi_language_compiled_apps_combine_on_windows_and_refuse_laser"] }
+
+[capability.cells.laser]
+hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support custom canvas surfaces." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::multi_language_compiled_apps_combine_on_android_and_refuse_blood"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support custom canvas surfaces." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::multi_language_compiled_apps_combine_on_windows_and_refuse_laser"] }
+
+[capability.cells.swift]
+hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
+macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside canvases and worlds on macOS." }
+ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside canvases and worlds on iOS." }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support custom canvas surfaces." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside canvases and surfaces on Android." }
+web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside canvases and shaders on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "signed_updates"
+name = "Signed updates"
+summary = "Ship signed over-the-air updates for Contract and app.ts while pinning installed compiled app code by digest."
+grant = "none"
+suite = false
+
+[[capability.limit]]
+name = "Compiled code stays pinned by digest"
+reason = "Updates cannot replace native machine code (LLP 1172.014 E7); any update that changes compiled code, its exported types, or its network grants is refused by its digest until a new binary ships."
+
+[[capability.limit]]
+name = "Windows, watchOS, and hostless"
+reason = "Windows, Apple Watch entries, and hostless exact test do not use delivery.json signed updates."
+
+[capability.cells.ts]
+hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
+macos = { status = "works", tests = ["host/macos/src/updates.rs::seeded_mac_updates_keep_compiled_app_code_digest"] }
+ios = { status = "works", tests = ["apple/tool/src/build/delivery_tests.rs::signed_local_updates_check_the_linked_provider_and_restore_the_last_good_plan"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts or signed over-the-air updates." }
+android = { status = "works", tests = ["android/tool/src/delivery.rs::android_delivery_keeps_compiled_app_code_digest_on_ui_ts_edits_and_refuses_code_edits"] }
+web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes"] }
+linux = { status = "works", tests = ["host/linux/tests/desktop/updates.rs::seeded_signed_gtk_only_compatible_content_reaches_the_next_opening"] }
+windows = { status = "refused", sentence = "Windows does not support delivery.json signed updates." }
+
+[capability.cells.rust]
+hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
+macos = { status = "works", tests = ["host/macos/src/updates.rs::seeded_mac_updates_keep_compiled_app_code_digest", "host/macos/tests/app_code_combine.rs::macos_builds_and_runs_app_rs_with_collections_data_actor_delivery_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/delivery_read_tests.rs::ios_delivery_keeps_compiled_app_code_digest_on_ui_ts_edits_and_refuses_code_edits", "apple/tool/tests/app_code_combine.rs::ios_simulator_combines_app_rs_with_collections_background_data_actor_delivery_and_worlds"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support signed over-the-air updates." }
+android = { status = "works", tests = ["android/tool/src/delivery.rs::android_delivery_keeps_compiled_app_code_digest_on_ui_ts_edits_and_refuses_code_edits"] }
+web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes"] }
+linux = { status = "works", tests = ["host/linux/tests/desktop/updates.rs::seeded_signed_gtk_app_code_accepts_ui_updates_and_refuses_code_change", "cli/src/ops/linux/app_code.rs::app_rs_combines_with_collection_account_updates_queries_surfaces_and_modules"] }
+windows = { status = "refused", sentence = "Windows does not support delivery.json signed updates." }
+
+[capability.cells.c]
+hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
+macos = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_survives_ts_and_ui_edits_and_catches_code_type_and_grant_changes"] }
+ios = { status = "works", tests = ["apple/tool/src/build/delivery_read_tests.rs::ios_delivery_keeps_compiled_app_code_digest_on_ui_ts_edits_and_refuses_code_edits"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support signed over-the-air updates." }
+android = { status = "works", tests = ["android/tool/src/delivery.rs::android_delivery_keeps_compiled_app_code_digest_on_ui_ts_edits_and_refuses_code_edits"] }
+web = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_survives_ts_and_ui_edits_and_catches_code_type_and_grant_changes"] }
+linux = { status = "works", tests = ["host/linux/tests/desktop/updates.rs::seeded_signed_gtk_app_code_accepts_ui_updates_and_refuses_code_change"] }
+windows = { status = "refused", sentence = "Windows does not support delivery.json signed updates." }
+
+[capability.cells.cpp]
+hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
+macos = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support signed over-the-air updates." }
+android = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "android/tool/src/app_code.rs::multi_language_compiled_apps_combine_on_android_and_refuse_blood"] }
+web = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "refused", sentence = "Windows does not support delivery.json signed updates." }
+
+[capability.cells.zig]
+hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
+macos = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support signed over-the-air updates." }
+android = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "android/tool/src/app_code.rs::multi_language_compiled_apps_combine_on_android_and_refuse_blood"] }
+web = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "refused", sentence = "Windows does not support delivery.json signed updates." }
+
+[capability.cells.laser]
+hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
+macos = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support signed over-the-air updates." }
+android = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "android/tool/src/app_code.rs::multi_language_compiled_apps_combine_on_android_and_refuse_blood"] }
+web = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
+macos = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support signed over-the-air updates." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["app-library/build/src/delivery.rs::digest_covers_every_compiled_language_in_a_mixed_app", "cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "refused", sentence = "Windows does not support delivery.json signed updates." }
+
+[capability.cells.swift]
+hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
+macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift with delivery.json signed updates on macOS." }
+ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift with delivery.json signed updates on iOS." }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support signed over-the-air updates." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt with delivery.json signed updates on Android." }
+web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt with delivery.json signed updates on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "background_tasks"
+name = "Background tasks and live activities"
+summary = "Run declared background_tasks and live activity press handlers in compiled app code without linking a JavaScript engine."
+grant = "none"
+suite = false
+
+[[capability.limit]]
+name = "iOS BGTaskScheduler"
+reason = "Declared background_tasks and Live Activity press handlers use iOS BGTaskScheduler and ActivityKit; other hosts do not declare background_tasks."
+
+[capability.cells.ts]
+hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
+macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
+ios = { status = "works", tests = ["apple/tool/src/build/background_tests.rs::declared_tasks_deduplicate_physical_slots_and_emit_pre_scene_hook", "apple/tool/src/build/background_tests.rs::a_press_of_an_activity_reaches_its_app_source_without_a_task"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts or iOS BGTaskScheduler background_tasks." }
+android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
+web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
+linux = { status = "refused", sentence = "Linux does not declare iOS BGTaskScheduler background_tasks." }
+windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskScheduler background_tasks." }
+
+[capability.cells.rust]
+hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
+macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
+ios = { status = "works", tests = ["apple/tests/library_background.rs::compiled_library_answers_background_task_and_live_activity_press_without_ibex", "apple/tool/src/build/background_tests.rs::emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_separate", "apple/tool/tests/app_code_combine.rs::ios_simulator_combines_app_rs_with_collections_background_data_actor_delivery_and_worlds"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
+android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
+web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
+linux = { status = "refused", sentence = "Linux does not declare iOS BGTaskScheduler background_tasks." }
+windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskScheduler background_tasks." }
+
+[capability.cells.c]
+hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
+macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
+ios = { status = "works", tests = ["apple/tests/library_background.rs::compiled_library_answers_background_task_and_live_activity_press_without_ibex", "apple/tool/src/build/app_code_tests.rs::check_ios_allows_combined_features_and_checks_source_ownership"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
+android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
+web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
+linux = { status = "refused", sentence = "Linux does not declare iOS BGTaskScheduler background_tasks." }
+windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskScheduler background_tasks." }
+
+[capability.cells.cpp]
+hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
+macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
+ios = { status = "works", tests = ["apple/tool/src/build/background_http_tests.rs::multi_language_compiled_background_tasks_and_live_activity_press_allow_http_and_delivery"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
+android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
+web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
+linux = { status = "refused", sentence = "Linux does not declare iOS BGTaskScheduler background_tasks." }
+windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskScheduler background_tasks." }
+
+[capability.cells.zig]
+hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
+macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
+ios = { status = "works", tests = ["apple/tool/src/build/background_http_tests.rs::multi_language_compiled_background_tasks_and_live_activity_press_allow_http_and_delivery"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
+android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
+web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
+linux = { status = "refused", sentence = "Linux does not declare iOS BGTaskScheduler background_tasks." }
+windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskScheduler background_tasks." }
+
+[capability.cells.laser]
+hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
+macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
+ios = { status = "works", tests = ["apple/tool/src/build/background_http_tests.rs::multi_language_compiled_background_tasks_and_live_activity_press_allow_http_and_delivery"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
+android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
+web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
+linux = { status = "refused", sentence = "Linux does not declare iOS BGTaskScheduler background_tasks." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
+macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
+ios = { status = "works", tests = ["apple/tool/src/build/background_http_tests.rs::multi_language_compiled_background_tasks_and_live_activity_press_allow_http_and_delivery"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
+linux = { status = "refused", sentence = "Linux does not declare iOS BGTaskScheduler background_tasks." }
+windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskScheduler background_tasks." }
+
+[capability.cells.swift]
+hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
+macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
+ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift with background_tasks and live activity press handlers on iOS." }
+watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
+web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "modules"
+name = "Modules and Rust query crates"
+summary = "Combine app code with native modules, rust.module.package query crates, host.macos.store, and web modules app-sources."
+grant = "none"
+suite = false
+
+[[capability.limit]]
+name = "Single owner per source"
+reason = "Each Contract source is answered by exactly one owner (compiled app code, app.ts, a Rust query crate, or host.macos.store); overlapping source names are refused."
+
+[capability.cells.ts]
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_compiled_app_code_features_direct_caching_and_refusals"] }
+macos = { status = "works", tests = ["host/macos/tests/ibex.rs::seeded_ibex_admission_refuses_a_missing_or_ambiguous_carrier"] }
+ios = { status = "works", tests = ["apple/tool/src/build/delivery_tests.rs::signed_local_updates_check_the_linked_provider_and_restore_the_last_good_plan"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
+android = { status = "works", tests = ["android/hybrid/tests/ibex_carrier.rs::session_drives_precompiled_ibex_calls_on_boot_and_events_end_to_end"] }
+web = { status = "works", tests = ["web/tests/app-data-browser.test.mjs::a typed package write continues only on a valid receipt and refreshes the saved value"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::app_rs_combines_with_collection_account_updates_queries_surfaces_and_modules"] }
+windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::seeded_app_ts_calls_a_module_that_carries_bytes"] }
+
+[capability.cells.rust]
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_compiled_app_code_features_direct_caching_and_refusals"] }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::macos_builds_and_runs_app_rs_with_collections_data_actor_delivery_and_store", "host/macos/src/calls_tests.rs::app_rs_combines_with_store_and_delivery_and_refuses_store_overlap"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::check_ios_allows_combined_features_and_checks_source_ownership"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
+android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::app_library_combines_with_linked_rust_queries_in_one_session", "android/tool/src/app_code.rs::check_android_allows_combined_features_and_refuses_host_pack_and_conflicts"] }
+web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes", "web/tests/app-code-browser.test.mjs::app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_app_rs_combines_with_rust_queries", "cli/src/ops/linux/app_code.rs::app_rs_combines_with_collection_account_updates_queries_surfaces_and_modules"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_app_rs_combines_with_rust_queries", "cli/src/ops/windows/providers/tests.rs::app_rs_combines_with_rust_queries_surfaces_and_modules_on_windows"] }
+
+[capability.cells.c]
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_compiled_app_code_features_direct_caching_and_refusals"] }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::app_rs_combines_with_store_and_delivery_and_refuses_store_overlap"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::check_ios_allows_combined_features_and_checks_source_ownership"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::check_android_allows_combined_features_and_refuses_host_pack_and_conflicts"] }
+web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::app_rs_combines_with_collection_account_updates_queries_surfaces_and_modules"] }
+windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::app_rs_combines_with_rust_queries_surfaces_and_modules_on_windows"] }
+
+[capability.cells.cpp]
+hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::cpp_guide_example_and_mixed_rust_cpp_ts_pass_hostless_and_web"] }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::multi_language_compiled_apps_combine_on_android_and_refuse_blood"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::multi_language_compiled_apps_combine_on_windows_and_refuse_laser"] }
+
+[capability.cells.zig]
+hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::zig_guide_example_and_mixed_rust_zig_ts_pass_hostless_and_web"] }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::multi_language_compiled_apps_combine_on_android_and_refuse_blood"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::multi_language_compiled_apps_combine_on_windows_and_refuse_laser"] }
+
+[capability.cells.laser]
+hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::laser_guide_example_and_mixed_rust_laser_ts_pass_hostless_and_web"] }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::multi_language_compiled_apps_combine_on_android_and_refuse_blood"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::blood_guide_example_and_mixed_rust_blood_ts_pass_hostless_and_web"] }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.rs::watch_and_widgets_link_and_run_c_cpp_zig_laser_and_blood"] }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::multi_language_compiled_apps_combine_on_linux"] }
+windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::multi_language_compiled_apps_combine_on_windows_and_refuse_laser"] }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules and Rust query crates." }
+macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules and host.macos.store on macOS." }
+ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules and Rust query crates on iOS." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside modules on watchOS." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin lane verifies app.kt beside modules and Rust query crates in hostless exact test." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside native modules and Rust query crates on Android." }
+web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside web modules app-sources." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "data_actor"
+name = "Data actor beside app code"
+summary = "Run a TypeScript dataActor in app.ts beside compiled app code, including direct exact:app calls and session-reset cleanup."
+grant = "none"
+suite = false
+
+[[capability.limit]]
+name = "Host support for dataActor"
+reason = "dataActor is supported on hostless exact test, macOS, iOS, and the web; Android, Linux, Windows, and watchOS do not offer dataActor for any language."
+
+[capability.cells.ts]
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_data_actor_in_app_ts_beside_app_rs_and_direct_functions"] }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::macos_builds_and_runs_app_rs_with_collections_data_actor_delivery_and_store"] }
+ios = { status = "works", tests = ["apple/tool/tests/http_carrier.rs::actor_reads_before_eof_and_cancels_a_silent_response"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts or dataActor." }
+android = { status = "refused", sentence = "Android does not support dataActor." }
+web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome"] }
+linux = { status = "refused", sentence = "Linux does not support dataActor." }
+windows = { status = "refused", sentence = "Windows does not support dataActor." }
+
+[capability.cells.rust]
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_data_actor_in_app_ts_beside_app_rs_and_direct_functions"] }
+macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::macos_builds_and_runs_app_rs_with_collections_data_actor_delivery_and_store"] }
+ios = { status = "works", tests = ["apple/tool/tests/app_code_combine.rs::ios_simulator_combines_app_rs_with_collections_background_data_actor_delivery_and_worlds"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
+android = { status = "refused", sentence = "Android does not support dataActor." }
+web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes", "web/tests/app-code-browser.test.mjs::app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome"] }
+linux = { status = "refused", sentence = "Linux does not support dataActor." }
+windows = { status = "refused", sentence = "Windows does not support dataActor." }
+
+[capability.cells.c]
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_data_actor_in_app_ts_beside_app_rs_and_direct_functions"] }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::app_rs_combines_with_store_and_delivery_and_refuses_store_overlap"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::check_ios_allows_combined_features_and_checks_source_ownership"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
+android = { status = "refused", sentence = "Android does not support dataActor." }
+web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes"] }
+linux = { status = "refused", sentence = "Linux does not support dataActor." }
+windows = { status = "refused", sentence = "Windows does not support dataActor." }
+
+[capability.cells.cpp]
+hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::hostless_data_actor_in_app_ts_beside_multi_language_compiled_apps"] }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
+android = { status = "refused", sentence = "Android does not support dataActor." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "refused", sentence = "Linux does not support dataActor." }
+windows = { status = "refused", sentence = "Windows does not support dataActor." }
+
+[capability.cells.zig]
+hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::hostless_data_actor_in_app_ts_beside_multi_language_compiled_apps"] }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
+android = { status = "refused", sentence = "Android does not support dataActor." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "refused", sentence = "Linux does not support dataActor." }
+windows = { status = "refused", sentence = "Windows does not support dataActor." }
+
+[capability.cells.laser]
+hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::hostless_data_actor_in_app_ts_beside_multi_language_compiled_apps"] }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
+android = { status = "refused", sentence = "Android does not support dataActor." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "refused", sentence = "Linux does not support dataActor." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::hostless_data_actor_in_app_ts_beside_multi_language_compiled_apps"] }
+macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::multi_language_compiled_apps_combine_and_name_owning_file_on_overlap"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "refused", sentence = "Linux does not support dataActor." }
+windows = { status = "refused", sentence = "Windows does not support dataActor." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside dataActor in app.ts." }
+macos = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside dataActor in app.ts on macOS." }
+ios = { status = "gap", date = "2026-12-30", reason = "Swift lane verifies app.swift beside dataActor in app.ts on iOS." }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin lane verifies app.kt beside dataActor in app.ts in hostless exact test." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+android = { status = "refused", sentence = "Android does not support dataActor." }
+web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside dataActor in app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "build_render"
+name = "Build-time web rendering"
+summary = "Evaluate pure compiled app code sources natively for render=build and web.url_states pages while keeping impure sources live on render=client routes."
+grant = "none"
+suite = false
+
+[[capability.limit]]
+name = "Purity on build-time routes"
+reason = "Build-time HTML rendering requires deterministic pure sources with no HTTP, clock, or cross-call state; impure sources run on render=client routes."
+
+[capability.cells.ts]
+hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+macos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+ios = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes"] }
+linux = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+windows = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+
+[capability.cells.rust]
+hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+macos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+ios = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes", "web/tests/app-code-browser.test.mjs::app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome"] }
+linux = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+windows = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+
+[capability.cells.c]
+hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+macos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+ios = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+web = { status = "works", tests = ["web/src/app_data_code_tests.rs::combines_app_rs_with_delivery_data_actor_modules_canvas_and_mixed_build_routes"] }
+linux = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+windows = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+
+[capability.cells.cpp]
+hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+macos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+ios = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+windows = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+
+[capability.cells.zig]
+hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+macos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+ios = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+windows = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+
+[capability.cells.laser]
+hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+macos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+ios = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+macos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+ios = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+windows = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+
+[capability.cells.swift]
+hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+macos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+ios = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane adds native build-time evaluation for app.kt on render=build web pages." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }

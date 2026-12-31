@@ -332,6 +332,20 @@ component App:
             button "Add" press=add
 ```
 
+To show a verb beside a symbol in the bottom toolbar on iPhone and iPad, put both an image and text in a button that performs an immediate action. A button with a menu keeps the symbol alone. For an icon alone, give the button an `aria-label` and omit the text. Here Archive changes to Unarchive while Delete stays icon-only.
+
+```text
+row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+  button press=archive disabled=saving:
+    image "symbol:sf/archivebox" aria-hidden=true
+    text (archived ? "Unarchive" : "Archive")
+  view flex=1
+  button press=remove aria-label="Delete":
+    image "symbol:delete" aria-hidden=true
+```
+
+VoiceOver and the overflow menu use the button’s `aria-label` if present and its text otherwise.
+
 On iOS 26 and later, an iPhone shows search as a field or a button to fit the width. The other actions leave while a person searches and return on Cancel. On iPad, inside a tab and on earlier versions, the search field is in the navigation bar and the buttons stay at the bottom.
 
 To keep Search as a magnifying glass even when a field would fit, add `searchBarPlacement="button"` to the search input in the iOS entry. On iOS 26 and later, tapping the button opens the field. Rotating the phone keeps the search open. Cancel brings back the button, Filter and Add. Earlier versions use automatic placement. Omit the attribute on macOS, where the bottom row stays in the page and the window toolbar manages its own search field.

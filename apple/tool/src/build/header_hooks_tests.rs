@@ -281,3 +281,55 @@ component App:
         assert_eq!(controls.select, linked, "{choice}");
     }
 }
+
+#[test]
+fn bottom_action_links_prominence_without_a_header() {
+    let (hooks, linked) = bottom_action_hooks(PROMINENT, r#"image "symbol:sf/archivebox""#);
+    let mut links = String::new();
+    hooks.emit(&mut links);
+    assert!(links.contains("ButtonFaceOverride.borderedProminent"));
+    assert!(linked);
+}
+
+const PROMINENT: &str = r#" buttonStyle="bordered-prominent""#;
+
+#[test]
+fn bottom_action_links_skip_raster_images() {
+    assert!(!bottom_action_hooks("", r#"image "assets/card.png" aria-hidden=true"#).1);
+}
+
+#[test]
+fn bottom_action_links_skip_spinners() {
+    assert!(!bottom_action_hooks(PROMINENT, r#"progress aria-label="Saving""#).1);
+}
+
+fn bottom_action_hooks(style: &str, source: &str) -> (SwiftHooks, bool) {
+    use crate::selection;
+    let plan = contract::compile(&format!(
+        r#"routes nav:
+  home "/"
+component App:
+  state saved = false
+  action archive:
+    saved = true
+  view:
+    main navigationBack="back":
+      row role="toolbar" toolbarPlacement="bottom":
+        button press=archive{style}:
+          {source}
+          text "Archive"
+"#
+    ))
+    .unwrap();
+    let mut hooks = SwiftHooks {
+        button: selection::native(&plan, "Button"),
+        native_hints: true,
+        ..Default::default()
+    };
+    let mut sources = Vec::new();
+    hooks.select_chrome_extras(true, &plan, false, &mut sources);
+    (
+        hooks,
+        sources.iter().any(|p| p.ends_with("BottomAction.swift")),
+    )
+}

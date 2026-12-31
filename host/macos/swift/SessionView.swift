@@ -418,6 +418,7 @@ final class SessionView: SessionViewBase {
     attachRangeReader(self, raw)
     enableAppListPlacement(self, raw)
     updateWindowTextScale()
+    guard startMacCalls(self, planData) else { return }
     viewport.start(self, raw)
     if viewport.opening { resizeViewport(raw) } else { finishBoot(raw) }
   }

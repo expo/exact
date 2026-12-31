@@ -168,7 +168,7 @@ fn writing_tools_belong_to_apple_editors() {
 }
 
 #[test]
-fn markdown_commands_need_a_host_with_an_editor() {
+fn every_host_takes_markdown_commands_for_its_editor() {
     let source = br#"component App:
   state body = "top\n\nbottom"
   action up:
@@ -184,12 +184,7 @@ fn markdown_commands_need_a_host_with_an_editor() {
     let files = [("app.contract", &source[..])];
     for host in ["ios", "macos", "linux", "android", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
-        if host == "windows" {
-            let named = |f: &exact_diag::Diagnostic| f.message.contains("command `format`");
-            assert!(out.findings.iter().any(named), "{:?}", out.findings);
-        } else {
-            assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
-        }
+        assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
     }
     // Android links the editor of a Markdown field only for an app that has one.
     let plain = String::from_utf8_lossy(source).replace(r#" markup="markdown""#, "");

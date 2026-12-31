@@ -38,6 +38,9 @@ pub fn in_state_block(name: &str) -> bool {
 /// Host support shared by the text and JSON vocabulary entries.
 pub fn host_note(name: &str) -> Option<&'static str> {
     match name {
+        "margin-inline" => Some(
+            r#"Write `margin-inline="-exact-card"` directly on a section header or footer in an `inset-grouped` or `grouped` list to measure padding from the card edges. Horizontal padding then defaults to zero."#,
+        ),
         "-exact-defer-system-gestures" => Some(
             "iOS only. The active controller asks the system to defer gestures on these edges. Use `none` to cancel an ancestor's request.",
         ),
