@@ -352,23 +352,24 @@ fn surface_palette(mac: bool, (enabled, platform): (bool, bool), scopes: bool) -
         "let scheme: Bool? = nil"
     };
     let local = if scopes {
-        r#"if role == .max && accent == nil { return .max }
-    let rgba = accent.flatMap { row -> UInt64? in
+        r#"let rgba = accent.flatMap { row -> UInt64? in
       guard row.accent == SceneScopeAccent.rgba.rawValue else { return nil }
       return UInt64(dark ? row.dark : row.light)
     }"#
     } else {
-        "if role == .max { return .max }\n    let rgba: UInt64? = nil"
+        "let rgba: UInt64? = nil"
     };
     let (appearance, native, tint, resolve) = if mac {
         (
             r#"var drawing = macViewAppearance(view)
     if let scheme, macAppearanceIsDark(drawing) != scheme {
-      let high = drawing.name == .accessibilityHighContrastAqua
-        || drawing.name == .accessibilityHighContrastDarkAqua
-      let light: NSAppearance.Name = high ? .accessibilityHighContrastAqua : .aqua
-      let dark: NSAppearance.Name = high ? .accessibilityHighContrastDarkAqua : .darkAqua
-      drawing = NSAppearance(named: scheme ? dark : light)!
+      // AppKit applies Increase Contrast to the base appearance of each family.
+      let family = drawing.bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark])
+      if family == .vibrantLight || family == .vibrantDark {
+        drawing = NSAppearance(named: scheme ? .vibrantDark : .vibrantLight)!
+      } else {
+        drawing = NSAppearance(named: scheme ? .darkAqua : .aqua)!
+      }
     }
     let dark = macAppearanceIsDark(drawing)"#,
             "NSColor",
@@ -398,7 +399,12 @@ fn surface_palette(mac: bool, (enabled, platform): (bool, bool), scopes: bool) -
       channels.count == 4 else { return .max }"#,
         )
     };
-    let mut out = format!(
+    let mut out = String::new();
+    if platform {
+        let classes = exact_forma::apple_class_colours(mac).collect::<Vec<_>>();
+        writeln!(out, "private static let surfaceClassColours = {classes:?}").unwrap();
+    }
+    out += &format!(
         r#"{signature} {{
     {scope}
     {appearance}
@@ -406,21 +412,29 @@ fn surface_palette(mac: bool, (enabled, platform): (bool, bool), scopes: bool) -
     {local}
     let colour: {native}
     switch role {{
+    case .max: return rgba ?? .max
 "#
     );
     if platform {
-        let classes = exact_forma::apple_class_colours(mac).collect::<Vec<_>>();
         let asset = if mac {
             "NSColor(named: NSColor.Name(asset))"
         } else {
             "UIColor(named: asset, in: nil, compatibleWith: traits)"
         };
-        let tint = if mac {
-            ""
+        let named_tint = if mac {
+            String::new()
         } else {
-            r#"} else if name == "tintColor" {
-        colour = view.tintColor
+            let source = if scopes {
+                format!("accent == nil ? view.tintColor : ({tint})")
+            } else {
+                "view.tintColor".to_owned()
+            };
+            format!(
+                r#"}} else if name == "tintColor" {{
+        if let rgba {{ return rgba }}
+        colour = {source}
       "#
+            )
         };
         write!(
             out,
@@ -431,8 +445,8 @@ fn surface_palette(mac: bool, (enabled, platform): (bool, bool), scopes: bool) -
         let asset = String(name.dropFirst(6))
         guard let found = {asset} else {{ return .max }}
         colour = found
-      {tint}}} else {{
-        guard {classes:?}.contains(name) else {{ return .max }}
+      {named_tint}}} else {{
+        guard Self.surfaceClassColours.contains(name) else {{ return .max }}
         let selector = NSSelectorFromString(name)
         guard {native}.responds(to: selector),
           let found = {native}.perform(selector)?.takeUnretainedValue() as? {native}
@@ -443,13 +457,13 @@ fn surface_palette(mac: bool, (enabled, platform): (bool, bool), scopes: bool) -
         )
         .unwrap();
     }
-    let mut tinted = String::from(".max");
+    let mut tinted = Vec::new();
     for (index, role) in exact_schema::COLOR_ROLES.iter().enumerate() {
         let property = if mac { role.macos } else { role.ios };
         let value = match property {
             "@fallback" => continue,
             "@tint" => {
-                write!(tinted, ", {}", index + 1).unwrap();
+                tinted.push((index + 1).to_string());
                 continue;
             }
             "@tint/0.2" => {
@@ -465,6 +479,7 @@ fn surface_palette(mac: bool, (enabled, platform): (bool, bool), scopes: bool) -
         };
         writeln!(out, "    case {}: colour = {value}", index + 1).unwrap();
     }
+    let tinted = tinted.join(", ");
     out + &format!(
         r#"    case {tinted}:
       if let rgba {{ return rgba }}

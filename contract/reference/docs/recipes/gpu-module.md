@@ -481,9 +481,11 @@ For example, if you write `ios systemTelColor`, `exact check` suggests `systemTe
 Your app supplies the assets you name with `named:`.
 
 On iOS the line takes UIKit’s teal and the dot takes the view’s tint. On macOS they take
-AppKit’s mint and the system accent. A local `accent-color` still takes precedence for
-`AccentColor`. The canvas reads the colours again when the appearance, contrast or accent
-changes. On the web the line takes `CanvasText`.
+AppKit’s mint and the system accent. The nearest `accent-color` sets the dot. An inner
+`accent-color="auto"` restores the design’s `AccentColor`. On iOS, a token that names
+`tintColor` follows the local accent in the canvas’s colour scheme. With `auto` it takes
+the window’s tint. The canvas reads the colours again when the appearance, contrast or
+accent changes. On the web the line takes `CanvasText`.
 
 Android, Linux and Windows use the last argument. So do iOS and macOS if the token omits
 that platform or the named asset is missing. A native box or text still takes the last

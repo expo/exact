@@ -373,10 +373,15 @@ fn a_record_keeps_a_name_with_a_space_whole() {
 }
 
 #[cfg(target_os = "macos")]
+#[path = "../../tests/fixtures/surface_asset.rs"]
+mod surface_asset;
+
+#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "boots an iOS Simulator and runs the generated surface hooks"]
 fn surface_tint_and_appearance() {
     let dir = scratch("surface-colour");
+    surface_asset::compile(dir.path(), "iphonesimulator", "17.0");
     let sim = crate::simulator::Simulator::fresh_named("d2a-surface-colour-rest").unwrap();
     let source = include_str!("../../tests/SurfaceColour.swift")
         .replace("// Palette", &surface_palette(false, (true, true), true));
@@ -457,6 +462,7 @@ theme
             assert_eq!(enabled, expected, "{host} {token}");
             let swift = surface_palette(host == "macos", (true, enabled), false);
             assert_eq!(swift.contains("NSSelectorFromString"), expected);
+            assert_eq!(swift.contains("static let surfaceClassColours"), expected);
         }
     }
 }
