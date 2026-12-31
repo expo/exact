@@ -27,6 +27,7 @@ fn boot() -> Display {
 
 #[path = "window/pointer.rs"]
 mod pointer;
+use pointer::asked;
 
 #[test]
 fn haptic_cues_leave_each_press_free_to_update_the_page() {
@@ -135,7 +136,7 @@ fn seeded_context_request_uses_the_presented_control_without_pressing() {
     app.dispatch(Expose, show).unwrap();
     let at = |n: usize| {
         let r = app.host.presented().unwrap().controls[n].rect;
-        Context(Some((2 * r.x + 12, 2 * r.y + 20)))
+        asked(Some((2 * r.x + 12, 2 * r.y + 20)))
     };
     let (second, disabled) = (at(1), at(2));
     app.dispatch(Stroke("Tab", Held::default(), false), show)
@@ -144,7 +145,7 @@ fn seeded_context_request_uses_the_presented_control_without_pressing() {
     assert_eq!(app.host.text("result").as_deref(), Some("Selected: 2"));
     app.dispatch(disabled, show).unwrap();
     assert_eq!(app.host.text("result").as_deref(), Some("Selected: 2"));
-    app.dispatch(Context(None), show).unwrap();
+    app.dispatch(asked(None), show).unwrap();
     assert_eq!(app.host.text("result").as_deref(), Some("Selected: 1"));
     let stale = app.targets().capture(second);
     app.dispatch(Resize((680, 480), 192), show).unwrap();
@@ -177,7 +178,7 @@ fn seeded_shortcut_uses_the_current_selection_exactly_once() {
     let mut app = Display::boot(contract::compile(source).unwrap(), (640, 480), 96).unwrap();
     let show = |f, _| Ok(f);
     app.dispatch(Expose, show).unwrap();
-    let request = Context(Some((12, 12)));
+    let request = asked(Some((12, 12)));
     app.dispatch(request, show).unwrap();
     let first = app.host.shortcut().unwrap();
     assert_eq!(
@@ -239,14 +240,14 @@ fn a_shortcut_runs_the_closest_action_and_opens_the_closest_menu() {
     let show = |f, _| Ok(f);
     app.dispatch(Expose, show).unwrap();
     for (y, target) in [(12, "own"), (52, "row"), (92, "row"), (132, "outside")] {
-        app.dispatch(Context(Some((12, y))), show).unwrap();
+        app.dispatch(asked(Some((12, y))), show).unwrap();
         let menu = app.host.shortcut().unwrap();
         assert_eq!(menu.actions, [(format!("Save {target}"), true)]);
     }
     // The menu key opens the menu of the column at the control with focus.
     app.dispatch(Stroke("Tab", Held::default(), false), show)
         .unwrap();
-    app.dispatch(Context(None), show).unwrap();
+    app.dispatch(asked(None), show).unwrap();
     let focus = app.host.presented().unwrap().controls[0].node;
     assert_eq!(app.host.shortcut().unwrap().anchor, focus);
 }

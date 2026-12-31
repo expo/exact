@@ -364,10 +364,8 @@ extension SessionView {
       if resnapRoots.isEmpty { motion.apply(self, snapshot, &set, hasSurfaces ? nil : grid) }
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
-      let presented = withMeters(
-        withLanguages(
-          withLineInks(withImageArrivals(revision.presented, revision), revision), revision),
-        revision)
+      let images = withImageArrivals(withPlatformPaint(revision.presented, revision), revision)
+      let presented = withMeters(withLanguages(withLineInks(images, revision), revision), revision)
       if !placementOnly.isEmpty {
         // A different ancestor can change link ink or accessibility without a label edit.
         if newScale || !resnapRoots.isEmpty || !inertRoots.isEmpty || !accessibilityRoots.isEmpty
@@ -1196,8 +1194,9 @@ extension SessionView {
       let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
       let clampInfo = snapshotTextStyleExtra(ts ?? .init())
       let font = fonts.textFont(self, snapshot, id, ts, clampInfo)
-      var ink = snapshot.textInk(id, link: linkText != nil)
-      var paint: ExactScenePaint? = snapshot.row(id, .paint)
+      var ink =
+        platformPair(self, snapshot, id, true) ?? snapshot.textInk(id, link: linkText != nil)
+      var paint = platformFill(self, snapshot, id, snapshot.row(id, .paint))
       sidebarLists.countColours(self, snapshot, id, &ink, &paint)
       let rawText = snapshot.text(id)
       let runs =
@@ -1247,7 +1246,7 @@ extension SessionView {
       NativeGradient.configure(box, snapshot, id)
       box.backgroundTransition.configure(snapshot, node, still: skipsTransitions(self))
       bindMotionFill(self, node.node, box.backgroundTransition)
-      let paint: ExactScenePaint? = snapshot.row(id, .paint)
+      let paint = platformFill(self, snapshot, id, snapshot.row(id, .paint))
       box.headerFace = MacHeaderFace()
       configureBoxCommon(box, paint: paint)
       box.listensContextMenu = appContextTarget(snapshot, node)
@@ -1357,6 +1356,7 @@ extension SessionView {
       autoreleasepool {
         guard let view = views[id] else { return }
         if let box = view as? SceneBoxView, !(box is SceneLinkTextView) {
+          refreshPlatformFill(self, snapshot, id, box)
           box.invalidateLayer()
           box.needsDisplay = true
           applyAppBoxShadow(box, id, snapshot, self)

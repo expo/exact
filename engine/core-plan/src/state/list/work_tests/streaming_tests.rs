@@ -1118,6 +1118,32 @@ component Panel:
     assert!(!crate::lists::allows_nearby_images(&plan, region));
 }
 
+/// The compiler shares the calls outside the list and expands the one in the row.
+#[test]
+fn nearby_reads_find_an_image_that_a_component_draws() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Photo(src="https://example.org/a")
+      Photo(src="https://example.org/b")
+      list virtualized=true listStyle="none" estimated-item-height=50 height=200:
+        for i in range(100) key=i:
+          column height=50:
+            Photo(src=`https://example.org/${i}`)
+component Photo(src: string):
+  view:
+    image src alt="" width=20 height=20
+"#,
+    )
+    .unwrap();
+    assert_eq!(plan.component_uses.len(), 2);
+    let list = (plan.regions.iter().enumerate())
+        .find(|(_, r)| r.kind == exact_plan::RegionKind::Each)
+        .unwrap();
+    assert!(crate::lists::allows_nearby_images(&plan, list.0 as u32));
+}
+
 #[test]
 fn front_edits_keep_the_measurements_of_later_sections() {
     let source = DOC

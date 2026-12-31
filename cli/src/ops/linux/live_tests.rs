@@ -299,6 +299,42 @@ fn requests_beside_live_queries_select_the_presenter_the_handoff_and_the_certifi
 }
 
 #[test]
+fn an_app_with_live_queries_keeps_the_pictures_of_its_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    app(dir.path());
+    let root = dir.path().join("app");
+    file(
+        &root,
+        "app.json",
+        r#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"app-logic"}},"host":{"linux":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#,
+    );
+    file(
+        &root,
+        "app.contract",
+        r#"source thumb(token: string) -> Image:
+  url "https://team.example/a"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state userId = "one"
+  resource total = twice(1) as shape number
+  resource cover = thumb("demo")
+  view:
+    column:
+      text total.toString()
+      image cover.src width=8 height=8 alt="A"
+"#,
+    );
+    let (app, plan, _) = super::super::compile(&root, false, None).unwrap();
+    let parts = super::super::parts(&app, &plan);
+    assert!(parts.iter().any(|(part, _)| *part == api::live::READS));
+    assert!(parts.contains(&(api::PICTURES, api::PICTURES_REPAIR)));
+    // One copy at a time holds the store.
+    assert!(super::super::keeps(&app, &plan));
+    reopen(&root, app, &plan);
+}
+
+#[test]
 fn linux_live_queries_keep_local_pictures_and_the_clock_with_or_without_clipboard() {
     let dir = tempfile::tempdir().unwrap();
     app(dir.path());

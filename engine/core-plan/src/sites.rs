@@ -90,6 +90,7 @@ pub(super) fn svg_part(n: &NodesRow) -> bool {
 }
 
 /// An element inside an `svg`, a definition included.
+#[cfg(not(exact_core_no_std))]
 pub(super) fn in_svg(n: &NodesRow) -> bool {
     NodeType::from_wire(n.node_type).is_some_and(|ty| ty != NodeType::Svg && ty.svg_tag().is_some())
 }

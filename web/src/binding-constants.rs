@@ -192,8 +192,12 @@ pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
                     if slot.persist || chosen || written {
                         return false;
                     }
-                    // A state with an owner begins whenever its owner mounts.
-                    pending.push((slot.init, slot.owner, start || slot.owner.is_none()));
+                    // Any other state begins whenever its owner mounts.
+                    pending.push((
+                        slot.init,
+                        slot.owner,
+                        start || begins_once(plan, slot.owner),
+                    ));
                 }
                 LoadDerive => match plan.component_prop(id as u32) {
                     Some((def, prop)) => {
@@ -218,6 +222,17 @@ pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
         }
     }
     true
+}
+
+/// Whether what `arm` owns begins once, with the page. The body of a shared component does when
+/// each of its uses does.
+fn begins_once(plan: &Plan, arm: Option<ArmsId>) -> bool {
+    let Some(arm) = arm else { return true };
+    let mut defs = plan.component_defs.iter();
+    defs.position(|def| def.arm == arm).is_some_and(|def| {
+        let mut uses = plan.component_uses.iter();
+        uses.all(|site| site.def.0 as usize != def || begins_once(plan, plan.caller_arm(site)))
+    })
 }
 
 /// Whether an instruction with this first operand gives the same value for the same operands.

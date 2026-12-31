@@ -121,6 +121,7 @@ pub(super) const VIDEO: &[PropId] = {
         Playsinline,
         Poster,
         VideoStart,
+        VideoCuts,
         Autoplay,
         Loop,
         StartTime,
@@ -175,6 +176,7 @@ pub(super) const EVENTS: &[EventKind] = {
         Pointermove,
         Pointerup,
         Pointercancel,
+        Contextmenu,
         Pan,
         Panrelease,
         Pancancel,
@@ -199,6 +201,7 @@ pub(super) const POINTER: &[EventKind] = &[
     EventKind::Pointermove,
     EventKind::Pointerup,
     EventKind::Pointercancel,
+    EventKind::Contextmenu,
 ];
 
 /// The `scrollIntoView` that names a row by its key.
@@ -305,4 +308,5 @@ pub(super) const STANDARD: &[&str] = &[
     "drags with pan",
     "toggle on a popover",
     "web pages that ask the app before each step",
+    "web pages whose step waits for the app",
 ];

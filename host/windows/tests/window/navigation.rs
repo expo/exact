@@ -212,7 +212,7 @@ component App:
     let show = |f, _| Ok(f);
     display.dispatch(Expose, show).unwrap();
     for chosen in ["Chosen home", "Chosen item"] {
-        display.dispatch(Context(Some((12, 12))), show).unwrap();
+        display.dispatch(asked(Some((12, 12))), show).unwrap();
         let menu = display.host.shortcut().expect(chosen);
         display.host.invoke_shortcut(&menu, 0).unwrap();
         assert_eq!(display.host.text("chosen").as_deref(), Some(chosen));

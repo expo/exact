@@ -113,8 +113,12 @@ pub trait Shows: Windows + Sized + 'static {
         door: &AccountDoor<'static, B, D, Self>,
         id: u64,
     ) -> u64;
-    #[cfg(feature = "account-actor")]
+    #[cfg(any(feature = "account-actor", feature = "account-modules"))]
     fn window(asked: &Self::Asked) -> u64;
+
+    /// The window that shows `mount`, as [`Self::window`] names it; 0 for none.
+    #[cfg(feature = "account-modules")]
+    fn showing(mounts: &Self::Mounts, mount: u64) -> u64;
 
     fn asked(capability: &DoorCapability) -> Self::Asked;
 
@@ -145,7 +149,7 @@ impl Shows for One {
     type Asked = Ticket;
     #[cfg(feature = "app-sources")]
     type Workers<T: 'static> = Option<T>;
-    #[cfg(feature = "account-actor")]
+    #[cfg(any(feature = "account-actor", feature = "account-modules"))]
     fn window(_: &Ticket) -> u64 {
         0
     }
@@ -165,6 +169,11 @@ impl Shows for One {
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<AccountDoor<'static, B, D>, String> {
         AccountDoor::launch_in(config, product, store, directories, wake)
+    }
+
+    #[cfg(feature = "account-modules")]
+    fn showing(_: &Mount, _: u64) -> u64 {
+        0
     }
 
     fn asked(capability: &DoorCapability) -> Ticket {
@@ -219,6 +228,12 @@ impl Mounts {
         self.windows.keys().copied().collect()
     }
 
+    fn showing(&self, mount: u64) -> Option<u64> {
+        let mut windows = self.windows.iter();
+        let (&id, _) = windows.find(|(_, (_, shown))| mount != 0 && shown.id == mount)?;
+        Some(id)
+    }
+
     pub(crate) fn mount(&self, id: u64) -> u64 {
         self.windows.get(&id).map_or(0, |(_, mount)| mount.id)
     }
@@ -229,7 +244,7 @@ impl Shows for Many {
     type Asked = (u64, Ticket);
     #[cfg(feature = "app-sources")]
     type Workers<T: 'static> = BTreeMap<u64, T>;
-    #[cfg(feature = "account-actor")]
+    #[cfg(any(feature = "account-actor", feature = "account-modules"))]
     fn window(asked: &Self::Asked) -> u64 {
         asked.0
     }
@@ -260,6 +275,11 @@ impl Shows for Many {
         for (&id, (url, _)) in &mounts.windows {
             door.open_window(id, url);
         }
+    }
+
+    #[cfg(feature = "account-modules")]
+    fn showing(mounts: &Mounts, mount: u64) -> u64 {
+        mounts.showing(mount).unwrap_or_default()
     }
 
     fn asked(capability: &DoorCapability) -> (u64, Ticket) {
@@ -308,8 +328,6 @@ impl Shows for Many {
         mounts: &Mounts,
         mount: u64,
     ) -> Option<&'a mut AccountEngine> {
-        let mut windows = mounts.windows.iter();
-        let (&id, _) = windows.find(|(_, (_, shown))| mount != 0 && shown.id == mount)?;
-        door.window_mut(id)
+        door.window_mut(mounts.showing(mount)?)
     }
 }
