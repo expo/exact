@@ -1,6 +1,7 @@
 //! One view: the scene it is given, and what is drawn of it.
 use crate::{
     bitmap::Bitmap,
+    colours,
     fields::Fields,
     letters::{Drawn, Font},
     pace::Due,
@@ -12,9 +13,9 @@ use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part, Read};
 use exact_scene::{KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
-    Again, Bytes, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
+    Again, Bytes, Colours, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
     QuickMap, QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Vectors, Whole, Workers, again,
-    lower_rest,
+    in_scene, lower_rest,
 };
 use exact_vector::shapes;
 use std::{
@@ -139,6 +140,8 @@ pub struct View {
     scene: Snapshot,
     /// What a thread has read of this scene for the page, if no box in it moves.
     first: Option<Read>,
+    /// The host's palette, if the app has a colour of it.
+    palette: Option<colours::Words>,
     vectors: Vectors,
     pictures: Pictures,
     texts: Texts,
@@ -193,6 +196,7 @@ impl View {
         Ok(Self {
             scene: Snapshot::default(),
             first: None,
+            palette: None,
             vectors: Vectors::default(),
             pictures: Pictures::default(),
             texts: Texts::default(),
@@ -358,6 +362,12 @@ impl View {
             self.first = None;
             self.changed();
         }
+    }
+
+    /// Gives the palette that the platform's colours are from.
+    pub fn colours(&mut self, palette: Option<colours::Words>) {
+        self.palette = palette;
+        self.again();
     }
 
     /// Gives the app's vector drawings, as the build encodes them for Android.
@@ -1007,19 +1017,20 @@ impl View {
                 (paint.background_light, paint.background_dark) = (fill, fill);
             }
         }
-        let (page, refused) = lower_rest(
-            &display,
-            &clippers,
-            pictures,
-            vectors,
-            Manner {
+        let (page, refused) = {
+            let palette = self.palette.as_ref();
+            let platform = |node, role| colours::of(&self.scene, palette, node, role);
+            let (of, all) = in_scene(&self.scene, platform);
+            let manner = Manner {
                 scheme: look.scheme,
                 scale: look.scale,
                 by: look.by,
                 looks: &[],
-                role: &|_| None,
-            },
-        );
+                lines: &[],
+                colours: Colours { of: &of, all },
+            };
+            lower_rest(&display, &clippers, pictures, vectors, manner)
+        };
         refused.into_iter().for_each(|why| self.say(why));
         if look.fields {
             self.fields.place(node, &page.images);

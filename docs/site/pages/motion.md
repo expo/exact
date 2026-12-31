@@ -64,7 +64,7 @@ component Card:
 - On Android, name each property to animate. The last entry for each name wins. The change in `transition="opacity 1s, opacity 0s"` is immediate. `exact check android` refuses a transition of `visibility` that takes time or starts after a delay. For example, `transition="all 200ms"` fails even on a plain box. Appending `visibility 0s` still leaves `all` in the list, so Android cannot play the other transitions. For a slide, use `transition="translate 200ms"`.
 - Android also refuses `opacity` transitions on a box with a `gesture`. On a photo moved by `transformDragFor`, it refuses `opacity` and `rotate` transitions, and `translate` transitions that use percentages. For a `translate` transition beside `transform-origin`, the box needs a [`transform` list](#play-a-sequence-with-keyframes) at rest or in every choice of `animation`.
 - Linux draws a moving box where it is, and a press lands on it there. A `transform` list that leaves the box no area, such as `scaleX(0)`, hides it. `exact check linux` refuses `scale` in a `:hover`, `:active` or `:focus-visible` block of a box with a `transform` list, keyframes of `transform` or a `transform-origin`: put them on a box around that one. `exact check linux` refuses a transition of any other property by name, and a `rotate` about another axis than z. A `color` moves on the `text` itself, in a `transition` or in `keyframes`: a text that only inherits a changing color changes at once. A text inside it with a `color` of its own keeps that color. The check also refuses motion on a popover, except [its `visibility`](#hide-a-panel-after-it-has-closed), and on a sticky box, a row that a drag reorders, an `svg` and its shapes, text inside a paragraph and a box with a `gesture`: put it on a box inside or around that one. A `dialog` itself plays only `opacity`, from a `transition` or from the keyframes of its `animation`, which start each time it opens. It blocks the page from the first frame of the fade. Put other motion on a box inside the dialog.
-- On Linux, an app with a device-local collection can move rows and other boxes unless it also uses `app.ts`. For an app with live Rust queries, [install its presenter with `query-motion`](rust-data.md#live-queries). Combining a collection with `app.ts` rules out both motion and `visibility`. So do drag and drop, an account, Rust packages, live activities, build facts, signed updates, server regions and games. The same applies to an app that calls `copyText` or uses a package such as `@exact/notifications` or `@exact/clipboard`, and to one whose translated text, `exactTime()` or `time` element makes the check report build facts. To hide an element in such an app, put it under an `if`. `exact check linux` names the part that prevents it. The window of a collection takes no gesture.
+- On Linux, an app with a device-local collection can move rows and other boxes unless it also uses `app.ts`. For an app with live Rust queries, [install its presenter with `query-motion`](rust-data.md#live-queries). Combining a collection with `app.ts` rules out both motion and `visibility`. So do drag and drop, an account, Rust packages, live activities, build facts, signed updates, server regions and games. The same applies to an app that calls `copyText` or uses a package such as `@exact/notifications` or `@exact/clipboard`, and to one whose translated text, `exactTime()` or `time` element makes the check report build facts. To hide an element in such an app, put it under an `if`. `exact check linux` names the part that prevents it. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), which takes no collection, an app plays motion and `visibility` with any other part that the check accepts. The window of a collection takes no gesture.
 
 This awning hangs from its top edge. Halfway through the change, the box has a shear of −1.5° and a vertical scale of 1.03. Press Swing again at that point and the awning returns to rest in 150 ms.
 
@@ -378,7 +378,7 @@ component App:
 - On Android, keep text fields, `select` menus, checkboxes, switches, sliders, date and time pickers (including `datetime-local`), file inputs, native views, videos and iframes outside a box that animates a `transform` list. Even one choice of `animation` that moves them this way fails `exact check android` (`host.android.animation.transform`). A `button` or `progress` can be inside. If you omit the first or last stop, the list starts or ends at the box’s resting `transform`.
 - On Android, `rotate` and `scale` keyframes share the list's `transform-origin` when the box has a list at rest or in every choice of `animation`. You can also animate `translate` on that box. A choice of `"none"` supplies no list, and neither does a `transform` that Exact splits into individual properties. Without a list to carry the origin, use `transform-origin` for `scale` alone. Put `rotate` or `translate` keyframes and `translate` transitions on a surrounding box.
 - On iOS, `animation="spinStep 900ms steps(9) infinite"` with `from rotate=0` and `to rotate=360` holds each angle for 100 ms. It starts at 0°, jumps to 40° at 100 ms and starts over at 900 ms. The default is `jump-end` (`end`). Use `jump-start` (`start`) for a jump at the beginning, `jump-both` for both ends or `jump-none` for neither. Native keyframes take 1 to 1,024 steps, with at least 2 for `jump-none`.
-- A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host. On iOS and the web, give each row [a start time](#start-with-a-sound) instead.
+- A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host. On iOS, Android and the web, give each row [a start time](#start-with-a-sound) instead.
 - Android plays `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks. A `light-dark()` colour follows the scheme of its box, also while it plays. A box that a `gesture` or `transformDragFor` moves plays no `animation`, and `exact check android` warns at it, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks.
 - macOS plays `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.
@@ -412,7 +412,7 @@ Write a duration, such as `1s`, even though the scroll position sets the pace. W
 
 ### Start with a sound
 
-On iOS and the web, `-exact-animation-start-time` starts the animations of an element at a time of `performanceNow()`, in milliseconds. In this take, each note reaches the line in the middle at its own time:
+On iOS, Android and the web, `-exact-animation-start-time` starts the animations of an element at a time of `performanceNow()`, in milliseconds. In this take, each note reaches the line in the middle at its own time:
 
 ```contract
 type Note = { atMs: number, name: string }
@@ -443,13 +443,13 @@ A note is halfway through its two seconds when it reaches the line, so its anima
 
 - A start in the past begins part way through. A note that mounts late, such as a row that scrolls into view, is where it would have been.
 - A start in the future waits. Until then the note shows its first keyframe with a fill of `both` or `backwards`, and its own style otherwise.
-- A new start plays the animations again from there. With `none`, they start when the element appears. Clearing a start lets a running animation continue. An `animation-delay` counts from the start. Before a start in the future, a negative delay already moves the note on iOS, and on the web the note waits for its start.
+- A new start plays the animations again from there. With `none`, they start when the element appears. Clearing a start lets a running animation continue. An `animation-delay` counts from the start. Before a start in the future, a negative delay already moves the note on iOS and Android, and on the web the note waits for its start.
 - With `animation-play-state="paused"`, a note holds the position it had when it paused or first appeared. It catches up with the clock when it resumes.
 - Loops with the same start stay in step, whenever they appear.
-- The clock of `playSound(at=)` is the same one. For a backing track from the audio module, [convert its start](../../@main/modules/AUTHORING.md#schedule-short-sounds) first.
-- The browser or Core Animation moves the note, so the app does no work for each frame.
-- With Reduce Motion on, iOS finishes the animation at once. On the web, turn it off as [`Progress`](#follow-one-scroller-or-one-element) does.
-- Android, macOS, Linux and Windows refuse it. On the first three, put the element under an `if` that becomes true when its animation should start.
+- The clock of `playSound(at=)` is the same one. For a backing track from the audio module, [convert its start](../../@main/modules/AUTHORING.md#schedule-short-sounds) first. In the keyboard drill, save `takeAt = some(start + shift)` in the `some(start)` arm of `match p.startClockMs` and use `match takeAt` in the view above. On Android and iOS, measure the shift again on resume because the session clock includes sleep and the audio clock does not.
+- The browser, Core Animation or the Android canvas moves the note. The app needs no frame task.
+- With Reduce Motion on iOS or Remove animations on Android, a finite animation finishes at once. On the web, turn it off as [`Progress`](#follow-one-scroller-or-one-element) does.
+- macOS, Linux and Windows refuse it. On macOS and Linux, put the element under an `if` that becomes true when its animation should start.
 
 ### Follow one scroller or one element
 
@@ -580,7 +580,9 @@ What a reader sees:
 | Web | On every side, but only in its nearest scroller. For a row of the table above that is the `list`, which does not scroll sideways. |
 | iOS and macOS | With `top=0`, on a `header` directly in a `section` of a `list` |
 | Linux and Windows | With `top=0`, no other inset and no vertical margin |
-| Android | Never |
+| Android | With `top=0`, no other inset and no vertical margin, on any box except `scroll` or `list` |
+
+On Android a header stays at the top until the bottom of its parent pushes it away. Give the parent enough height for the header to travel. A transform on a parent moves the pinned header with it. A parent with `overflow="hidden"` can still clip the header.
 
 ### Follow a drag
 
@@ -919,7 +921,7 @@ On the web, use a finite `-exact-exit-animation` inside a nested `if`, on a keye
 
 If a parent and child leave together, the browser plays only the outermost exit. A page transition takes precedence over exits on the departing page.
 
-In the browser an inert copy stays at the old position in the same parent, outside the accessibility tree. The parent's clip, rounded corners, opacity, filter, mask, material and transform apply to the copy. Inside a `scroll` or `list`, it scrolls with the content and clips at the edges. If the row returns before the exit finishes, the copy disappears.
+In the browser an inert copy stays at the old position in the same parent, outside the accessibility tree. The parent's clip, rounded corners, opacity, filter, mask, material and transform apply to the copy. Inside a `scroll` or `list`, it scrolls with the content and clips at the edges. If the element returns before the exit finishes, the copy disappears and the element [goes on from there](#bring-an-element-back-during-its-exit).
 
 A parent that clips cuts the copy at its edge. If the parent takes its height from the departing element, it shrinks at once and hides the copy. Give the parent a size of its own, as this card does:
 
@@ -939,6 +941,32 @@ component App:
 ```
 
 For the web, put video, canvas, embedded frames and custom views outside the departing box. A copy cannot show them, so `exact check web` flags the exit with `web.motion-ignored` and the browser removes the element immediately.
+
+### Bring an element back during its exit
+
+On the web, press Toggle twice within two seconds. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way.
+
+```contract
+keyframes appear:
+  from opacity=0 translate="0 24px"
+  to opacity=1 translate="0 0"
+keyframes leave:
+  to opacity=0
+
+component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column padding=16 gap=8:
+      button "Toggle" press=toggle
+      if shown:
+        text "Hint" animation="appear 300ms ease-out both" -exact-exit-animation="leave 2s linear both"
+```
+
+- An entrance that plays once in the normal direction picks up the current opacity, transforms and any other properties the exit animates. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
+- Each property the entrance leaves alone returns with its exit's easing, over the time that animation has played, up to one iteration. A delay counts if the exit holds an explicit first frame during it. Remove `animation` in the example and a hint that faded for one second takes one second to come back.
+- The returning element is new. State inside it, such as typed text, starts again.
 
 ### Close a dialog or a popover on the web
 

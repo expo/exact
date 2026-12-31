@@ -188,6 +188,21 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_place(
     unsafe { up_to(open, revision) }.place(boxes);
 }
 
+/// Gives the palette of the platform's colours, as `ExactDynamicPalette` reads it.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_colours(
+    env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    palette: JIntArray,
+) {
+    let palette = numbers(env, &palette).try_into().ok();
+    unsafe { held(view) }.colours(palette);
+}
+
 /// Gives the app's vector drawings, as `bake-vectors` of `exact-android-tool` writes them.
 ///
 /// # Safety

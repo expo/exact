@@ -607,7 +607,8 @@ for option in \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_set_range_text:--cfg exact_set_range_text" \
     "$has_markdown_field:--cfg exact_markdown_field" \
-    "$has_event_facts:--cfg exact_event_facts" \
+    "$has_pointer_facts:--cfg exact_android_pointer_facts" \
+    "$((has_event_facts | has_pointer_facts)):--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_list_strip:--cfg exact_list_strip" \
@@ -698,6 +699,7 @@ for option in \
     "$has_placement:android_placement" \
     "$has_press_detail:press_detail" \
     "$has_exit_motion:exit_motion" \
+    "$has_animation_start:android_animation_start" \
     "$has_keyframes:android_keyframes" \
     "$has_drag_timelines:android_drag_timelines" \
     "$has_layout_motion:layout_motion" \
@@ -868,6 +870,7 @@ for option in \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_live_updates:activities:Java_exact_android_LiveUpdateNative_*;" \
     "$has_uniform:uniform:Java_exact_android_UniformScenes_*; exact_uniform_font;" \
+    "$((has_uniform * has_colour_roles)):uniform-colours:exact_uniform_colour;" \
     "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
     "$has_frame_counts:frame-counts:Java_exact_android_FrameCountNative_*;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \

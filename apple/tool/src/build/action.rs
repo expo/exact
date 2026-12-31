@@ -25,6 +25,7 @@ pub(super) enum BuildAction<'a> {
         out: &'a Path,
         signer: Box<exact_apple_stamp::stamp::SignBundle>,
     },
+    LinkInteractive(&'a Path),
     LinkSimulatorApp,
     PhoneHost,
     /// Whether it is for this machine alone, after the directory that takes it.
@@ -57,7 +58,10 @@ impl BuildAction<'_> {
     pub(super) fn uses_app_id(&self) -> bool {
         matches!(
             self,
-            Self::LinkPath { .. } | Self::SignPath { .. } | Self::LinkSimulatorApp
+            Self::LinkInteractive(_)
+                | Self::LinkPath { .. }
+                | Self::SignPath { .. }
+                | Self::LinkSimulatorApp
         )
     }
 }

@@ -912,6 +912,7 @@ extension ExactSDKHost: ModuleServiceLifetime {}
       if method == "start" || method == "run" {
         args["cwd"] = NSNull()
         args["env"] = NSNull()
+        args["timeoutMs"] = NSNull()
         if method == "start" && args["input"] == nil { args["input"] = NSNull() }
       }
       let input = try JSONSerialization.data(withJSONObject: args)

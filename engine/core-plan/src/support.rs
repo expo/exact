@@ -177,6 +177,9 @@ pub(crate) fn held_kind(prop: u16) -> Option<K> {
     if prop == crate::vocab::PropId::ConfirmLeave as u16 {
         return Some(K::Bool);
     }
+    if WRITING_SUGGESTIONS && prop == crate::vocab::PropId::WritingTools as u16 {
+        return Some(K::Bool);
+    }
     if WINDOW_REQUESTS && prop == crate::vocab::PropId::Screenbrightness as u16 {
         return Some(K::Float);
     }
@@ -245,6 +248,9 @@ pub(crate) fn lookup_for(
                 crate::vocab::PropId::KeyboardAccessory as u16,
                 K::Str,
             ))
+        }
+        "prop.writingTools" if WRITING_SUGGESTIONS && apple => {
+            Some(Column(crate::vocab::PropId::WritingTools as u16, K::Bool))
         }
         "prop.writingSuggestions" if WRITING_SUGGESTIONS && (apple || windows_fields) => Some(
             Column(crate::vocab::PropId::WritingSuggestions as u16, K::Str),
@@ -377,7 +383,9 @@ pub(crate) fn lookup_for(
         {
             None
         }
-        "style.animation_start_time" if !uikit => None,
+        "style.animation_start_time" if !uikit && host != crate::AdmissionHost::AndroidCanvas => {
+            None
+        }
         "style.scroll_snap_stop" if !apple_canvas => None,
         "style.press_haptic" if !apple => Some(Metadata),
         _ => lookup(key),

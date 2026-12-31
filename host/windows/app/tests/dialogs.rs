@@ -887,3 +887,24 @@ fn effects_changes_repaint_only_an_open_blurred_dialog() {
     click(&mut display, "flat");
     assert_eq!(frames(&mut display), 0);
 }
+
+#[test]
+fn an_alert_button_reports_the_mouse_and_lock_keys() {
+    let source = ALERT.replace("action keep:", "action keep(e: MouseEvent):").replace(
+        r#"chosen = "keep""#,
+        r#"chosen = `${e.pointerType} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`"#,
+    );
+    let mut display = open(&source);
+    click(&mut display, "open");
+    let (x, y) = middle(&display, "keep");
+    let held = Held {
+        locks: exact_core_plan::CAPS_LOCK | exact_core_plan::NUM_LOCK,
+        ..Held::NONE
+    };
+    send(&mut display, Input::MouseDown(x, y, held));
+    send(&mut display, Input::MouseUp(x, y, held));
+    assert_eq!(
+        display.host.text("told").unwrap(),
+        "mouse true true, closed"
+    );
+}

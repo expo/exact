@@ -411,6 +411,98 @@ fn only_local_reads_and_forwarded_mouse_records_project_the_point() {
 }
 
 #[test]
+fn listeners_share_the_event_name_and_attachment() {
+    let mut source = String::from(
+        r#"component App:
+  state picked = ""
+  action pick(name: string):
+    picked = name
+  view:
+    main:
+      for i in range(1) key=i:
+        text picked
+"#,
+    );
+    for i in 0..48 {
+        source.push_str(&format!(
+            "      button \"Row {i}\" press=pick(\"p{i}\") focus=pick(\"f{i}\")\n"
+        ));
+    }
+    let page = document(&app(&source), false);
+    let js = crate::component_factories::component_dom::extract_scripts(&page);
+    for kind in ["click", "focus"] {
+        assert_eq!(js.matches(&format!(r#"["{kind}"]"#)).count(), 1);
+    }
+    assert!(js.contains("\"p47\"") && js.contains("\"f47\""));
+    assert!(!page.contains('\0'));
+}
+
+#[test]
+fn repeated_converters_keep_each_argument_and_its_own_result() {
+    let body = format!(
+        r#"const read=()=>[calls++,label];
+           send(0,"first",[(v=>({{"id":v[0],"title":v[1]}}))(read())]);
+           send(1,"next",[(v=>({{"id":v[0],"title":v[1]}}))(read()),
+                          (v=>({{"id":v[0],"title":label}}))(read()),
+                          (v=>({{"id":v[0],"title":label}}))(read())]);
+           /*{}*/"#,
+        "x".repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES)
+    );
+    let mut functions = ViewFunctions::default();
+    let (params, args, run) =
+        crate::chunk_api::action_call(&body, &["label"], true, Some(&mut functions)).unwrap();
+    let action = functions.declare(&params, &run);
+    functions.share_literals(&mut String::new());
+    let script = functions.take();
+    assert_eq!(script.matches(r#""title":v[1]"#).count(), 1);
+    crate::tests::run_js(&format!(
+        r#"
+        let calls=0,result=[];
+        function send(id,source,records){{
+            if(id===0) records[0].title='changed';
+            result.push(...records);
+        }}
+        {script}
+        for(const label of ['A','B']){action}({args});
+        const titles=['changed','A','A','A','changed','B','B','B'];
+        if(calls!==8 || result.length!==8 || result.some((v,i)=>v.id!==i || v.title!==titles[i]))
+            throw Error(JSON.stringify(result));
+    "#
+    ));
+}
+
+#[test]
+fn a_release_page_writes_the_converter_of_its_records_once() {
+    let mut source = String::from(
+        r#"type Reading = { channel: number, label: string }
+component App:
+  state tick = 0
+  mutation result as shape number
+  action update:
+    if tick == 0:
+      send result = submit(Reading(channel=0, label="Start"))
+"#,
+    );
+    for i in 1..60 {
+        source.push_str(&format!(
+            "    elif tick == {i}:\n      send result = submit(Reading(channel={i}, label=\"Room {i}\"))\n"
+        ));
+    }
+    // Only a page with at least 48 rows or elements shares its literals.
+    source.push_str(
+        "  view:\n    column:\n      button \"Send\" press=update\n      \
+         for i in range(48) key=i:\n        text i.toString()\n",
+    );
+    let app = app(&source);
+    let submit = "type Reading = { channel: number, label: string };\n\
+        export function submit(r: Reading): number { return r.channel; }\n";
+    std::fs::write(app.path().join("app.ts"), submit).unwrap();
+    let page = document(&app, false);
+    assert_eq!(page.matches(r#""label":v[1]"#).count(), 1);
+    assert!(page.contains("Room 59") && !page.contains('\0'));
+}
+
+#[test]
 fn a_shared_action_keeps_its_addresses_beside_deferred_values() {
     let body = format!(
         r#"var $0=routeLocal(7,k).value+1;
@@ -418,7 +510,8 @@ fn a_shared_action_keeps_its_addresses_beside_deferred_values() {
            /*{}*/"#,
         "x".repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES)
     );
-    let (params, args, run) = crate::chunk_api::action_call(&body, &["k", "$$0"], true).unwrap();
+    let (params, args, run) =
+        crate::chunk_api::action_call(&body, &["k", "$$0"], true, None).unwrap();
     crate::tests::run_js(&format!(
         r#"const k='item',$$0=3,writes=[];
 const routeLocal=slot=>({{value:slot}}),finite=(v,label)=>label==='count#1'?v:0;
@@ -585,4 +678,85 @@ fn inline_lists_share_the_builder_and_keep_their_own_keys() {
         if (key(p,3,'c')!==JSON.stringify([[1,'a"b'],[3,'c']])) throw Error("nested key");
         "#
     ));
+}
+
+#[test]
+fn interned_functions_keep_their_component_prefix_and_arguments() {
+    let mut functions = ViewFunctions::with_prefix("card".into());
+    let name = functions.declare("v", "return v");
+    assert_eq!(functions.declare("v", "return v"), name);
+    assert_ne!(functions.declare("v,k", "return v"), name);
+    assert_eq!(functions.take().matches("function jcard").count(), 2);
+}
+
+#[test]
+fn repeated_symbols_share_their_fixed_fields_but_keep_their_labels() {
+    let source = r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Change" press=flip
+      if on:
+        image "symbol:add" alt="First"
+        image "symbol:add" alt="Second"
+"#;
+    let page = document(&app(source), false);
+    let js = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(js.matches("'data-symbol':").count(), 1);
+    assert!(js.contains("First") && js.contains("Second"));
+    assert!(!page.contains('\0'));
+}
+
+#[test]
+fn a_standalone_row_can_leave_its_siblings_out_of_the_frame() {
+    let source = r#"type Screen = { width: number }
+type Shelf = { id: number, rows: number[] }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state count = 3
+  action set(value: number):
+    count = value
+  view:
+    column:
+      text screen.width.toString()
+      for shelf in [Shelf(id=count, rows=range(count))] key=0:
+        for item in shelf.rows key=item:
+          button item.toString() press=set(item)
+"#;
+    let emit = |s: &str| crate::expr_tests::build(s).unwrap();
+    assert!(emit(source).contains("[k,undefined]"));
+    for read in ["shelf.rows.length", "shelf.id"] {
+        let js = emit(&source.replace("set(item)", &format!("set({read})")));
+        assert!(js.contains("[k,v]"), "{read}");
+    }
+    let alias = source
+        .replace("for item in", "let id = shelf.id\n        for item in")
+        .replace("set(item)", "set(id)");
+    assert!(emit(&alias).contains("[k,v]"));
+    let by_key = source.replace("key=item", "key=(item + shelf.id)");
+    assert!(emit(&by_key).contains("[k,v]"));
+    let indexed = source
+        .replace("for shelf in", "for shelf, bin in")
+        .replace("set(item)", "set(item + bin)");
+    assert!(emit(&indexed).contains("[k,[undefined,x]]"));
+}
+
+#[test]
+fn a_symbol_used_once_keeps_its_fields_in_its_own_record() {
+    let source = r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Change" press=flip
+      if on:
+        image "symbol:add" alt="Only"
+"#;
+    let page = document(&app(source), false);
+    let js = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(js.matches("'data-symbol':").count(), 1);
+    assert!(js.contains("attrs:{viewBox:"), "{js}");
 }

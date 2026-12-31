@@ -12,13 +12,45 @@ let uniformDepth = -CGFloat(1 << 34)
 let uniformLinkIsSteady = false
 /// For how many refreshes after a change AppKit still moves what is in a window.
 let uniformSettling = 2
-/// What says that a window shows other colours or pixels, as on another display.
-let uniformDisplayChange: Notification.Name? = NSWindow.didChangeBackingPropertiesNotification
+/// What says that a window shows other colours or pixels, as on another display or with another accent.
+let uniformDisplayChanges = [
+  NSWindow.didChangeBackingPropertiesNotification, NSColor.systemColorsDidChangeNotification,
+]
 
 extension UniformPages {
   /// A Mac app draws whether its windows are covered or not.
   func watch() {}
+
+  /// Has the page drawn with the system's colours as they are now.
+  func readColours() {
+    #if MAC_SYSTEM_BACKGROUNDS || VECTOR_SYSTEM_COLOURS
+      // Its name also says whether the contrast is raised.
+      let appearance = NSApp.effectiveAppearance.name.rawValue
+      guard coloured != appearance else { return }
+      coloured = appearance
+      exact_uniform_colours(view, uniformSystemColour)
+    #endif
+  }
 }
+
+#if MAC_SYSTEM_BACKGROUNDS || VECTOR_SYSTEM_COLOURS
+  private let uniformSystemColour: @convention(c) (UInt32, Bool) -> UInt32 = { role, dark in
+    MainActor.assumeIsolated {
+      var appearance = NSApp.effectiveAppearance
+      if macAppearanceIsDark(appearance) != dark {
+        appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
+      }
+      var rgba: UInt32 = 0
+      appearance.performAsCurrentDrawingAppearance {
+        guard let colour = systemColour(role)?.usingColorSpace(.sRGB) else { return }
+        let opaque = uniformColour(
+          colour.redComponent, colour.greenComponent, colour.blueComponent)
+        rgba = opaque & ~255 | UInt32((colour.alphaComponent * 255).rounded())
+      }
+      return rgba
+    }
+  }
+#endif
 
 @MainActor func uniformIsOpen(_ host: SessionView) -> Bool { !host.retired && host.layer != nil }
 
@@ -28,6 +60,11 @@ extension UniformPages {
 let uniformFont: UniformFont = { session, face, size in
   session.flatMap { macTier2FontRef($0, face, size) }
 }
+
+/// The font of a face in the lines of a text that the renderer draws, for the text's own view.
+@MainActor func drawnMacFont(_ host: SessionView?, _ face: UInt32, _ size: UInt32)
+  -> UnsafeRawPointer?
+{ host.flatMap(UniformPages.of)?.font(face, size) }
 
 @MainActor func uniformLink(_ host: SessionView, _ target: Any, _ step: Selector)
   -> CADisplayLink
@@ -107,10 +144,11 @@ let uniformFont: UniformFont = { session, face, size in
     behind: colour.map { [$0] } ?? [])
 }
 
-/// Puts what the renderer has drawn in a view into pictures of its own, because AppKit's picture of the
-/// view leaves out what a GPU has drawn. Returns what the layers held.
-@MainActor func uniformStill(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)] {
+/// Makes a view ready for AppKit's picture of it: that leaves out what a GPU has drawn, and draws the
+/// layers in a view before all of its subviews. Returns what puts everything back.
+@MainActor func uniformStill(_ host: SessionView, _ view: NSView) -> () -> Void {
   UniformPages.of(host)?.finish()
+  let shades = uniformShades(view)
   var drawn: [(CALayer, Any?)] = []
   var layers = [view.layer].compactMap { $0 }
   while let layer = layers.popLast() {
@@ -122,7 +160,48 @@ let uniformFont: UniformFont = { session, face, size in
     drawn.append((layer, contents))
     layer.contents = uniformImage(contents as! IOSurfaceRef, view.window?.colorSpace?.cgColorSpace)
   }
-  return drawn
+  return {
+    for (layer, contents) in drawn { layer.contents = contents }
+    for shade in shades { shade.close() }
+  }
+}
+
+/// Stands for a layer that is over a subview, for as long as a picture takes.
+private final class UniformShade: NSView {
+  private let shown: CALayer, under: CALayer
+  override var isFlipped: Bool { true }
+
+  init(_ shown: CALayer, over subview: NSView, _ under: CALayer, in view: NSView) {
+    (self.shown, self.under) = (shown, under)
+    super.init(frame: view.bounds)
+    wantsLayer = true
+    view.addSubview(self, positioned: .above, relativeTo: subview)
+    layer?.zPosition = shown.zPosition
+    layer?.addSublayer(shown)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  func close() {
+    superview?.layer?.insertSublayer(shown, above: under)
+    removeFromSuperview()
+  }
+}
+
+@MainActor private func uniformShades(_ view: NSView) -> [UniformShade] {
+  var shades = view.subviews.flatMap(uniformShades)
+  var last: NSView?
+  var under: CALayer?
+  for layer in view.layer?.sublayers ?? [] {
+    if let owner = view.subviews.first(where: { $0.layer === layer }) {
+      last = owner
+    } else if let subview = last, let under, layer.delegate == nil {
+      shades.append(UniformShade(layer, over: subview, under, in: view))
+      last = shades.last
+    }
+    under = layer
+  }
+  return shades
 }
 
 /// `window` has the colours of a surface that does not say its own.

@@ -1065,9 +1065,9 @@ final class SessionView: SessionViewBase {
         content.layer?.backgroundColor = (own ?? .windowBackgroundColor).cgColor
       }
     }
-    let still = stillMacUniform(self, content)
+    let restore = stillMacUniform(self, content)
     cacheMacDisplay(self, content, area, picture)
-    for (layer, contents) in still { layer.contents = contents }
+    restore()
     if bare { content.layer?.backgroundColor = nil }
   }
 

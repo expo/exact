@@ -4,13 +4,12 @@ By default, Exact builds an Android app as an APK for 64-bit Arm phones and emul
 
 ## Install the tools
 
-On a Mac or Linux computer, follow [Install Exact](../start.md#install-exact), then install:
+Follow [Install Exact](../start.md#install-exact) on macOS, Linux or Windows, then install:
 
-- JDK 17 or later. On a Mac the build finds one from Homebrew, an installer or Android Studio. Set `JAVA_HOME` to choose another.
-- The `zip` command on your `PATH`.
-- The Android SDK with platform 36 or later, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006 or later. The build uses the newest NDK in the SDK. Set `ANDROID_HOME` to the SDK directory. Without it, the build looks in `$HOME/Library/Android/sdk` on macOS and `$HOME/Android/Sdk` on Linux.
-- A Kotlin compiler. On macOS the build uses the one in Android Studio. Otherwise put `kotlinc` on your `PATH` or set `KOTLINC` to it.
-- Python 3, as `python3` on your `PATH`.
+- JDK 17 or later. On a Mac the build finds one from Homebrew, an installer or Android Studio, and on Linux under `/usr/lib/jvm`. Set `JAVA_HOME` on Windows, or to choose another on macOS or Linux.
+- The Android SDK with platform 36 or later, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006. macOS and Linux use the newest NDK in the SDK from 27.1.12297006 on; Windows uses 27.1.12297006. Set `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) to the SDK directory. Without either, the build looks in `$HOME/Library/Android/sdk` on macOS, `$HOME/Android/Sdk` on Linux and `%LOCALAPPDATA%\Android\Sdk` on Windows.
+- A Kotlin compiler. On macOS the build uses the one in Android Studio, or `kotlinc` on your `PATH` or in `KOTLINC`. On Linux put `kotlinc` on your `PATH` or set `KOTLINC`. On Windows set `KOTLIN_HOME` to the absolute path of a Kotlin compiler distribution whose `lib` directory holds `kotlin-compiler.jar` and `kotlin-stdlib.jar`.
+- On macOS and Linux, the `zip` command and Python 3 (`python3`) on your `PATH`. Windows uses `aapt` from build-tools instead of `zip`, and needs `python3` (3.9 or later) on your `PATH` only for [offline Play exports](../../../@main/toolchain/guides/store.md#export-for-play).
 - The Rust target for Android, added from the clone so that it matches the pinned Rust version.
 
 ```sh
@@ -18,9 +17,9 @@ sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;37.0.0' 'ndk;27.
 rustup target add aarch64-linux-android
 ```
 
-Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. In an app's folder, it also checks what that app's Android build needs, such as `spirv-val` for its `surfaces`. If a tool is missing, setup tells you how to install or select it.
+Run `exact setup --check` to check the SDK platform, build tools, NDK and JDK (plus Kotlin, Python and `zip` on macOS and Linux). For a build from the clone, it also checks Cargo, the Android target for the pinned Rust version and, on Windows, `KOTLIN_HOME`. On macOS and Linux, running it in an app's folder also checks what that app's Android build needs, such as `spirv-val` for its `surfaces`. If a tool is missing, setup tells you how to install or select it.
 
-An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`. `exact build android` names a missing one before it compiles anything.
+On macOS and Linux, an app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`. `exact build android` names a missing one before it compiles anything.
 
 ## Run the app
 
@@ -60,7 +59,22 @@ The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to wr
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
 ```
 
-After an edit, build and install again. The first build from a source checkout compiles the host, as described above, and later builds reuse it. For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
+After an edit, build and install again. The first build from a source checkout compiles the host, as described above, and later builds reuse it. On macOS and Linux, run `exact build android --profile app-drop` for an APK to give to someone or to measure its size. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
+
+### Build on Windows
+
+From a source checkout on Windows, `exact build android` builds a test-signed `arm64-v8a` development APK (`--profile direct`) for plain Contract apps: views, text, bundled images, buttons, keyed rows, text inputs with local state, declared sounds and `event_streams`. Run `exact build android --plan` first to check the Android SDK, NDK Clang for `host.android.minSdkVersion` (default 29), `KOTLIN_HOME` and plan compatibility before compiling.
+
+To package an APK on Windows from a prepared Android host stage, pass `--host-pack <dir>` (Windows only, with `--profile direct` and without `--release`). The stage provides `unsigned.apk`, `unstripped/libexact_android.so` and either `dex/classes.dex`, `app-classes.jar` with `kotlin-stdlib.jar`, or `kotlin/ExactActivity.kt` (the Kotlin form needs `KOTLIN_HOME` and a JDK with `jar.exe`). Add `--link-resources` to relink the manifest, `app.plan` and bundled images for a plain Contract app with text or images after text or image edits; layout, style, action or minimum-SDK changes require restaging the host. An installed Windows toolchain with an `android-builder` part uses its prebuilt hosts for matching plain apps without local Rust or `KOTLIN_HOME`.
+
+Windows Android builds refuse the following (build on macOS or Linux instead):
+
+- `--release` (except offline Play exports below), `--profile app-drop`, `--abis` and any `host.android.abis` other than `["arm64-v8a"]`. Signed updates (`delivery.json`) are left out with a warning.
+- `app.ts`, compiled app code (such as `app.rs`, `app.c` or `app.kt`), `collection` declarations, embedded games (`worlds`), GPU canvases (`surfaces`), `rust.module.package` live queries and apps that read or offer home-screen widgets (declared home-screen widgets are omitted).
+- In a source build without `--host-pack`, features outside the plain Contract subset above, such as `routes`, `timers`, `keyframes`, `persist`, custom fonts, vectors, video, audio, native views, sign-in (`auth`), packages and composition events (`compositionstart`, `compositionend` and `isComposing`).
+- With `--host-pack`, `event_streams`, app sources, native views and `local/*` modules. Adding `--link-resources` also refuses custom fonts, vectors, video, audio, declared sounds, sign-in and package extensions.
+
+Preparing a Google Play input (`toolchain/mobile_worker.py android`) requires macOS or Linux, while signing and exporting an approved Play input (`exact release android --store-input ... --expect ...` or `exact build android --release --profile play --store-input ... --expect ...`) also runs on Windows with `python3` (3.9 or later) and JDK 17 or later (`java`, `jarsigner` and `keytool`) on your `PATH`, `EXACT_BUNDLETOOL`, and the upload-key settings in [Export for Play](../../../@main/toolchain/guides/store.md#export-for-play).
 
 ### Sign with your own key
 
@@ -85,15 +99,17 @@ If you already set these variables for Play, the same upload key signs your dire
 
 ## Keep a secret
 
-An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret) builds with `exact build android`. The app keeps each value in its own file under `noBackupFilesDir`, encrypted with an AES-GCM key that the Android Keystore holds and never gives out. Android leaves the folder out of Auto Backup and device transfer, and the key stays on the device, so a copy of the folder on another device cannot be read.
+An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret) builds with `exact build android`. In an app without `app.ts`, so does a [Rust data crate](../rust-data.md#keep-a-secret) with a `secret.keep` grant, from a checkout on macOS or Linux.
 
-- Set `app.id` in `app.json`. Android also accepts `host.android.applicationId` or a top-level `id`. Without an identity, apps would share a default package name, so `exact check android` refuses the app.
+In both cases the app keeps each value in its own file under `noBackupFilesDir`, encrypted with an AES-GCM key that the Android Keystore holds and never gives out. Android leaves the folder out of Auto Backup and device transfer, and the key stays on the device, so a copy of the folder on another device cannot be read.
+
+- Set `app.id` in `app.json`. Without it, `exact check android` refuses the app. The Android package comes from `app.id`, unless you also set `host.android.applicationId`.
 - Android refuses grants that require a presence policy or StrongBox. For example, use `secret.keep totp.entries` only if the app can read the value without a prompt.
-- A store failure is an error with the code `SecretUnavailable`, such as when the Keystore refuses to open a value.
+- In `app.ts`, a store failure is an error with the code `SecretUnavailable`, such as when the Keystore refuses to open a value. In a Rust data crate, the query fails.
 
 ## Test the app on a device
 
-Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. Of the commands that drive a running app, only `exact press` works on Android. For the rest, use `adb`. `exact press` and the element list below need a development build, which `exact dev android` and `exact build android` make.
+Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. Of the commands that drive a running app, only `exact press` works on Android. For the rest, use `adb`. `exact press` and the [list of elements](#list-the-elements-on-the-screen) need a development build, which `exact dev android` and `exact build android` make.
 
 ### Press by testId
 

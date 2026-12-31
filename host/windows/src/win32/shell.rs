@@ -430,7 +430,7 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
             let motion = Motion {
                 at: (x, y),
                 #[cfg(feature = "pointers")]
-                held: super::modifiers(),
+                held: super::message_keys(),
                 #[cfg(feature = "pointers")]
                 button: if w & MK_LBUTTON != 0 {
                     let mut press = port.moved.press.get();
@@ -471,7 +471,7 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
                     port.moved.press.set(press);
                     // The release can be the first message from its place.
                     if press.dragged && !before {
-                        post(Input::MouseMove(x, y, super::modifiers(), button));
+                        post(Input::MouseMove(x, y, super::message_keys(), button));
                     }
                 }
                 _ => (),

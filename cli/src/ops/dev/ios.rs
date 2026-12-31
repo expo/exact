@@ -234,6 +234,20 @@ pub(super) fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>
     resource_files(bundle, Path::new("Hello"), false)
 }
 
+// Standalone builds overwrite the same directory. Keep the link token and
+// resource digests from launch, including any app bytecode.
+pub(super) fn edit_key(bundle: &Path) -> Option<String> {
+    if !bundle.join(actor::EDIT_LINK).is_file() {
+        return None;
+    }
+    let files = resource_files(bundle, Path::new(bundle.file_stem()?), false).ok()?;
+    Some(exact_toolchain::digest(format!("{files:?}").as_bytes()))
+}
+
+pub(super) fn publish_linked(dir: &Path, bundle: &Path) -> Result<()> {
+    send_edit(dir, &edit(bundle, false)?)
+}
+
 // The cohort records the unsigned executable and plan. Signing changes the executable
 // even when only preview.json and the source positions changed.
 pub(super) fn setup_digest(bundle: &Path) -> Option<String> {

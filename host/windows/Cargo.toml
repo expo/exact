@@ -168,13 +168,14 @@ modules = [
     "windows-sys/Win32_UI_Input",
     "windows-sys/Win32_UI_Shell",
 ]
+taskbar-badge = ["modules", "tray", "display/reminders", "windows/Win32_UI_Shell", "windows/Win32_UI_WindowsAndMessaging"]
 # Local reminders as toasts (LLP 1271.008 D14).
 reminders = ["modules", "tray", "display/reminder-clicks", "dep:sha2", "windows/Data_Xml_Dom", "windows/Foundation_Collections", "windows/UI_Notifications"]
 # Pictures that an app's own module saved (LLP 1271.003 D1).
 provider-images = ["modules", "own-pictures", "display/provider-images", "dep:exact-core-engine", "exact-uniform?/reduced-pictures"]
 own-pictures = ["artwork", "dep:exact-fs"]
 # Boxes with a `scale` (LLP 1271.005 D5).
-scales = ["display/poses"]
+scales = ["display/poses", "exact-core-engine/placed-boxes"]
 # Transitions, and the actions that wait for their end.
 motion = ["scales", "appearance", "dep:exact-schema", "display/motion-ends", "windows-sys/Win32_Graphics_Dwm"]
 # The date, zone and locale (LLP 1271.004 D2).
@@ -237,6 +238,11 @@ button-access = [
 ]
 full-screen = []
 titlebar = ["button-access", "directwrite", "windows-sys/Win32_UI_Accessibility", "windows-sys/Win32_Graphics_Dwm", "windows-sys/Win32_UI_Controls", "windows-sys/Win32_UI_Shell"]
+video-feed = [
+    "player", "artwork", "display/video-feed", "dep:windows-future",
+    "windows/Media_Streaming_Adaptive", "windows/Web_Http",
+    "windows/Networking_Connectivity", "windows/Foundation_Collections",
+]
 player = [
     "full-screen",
     "button-access",
@@ -389,7 +395,7 @@ sha2 = { version = "0.10", optional = true }
 exact-fs = { path = "../../fs", optional = true }
 exact-grants = { path = "../../grants", optional = true }
 getrandom = { version = "0.4", optional = true }
-display = { package = "exact-linux", path = "../linux" }
+display = { package = "exact-linux", path = "../linux", features = ["text-cuts"] }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
 exact-schema = { path = "../../kernel/schema", optional = true }
@@ -409,6 +415,7 @@ windows = { version = "0.62.2", optional = true, features = ["Win32_Graphics_Dir
 base64 = "0.23"
 
 [target.'cfg(windows)'.dependencies]
+windows-future = { version = "0.3.2", optional = true }
 exact-pkg-screen-capture = { path = "../../modules/packages/screen-capture", optional = true }
 webview2-com = { version = "0.39.1", optional = true }
 exact-uniform-windows = { path = "../../uniform/windows", optional = true }
@@ -452,6 +459,7 @@ serde_json = "1"
 tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]
+flate2 = "1"
 exact-grants = { path = "../../grants" }
 exact-layout = { path = "../../layout/api" }
 exact-windows-editor = { path = "editor" }
