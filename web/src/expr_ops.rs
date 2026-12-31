@@ -234,6 +234,11 @@ pub(super) fn lower_ops(
                             result.carried = yes.carried && no.carried;
                             result.forwards = yes.forwards && no.forwards;
                             if pure {
+                                // Even when both arms agree, the test can still refuse.
+                                let on_true = yes.condition_taken.or_else(|| yes.literal_bool());
+                                let on_false = no.condition_taken.or_else(|| no.literal_bool());
+                                result.condition_taken =
+                                    on_true.filter(|out| Some(*out) == on_false);
                                 if let Some(taken) = test.selected_arm(scope) {
                                     stack.push(if taken { yes } else { no });
                                 } else {
