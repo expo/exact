@@ -11,6 +11,7 @@ const SCENE: &[&str] = &[
     "apple_motion",
     "audio",
     "backdrop_colour",
+    "platform_paint",
     "background_layers",
     "box_edges",
     "box_transforms",

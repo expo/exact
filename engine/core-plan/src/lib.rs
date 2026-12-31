@@ -367,13 +367,15 @@ pub use regions::{
     option_groups, option_lines, paragraph_regions, refreshes_leaves, select_mounts,
     DescriptionMargins, RegionLinks, RegionTree,
 };
+#[cfg(not(exact_core_no_std))]
+pub use theme::uses_platform_paint;
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours, designs_accent,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
     linked_colour as theme_linked_colour, paint_value as theme_paint_value, platform_fallback,
-    platform_name, scheme_colour, surface_colour, surface_colour_value, surface_colours,
-    surface_role, takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
+    platform_name, platform_paints, scheme_colour, surface_colour, surface_colour_value,
+    surface_colours, surface_role, takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;

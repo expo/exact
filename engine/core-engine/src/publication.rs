@@ -347,6 +347,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             };
             let text_like =
                 crate::carried::draws_text(kind) || (cfg!(exact_native) && kind == Kind::Button);
+            #[cfg(exact_platform_paint)]
+            helpers::platform_paint(&self.plan, sides, node, style, text_like, paint.as_ref());
             let border = extended.map_or_else(Default::default, |e| e.border);
             #[cfg(exact_accent_roles)]
             let border = accented.as_ref().map_or(border, |row| row.border(border));

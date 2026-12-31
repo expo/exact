@@ -723,7 +723,9 @@ extension SessionView {
       }
       applySelectableParagraph(self, id, view)
       if let label = view as? UILabel, !paragraphOwner(self, id) {
-        let color = labelInk(snapshot.row(id, .textcolour))
+        let color =
+          platformPair(self, snapshot, id, true).map(dynamicColor)
+          ?? labelInk(snapshot.row(id, .textcolour))
         if label.textColor != color { label.textColor = color }
       }
     }
@@ -752,6 +754,7 @@ extension SessionView {
       if views[id] != nil { removePaintLayer(id) }
       return clipPaintCorners(id, nil)
     }
+    applyPlatformFill(self, snapshot, id, &p)
     #if UNIFORM
       if !UniformPages.isGround(self, id, p) {
         guard let view = views[id] else { return removePaintLayer(id) }
@@ -1254,3 +1257,9 @@ private func rasterRow(_: some UIView, _: UInt32) -> (boundary: Bool, view: UIVi
 {
   child.convert(point, from: view)
 }
+
+@inline(__always) private func platformPair<T>(_: T, _: Snapshot, _: UInt32, _: Bool) -> (
+  UInt32, UInt32
+)? { nil }
+@inline(__always) func applyPlatformFill<T>(_: T, _: Snapshot?, _: UInt32, _: inout ExactScenePaint)
+{}

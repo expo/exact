@@ -28,6 +28,42 @@ pub(crate) fn insert<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: 
     R::of_mut(sides).insert(row.key(), (row, text));
 }
 
+/// The ordinary rows hold the fallback, even for a named colour absent on this OS.
+#[cfg(exact_platform_paint)]
+pub(super) fn platform_paint(
+    plan: &exact_plan::Plan,
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    style: &exact_core::style_ir::ComputedStyle,
+    text: bool,
+    paint: Option<&exact_core_plan::paint::PaintInputs>,
+) {
+    use exact_core::style_ir::{StylePropId, StyleValue};
+    let host = if cfg!(exact_host_appkit) {
+        "macos"
+    } else {
+        "ios"
+    };
+    let name = |key: u16| {
+        let css = exact_core_plan::platform_paints(plan).nth(usize::from(key))?;
+        exact_core_plan::platform_name(css, host).map(String::from)
+    };
+    if text {
+        if let Some(StyleValue::PlatformColor(key, _)) = style.extension(StylePropId::COLOR) {
+            if let Some(ink) = name(key) {
+                insert(sides, exact_scene::PlatformInk::new(node), ink);
+            }
+        }
+    }
+    if let Some(background) = paint.and_then(|p| p.platform_background).and_then(name) {
+        insert(
+            sides,
+            exact_scene::PlatformBackground::new(node),
+            background,
+        );
+    }
+}
+
 /// The kind of a control whose plan sets no property word, as the kernel answers it.
 pub(crate) const UNNAMED_CONTROL: exact_schema::ControlKind = exact_schema::ControlKind::Checkbox;
 

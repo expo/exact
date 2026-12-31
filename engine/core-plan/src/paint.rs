@@ -43,6 +43,8 @@ pub enum PaintValue {
     None,
     Current,
     Pair([u32; 2]),
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    Platform(u16, [u32; 2]),
     /// A role's pair where the platform draws that role in the accent.
     Accent([u32; 2]),
     Origin([u32; 2], u8),
@@ -249,6 +251,8 @@ pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
     pub drop_shadows: &'a [ShadowLayer],
     pub text_shadow: Option<&'a ShadowLayer>,
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    pub platform_background: Option<u16>,
     pub background: [u32; 2],
     pub gradient: Option<Gradient>,
     /// One plus the schema colour role of the background and each physical side.
@@ -551,6 +555,11 @@ impl Op {
                     V::Role(id) | V::AccentRole(id) => {
                         detail[0] += u32::from(matches!(op.field, F::Border(_)));
                         [id.into(), 0]
+                    }
+                    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+                    V::Platform(key, pair) => {
+                        detail[0] = key.into();
+                        pair
                     }
                     V::RolePair(role, pair) => {
                         detail[0] = role.into();

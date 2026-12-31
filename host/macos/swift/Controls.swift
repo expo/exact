@@ -1075,3 +1075,8 @@ final class SceneProgressView: SceneBoxView {
 @inline(__always) private func macCollectionElement<T>(_: T) -> Bool { false }
 
 @MainActor private func listHit<T: NSView>(_ v: T, _ p: CGPoint) -> CGPoint? { p }
+
+@inline(__always) func platformFill<T>(_: T, _: Snapshot, _: UInt32, _ paint: ExactScenePaint?)
+  -> ExactScenePaint?
+{ paint }
+@inline(__always) func refreshPlatformFill<T>(_: T, _: Snapshot, _: UInt32, _: SceneBoxView) {}

@@ -130,6 +130,7 @@ extension SessionView {
         if changed { routeScopeRoot(self, entry.visit)?.tintColor = accent(inherited) }
       }
     }
+    if revision.header.whole == 0 { refreshPlatformTint(self, snapshot, barChanges) }
     refreshCarets(self, ids, accent)
     // UIKit resolves dynamic colours on views. A CALayer stores resolved CGColors.
     for id in snapshot.subtree(appearanceChanges) {
@@ -168,3 +169,5 @@ extension SessionView {
 @inline(__always) private func refreshBarSchemes<T: UIView>(_: T, _: Set<UInt32>) {}
 
 @inline(__always) private func refreshScopedPress(_: some UIView, _: UInt32) {}
+
+@inline(__always) private func refreshPlatformTint<T>(_: T, _: Snapshot, _: Set<UInt32>) {}

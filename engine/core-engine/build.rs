@@ -20,6 +20,7 @@ fn enabled(name: &str) -> bool {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_platform_paint)");
     if cfg!(feature = "desktop-capture") {
         println!("cargo:rustc-cfg=exact_canvas_capture");
     }
@@ -360,6 +361,7 @@ fn sides_visit() -> String {
                 Some("native") if name == "Suggestion" => "#[cfg(all(exact_native, any(exact_suggestions, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("inset_clip") => "#[cfg(exact_inset_clip)] ".into(),
                 Some("backdrop_colour") => "#[cfg(exact_backdrop_colour)] ".into(),
+                Some("platform_paint") => "#[cfg(exact_platform_paint)] ".into(),
                 Some("shared_labels") => "#[cfg(exact_shared_labels)] ".into(),
                 Some("route_motion") => "#[cfg(exact_route_motion)] ".into(),
                 Some("focus_look") => "#[cfg(exact_focus_look)] ".into(),

@@ -161,6 +161,7 @@ final class SessionView: SessionViewBase {
     self.isPrimaryWindow = isPrimary
     self.rootedWindow = rooted
     super.init(frame: frame)
+    observePlatformPaint(self)
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
     initMacOptionalHosts(self)
@@ -1482,4 +1483,9 @@ final class SessionView: SessionViewBase {
 /// changed after it would be a second commit of the same frame.
 @MainActor func joinRunLoopTransaction() {
   CATransaction.setValue(true, forKey: "exactJoins")
+}
+
+@inline(__always) private func observePlatformPaint<T>(_: T) {}
+@inline(__always) func platformPair<T>(_: T, _: Snapshot, _: UInt32, _: Bool) -> (UInt32, UInt32)? {
+  nil
 }

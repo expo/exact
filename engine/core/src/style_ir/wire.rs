@@ -95,6 +95,8 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         15 => V::HeadingWeight,
         32 => V::Hairline,
         18 => V::ColorRole(byte(input)?),
+        #[cfg(any(not(exact_core_product), exact_platform_paint))]
+        42 => V::PlatformColor(short(input)?, [u32_le(input)?, u32_le(input)?]),
         19 => V::ColorPair([u32_le(input)?, u32_le(input)?]),
         16 => V::Em(u32_le(input)?),
         17 => V::Points(u32_le(input)?),
@@ -211,6 +213,12 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
         V::HeadingWeight => out.push(15),
         V::Hairline => out.push(32),
         V::ColorRole(id) => out.extend_from_slice(&[18, id]),
+        #[cfg(any(not(exact_core_product), exact_platform_paint))]
+        V::PlatformColor(key, [a, b]) => {
+            short_value(out, 42, key);
+            out.extend_from_slice(&a.to_le_bytes());
+            out.extend_from_slice(&b.to_le_bytes());
+        }
         V::ColorPair([a, b]) => pair(out, 19, a, b),
         V::Em(bits) => word(out, 16, bits),
         V::Points(bits) => word(out, 17, bits),

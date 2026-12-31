@@ -374,6 +374,10 @@ impl StyleSite {
             style.text.presence |= 1;
         }
         if let Some(p) = parent.filter(|_| style.inherits & INHERITS_COLOR != 0) {
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            if let Some(ink) = p.extension(StylePropId::COLOR) {
+                style.set_extension(StylePropId::COLOR, ink)?;
+            }
             style.color = p.color;
             style.dark = p.dark;
             #[cfg(exact_theme_modes)]
