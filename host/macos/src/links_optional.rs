@@ -447,10 +447,50 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
 @inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
+    if selected.archive_plan.box_transforms {
+        let forms = selected.form_controls && selected.native_hints;
+        for (enabled, class) in [
+            (selected.field, "SceneTextField"),
+            (selected.field, "SceneSecureTextField"),
+            (selected.field, "SceneTextAreaView"),
+            (selected.field, "SceneTextAreaScroll"),
+            (forms, "MacFormView"),
+            (forms, "MacSwitch"),
+            (forms, "MacCheckbox"),
+            (forms, "MacSlider"),
+            (forms, "MacSelectButton"),
+            (forms && selected.archive_plan.date_picker, "MacTimePicker"),
+            (forms && selected.day_picker, "MacDatePicker"),
+            (forms && selected.archive_plan.file_picker, "MacFilePicker"),
+            (forms && selected.archive_plan.color_well, "MacColorWell"),
+            (forms && selected.stepper, "MacStepper"),
+        ] {
+            if enabled {
+                writeln!(
+                    swift,
+                    r#"extension {class} {{
+  override func accessibilityFrame() -> NSRect {{
+    projectedFrame() ?? super.accessibilityFrame()
+  }}
+}}"#
+                )
+                .unwrap();
+            }
+        }
+    } else {
+        swift.push_str("typealias MacListView = NSView\n");
+        swift_sources!(swift; selected.links && (selected.inline_paragraphs || selected.origin) => [
+            "extension NSView { @inline(__always) func projectedFrame(_: NSRect) -> NSRect? { nil } }\n"
+        ]);
+    }
     swift_sources!(swift; selected.archive_plan.mac_access_sets => [
         &format!("private let macTreeExpanded: UInt32 = {}, macTreeCollapsed: UInt32 = {}\n", exact_scene::state::EXPANDED, exact_scene::state::COLLAPSED),
         include_str!("../swift/AccessSets.swift")
-    ] else include_str!("../swift/NoAccessSets.swift"));
+    ] else if selected.archive_plan.box_transforms {
+        "typealias MacCollectionView = MacListView\nextension NSView { @inline(__always) func clearMacCollection() {} }\n"
+    } else {
+        include_str!("../swift/NoAccessSets.swift")
+    });
     if selected.archive_plan.mac_key_groups {
         header.push_str(exact_apple_tool::selection::FOCUS_HEADER);
     }

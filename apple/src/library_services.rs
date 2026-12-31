@@ -9,14 +9,17 @@
 use exact_library_session::{
     abi,
     background::{run_background_task, BackgroundCancel},
-    services::{BackgroundBackend, LifeBackend, ServiceBundle},
-    AppLibraries, BgReply, BgRequest, LifeEvent, LifeTaskReply, Replies, ServiceError,
+    services::{BackgroundBackend, LifeBackend, PlatformMainBackend, ServiceBundle},
+    AppLibraries, BgReply, BgRequest, LifeEvent, LifeTaskReply, MainClosure, Replies, ServiceError,
     ServiceReply, Services, Token,
 };
 use exact_plan::Value;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::time::Duration;
 
 #[path = "library_services_bridge.rs"]
@@ -274,11 +277,148 @@ impl BackgroundBackend for AppleBackgroundBackend {
     fn close_opening(&mut self, _: u64) {}
 }
 
-/// Per-session Apple Step 5a service configuration (P12).
+/// Callback hook installed by Swift (`LibraryServices.swift`) to execute a compiled-code closure
+/// on the UIKit/AppKit main thread with borrowed native window/controller handles (LLP 1279 5c).
+pub type ApplePlatformMainHook =
+    Arc<dyn Fn(MainClosure, Box<dyn FnOnce(Result<(), ServiceError>) + Send>) + Send + Sync>;
+
+/// Apple `exact_app::platform::main_thread` backend forwarding closures asynchronously to the
+/// Swift host's main queue (or GCD's real main queue when headless/viewless) without ever running
+/// on the library's turn thread.
+pub struct ApplePlatformMainBackend {
+    hook: Option<ApplePlatformMainHook>,
+    live: Arc<Mutex<BTreeMap<(u64, u64), Arc<AtomicBool>>>>,
+}
+
+impl ApplePlatformMainBackend {
+    pub fn new(hook: Option<ApplePlatformMainHook>) -> Self {
+        Self {
+            hook,
+            live: Arc::default(),
+        }
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+mod gcd_main {
+    use super::*;
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct DispatchQueue {
+        _opaque: [u8; 0],
+    }
+
+    extern "C" {
+        static _dispatch_main_q: DispatchQueue;
+        fn dispatch_async_f(
+            queue: *const DispatchQueue,
+            context: *mut c_void,
+            work: unsafe extern "C" fn(*mut c_void),
+        );
+    }
+
+    struct GcdJob {
+        closure: MainClosure,
+        done: Box<dyn FnOnce(Result<(), ServiceError>) + Send>,
+    }
+
+    unsafe extern "C" fn run_on_main_queue(ctx: *mut c_void) {
+        let job = unsafe { Box::from_raw(ctx.cast::<GcdJob>()) };
+        let kind = if cfg!(target_os = "ios") {
+            abi::platform_kind::IOS
+        } else {
+            abi::platform_kind::MACOS
+        };
+        let handles = abi::PlatformHandles::empty(kind);
+        job.closure.run_with(&handles);
+        (job.done)(Ok(()));
+    }
+
+    pub(super) fn dispatch(
+        closure: MainClosure,
+        done: Box<dyn FnOnce(Result<(), ServiceError>) + Send>,
+    ) {
+        let ctx = Box::into_raw(Box::new(GcdJob { closure, done })).cast::<c_void>();
+        // SAFETY: `_dispatch_main_q` is the process's real GCD main queue; `run_on_main_queue`
+        // reclaims `ctx` exactly once on the main thread.
+        unsafe {
+            dispatch_async_f(&_dispatch_main_q, ctx, run_on_main_queue);
+        }
+    }
+}
+
+impl PlatformMainBackend for ApplePlatformMainBackend {
+    fn run_main(&mut self, token: Token, closure: MainClosure, replies: &Replies) {
+        let key = (token.opening(), token.request_id());
+        let cancel = closure.cancel_handle();
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, cancel);
+        let live = self.live.clone();
+        let replies = replies.clone();
+        let done: Box<dyn FnOnce(Result<(), ServiceError>) + Send> = Box::new(move |res| {
+            live.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            replies.give_service(token, ServiceReply::PlatformMain(res));
+        });
+        if let Some(hook) = &self.hook {
+            hook(closure, done);
+        } else {
+            #[cfg(target_vendor = "apple")]
+            {
+                gcd_main::dispatch(closure, done);
+            }
+            #[cfg(not(target_vendor = "apple"))]
+            {
+                drop(closure);
+                done(Err(ServiceError::new(
+                    "E_UNAVAILABLE",
+                    "Apple main queue is unavailable on this host",
+                )));
+            }
+        }
+    }
+
+    fn stop(&mut self, token: Token) {
+        let key = (token.opening(), token.request_id());
+        if let Some(cancel) = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&key)
+        {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+
+    fn close_opening(&mut self, opening: u64) {
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|&(op, _), cancel| {
+                if op == opening {
+                    cancel.store(true, Ordering::Release);
+                    false
+                } else {
+                    true
+                }
+            });
+    }
+}
+
+pub use exact_library_session::services::{
+    CompiledCallReply, CompiledPackageMailbox, CompiledPackageRequest, CompiledSubEvent,
+    MailboxPackageBackend,
+};
+
+/// Per-session Apple Step 5a/5c service configuration (P12).
 #[derive(Clone, Default)]
 pub struct AppleServiceConfig {
     pub life: Option<AppleLifeHooks>,
     pub background: Option<AppleBackgroundHooks>,
+    pub platform_main: Option<ApplePlatformMainHook>,
+    pub packages: Option<(CompiledPackageMailbox, Arc<dyn Fn() + Send + Sync>)>,
     #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
     pub access_group: Option<String>,
     #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
@@ -314,18 +454,24 @@ pub fn compose_apple_services<H: Services>(
     bundle
 }
 
-/// Validated Apple Step 5a service inputs ready to compose without panicking inside a carrier start.
+/// Validated Apple Step 5a/5c service inputs ready to compose without panicking inside a carrier start.
 #[cfg(any(
     test,
     exact_app_timers,
     exact_app_life,
     exact_app_library_secrets,
     exact_app_files,
-    exact_app_background
+    exact_app_background,
+    exact_app_packages,
+    exact_app_platform,
+    exact_app_streams,
+    exact_app_refresh
 ))]
 pub struct PreparedAppleServices {
     life: AppleLifeHooks,
     background: Option<(String, AppleBackgroundHooks)>,
+    platform_main: Option<ApplePlatformMainHook>,
+    packages: Option<(CompiledPackageMailbox, Arc<dyn Fn() + Send + Sync>)>,
     #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
     granted_secrets: Arc<exact_service_secrets::native::GrantedSecrets>,
     #[cfg(any(test, all(exact_app_library, exact_app_files)))]
@@ -340,7 +486,11 @@ pub struct PreparedAppleServices {
     exact_app_life,
     exact_app_library_secrets,
     exact_app_files,
-    exact_app_background
+    exact_app_background,
+    exact_app_packages,
+    exact_app_platform,
+    exact_app_streams,
+    exact_app_refresh
 ))]
 impl PreparedAppleServices {
     pub fn new(grants: &str, config: &AppleServiceConfig) -> Result<Self, String> {
@@ -421,6 +571,8 @@ impl PreparedAppleServices {
         Ok(Self {
             life,
             background,
+            platform_main: config.platform_main.clone(),
+            packages: config.packages.clone(),
             #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
             granted_secrets,
             #[cfg(any(test, all(exact_app_library, exact_app_files)))]
@@ -440,6 +592,18 @@ impl PreparedAppleServices {
                 .as_ref()
                 .map(|(g, h)| (g.as_str(), h.clone())),
         );
+        #[cfg(any(test, all(exact_app_library, exact_app_platform)))]
+        {
+            bundle = bundle.with_platform_main(ApplePlatformMainBackend::new(self.platform_main));
+        }
+        #[cfg(not(any(test, all(exact_app_library, exact_app_platform))))]
+        let _ = self.platform_main;
+        #[cfg(any(test, all(exact_app_library, exact_app_packages)))]
+        if let Some((mailbox, wake)) = self.packages {
+            bundle = bundle.with_packages(MailboxPackageBackend::new(mailbox, wake));
+        }
+        #[cfg(not(any(test, all(exact_app_library, exact_app_packages))))]
+        let _ = self.packages;
         #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
         {
             bundle = bundle.with_secrets(
@@ -468,14 +632,18 @@ impl PreparedAppleServices {
     }
 }
 
-/// Composes `http` with every Apple Step 5a service enabled by this build's P9 cfgs.
+/// Composes `http` with every Apple Step 5a/5c service enabled by this build's P9 cfgs.
 #[cfg(any(
     test,
     exact_app_timers,
     exact_app_life,
     exact_app_library_secrets,
     exact_app_files,
-    exact_app_background
+    exact_app_background,
+    exact_app_packages,
+    exact_app_platform,
+    exact_app_streams,
+    exact_app_refresh
 ))]
 pub fn compose_apple_services_full<H: Services>(
     http: H,
@@ -636,6 +804,8 @@ pub unsafe extern "C" fn exact_library_background_run(
     let config = AppleServiceConfig {
         life: None,
         background: None,
+        platform_main: None,
+        packages: None,
         #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
         access_group: bridge::access_group_from_c(access_group, access_group_len),
         #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
@@ -702,3 +872,7 @@ mod bg_tests;
 #[cfg(test)]
 #[path = "library_services_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "library_services_step5c_tests.rs"]
+mod step5c_tests;

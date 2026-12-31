@@ -4,6 +4,8 @@ Exact builds a native AppKit app for Macs with Apple silicon. `exact dev macos` 
 
 A slider can set [a run-time dial](../forma.md#let-a-person-change-a-dial) with `setDial("hue", value)`. Add `persist` to the dial in `app.forma` to open in the saved colours.
 
+To [share a TypeScript client across calls](../typescript.md#share-typescript-state-across-calls), list its sources in `dataActor.sources`. Build from source without a host pack or `delivery.json`. Run `exact check macos --release` before `exact build macos --release`. Direct and Mac App Store releases require `wss://`. If you manage sign-in yourself, reset navigation whenever the user changes.
+
 ## Install the tools
 
 On a Mac with Apple silicon, follow [Install Exact](../start.md#install-exact) and install Xcode. An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).

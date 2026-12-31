@@ -370,8 +370,8 @@ pub use theme::{
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
     linked_colour as theme_linked_colour, paint_value as theme_paint_value, platform_fallback,
-    scheme_colour, surface_colour, surface_colour_value, surface_colours, surface_role,
-    takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
+    platform_name, scheme_colour, surface_colour, surface_colour_value, surface_colours,
+    surface_role, takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -604,7 +604,7 @@ pub fn needs_property_words(p: &Plan) -> bool {
 
 /// Native archives validate sheet words through their dialog table.
 pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
-    p.bindings.iter().any(|b| word_binding(&b, native))
+    p.bindings.unique_iter().any(|b| word_binding(&b, native))
 }
 
 /// Whether a header button takes its words from the system.
@@ -639,7 +639,7 @@ pub fn accessibility_actions(plan: &Plan) -> bool {
 }
 
 pub fn has_accessibility_action(plan: &Plan, action: exact_schema::AccessibilityAction) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_prop(exact_schema::PropId::AccessibilityAction)
             && native_tables::literal_string(plan, b.expr) == Some(action.name())
     })
@@ -683,7 +683,7 @@ fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
 /// Whether a node binds the property with this number.
 pub fn binds_column(plan: &Plan, column: u16) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.kind == BindingKind::Prop && b.id == column)
 }
 

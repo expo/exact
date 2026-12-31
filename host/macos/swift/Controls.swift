@@ -513,6 +513,18 @@ class SceneBoxView: SceneLayerNode {
       || !axLabel.isEmpty
   }
 
+  /// A name has said a button's texts (WAI-ARIA, "Presentational Children") and a heading's plain ones. A
+  /// link or a button in a heading stays a stop of its own.
+  override func accessibilityChildren() -> [Any]? {
+    let children = super.accessibilityChildren()
+    let isButton = isPressable && [.button, .checkBox, .radioButton].contains(axRole)
+    guard isButton || isMacHeading(axRole) else { return children }
+    return children?.filter {
+      let role = ($0 as? any NSAccessibilityProtocol)?.accessibilityRole()
+      return role != .staticText && (isButton || role != .textArea)
+    }
+  }
+
   override func accessibilityPerformPress() -> Bool {
     guard isPressable && !isDisabled else { return false }
     return enclosingSessionView()?.performAccessiblePress(nodeId) ?? false

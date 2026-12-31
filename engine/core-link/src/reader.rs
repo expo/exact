@@ -365,6 +365,11 @@ fn frame<'a>(
         }
         match PropId::from_wire(binding.id) {
             Some(PropId::Src) => src = Some(literal(binding.expr)),
+            Some(PropId::FrameNavigation) if !tabs => {
+                return Err(refuse(
+                    "cannot report automatic navigation attempts. Remove `-exact-navigation`",
+                ));
+            }
             Some(PropId::Sandbox) => sandbox = literal(binding.expr),
             Some(prop @ (PropId::ScrollLeft | PropId::ScrollTop))
                 if !handlers.contains(&EventKind::Scroll) =>
@@ -477,6 +482,13 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
     let veto = frame_veto(plan, node).ok_or_else(|| {
         refuse("must decide before `navigate=` runs. Move `preventDefault()` before any branch or remove it")
     })?;
+    if let Some(value) = setting(plan, &node, PropId::FrameNavigation) {
+        if value != Some("all") || !page.navigates || !veto {
+            return Err(refuse(
+                r#"takes `-exact-navigation="all"` with a `navigate=` action that calls `preventDefault()` before any branch. Add that action or remove `-exact-navigation`"#,
+            ));
+        }
+    }
     if veto && ((page.sandbox.is_none() && partition.is_none()) || opens || origins.is_some()) {
         return Err(refuse(VETO));
     }

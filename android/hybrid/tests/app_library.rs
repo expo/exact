@@ -83,6 +83,16 @@ impl App for Probe {
                     panic!("lost between write and reply");
                 }
                 ("fromRust", []) => Ok(Answer::Value(Value::Text("rust-side".into()))),
+                ("latestStream", []) => {
+                    let out = exact_app::Stream::<f64>::open_for_current_call();
+                    std::thread::spawn(move || {
+                        let _ = out.try_send(42.0);
+                        std::thread::sleep(Duration::from_millis(250));
+                        let _ = out.try_send(99.0);
+                        out.close();
+                    });
+                    Ok(Answer::StreamDone)
+                }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
         })
@@ -101,6 +111,7 @@ unsafe extern "C" fn probe_entry(_: *const abi::Platform) -> *const abi::Library
                 "burst",
                 "crashAfterWrite",
                 "fromRust",
+                "latestStream",
             ]),
             &[],
         )
@@ -789,9 +800,14 @@ component Login
             static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
             LIBRARY.get_or_init(|| {
                 let digest = scale_spec().digest();
-                exact_app::library::<Probe>(
-                    exact_app::exports_with_functions(&[], &[("scale", digest.as_str())]),
-                    &[exact_app::Function(scale_fn as *const std::ffi::c_void)],
+                exact_app::__private::library::<Probe>(
+                    exact_app::__private::exports_with_functions(
+                        &[],
+                        &[("scale", digest.as_str())],
+                    ),
+                    &[exact_app::__private::Function(
+                        scale_fn as *const std::ffi::c_void,
+                    )],
                 )
             })
         }
@@ -893,6 +909,39 @@ export { save };"#;
             "expected exact:http + exact:app direct reply 201:21, got {texts:?}"
         );
     }
+}
+
+#[cfg(exact_app_streams)]
+#[test]
+fn android_ordinary_wake_holds_latest_stream_until_frame_flush() {
+    let app = r#"component App:
+  resource live = latestStream() as shape number else empty()
+  view:
+    text `${live}`
+"#;
+    let mut win = Window::open(app);
+    let _ = win.wakes.recv_timeout(Duration::from_secs(2));
+    std::thread::sleep(Duration::from_millis(30));
+    let _ = win.session.wake_app_libraries(1);
+    if let Some(delta) = win.session.take_and_acknowledge_delta() {
+        win.mirror.apply(&delta);
+    }
+    let texts = win.mirror.texts_under(win.mirror.roots[0]);
+    assert!(
+        !texts.iter().any(|t| t == "42"),
+        "ordinary wake_app_libraries must NOT flush latest-value samples before a Choreographer frame (got {texts:?})"
+    );
+    assert!(win.session.has_pending_latest_streams());
+    assert!(win.session.wake_app_libraries_frame(2));
+    if let Some(delta) = win.session.take_and_acknowledge_delta() {
+        win.mirror.apply(&delta);
+    }
+    let texts = win.mirror.texts_under(win.mirror.roots[0]);
+    assert!(
+        texts.iter().any(|t| t == "42"),
+        "wake_app_libraries_frame must flush the coalesced latest-value sample (got {texts:?})"
+    );
+    assert!(!win.session.has_pending_latest_streams());
 }
 
 #[cfg(exact_rust_sources)]

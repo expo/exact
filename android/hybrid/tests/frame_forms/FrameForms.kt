@@ -25,16 +25,18 @@ class FrameForms : Instrumentation() {
         val intent = Intent(targetContext, FormPage::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val activity = startActivitySync(intent)
         ServerSocket(0).use { server ->
+            checkAutomatic(activity, server)
             checkNavigation(activity, server)
             val save = "http://127.0.0.1:${server.localPort}/save"
             checkPage(activity, save, scripts = false, veto = false)
             checkPage(activity, save, scripts = false, veto = true)
             checkPage(activity, save, scripts = true, veto = false)
+            checkPage(activity, save, scripts = true, veto = true)
             server.soTimeout = 500
             try {
                 server.accept().use { error("The form contacted the server") }
             } catch (_: SocketTimeoutException) {
-                finish(Activity.RESULT_OK, Bundle().apply { putString("result", "refresh, redirect, blocked link, network POST, 3 inline documents without requests") })
+                finish(Activity.RESULT_OK, Bundle().apply { putString("result", "inline refresh and location, network refresh, redirect, blocked link, network POST, 4 inline forms documents without requests") })
             }
         }
     }
@@ -61,6 +63,37 @@ class FrameForms : Instrumentation() {
             val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, x, y, 0)
             sendPointerSync(event)
             event.recycle()
+        }
+    }
+
+    private fun checkAutomatic(activity: Activity, server: ServerSocket) {
+        val origin = "http://127.0.0.1:${server.localPort}"
+        val html = """<meta http-equiv="refresh" content="0;url=$origin/refresh">"""
+        val page = FrameDocument("data:text/html,$html", 7, policy = 6)
+        val events = LinkedBlockingQueue<Pair<Int, String>>()
+        val client = FrameClient(page, { error("Renderer exited") }) { kind, _, _, destination ->
+            if (destination.isNotEmpty()) events.add(kind to destination)
+        }
+        lateinit var web: WebView
+        runOnMainSync {
+            web = WebView(activity)
+            activity.setContentView(web)
+            web.settings.javaScriptEnabled = true
+            web.webViewClient = client
+            web.loadUrl(client.url)
+        }
+        fun expect(path: String) {
+            val event = events.poll(15, SECONDS)
+            check(event == FrameDocument.AUTOMATIC to "$origin/$path") { "Expected $path, got $event" }
+        }
+        expect("refresh")
+        runOnMainSync { web.evaluateJavascript("location='$origin/script'", null) }
+        expect("script")
+        position(web, IntArray(2))
+        runOnMainSync {
+            check(web.url == client.url && events.isEmpty())
+            activity.setContentView(android.view.View(activity))
+            web.destroy()
         }
     }
 
@@ -159,7 +192,7 @@ class FrameForms : Instrumentation() {
               history.replaceState(null, "", "?step=2")
             </script>
         """
-        val page = FrameDocument("data:text/html,$html", if (scripts) 7 else 6, policy = if (veto) 2 else 0)
+        val page = FrameDocument("data:text/html,$html", if (scripts) 7 else 6, policy = if (!veto) 0 else if (scripts) 6 else 2)
         val events = LinkedBlockingQueue<Pair<Int, String>>()
         val child = CountDownLatch(1)
         val client = object : FrameClient(page, { error("Renderer exited") }, { kind, _, _, destination ->
