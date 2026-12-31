@@ -461,7 +461,7 @@ impl Scope {
 
 /// A new roster entry must leave scoped actions callable (LLP 1038 D3).
 /// Resolve the same binding when checking arguments and inferring a call.
-fn action_binding<'a>(
+pub(super) fn action_binding<'a>(
     name: &str,
     args: &[Expr],
     span: Span,
@@ -863,31 +863,46 @@ impl<'a> Handlers<'a> {
         supply(ai);
         // An action prop can reach a sibling through several forwarding
         // components. Its expanded body already contains all those calls.
-        any_call(body, &mut |name| {
+        find_call(body, &mut |name, _, _| {
             if let Some(&ci) = self.actions.get(name) {
                 supply(ci);
             }
-            false
+            None::<()>
         });
     }
 }
 
-/// Visit calls in the expanded body until one matches.
-fn any_call(body: &[Stmt], visit: &mut impl FnMut(&str) -> bool) -> bool {
-    body.iter().any(|stmt| match stmt {
-        Stmt::Call { action, body, .. } => visit(action) || any_call(body, visit),
+/// Visit each call with the arguments it holds before the ones written in its body.
+pub(super) fn find_call<'a, T>(
+    body: &'a [Stmt],
+    visit: &mut impl FnMut(&'a str, &'a [Expr], Option<Span>) -> Option<T>,
+) -> Option<T> {
+    body.iter().find_map(|stmt| match stmt {
+        Stmt::Call {
+            action,
+            args,
+            authored,
+            binding,
+            body,
+            ..
+        } => {
+            let held = &args[..args.len().saturating_sub(*authored)];
+            visit(action, held, *binding).or_else(|| find_call(body, visit))
+        }
         Stmt::If {
             then, otherwise, ..
-        } => any_call(then, visit) || any_call(otherwise, visit),
-        Stmt::Match { some, none, .. } => any_call(&some.1, visit) || any_call(none, visit),
-        Stmt::MatchArms { arms, .. } => arms.iter().any(|arm| any_call(&arm.body, visit)),
+        } => find_call(then, visit).or_else(|| find_call(otherwise, visit)),
+        Stmt::Match { some, none, .. } => {
+            find_call(&some.1, visit).or_else(|| find_call(none, visit))
+        }
+        Stmt::MatchArms { arms, .. } => arms.iter().find_map(|arm| find_call(&arm.body, visit)),
         Stmt::Let { .. }
         | Stmt::Assign { .. }
         | Stmt::Command { .. }
         | Stmt::Send { .. }
         | Stmt::Refresh { .. }
         | Stmt::More { .. }
-        | Stmt::Retry { .. } => false,
+        | Stmt::Retry { .. } => None,
     })
 }
 
@@ -975,7 +990,7 @@ pub(super) fn refine(c: &Component, ct: &mut ComponentTypes, types: &Types, name
     let mut first_pass = 0..c.actions.len();
     let mut revisit = BTreeSet::new();
     while let Some(ai) = first_pass.next().or_else(|| revisit.pop_first()) {
-        if !any_call(&c.actions[ai].body, &mut |_| true) {
+        if !contract_syntax::inline::calls::has_call(&c.actions[ai].body) {
             continue;
         }
         #[cfg(test)]
