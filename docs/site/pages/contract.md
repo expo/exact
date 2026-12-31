@@ -902,6 +902,32 @@ component Feed(messages: string[]):
         text(message, height=44)
 ```
 
+When the two feeds show different rows, let the caller write the loop and draw it with `children`. Both feeds share the list, and each keeps its own rows, scroll position and state.
+
+```contract
+component App:
+  view:
+    column:
+      Feed(title="Inbox"):
+        for message in ["Hello", "Lunch?", "See you at two"] key=message:
+          text(message, height=44)
+      Feed(title="Unread"):
+        for count, i in [3, 12, 7] key=i:
+          row(height=44, gap=8):
+            text(`Folder ${i + 1}`)
+            text(`${count}`, font-weight=700)
+
+component Feed(title: string):
+  slot
+  view:
+    column:
+      text(title, font-weight=700)
+      list(virtualized=true, height=88, listStyle="none", estimated-item-height=44):
+        children
+```
+
+The list needs a literal `height`, `listStyle="none"` and an `estimated-item-height`, and `children` can stand in the component only once. Each use is one `for`, whose rows are a box, a text, an image, a link or a button. A use is copied when its row has a `position`, an offset, a `transform`, a `max-height` or a height in percent. It is also copied when each row is itself a component with state. Put a `column` around that component, and uses that draw it share the list.
+
 ### Let a disclosure decide when to show its body
 
 An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.
