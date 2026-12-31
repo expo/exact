@@ -411,6 +411,33 @@ fn only_local_reads_and_forwarded_mouse_records_project_the_point() {
 }
 
 #[test]
+fn listeners_share_the_event_name_and_attachment() {
+    let mut source = String::from(
+        r#"component App:
+  state picked = ""
+  action pick(name: string):
+    picked = name
+  view:
+    main:
+      for i in range(1) key=i:
+        text picked
+"#,
+    );
+    for i in 0..48 {
+        source.push_str(&format!(
+            "      button \"Row {i}\" press=pick(\"p{i}\") focus=pick(\"f{i}\")\n"
+        ));
+    }
+    let page = document(&app(&source), false);
+    let js = crate::component_factories::component_dom::extract_scripts(&page);
+    for kind in ["click", "focus"] {
+        assert_eq!(js.matches(&format!(r#"["{kind}"]"#)).count(), 1);
+    }
+    assert!(js.contains("\"p47\"") && js.contains("\"f47\""));
+    assert!(!page.contains('\0'));
+}
+
+#[test]
 fn a_shared_action_keeps_its_addresses_beside_deferred_values() {
     let body = format!(
         r#"var $0=routeLocal(7,k).value+1;

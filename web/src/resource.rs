@@ -1000,11 +1000,17 @@ impl<'a> NodeContext<'a> {
             }
             press = crate::modules::handler(plan, &h, event, press)?;
             if node.handlers.len > 1 {
-                handlers.push(format!(
-                    "{{press:{press}{}{}}}",
-                    events::node_field(plan, node_id, h.event),
-                    std::mem::take(&mut within)
-                ));
+                let mut event = events::node_event(plan, node_id, h.event);
+                if scope.flat
+                    && shape.is_none()
+                    && plan.facts.release_single_session
+                    && !plan.facts.tx_split
+                    && !census.data_regions
+                {
+                    event = census.view_functions.literal(&event);
+                }
+                let focus = std::mem::take(&mut within);
+                handlers.push(format!("{{press:{press},event:{event}{focus}}}"));
             }
             let key = format!("handler {}", id.0);
             if !census.drops(&key) {
@@ -1179,7 +1185,7 @@ impl<'a> NodeContext<'a> {
                             && (!(census.development || transactional(plan))
                                 || crate::modules::is_file_input(plan, id, &node)))
                 })
-                .map(|kind| events::node_field(plan, node_id, kind))
+                .map(|kind| format!(",event:{}", events::node_event(plan, node_id, kind)))
                 .unwrap_or_default();
             let own_site = level.is_none()
                 && shell_children.is_none()
