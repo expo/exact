@@ -1251,6 +1251,38 @@ for (const [direction, sign, order] of [['ltr', 1, 'order=0'], ['rtl', -1, '']])
     });
 
 for (const engine of ['chromium', 'webkit', 'firefox']) {
+  published(`${engine} switches hint sizes without changing the editor`, `hint-choice-${engine}`, `theme:
+  compact="13px"
+  roomy="0.75rem"
+
+component App:
+  state small = true
+  action toggle:
+    small = !small
+  view:
+    column:
+      input placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+        ::placeholder:
+          font-size=(small ? "compact" : "roomy")
+      textarea placeholder="Notes" aria-label="Notes" font-size=18:
+        ::placeholder:
+          font-size=(small ? 14 : 16)
+      button "Toggle" press=toggle
+`, '/', async page => {
+    const sizes = () => page.locator('input,textarea').evaluateAll(fields => fields.map(el => [
+      getComputedStyle(el, '::placeholder').fontSize, getComputedStyle(el).fontSize,
+    ]));
+    for (const root of [20, 24]) {
+      await page.evaluate(size => document.documentElement.style.fontSize = size + 'px', root);
+      const initial = [['13px', root + 'px'], ['14px', '18px']];
+      expect(await sizes()).toEqual(initial);
+      await press(page, 'Toggle');
+      expect(await sizes()).toEqual([[root * 0.75 + 'px', root + 'px'], ['16px', '18px']]);
+      await press(page, 'Toggle');
+      expect(await sizes()).toEqual(initial);
+    }
+  }, [], {}, engine);
+
   published(`${engine} keeps the hint size separate from the editor`, `hint-size-${engine}`, `style Hint:
   ::placeholder:
     font-size="0.75rem"

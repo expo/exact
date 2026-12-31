@@ -668,7 +668,7 @@ fn web_errors(path: &std::path::Path, source: String) -> Vec<contract::CompileEr
 }
 
 #[test]
-fn placeholder_size_requires_a_literal_the_browser_can_use() {
+fn placeholder_size_checks_each_choice_and_resolves_length_tokens() {
     let dir = crate::folder::Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(
@@ -676,24 +676,38 @@ fn placeholder_size_requires_a_literal_the_browser_can_use() {
         "forma t\n\ntheme\n  hint = 14px\n  space.md = 40px\n",
     )
     .unwrap();
-    let mut failures = Vec::new();
+    let errors = |value: &str| {
+        web_errors(
+            &path,
+            app(
+                "",
+                &format!("input\n  ::placeholder\n    font-size={value}"),
+            ),
+        )
+    };
     for value in [
         r#""hint""#,
         r#""space.md""#,
+        "(on ? 14 : 16)",
+        r#"(on ? "hint" : "1rem")"#,
+    ] {
+        let found = errors(value);
+        assert!(found.is_empty(), "{value}: {found:?}");
+    }
+    let mut failures = Vec::new();
+    for value in [
         r#""16""#,
         "99999999",
         r#""99999999px""#,
         r#""bad""#,
-        "(on ? 14 : 16)",
+        r#"(on ? "hint" : "bad")"#,
+        "on",
     ] {
-        let src = app(
-            "",
-            &format!("input\n  ::placeholder\n    font-size={value}"),
-        );
-        let errors = web_errors(&path, src);
-        if !errors.iter().any(|e| {
-            e.id == "lower-attr-value" && e.message.contains("literal `::placeholder font-size`")
-        }) {
+        let errors = errors(value);
+        if !errors
+            .iter()
+            .any(|e| e.id == "lower-attr-value" && e.message.contains("`::placeholder font-size`"))
+        {
             failures.push((value, errors));
         }
     }
