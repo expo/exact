@@ -95,9 +95,10 @@ For example, read left blink at 8 and jaw opening at 24. The model supplies
 at zero. Slots 52–55 are the camera-relative head quaternion in x, y, z, w
 order. Hold the camera steady when comparing with world-space motion.
 Apply slots 56–59 to the subject’s left eye joint and 60–63 to the right,
-both relative to the head and in x, y, z, w order. In an unmirrored picture
-the subject’s left eye appears on the right. Positive x rotation looks down
-and positive y rotation looks right. Let the joints inherit the head turn once.
+both relative to the head and in x, y, z, w order. Positive x rotation
+turns the eyes down. Positive y rotation turns them toward the right of
+the unmirrored image (the subject’s left). Let the joints inherit the
+head turn once.
 
 These are animation estimates. The adapter measures each
 [iris center](https://github.com/google-ai-edge/mediapipe/blob/master/mediapipe/modules/face_landmark/tensors_to_face_landmarks_with_attention.pbtxt)

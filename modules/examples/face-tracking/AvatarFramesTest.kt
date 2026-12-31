@@ -6,6 +6,7 @@ import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult
 import java.io.File
 import java.util.Optional
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 private class Frame(
     val time: Long,
@@ -99,18 +100,43 @@ private fun checkEyes(scores: List<Category>) {
     val identity = listOf(0f, 0f, 0f, 1f)
     check(sample[56] < 0 && sample.slice(60..63) == identity)
 
-    // A rolled eye spans 30 by 40 pixels. Move along it by one fifth
-    // of the span. Changing the frame aspect must not add pitch.
+    var time = 4L
+    fun checkLeft(x: Float, y: Float, qx: Float, qy: Float) {
+        point(473, x, y)
+        time++
+        sample = FloatArray(0)
+        frames.accept(time, 480f / 640) { Frame(time, scores, FloatArray(0), points) }
+        val expected = floatArrayOf(qx, qy, 0f, sqrt(1f - qx*qx - qy*qy))
+        check(expected.indices.all { abs(sample[56 + it] - expected[it]) < 0.00001f }) {
+            "Iris at ($x, $y) expected ${expected.contentToString()}, got ${sample.slice(56..59)}"
+        }
+    }
+
+    // The 50-pixel corner line runs 30 pixels right and 40 down.
+    // A perpendicular shift in pixels must add no yaw in a portrait frame.
     point(362, 100f, 100f)
     point(263, 130f, 140f)
     point(386, 123f, 114f)
     point(374, 107f, 126f)
-    point(473, 121f, 128f)
-    frames.accept(5, 480f / 640) { Frame(5, scores, FloatArray(0), points) }
-    check(abs(sample[56]) < 0.00001f && abs(sample[57] - 0.196116f) < 0.00001f)
+    val fifth = 0.2f / sqrt(1.04f)
+    checkLeft(121f, 128f, 0f, fifth)
+    checkLeft(107f, 126f, fifth, 0f)
+
+    // At 10 pixels of lid clearance over a 100-pixel span, track the
+    // iris but limit a 40-pixel offset to 30 on either axis.
+    point(362, 100f, 160f)
+    point(263, 200f, 160f)
+    point(386, 150f, 155f)
+    point(374, 150f, 165f)
+    val limit = 0.3f / sqrt(1.09f)
+    checkLeft(190f, 160f, 0f, limit)
+    checkLeft(110f, 160f, 0f, -limit)
+    checkLeft(150f, 200f, limit, 0f)
+    checkLeft(150f, 120f, -limit, 0f)
+    point(374, 150f, 163f)
+    checkLeft(170f, 159f, 0f, 0f)
     points[374] = points[386]
-    frames.accept(Frame(6, scores, FloatArray(0), points))
-    check(sample.slice(56..59) == identity)
+    checkLeft(170f, 155f, 0f, 0f)
     frames.close()
 }
 
