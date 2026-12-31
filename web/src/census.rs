@@ -51,7 +51,8 @@ pub(crate) struct Census {
     pub(crate) shared_buttons: BTreeSet<usize>,
     pub(crate) view_functions: crate::shapes::ViewFunctions,
     pub(crate) emitted_component_defs: BTreeSet<u32>,
-    pub(crate) preemitted_arms: std::collections::HashMap<exact_plan::ArmsId, String>,
+    pub(crate) preemitted_arms:
+        std::collections::HashMap<exact_plan::ArmsId, crate::shapes::ViewPart>,
     pub(crate) member_tables: Option<String>,
     pub(crate) literal_regions: bool,
     pub(crate) region_view_code: String,

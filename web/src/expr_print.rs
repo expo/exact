@@ -910,7 +910,7 @@ pub(super) fn record_update(plan: &Plan, values: &[Entry], inline_bytes: usize) 
     }
     call.push(')');
     let helper = Helper::RecordUpdate;
-    let overhead = if helper.needed(plan) {
+    let overhead = if !crate::component_factories::may_split_view(plan) && helper.needed(plan) {
         0
     } else {
         helper.source().len()
@@ -1017,7 +1017,7 @@ pub(super) fn inline_derive(
     value.const_literal &= value.js.len() == bytes;
     value.option = option;
     // A settled derive is an evaluation of its own.
-    if Helper::ListSteps.needed(plan) && !d.unsettled {
+    if !d.unsettled && crate::derive::list_steps(plan, d.body) {
         value.js = format!("$derive(false,()=>{})", value.js);
         value.const_literal = false;
     }

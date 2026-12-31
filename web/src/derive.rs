@@ -13,7 +13,7 @@ pub(crate) type CalleeMap = std::rc::Rc<std::cell::RefCell<CalleeCapture>>;
 
 #[path = "derive_effects.rs"]
 mod analysis;
-pub(crate) use analysis::{effects, Effects};
+pub(crate) use analysis::{effects, list_steps, Effects};
 
 #[path = "derive_scalar.rs"]
 mod scalar;
@@ -962,6 +962,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         }));
         declared.derive_callees = Some(callee_cap.clone());
         let body_template = crate::expr::lower(plan, d.body, &declared)?;
+        let list_steps = list_steps(plan, d.body);
         // A literal has no input that could change it. Development still counts its evaluation.
         let uncached = !plan.facts.development
             && (!d.unsettled
@@ -1001,10 +1002,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     && settled_root(plan, load.args[0] as usize));
         let direct_row = release_scalar
             && (field || direct || joined && row_scalar(plan, d.body, &mut 64))
-            || !thunk
-                && frames
-                && !crate::expr::Helper::ListSteps.needed(plan)
-                && item_or_fallback(plan, d.body, joined)
+            || !thunk && frames && !list_steps && item_or_fallback(plan, d.body, joined)
             || joined
                 && release_scalar
                 && frames
@@ -1090,7 +1088,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 _ => crate::shapes::inputs(plan, &declared, deps),
             }
         };
-        let list_steps = crate::expr::Helper::ListSteps.needed(plan);
         let nested = mapped_groups(plan, d);
         let cap = callee_cap.borrow();
         // A lone derive shares neither a template nor its development counter.

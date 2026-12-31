@@ -1,55 +1,7 @@
-//! A development build emits parts of a large view on worker threads. What it publishes must be what
-//! one thread publishes, apart from the names and places of the view's helper functions.
+//! View workers must publish the same files as a single thread.
 use crate::{build_entry::build_dev_with_census, census::Census, Build, DevSession};
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::Path,
-};
+use std::{collections::BTreeMap, path::Path};
 
-/// Name view helpers (`jcd<def>_<n>`, `jca<arm>_<n>` and `j<n>`) in the order in which they appear.
-fn canonical_helpers(html: &str) -> String {
-    let bytes = html.as_bytes();
-    let mut mapping: HashMap<String, String> = HashMap::new();
-    let mut next = 0usize;
-    let mut out = String::with_capacity(html.len());
-    let mut i = 0usize;
-    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
-    while i < bytes.len() {
-        if bytes[i] == b'j' && (i == 0 || !is_ident(bytes[i - 1])) {
-            let mut end = i + 1;
-            while end < bytes.len() && is_ident(bytes[end]) {
-                end += 1;
-            }
-            let tok = &html[i..end];
-            let rest = &tok[1..];
-            let is_helper = !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
-                || rest
-                    .strip_prefix("cd")
-                    .or_else(|| rest.strip_prefix("ca"))
-                    .and_then(|s| s.split_once('_'))
-                    .is_some_and(|(a, b)| {
-                        !a.is_empty()
-                            && !b.is_empty()
-                            && a.bytes().all(|c| c.is_ascii_digit())
-                            && b.bytes().all(|c| c.is_ascii_digit())
-                    });
-            if is_helper {
-                let canon = mapping.entry(tok.to_owned()).or_insert_with(|| {
-                    let name = format!("j{next}");
-                    next += 1;
-                    name
-                });
-                out.push_str(canon);
-                i = end;
-                continue;
-            }
-        }
-        let ch = html[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
 struct Published {
     files: BTreeMap<String, Vec<u8>>,
     threads: std::collections::HashSet<std::thread::ThreadId>,
@@ -148,11 +100,7 @@ impl Pair {
             serial.files.keys().collect::<Vec<_>>()
         );
         for (name, bytes) in &parallel.files {
-            let other = &serial.files[name];
-            match (std::str::from_utf8(bytes), std::str::from_utf8(other)) {
-                (Ok(a), Ok(b)) => assert_eq!(canonical_helpers(a), canonical_helpers(b), "{name}"),
-                _ => assert_eq!(bytes, other, "{name}"),
-            }
+            assert!(bytes == &serial.files[name], "{name} differs");
         }
         parallel
     }
@@ -239,6 +187,21 @@ fn a_worker_calls_the_functions_that_the_page_prints_once() {
     let source = arms(|i| format!("          text long(q, \"z{i}\", \"b\")\n"));
     let page = Pair::new().build(&source);
     assert_eq!(page.page().matches("same value here").count(), 1);
+}
+
+#[test]
+fn list_steps_in_one_arm_do_not_change_the_derives_of_another() {
+    let source = arms(|i| {
+        if i == 0 {
+            "          let pieces = q.split(\"-\")\n          let title = pieces.length.toString()\n          text title\n".into()
+        } else {
+            format!("          let title = q + \"{i}\"\n          text title\n")
+        }
+    });
+    let page = Pair::new().build(&source);
+    assert!(page.page().contains("IterationLimit"));
+    // Both the split and the reader that caches its result charge the caller.
+    assert_eq!(page.page().matches("$derive(").count(), 2);
 }
 
 #[test]

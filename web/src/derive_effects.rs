@@ -10,6 +10,7 @@ pub(crate) struct Effects {
     pub(super) computed: bool,
     pub(super) refuses: bool,
     pub(super) list_work: bool,
+    list_steps: bool,
     pub arithmetic: bool,
     pub resource: bool,
     pub concat: bool,
@@ -29,6 +30,7 @@ impl Effects {
             computed: before.computed || other.computed,
             refuses: before.refuses || other.refuses,
             list_work: before.list_work || other.list_work,
+            list_steps: before.list_steps || other.list_steps,
             arithmetic: before.arithmetic || other.arithmetic,
             resource: before.resource || other.resource,
             concat: before.concat || other.concat,
@@ -38,6 +40,20 @@ impl Effects {
         };
         *self != before
     }
+}
+
+/// A worker may reach a reader before its inputs. Its counter must include
+/// the list steps of those inputs even when the reader hits the cache.
+pub(crate) fn list_steps(plan: &Plan, body: Code) -> bool {
+    use crate::expr::Helper::ListSteps;
+    if !crate::component_factories::may_split_view(plan) {
+        return ListSteps.needed(plan);
+    }
+    let steps = effects(plan, body).list_steps;
+    if steps {
+        ListSteps.require(plan);
+    }
+    steps
 }
 
 pub(crate) fn effects(plan: &Plan, code: Code) -> Effects {
@@ -92,6 +108,7 @@ fn direct(plan: &Plan, ops: &[Instruction]) -> Effects {
         e.arithmetic |= arithmetic(i);
         match i.op {
             Opcode::Unwrap => e.refuses = true,
+            Opcode::Map | Opcode::Filter => e.list_steps = true,
             // LoadParam in a request reads the request item, never the view row.
             Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => e.frames = true,
             Opcode::NativeProps => {
@@ -105,6 +122,7 @@ fn direct(plan: &Plan, ops: &[Instruction]) -> Effects {
                 let Some(f) = Stdlib::from_wire(i.args[0] as u8) else {
                     continue;
                 };
+                e.list_steps |= f != Stdlib::Range && exact_plan::bytecode::stdlib_list_stepped(f);
                 match crate::expr::call_check(f) {
                     CallCheck::Total => (),
                     CallCheck::Refuses => e.refuses = true,
