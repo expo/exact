@@ -22,6 +22,12 @@ fn is_run_image(kind: LayoutKind) -> bool {
     cfg!(exact_run_room) && kind == LayoutKind::Image
 }
 
+/// A `display: none` run makes no run and no width (CSS Display 3 §2.5).
+fn makes_runs(row: &LayoutRow) -> bool {
+    (is_text_slot(row.kind) || is_run_image(row.kind))
+        && row.style.get().display != crate::style_ir::Display::None
+}
+
 pub fn run_decorations(style: &ComputedStyle) -> u8 {
     #[cfg(exact_typography)]
     {
@@ -288,6 +294,47 @@ impl LayoutSeam {
         Ok(row.text.with_str(|text| read(text, &style)))
     }
 
+    /// The elements in a paragraph that `paints` picks, in tree order, each with the numbers of its
+    /// texts among those that `collect_descendant_runs` finds. `None` for `next` counts no texts,
+    /// which reads no Markdown.
+    pub(super) fn find_runs(
+        &self,
+        slot: SlotId,
+        paints: &dyn Fn(SlotId) -> bool,
+        next: &mut Option<usize>,
+        out: &mut Vec<(SlotId, core::ops::Range<usize>)>,
+    ) -> Result<(), CoreFault> {
+        let mut cur = self.rows.get(slot).and_then(|r| r.first.get());
+        while let Some((child, row)) = cur.and_then(|id| Some((id, self.rows.get(id)?))) {
+            cur = row.next.get();
+            if !makes_runs(row) {
+                continue;
+            }
+            let picked = (is_text_slot(row.kind) && paints(child)).then_some(out.len());
+            if picked.is_some() {
+                out.push((child, next.unwrap_or(0)..0));
+            }
+            if row.first.is_some() && !row.formatted_time {
+                self.find_runs(child, paints, next, out)?;
+            } else if let Some(next) =
+                (next.as_mut()).filter(|_| row.kind != LayoutKind::AbsentText)
+            {
+                #[cfg(exact_markdown_runs)]
+                let texts = match row.markdown {
+                    true => self.read_markdown(row)?.len(),
+                    false => 1,
+                };
+                #[cfg(not(exact_markdown_runs))]
+                let texts = 1;
+                *next += texts;
+            }
+            if let Some(at) = picked {
+                out[at].1.end = next.unwrap_or(0);
+            }
+        }
+        Ok(())
+    }
+
     fn collect_descendant_runs(
         &self,
         slot: SlotId,
@@ -300,10 +347,7 @@ impl LayoutSeam {
                 break;
             };
             let next = row.next.get();
-            // A `display: none` run makes no run and no width (CSS Display 3 §2.5).
-            if (is_text_slot(row.kind) || is_run_image(row.kind))
-                && row.style.get().display != crate::style_ir::Display::None
-            {
+            if makes_runs(row) {
                 #[cfg(exact_run_room)]
                 let start = out.list.len();
                 if row.first.is_some() && !row.formatted_time {

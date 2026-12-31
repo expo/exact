@@ -1731,7 +1731,7 @@ The page still holds every item of a list that snaps in these cases:
 - The items are `section`s.
 - The list is vertical and its items have a margin both above and below. The page overlaps the two margins between items, which a list with only some of its items can't do. Use a margin on one side.
 - The list is vertical, its items are `view`s in a block layout, and an element inside one has a margin above or below. That margin can move the whole item. Make the item a `column`, or give it padding above and below.
-- The list is a strip of items that differ in width, and the app is built with `--embed` or `--fragment`. The page around it can run from right to left.
+- The list is a strip of items that differ in width, and it can [run from right to left](#run-a-strip-from-right-to-left). In an app built with `--embed` or `--fragment`, that is every strip without a written direction. Write `direction="ltr"` on a list that always runs from left to right.
 - The item is `100%` as long as the list and has a margin, a minimum or a maximum along the list, or padding or a border without `box-sizing="border-box"`.
 
 It also holds every item of a list whose items have another percentage as their size, an `order` or an automatic margin. There the browser lays out only the items near the visible area, and with a wrong estimate they can shift when someone scrolls back over them.
@@ -2043,6 +2043,8 @@ component App:
 ```
 
 `start` and `end` mean the edges where the strip starts and ends, in `scrollIntoView`, `scroll-start`, `reachstart` and `reachend`. If the direction changes while the app runs, the first visible card stays first. As in CSS, `scrollLeft` is 0 at the right edge and counts down to the left, and `scrollBy("shelf", -456, 0)` moves towards the end.
+
+In an app built with `--embed` or `--fragment`, a strip without a written `direction` follows the page that shows the app. On a right-to-left page it starts at the right edge.
 
 To keep a strip running from left to right in every language, such as a timeline, write `direction="ltr"` on the list.
 
