@@ -61,6 +61,8 @@ mod typed_alien_faults2_tests;
 #[cfg(test)]
 mod typed_alien_faults_tests;
 #[cfg(test)]
+mod typed_alien_pass3_tests;
+#[cfg(test)]
 mod typed_alien_step5c_tests;
 #[cfg(test)]
 mod typed_alien_tests;

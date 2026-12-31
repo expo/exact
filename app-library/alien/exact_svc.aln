@@ -22,7 +22,7 @@
                             plat-main-ctx-rc plat-main-ctx-res-str plat-main-ctx-release))
   (import exact_pv :only (pv-w-num pv-w-bool pv-w-str pv-w-unit pv-w-none pv-w-some pv-w-list pv-w-val
                           pv-r-num pv-r-bool pv-r-str pv-r-opt pv-r-list pv-r-val PvVal PvUnit
-                          pv-list-rev pv-list-append))
+                          pv-list-rev q-empty q-empty? q-push q-pop))
   (import exact_slab :only (Table make-Table Table-kind Table-slab-h Table-exact-h Table-ptr Table-len
                             Table-schema-id Table-stride Table-has-null Table-row-count
                             Table-rows-off Table-pool-off Table-pool-len
@@ -229,7 +229,7 @@
     (let* ((pr (alloc-id rt))
            (sub-id (car pr))
            (rt1 (cdr pr))
-           (rt2 (Rt-with-life-subs rt1 (map-put (Rt-life-subs rt1) sub-id (make-SubSt sub-id scope-id nil nil))))
+           (rt2 (Rt-with-life-subs rt1 (map-put (Rt-life-subs rt1) sub-id (make-SubSt sub-id scope-id nil (q-empty)))))
            (rt3 (scope-add-life-sub rt2 scope-id sub-id)))
       (resume-ok rt3 (make-Waiter scope-id ks) sub-id)))
 
@@ -238,10 +238,10 @@
           (w (make-Waiter scope-id ks)))
       (if (null sub)
         (resume-err rt w "E_CLOSED" "life subscription closed")
-        (let ((q (SubSt-queue sub)))
-          (if (not (null q))
-            (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id (SubSt-with-queue sub (cdr q))))))
-              (resume-ok rt1 w (car q)))
+        (let ((pop (q-pop (SubSt-queue sub))))
+          (if (not (null pop))
+            (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id (SubSt-with-queue sub (cdr pop))))))
+              (resume-ok rt1 w (car pop)))
             (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id (SubSt-with-waiter sub w))))))))
 
   (def start-life-unsubscribe ((rt Rt) (scope-id i64) (sub-id i64) (ks (list Cont))) -> Rt
@@ -271,13 +271,13 @@
           (let ((w (SubSt-waiter sub)))
             (if (null w)
               (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id
-                           (SubSt-with-queue sub (pv-list-append (SubSt-queue sub) (list ev)))))))
+                           (SubSt-with-queue sub (q-push (SubSt-queue sub) ev))))))
                 (push-life-subs rt1 (cdr ids) ev))
               (if (scope-alive? rt (Waiter-scope-id w))
                 (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id (SubSt-with-waiter sub nil)))))
                   (push-life-subs (resume-ok rt1 w ev) (cdr ids) ev))
                 (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id
-                             (SubSt-with-queue sub (pv-list-append (SubSt-queue sub) (list ev)))))))
+                             (SubSt-with-queue sub (q-push (SubSt-queue sub) ev))))))
                   (push-life-subs rt1 (cdr ids) ev)))))))))
 
   (def handle-life ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
@@ -405,14 +405,14 @@
     (let ((st (map-get (Rt-watches rt) watch-id))
           (w (make-Waiter scope-id ks)))
       (if (null st)
-        (let* ((st0 (make-WatchSt watch-id scope-id w nil))
+        (let* ((st0 (make-WatchSt watch-id scope-id w (q-empty)))
                (rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id st0)))
                (rt2 (scope-add-watch rt1 scope-id watch-id)))
           (scope-add-watch-waiter rt2 scope-id watch-id))
-        (let ((q (WatchSt-queue st)))
-          (if (not (null q))
-            (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id (WatchSt-with-queue st (cdr q))))))
-              (resume-ok rt1 w (car q)))
+        (let ((pop (q-pop (WatchSt-queue st))))
+          (if (not (null pop))
+            (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id (WatchSt-with-queue st (cdr pop))))))
+              (resume-ok rt1 w (car pop)))
             (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id (WatchSt-with-waiter st w)))))
               (scope-add-watch-waiter rt1 scope-id watch-id)))))))
 
@@ -448,14 +448,14 @@
         (let ((w (WatchSt-waiter st)))
           (if (null w)
             (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id
-                         (WatchSt-with-queue st (pv-list-append (WatchSt-queue st) (list ev)))))))
+                         (WatchSt-with-queue st (q-push (WatchSt-queue st) ev))))))
               (cons rt1 (cdr rp)))
             (if (scope-alive? rt (Waiter-scope-id w))
               (let* ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id (WatchSt-with-waiter st nil))))
                      (rt2 (scope-del-watch-waiter rt1 (Waiter-scope-id w) watch-id)))
                 (cons (resume-ok rt2 w ev) (cdr rp)))
               (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id
-                           (WatchSt-with-queue st (pv-list-append (WatchSt-queue st) (list ev)))))))
+                           (WatchSt-with-queue st (q-push (WatchSt-queue st) ev))))))
                 (cons rt1 (cdr rp)))))))))
 
   ;; --- Device Packages (EXACT_PACKAGE_CALL / SUBSCRIBE / UNSUBSCRIBE) ---
@@ -501,7 +501,7 @@
                  (make-WorkRec (strbuf-to-str (pv-w-list sb6 0)) "" 0 "" 0 0 0 call-id src nil)
                  (make-WorkRec (strbuf-to-str sb6) "" 3 "" 0 0 0 call-id src views)))
            (rt2 (push-work rt1 wr))
-           (rt3 (Rt-with-pkg-subs rt2 (map-put (Rt-pkg-subs rt2) sub-id (make-PkgSubSt sub-id scope-id nil nil nil))))
+           (rt3 (Rt-with-pkg-subs rt2 (map-put (Rt-pkg-subs rt2) sub-id (make-PkgSubSt sub-id scope-id nil (q-empty) nil))))
            (rt4 (scope-add-pkg-sub rt3 scope-id sub-id)))
       (resume-ok rt4 (make-Waiter scope-id ks) sub-id)))
 
@@ -510,11 +510,11 @@
           (w (make-Waiter scope-id ks)))
       (if (null sub)
         (resume-ok rt w (make-PkgEvent (PKG_EVENT_END) (PvUnit) nil "" ""))
-        (let ((q (PkgSubSt-queue sub)))
-          (if (not (null q))
-            (let* ((ev (car q))
-                   (rest (cdr q))
-                   (rt1 (if (and (null rest) (PkgSubSt-ended sub))
+        (let ((pop (q-pop (PkgSubSt-queue sub))))
+          (if (not (null pop))
+            (let* ((ev (car pop))
+                   (rest (cdr pop))
+                   (rt1 (if (and (q-empty? rest) (PkgSubSt-ended sub))
                           (scope-del-pkg-sub (Rt-with-pkg-subs rt (map-del (Rt-pkg-subs rt) sub-id))
                                              (PkgSubSt-owner-scope sub) sub-id)
                           (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id (PkgSubSt-with-queue sub rest))))))
@@ -570,7 +570,7 @@
                (w (PkgSubSt-waiter sub)))
           (if (null w)
             (let* ((sub2 (PkgSubSt-with-ended
-                           (PkgSubSt-with-queue sub (pv-list-append (PkgSubSt-queue sub) (list ev)))
+                           (PkgSubSt-with-queue sub (q-push (PkgSubSt-queue sub) ev))
                            is-term))
                    (rt1 (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id sub2))))
               (cons rt1 (cdr rm)))
@@ -582,7 +582,7 @@
                 (cons (resume-ok rt1 w ev) (cdr rm)))
               (let* ((sub2 (PkgSubSt-with-ended
                              (PkgSubSt-with-waiter
-                               (PkgSubSt-with-queue sub (pv-list-append (PkgSubSt-queue sub) (list ev)))
+                               (PkgSubSt-with-queue sub (q-push (PkgSubSt-queue sub) ev))
                                nil)
                              is-term))
                      (rt1 (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id sub2))))

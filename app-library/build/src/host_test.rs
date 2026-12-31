@@ -322,12 +322,17 @@ fn compute_stamp(
     if lang == Language::Alien {
         for hdr in [
             "app-library/alien/exact_alien_bridge.h",
+            "app-library/alien/exact_abi.aln",
             "app-library/alien/exact_plat_native.aln",
             "app-library/alien/exact_plat_wasm.aln",
             "app-library/alien/exact_pv.aln",
             "app-library/alien/exact_slab.aln",
             "app-library/alien/exact_json.aln",
             "app-library/alien/exact_app.aln",
+            "app-library/alien/exact_rt.aln",
+            "app-library/alien/exact_net.aln",
+            "app-library/alien/exact_svc.aln",
+            "app-library/alien/exact_step.aln",
             "app-library/alien/exact_turn.aln",
         ] {
             let p = root.join(hdr);

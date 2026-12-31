@@ -5,7 +5,9 @@
           pv-w-num pv-w-bool pv-w-str pv-w-unit pv-w-none pv-w-some pv-w-list pv-w-rec pv-w-val
           pv-r-num pv-r-bool pv-r-str pv-r-unit pv-r-opt pv-r-list pv-r-rec pv-r-skip pv-r-val
           pv-f64-finite?
-          pv-list-rev-append pv-list-rev pv-list-append)
+          pv-list-rev-append pv-list-rev pv-list-append
+          FifoQ make-FifoQ FifoQ-front FifoQ-back FifoQ-count
+          q-empty q-empty? q-len q-push q-pop q-to-list)
 
   ;; Generic dynamic Plan Value AST for host service metadata & extra payloads.
   (data PvVal
@@ -33,6 +35,45 @@
       (if (null ys)
         xs
         (pv-list-rev-append (pv-list-rev xs) ys))))
+
+  ;; --- Amortized O(1) two-list FIFO queue (O(1) C stack) ---
+  (struct FifoQ
+    (front (list any))
+    (back (list any))
+    (count i64))
+
+  (def q-empty () -> FifoQ
+    (make-FifoQ nil nil 0))
+
+  (def q-empty? ((q FifoQ)) -> bool
+    (= (FifoQ-count q) 0))
+
+  (def q-len ((q FifoQ)) -> i64
+    (FifoQ-count q))
+
+  (def q-push ((q FifoQ) (item any)) -> FifoQ
+    (make-FifoQ (FifoQ-front q) (cons item (FifoQ-back q)) (+ (FifoQ-count q) 1)))
+
+  ;; Returns `(cons item next-q)` or `nil` when empty.
+  (def q-pop ((q FifoQ)) -> any
+    (let ((f (FifoQ-front q)))
+      (if (not (null f))
+        (cons (car f) (make-FifoQ (cdr f) (FifoQ-back q) (- (FifoQ-count q) 1)))
+        (let ((b (FifoQ-back q)))
+          (if (null b)
+            nil
+            (let ((rev (pv-list-rev b)))
+              (cons (car rev) (make-FifoQ (cdr rev) nil (- (FifoQ-count q) 1)))))))))
+
+  ;; Returns all queued items in FIFO order (O(n) time, O(1) C stack).
+  (def q-to-list ((q FifoQ)) -> (list any)
+    (let ((f (FifoQ-front q))
+          (b (FifoQ-back q)))
+      (if (null b)
+        f
+        (if (null f)
+          (pv-list-rev b)
+          (pv-list-append f (pv-list-rev b))))))
 
   (def pv-f64-finite? ((x f64)) -> bool
     (let ((bits (f64->bits x)))

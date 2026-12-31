@@ -14,7 +14,8 @@
 
   (import exact_abi)
   (import exact_pv :only (pv-w-num pv-w-bool pv-w-str pv-w-none pv-w-some pv-w-list pv-w-val
-                          pv-r-num pv-r-bool pv-r-str pv-r-opt pv-r-skip PvVal pv-list-append))
+                          pv-r-num pv-r-bool pv-r-str pv-r-opt pv-r-skip PvVal
+                          q-empty q-empty? q-len q-push q-pop))
   (import exact_app :only (AppError make-AppError AppError-code AppError-message
                            Ok Err Header
                            HttpReq HttpReq-method HttpReq-url HttpReq-headers
@@ -168,7 +169,7 @@
            (rt1 (cdr pr))
            (w (encode-http-open call-id src req-id req nil))
            (st (make-StreamSt req-id scope-id call-id on-want (HttpReq-on-progress req)
-                              (make-Waiter scope-id ks) nil nil nil nil))
+                              (make-Waiter scope-id ks) nil nil (q-empty) nil))
            (rt2 (push-work rt1 w))
            (rt3 (Rt-with-streams rt2 (map-put (Rt-streams rt2) req-id st))))
       (scope-add-stream rt3 scope-id req-id)))
@@ -181,7 +182,7 @@
            (rt1 (cdr pr))
            (w (encode-http-open call-id src req-id req dest))
            (st (make-StreamSt req-id scope-id call-id nil (HttpReq-on-progress req)
-                              nil nil (make-Waiter scope-id ks) nil nil))
+                              nil nil (make-Waiter scope-id ks) (q-empty) nil))
            (rt2 (push-work rt1 w))
            (rt3 (Rt-with-streams rt2 (map-put (Rt-streams rt2) req-id st))))
       (scope-add-stream rt3 scope-id req-id)))
@@ -195,10 +196,10 @@
           (w (make-Waiter scope-id ks)))
       (if (null st)
         (resume-ok rt w (make-HttpChunk "" nil t))
-        (let ((q (StreamSt-queued-chunks st)))
-          (if (not (null q))
-            (let* ((item (car q))
-                   (st2 (StreamSt-with-queued-chunks st (cdr q)))
+        (let ((pop (q-pop (StreamSt-queued-chunks st))))
+          (if (not (null pop))
+            (let* ((item (car pop))
+                   (st2 (StreamSt-with-queued-chunks st (cdr pop)))
                    (rt1 (Rt-with-streams rt (map-put (Rt-streams rt) req-id st2))))
               (if (and (pairp item) (eq (car item) 'err))
                 (let ((e (cdr item)))
@@ -267,7 +268,7 @@
                           (drop-stream rt0 req-id st)
                           (Rt-with-streams rt0 (map-put (Rt-streams rt0) req-id (StreamSt-with-chunk-w st nil))))))
               (cons (resume-ok rt1 cw chunk) (cdr rdone)))
-            (let ((st2 (StreamSt-with-queued-chunks st (pv-list-append (StreamSt-queued-chunks st) (list chunk)))))
+            (let ((st2 (StreamSt-with-queued-chunks st (q-push (StreamSt-queued-chunks st) chunk))))
               (cons (Rt-with-streams rt (map-put (Rt-streams rt) req-id st2)) (cdr rdone))))))))
 
   (def handle-http-body-want ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !dyn
@@ -375,7 +376,7 @@
     (let* ((pr (alloc-id rt))
            (sub-id (car pr))
            (rt1 (cdr pr))
-           (rt2 (Rt-with-transfer-subs rt1 (map-put (Rt-transfer-subs rt1) sub-id (make-SubSt sub-id scope-id nil nil))))
+           (rt2 (Rt-with-transfer-subs rt1 (map-put (Rt-transfer-subs rt1) sub-id (make-SubSt sub-id scope-id nil (q-empty)))))
            (rt3 (scope-add-transfer-sub rt2 scope-id sub-id)))
       (resume-ok rt3 (make-Waiter scope-id ks) sub-id)))
 
@@ -384,10 +385,10 @@
           (w (make-Waiter scope-id ks)))
       (if (null sub)
         (resume-err rt w "E_CLOSED" "transfer subscription closed")
-        (let ((q (SubSt-queue sub)))
-          (if (not (null q))
-            (let ((rt1 (Rt-with-transfer-subs rt (map-put (Rt-transfer-subs rt) sub-id (SubSt-with-queue sub (cdr q))))))
-              (resume-ok rt1 w (car q)))
+        (let ((pop (q-pop (SubSt-queue sub))))
+          (if (not (null pop))
+            (let ((rt1 (Rt-with-transfer-subs rt (map-put (Rt-transfer-subs rt) sub-id (SubSt-with-queue sub (cdr pop))))))
+              (resume-ok rt1 w (car pop)))
             (Rt-with-transfer-subs rt (map-put (Rt-transfer-subs rt) sub-id (SubSt-with-waiter sub w))))))))
 
   (def start-transfer-unsubscribe ((rt Rt) (scope-id i64) (sub-id i64) (ks (list Cont))) -> Rt
@@ -421,13 +422,13 @@
           (let ((w (SubSt-waiter sub)))
             (if (null w)
               (let ((rt1 (Rt-with-transfer-subs rt (map-put (Rt-transfer-subs rt) sub-id
-                           (SubSt-with-queue sub (pv-list-append (SubSt-queue sub) (list ev)))))))
+                           (SubSt-with-queue sub (q-push (SubSt-queue sub) ev))))))
                 (push-transfer-subs rt1 (cdr ids) ev))
               (if (scope-alive? rt (Waiter-scope-id w))
                 (let ((rt1 (Rt-with-transfer-subs rt (map-put (Rt-transfer-subs rt) sub-id (SubSt-with-waiter sub nil)))))
                   (push-transfer-subs (resume-ok rt1 w ev) (cdr ids) ev))
                 (let ((rt1 (Rt-with-transfer-subs rt (map-put (Rt-transfer-subs rt) sub-id
-                             (SubSt-with-queue sub (pv-list-append (SubSt-queue sub) (list ev)))))))
+                             (SubSt-with-queue sub (q-push (SubSt-queue sub) ev))))))
                   (push-transfer-subs rt1 (cdr ids) ev)))))))))
 
   (def handle-transfer-event ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
@@ -464,7 +465,7 @@
            (sb4 (pv-w-str sb3 url))
            (sb5 (w-headers sb4 headers))
            (sb6 (w-str-list sb5 protocols))
-           (ws (make-WsSt sid scope-id call-id (make-Waiter scope-id ks) nil nil (make-map) 0 nil nil 0 0 0 0))
+           (ws (make-WsSt sid scope-id call-id (make-Waiter scope-id ks) nil nil (make-map) 0 (q-empty) nil 0 0 0 0))
            (rt2 (push-simple-work rt1 (strbuf-to-str sb6)))
            (rt3 (Rt-with-ws-map rt2 (map-put (Rt-ws-map rt2) sid ws))))
       (scope-add-ws-owned rt3 scope-id sid)))
@@ -520,16 +521,16 @@
           (now-turn (Rt-turn-seq rt)))
       (if (null ws)
         (resume-ok rt w (Err (make-WsClose 1006 "socket closed" nil)))
-        (let ((q (WsSt-queued-msgs ws)))
-          (if (not (null q))
-            (let* ((item (car q))
-                   (rest (cdr q))
+        (let ((pop (q-pop (WsSt-queued-msgs ws))))
+          (if (not (null pop))
+            (let* ((item (car pop))
+                   (rest (cdr pop))
                    (streak (if (= now-turn (WsSt-last-msg-turn ws))
                              (let ((s (+ (WsSt-fast-streak ws) 1))) (if (> s 16) 16 s))
                              0))
                    (target (ws-target-credits streak t))
                    (in-fl (WsSt-in-flight-credits ws))
-                   (have (+ (len rest) in-fl))
+                   (have (+ (q-len rest) in-fl))
                    (want (if (and (null (WsSt-closed ws)) (> target 1) (< have (/ target 2)))
                            (- target have)
                            0))
@@ -572,7 +573,7 @@
         (resume-ok rt w (make-WsClose code reason nil))
         (let ((cl (WsSt-closed ws)))
           (if (not (null cl))
-            (let ((rt1 (if (null (WsSt-queued-msgs ws)) (drop-ws rt sid ws) rt)))
+            (let ((rt1 (if (q-empty? (WsSt-queued-msgs ws)) (drop-ws rt sid ws) rt)))
               (resume-ok rt1 w cl))
             (let* ((ws2 (WsSt-with-close-w ws w))
                    (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
@@ -631,7 +632,7 @@
               (cons (resume-ok rt2 rw (Ok msg)) (cdr rpl)))
             (let ((ws2 (WsSt-with-last-msg-turn
                          (WsSt-with-in-flight-credits
-                           (WsSt-with-queued-msgs ws (pv-list-append (WsSt-queued-msgs ws) (list msg)))
+                           (WsSt-with-queued-msgs ws (q-push (WsSt-queued-msgs ws) msg))
                            in-fl)
                          now-turn)))
               (cons (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)) (cdr rpl))))))))
@@ -679,7 +680,7 @@
                (cw (WsSt-close-w ws))
                (rw (WsSt-recv-w ws))
                (sends (WsSt-send-ws ws))
-               (consumed (and (null (WsSt-queued-msgs ws))
+               (consumed (and (q-empty? (WsSt-queued-msgs ws))
                               (or (not (null rw)) (not (null cw)))))
                (rt1 (if consumed
                       (drop-ws rt sid ws)

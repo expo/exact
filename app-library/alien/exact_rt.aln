@@ -90,7 +90,7 @@
   (import exact_abi)
   (import exact_plat :only (plat-buf-free plat-slab-release plat-read-view-str plat-main-ctx-cancel))
   (import exact_pv :only (pv-w-num pv-w-str pv-w-unit pv-w-none pv-w-list pv-r-num pv-r-str
-                          pv-r-list pv-list-rev))
+                          pv-r-list pv-list-rev FifoQ))
   (import exact_slab :only (Table))
   (import exact_app :only (AppError Header make-Header Header-name Header-value
                            WsClose Clock make-Clock LifeEvent FileChange TransferEv PkgEvent Task))
@@ -177,7 +177,7 @@
     (head-w (? Waiter))
     (chunk-w (? Waiter))
     (file-w (? Waiter))
-    (queued-chunks (list any))
+    (queued-chunks FifoQ)
     (failed (? AppError)))
 
   (struct WsSt
@@ -189,7 +189,7 @@
     (close-w (? Waiter))
     (send-ws (map i64 Waiter))
     (next-seq i64)
-    (queued-msgs (list any))
+    (queued-msgs FifoQ)
     (closed (? WsClose))
     (in-flight-credits i64)
     (fast-streak i64)
@@ -217,13 +217,13 @@
     (id i64)
     (owner-scope i64)
     (waiter (? Waiter))
-    (queue (list any)))
+    (queue FifoQ))
 
   (struct WatchSt
     (id i64)
     (owner-scope i64)
     (waiter (? Waiter))
-    (queue (list FileChange)))
+    (queue FifoQ))
 
   (struct KeepWaiter
     (waiter Waiter)
@@ -233,7 +233,7 @@
     (id i64)
     (owner-scope i64)
     (waiter (? Waiter))
-    (queue (list PkgEvent))
+    (queue FifoQ)
     (ended bool))
 
   (struct MainWaiter
