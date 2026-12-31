@@ -482,25 +482,15 @@ fn passkeys_and_maps_link_together() {
         let plan = android_plan(&app);
         crate::check_manifests(&plan, &app, 29).unwrap();
         crate::native_views::stage_android_native_views(&plan, &app, &staged).unwrap();
-        let inventory: serde_json::Value =
-            serde_json::from_slice(&fs::read(staged.join("ExactLibraries.json")).unwrap()).unwrap();
-        let mut modules = std::collections::BTreeMap::new();
-        for artifact in inventory["artifacts"].as_array().unwrap() {
-            if let Some(id) = artifact["module"].as_str() {
-                assert!(!id.starts_with("com.google.mlkit:"), "{id}");
-                let pin = (&artifact["version"], &artifact["digest"]);
-                if let Some(first) = modules.insert(id, pin) {
-                    assert_eq!(first, pin, "{id}");
-                }
-            }
-        }
-        assert!(modules.contains_key("androidx.core:core"));
+        let modules = pinned_modules(&staged);
+        assert!(!modules.iter().any(|id| id.starts_with("com.google.mlkit:")));
+        assert!(modules.contains("androidx.core:core"));
         assert_eq!(
-            modules.contains_key("androidx.credentials:credentials"),
+            modules.contains("androidx.credentials:credentials"),
             keys.is_some()
         );
         assert_eq!(
-            modules.contains_key("androidx.credentials:credentials-play-services-auth"),
+            modules.contains("androidx.credentials:credentials-play-services-auth"),
             keys == Some("signal")
         );
         assert!(staged.join("jni/libmaplibre.so").is_file());
@@ -515,15 +505,40 @@ fn passkeys_and_maps_link_together() {
     }
 }
 
+pub(super) fn pinned_modules(staged: &Path) -> std::collections::BTreeSet<String> {
+    let inventory: serde_json::Value =
+        serde_json::from_slice(&fs::read(staged.join("ExactLibraries.json")).unwrap()).unwrap();
+    let mut modules = std::collections::BTreeMap::new();
+    for artifact in inventory["artifacts"].as_array().unwrap() {
+        if let Some(id) = artifact["module"].as_str() {
+            let pin = (
+                artifact["version"].as_str().unwrap(),
+                artifact["digest"].as_str().unwrap(),
+            );
+            if let Some(first) = modules.insert(id, pin) {
+                assert_eq!(first, pin, "{id}");
+            }
+        }
+    }
+    modules.into_keys().map(str::to_owned).collect()
+}
+
 fn write_app(app: &Path, maps: bool, push: bool, keys: Option<&str>) {
     write_packages(app, true, maps, push, keys);
 }
 
-fn write_packages(app: &Path, model: bool, maps: bool, push: bool, keys: Option<&str>) {
+pub(super) fn write_packages(app: &Path, model: bool, maps: bool, push: bool, keys: Option<&str>) {
     write_readers(app, model, maps, push, keys, false);
 }
 
-fn write_readers(app: &Path, model: bool, maps: bool, push: bool, keys: Option<&str>, faces: bool) {
+pub(super) fn write_readers(
+    app: &Path,
+    model: bool,
+    maps: bool,
+    push: bool,
+    keys: Option<&str>,
+    faces: bool,
+) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages");
     let alarm = root.join("notifications/tests/alarm");
     fs::create_dir(app).unwrap();

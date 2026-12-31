@@ -154,6 +154,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         shared_answers: plan.shares_answers(),
         send_keys: plan.has_send_keys(),
         skipped_lists: plan.has_skipped_lists(),
+        code_shapes: plan.shares_code_shapes(),
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
         font_leading: exact_core_plan::font_leading(plan),
@@ -376,11 +377,8 @@ fn link_product<const EMIT: bool>(
     native::require_presenters(p, native_target)?;
     let any = matches!(reach, Reach::Expressions | Reach::Development);
     let visible = exact_core_plan::visibility::selected(used)
-        && match host {
-            AdmissionHost::UIKit | AdmissionHost::AppKit => apple_visibility(p),
-            AdmissionHost::AndroidCanvas => canvas_visibility(p),
-            _ => false,
-        };
+        && (android || matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
+        && canvas_visibility(p);
     let session = visible
         || reach == Reach::Expressions
         || exact_core_plan::needs_session(p, used, base_links.opcodes);
@@ -390,11 +388,9 @@ fn link_product<const EMIT: bool>(
     }
     let apple_panel = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
         && exact_core_plan::visibility::timed(p);
-    let timed_panel = apple_panel
-        || host == AdmissionHost::AndroidCanvas
-            && visible
-            && exact_core_plan::visibility::has_changing_panel(p);
-    if any || apple_panel && exact_core_plan::visibility::fades(p) {
+    let timed_panel =
+        apple_panel || android && visible && exact_core_plan::visibility::has_changing_panel(p);
+    if any || timed_panel && exact_core_plan::visibility::fades(p) {
         out.push_str(exact_plan::code_links::VISIBILITY_KEYFRAMES);
     }
     if any || timed_panel {
@@ -966,12 +962,13 @@ fn link_product<const EMIT: bool>(
     Ok((out, uses_data, property_mask))
 }
 
-pub fn apple_visibility(plan: &Plan) -> bool {
-    exact_core_plan::visibility::fades(plan) || canvas_visibility(plan)
-}
+pub use canvas_visibility as apple_visibility;
 
 /// Literal measurement boxes already hide through the passive text projection.
 pub fn canvas_visibility(plan: &Plan) -> bool {
+    if exact_core_plan::visibility::fades(plan) {
+        return true;
+    }
     let mut index = Default::default();
     let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(plan, &mut index);
     let leaf = exact_core_plan::leaf_test(plan);

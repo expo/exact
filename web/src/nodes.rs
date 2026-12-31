@@ -5,8 +5,7 @@ use exact_plan::{EventKind, NodesRow, Opcode};
 
 pub(crate) const SVG: &str = "http://www.w3.org/2000/svg";
 pub(crate) const HTML: &str = "http://www.w3.org/1999/xhtml";
-/// The box of a video with a list of cuts. The page's script puts the `video` elements that take turns
-/// into its shadow.
+/// The box of a video whose parts can play on separate elements in its shadow.
 pub(crate) const CUTS: &str = "exact-video";
 const SELECT_ROLE: &str = "combobox";
 pub(crate) const FILE_INPUT: &str =
@@ -881,6 +880,9 @@ pub(crate) fn plan_element_in(
         && crate::plan::first_style(plan, node, exact_kernel_style::StyleId::TintColor).is_some()
     {
         return Err(super::props::RASTER_TINT.into());
+    }
+    if crate::media::jumps(plan, node) {
+        return Ok((CUTS.into(), HTML));
     }
     if crate::preview::managed(plan, node) {
         return Ok(("exact-preview".into(), HTML));

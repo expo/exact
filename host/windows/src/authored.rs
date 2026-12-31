@@ -27,6 +27,77 @@ pub(super) fn observe<C: Sources>(
     }
 }
 
+pub(super) fn page<C: Sources>(
+    host: &crate::Host<C>,
+    physical: (u32, u32),
+    covers: &[(&str, [i32; 4])],
+    visible: bool,
+    minimized: bool,
+    changes: &[[u32; 3]],
+) -> serde_json::Value {
+    let scene = host.snapshot();
+    let grid = display::frame::Grid::new(host.size(), physical);
+    let mut painted = false;
+    let mut texts = Vec::new();
+    let mut sampled = Vec::new();
+    for place in &host.presented().unwrap().places {
+        let shown = place.rect.intersect(place.clip);
+        if grid.rect(shown).is_empty() {
+            continue;
+        }
+        painted = true;
+        let node = place.node;
+        let Some((_, text)) = scene.row::<exact_scene::Text>(node) else {
+            continue;
+        };
+        // Read only this box's own text. A subtree can include a password or a clipped child.
+        if text.trim().is_empty()
+            || sampled.contains(&node)
+            || scene.navigation_covered(node)
+            || std::iter::successors(Some(node), |&n| scene.parent(n)).any(|n| {
+                host.hides(n)
+                    || host.companion().nodes.get(&n).is_some_and(|m| m.secure)
+                    || scene
+                        .item(n)
+                        .is_some_and(|i| Kind::of(i.node.kind) == Some(Kind::Field))
+            })
+            || covers.iter().any(|(_, [l, t, r, b])| {
+                shown.x < *r && shown.y < *b && shown.x + shown.w > *l && shown.y + shown.h > *t
+            })
+        {
+            continue;
+        }
+        sampled.push(node);
+        let mut chars = text.trim().chars();
+        let mut sample: String = chars.by_ref().take(60).collect();
+        if chars.next().is_some() {
+            sample.push('…');
+        }
+        texts.push(sample);
+        if texts.len() == 3 {
+            break;
+        }
+    }
+    let url = host.url();
+    let route = url.split(['?', '#']).next().unwrap_or_default();
+    serde_json::json!({
+        "logical": host.size(), "physical": physical, "visible": visible, "minimized": minimized,
+        "route": route, "changes": changes, "painted": painted, "mounted": scene.node_count(), "texts": texts
+    })
+}
+
+pub(super) fn resize(current: &mut [u32; 3], changes: &mut Vec<[u32; 3]>, input: &Input) {
+    let next = match *input {
+        Input::Size(w, h) => [w, h, current[2]],
+        Input::Resize((w, h), dpi) => [w, h, dpi],
+        _ => return,
+    };
+    if next != *current {
+        changes.push(next);
+        *current = next;
+    }
+}
+
 pub(super) type Missing<'a> = std::collections::BTreeMap<&'a str, &'static str>;
 
 const MULTIPLE: &str = "no visible box for any matching element";
@@ -38,7 +109,7 @@ pub(super) fn mounted<C: Sources>(host: &crate::Host<C>) -> Missing<'_> {
         let Some(id) = meta.test_id.as_deref() else {
             continue;
         };
-        if meta.secure || scene.item(node).is_none() {
+        if scene.item(node).is_none() {
             continue;
         }
         let hidden = std::iter::successors(Some(node), |&n| scene.parent(n))
@@ -46,7 +117,9 @@ pub(super) fn mounted<C: Sources>(host: &crate::Host<C>) -> Missing<'_> {
         missing
             .entry(id)
             .and_modify(|reason| *reason = MULTIPLE)
-            .or_insert(if hidden {
+            .or_insert(if meta.secure {
+                "private"
+            } else if hidden {
                 "hidden"
             } else {
                 "without a painted box"
@@ -121,6 +194,62 @@ pub(super) fn key_message(state: &mut [u8; 256], vk: u16, down: bool, scan: u32)
 mod tests {
     use super::*;
     use crate::{Button, Held};
+
+    #[test]
+    fn a_dpi_change_can_have_the_same_extent() {
+        let mut current = [800, 600, 96];
+        let mut changes = Vec::new();
+        for input in [
+            Input::Resize((800, 600), 120),
+            Input::Resize((800, 600), 120),
+            Input::Size(0, 0),
+            Input::Resize((800, 600), 120),
+        ] {
+            resize(&mut current, &mut changes, &input);
+        }
+        assert_eq!(changes, [[800, 600, 120], [0, 0, 120], [800, 600, 120]]);
+    }
+
+    #[test]
+    fn presented_page_omits_passwords_and_covered_words() {
+        let plan = contract::compile(
+            r#"component App:
+  state passphrase = "secret"
+  action edit(value: string):
+    passphrase = value
+  view:
+    column:
+      text "Editor"
+      input type="password" testId="pass" value=passphrase input=edit aria-label="Passphrase" height=38
+      text "First"
+      text "Second"
+      text "Third"
+"#,
+        )
+        .unwrap();
+        let mut host: crate::Host =
+            crate::Host::boot(plan, "/", (), Default::default(), (400, 320)).unwrap();
+        host.keep_places(true);
+        host.frame().unwrap();
+        assert_eq!(mounted(&host)["pass"], "private");
+        let facts = page(&host, (500, 400), &[], true, false, &[]);
+        assert_eq!(
+            facts["texts"],
+            serde_json::json!(["Editor", "First", "Second"])
+        );
+        assert_eq!(facts["logical"], serde_json::json!([400, 320]));
+        assert!(!facts.to_string().contains("secret"));
+        let covered = page(
+            &host,
+            (500, 400),
+            &[("password", [0, 0, 400, 320])],
+            true,
+            false,
+            &[],
+        );
+        assert_eq!(covered["texts"], serde_json::json!([]));
+        assert_eq!(covered["painted"], true);
+    }
 
     #[test]
     fn hidden_parent_explains_a_missing_child() {

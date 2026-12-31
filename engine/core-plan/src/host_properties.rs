@@ -5,17 +5,9 @@ pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
-/// Whether one of those elements has a press or a link of its own.
-pub fn pressed_access_actions(plan: &Plan) -> bool {
-    use crate::vocab::{NodeType, PropId};
-    let pressed = [NodeType::Pressable as u8, NodeType::Control as u8];
-    plan.nodes.iter().any(|node| {
-        let binds = |prop| node_bindings(plan, &node).any(|b| b.is_prop(prop));
-        binds(PropId::AccessibilityActions)
-            && (pressed.contains(&node.node_type)
-                || handles(plan, &node, exact_plan::EventKind::Press)
-                || binds(PropId::Href))
-    })
+/// Whether an element keeps the focus while it names another as the active one.
+pub fn active_descendants(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityActiveDescendant)
 }
 
 /// Whether an app has a table, builds its own list box, tree or grid, or describes the place of an

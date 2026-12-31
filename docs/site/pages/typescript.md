@@ -594,8 +594,12 @@ component App:
       if connection.code != 0:
         text `Connecting again. ${connection.reason}` role="status"
       text `Messages: ${list.length}` testId="messages"
-      button "Send" press=post
+      button "Send" press=post testId="send"
+      if failed(sent):
+        text "Could not send" testId="failure"
 ```
+
+To exercise this app without a deployment, [answer the client in an app test](testing.md#test-a-convex-deployment). You can write from another client, refuse a write or drop the connection before the reply.
 
 - **`client.live(query, args)` follows a query.** If the resource has another shape than the answer, pass a function that converts it, as in `client.live(api.todos.list, {}, (todos) => todos.map(({ _id, text }) => ({ id: _id, text })))`.
 - **`client.mutation(mutation, args)` ends once the lists on screen show the write.** The client sends a write again after a drop, under the same number, so Convex runs it once.
@@ -868,7 +872,7 @@ component App:
     every(250, look)
   view:
     column gap=8 padding=16:
-      input type="file" accept="image/*" change=receive aria-label="Picture"
+      input type="file" accept="image/*" change=receive aria-label="Picture" testId="picture"
       if pending(attached):
         text `Sending ${percent}%` role="status"
       elif failed(attached):
@@ -944,7 +948,7 @@ component App:
       else:
         input value=username input=setUsername autocomplete="username" placeholder="Name" aria-label="Name"
         input type="password" value=password input=setPassword placeholder="Password" aria-label="Password"
-        button "Sign in" press=enter disabled=pending(entered)
+        button "Sign in" press=enter disabled=pending(entered) testId="enter"
         if account.refused == "SESSION_ENDED":
           text "The sign-in ended. Sign in again." role="status"
         elif account.refused == "TOKEN_REFUSED":
@@ -1482,9 +1486,11 @@ While an ordinary function sends a file, the other functions in `app.ts` wait fo
 
 In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. When several files are on their way, it adds them up. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
 
-In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It uploads files from `app:/data` and `app:/cache`, and needs `net.fetch self` or one exact origin per grant line. `uploadProgress()` counts the bytes there too, but `loaded` leaves out a file for the page’s own origin. A page that imports it asks the server with a preflight request before each upload. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
+In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send.
 
-On iOS, macOS, Android and the web, [crop a visitor photo](../../@main/modules/PACKAGES.md#accept-only-a-photo-of-a-whole-face) with `cropImage` from `@exact/vision`. Grant `fs.read app:/tmp/picked` in `app.ts` and pass the returned path to `exactBodyFrom` to send just the PNG crop. To meet an upload limit or remove the location from a whole photo, [resize it](../../@main/modules/PACKAGES.md#make-a-photo-small-enough-to-upload) with `resizeImage`.
+On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It uploads stored files from `app:/data` and `app:/cache`, as well as temporary crops under `app:/tmp/picked`. Each upload needs `net.fetch self` or one exact origin per grant line. `uploadProgress()` counts the bytes there too, but `loaded` leaves out a file for the page’s own origin. A page that imports it asks the server with a preflight request before each upload. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
+
+On iOS, macOS, Android and the web, [crop a visitor photo](../../@main/modules/PACKAGES.md#accept-only-a-photo-of-a-whole-face) with `cropImage` from `@exact/vision`. Grant `fs.read app:/tmp/picked` in `app.ts` and pass the returned path to `exactBodyFrom` to send just the PNG crop. On Android, also grant `fs.read app:/tmp` in `app.json` so that `cropImage` can read a photo from `pickMedia`. To meet an upload limit or remove the location from a whole photo, [resize it](../../@main/modules/PACKAGES.md#make-a-photo-small-enough-to-upload) with `resizeImage`.
 
 ### Save a reply to an app file
 

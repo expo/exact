@@ -319,7 +319,14 @@ pub(crate) fn compile_publication_in(
     if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {
         warned.extend(own);
     }
-    refused.join(compiled)
+    let mut published = refused.join(compiled)?;
+    // A web build turns the bodies into script, where this storage saves nothing.
+    if let LoweredPlan::Ordinary(plan) = &mut published.0 {
+        if target.is_some_and(|target| target != "web") {
+            plan.share_code_shapes();
+        }
+    }
+    Ok(published)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -513,6 +520,7 @@ fn compile_file_lowered_with_holes<'a>(
     targets: (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
+    contract_lower::FramingCensus::report_slot_expansion(file);
     // Each later try starts from what the build held before the first.
     let again = contract_syntax::inline::inlines_shared_calls(file) || has_keyed_call(file);
     let held = again.then(|| {

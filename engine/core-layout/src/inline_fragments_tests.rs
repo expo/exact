@@ -32,8 +32,12 @@ impl Shaper for Square {
     }
 }
 
-/// A baseline is rounded down to 1/64 and an ascent up.
-const TOP: f32 = -1. / 64.;
+/// A baseline is rounded down to 1/64 and an ascent up. AppKit has whole pixels.
+const TOP: f32 = if cfg!(exact_host_appkit) {
+    0.
+} else {
+    -1. / 64.
+};
 
 /// Its left, right and top and whether it has the start and the end of the run.
 fn edges(f: &RunFragment) -> (f32, f32, f32, bool, bool) {
@@ -60,18 +64,23 @@ fn runs_stand_on_each_line_in_the_height_of_their_own_font() {
     assert_eq!(placed[1].0, strong);
     // The strong text's ascent is 25.6, that of the others is 12.8. Both are rounded up to 1/64.
     // A line's height is rounded up too, so the second line starts at 16 + 1/64.
-    let top = 16. + 1. / 64. + TOP;
+    // AppKit rounds to whole pixels: ascents of 26 and 13 in a line that starts at 16.
+    let [height, large, apart, below] = match cfg!(exact_host_appkit) {
+        true => [16., 32., 13., 0.],
+        false => [1025. / 64., 2049. / 64., 819. / 64., 1. / 64.],
+    };
+    let top = 16. + below + TOP;
     let [first, second] = &placed[0].1[..] else {
         panic!("{placed:?}")
     };
     assert_eq!(edges(first), (64., 112., TOP, true, false));
-    assert_eq!(edges(second), (0., 144., top + 819. / 64., false, true));
-    assert_eq!([first.height, second.height], [1025. / 64.; 2]);
+    assert_eq!(edges(second), (0., 144., top + apart, false, true));
+    assert_eq!([first.height, second.height], [height; 2]);
     let [only] = &placed[1].1[..] else {
         panic!("{placed:?}")
     };
     assert_eq!(edges(only), (0., 96., top, true, true));
-    assert_eq!(only.height, 2049. / 64.);
+    assert_eq!(only.height, large);
     let alone = session.run_fragments(text, &|id| id == strong).unwrap();
     assert_eq!(alone, placed[1..]);
 }
@@ -157,7 +166,8 @@ fn a_paragraph_that_the_host_measures_has_no_parts() {
     }
     .session();
     let driver = attach_shaper(driver_all_tier2(), Rc::new(RefCell::new(Square(false)))).unwrap();
-    session.set_layout_driver(Some(with_typography(driver).unwrap()));
+    let driver = with_run_fragments(with_typography(driver).unwrap()).unwrap();
+    session.set_layout_driver(Some(driver));
     let space = Constraints::new(165 * 64, 600 * 64);
     let root = session
         .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
@@ -250,10 +260,14 @@ fn a_line_that_is_cut_in_its_middle_has_no_parts() {
 
 /// Two runs of 64 and 96.
 fn wednesdays(rules: &[(StylePropId, StyleValue)]) -> [(f32, f32); 2] {
+    two_runs(["Wedn", "esdays"], rules)
+}
+
+fn two_runs(words: [&str; 2], rules: &[(StylePropId, StyleValue)]) -> [(f32, f32); 2] {
     let (mut session, root) = label_session_with(Square(true));
     let text = label(&mut session, root, "", rules.iter().copied());
-    label(&mut session, text, "Wedn", []);
-    label(&mut session, text, "esdays", []);
+    label(&mut session, text, words[0], []);
+    label(&mut session, text, words[1], []);
     let placed = session.run_fragments(text, &|_| true).unwrap();
     let [first, second] = &placed[..] else {
         panic!("{placed:?} {rules:?}")
@@ -394,4 +408,39 @@ fn a_run_holds_its_padding_and_what_stands_beside_those_in_it() {
         (1, vec![(103., 119., true, true)]),
     ];
     assert_eq!(mirrored, wanted);
+}
+
+/// A last line of 96 stands at the right of 120. The ellipsis takes 16, so the line begins 8 after
+/// the padding of 8.
+#[test]
+fn runs_follow_letters_that_make_room_for_an_ellipsis() {
+    use exact_core::style_ir::StylePropId as P;
+    let width = (P::WIDTH, StyleValue::Length(136 * 64));
+    let sides = [P::PAD_LEFT, P::PAD_RIGHT].map(|side| (side, StyleValue::Length(8 * 64)));
+    let right = (P::TEXT_ALIGN, StyleValue::Keyword(3));
+    let border = (P::BOX_SIZING, StyleValue::Keyword(1));
+    for (lines, words, wanted) in [
+        (1, ["Wedn", "es days"], [(16., 80.), (80., 112.)]),
+        (2, ["Wedn es ", "days x more"], [(16., 128.), (16., 112.)]),
+    ] {
+        let clamp = (P::LINE_CLAMP, StyleValue::Integer(lines));
+        let rules = [clamp, width, sides[0], sides[1], right, border];
+        assert_eq!(two_runs(words, &rules), wanted, "{lines}");
+    }
+}
+
+#[test]
+#[cfg_attr(debug_assertions, should_panic(expected = "with_run_fragments"))]
+fn a_host_that_reads_the_parts_without_asking_for_them_stops() {
+    let mut session = exact_core::CoreSession::new(1);
+    let driver = attach_shaper(driver_all_tier2(), Rc::new(RefCell::new(Square(false)))).unwrap();
+    session.set_layout_driver(Some(driver));
+    let space = Constraints::new(165 * 64, 600 * 64);
+    let root = session
+        .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
+        .unwrap();
+    let text = label(&mut session, root, "", []);
+    let run = label(&mut session, text, "abc", []);
+    let placed = session.run_fragments(text, &|id| id == run);
+    assert_eq!(placed, Err(exact_core::CoreFault::InvalidPhase));
 }

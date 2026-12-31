@@ -37,19 +37,23 @@ internal func currentRuntimeOnTurnThread() -> Runtime? {
 private let maxRecordsPerBatch = 4_096
 
 /// An outgoing answer, failure, table handoff, HTTP send, or host service op waiting for a batch.
-private struct WorkItem {
+internal struct WorkItem {
   enum Payload {
     case record([Value])
     case answerTable(SlabBox)
     case answerHandle(UInt64, Kept?, ExactHoldBox?)
     case platformMain(PendingMainClosure)
+    case httpOpen(fields: [Value], bodyBytes: [UInt8]?)
+    case packageOp(
+      kind: UInt8, id: UInt64, package: String, name: String, args: Value, views: [[UInt8]])
+    case streamEmitView(SlabBox, isBytes: Bool)
+    case streamEmitHandle(UInt64, ExactHoldBox?, isBytes: Bool)
   }
 
   let call: UInt64
   let request: UInt64?
   var payload: Payload
   let body: [UInt8]?
-  let timeout: HTTP.Timeout?
   let viewIndex: Int?
 }
 
@@ -59,7 +63,7 @@ private enum OutView {
 }
 
 /// O(1) amortized FIFO deque with front push-back for batch overflow.
-private struct WorkQueue {
+internal struct WorkQueue {
   private var front: [WorkItem] = []
   private var back: [WorkItem] = []
   private var backHead = 0
@@ -220,11 +224,6 @@ internal struct AppBox: @unchecked Sendable {
   let app: any App
 }
 
-private struct ReplyEntry {
-  let call: UInt64
-  let waiter: Waiter<HTTP.Reply>
-}
-
 private struct KeepEntry {
   let bytes: exact_bytes
   var waiters: [Waiter<Kept>]
@@ -245,27 +244,29 @@ internal final class Runtime: @unchecked Sendable {
   fileprivate var calls: [UInt64: Task<Void, Never>] = [:]
   fileprivate var spawned: [UInt64: Task<Void, Never>] = [:]
   fileprivate var nextSpawned: UInt64 = 0
-  fileprivate var work = WorkQueue()
+  internal var work = WorkQueue()
   fileprivate var keeps: [UInt64] = []
-  fileprivate var nextRequest: UInt64 = 0
-  fileprivate var replies: [UInt64: ReplyEntry] = [:]
+  internal var nextRequest: UInt64 = 0
   fileprivate var keeping: [UInt64: KeepEntry] = [:]
   fileprivate var threads: [TrackedThread] = []
+  internal var blockingPool: BlockingPool?
+  var hasClock = false
   var wallSecs: UInt64 = 0
   var wallNanos: UInt32 = 0
   var monoSecs: UInt64 = 0
   var monoNanos: UInt32 = 0
   var random = ChaChaRandom()
-  fileprivate var nextTimer: UInt64 = 0
-  fileprivate var timers: [UInt64: (call: UInt64, waiter: Waiter<Void>)] = [:]
+  internal var nextTimer: UInt64 = 0
+  internal var timers: [UInt64: (call: UInt64, waiter: Waiter<Void>)] = [:]
   var lifeState: LifeState = .foreground
-  fileprivate var lifeQueue: [LifeEvent] = []
-  fileprivate var lifeWaiters: [Waiter<LifeEvent>] = []
-  fileprivate var lifeTaskWaiters: [UInt64: (call: UInt64, waiter: Waiter<LifeTaskInfo>)] = [:]
-  fileprivate var secretWaiters: [UInt64: (call: UInt64, waiter: Waiter<ServiceDataReply>)] = [:]
-  fileprivate var fileWaiters: [UInt64: (call: UInt64, waiter: Waiter<ServiceDataReply>)] = [:]
-  fileprivate var bgWaiters: [UInt64: (call: UInt64, waiter: Waiter<Value>)] = [:]
-  fileprivate var platformMainWaiters: [UInt64: (call: UInt64, waiter: Waiter<Void>)] = [:]
+  internal var nextLifeSub: UInt64 = 0
+  internal var lifeSubs: [UInt64: LifeSubState] = [:]
+  internal var watchers: [UInt64: WatchState] = [:]
+  internal var serviceReplies: [UInt64: (call: UInt64, slot: ServiceSlot)] = [:]
+  internal var net = NetState()
+  internal var nextPkgSub: UInt64 = 0
+  internal var pkgSubs: [UInt64: PackageSubState] = [:]
+  internal var streams: [UInt64: any AnyStreamSource] = [:]
 
   var opening: UInt64 {
     shared.host.opening
@@ -311,231 +312,10 @@ internal final class Runtime: @unchecked Sendable {
         pthread_join(handle, nil)
       }
     }
-  }
-
-  func send(
-    method: String,
-    url: String,
-    headers: [HTTP.Header],
-    body: [UInt8]?,
-    timeout: HTTP.Timeout
-  ) async throws -> HTTP.Reply {
-    let call = CurrentContext.callID
-    if call != UInt64(EXACT_SESSION) {
-      guard calls[call] != nil else {
-        throw ExactError.code("E_NETWORK", "the call that sent it was dropped")
-      }
+    if let pool = blockingPool {
+      blockingPool = nil
+      pool.shutdown()
     }
-    nextRequest += 1
-    let number = nextRequest
-    let waiter = Waiter<HTTP.Reply>()
-    replies[number] = ReplyEntry(call: call, waiter: waiter)
-    let encodedHeaders = Value.list(headers.map { .list([.text($0.name), .text($0.value)]) })
-    work.pushBack(
-      WorkItem(
-        call: call,
-        request: number,
-        payload: .record([
-          .number(Double(EXACT_SEND)),
-          .number(Double(call)),
-          .number(Double(number)),
-          .text(method),
-          .text(url),
-          encodedHeaders,
-        ]),
-        body: body,
-        timeout: timeout,
-        viewIndex: nil
-      )
-    )
-    return try await waiter.wait()
-  }
-
-  func updateClock(
-    wallSecs: UInt64, wallNanos: UInt32, monoSecs: UInt64, monoNanos: UInt32, entropy: [UInt32]
-  ) {
-    self.wallSecs = wallSecs
-    self.wallNanos = wallNanos
-    self.monoSecs = monoSecs
-    self.monoNanos = monoNanos
-    random.reseed(entropy)
-  }
-
-  func sleep(seconds: UInt64, nanos: UInt32) async throws {
-    let call = CurrentContext.callID
-    nextTimer += 1
-    let id = nextTimer
-    let waiter = Waiter<Void>()
-    timers[id] = (call: call, waiter: waiter)
-    work.pushBack(
-      WorkItem(
-        call: call,
-        request: nil,
-        payload: .record([
-          .number(Double(EXACT_TIMER_SET)),
-          .number(Double(call)),
-          .number(Double(id)),
-          .number(Double(seconds)),
-          .number(Double(nanos)),
-        ]),
-        body: nil,
-        timeout: nil,
-        viewIndex: nil
-      )
-    )
-    try await waiter.wait()
-  }
-
-  func nextLifeEvent() async throws -> LifeEvent {
-    if !lifeQueue.isEmpty {
-      return lifeQueue.removeFirst()
-    }
-    let waiter = Waiter<LifeEvent>()
-    lifeWaiters.append(waiter)
-    return try await waiter.wait()
-  }
-
-  func beginLifeTask(name: String) async throws -> LifeTaskInfo {
-    let call = CurrentContext.callID
-    nextRequest += 1
-    let number = nextRequest
-    let waiter = Waiter<LifeTaskInfo>()
-    lifeTaskWaiters[number] = (call: call, waiter: waiter)
-    work.pushBack(
-      WorkItem(
-        call: call,
-        request: number,
-        payload: .record([
-          .number(Double(EXACT_LIFE_BEGIN_TASK)),
-          .number(Double(call)),
-          .number(Double(number)),
-          .text(name),
-        ]),
-        body: nil,
-        timeout: nil,
-        viewIndex: nil
-      )
-    )
-    return try await waiter.wait()
-  }
-
-  func endLifeTask(_ taskId: UInt64) {
-    work.pushBack(
-      WorkItem(
-        call: UInt64(EXACT_SESSION),
-        request: nil,
-        payload: .record([
-          .number(Double(EXACT_LIFE_END_TASK)),
-          .number(Double(taskId)),
-        ]),
-        body: nil,
-        timeout: nil,
-        viewIndex: nil
-      )
-    )
-  }
-
-  func secretOp(action: UInt8, key: String, data: [UInt8]?, options: Value) async throws
-    -> ServiceDataReply
-  {
-    let call = CurrentContext.callID
-    nextRequest += 1
-    let number = nextRequest
-    let waiter = Waiter<ServiceDataReply>()
-    secretWaiters[number] = (call: call, waiter: waiter)
-    work.pushBack(
-      WorkItem(
-        call: call,
-        request: number,
-        payload: .record([
-          .number(Double(EXACT_SECRET)),
-          .number(Double(call)),
-          .number(Double(number)),
-          .number(Double(action)),
-          .text(key),
-          .option(nil),
-          options,
-        ]),
-        body: data,
-        timeout: nil,
-        viewIndex: 5
-      )
-    )
-    return try await waiter.wait()
-  }
-
-  func fileOp(action: UInt8, arg: String, data: [UInt8]?, extra: Value) async throws
-    -> ServiceDataReply
-  {
-    let call = CurrentContext.callID
-    nextRequest += 1
-    let number = nextRequest
-    let waiter = Waiter<ServiceDataReply>()
-    fileWaiters[number] = (call: call, waiter: waiter)
-    work.pushBack(
-      WorkItem(
-        call: call,
-        request: number,
-        payload: .record([
-          .number(Double(EXACT_FILE)),
-          .number(Double(call)),
-          .number(Double(number)),
-          .number(Double(action)),
-          .text(arg),
-          .option(nil),
-          extra,
-        ]),
-        body: data,
-        timeout: nil,
-        viewIndex: 5
-      )
-    )
-    return try await waiter.wait()
-  }
-
-  func bgOp(action: UInt8, taskId: String, extra: Value) async throws -> Value {
-    let call = CurrentContext.callID
-    nextRequest += 1
-    let number = nextRequest
-    let waiter = Waiter<Value>()
-    bgWaiters[number] = (call: call, waiter: waiter)
-    work.pushBack(
-      WorkItem(
-        call: call,
-        request: number,
-        payload: .record([
-          .number(Double(EXACT_BG)),
-          .number(Double(call)),
-          .number(Double(number)),
-          .number(Double(action)),
-          .text(taskId),
-          extra,
-        ]),
-        body: nil,
-        timeout: nil,
-        viewIndex: nil
-      )
-    )
-    return try await waiter.wait()
-  }
-
-  func platformMain(_ closure: PendingMainClosure) async throws {
-    let call = CurrentContext.callID
-    nextRequest += 1
-    let number = nextRequest
-    let waiter = Waiter<Void>()
-    platformMainWaiters[number] = (call: call, waiter: waiter)
-    work.pushBack(
-      WorkItem(
-        call: call,
-        request: number,
-        payload: .platformMain(closure),
-        body: nil,
-        timeout: nil,
-        viewIndex: nil
-      )
-    )
-    try await waiter.wait()
   }
 
   func keep(handle: UInt64, bytes: exact_bytes) async throws -> Kept {
@@ -557,18 +337,10 @@ internal final class Runtime: @unchecked Sendable {
   ) {
     if let request {
       let err = ExactError.code(code, why)
-      if replies[request] != nil {
-        reply(request: request, result: .failure(ExactError.code("E_NETWORK", why)))
-      } else if let entry = lifeTaskWaiters.removeValue(forKey: request) {
-        entry.waiter.resolve(.failure(err))
-      } else if let entry = secretWaiters.removeValue(forKey: request) {
-        entry.waiter.resolve(.failure(err))
-      } else if let entry = fileWaiters.removeValue(forKey: request) {
-        entry.waiter.resolve(.failure(err))
-      } else if let entry = bgWaiters.removeValue(forKey: request) {
-        entry.waiter.resolve(.failure(err))
-      } else if let entry = platformMainWaiters.removeValue(forKey: request) {
-        entry.waiter.resolve(.failure(err))
+      if let stream = net.httpStreams.removeValue(forKey: request) {
+        stream.fail(HTTP.Error(kind: .invalidInput, code: code, message: why))
+      } else if let entry = serviceReplies.removeValue(forKey: request) {
+        entry.slot.fail(err)
       }
     } else {
       work.pushFront(
@@ -582,16 +354,9 @@ internal final class Runtime: @unchecked Sendable {
             .text(why),
           ]),
           body: nil,
-          timeout: nil,
           viewIndex: nil
         )
       )
-    }
-  }
-
-  fileprivate func reply(request: UInt64, result: Result<HTTP.Reply, any Error>) {
-    if let entry = replies.removeValue(forKey: request) {
-      entry.waiter.resolve(result)
     }
   }
 
@@ -668,6 +433,79 @@ internal final class Runtime: @unchecked Sendable {
     calls[id] = task
   }
 
+  internal func recordCallResult(id: UInt64, value: Value) {
+    if case .streamDone = value {
+      return
+    }
+    let payload: WorkItem.Payload
+    switch value {
+    case .table(let bytes):
+      payload = .answerTable(SlabBox(copying: bytes))
+    case .slabBox(let box):
+      payload = .answerTable(box)
+    case .tableHandle(let handle):
+      payload = .answerHandle(handle, nil, nil)
+    case .keptTable(let kept):
+      payload = .answerHandle(kept.handle, kept, nil)
+    case .exactHold(let hold):
+      payload = .answerHandle(hold.handle, nil, hold)
+    default:
+      payload = .record([
+        .number(Double(EXACT_ANSWER)),
+        .number(Double(id)),
+        value,
+      ])
+    }
+    work.pushBack(
+      WorkItem(
+        call: id,
+        request: nil,
+        payload: payload,
+        body: nil,
+        viewIndex: nil
+      )
+    )
+  }
+
+  internal func recordCallFailure(id: UInt64, error: Error) {
+    if let stream = streams.removeValue(forKey: id) {
+      stream.closeFromHost()
+    }
+    if let err = error as? any ExactFailError {
+      work.pushBack(
+        WorkItem(
+          call: id,
+          request: nil,
+          payload: .record([
+            .number(Double(EXACT_FAIL)),
+            .number(Double(id)),
+            .text(err.exactCode),
+            .text(err.exactMessage),
+          ]),
+          body: nil,
+          viewIndex: nil
+        )
+      )
+    } else if error is CancellationError {
+      work.pushBack(
+        WorkItem(
+          call: id,
+          request: nil,
+          payload: .record([
+            .number(Double(EXACT_FAIL)),
+            .number(Double(id)),
+            .text("E_CANCELLED"),
+            .text("the call was cancelled"),
+          ]),
+          body: nil,
+          viewIndex: nil
+        )
+      )
+    } else {
+      turnFailed = true
+    }
+  }
+
   internal func runCall(
     id: UInt64,
     app: AppBox,
@@ -682,74 +520,10 @@ internal final class Runtime: @unchecked Sendable {
     do {
       let value = try await app.app.call(source: source, args: args, tables: tables)
       guard calls[id] != nil else { return }
-      let payload: WorkItem.Payload
-      switch value {
-      case .table(let bytes):
-        payload = .answerTable(SlabBox(copying: bytes))
-      case .slabBox(let box):
-        payload = .answerTable(box)
-      case .tableHandle(let handle):
-        payload = .answerHandle(handle, nil, nil)
-      case .keptTable(let kept):
-        payload = .answerHandle(kept.handle, kept, nil)
-      case .exactHold(let hold):
-        payload = .answerHandle(hold.handle, nil, hold)
-      default:
-        payload = .record([
-          .number(Double(EXACT_ANSWER)),
-          .number(Double(id)),
-          value,
-        ])
-      }
-      work.pushBack(
-        WorkItem(
-          call: id,
-          request: nil,
-          payload: payload,
-          body: nil,
-          timeout: nil,
-          viewIndex: nil
-        )
-      )
-    } catch let error as ExactError {
-      guard calls[id] != nil else { return }
-      work.pushBack(
-        WorkItem(
-          call: id,
-          request: nil,
-          payload: .record([
-            .number(Double(EXACT_FAIL)),
-            .number(Double(id)),
-            .text(error.code),
-            .text(error.message),
-          ]),
-          body: nil,
-          timeout: nil,
-          viewIndex: nil
-        )
-      )
-    } catch is CancellationError {
-      // Dropped calls and closing libraries cancel tasks without failing the turn.
-      guard calls[id] != nil else { return }
-      work.pushBack(
-        WorkItem(
-          call: id,
-          request: nil,
-          payload: .record([
-            .number(Double(EXACT_FAIL)),
-            .number(Double(id)),
-            .text("E_CANCELLED"),
-            .text("the call was cancelled"),
-          ]),
-          body: nil,
-          timeout: nil,
-          viewIndex: nil
-        )
-      )
+      recordCallResult(id: id, value: value)
     } catch {
-      // A Swift trap ends the process, so any non-ExactError ends only this library's turn.
       guard calls[id] != nil else { return }
-      turnFailed = true
+      recordCallFailure(id: id, error: error)
     }
   }
 
@@ -757,38 +531,28 @@ internal final class Runtime: @unchecked Sendable {
     let task = calls.removeValue(forKey: id)
     work.removeAll { $0.call == id }
 
-    var stopped: [Waiter<HTTP.Reply>] = []
-    for (request, entry) in replies where entry.call == id {
-      stopped.append(entry.waiter)
-      replies.removeValue(forKey: request)
-    }
-    for waiter in stopped {
-      waiter.resolve(.failure(ExactError.code("E_NETWORK", "the call that sent it was dropped")))
-    }
     let dropErr = ExactError.code("E_CANCELLED", "the call was dropped")
     for (tid, entry) in timers where entry.call == id {
       timers.removeValue(forKey: tid)
       entry.waiter.resolve(.failure(dropErr))
+      emitTimerClear(tid)
     }
-    for (req, entry) in lifeTaskWaiters where entry.call == id {
-      lifeTaskWaiters.removeValue(forKey: req)
-      entry.waiter.resolve(.failure(dropErr))
+    for (req, entry) in serviceReplies where entry.call == id {
+      // Leave resource-acquiring slots in `serviceReplies` with their waiter marked failed so a
+      // late host reply still triggers immediate OS cleanup (`LIFE_END_TASK`, `FILE_CLOSE_PICKED`
+      // + `close(fd)`, or `FILE_WATCH_STOP`).
+      switch entry.slot {
+      case .lifeTask, .fileOpenPicked, .fileWatchStart:
+        entry.slot.fail(dropErr)
+      default:
+        serviceReplies.removeValue(forKey: req)
+        entry.slot.fail(dropErr)
+      }
     }
-    for (req, entry) in secretWaiters where entry.call == id {
-      secretWaiters.removeValue(forKey: req)
-      entry.waiter.resolve(.failure(dropErr))
-    }
-    for (req, entry) in fileWaiters where entry.call == id {
-      fileWaiters.removeValue(forKey: req)
-      entry.waiter.resolve(.failure(dropErr))
-    }
-    for (req, entry) in bgWaiters where entry.call == id {
-      bgWaiters.removeValue(forKey: req)
-      entry.waiter.resolve(.failure(dropErr))
-    }
-    for (req, entry) in platformMainWaiters where entry.call == id {
-      platformMainWaiters.removeValue(forKey: req)
-      entry.waiter.resolve(.failure(dropErr))
+    dropCallNet(id: id)
+    dropCallPackages(id: id)
+    if let source = streams.removeValue(forKey: id) {
+      source.closeFromHost()
     }
     task?.cancel()
   }
@@ -830,8 +594,11 @@ internal final class OpenSession {
       return 2
     }
 
+    let allowSync = records.count == 1
     for record in records {
-      guard case .list(let fields) = record, hear(fields: fields, views: views) else {
+      guard case .list(let fields) = record,
+        hear(fields: fields, views: views, allowSync: allowSync)
+      else {
         _ = runtime.shared.endTurn()
         return 2
       }
@@ -872,12 +639,6 @@ internal final class OpenSession {
       }
     }
 
-    let pendingReplies = runtime.replies
-    runtime.replies.removeAll()
-    for (_, entry) in pendingReplies {
-      entry.waiter.resolve(.failure(CancellationError()))
-    }
-
     let pendingKeeps = runtime.keeping
     runtime.keeping.removeAll()
     for (_, entry) in pendingKeeps {
@@ -887,22 +648,16 @@ internal final class OpenSession {
     }
     for (_, entry) in runtime.timers { entry.waiter.resolve(.failure(CancellationError())) }
     runtime.timers.removeAll()
-    for waiter in runtime.lifeWaiters { waiter.resolve(.failure(CancellationError())) }
-    runtime.lifeWaiters.removeAll()
-    for (_, entry) in runtime.lifeTaskWaiters {
-      entry.waiter.resolve(.failure(CancellationError()))
-    }
-    runtime.lifeTaskWaiters.removeAll()
-    for (_, entry) in runtime.secretWaiters { entry.waiter.resolve(.failure(CancellationError())) }
-    runtime.secretWaiters.removeAll()
-    for (_, entry) in runtime.fileWaiters { entry.waiter.resolve(.failure(CancellationError())) }
-    runtime.fileWaiters.removeAll()
-    for (_, entry) in runtime.bgWaiters { entry.waiter.resolve(.failure(CancellationError())) }
-    runtime.bgWaiters.removeAll()
-    for (_, entry) in runtime.platformMainWaiters {
-      entry.waiter.resolve(.failure(CancellationError()))
-    }
-    runtime.platformMainWaiters.removeAll()
+    for (_, sub) in runtime.lifeSubs { sub.waiters.finish(.success(nil)) }
+    runtime.lifeSubs.removeAll()
+    for (_, w) in runtime.watchers { w.waiters.finish(.success(nil)) }
+    runtime.watchers.removeAll()
+    for (_, entry) in runtime.serviceReplies { entry.slot.fail(CancellationError()) }
+    runtime.serviceReplies.removeAll()
+    runtime.clearNetOnClose()
+    runtime.clearPackagesOnClose()
+    for (_, src) in runtime.streams { src.closeFromHost() }
+    runtime.streams.removeAll()
     runtime.work.removeAll()
     runtime.keeps.removeAll()
 
@@ -933,7 +688,9 @@ internal final class OpenSession {
     runtime.serialActor = nil
   }
 
-  private func hear(fields: [Value], views: UnsafeBufferPointer<exact_view>) -> Bool {
+  private func hear(
+    fields: [Value], views: UnsafeBufferPointer<exact_view>, allowSync: Bool
+  ) -> Bool {
     guard let first = fields.first, let kind = first.whole, let kindCode = Int32(exactly: kind)
     else { return false }
     switch kindCode {
@@ -969,6 +726,22 @@ internal final class OpenSession {
           )
         )
       }
+      if allowSync {
+        do {
+          let syncValue: Value? = try CurrentContext.$runtime.withValue(runtime) {
+            try CurrentContext.$callID.withValue(id) {
+              try app.callSync(source: source, args: args, tables: tables)
+            }
+          }
+          if let value = syncValue {
+            runtime.recordCallResult(id: id, value: value)
+            return true
+          }
+        } catch {
+          runtime.recordCallFailure(id: id, error: error)
+          return true
+        }
+      }
       runtime.startCall(
         id: id,
         app: AppBox(app: app),
@@ -981,47 +754,6 @@ internal final class OpenSession {
     case Int32(EXACT_DROPPED):
       guard fields.count == 2, let id = fields[1].whole else { return false }
       runtime.dropCall(id: id)
-      return true
-
-    case Int32(EXACT_REPLY):
-      guard fields.count == 5,
-        let request = fields[1].whole,
-        let status = fields[2].whole,
-        status <= UInt64(UInt16.max),
-        case .list(let rawHeaders) = fields[3],
-        let place = fields[4].whole,
-        place < UInt64(views.count)
-      else { return false }
-      var headers: [HTTP.Header] = []
-      headers.reserveCapacity(rawHeaders.count)
-      for pair in rawHeaders {
-        guard case .list(let items) = pair,
-          items.count == 2,
-          let name = items[0].text,
-          let value = items[1].text
-        else { return false }
-        headers.append(HTTP.Header(name: name, value: value))
-      }
-      let viewBytes = views[Int(place)].bytes
-      let body: [UInt8]
-      if viewBytes.length == 0 {
-        body = []
-      } else if let data = viewBytes.data {
-        body = Array(UnsafeBufferPointer(start: data, count: viewBytes.length))
-      } else {
-        return false
-      }
-      runtime.reply(
-        request: request,
-        result: .success(HTTP.Reply(status: UInt16(status), headers: headers, body: body)))
-      return true
-
-    case Int32(EXACT_REPLY_FAILED):
-      guard fields.count == 3,
-        let request = fields[1].whole,
-        let reason = fields[2].text
-      else { return false }
-      runtime.reply(request: request, result: .failure(ExactError.code("E_NETWORK", reason)))
       return true
 
     case Int32(EXACT_KEPT):
@@ -1052,159 +784,8 @@ internal final class OpenSession {
       }
       return false
 
-    case Int32(EXACT_CLOCK):
-      guard fields.count == 6,
-        let ws = fields[1].whole,
-        let wn = fields[2].whole,
-        let ms = fields[3].whole,
-        let mn = fields[4].whole,
-        case .list(let words) = fields[5],
-        words.count == 8
-      else { return false }
-      var entropy: [UInt32] = []
-      entropy.reserveCapacity(8)
-      for w in words {
-        guard let v = w.whole else { return false }
-        entropy.append(UInt32(truncatingIfNeeded: v))
-      }
-      runtime.updateClock(
-        wallSecs: ws, wallNanos: UInt32(truncatingIfNeeded: wn),
-        monoSecs: ms, monoNanos: UInt32(truncatingIfNeeded: mn),
-        entropy: entropy
-      )
-      return true
-
-    case Int32(EXACT_TIMER_FIRED):
-      guard fields.count == 2, let tid = fields[1].whole else { return false }
-      if let entry = runtime.timers.removeValue(forKey: tid) {
-        entry.waiter.resolve(.success(()))
-      }
-      return true
-
-    case Int32(EXACT_LIFE):
-      guard fields.count == 3,
-        let kind = fields[1].whole,
-        let taskId = fields[2].whole
-      else { return false }
-      let ev: LifeEvent?
-      switch Int32(kind) {
-      case Int32(EXACT_LIFE_FOREGROUND):
-        runtime.lifeState = .foreground
-        ev = .foreground
-      case Int32(EXACT_LIFE_BACKGROUND):
-        runtime.lifeState = .background
-        ev = .background
-      case Int32(EXACT_LIFE_MEMORY_WARNING):
-        ev = .memoryWarning
-      case Int32(EXACT_LIFE_TASK_EXPIRING):
-        ev = .taskExpiring(taskId)
-      default:
-        ev = nil
-      }
-      if let ev {
-        if !runtime.lifeWaiters.isEmpty {
-          let w = runtime.lifeWaiters.removeFirst()
-          w.resolve(.success(ev))
-        } else {
-          runtime.lifeQueue.append(ev)
-        }
-      }
-      return true
-
-    case Int32(EXACT_LIFE_TASK_RESULT):
-      guard fields.count == 7,
-        let req = fields[1].whole,
-        let ok = fields[2].bool,
-        let taskId = fields[3].whole,
-        let code = fields[5].text,
-        let msg = fields[6].text
-      else { return false }
-      let rem: UInt64? = {
-        if case .option(let inner) = fields[4] { return inner?.whole }
-        return nil
-      }()
-      if let entry = runtime.lifeTaskWaiters.removeValue(forKey: req) {
-        if ok {
-          entry.waiter.resolve(.success(LifeTaskInfo(id: taskId, remainingMs: rem)))
-        } else {
-          entry.waiter.resolve(.failure(ExactError.code(code, msg)))
-        }
-      }
-      return true
-
-    case Int32(EXACT_SECRET_RESULT), Int32(EXACT_FILE_RESULT):
-      guard fields.count == 7,
-        let req = fields[1].whole,
-        let ok = fields[2].bool,
-        let code = fields[5].text,
-        let msg = fields[6].text
-      else { return false }
-      var bytes: [UInt8]? = nil
-      if case .option(let somePlace) = fields[3], let place = somePlace?.whole {
-        guard place < UInt64(views.count) else { return false }
-        let vb = views[Int(place)].bytes
-        if vb.length == 0 {
-          bytes = []
-        } else if let ptr = vb.data {
-          bytes = Array(UnsafeBufferPointer(start: ptr, count: vb.length))
-        } else {
-          return false
-        }
-      }
-      let res: Result<ServiceDataReply, any Error> =
-        ok
-        ? .success(ServiceDataReply(data: bytes, meta: fields[4]))
-        : .failure(ExactError.code(code, msg))
-      if kindCode == Int32(EXACT_SECRET_RESULT) {
-        runtime.secretWaiters.removeValue(forKey: req)?.waiter.resolve(res)
-      } else {
-        runtime.fileWaiters.removeValue(forKey: req)?.waiter.resolve(res)
-      }
-      return true
-
-    case Int32(EXACT_FILE_CHANGED):
-      return fields.count == 4
-
-    case Int32(EXACT_BG_RESULT):
-      guard fields.count == 6,
-        let req = fields[1].whole,
-        let ok = fields[2].bool,
-        let code = fields[4].text,
-        let msg = fields[5].text
-      else { return false }
-      if let entry = runtime.bgWaiters.removeValue(forKey: req) {
-        if ok {
-          entry.waiter.resolve(.success(fields[3]))
-        } else {
-          entry.waiter.resolve(.failure(ExactError.code(code, msg)))
-        }
-      }
-      return true
-
-    case Int32(EXACT_PLATFORM_MAIN_RESULT):
-      guard fields.count == 5,
-        let req = fields[1].whole,
-        let ok = fields[2].bool,
-        let code = fields[3].text,
-        let msg = fields[4].text
-      else { return false }
-      if let entry = runtime.platformMainWaiters.removeValue(forKey: req) {
-        if ok {
-          entry.waiter.resolve(.success(()))
-        } else {
-          entry.waiter.resolve(.failure(ExactError.code(code, msg)))
-        }
-      }
-      return true
-
-    case Int32(EXACT_PACKAGE_RESULT), Int32(EXACT_PACKAGE_EVENT):
-      return fields.count == 7
-
-    case Int32(EXACT_STREAM_DEMAND):
-      return fields.count == 3
-
     default:
-      return false
+      return runtime.hearService(kindCode: kindCode, fields: fields, views: views)
     }
   }
 
@@ -1226,6 +807,41 @@ internal final class OpenSession {
         count += 1
       }
     }
+
+    // Drain deferred cleanups from task cancellation or `deinit` (any thread).
+    let cleanups = runtime.shared.drainServiceCleanups()
+    for subId in cleanups.lifeSubs {
+      runtime.unsubscribeLifeOnTurnThread(subId)
+    }
+    for tid in cleanups.timers {
+      runtime.clearTimerOnTurnThread(tid)
+    }
+    for taskId in cleanups.lifeTasks {
+      runtime.endLifeTask(taskId)
+    }
+    for leaseId in cleanups.pickedLeases {
+      runtime.emitClosePickedLease(leaseId)
+    }
+    for watchId in cleanups.watches {
+      runtime.emitStopWatch(watchId)
+    }
+    let netCleanups = runtime.shared.drainNetAndPackageCleanups()
+    for req in netCleanups.httpCancels {
+      runtime.httpCancelOnTurnThread(req)
+    }
+    for upload in netCleanups.uploads {
+      runtime.uploadClose(state: upload)
+    }
+    for sid in netCleanups.wsCloses {
+      runtime.wsCloseOnTurnThread(sid)
+    }
+    for subId in netCleanups.transferSubs {
+      runtime.unsubscribeTransferOnTurnThread(subId)
+    }
+    for subId in netCleanups.pkgSubs {
+      runtime.unsubscribePackageOnTurnThread(subId)
+    }
+    runtime.drainStreamsAndRefreshes()
 
     var more = false
     var emittedWork = 0
@@ -1274,24 +890,99 @@ internal final class OpenSession {
         count += 1
         emittedWork += 1
 
+      case .httpOpen(var fields, let bodyBytes):
+        if let bodyBytes {
+          let place = views.count
+          fields[6] = .list([
+            .number(Double(EXACT_HTTP_BODY_BYTES)),
+            .number(Double(place)),
+          ])
+          if !Value.list(fields).tryEncode(into: &recordsScratch, depth: 1) {
+            recordsScratch.removeSubrange(start..<recordsScratch.count)
+            runtime.refuse(
+              call: item.call,
+              request: item.request,
+              code: "E_TOO_DEEP",
+              why: "value exceeds maximum nesting depth"
+            )
+            continue
+          }
+          views.append(.body(bodyBytes))
+        } else {
+          if !Value.list(fields).tryEncode(into: &recordsScratch, depth: 1) {
+            recordsScratch.removeSubrange(start..<recordsScratch.count)
+            runtime.refuse(
+              call: item.call,
+              request: item.request,
+              code: "E_TOO_DEEP",
+              why: "value exceeds maximum nesting depth"
+            )
+            continue
+          }
+        }
+        count += 1
+        emittedWork += 1
+
+      case .packageOp(let kind, let opId, let pkg, let name, let args, let sideViews):
+        let basePlace = views.count
+        var places: [Value] = []
+        places.reserveCapacity(sideViews.count)
+        for i in 0..<sideViews.count {
+          places.append(.number(Double(basePlace + i)))
+        }
+        let fields: [Value] = [
+          .number(Double(kind)),
+          .number(Double(item.call)),
+          .number(Double(opId)),
+          .text(pkg),
+          .text(name),
+          args,
+          .list(places),
+        ]
+        if !Value.list(fields).tryEncode(into: &recordsScratch, depth: 1) {
+          recordsScratch.removeSubrange(start..<recordsScratch.count)
+          runtime.refuse(
+            call: item.call,
+            request: item.request,
+            code: "E_TOO_DEEP",
+            why: "value exceeds maximum nesting depth"
+          )
+          continue
+        }
+        for v in sideViews {
+          views.append(.body(v))
+        }
+        count += 1
+        emittedWork += 1
+
+      case .streamEmitView(let box, let isBytes):
+        let place = views.count
+        views.append(.ownedTable(box))
+        let fields: [Value] = [
+          .number(Double(EXACT_STREAM_EMIT_VIEW)),
+          .number(Double(item.call)),
+          .number(Double(place)),
+          .bool(isBytes),
+        ]
+        _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
+        count += 1
+        emittedWork += 1
+
+      case .streamEmitHandle(let handle, _, let isBytes):
+        let fields: [Value] = [
+          .number(Double(EXACT_STREAM_EMIT_HANDLE)),
+          .number(Double(item.call)),
+          .number(Double(handle)),
+          .bool(isBytes),
+        ]
+        _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
+        count += 1
+        emittedWork += 1
+
       case .record(var fields):
         if let viewIdx = item.viewIndex {
           fields[viewIdx] =
             item.body != nil ? .option(.number(Double(views.count))) : .option(nil)
-        } else if item.request != nil && item.timeout != nil {
-          let place: Value =
-            item.body != nil ? .option(.number(Double(views.count))) : .option(nil)
-          fields.append(place)
-          let encodedTimeout: Value
-          switch item.timeout ?? .idle {
-          case .idle:
-            encodedTimeout = .option(nil)
-          case .none:
-            encodedTimeout = .option(.number(0))
-          case .milliseconds(let ms):
-            encodedTimeout = .option(.number(Double(ms)))
-          }
-          fields.append(encodedTimeout)
         }
         if !Value.list(fields).tryEncode(into: &recordsScratch, depth: 1) {
           recordsScratch.removeSubrange(start..<recordsScratch.count)
@@ -1311,22 +1002,20 @@ internal final class OpenSession {
       }
     }
 
-    // Emit `EXACT_KEEP` for any incoming typed `Table<Row>` still alive after this turn's work.
-    let autoKeeps = runtime.shared.takeAutoKeeps()
-    for handle in autoKeeps {
+    // Finish the turn under a single lock: emit `EXACT_KEEP` for any incoming typed `Table<Row>`
+    // still alive after this turn's work, emit `EXACT_RELEASE` for freed holds, and end the turn.
+    let done = runtime.shared.finishTurn()
+    for handle in done.autoKeeps {
       appendControlRecord(UInt8(EXACT_KEEP), handle: handle, to: &recordsScratch)
       count += 1
     }
-
-    let freed = runtime.shared.drainFree(limit: Int.max)
-    for handle in freed {
+    for handle in done.freed {
       appendControlRecord(UInt8(EXACT_RELEASE), handle: handle, to: &recordsScratch)
       count += 1
     }
 
-    let ready = runtime.shared.endTurn()
     let reopen = !more && runtime.reopenRequested
-    if more || ready || reopen {
+    if more || done.hasMoreWork || reopen {
       let tag = reopen ? UInt8(EXACT_REOPEN) : UInt8(EXACT_AGAIN)
       appendControlRecord(tag, handle: nil, to: &recordsScratch)
       count += 1

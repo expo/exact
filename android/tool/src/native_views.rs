@@ -1,6 +1,7 @@
 //! Link app-owned Android providers from the resolved plan (LLP 1172.008.003 D2–D3).
 //! Kotlin checks the generated references against isolated provider sources.
 mod account;
+mod age;
 mod providers;
 mod vision;
 use providers::{
@@ -384,6 +385,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | photos::PACKAGE_ID
         | sign_in::PACKAGE_ID
         | language_model::ID
+        | age::ID
         | vision::ID
         | scanner::ID = local::provider_interface(id)
         {
@@ -813,6 +815,12 @@ pub(crate) fn stage_or_check_with_cleartext(
             custom_tabs = true;
             sources += 1;
             (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == age::ID {
+            let (mut schema, _) = granted(plan, id, &root)?;
+            retain_reached(&mut schema);
+            write(dir, "PlayAge.kt", age::KOTLIN)?;
+            sources += 1;
+            (schema, "exact.modules.exact_age_range".into(), Vec::new())
         } else if local::provider_interface(id) == vision::ID {
             let (mut schema, _) = granted(plan, id, &root)?;
             retain_reached(&mut schema);
@@ -1049,6 +1057,10 @@ pub(crate) fn stage_or_check_with_cleartext(
     // Link after the app's modules so none can use a standard package's approvals.
     let shared =
         language_model::link_shared(&mut libraries, &root, plan, credentials, dir, min_sdk)?;
+    if age::provider(plan).is_some() {
+        let project = age::project(plan, credentials);
+        libraries.link_package(age::ID, &project, age::MANIFEST, None, dir, min_sdk)?;
+    }
     if !shared && vision::faces(plan) {
         libraries.link_package(
             vision::ID,
