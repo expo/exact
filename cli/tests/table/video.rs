@@ -799,3 +799,29 @@ fn windows_accepts_a_granted_feed_and_checks_every_literal() {
         out.findings
     );
 }
+
+#[test]
+fn video_cuts_need_a_standalone_apple_player() {
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        let out = run(
+            &format!("exact check {host} --strict"),
+            &[
+                ("app.contract", b"component App:\n  view:\n    video \"assets/character.mp4\" -exact-video-cuts=\"0:2.5,5:8.133333\" autoplay=true width=320 height=180\n"),
+                ("app.json", br#"{"app":{"id":"org.example.player","name":"Player"}}"#),
+                ("assets/character.mp4", include_bytes!("../../../web/tests/fixtures/video-part/assets/numbers.mp4")),
+            ],
+        ).0;
+        if matches!(host, "ios" | "macos") {
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        } else {
+            assert_eq!(out.exit_code, 1);
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains("-exact-video-cuts")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}

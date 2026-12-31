@@ -136,7 +136,8 @@ final class SceneVideoView: UIView {
   ) {
     resolution.snapshot = viewport
     defer { resolution.snapshot = nil }
-    let source = story.source(takePart(self, source, flags), flags)
+    let (raw, cutsChanged) = takeCuts(self, source, flags)
+    let source = story.source(takePart(self, raw, flags), flags)
     let paused = (flags & (1 << 0)) != 0
     let loop = (flags & (1 << 1)) != 0 && !playsPart(self)
     let muted = (flags & (1 << 2)) != 0
@@ -150,7 +151,8 @@ final class SceneVideoView: UIView {
     accessibilityLabel = label.isEmpty ? nil : label
     isAccessibilityElement = !interactive && !label.isEmpty
 
-    let sourceChanged = !self.source.utf8.elementsEqual(source.utf8) || self.isBundled != bundled
+    let sourceChanged =
+      cutsChanged || !self.source.utf8.elementsEqual(source.utf8) || self.isBundled != bundled
     let loopChanged = self.isLooping != loop
     let finishPass = loopChanged && playsPart(self) && player?.currentItem != nil
     let relooped = loopChanged && !finishPass && !preparingVideo(player)
@@ -529,17 +531,18 @@ final class SceneVideoView: UIView {
     seekID &+= 1
     let item = player.currentItem
     let waiting = (notify || deferUntilReady) && item?.status != .readyToPlay
-    pendingSeek = (time, waiting ? nil : item, notify)
+    let goal = waiting ? time : cutGoal(Optional(player), time)
+    pendingSeek = (goal, waiting ? nil : item, notify)
     videoMoves(self, arrived: false, seeked: false)
     guard let item, !waiting else { return }
     guard item.status == .readyToPlay else {
       // An internal move during loading needs no completion.
       pendingSeek = nil
-      player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+      player.seek(to: goal, toleranceBefore: .zero, toleranceAfter: .zero)
       partArrived(self)
       return
     }
-    player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) {
+    player.seek(to: goal, toleranceBefore: .zero, toleranceAfter: .zero) {
       [weak self, seekID] finished in
       DispatchQueue.main.async {
         // Clearing currentTime lets the app ask for the same time again.
@@ -613,7 +616,7 @@ final class SceneVideoView: UIView {
   }
 
   private func installPlayer(_ url: URL, flags: UInt32 = 0, seekTo: CMTime?, notify: Bool = false) {
-    let pending = startVideo(self, url, flags)
+    let pending = startCuts(self, url) ?? startVideo(self, url, flags)
     let queuePlayer = pending ?? AVQueuePlayer()
     if pending == nil { fillQueue(queuePlayer, AVPlayerItem(url: url)) }
     queuePlayer.isMuted = isMuted
@@ -669,6 +672,13 @@ private func presentVideoControls<T: UIView>(
 private func watchVideo<T: UIView>(_: T, _: AVPlayer?, _: String, _: AVPlayerLooper?) {}
 @MainActor private func unwatchVideo<T: UIView>(_: T) {}
 @MainActor private func videoMoves<T: UIView>(_: T, arrived: Bool, seeked: Bool) {}
+
+// VideoCuts.swift supplies these when the app queues cuts.
+@MainActor private func takeCuts<T>(_: T, _ source: String, _: UInt32) -> (String, Bool) {
+  (source, false)
+}
+@MainActor private func startCuts<T>(_: T, _: URL) -> AVQueuePlayer? { nil }
+@MainActor private func cutGoal<T>(_: T, _ time: CMTime) -> CMTime { time }
 
 // VideoPart.swift replaces these in an app that plays a part of a video.
 @MainActor private func takePart<T: UIView>(_: T, _ raw: String, _: UInt32) -> String { raw }

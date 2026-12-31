@@ -124,7 +124,7 @@ let videoReturns: Notification.Name? = nil
     window.isHidden = false
     var updates: [Double] = []
     var ends: [Double] = []
-    VideoReports.attach(view) { [self] event, seconds, _ in
+    let record: (SceneNativeEvent, Double, String) -> Void = { [self] event, seconds, _ in
       if event == .timeupdate {
         updates.append(seconds)
         return
@@ -132,6 +132,8 @@ let videoReturns: Notification.Name? = nil
       if event == .ended { ends.append(updates.last ?? -1) }
       if event != .durationchange && event != .playing { log.append("\(event)") }
     }
+
+    VideoReports.attach(view, record)
 
     // The system pauses a muted player in the background. On return it must keep repeating
     // the same frames without reporting an end.
@@ -348,6 +350,21 @@ let videoReturns: Notification.Name? = nil
     author(1, 2, loop: true)
     precondition(player.currentItem === whole, "replaced the whole file")
     wait("the queued part") { frames.last.map { (30...59).contains($0.number) } == true }
+    view.resetRecycledVideo()
+    VideoReports.attach(view, record)
+    (frames, log, ends, updates) = ([], [], [], [])
+    let cuts = "assets/numbers.mp4\0" + "0:0.5,1:1.5,3:4"
+    view.configure(source: cuts, flags: 8192 | 16 | 4, fit: 0, label: "")
+    ended(3)
+    precondition(ends == [0.5, 1.5, 4], "cut ends \(ends)")
+    precondition(player.currentItem?.duration.seconds == 2, "cuts did not share one item")
+    precondition(
+      updates.allSatisfy { $0 <= 0.5 || (1...1.5).contains($0) || (3...4).contains($0) },
+      "updates \(updates)")
+    expect([[0, 14], [30, 44], [90, 119]], ["play", "ended", "ended", "ended"], "cuts")
+    view.seek(to: 3.5)
+    wait("seek in source seconds") { frames.last?.number == 105 && view.resumeAt == nil }
+    precondition(player.currentTime().seconds == 1.5)
     view.resetRecycledVideo()
     print("video part passed")
   }

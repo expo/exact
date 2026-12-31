@@ -8,6 +8,7 @@ fn a_video_plays_one_part_of_its_file_and_then_the_next() {
         .unwrap();
     let policy = exact_apple_tool::admit::Playback {
         part: true,
+        video_cuts: true,
         video_reports: true,
         video_ticks: true,
         ..Default::default()
@@ -22,6 +23,7 @@ fn a_video_plays_one_part_of_its_file_and_then_the_next() {
         &[
             include_str!("../../../video/VideoResolution.swift"),
             &format!("{policy}{view}"),
+            include_str!("../../../video/VideoCuts.swift"),
             include_str!("../../../video/VideoPart.swift"),
             include_str!("../../../video/VideoReports.swift"),
             include_str!("../../../image-pipeline/ExactAppFiles.swift"),
