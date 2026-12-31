@@ -78,7 +78,7 @@ component Search:
 - On iOS and macOS, write `textarea maxlength=2 -exact-maxlength-boundary="grapheme"` to keep only whole graphemes from each insertion. The budget stays at two UTF-16 units. Pasting `A` followed by `か` and its combining mark (U+3099) into an empty field inserts just `A`. Pasting `👍🏽` or `🇯🇵` inserts nothing. This also works on a text `input` with a fixed type and a single value.
 - The web, iOS, macOS, Android, Linux and Windows accept [commands to select text](contract-grammar.md#focus-and-selection). On all but Windows, use `selectText("draft")` to focus a field and select all its text. To select a range on iOS, Android or Windows, call `focus("draft")` before `setSelectionRange("draft", 0, 4)`. Android and Windows accept this command only without `then=`.
 - To replace a range, use [`setRangeText`](contract-grammar.md#replace-part-of-a-field) on the web, iOS, macOS, Android, Linux and Windows. On Android, put `retainFocus=true` on a toolbar button to keep the keyboard open. `exact check windows` refuses `selectText`. On the web, iOS and macOS, you can [save a range to replace later](contract-grammar.md#replace-a-range-later), for example when a transcript arrives.
-- A field can report `selectionchange` on the web, iOS and macOS. A `text` with `user-select="text"` can report it on the web, iOS, macOS, Android and Linux, for the part of the selection that is inside it. On iOS and macOS, `start` and `end` count UTF-16 units in the original string. Selecting “two” in `"One    two three"` gives 7 to 10 even when the four spaces appear as one. Use `removeAllRanges()` to clear the selection without moving a field’s caret. On iOS, Canvas and Origin sessions do not support this command. On Linux, that `text` has no other handler and is outside any button or other `text`. `exact check linux` refuses `selectionchange` and `removeAllRanges()` in an app with a Rust drawing, live activities, signed updates, server regions or a game. Without a collection, it also refuses them with reminders, or with `openWindow` beside native modules or the clipboard. The web sends `select` from any text field. Linux sends it only from an editable `textarea` with `markup="markdown"`, to report the active formats.
+- A field can report `selectionchange` on the web, iOS and macOS. A `text` with `user-select="text"` can report it on the web, iOS, macOS, Android and Linux, for the part of the selection that is inside it. On iOS and macOS, `start` and `end` count UTF-16 units in the original string. Selecting “two” in `"One    two three"` gives 7 to 10 even when the four spaces appear as one. Use `removeAllRanges()` to clear the selection without moving a field’s caret. On iOS, Canvas and Origin sessions do not support this command. On Linux, that `text` has no other handler and is outside any button or other `text`. `exact check linux` refuses `selectionchange` and `removeAllRanges()` in an app with a Rust drawing, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. The web sends `select` from any text field. Linux sends it only from an editable `textarea` with `markup="markdown"`, to report the active formats.
 - Set `user-select="text"` on a `text` to let readers select and copy words on iOS, macOS, Android, Linux and the web. The `text` can hold elements with a background, and on hosts other than Linux elements with a press or a link. On Linux, put it on a single paragraph. A tap still opens a link. On Android, macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text). iOS and macOS accept `user-select="none"` on a separate text, box or button. On iOS and macOS, exclude the whole paragraph if you need to keep a run out of the selection.
 - To select across paragraphs on iOS, macOS and Android, put `user-select="text"` on a `column` or `row` without event handlers, `href`, `tabindex`, `focusable` or `autofocus`. **Select All** takes the group. **Copy** puts a blank line between paragraphs on iOS and macOS and a line break on Android. Set `user-select="none"` on a text or box to skip it. On macOS, the group skips paragraphs that require separate pieces or the glyph renderer. Drag between paragraphs or Shift-click to extend the selection. Double-click for a word or triple-click for a paragraph.
 - Put separate `text` paragraphs in an `article user-select="text"` to keep their selections independent. On iOS 18 and later, VoiceOver can move to the previous or next paragraph. On macOS, the article groups the native text readers in document order. It skips paragraphs drawn as separate pieces, paragraphs with an inline `time` and paragraphs drawn as glyphs. A nested `scroll` keeps its place in the order on both hosts.
@@ -164,6 +164,16 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 - Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. `exact check windows` refuses `keyup` and `keycapture`. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
 
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
+
+On iPhone, iPad and Mac, leave navigation shortcuts automatic. For a command that moves something in a physical direction, start the chord with `Physical+`. Use the same literal in `formatShortcut`.
+
+```text
+column direction=(arabic ? "rtl" : "ltr"):
+  button "Back" aria-keyshortcuts="Mod+[" title=formatShortcut("Mod+[") press=back
+  button "Move Left" aria-keyshortcuts="Physical+Mod+ArrowLeft" title=formatShortcut("Physical+Mod+ArrowLeft") press=moveLeft
+```
+
+When the page turns right to left, Back changes from ⌘[ to ⌘]. Move Left stays ⌘←. The system still adapts the keys to the keyboard layout. Put `Physical+` on each alternative that should stay fixed. Other hosts accept the prefix and ignore it.
 
 On the web, macOS, Linux, Windows and Android, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus. A chord with Command or Control, such as `Mod+Enter` or `Mod+K`, does. On the web, a field keeps the chords that edit it: Command or Control with A, C, V, X, Y or Z, an arrow, Home, End, Page Up, Page Down, Backspace, Delete or Insert.
 
@@ -1414,7 +1424,7 @@ component App:
 
 ### Open a sideways scroll at its end
 
-On the web, iOS, macOS and Android, set `scroll-start="end"` on a sideways `scroll` to open it at its trailing edge. The newest week comes last in this chart, and the chart opens there:
+Set `scroll-start="end"` on a sideways `scroll` to open it at its trailing edge. The newest week comes last in this chart, and the chart opens there:
 
 ```contract
 component App:
@@ -1430,7 +1440,6 @@ component App:
 - The scroll must move sideways only, so write both `overflow-x="scroll"` and `overflow-y="hidden"`. For a vertical transcript, use a [virtualized list](#long-and-grouped-lists).
 - Leave out `scrollLeft` and `scrollTop`, which also say where the scroll opens. The compiler refuses either one beside `scroll-start` (`lower-scroll-start`).
 - In a right-to-left layout the trailing edge is the left one, and the scroll opens there.
-- Linux and Windows refuse `scroll-start` on a `scroll`. For those hosts, leave it out and put the newest item first.
 
 ### Know when an element comes into view
 
@@ -1642,18 +1651,22 @@ component Notes:
 
 The list keeps the focus, so a second Delete works when the action selects another row. Without a selection the menu item is disabled. Edit > Delete is in the menu only if a list of the app has `delete`. iOS accepts `delete` on a list and has no command that runs it. A `delete` on a row stays the swipe of that one row.
 
-On iOS and macOS, a context menu can act on the selected rows too. Name the menu in `contextPopover` on the list and give its button a `ListActionEvent` handler. In this example, hold B on iOS or right-click B on macOS to see `A,B,C`. Try D to see just `D`.
+On iOS and macOS, a context menu can act on the selected rows too. Name the menu in `contextPopover` on the list and give its button a `ListActionEvent` handler. Bind the menu to a separate `string[]` state to read the keys as it opens. Hold B on iOS or right-click B on macOS to see **Archive 3 Items**. Try D to see **Archive** and **Open**. Clear the selection and try C to see **Open** disabled.
 
 ```contract
 component App:
   state cards: string[4] = ["A", "B", "C", "D"]
   state selected: string[] = ["C", "A", "B"]
+  state targets: string[] = []
   state pending: string[4] = []
   state locked = false
   action toggleLock():
     locked = !locked
   action clear:
     selected = []
+  state opened = "-"
+  action openCard(e: ListActionEvent):
+    opened = e.keys.slice(0, 1).join(",")
   state saved = "-"
   action archive(e: ListActionEvent):
     saved = e.keys.slice(0, 4).join(",")
@@ -1665,16 +1678,20 @@ component App:
   view:
     column padding=24:
       text `Archived [${saved}]`
+      text `Opened [${opened}]`
       button "Lock" press=toggleLock
       button "Clear" press=clear
-      column id="actions" role="menu" popover="auto":
-        button id="archive" disabled=locked press=archive -exact-menu="edit" popovertarget="actions" popovertargetaction="hide":
+      column id="actions" role="menu" popover="auto" bind=targets:
+        button id="archive" disabled=locked press=archive popovertarget="actions" popovertargetaction="hide":
           image "symbol:sf/archivebox" alt=""
-          text "Archive"
-        button "Delete" id="delete" destructive=true disabled=locked press=ask popovertarget="actions" popovertargetaction="hide"
+          text (targets.length > 1 ? `Archive ${targets.length} Items` : "Archive")
+        if targets.length == 1:
+          button "Open" disabled=(locked || targets.slice(0, 1).includes("C")) press=openCard popovertarget="actions" popovertargetaction="hide"
+        button "Delete" id="delete" destructive=true disabled=locked press=ask -exact-menu="edit" popovertarget="actions" popovertargetaction="hide"
       list virtualized=true bind=selected contextPopover="actions" height=240 estimated-item-height=56:
         for card in cards key=card:
-          scroll width="100%" height=56 swipeContent="body" swipeLeading=SwipeActions(ids=["delete"]) swipeTrailing=SwipeActions(ids=["archive"]):
+          scroll width="100%" height=56 swipeContent="body" swipeLeading=SwipeActions(ids=["delete"]) swipeTrailing=SwipeActions(ids=["archiveRow"]):
+            button "Archive" id="archiveRow" disabled=locked press=archive width="5rem" flex-shrink=0
             row id="body" width="100%" height=56 flex-shrink=0 scroll-snap-align="start":
               text card
       dialog id="confirm" role="alertdialog" aria-label=`Delete ${pending.join(",")}?`:
@@ -1684,14 +1701,17 @@ component App:
 ```
 
 - Opening the menu on a selected row captures the selected keys in list order. Opening it on another row captures only that key and leaves the selection intact.
+- A right-click or long press sets `targets` before the host builds the context menu. Give each menu its own `string[]` state without `persist` or `restore`. The keys must fit even when every row is selected, so a fixed bound like `string[4]` is not accepted.
+- Dismissing the context menu leaves the selection intact. Use `e.keys` in the action. It keeps the opening order even if the selection changes and skips rows that left the list. The press is cancelled if no keys remain or a remaining row is disabled.
+- A button that reads `targets` in its label or `disabled` belongs to the context menu alone. The same applies when an enclosing condition uses `targets` to hide or disable it. If the menu reads `targets`, open it only from the list. Give a separate opener its own menu. Name it with a literal id or choose between literal ids so the compiler can check both targets. For a menu bar command, shortcut, swipe or VoiceOver row action, use a button that works before any context menu opens. It can call the same handler.
 - Use string keys and give each list its own menu. Leave out `contextmenu` on the list and its rows. Write `contextPopover` on the list alone.
 - On iOS, the button names the menu it closes with `popovertarget` and `popovertargetaction="hide"`. A long press opens the menu on a row.
-- On iOS and macOS, swipe B to the left to reveal Archive, then tap it to see `B`. A swipe always acts on one row. Set `allowsFullSwipe=true` in `SwipeActions` to run Archive on a full swipe. Lock disables both the menu item and the swipe button.
-- VoiceOver offers each enabled menu button with a `ListActionEvent` handler once on the row. Delete uses the same keys as the context menu, even when you also offer it on a swipe. A separate swipe button keeps its own action. Ordinary commands and submenu openers stay in the menu.
+- On iOS and macOS, swipe B to the left to reveal Archive, then tap it to see `B`. A swipe always acts on one row, so give its Archive button a fixed title. The Delete button has the same title in both places, so the swipe can share it. Set `allowsFullSwipe=true` in `SwipeActions` to run Archive on a full swipe. Lock disables both the menu item and the swipe button.
+- VoiceOver offers Delete once on the row when enabled, even though the swipe also offers it. The row action takes the same keys as the context menu. A separate swipe button keeps its own action. Ordinary commands and submenu openers stay in the menu.
 - Press Clear to empty the selection, then focus B with VoiceOver and choose Delete from the Actions rotor. The alert asks “Delete B?” once. Cancel returns to B. Confirming moves to C, or to the preceding row if you delete the last one. Save `e.keys` when you open the alert so the confirmation acts on the rows it names.
 - Put the `scroll` directly inside the list’s `for`. Each ID in `SwipeActions` names a button beside the content or, if none matches, a direct child of the list’s menu. Give that menu button a literal ID, a title, an optional symbol and a `ListActionEvent` handler. The web, Android, Linux and Windows do not support this bound list.
 - Keep the shared button outside groups and conditions. It can follow a `let` or sit inside `with style`. Use component state or props for its values. The swipe cannot read a local name from a `let`, `match` or `for` inside or around the menu. Keep the menu outside a `fieldset` with `disabled` and put the condition on the button itself. `destructive=true` gives the swipe button the colours of Delete.
-- On macOS, `-exact-menu="edit"` puts Archive in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
+- On macOS, `-exact-menu="edit"` puts Delete in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
 
 On macOS and iPad, use `aria-keyshortcuts="Meta+C"` for **Edit > Copy** and `aria-keyshortcuts="Meta+X"` for **Edit > Cut**. Put each shortcut on a button in the list’s `contextPopover` menu and leave off `-exact-menu`. Command-C and Command-X run the same actions as the Edit menu. Each command needs an enabled button and a selection in the focused list. Its `ListActionEvent` handler gets the selected keys in list order. A sheet’s list gets its own keys while the list behind it gets none. A field in a row keeps Copy, Cut and Paste while it has focus.
 
@@ -1780,10 +1800,11 @@ component Groceries:
 - Every host draws a virtualized list and sends `reachstart` and `reachend`.
 - On iOS, macOS, Android and the web, the rows on screen stay in place when keyed rows arrive or leave above them, also during a scroll. A reader at the very start sees new first rows instead. With `reachstart` the list has asked for those rows, so the reader stays there too. The [long list recipe](../../@main/contract/reference/docs/recipes/long-lists.md) pages in both directions.
 - On Windows, the rows on screen also stay in place when keyed rows arrive or leave in front of them, in vertical and sideways virtualized lists. A list at its very start shows the new first rows, even when `reachstart` asked for them.
-- On the web, on iOS, on Android and in standalone macOS apps, `scroll-start="end"` opens a virtualized list at its last row. Add `scrollFollowEnd=true` to keep a reader who is at the end there as rows arrive, as in `list virtualized=true scroll-start="end" scrollFollowEnd=true height=400`. On iOS and macOS, both also work in an app that uses a collection or draws a canvas. On iOS, both also work in `exact dev ios`. A reader who scrolls away stays where they are until they return to the end. The [chat thread recipe](../../@main/contract/reference/docs/recipes/chat-thread.md) uses both.
-- Write `scrollFollowEnd` as `true` or `false`. Only macOS also takes an expression.
+- On the web, iOS, Android, Linux and Windows and in standalone macOS apps, `scroll-start="end"` opens a virtualized list at its last row. Add `scrollFollowEnd=true` to keep a reader who is at the end there as rows arrive, as in `list virtualized=true scroll-start="end" scrollFollowEnd=true height=400`. On iOS and macOS, both also work in an app that uses a collection or draws a canvas. On iOS, both also work in `exact dev ios`. A reader who scrolls away stays where they are until they return to the end. The [chat thread recipe](../../@main/contract/reference/docs/recipes/chat-thread.md) uses both.
+- Write `scrollFollowEnd` as `true` or `false`. Only macOS and Windows also take an expression.
 - On the web, a list with either setting needs a limited height of its own, such as `height=400`, or `flex=1 min-height=0` in a parent with a height. The build refuses both settings on a list that grows with its page or that keeps every row mounted.
-- Linux and Windows refuse both settings on a virtualized list. There, call `scrollIntoView` with the list's `id` and the last row's key in an action. The action that adds a row can also show it: `scrollIntoView("messages", id, block="end")`.
+- To show the last row to a reader who has scrolled away, for example after they send a message, call `scrollIntoView` with the list's `id` and the row's key in the action: `scrollIntoView("messages", id, block="end")`.
+- Linux and Windows follow the end of a virtualized list only. They refuse `scrollFollowEnd` on a `scroll`.
 - iOS, macOS and Android draw swipe to delete, and their screen readers offer Delete as an action of the row. The web, Linux and Windows refuse it.
 - A web list can use a `link`, `image` or `button` as the whole row. Each starts a new line by default. Give images a width and height to reserve their space while they load. If every image fails and the rows collapse, they stay mounted. You can retry with new image addresses and keep the same row keys.
 - The web measures the list, so its `height` or `max-height` can be computed, as in `height=max(180, screen.height - 200)`, or a percentage of a parent that has a height. If the parent has no height, a percentage sets no limit and every row stays mounted.
@@ -2874,7 +2895,7 @@ An element that an `if` removes during a hold hears nothing more, so end the hol
 
 On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A text field, a `select`, a checkbox, a switch, a slider, a scroll bar or a date, time, color or file input inside the element keeps its own press. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself. A `dialog` also hears a press on its backdrop. As on the web, `offsetX` and `offsetY` are then measured from the dialog and can be negative.
 
-On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with a Rust drawing, local reminders, live activities, signed updates, server regions or a game can't use them on Linux yet. An app with native modules or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) and no collection can use them if it does not call `openWindow()`.
+On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with a Rust drawing, live activities, signed updates, server regions or a game can't use them on Linux yet. An app with native modules, local reminders or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) can use them if it does not call `openWindow()`, and so can an app with a collection.
 
 This button records while it is held. A finger that scrolls away discards the recording, and a tap opens the chat. It works on every host:
 

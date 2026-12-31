@@ -459,32 +459,30 @@ pub fn ios_remote_notification(manifest: &Value, plan: &exact_plan::Plan) -> Res
     if !requests_remote_notification(manifest) {
         return Err("Add remote-notification to host.ios.backgroundModes in app.json or remove pushmessage.".into());
     }
-    // Contract inlines helpers that send. Reply handlers run in a later turn,
-    // outside the range of sends the delegate can wait for.
-    let sends = |action| {
-        exact_plan::bytecode::instructions_of(plan.code_at(plan.action(action).body))
+    // Contract inlines helpers. Follow both reply edges once, even for a retry cycle.
+    let mut pending = vec![(event.action, "push action")];
+    let mut visited = BTreeSet::new();
+    while let Some((action, context)) = pending.pop() {
+        if !visited.insert(action.0) {
+            continue;
+        }
+        for step in exact_plan::bytecode::instructions_of(plan.code_at(plan.action(action).body))
             .flatten()
             .filter(|step| step.op == exact_plan::Opcode::Send)
-            .map(|step| {
-                (
-                    step.args[0] as usize,
-                    plan.str(exact_plan::StrId(step.args[1] as u32)),
-                )
-            })
-    };
-    for (index, name) in sends(event.action) {
-        if plan.fetch_named(name).is_none()
-            && plan.module_named(name).is_none()
-            && !exact_plan::host_owned_source(name)
         {
-            return Err(format!("pushmessage cannot send to `{name}` before a window opens. Use a declared HTTP source or move this send to a window action."));
-        }
-        for (when, action) in [
-            ("then", plan.mutations[index].then),
-            ("on failed", plan.failure_action(index)),
-        ] {
-            if let Some((_, next)) = action.and_then(|id| sends(id).next()) {
-                return Err(format!("pushmessage cannot wait for `{next}` in the `{when}` handler after `{name}`. Send it in the push action or move it to a window action."));
+            let index = step.args[0] as usize;
+            let name = plan.str(exact_plan::StrId(step.args[1] as u32));
+            if plan.fetch_named(name).is_none()
+                && plan.module_named(name).is_none()
+                && !exact_plan::host_owned_source(name)
+            {
+                return Err(format!("pushmessage cannot send to `{name}` in the {context} before a window opens. Use a declared HTTP source or move this send to a window action."));
+            }
+            if let Some(next) = plan.mutations[index].then {
+                pending.push((next, "`then` handler"));
+            }
+            if let Some(next) = plan.failure_action(index) {
+                pending.push((next, "`on failed` handler"));
             }
         }
     }

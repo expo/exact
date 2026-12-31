@@ -102,8 +102,8 @@ pub(super) fn check_report(
         let mut account = false;
         let (plan, map, is_origin) = match compiled {
             Ok(Ordinary(plan, map)) if host == "ios" => {
-                match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
-                    Ok(plan) => Some((plan, map, false)),
+                match exact_apple_tool::build::admit_ordinary(&plan) {
+                    Ok(()) => Some((plan, map, false)),
                     Err(why) => {
                         target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
                         None

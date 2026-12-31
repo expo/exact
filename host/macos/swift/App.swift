@@ -299,9 +299,9 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     (self.window, self.sessionView) = (win, view)
     registerAppWindow(self, win, sessionId: 1)
     installMacWorkspace(win, view)
-    attachMacServices(win, view)
-
     view.bootIfNeeded()
+    // Without an early store, boot creates the services that attach here.
+    attachMacServices(win, view)
     if !macosHasMultiWindow { planData = Data() }
     // Ordering even a background window can clamp its size to the screen.
     win.layoutIfNeeded()

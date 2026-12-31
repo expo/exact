@@ -262,7 +262,7 @@ pub(crate) fn prepare_with_direct(
             .semantic;
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
-        if imports.contains_key(exact_js_ts_build::CONVEX) {
+        if (imports.keys()).any(|id| id.starts_with(exact_js_ts_build::CONVEX)) {
             return Err(exact_js_ts_build::CONVEX_NEEDS_MODULE.into());
         }
         let link = |specifier: &str, names: Vec<String>| {

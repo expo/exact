@@ -490,8 +490,16 @@ callbacks identifies a session. Return each window during restoration and
 mount its session after launch URLs arrive. When no saved window can reopen,
 launch normally. Reserve session 1 for the primary even if it arrives last.
 Open each returning session at the app’s start URL before applying its record.
-For a local collection, the primary window reads and writes the record through
-the collection view. Apply it after the store opens and before the first frame.
+For a local collection, each window reads and writes its record through its
+own collection view. Apply it after the store opens and before the first frame.
+An app that reads `exactPage().name` sees `main` in its primary window and
+an empty string in each unnamed window, including after restoration.
+For `reuse=true`, compare the requested identity with each live window’s
+current route, including routes restored from an archive. If the last window
+has closed, let its queued teardown release the store before opening it again.
+`mail::restore_windows::local_notes_windows` closes the primary, edits two
+notes and reopens both unnamed windows from their archives in reverse order.
+It requests the restored note again and delivers a late archive during close.
 After quit review approves, the worker takes the record in
 input order before the delegate replies. A cancelled quit or the next edit
 invalidates that copy.
@@ -2430,7 +2438,7 @@ When a build must publish a plist, check both paths even if the plist is absent.
 
 **Account collections (LLP 1172.026.006 §8).** The account declaration selects one archive with the account door and `exact-apple-auth`. The builder registers the callback scheme and generates the sign-in hooks only for that product. AppKit and UIKit share authorization, Keychain access, transport and account view entries. AppKit anchors the system sheet to the window that asked and retires every view before mounting a different login. The windows of one app share the door and the collection (LLP 1172.009.001 §5). The door places rows under `Accounts/<key>/Origin` in the app’s Application Support directory. Activation prompts a fresh read after unlock.
 
-A local collection uses the styled text measurer and links the AppKit control measurements it calls. The account host measures plain text. For a translated account app, the session clock reads the preferred languages and regional settings at each mount (LLP 1060 §2). Both kinds of collection use the window’s clock observer when they read the clock or regional settings.
+A local collection uses the styled text measurer and links the AppKit control measurements it calls. The account host measures plain text. Switches, checkboxes, selects, range inputs and list selections post to the account view that displayed the target. A selectable list needs mouse modifiers only on the row that owns the selection. A link or button inside the row keeps its own press, so an internal link with `target="_blank"` opens another window without selecting the row. The view checks its mount before it delivers the event. A sign-out or account change retires that mount. The builder checks each event requirement separately so a control cannot admit an unrelated event on the same page. For a translated account app, the session clock reads the preferred languages and regional settings at each mount (LLP 1060 §2). Both kinds of collection use the window’s clock observer when they read the clock or regional settings.
 
 The checker refuses document windows and unsupported inputs at the collection declaration. The host checks the running signature against `anchor apple generic` and requires the app’s own identifier as its only Keychain group. An account build with `--sign-identity` requires a matching provisioning profile. An ad hoc build displays the signing remedy before opening the door. A missing item cannot establish access. A data protection Keychain read on the test Mac returned `-25300` and an add returned `-34018`.
 

@@ -383,6 +383,8 @@ book! {
                             let mut row = core::mem::take(&mut data.mutations[index]);
                             row.detach();
                             data.install_row(index, row, now);
+                            #[cfg(any(not(exact_core_product), exact_push_wakes))]
+                            data.update_wakes(None);
                         }
                     },
                 })
@@ -544,7 +546,20 @@ book! {
 
     #[cfg(any(not(exact_core_product), exact_push_wakes))]
     fn sends_pending(&self, after: u64, through: u64) -> bool {
-        self.mutations.iter().any(|row| row.sends_pending(after, through))
+        self.mutations.iter().flat_map(|row| row.outstanding()).any(|seq| {
+            let root = self.wake_root(seq);
+            after < root && root <= through
+        })
+    }
+
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    fn reply_root(&self, index: usize) -> u64 {
+        self.wake_root(self.mutations[index].reply_sequence())
+    }
+
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    fn inherit_wake(&mut self, root: u64, before: u64) {
+        self.update_wakes(Some((root, before)));
     }
 
     /// The ticket of the next request.

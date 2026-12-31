@@ -255,8 +255,12 @@ fn diagnostic<'a>(
         };
         let file = resolved.strip_prefix(stage).expect("staged checker input");
         // The package is no file of the app, and only the `convex` below it varies.
-        if file.strip_prefix("node_modules") == Ok(Path::new("@exact/convex.ts")) {
-            messages.push(format!("@exact/convex({line},{col}) TS{message}"));
+        let package = file.with_extension("");
+        let package = package.strip_prefix("node_modules").ok();
+        if let Some(id) =
+            (package.and_then(Path::to_str)).filter(|id| crate::local::written(id).is_some())
+        {
+            messages.push(format!("{id}({line},{col}) TS{message}"));
             misfit = true;
             continue;
         }
