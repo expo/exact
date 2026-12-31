@@ -340,10 +340,19 @@ call fails or the user declines.
   fails to open while **Finish** is waiting, both calls report the error.
   Pressing **Finish** again returns the transcript with state `failed`.
 
-  A take ends with `finished`, `failed`, `process-exited` or `output-changed`. After a
+  If recognition fails while listening, **Finish** returns the words heard
+  so far with state `failed`. An error after **Finish** ends the take with
+  the latest words and state `finished`. If releasing the tap fails, **Finish**
+  reports the cleanup error once. Press it again to get the transcript.
+
+  The call can also end with `process-exited` or `output-changed`. After a
   default output change, finish any recording and close the meter before
   starting on the new output. A recognizer can finish on its own. Start
   again for the next utterance.
+
+  Keep the main thread responsive. Captions buffer up to 96,000 mono
+  samples (two seconds at 48 kHz). To avoid blocking audio capture, the
+  tap skips a buffer for speech if the queue is busy or lacks room for it.
 
   For [both speakers](https://github.com/expo/exact/blob/main/modules/schema/src/local/install/speech/both.contract),
   also install `speech` as below. **Caption me** calls `startListening`

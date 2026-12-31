@@ -270,6 +270,10 @@ private actor ProcessRecorder: Recorder {
     watch.cancel()
     self.watch = nil
     teardown = tap.disconnect()
+    // A new tap can open after process exit, before the listener detaches.
+    if output == nil, meter == nil, let listener = consumers?.listener {
+      listener.releaseStatus = takeTeardown()
+    }
     consumers?.setListener(nil)
     consumers?.setFile(nil)
     consumers?.setMeter(nil)
@@ -327,10 +331,14 @@ private actor ProcessRecorder: Recorder {
 
   func detach(_ input: any ProcessListener) throws {
     if consumers?.listener === input {
-      consumers?.setListener(nil)
-      if meter == nil && output == nil { disconnect() }
+      if meter == nil && output == nil {
+        disconnect()
+      } else {
+        consumers?.setListener(nil)
+      }
     }
-    if meter == nil && output == nil { try check(takeTeardown(), "release process audio") }
+    defer { input.releaseStatus = noErr }
+    try check(input.releaseStatus, "release process audio")
   }
 
   func read() -> ProcessAudioRead {
@@ -370,6 +378,8 @@ private actor ProcessRecorder: Recorder {
 }
 
 protocol ProcessListener: AnyObject, Sendable {
+  // Only the recorder actor reads and writes this status.
+  var releaseStatus: OSStatus { get set }
   func configure(_ description: AudioStreamBasicDescription) throws
   func append(_ input: UnsafePointer<AudioBufferList>)
   func exited()

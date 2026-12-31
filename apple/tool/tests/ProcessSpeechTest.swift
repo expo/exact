@@ -19,6 +19,7 @@ extension ProcessInput {
 extension ProcessSpeechModule {
   var signal: DispatchSourceUserDataAdd { input!.signal }
   var stopCount: Int { waiting.count }
+  var captionState: String { transcript.state }
   func listen(_ locale: String = "en-US") async throws {
     _ = try await startProcessListening(
       context: .init(), args: .init(pid: Double(getppid()), locale: locale))
@@ -31,6 +32,10 @@ extension ProcessSpeechModule {
     var address = outputAddress
     route!(1, &address)
   }
+}
+
+extension ProcessRecorder {
+  func endProcess() { exited(consumers!.id) }
 }
 
 extension CheckRecording {
@@ -55,6 +60,7 @@ extension CheckRecording {
     }
     for denied in [true, false] {
       tap.denied = denied
+      tap.status = denied ? -77 : noErr
       let entered = OSAllocatedUnfairLock(initialState: false)
       let resume = DispatchSemaphore(value: 0)
       tap.duringSetup = {
@@ -63,6 +69,11 @@ extension CheckRecording {
       }
       let start = Task { try await module.listen() }
       await wait { entered.withLock { $0 } }
+      let cancelled = module.stop()
+      await wait { module.stopCount == 1 }
+      cancelled.cancel()
+      guard case .failure(is CancellationError) = await cancelled.result else { fatalError() }
+      precondition(module.captionState == "starting", "Finished before the tap answered")
       let stop = module.stop()
       await wait { module.stopCount == 1 }
       resume.signal()
@@ -71,6 +82,7 @@ extension CheckRecording {
           case .failure(ModuleCallError.declaredRefusal(let other)) = await stop.result
         else { fatalError("Start and Finish must both report a failed tap") }
         precondition(reason == other && reason.contains("System Audio Recording"))
+        precondition(reason.contains("-77"), "Lost the cleanup error after a refused tap")
         let last = try await module.stop().value
         precondition(last.state == "failed")
       } else {
@@ -80,6 +92,61 @@ extension CheckRecording {
       }
       precondition(tap.stops == tap.starts && module.task == nil)
     }
+  }
+
+  @MainActor @available(macOS 14.2, *)
+  static func captionErrors() async throws {
+    let module = ProcessSpeechModule()
+    defer { module.destroy() }
+    let tap = TestTap()
+    module.recorder = ProcessRecorder(tap: tap)
+    for (stopping, status) in [(true, noErr), (false, noErr), (true, -77), (false, -77)] {
+      tap.status = status
+      try await module.listen()
+      let task = module.task!
+      task.send(Words(formattedString: "last words"), nil)
+      let pending = stopping ? module.stop() : nil
+      if stopping { await wait { task.request.ended } }
+      task.send(nil, CocoaError(.featureUnsupported))
+      await wait { task.cancelled }
+      var stop = pending ?? module.stop()
+      if status != noErr {
+        guard case .failure(ModuleCallError.declaredRefusal(let reason)) = await stop.result else {
+          fatalError("Lost the cleanup error")
+        }
+        precondition(reason.contains("-77"))
+        stop = module.stop()
+      }
+      let last = try await stop.value
+      precondition(last.text == "last words" && last.state == (stopping ? "finished" : "failed"))
+    }
+  }
+
+  @MainActor @available(macOS 14.2, *)
+  static func exitedListener() async throws {
+    let tap = TestTap()
+    tap.status = -77
+    let recorder = ProcessRecorder(tap: tap)
+    let input = ProcessInput(drain: {}, exit: {})
+    let other = ProcessInput(drain: {}, exit: {})
+    try await recorder.listen(getppid(), input)
+    do {
+      try await recorder.listen(getppid(), other)
+      fatalError("Attached a second listener")
+    } catch ModuleCallError.busy {}
+    await recorder.endProcess()
+    try await recorder.detach(other)
+    tap.status = noErr
+    let opening = try await recorder.open(getppid())
+    do {
+      try await recorder.detach(input)
+      fatalError("The new meter erased the listener's cleanup error")
+    } catch ModuleCallError.declaredRefusal(let reason) {
+      precondition(reason.contains("-77"))
+    }
+    try await recorder.detach(input)
+    _ = try await recorder.close(opening)
+    precondition(tap.stops == 2)
   }
 
   @MainActor @available(macOS 14.2, *)
@@ -171,6 +238,8 @@ extension CheckRecording {
   @MainActor @available(macOS 14.2, *)
   static func captions() async throws {
     try await captionSetup()
+    try await captionErrors()
+    try await exitedListener()
     try await finalWords()
     try await threeConsumers()
     let mic = SpeechModule()

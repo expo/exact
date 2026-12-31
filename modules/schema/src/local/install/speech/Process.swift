@@ -12,6 +12,7 @@ private final class ProcessInput: ProcessListener, @unchecked Sendable {
   private var format: AVAudioFormat?
   private var interleaved = false
   private let exit: @Sendable () -> Void
+  var releaseStatus = noErr
 
   init(drain: @escaping @MainActor @Sendable () -> Void, exit: @escaping @Sendable () -> Void) {
     self.exit = exit
@@ -153,9 +154,18 @@ final class ProcessSpeechModule: SystemAudioModule {
       try checkLive()
       guard generation == take else { throw CancellationError() }
     } catch {
-      try? await recorder.detach(input)
-      if generation == take { finish("failed", error: error) }
-      throw error
+      var failure = error
+      do {
+        try await recorder.detach(input)
+      } catch {
+        if case ModuleCallError.declaredRefusal(let reason) = failure,
+          case ModuleCallError.declaredRefusal(let cleanup) = error
+        {
+          failure = refusal("\(reason) \(cleanup)")
+        }
+      }
+      if generation == take { finish("failed", error: failure) }
+      throw failure
     }
     if let ending {
       detach(input, state: ending)
@@ -191,7 +201,10 @@ final class ProcessSpeechModule: SystemAudioModule {
     try checkLive()
     guard input != nil else {
       if starting { generation += 1 }
-      if let teardownError { throw teardownError }
+      if let teardownError {
+        self.teardownError = nil
+        throw teardownError
+      }
       return transcript
     }
     end("finished")
@@ -213,7 +226,8 @@ final class ProcessSpeechModule: SystemAudioModule {
     guard let input else { return }
     if final { finalReceived = true }
     if let ending {
-      if final && request == nil { finish(ending) }
+      // Until the final-result wait begins, setup or detach still owns completion.
+      if final && timeout != nil { finish(ending) }
       return
     }
     ending = state
@@ -275,6 +289,7 @@ final class ProcessSpeechModule: SystemAudioModule {
         stop.resume(returning: transcript)
       }
     }
+    if !waiting.isEmpty { teardownError = nil }
     waiting.removeAll()
   }
 
