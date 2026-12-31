@@ -66,7 +66,7 @@ impl Page {
         state.window.set_default_size(400, 300);
         state.motion = Some(crate::desktop::motion::install(
             &state.window,
-            Default::default(),
+            state.groups.groups.clone(),
             None,
         ));
         state.present(frames.next().unwrap()).unwrap();

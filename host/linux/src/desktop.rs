@@ -511,6 +511,7 @@ impl WindowState {
             let grip = matches!(part, Some(exact_core_engine::ReorderPart::Handle { .. }));
             let spot = places::Spot {
                 at: groups::node(target),
+                span: Default::default(),
                 widget: native.widget.clone(),
                 stops: c.enabled && !c.hidden && !c.meta.negative_tab_index(),
                 // The button of a grip and the rows that a list paints have no place of their own.
@@ -654,7 +655,10 @@ impl WindowState {
         }
         self.mounts.retire(&old, &self.widgets);
         self.groups.groups.show(groups, &self.widgets);
-        let order = frame.order.iter().filter_map(|id| spots.get(id).cloned());
+        let order = frame.order.iter().filter_map(|&(id, span)| {
+            let spot = spots.get(&id)?.clone();
+            Some(places::Spot { span, ..spot })
+        });
         self.groups.groups.places.arrange(order.collect());
         if let Some(motion) = &self.motion {
             motion.lift(frame.lifted, &self.widgets);

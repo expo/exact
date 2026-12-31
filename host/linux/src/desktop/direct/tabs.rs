@@ -1,41 +1,36 @@
 //! The order of Tab, and where it goes on after the focused control has gone (LLP 1231.000 D3).
 
-use super::places::Place;
+use super::places::{Place, Span};
 use super::*;
 
 /// The controls of a frame in the order of the element tree. A frame has them in the order of
 /// painting.
 pub(super) struct Order<'a> {
-    controls: Vec<&'a Control>,
-    by_target: HashMap<Target, &'a Control>,
+    controls: Vec<(&'a Control, Span)>,
 }
 
 impl<'a> Order<'a> {
     pub(super) fn read(frame: &'a Frame) -> Self {
         let named = frame.controls.iter().map(|c| (c.target.node, c));
         let named: HashMap<_, _> = named.collect();
-        let controls = frame.order.iter().filter_map(|id| named.get(id).copied());
+        let controls = frame
+            .order
+            .iter()
+            .filter_map(|&(id, span)| Some((*named.get(&id)?, span)));
         Self {
             controls: controls.collect(),
-            by_target: frame.controls.iter().map(|c| (c.target, c)).collect(),
         }
     }
 
-    fn nodes(&self) -> Vec<groups::Node> {
-        self.controls.iter().map(|c| node(c.target)).collect()
-    }
-
-    /// Whether one control is inside another, by their positions in the order.
-    fn within(&self, inner: usize, outer: usize) -> bool {
-        let up = |t: &Target| self.by_target.get(t)?.parent;
-        let mut around = std::iter::successors(self.controls[inner].parent, up);
-        around.any(|t| t == self.controls[outer].target)
+    fn nodes(&self) -> Vec<(groups::Node, Span)> {
+        let nodes = self.controls.iter();
+        nodes.map(|&(c, span)| (node(c.target), span)).collect()
     }
 
     /// The same place once the page shows `controls`.
     pub(super) fn follow(&self, place: Place, controls: &[Control]) -> Place {
         let stays = |at| controls.iter().any(|c| node(c.target) == at);
-        place.follow(&self.nodes(), stays, |a, b| self.within(a, b))
+        place.follow(&self.nodes(), stays)
     }
 }
 
@@ -50,17 +45,19 @@ impl Model {
             .iter()
             .map(|p| self.frame.controls[p.index].target);
         let placed: std::collections::HashSet<_> = placed.collect();
-        let stops = order.controls.iter().enumerate().filter(|(_, c)| {
+        let stops = order.controls.iter().enumerate().filter(|(_, (c, _))| {
             c.enabled && !c.passive && c.interactive() && !passed.contains(&c.target)
         });
-        let stops = stops.filter(|(_, c)| placed.contains(&c.target));
-        let mut stops: Vec<_> = stops.map(|(i, c)| (i, Hit::Control(c.target))).collect();
+        let stops = stops.filter(|(_, (c, _))| placed.contains(&c.target));
+        let mut stops: Vec<_> = stops
+            .map(|(i, (c, _))| (i, Hit::Control(c.target)))
+            .collect();
         stops.extend(self.back_button().map(|back| (order.controls.len(), back)));
         let start = self.start.filter(|_| self.focused.is_none());
         let [before, after] = match stops.iter().position(|(_, hit)| Some(*hit) == self.focused) {
             Some(at) => [at, at + 1],
             None => start.map_or([stops.len(), 0], |place| {
-                let cut = place.cut(&order.nodes(), |a, b| order.within(a, b));
+                let cut = place.cut(&order.nodes());
                 cut.map(|cut| stops.partition_point(|&(i, _)| i < cut))
             }),
         };

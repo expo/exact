@@ -6,20 +6,45 @@ use exact_core_engine::recovery::recovery_order;
 use gtk4::prelude::GtkWindowExt;
 use gtk4::DirectionType;
 
+/// The part of the order that an element and what it holds take. The window can put the widget of
+/// a fixed box elsewhere, so parents of widgets do not tell what an element holds.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Span {
+    from: u32,
+    to: u32,
+}
+
+impl Span {
+    fn covers(self, other: Self) -> bool {
+        (self.from..self.to).contains(&other.from)
+    }
+
+    fn holds(self, other: Self) -> bool {
+        self.from != other.from && self.covers(other)
+    }
+}
+
 /// The elements in the order of the tree. Frames have them in the order of painting. A scroller
 /// stands both before and after what it holds.
-pub(super) fn reading(scene: &exact_scene::Snapshot) -> Vec<u32> {
-    let mut order = Vec::new();
-    let mut next: Vec<_> = scene.roots().iter().rev().map(|&id| (id, false)).collect();
-    while let Some((id, after)) = next.pop() {
-        order.push(id);
-        let Some(item) = scene.item(id).filter(|_| !after) else {
+pub(super) fn reading(scene: &exact_scene::Snapshot) -> Vec<(u32, Span)> {
+    let mut order: Vec<(u32, Span)> = Vec::new();
+    let mut next: Vec<_> = scene.roots().iter().rev().map(|&id| (id, None)).collect();
+    while let Some((id, start)) = next.pop() {
+        let Some(item) = scene.item(id) else {
             continue;
         };
+        let at = order.len();
+        let Some(start): Option<usize> = start else {
+            let from = at as u32;
+            order.push((id, Span { from, to: from }));
+            next.push((id, Some(at)));
+            next.extend(item.children.iter().rev().map(|&child| (child, None)));
+            continue;
+        };
+        order[start].1.to = at as u32;
         if item.node.flags & exact_scene::flag::SCROLLS != 0 {
-            next.push((id, true));
+            order.push(order[start]);
         }
-        next.extend(item.children.iter().rev().map(|&child| (child, false)));
     }
     order
 }
@@ -56,31 +81,25 @@ impl Place {
         self.side != Side::Own
     }
 
-    /// The same place once only the elements that `stays` names are left of `order`. `within`
-    /// tells by two positions in the order whether the first element is inside the second.
-    pub(super) fn follow(
-        self,
-        order: &[Node],
-        stays: impl Fn(Node) -> bool,
-        within: impl Fn(usize, usize) -> bool,
-    ) -> Self {
+    /// The same place once only the elements that `stays` names are left of `order`.
+    pub(super) fn follow(self, order: &[(Node, Span)], stays: impl Fn(Node) -> bool) -> Self {
         let Some(at) = self.at.filter(|&at| !stays(at)) else {
             return self;
         };
-        let end = order.iter().position(|&n| n == at).unwrap_or(0);
-        let left = order[..end].iter().rposition(|&n| stays(n));
+        let end = order.iter().position(|o| o.0 == at).unwrap_or(0);
+        let left = order[..end].iter().rfind(|o| stays(o.0));
         Self {
-            at: left.map(|i| order[i]),
+            at: left.map(|o| o.0),
             side: match left {
-                Some(i) if !within(end, i) => Side::After,
+                Some(o) if !o.1.holds(order[end].1) => Side::After,
                 _ => Side::Inside,
             },
         }
     }
 
     /// Where the controls before the place end in `order`, and where those after it start.
-    pub(super) fn cut(self, order: &[Node], within: impl Fn(usize, usize) -> bool) -> [usize; 2] {
-        let first = self.at.and_then(|at| order.iter().position(|&n| n == at));
+    pub(super) fn cut(self, order: &[(Node, Span)]) -> [usize; 2] {
+        let first = self.at.and_then(|at| order.iter().position(|o| o.0 == at));
         let Some(first) = first else {
             return [0; 2];
         };
@@ -88,8 +107,7 @@ impl Place {
             Side::Own => [first, first + 1],
             Side::Inside => [first + 1; 2],
             Side::After => {
-                let inside = |&i: &usize| order[i] == order[first] || within(i, first);
-                let last = (first..order.len()).rev().find(inside);
+                let last = order.iter().rposition(|o| order[first].1.covers(o.1));
                 [last.unwrap_or(first) + 1; 2]
             }
         }
@@ -100,6 +118,7 @@ impl Place {
 #[derive(Clone)]
 pub(super) struct Spot {
     pub at: Node,
+    pub span: Span,
     pub widget: Widget,
     /// Tab does not pass over it.
     pub stops: bool,
@@ -107,12 +126,24 @@ pub(super) struct Spot {
     pub holds: bool,
 }
 
-fn nodes(order: &[Spot]) -> Vec<Node> {
-    order.iter().map(|spot| spot.at).collect()
+impl Spot {
+    /// Whether Tab could stop at the control.
+    fn takes(&self) -> bool {
+        fn within(widget: &Widget) -> bool {
+            let mut inner = std::iter::successors(widget.first_child(), |w| w.next_sibling());
+            widget.is_focusable() || inner.any(|w| w.is_mapped() && within(&w))
+        }
+        let on = self.stops && self.widget.is_mapped() && self.widget.is_sensitive();
+        let takes = || match self.holds {
+            true => self.widget.is_focusable(),
+            false => within(&self.widget),
+        };
+        on && !native::concealed(&self.widget) && takes()
+    }
 }
 
-fn within(order: &[Spot]) -> impl Fn(usize, usize) -> bool + '_ {
-    |inner, outer| order[inner].widget.is_ancestor(&order[outer].widget)
+fn nodes(order: &[Spot]) -> Vec<(Node, Span)> {
+    order.iter().map(|spot| (spot.at, spot.span)).collect()
 }
 
 fn around(widget: &Widget) -> impl Iterator<Item = Widget> {
@@ -194,7 +225,7 @@ impl Groups {
         let known = |at: &Node| order.iter().any(|spot| spot.at == *at);
         let stays = |at| controls.iter().any(|c| node(c.target) == at);
         let follow = |place: Place| match place.at {
-            Some(at) if !stays(at) => place.follow(&nodes(&order), stays, within(&order)),
+            Some(at) if !stays(at) => place.follow(&nodes(&order), stays),
             _ => place,
         };
         let opener = places.opener.take();
@@ -304,7 +335,7 @@ impl Groups {
             let inner = usize::from(!order[at].holds);
             (before, after) = (at + inner, at + 1 - inner);
         } else if let Some(place) = start.filter(|_| focus.is_none()) {
-            [before, after] = place.cut(&nodes(&order), within(&order));
+            [before, after] = place.cut(&nodes(&order));
         }
         let passed = self.passed(window);
         let areas = [window.titlebar(), window.child(), Some(page.clone())];
@@ -326,8 +357,8 @@ impl Groups {
                 };
                 let on = focus.as_ref().map(|w| (w, step == 0));
                 return match back {
-                    true => walk(spots.iter().rev(), direction, &passed, on),
-                    false => walk(spots.iter(), direction, &passed, on),
+                    true => walk(spots.iter().rev(), &order, direction, &passed, on),
+                    false => walk(spots.iter(), &order, direction, &passed, on),
                 };
             }
             let Some(area) = areas[at].as_ref().filter(|area| *area != page) else {
@@ -349,25 +380,32 @@ impl Groups {
     }
 }
 
-/// Give the focus to the first of the controls that takes it. `on` has the focus, and whether the
-/// walk leaves it or comes back to it around the window.
+/// Give the focus to the first of `spots` that takes it, which are some of those of the `page`.
+/// `on` has the focus, and whether the walk leaves it or comes back to it around the window.
 fn walk<'a>(
     spots: impl Iterator<Item = &'a Spot>,
+    page: &[Spot],
     direction: DirectionType,
     passed: &[Widget],
     on: Option<(&Widget, bool)>,
 ) -> bool {
     let mut entered = Vec::new();
-    for Spot { widget, holds, .. } in spots.filter(|spot| spot.stops) {
+    for spot in spots.filter(|spot| spot.stops) {
+        let Spot { widget, holds, .. } = spot;
         if !widget.is_mapped() || passed.contains(widget) || native::concealed(widget) {
             continue;
         }
         let here = on.filter(|(w, _)| *w == widget || !holds && w.is_ancestor(widget));
+        // The walk can start inside a scroller, and then meets it only once.
+        let empty = || {
+            !on.is_some_and(|(w, _)| w.is_ancestor(widget))
+                && !page.iter().any(|s| spot.span.holds(s.span) && s.takes())
+        };
         let taken = if !holds {
             widget.child_focus(direction) || matches!(here, Some((_, false)))
         } else if let Some((_, leaves)) = here {
             !leaves
-        } else if widget.is::<gtk4::ScrolledWindow>() && !entered.contains(&widget) {
+        } else if widget.is::<gtk4::ScrolledWindow>() && !entered.contains(&widget) && !empty() {
             // As in GTK, a scroller takes the focus only if nothing in it does.
             entered.push(widget);
             false

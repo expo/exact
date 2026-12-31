@@ -1352,3 +1352,29 @@ fn tab_follows_the_page_and_goes_on_from_a_control_that_went_on_wayland() {
         window.next();
     }
 }
+
+/// A pinned box has the page for its parent, and its place in the tree tells where Tab goes on.
+#[test]
+fn a_pinned_control_leaves_its_place_in_the_tree_to_tab_on_wayland() {
+    let source = r#"component App:
+  state gone = false
+  action drop:
+    gone = true
+  view:
+    column gap=4:
+      button "First"
+      column padding=4 background-color="gray":
+        if !gone:
+          button "Pinned" position="fixed" left=200 top=100 width=80 press=drop
+        button "Inside"
+      button "Last"
+"#;
+    let mut window = Window::open(source, 1);
+    window.host.window_focus(true);
+    window.host.focus(window.find("Pinned"));
+    window.key("space");
+    window.next();
+    assert_eq!(window.host.focused, None);
+    window.key("Tab");
+    assert_eq!(window.host.focused, window.find("Inside"));
+}

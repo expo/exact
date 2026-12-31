@@ -201,3 +201,91 @@ fn seeded_a_control_that_hides_leaves_its_place_to_tab_on_gtk() {
         hand.0.close();
     });
 }
+
+/// The window has the pinned button outside the box that it is written in.
+const PINNED: &str = r#"component App:
+  state gone = false
+  action drop:
+    gone = true
+  view:
+    column gap=4:
+      button "First"
+      column tabindex=0 role="group" aria-label="Card" padding=4 gap=4 background-color="gray":
+        if !gone:
+          button "Pinned" position="fixed" left=200 top=100 width=80 press=drop
+        button "Inside"
+      button "Last"
+"#;
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_pinned_control_leaves_its_place_in_the_tree_to_tab_on_gtk() {
+    let name = "places::tests::seeded_a_pinned_control_leaves_its_place_in_the_tree_to_tab_on_gtk";
+    shown(name, PINNED, async {
+        let hand = Hand::opened("Pinned").await;
+        hand.click("1", "Pinned").await;
+        unfocused(&hand).await;
+        press(&hand, &[("Tab", "Inside")]).await;
+        hand.0.close();
+    });
+}
+
+/// Two scrollers with too much text and a button that goes, above the text or below it.
+const EMPTIED: &str = r#"component App:
+  state gone = false
+  action drop:
+    gone = true
+  action back:
+    gone = false
+  view:
+    column gap=4:
+      button "Before" press=back
+      scroll height=60 width=200:
+        column:
+          if !gone:
+            button "Above" press=drop
+          box height=100
+          text "One"
+      button "Between" press=back
+      scroll height=60 width=200:
+        column:
+          text "Two"
+          box height=100
+          if !gone:
+            button "Below" press=drop
+      button "After"
+"#;
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_scroller_that_lost_its_last_control_is_the_next_stop_on_gtk() {
+    let name =
+        "places::tests::seeded_a_scroller_that_lost_its_last_control_is_the_next_stop_on_gtk";
+    shown(name, EMPTIED, async {
+        let hand = Hand::opened("Before").await;
+        for (before, gone, key, next) in [
+            ("Before", "Above", "Tab", "Between"),
+            ("Before", "Above", "shift+Tab", "Before"),
+            ("Between", "Below", "Tab", "After"),
+            ("Between", "Below", "shift+Tab", "Between"),
+        ] {
+            hand.click("1", before).await;
+            hand.shows(gone).await;
+            // A scroller with a control is no stop itself.
+            press(
+                &hand,
+                &[("Tab", gone), ("shift+Tab", before), ("Tab", gone)],
+            )
+            .await;
+            hand.key("space").await;
+            unfocused(&hand).await;
+            hand.key(key).await;
+            hand.eventually(|window| {
+                GtkWindowExt::focus(window).is_some_and(|w| w.is::<gtk4::ScrolledWindow>())
+            })
+            .await;
+            press(&hand, &[(key, next)]).await;
+        }
+        hand.0.close();
+    });
+}
