@@ -1500,7 +1500,8 @@ Each cut sends `ended`. A join needs no new `playing` or `seeked`.
 original file. `durationchange` gives the length of that file. A seek into
 a gap lands at the next cut. A seek to or past the last end reports that
 end and shows the last frame of the cut. A list from data that the player
-cannot use sends `error`.
+cannot use sends `error`. On the web the video then keeps the last list
+that it could use for this file, or stays paused until it gets one.
 
 On the web, one `video` element plays a cut while another one gets ready
 for the next. If the next one is not ready in time, for example in a cut

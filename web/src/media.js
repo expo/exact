@@ -447,7 +447,7 @@ function mediaSyncPlayback(el, st) {
     if (resume) mediaPlay(el, st);
     return;
   }
-  const paused = !!props.paused || props.src === '' || st.visibilityBlocked/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/;
+  const paused = !!props.paused || props.src === ''/*media.cuts{*/ || st.player && !st.cuts/*}else{*//*}media.cuts*/ || st.visibilityBlocked/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/;
   if (paused !== st.paused || props.src !== st.applied.src) {
     st.paused = paused;
     /*media.early{*/

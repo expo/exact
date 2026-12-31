@@ -23,20 +23,28 @@ function mediaCut(st, at) {
   [st.part, st.next] = [st.cuts[at], st.cuts[at + 1]];
 }
 
+// The player stands still until it has a list for its file.
+function mediaNoCuts(st) {
+  st.cuts = st.part = st.next = st.seek = undefined;
+  st.over = 0;
+}
+
 function mediaCuts(el, st, props, srcChanged) {
   const { player } = st;
   player.dress(srcChanged);
   if (props.cuts === st.list && !srcChanged) return;
   st.list = props.cuts;
-  const cuts = mediaCutList(st.list);
-  if (!cuts) return mediaInvalid(el, 'cuts', st.list);
-  const first = !st.cuts, fresh = first || srcChanged, time = fresh ? cuts[0][0] : el.currentTime;
+  // The cuts of another file say nothing about this one.
+  if (srcChanged) mediaNoCuts(st);
+  const list = mediaCutList(st.list), cuts = list && player.fit(list);
+  if (!list) mediaInvalid(el, 'cuts', st.list);
+  if (!cuts) return;
+  const fresh = !st.cuts, time = fresh ? cuts[0][0] : el.currentTime;
   st.cuts = cuts;
-  player.fit();
-  // A new list keeps the place, also where the old one had ended.
-  const goesOn = st.over && !fresh && !props.paused && !st.paused && time < st.cuts.at(-1)[1];
+  // A new list keeps the place, also where the old one had ended. A move past the end starts nothing.
+  const goesOn = st.over && !fresh && (props.paused === undefined ? player.ran() : !props.paused && !st.paused) && time < cuts.at(-1)[1];
   mediaCut(st, mediaCutAt(st, time));
-  if (first && el.autoplay && props.paused === undefined) el.play().catch(() => {});
+  if (fresh && el.autoplay && props.paused === undefined) el.play().catch(() => {});
   if (fresh || st.over || time < st.part[0] || time >= st.part[1]) {
     st.over = 0;
     st.seek = st.own = time;
@@ -59,7 +67,7 @@ function mediaTurns(el, st) {
   el.attachShadow({ mode: 'open' }).append(stage);
 
   const dress = video => {
-    for (const name of ['src', 'crossorigin', 'poster', 'aria-label']) {
+    for (const name of ['src', 'crossorigin', 'poster', 'aria-label', 'disableremoteplayback']) {
       const value = el.getAttribute(name);
       if (value === video.getAttribute(name)) continue;
       if (value === null) video.removeAttribute(name);
@@ -185,8 +193,10 @@ function mediaTurns(el, st) {
   player.plan = plan;
   player.dress = srcChanged => {
     if (srcChanged) freeAll();
-    dress(now);
+    for (const video of [now, ...waiting.values()]) dress(video);
   };
+  // Whether the list ended because it had played.
+  player.ran = () => told.has('ended');
   // Whether the next element takes over at the end of this cut. A hidden or busy page draws too
   // late, so a time after the end calls it at once.
   player.turns = time => {
@@ -194,12 +204,12 @@ function mediaTurns(el, st) {
     if (time >= st.part[1]) join();
     return !alone;
   };
-  // A file can be shorter than the list says.
-  player.fit = () => {
-    if (!(st.cuts?.at(-1)[1] > now.duration + 0.1)) return;
+  // The cuts that the file has, if any. It can be shorter than the list says.
+  player.fit = cuts => {
+    if (!(cuts.at(-1)[1] > now.duration + 0.1)) return cuts;
     mediaInvalid(el, 'cuts', st.list);
-    const cuts = st.cuts.filter(cut => cut[0] < now.duration);
-    if (cuts.length) st.cuts = cuts;
+    cuts = cuts.filter(cut => cut[0] < now.duration);
+    return cuts.length && cuts;
   };
 
   const facade = {
@@ -208,7 +218,7 @@ function mediaTurns(el, st) {
     playbackRate: { get: () => rate, set: value => { now.defaultPlaybackRate = now.playbackRate = rate = value; } },
     preservesPitch: { get: () => pitch, set: value => { pitch = value; for (const video of stage.children) video.preservesPitch = value; } },
     autoplay: { get: () => el.hasAttribute('autoplay') },
-    play: { value: () => now.play() },
+    play: { value: () => { if (st.cuts) return now.play(); } },
     pause: { value: () => now.pause() },
     load: {
       value: () => {
@@ -243,8 +253,15 @@ function mediaTurns(el, st) {
   mediaWatch(player, st);
   for (const type of types) player.addEventListener(type, () => {
     if (type === 'loadedmetadata' && st.cuts) {
-      player.fit();
-      mediaCut(st, mediaCutAt(st, st.part[0]));
+      const cuts = player.fit(st.cuts);
+      if (cuts) {
+        st.cuts = cuts;
+        mediaCut(st, mediaCutAt(st, st.part[0]));
+      } else {
+        mediaNoCuts(st);
+        now.pause();
+        mediaSyncPlayback(el, st);
+      }
     }
     if (type === 'ended' && st.cuts) {
       const last = new Event('timeupdate');

@@ -117,13 +117,61 @@ beforeAll(() => {
       button "Other" press=change
       text log testId="log"
 `);
+  // Each button makes one video. Only the first one has `paused`.
+  publish('alone', `component App:
+  state kind = ""
+  state cuts = "3:1"
+  state other = false
+  state local = true
+  state log = ""
+  action show(next: string, list: string):
+    kind = next
+    cuts = list
+  action list(next: string):
+    cuts = next
+  action change:
+    other = !other
+  action mistake:
+    other = !other
+    cuts = "3:1"
+  action cast:
+    local = !local
+  action past:
+    fastSeek("still", 9)
+  action say(word: string):
+    log = \`\${log} \${word}\`
+  action failed(code: string):
+    log = \`\${log} \${code}\`
+  view:
+    column gap=8:
+      if kind == "wrong":
+        video "assets/clip.mp4" -exact-video-cuts=cuts paused=false muted=true playing=say("playing") error=failed width=128 height=32
+      if kind == "auto":
+        video src=(other ? "assets/other.mp4" : "assets/clip.mp4") -exact-video-cuts=cuts autoplay=true muted=true disableremoteplayback=local ended=say("ended") error=failed width=128 height=32
+      if kind == "still":
+        video "assets/clip.mp4" id="still" -exact-video-cuts=cuts muted=true playing=say("playing") seeked=say("seeked") width=128 height=32
+      button "Wrong" press=show("wrong", "3:1")
+      button "Auto" press=show("auto", "1:2,3:4")
+      button "Still" press=show("still", "0:1,2:3")
+      button "Good" press=list("1:2,3:4")
+      button "Beyond" press=list("6:7")
+      button "Longer" press=list("0:1,2:4")
+      button "Other" press=change
+      button "Mistake" press=mistake
+      button "Cast" press=cast
+      button "Past" press=past
+      text log testId="log"
+`);
   server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname.replace(/\/$/, '/index.html');
-      let file = Bun.file(join(site, path));
-      // Both apps ask the root for their files.
-      if (!await file.exists()) file = Bun.file(join(site, 'late', path));
+      // Every app asks the root for its files.
+      let file;
+      for (const app of ['', 'late', 'alone']) {
+        file = Bun.file(join(site, app, path));
+        if (await file.exists()) break;
+      }
       if (!await file.exists()) return new Response('', {status: 404});
       const headers = {'content-type': webContentType(file.name), 'accept-ranges': 'bytes'};
       const range = /bytes=(\d+)-(\d*)/.exec(request.headers.get('range') ?? '');
@@ -139,13 +187,14 @@ afterAll(() => {
   rmSync(work, {recursive: true, force: true});
 });
 
-async function open(engine, init, path = '') {
+/** Opens the app at `path`, where the button `first` makes the video. */
+async function open(engine, init, path = '', first = 'Show') {
   const page = await (await suiteBrowser(engine)).newPage();
   page.setDefaultTimeout(20000);
   if (init) await page.addInitScript(init);
   await page.goto(server.url.href + path, {waitUntil: 'domcontentloaded'});
   const press = name => page.getByRole('button', {name}).click();
-  if (path) await press('Show');
+  if (path) await press(first);
   await page.evaluate(async () => {
     const canvas = new OffscreenCanvas(8, 1), context = canvas.getContext('2d', {willReadFrequently: true});
     // What shows, the elements that make a sound, and the moves of the element that shows.
@@ -308,6 +357,61 @@ for (const engine of engines) {
     await page.waitForFunction(file => shown().currentSrc !== file && shown().readyState > 2, file);
     await shows(30);
     expect(await settings()).toEqual([false, 0.5, 2, false]);
+    await page.close();
+  }, 60000);
+
+  test(`${engine}: a video without a usable list waits for one`, async () => {
+    const {page, press, log, shows} = await open(engine, undefined, 'alone/', 'Wrong');
+    await log('invalid-value');
+    // The file ends before this list starts.
+    await press('Beyond');
+    await log('invalid-value invalid-value');
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => shown().paused)).toBe(true);
+    await log('invalid-value invalid-value');
+    await press('Good');
+    await log('invalid-value invalid-value playing');
+    await shows(119);
+    const frames = await page.evaluate(() => globalThis.frames.slice(1));
+    expect(frames.every(frame => frame > 28 && frame < 62 || frame > 87), JSON.stringify(frames)).toBe(true);
+    await page.close();
+  }, 60000);
+
+  test(`${engine}: another file starts by itself with autoplay`, async () => {
+    const {page, press, log, shows} = await open(engine, undefined, 'alone/', 'Auto');
+    await log('ended ended');
+    await press('Other');
+    await log('ended ended ended ended');
+    await shows(119);
+    // The list that comes with the next file is wrong.
+    await press('Mistake');
+    await log('ended ended ended ended invalid-value');
+    await page.waitForFunction(() => shown().readyState > 2);
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => shown().paused)).toBe(true);
+    await press('Good');
+    await log('ended ended ended ended invalid-value ended ended');
+    await page.close();
+  }, 60000);
+
+  test(`${engine}: every element has disableremoteplayback`, async () => {
+    const {page, press} = await open(engine, undefined, 'alone/', 'Auto');
+    const all = local => page.waitForFunction(local => videos().length > 1 && videos().every(video => video.hasAttribute('disableremoteplayback') === local), local, {timeout: 5000});
+    await all(true);
+    await press('Cast');
+    await all(false);
+    await page.close();
+  }, 60000);
+
+  test(`${engine}: a longer list starts no video that nobody started`, async () => {
+    const {page, press, log, time} = await open(engine, undefined, 'alone/', 'Still');
+    await press('Past');
+    await log('seeked');
+    await press('Longer');
+    await page.waitForTimeout(500);
+    await log('seeked');
+    expect(await page.evaluate(() => shown().paused)).toBe(true);
+    expect(await time()).toBeCloseTo(3, 1);
     await page.close();
   }, 60000);
 
