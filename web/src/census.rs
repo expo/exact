@@ -76,6 +76,8 @@ pub(crate) struct Census {
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
     pub(crate) data_regions: bool,
+    /// `exact dev` splits the views of a client shell as the release does (LLP 1243.001 D6).
+    pub(crate) dev_split: bool,
     /// A split client shell shares the opening URL reader with its activation.
     pub(crate) shell_codec: Option<String>,
     /// A release shell names this entry on the script tag so editing a module
@@ -264,7 +266,7 @@ impl Census {
     }
 
     pub(crate) fn defer_activation(&self) -> bool {
-        self.inspector_documents > 1 && self.inspector.is_some()
+        self.inspector_documents > 1 && self.inspector.is_some() && !self.data_regions
     }
 
     pub(crate) fn read_settings(

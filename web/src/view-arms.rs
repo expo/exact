@@ -333,9 +333,12 @@ pub(super) fn emit(
         }
         let mut params = vec!["k".to_owned()];
         params.extend(names);
-        let name = census
-            .view_functions
-            .declare(&params.join(","), &format!("return {expr}"));
+        let (params, body) = (params.join(","), format!("return {expr}"));
+        let name = if census.route_targets.contains(id) {
+            census.view_functions.declare_view(&params, &body)
+        } else {
+            census.view_functions.declare(&params, &body)
+        };
         format!("{name}(k{args})")
     };
     // The documents together determine the routes that can select this arm.

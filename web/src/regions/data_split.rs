@@ -68,6 +68,7 @@ fn runtime(
     contexts: &BTreeMap<String, &str>,
     late: &[String; 3],
     inert: Inert,
+    development: bool,
 ) -> String {
     let guarded = guards.is_some();
     // With guards the session names the views (`GUARDED_START`).
@@ -204,7 +205,7 @@ fn runtime(
             "{library}const regionLoaded=globalThis.__exactLoaded=new Map(),regionLoads=Object.create(null);",
             "{begin}function regionModule(name){{return regionLoads[name]??=import(regionPaths[name])",
             ".then(m=>{{regionLoaded.set(name,m);return m}},e=>{{delete regionLoads[name];throw Object.assign(e,{{path:regionPaths[name]}})}})}}",
-            "{export}",
+            "{export}{views_door}",
             "{history}",
             "{saved}{context}",
             "{restore}return regionOpening??=Promise.all(routes.map(regionModule)).then({views}=>{{",
@@ -256,6 +257,11 @@ fn runtime(
         begin = begin,
         context = context,
         export = export,
+        // `exact dev` gives the views that have not loaded their new addresses.
+        views_door = pick(
+            development,
+            "regionScript.parentElement.exactViews={paths:regionPaths,loads:regionLoads,take(paths){Object.assign(regionPaths,paths);this.renewed?.();}};"
+        ),
         restore = restore,
         before = before,
         after = after,
@@ -742,6 +748,9 @@ pub(crate) fn split(
         // The entries of a table stand apart only for views to take them.
         if views.is_empty() && !shell && library.contains(super::derive_tables::APART) {
             shared = super::data_library::share(&modules, &RUNTIME_NAMES, false)?;
+            if let Some((library, _)) = &shared {
+                super::data_arms::parses(library)?;
+            }
         }
     }
     let library = match shared {
@@ -849,7 +858,14 @@ pub(crate) fn split(
             }
         }
     }
-    let manifest = serde_json::to_string(&templates).unwrap();
+    let mut paths = templates.clone();
+    let sites = census.development.then(|| {
+        let table = serde_json::to_string(&census.sites).unwrap();
+        let mut file = Files::new();
+        paths.insert(SITES, chunk(&mut file, table));
+        file
+    });
+    let manifest = serde_json::to_string(&paths).unwrap();
     let drawings = pressed(plan);
     let mouse = Mouse {
         event: drawings.in_control || plan.takes_mouse_record(),
@@ -883,6 +899,7 @@ pub(crate) fn split(
         &contexts,
         &late.unwrap_or_default(),
         Inert::for_plan(plan),
+        census.development,
     );
     if !shell {
         source.insert_str(0, &format!("const regionPaths={manifest};"));
@@ -989,6 +1006,10 @@ pub(crate) fn split(
     if shell {
         manifest["client_shell"] = true.into();
     }
+    if let Some(mut file) = sites {
+        manifest["templates"][SITES] = format!("/{}", paths[SITES]).into();
+        files.append(&mut file);
+    }
     census.regions = Some(manifest);
     files.append(&mut region_files);
     Ok(outcome)
@@ -1025,6 +1046,8 @@ fn share_start(library: &mut String, modules: &mut BTreeMap<&str, String>) -> Re
     Ok(())
 }
 
+/// The name of the development page's table of source positions among the views.
+pub(crate) const SITES: &str = "$sites";
 /// The names under which a client shell publishes the starts of its documents if they differ.
 const START: &str = "$start:";
 const SHARED_START: &str = "regionLibrary.start=function";
