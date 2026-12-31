@@ -72,6 +72,7 @@ fn a_painted_stack_stays_inside_its_sheet() -> Result<()> {
             }
         }
     }
+    fullscreen_background_reaches_both_edges(&mut device)?;
     transparent_fullscreen_keeps_the_presenting_page_visible(&mut device)?;
     device.delete()
 }
@@ -195,6 +196,47 @@ fn pushed_visit_changes_presenter(device: &mut Simulator) -> Result<()> {
         let row = &states[index];
         assert_eq!(row["url"], "/", "{index}: {row}");
         assert!(row["sheetContentFrame"].is_null(), "{row}");
+    }
+    Ok(())
+}
+
+fn fullscreen_background_reaches_both_edges(device: &mut Simulator) -> Result<()> {
+    let app = include_str!("painted_fullscreen.contract")
+        .replace(" viewport-fit=\"cover\"", "")
+        .replace(" navigationBar=\"none\"", "")
+        .replace("transparent", "#f6f4ec");
+    let source = fixture("fullscreen-ground", &app);
+    for development in [false, true] {
+        let product = build::build_app_from(
+            Options {
+                simulator: true,
+                development,
+                reference: false,
+            },
+            "fullscreen-ground",
+            &source,
+        )?;
+        for style in ["dark", "light"] {
+            appearance(device, style)?;
+            let record = walk(
+                device,
+                &product,
+                "/",
+                &[json!({"press":"Show overlay"})],
+                "",
+            )?;
+            let row = last(&record);
+            assert_eq!(row["refusal"], "");
+            let path = std::path::Path::new(row["screenshot"].as_str().unwrap());
+            let shot = super::super::Screenshot::open(path);
+            let pixels =
+                [24, shot.height / 3, shot.height - 24].map(|y| shot.pixel(shot.width / 4, y));
+            assert_eq!(
+                pixels,
+                [[246, 244, 236]; 3],
+                "development={development} {style}"
+            );
+        }
     }
     Ok(())
 }
