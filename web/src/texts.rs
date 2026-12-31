@@ -68,7 +68,7 @@ pub(crate) fn redraws(plan: &Plan, url: &str, page: &DevStyleSnapshot) -> bool {
     };
     let base = drawn(page);
     plan.locales.iter().skip(1).any(|row| {
-        plan.boot_in(url, row)
+        plan.boot_in(url, row, false)
             .map_or(true, |page| drawn(&page) != base)
     })
 }

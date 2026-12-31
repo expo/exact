@@ -348,6 +348,39 @@ pub(super) fn compile_loaded_once(
             contract_lower::native_palette(plan);
         }
         if let Some(routes) = &file.routes {
+            for row in &routes.rows {
+                let mut fields = row.fields.iter().filter(|f| f.name == "lang");
+                let Some(field) = fields.next() else { continue };
+                let built = plan.routes.iter().any(|r| {
+                    plan.str(r.name) == row.name
+                        && r.render == exact_plan::RenderPolicy::Build
+                        && plan.str(r.pages) == exact_plan::STATIC_PAGES
+                });
+                let why = if native {
+                    "Use `lang=` on web only. Remove it to follow the device language"
+                } else if !built || fields.next().is_some() {
+                    "Use one `lang=` on a route with `render=build` and a list of paths in `pages=`"
+                } else if plan.locales.is_empty() {
+                    "Add a strings table for `lang=` or remove the field"
+                } else if !plan.handlers.is_empty()
+                    || !plan.timers.is_empty()
+                    || !plan.resources.is_empty()
+                    || plan
+                        .routes
+                        .iter()
+                        .any(|r| !r.notfound && r.render != exact_plan::RenderPolicy::Build)
+                {
+                    "Use `lang=` in a static site with built pages and no actions, timers or resources. Remove it for a live site"
+                } else {
+                    continue;
+                };
+                let err = contract_lower::LowerError {
+                    id: "lower-route-field",
+                    message: format!("{why} (route `{}`)", row.name),
+                    span: field.span,
+                };
+                return Err(vec![sources.resolve(err.into())]);
+            }
             let options = &manifest.json["web_routes"];
             if sources.allow_web_options {
                 let invalid =

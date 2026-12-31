@@ -341,3 +341,95 @@ component App:
         );
     }
 }
+
+#[test]
+fn built_pages_read_the_language_in_the_path() {
+    let source = r#"routes nav:
+  home "/" render=build HomePage
+  legal "/:tag/terms" render=build lang=tag pages=["en", "de", "ar", "de-AT", "zz"] LegalPage
+  notfound render=build
+
+component App:
+  view:
+    column:
+      outlet
+
+component HomePage:
+  view:
+    text "Home"
+
+component LegalPage(tag: string):
+  view:
+    column:
+      h1 t("title")
+      text formatDate("2026-12-24", 0, "month")
+      link "Deutsch" href=path("legal", "de")
+"#;
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let strings = request.app.join("strings");
+    fs::create_dir(&strings).unwrap();
+    for (tag, title) in [("en", "Terms"), ("de", "Bedingungen"), ("ar", "الشروط")] {
+        fs::write(
+            strings.join(format!("{tag}.json")),
+            format!(r#"{{"title":"{title}"}}"#),
+        )
+        .unwrap();
+    }
+    publish(&request);
+    for (path, lang, title, month) in [
+        ("de", "de", "Bedingungen", "Dezember"),
+        ("de-AT", "de", "Bedingungen", "Dezember"),
+        ("ar", "ar", "الشروط", "ديسمبر"),
+        ("en", "en", "Terms", "December"),
+        ("zz", "en", "Terms", "December"),
+    ] {
+        let html =
+            fs::read_to_string(request.out.join(format!("{path}/terms/index.html"))).unwrap();
+        assert!(
+            html.contains(title) && html.contains(month),
+            "{path}: {html}"
+        );
+        assert_eq!(html.contains("Terms"), lang == "en");
+        assert!(!html.contains("<script"), "{path}: {html}");
+        assert!(html.contains(&format!("lang=\"{lang}\"")));
+        assert_eq!(html.contains("dir=\"rtl\""), lang == "ar");
+    }
+    request.development = true;
+    request.out = request.out.with_file_name("development");
+    publish(&request);
+    let german = fs::read_to_string(request.out.join("de/terms/index.html")).unwrap();
+    assert!(german.contains("Bedingungen") && !german.contains("December"));
+
+    let path = request.app.join("app.contract");
+    for target in ["ios", "android", "macos", "linux", "windows"] {
+        let errors = contract::CompileSession::new()
+            .check_target(&path, Some(target), &mut Default::default())
+            .err()
+            .expect("native target accepted lang=");
+        assert!(
+            errors.iter().any(|e| e.message.contains("`lang=`")),
+            "{target}: {errors:?}"
+        );
+    }
+    for bad in [
+        source.replace("lang=tag", "lang=other"),
+        source.replace("lang=tag", "lang=tag lang=tag"),
+        source
+            .replace("text \"Home\"", "button \"Home\" press=change")
+            .replace(
+                "component HomePage:",
+                "component HomePage:\n  action change:\n    setLocale(\"de\")",
+            ),
+    ] {
+        fs::write(&path, bad).unwrap();
+        let errors = contract::CompileSession::new()
+            .check_target(&path, Some("web"), &mut Default::default())
+            .err()
+            .expect("invalid lang= accepted");
+        assert!(
+            errors.iter().any(|e| e.message.contains("lang")),
+            "{errors:?}"
+        );
+    }
+}

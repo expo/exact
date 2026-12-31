@@ -835,6 +835,8 @@ fn route_policy(
             _ => "",
         };
         let refusal = match (field.name.as_str(), word) {
+            ("lang", _) if row.param(word).is_some_and(|p| !p.is_query && matches!(p.kind, contract_syntax::RouteParamKindAst::Text)) => continue,
+            ("lang", _) => "Give `lang=` the name of a text parameter in this path, such as `lang=tag` for `/:tag/terms`".to_owned(),
             ("render", "client") => {
                 render = RenderPolicy::Client;
                 continue;
@@ -884,7 +886,7 @@ fn route_policy(
             ("activate", _) => "`activate` is a word: idle, never or interaction".to_owned(),
             ("paint", _) => "`paint` is a word: settled or boot".to_owned(),
             (other, _) => format!(
-                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `scroll=`, `restore=`, `detents=`, `{ANDROID_DETENTS}=`, `sizing=`, `-exact-sheet-placement=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, `handoff=`, or `window=`"
+                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `lang=`, `scroll=`, `restore=`, `detents=`, `{ANDROID_DETENTS}=`, `sizing=`, `-exact-sheet-placement=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, `handoff=`, or `window=`"
             ),
         };
         return err(

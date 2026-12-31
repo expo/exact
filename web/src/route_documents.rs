@@ -300,7 +300,23 @@ pub(crate) fn project(
             || shared.tx_split && (pattern_shell || url_inputs::needed(plan))
             || live && resource::adopts_by_key(plan, options.development)
             || control::submit::repeated(plan);
-        let runner = whole.boot_document(url, ordinals);
+        let language = route.and_then(|index| {
+            let row = &whole.routes[index];
+            if !map.language_route(whole.str(row.name)) {
+                return None;
+            }
+            let at = whole
+                .str(row.pattern)
+                .split('/')
+                .position(|s| s.starts_with(':'))?;
+            let tag = exact_location::decode_url(url.split('/').nth(at)?, false);
+            let id = whole.resolve_languages(&[tag])?;
+            whole.locales.iter().find(|table| table.name == id)
+        });
+        let runner = match language {
+            Some(table) => whole.boot_in(url, table, ordinals),
+            None => whole.boot_document(url, ordinals),
+        };
         crate::finish_edit(
             starting,
             "boot route",
@@ -333,16 +349,22 @@ pub(crate) fn project(
                 }
                 let route_draws = drawing::route_draws(plan, &runner);
                 let proof = (!shared.client_shell
-                    && shared.routed
+                    && (shared.routed || language.is_some())
                     && options.fragment.is_none()
                     && census.embed.is_none()
-                    && !options.development
+                    && (!options.development || language.is_some())
                     && snapshot.is_none()
                     && !window_mode::repaints(plan)
                     && !crate::page_scroll::offset(plan)
                     && !route_draws)
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
                 census.native = proof.as_ref().is_some_and(native_route::Proof::is_static);
+                if language.is_some() && !census.native {
+                    return Err(diagnostic::unsupported(
+                        format!("The page at {url} needs a live session and cannot use `lang=`"),
+                        "Remove `lang=` or make the page static",
+                    ));
+                }
                 census.mixed |= census.native;
                 let independent = census.native || !shared.routed && !options.development;
                 let drawless_page = own.map(|own| plan::Plan::new(&own.plan));
@@ -407,7 +429,8 @@ pub(crate) fn project(
                         .as_ref()
                         .is_some_and(|e| e.history != route_embed::HistoryMode::Document),
                 );
-                let live_page = shared.development_view || activates && base_live;
+                let development_view = shared.development_view && !census.native;
+                let live_page = development_view || activates && base_live;
                 if live_page && !scrollers.is_empty() {
                     projection_plan.facts.scroll_keys =
                         crate::route_scroll::mounted_path_keys(plan, &runner, &scrollers);
@@ -507,8 +530,7 @@ pub(crate) fn project(
                     census,
                     (
                         live_page && !local_actions,
-                        turn_candidate
-                            && (shared.development_view || activates && snapshot.is_none()),
+                        turn_candidate && (development_view || activates && snapshot.is_none()),
                     ),
                 )?;
                 census.css_sheet.enabled = classes;
@@ -660,7 +682,10 @@ pub(crate) fn project(
         // A live picker paints the base table while the saved choice loads.
         // A scriptless sibling keeps the language declared for its static text.
         let picker = !page.activation.is_empty() && commands::selected(plan).locale;
-        let lang = texts::document(plan, census.lang.as_deref().filter(|_| !picker));
+        let lang = match language {
+            Some(table) => (whole.str(table.name), table.rtl),
+            None => texts::document(plan, census.lang.as_deref().filter(|_| !picker)),
+        };
         // Group the finished scripts. Control hooks and launch code can differ by route.
         if census.defer_activation() {
             out.development_scripts
