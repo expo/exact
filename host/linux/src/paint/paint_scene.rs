@@ -1,5 +1,34 @@
 use super::*;
 
+pub(super) fn paint_surface(
+    view: &View<'_>,
+    surface: Option<Surface>,
+    native: &mut impl Native,
+) -> Painted {
+    let palette = Palette {
+        dark: surface.is_some_and(|s| s.dark),
+        ..Palette::default()
+    };
+    paint_with::<false>(
+        view,
+        #[cfg(feature = "smooth-view-pictures")]
+        crate::frame::Sampling::Smooth,
+        #[cfg(not(feature = "smooth-view-pictures"))]
+        Default::default(),
+        &Navigation::read(view.snapshot, view.companion, palette),
+        palette,
+        None,
+        Vec::new(),
+        native,
+        None,
+        &|_| Effect::default(),
+        #[cfg(feature = "motion-ends")]
+        &[],
+        None,
+        surface,
+    )
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Facts<'a> {
     pub meta: Option<&'a TerminalNodeMeta>,
@@ -550,4 +579,17 @@ pub(super) fn draw_exit<const HARDWARE: bool>(
         None,
     );
     swap_output(&mut scratch);
+}
+
+/// The picture that a node shows. A video shows its poster, and `image_source` names the movie.
+pub(crate) fn still<'a>(
+    _page: &'a TerminalCompanion,
+    _id: &u32,
+    meta: &'a TerminalNodeMeta,
+) -> Option<&'a str> {
+    #[cfg(feature = "video-feed")]
+    if let Some(video) = _page.videos.get(_id) {
+        return video.poster.as_deref();
+    }
+    meta.image_source.as_deref()
 }

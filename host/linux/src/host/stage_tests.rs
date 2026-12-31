@@ -859,11 +859,17 @@ fn a_still_update_changes_the_desktop_transition_list_once() {
         let card = companion.node(host.find("card").unwrap()).unwrap();
         let style = card.motion.as_ref().unwrap();
         let declared = Transitions::parse(style.transition.as_deref().unwrap()).unwrap();
-        let list = |previous| {
-            crate::desktop_transitions(&declared, crate::skip_transitions(companion, previous))
+        let list = |previous, drawn| {
+            crate::desktop_transitions(
+                &declared,
+                crate::skip_transitions(companion, previous),
+                drawn,
+            )
         };
-        assert_eq!(list(previous), expected, "{action}");
-        assert_eq!(list(companion.revision), timed);
+        assert_eq!(list(previous, false), (expected.clone(), None), "{action}");
+        let restore = (action == "jump").then(|| timed.clone());
+        assert_eq!(list(previous, true), (expected, restore), "{action}");
+        assert_eq!(list(companion.revision, true), (timed.clone(), None));
         host.frame().unwrap();
     }
 }

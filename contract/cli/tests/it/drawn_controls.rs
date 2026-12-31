@@ -191,3 +191,20 @@ fn apple_image_arrivals_need_the_platform_renderer() {
         }
     }
 }
+
+/// A list with one row, a button.
+fn row(attrs: &str, inside: &str) -> String {
+    format!(
+        "      list height=200:\n        for i in [1] key=i:\n          button testId=\"at\" {attrs}:\n{inside}            text \"Row\"\n"
+    )
+}
+
+#[test]
+fn a_lists_row_has_the_look_but_for_the_states_of_its_cell() {
+    let row_color = |attrs| App::new("uniform", &row(attrs, "")).at().1.text_color;
+    assert_ne!(row_color("disabled=true"), row_color(""));
+    let hovered = "            :hover:\n              opacity=0.5\n";
+    let app = App::new("uniform", &row("", hovered));
+    let refused = contract::compile_path(&app.page()).err().unwrap();
+    assert!(refused.message.contains("a list's row"), "{refused:?}");
+}

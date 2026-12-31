@@ -196,6 +196,36 @@ fn a_windows_display_moves_and_reads_a_scroller() {
 }
 
 #[test]
+fn a_windows_display_says_that_a_text_is_cut() {
+    use native_tables::NativeTables;
+    let plan = contract::compile(
+        "component App:\n  state cut = false\n  action check(truncated: bool):\n    cut = truncated\n  view:\n    text \"Meaning\" line-clamp=2 truncationchange=check\n",
+    )
+    .unwrap();
+    for (native, tells) in [
+        (&NativeTables::DYNAMIC, false),
+        (
+            &const { NativeTables::DYNAMIC.with_windows_display(false) },
+            true,
+        ),
+        (
+            &const { NativeTables::DYNAMIC.with_windows_display(true) },
+            true,
+        ),
+    ] {
+        let links = Links {
+            native: Some(native),
+            ..DYNAMIC
+        };
+        let admission = links
+            .admit_on(AdmissionHost::Portable, &plan, |_, _| {})
+            .unwrap();
+        let key = "handlers.event.truncationchange";
+        assert_eq!(!admission.missing.contains_key(key), tells);
+    }
+}
+
+#[test]
 fn only_a_windows_display_with_forms_opens_a_picker() {
     use native_tables::NativeTables;
     let plan = contract::compile(

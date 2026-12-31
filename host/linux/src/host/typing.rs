@@ -280,6 +280,7 @@ impl<
     pub fn sample_horizontal<'a>(
         &mut self,
         name: &str,
+        held: Held,
         next: impl FnMut() -> Option<&'a str>,
     ) -> Result<Option<(After, bool)>, String> {
         if self.stale() || !self.ready_for_moves() {
@@ -288,7 +289,7 @@ impl<
         let Some(owner) = self.horizontal_owner(name) else {
             return Ok(None);
         };
-        self.sample_steps(name, next, |host, key| {
+        self.sample_steps(name, held, next, |host, key| {
             host.horizontal_owner(key).as_ref() == Some(&owner)
         })
     }
@@ -304,6 +305,7 @@ impl<
     pub fn sample_moves<'a>(
         &mut self,
         name: &str,
+        held: Held,
         grid: Option<&str>,
         next: impl FnMut() -> Option<&'a str>,
     ) -> Result<Option<(After, bool)>, String> {
@@ -331,7 +333,7 @@ impl<
             } else {
                 return Ok(None);
             };
-            return self.sample_steps(name, next, |host, key| {
+            return self.sample_steps(name, held, next, |host, key| {
                 ARROWS.contains(&key) && host.arrow_owner(key, grid) == Some(owner)
             });
         }
@@ -348,7 +350,7 @@ impl<
         // A fast reply to this step must not overtake a key already
         // ahead of its wake in the window queue.
         self.defer_replies = true;
-        let first = self.stroke(name, Held::default(), false);
+        let first = self.stroke(name, held, false);
         self.defer_replies = false;
         let after = first?;
         let second = (after == After::Stay && self.prevented)
@@ -360,7 +362,7 @@ impl<
                 && (grid.is_none() || self.unanswered() == 0)
                 && Some(owner) == self.arrow_owner(key, grid)
             {
-                return Ok(Some((self.stroke(key, Held::default(), false)?, true)));
+                return Ok(Some((self.stroke(key, held, false)?, true)));
             }
         }
         self.settle()?;
@@ -373,6 +375,7 @@ impl<
     fn sample_steps<'a>(
         &mut self,
         name: &str,
+        held: Held,
         mut next: impl FnMut() -> Option<&'a str>,
         accepts: impl Fn(&Self, &str) -> bool,
     ) -> Result<Option<(After, bool)>, String> {
@@ -381,7 +384,7 @@ impl<
         let mut remaining = 4;
         let (after, consumed) = loop {
             self.defer_replies = true;
-            let step = self.stroke(key, Held::default(), false);
+            let step = self.stroke(key, held, false);
             self.defer_replies = false;
             let after = step?;
             remaining -= 1;
@@ -488,6 +491,47 @@ impl<
         Some((list, self.snapshot.item(list)?.node.generation, kind))
     }
 
+    /// A shortcut takes priority over keydown unless the focused field is typing.
+    pub(super) fn heard(
+        &mut self,
+        name: &str,
+        held: Held,
+        repeat: bool,
+        typed: bool,
+        locks: u8,
+    ) -> Result<bool, String> {
+        if let Some(button) = self.answers(name, held, typed) {
+            if !repeat && self.enabled(button) {
+                self.press(button)?;
+            }
+            return Ok(true);
+        }
+        self.dispatch_key(self.live_focus(), name, held, repeat, locks)
+    }
+
+    /// GTK supplies its own focus and runs the default only if the action allows it.
+    pub(crate) fn dispatch_key(
+        &mut self,
+        focus: Option<u32>,
+        name: &str,
+        held: Held,
+        repeat: bool,
+        locks: u8,
+    ) -> Result<bool, String> {
+        self.prevented = false;
+        let top = self.companion.open_modals.last();
+        let dialog = top.and_then(|id| self.companion.dialog(id));
+        self.engine.dispatch_display_key(
+            focus,
+            dialog,
+            name,
+            Some((held.modifiers(), repeat)),
+            locks,
+        )?;
+        self.settle()?;
+        Ok(self.prevented || self.closed)
+    }
+
     /// A keyboard key (`KeyboardEvent.key`) and its modifiers act on the presented frame.
     /// An open menu takes Escape, Browser Back and Alt+Left before these steps.
     ///
@@ -504,7 +548,9 @@ impl<
     ///    Backspace takes its last character. Enter and Space press a focused control.
     ///    Escape dismisses an open dialog. The Back key, and Alt with the left arrow, go
     ///    one step back. The arrows, Page Up, Page Down, Home and End scroll.
-    pub fn stroke(&mut self, name: &str, held: Held, repeat: bool) -> Result<After, String> {
+    pub fn stroke(&mut self, name: &str, mut held: Held, repeat: bool) -> Result<After, String> {
+        // Lock keys belong to the record but do not change a shortcut or a navigation key.
+        let locks = std::mem::take(&mut held.locks);
         #[cfg(feature = "slider")]
         if self.slider_key(name, held, repeat)? {
             return Ok(self.after());
@@ -524,7 +570,7 @@ impl<
         let reveal = !modifier && !std::mem::replace(&mut self.ring, true);
         #[cfg(feature = "app-surfaces")]
         let canvas = self.live_focus().and_then(|node| self.kind(node)) == Some(Kind::Canvas);
-        if self.heard(name, held, repeat, typed)? || modifier {
+        if self.heard(name, held, repeat, typed, locks)? || modifier {
             self.stale |= reveal;
             return Ok(self.after());
         }

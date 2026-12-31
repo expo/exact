@@ -21,6 +21,10 @@ bool exact_uniform_apply(void *view, const void *header, const void *revision,
 // Gives the app's vector drawings, as the build encodes them for this host.
 void exact_uniform_drawings(void *view, const uint8_t *catalogue, size_t count);
 
+// Says how to get a colour of the system's by its number in the scene, for a page that is dark or not. The
+// view keeps what `colour` returns, as 0xRRGGBBAA, until the next call. Without one it has UIKit's.
+void exact_uniform_colours(void *view, uint32_t (*colour)(uint32_t, bool));
+
 // Says how to get a font of the platform that the engine shaped text in: `font` returns a CTFont, or
 // null, for a face index and the bits of a size in the engine's lines of glyphs. The view calls it
 // with `context` during exact_uniform_apply, and keeps what it draws of the font.

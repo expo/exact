@@ -1382,6 +1382,7 @@ fn show_window(
         name,
         plan,
         hint_delays: Default::default(),
+        uniform: false,
         file: PathBuf::new(),
         drawers: vec![("chart".into(), 1)],
         providers: Default::default(),

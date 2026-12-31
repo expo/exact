@@ -37,7 +37,7 @@ pub(crate) fn surface_paint(
     };
     let rule = census.control_paint.entry(site).or_default();
     use std::fmt::Write;
-    let owner = format!(r#"[data-exact-control="{site}"]"#);
+    let owner = format!("[data-exact-control-{site}]");
     if let Some(property) = property.strip_prefix("::backdrop ") {
         write!(rule, "dialog{owner}::backdrop{{{property}:{value}}}").unwrap();
     } else if let Some(property) = property.strip_prefix("::selection ") {

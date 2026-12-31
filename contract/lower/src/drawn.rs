@@ -120,8 +120,9 @@ const WASH: &str = "light-dark(#1b1b1f12, #f4f4f61f)";
 /// What an author can say of a platform's button that is one of the rows here.
 pub(crate) const FACE: [&str; 3] = ["buttonStyle", "-exact-control-size", "-exact-corner-style"];
 
-/// The rows of a button whose look is not the author's own.
-pub(crate) fn button(attrs: &[&Attr], span: Span) -> Vec<Attr> {
+/// The rows of a button whose look is not the author's own. A list's row keeps its look under a
+/// pointer: that state is the cell's.
+pub(crate) fn button(attrs: &[&Attr], list_row: bool, span: Span) -> Vec<Attr> {
     let said = |name| {
         let mut said = attrs.iter().rev().filter(|a| a.name == name);
         said.find_map(|a| match &a.value {
@@ -151,6 +152,7 @@ pub(crate) fn button(attrs: &[&Attr], span: Span) -> Vec<Attr> {
         .chain(rows(&SIZES, said("-exact-control-size")))
         .chain(rows(&LOOKS, Some(look)))
         .copied()
+        .filter(|(name, _)| !(list_row && name.starts_with(":hover")))
         .chain(corner.map(|radius| ("border-radius", radius)))
         .map(|(name, value)| Attr {
             name: name.into(),

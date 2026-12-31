@@ -258,6 +258,15 @@ pub(super) struct Native {
     tint: Option<gtk4::CssProvider>,
 }
 
+/// A picture of what a widget shows now.
+pub(super) fn image(widget: &Widget) -> gdk::Paintable {
+    #[cfg(feature = "uniform")]
+    if let Some(image) = uniform::image(widget) {
+        return image;
+    }
+    gtk4::WidgetPaintable::new(Some(widget)).current_image()
+}
+
 /// The widget that a screen reader reads: the label of a paragraph, whose own text has its spacers,
 /// and the editor of a text area, which is in a scroller.
 pub(super) fn spoken(widget: &Widget) -> Widget {
@@ -578,6 +587,8 @@ use crossing::watch_hover;
 pub(super) use fields::named;
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
+#[cfg(feature = "uniform")]
+pub(super) use hollow::hollowed;
 pub(super) use hollow::{concealed, hollow, hollows, take_name};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
@@ -587,6 +598,14 @@ pub(super) use roles::structures;
 use roles::{role, standalone_image};
 pub(super) use rows::{plain as plain_row, Mounts};
 pub(super) mod history;
+
+/// Whether the uniform renderer draws what this control shows.
+pub(super) fn drawn(_c: &Control) -> bool {
+    #[cfg(feature = "uniform")]
+    return uniform::draws(_c);
+    #[cfg(not(feature = "uniform"))]
+    false
+}
 
 impl Native {
     pub(super) fn hidden(&self) -> bool {
@@ -1141,10 +1160,7 @@ impl Native {
                 "background: #{colour:08x}; box-shadow: inset 0 0 0 1px #18224020, inset 0 1px #ffffffaa;"
             ));
         }
-        #[cfg(feature = "uniform")]
-        let drawn = uniform::draws(c);
-        #[cfg(not(feature = "uniform"))]
-        let drawn = false;
+        let drawn = drawn(c);
         let solid = !drawn && pressable.is_some_and(|button| button.update_face(c));
         if let Some(p) = c.background.filter(|_| !solid && !drawn) {
             if p.background_light & 255 != 0 {
@@ -1159,14 +1175,14 @@ impl Native {
             }
             push_insets(&mut properties, &p);
         }
-        if !drawn {
-            hover::apply(&mut self.background, w, c, properties, tinted);
-        } else if let Some(p) = c.background.filter(|_| w.is::<Button>()) {
-            // The ring around the focus has the box's corners.
-            let mut corners = String::new();
-            push_radii(&mut corners, &p);
-            self.background.apply(w, corners);
+        if drawn {
+            properties.clear();
+            if let Some(p) = c.background.filter(|_| w.is::<Button>()) {
+                // The ring around the focus has the box's corners.
+                push_radii(&mut properties, &p);
+            }
         }
+        hover::apply(&mut self.background, w, c, properties, tinted && !drawn);
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
         w.set_can_target(c.group || !c.meta.pointer_ignored);
@@ -1193,12 +1209,7 @@ impl Native {
         }
         #[cfg(feature = "uniform")]
         class(uniform::DRAWN, drawn);
-        w.set_opacity(match drawn {
-            // A paragraph with links has them in what it draws.
-            true if w.is::<inline::Paragraph>() => 0.,
-            true => 1.,
-            false => hover::widget_opacity(c),
-        });
+        w.set_opacity(hover::widget_opacity(c));
         let use_title = c.name.is_empty() && c.kind != Kind::Field;
         let name = if use_title { &c.title } else { &c.name };
         if let Some(unread) = &self.unread {

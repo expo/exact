@@ -45,6 +45,10 @@ mod solid;
 mod toggles;
 #[cfg(feature = "desktop-video")]
 mod video;
+#[cfg(feature = "video-feed")]
+pub use video::video_key;
+#[cfg(feature = "video-feed")]
+pub(crate) use video::video_keys;
 #[cfg(feature = "desktop-video")]
 pub use video::VideoBox;
 mod words;
@@ -248,7 +252,7 @@ pub struct Painted {
     /// Each element painted, when the view asks for them.
     #[cfg(feature = "places")]
     pub places: Vec<Control>,
-    /// The boxes that the open menus name, with the part of each that shows.
+    /// The boxes that anchor open menus and players, with the part of each that shows.
     anchors: Vec<(u32, Rect, Rect)>,
     /// What the frame draws over the focused field.
     #[cfg(feature = "native-fields")]
@@ -546,31 +550,6 @@ pub fn paint_native(view: &View<'_>, surface: Surface, native: &mut impl Native)
     paint_surface(view, Some(surface), native)
 }
 
-fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Native) -> Painted {
-    let palette = Palette {
-        dark: surface.is_some_and(|s| s.dark),
-        ..Palette::default()
-    };
-    paint_with::<false>(
-        view,
-        #[cfg(feature = "smooth-view-pictures")]
-        crate::frame::Sampling::Smooth,
-        #[cfg(not(feature = "smooth-view-pictures"))]
-        Default::default(),
-        &Navigation::read(view.snapshot, view.companion, palette),
-        palette,
-        None,
-        Vec::new(),
-        native,
-        None,
-        &|_| Effect::default(),
-        #[cfg(feature = "motion-ends")]
-        &[],
-        None,
-        surface,
-    )
-}
-
 /// The whole pixels in which layout measured the lines of a label `width` pixels wide. Its
 /// snapped edges can be a pixel nearer or farther apart, depending on where the label starts.
 fn content_width(width: f32, [_, right, _, left]: [f32; 4]) -> u32 {
@@ -832,6 +811,25 @@ fn node<'scene, const HARDWARE: bool>(
         }
     }
     let source = meta.and_then(|m| m.image_source.as_deref());
+    #[cfg(feature = "video-feed")]
+    let key = (kind == Kind::Video)
+        .then(|| view.companion.audio.get(&id).map(video_key))
+        .flatten();
+    #[cfg(feature = "video-feed")]
+    let source = if let Some(key) = key.as_deref() {
+        let poster = view
+            .companion
+            .videos
+            .get(&id)
+            .and_then(|v| v.poster.as_deref());
+        Some(
+            poster
+                .filter(|_| !view.pictures.contains_key(key))
+                .unwrap_or(key),
+        )
+    } else {
+        source
+    };
     #[cfg(feature = "app-surfaces")]
     let canvas = (kind == Kind::Canvas).then(|| canvas_source(id, record.generation));
     #[cfg(feature = "app-surfaces")]
@@ -942,6 +940,10 @@ fn node<'scene, const HARDWARE: bool>(
     #[cfg(feature = "desktop-video")]
     if kind == Kind::Video && source.is_some() && alpha != 0 {
         let (rect, radii) = inner(rect, radii, widths);
+        #[cfg(feature = "video-feed")]
+        if view.companion.audio.len() > 1 {
+            out.anchor_video(view.companion, id, rect, rect.intersect(from.clip.rect));
+        }
         out.video = Some(VideoBox {
             node: id,
             rect,

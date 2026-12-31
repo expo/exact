@@ -71,6 +71,8 @@ pub mod live;
 pub mod local;
 mod navigation;
 pub mod paint;
+#[cfg(all(target_os = "linux", any(feature = "camera", feature = "login-item")))]
+mod portal;
 #[cfg(any(test, feature = "services"))]
 pub mod providers;
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
@@ -151,15 +153,21 @@ fn skip_transitions(companion: &exact_core_engine::TerminalCompanion, previous: 
     companion.revision != previous && companion.still_transitions()
 }
 
-/// The initial list keeps existing targets covered but starts no new transitions.
+/// Timing during projection and, for a drawn control, the list to restore afterwards.
+/// The uniform renderer can change a hover or focus target without another projection.
 #[cfg(any(test, all(target_os = "linux", feature = "desktop")))]
 fn desktop_transitions(
     declared: &exact_motion::Transitions,
     skip: bool,
-) -> exact_motion::Transitions {
+    drawn: bool,
+) -> (exact_motion::Transitions, Option<exact_motion::Transitions>) {
     if skip && !declared.0.is_empty() {
-        exact_motion::Transitions::initial()
+        // The initial list keeps existing targets covered but starts no new transitions.
+        (
+            exact_motion::Transitions::initial(),
+            drawn.then(|| declared.clone()),
+        )
     } else {
-        declared.clone()
+        (declared.clone(), None)
     }
 }
