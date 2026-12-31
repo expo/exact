@@ -1249,8 +1249,9 @@ pub(crate) fn stateful_lists<'a>(plan: &'a Plan) -> impl Iterator<Item = Regions
 
 fn row_edits(plan: &Plan) -> bool {
     let facts = &plan.facts;
+    // Emitting the view finds the covered panes. A small page with them has no room for the check.
     facts.flat_view.get()
-        && (facts.open_row_edits.get()
+        && (facts.open_row_edits.get() && !facts.covered_regions.get()
             || facts.release_single_session && stateful_lists(plan).next().is_some())
 }
 
@@ -1261,7 +1262,6 @@ fn hints_differences(plan: &Plan) -> bool {
     crate::viewport_list::enabled(plan)
         && plan.facts.flat_view.get()
         && plan.facts.keeps_records.get()
-        && !row_edits(plan)
         && records::indexed_reply(plan)
 }
 
