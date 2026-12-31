@@ -257,6 +257,7 @@ pub fn platform_fallback(value: &str) -> Option<&str> {
         .strip_prefix("-exact-platform-color(")?
         .strip_suffix(')')?;
     crate::computed::split_top(args, |c| c == ',')
+        .skip(1)
         .last()
         .map(str::trim)
 }

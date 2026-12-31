@@ -105,15 +105,28 @@ pub fn backdrop_color(plan: &Plan, text: &str) -> Option<[u32; 2]> {
 
 /// The backdrop in a dialog's dataset.
 pub fn backdrop(plan: &Plan, dataset: &str) -> Option<Backdrop> {
-    named_backdrop(plan, dataset, None).map(|(backdrop, _)| backdrop)
+    read(plan, dataset, |backdrop, _| backdrop)
 }
 
 /// Keep the name with the panel so its view can resolve the colour again when its appearance changes.
 pub fn named_backdrop(
     plan: &Plan,
     dataset: &str,
-    host: Option<&str>,
+    host: &str,
 ) -> Option<(Backdrop, Option<String>)> {
+    read(plan, dataset, |backdrop, css| {
+        let name = css
+            .and_then(|value| crate::platform_name(value, host))
+            .map(String::from);
+        (backdrop, name)
+    })
+}
+
+fn read<T>(
+    plan: &Plan,
+    dataset: &str,
+    finish: impl FnOnce(Backdrop, Option<&str>) -> T,
+) -> Option<T> {
     let color = string_property(dataset, COLOR);
     let filter = string_property(dataset, FILTER);
     if color.is_none() && filter.is_none() {
@@ -124,10 +137,7 @@ pub fn named_backdrop(
         color: css.and_then(pair),
         blur: radius(filter.as_deref()),
     };
-    let name = host
-        .and_then(|host| crate::platform_name(css?, host))
-        .map(String::from);
-    Some((backdrop, name))
+    Some(finish(backdrop, css))
 }
 
 fn radius(filter: Option<&str>) -> f32 {

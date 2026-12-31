@@ -1,13 +1,7 @@
 import UIKit
 
-private final class DialogBackdropView: UIVisualEffectView {
+private final class DialogBackdropView: DialogMaterial {
   var blur = false
-  var followsTint = false
-
-  override func tintColorDidChange() {
-    super.tintColorDidChange()
-    if followsTint { contentView.backgroundColor = tintColor }
-  }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
@@ -61,21 +55,8 @@ private final class DialogBackdropView: UIVisualEffectView {
   if content.overrideUserInterfaceStyle != style { content.overrideUserInterfaceStyle = style }
   view.blur = row.backdrop_flags & 2 != 0
   view.refreshMaterial()
-  let name = backdropName(snapshot, row.node)
-  if name == "tintColor" {
-    // Assigning a literal to UIView.tintColor lets UIKit adjust it for contrast.
-    let scoped = dialogTint(snapshot, row.node, host)
-    view.followsTint = scoped == nil
-    view.contentView.backgroundColor = scoped ?? view.tintColor
-  } else {
-    view.followsTint = false
-    if let colour = backdropColour(name) {
-      // Resolve under the panel's traits even when the window uses the other scheme.
-      view.contentView.backgroundColor = UIColor { colour.resolvedColor(with: $0) }
-    } else {
-      view.contentView.backgroundColor =
-        row.backdrop_flags & 1 == 0
-        ? dim : host.dynamicColor(row.backdrop_light, row.backdrop_dark)
-    }
-  }
+  if paintBackdropColour(view, snapshot, row.node, host) { return }
+  view.contentView.backgroundColor =
+    row.backdrop_flags & 1 == 0
+    ? dim : host.dynamicColor(row.backdrop_light, row.backdrop_dark)
 }

@@ -346,6 +346,7 @@ selection_flags! {
         image_fade: true from exact_core_plan::image_fade(plan),
         box_edges: true from selection::box_edges(plan),
         apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
+        backdrop_colour: true from exact_core_plan::backdrops::names_colour(plan, "macos"),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
         modal_panels: true from selection::modal_panels(plan),
@@ -618,7 +619,6 @@ selection_flags! {
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
         selection_colours: true from exact_core_link::appkit_selection_colours(plan),
-        backdrop_names: true from exact_core_plan::backdrops::names_colour(plan, "macos"),
         system_backgrounds: true from !exact_core_link::appkit_system_colours(plan,false).is_empty(),
         vector_colours: true derived(base.vectors && (base.selection_colours || !exact_vector::appkit_system_colors(plan).is_empty() || !exact_core_link::appkit_system_colours(plan,true).is_empty())),
         vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Appkit)),
@@ -1313,6 +1313,7 @@ pub(crate) fn select_with_modules(
     s.archive_plan.title_segments &= s.native_hints;
     // The row, its reader and the drawing file need the dialog host and the native tables.
     s.archive_plan.apple_backdrop &= s.dialogs && s.native_hints;
+    s.archive_plan.backdrop_colour &= s.archive_plan.apple_backdrop;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
         s.nav_chrome = controls.action

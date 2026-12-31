@@ -744,7 +744,7 @@ component App:
         assert_eq!(backdrop.color, Some([0x123456ff, 0xabcdef80]));
         for (host, expected) in [("ios", "systemTealColor"), ("macos", "controlAccentColor")] {
             let (paint, name) =
-                exact_core_plan::backdrops::named_backdrop(&saved, &data, Some(host)).unwrap();
+                exact_core_plan::backdrops::named_backdrop(&saved, &data, host).unwrap();
             assert_eq!(paint, backdrop);
             assert_eq!(name.as_deref(), Some(expected));
         }

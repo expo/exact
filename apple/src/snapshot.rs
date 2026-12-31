@@ -1128,7 +1128,7 @@ pub unsafe extern "C" fn exact_snapshot_visit_shared_labels(
 
 /// # Safety
 /// The snapshot and count are live. The name is borrowed until the next apply.
-#[cfg(exact_apple_backdrop)]
+#[cfg(exact_backdrop_colour)]
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_backdrop_colour(
     raw: *const c_void,

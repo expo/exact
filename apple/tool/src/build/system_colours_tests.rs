@@ -307,7 +307,9 @@ component App:
             let named = exact_core_plan::backdrops::names_colour(&plan, host);
             assert_eq!(named, !mac && color != "#ff00ff");
             let mut swift = String::new();
-            emit_backdrop_colours(mac, named, &mut swift);
+            if named {
+                emit_backdrop_colours(mac, &mut swift);
+            }
             assert_eq!(swift.contains("exact_snapshot_backdrop_colour"), named);
             assert_eq!(swift.contains("systemTealColor"), named);
         }

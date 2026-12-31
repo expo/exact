@@ -491,9 +491,6 @@ struct MacExportCommand {
     swift_sources!(swift; selected.run_room => [include_str!("../../../apple/fonts/RunRoom.swift")] else r#"struct RunRoom: Hashable {}
 @inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
 "#);
-    if selected.archive_plan.apple_backdrop {
-        exact_apple_tool::build::emit_backdrop_colours(true, selected.backdrop_names, swift);
-    }
     if selected.archive_plan.text_line_ink {
         header.push_str(exact_apple_tool::build::text_language::LINE_INK);
     }

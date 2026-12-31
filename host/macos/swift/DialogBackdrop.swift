@@ -1,9 +1,8 @@
 private final class MacDialogBackdrop: NSView {
   weak var dialogs: MacDialogHost?
   var row = ExactSceneDialog()
-  var colourName = ""
   let material = NSVisualEffectView()
-  let tint = NSView()
+  let tint = MacBackdropTint()
 
   func install(in scrim: NSView) {
     material.material = .popover
@@ -26,11 +25,7 @@ private final class MacDialogBackdrop: NSView {
     let center = NSWorkspace.shared.notificationCenter
     let change = NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
     center.removeObserver(self, name: change, object: nil)
-    let colours = NSColor.systemColorsDidChangeNotification
-    NotificationCenter.default.removeObserver(self, name: colours, object: nil)
     guard window != nil else { return }
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(refresh), name: colours, object: nil)
     center.addObserver(self, selector: #selector(refresh), name: change, object: nil)
     refresh()
   }
@@ -43,7 +38,7 @@ private final class MacDialogBackdrop: NSView {
   @objc func refresh() {
     material.isHidden =
       row.backdrop_flags & 2 == 0 || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-    if let colour = backdropColour(colourName) {
+    if let colour = tint.resolvedBackdropColour {
       macViewAppearance(self).performAsCurrentDrawingAppearance {
         tint.layer?.backgroundColor = colour.cgColor
       }
@@ -81,7 +76,7 @@ func updateMacDialogBackdrop(
     view.dialogs = dialogs
   }
   view.row = row
-  view.colourName = backdropName(snapshot, id)
+  view.tint.readBackdropColour(snapshot, id)
   scrim.appearance = macDialogAppearance(snapshot, id)
   view.refresh()
 }

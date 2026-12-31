@@ -5791,7 +5791,7 @@
     {
       "name": "BackdropColour",
       "rows": "backdrop_colours",
-      "feature": "apple_backdrop",
+      "feature": "backdrop_colour",
       "sparse_extension": true,
       "presented": true,
       "key": ["node"],

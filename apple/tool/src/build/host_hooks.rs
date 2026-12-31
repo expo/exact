@@ -673,7 +673,6 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         if self.alerts {
             if self.apple_backdrop {
-                crate::build::emit_backdrop_colours(false, !self.plain_backdrops, out);
                 out.push_str(include_str!("../../../backdrop/DialogBackdrop.swift"));
                 out.push_str("@MainActor private func dialogStyle(_ snapshot: Snapshot, _ dialog: UInt32) -> UIUserInterfaceStyle {\n");
                 if self.colour_scopes {
@@ -691,9 +690,12 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                     );
                 }
                 out.push_str("  return .unspecified\n}\n");
-                out.push_str("@MainActor private func dialogTint(_ snapshot: Snapshot, _ dialog: UInt32, _ host: SessionView) -> UIColor? {\n");
-                if self.colour_scopes {
-                    out.push_str(
+                if self.backdrop_colour {
+                    crate::build::emit_backdrop_colours(false, out);
+                    out.push_str(include_str!("../../../backdrop/BackdropColour.swift"));
+                    out.push_str("@MainActor private func dialogTint(_ snapshot: Snapshot, _ dialog: UInt32, _ host: SessionView) -> UIColor? {\n");
+                    if self.colour_scopes {
+                        out.push_str(
                         "  var at = Int64(dialog)
   while let node = UInt32(exactly: at) {
     if let scope: ExactSceneColourScope = snapshot.row(node, .colourscope) {
@@ -704,8 +706,12 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
   }
 ",
                     );
+                    }
+                    out.push_str("  return nil\n}\n");
+                } else {
+                    out.push_str("private typealias DialogMaterial = UIVisualEffectView\n\
+                        @inline(__always) private func paintBackdropColour(_: DialogMaterial, _: Snapshot, _: UInt32, _: SessionView) -> Bool { false }\n");
                 }
-                out.push_str("  return nil\n}\n");
             }
             if self.alert_default {
                 out.push_str(include_str!("../../../controls/AlertReturn.swift"));

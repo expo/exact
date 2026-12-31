@@ -201,7 +201,7 @@ impl swift_hooks::SwiftHooks {
                 admission,
                 config.modal_panels,
                 config.shared_labels,
-                config.apple_backdrop,
+                config.backdrop_colour,
             )?;
             if config.uniform {
                 // The renderer calls this from C, for which an untyped alias is a closure.
