@@ -82,8 +82,8 @@ component App
   In standalone iOS apps and on macOS, `scroll-padding-bottom=80` keeps the end of an
   `iframe` document clear of a bar over it. Use `sandbox=""` on iOS. macOS also supports
   `sandbox="allow-scripts"`.
-- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS and Android.
-  `exact check` refuses it for Linux and Windows, which take the other two.
+- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS, Android, Linux
+  and Windows.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
   `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS and Android.
 

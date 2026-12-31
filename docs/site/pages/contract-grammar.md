@@ -1974,11 +1974,11 @@ A browser offers Undo only while the field has an edit of its own to undo. When 
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `focus`, `blur` | The control itself | | `FocusEvent` | All five. On iOS, Android and Linux, only text fields send these events. |
+| `focus`, `blur` | The control itself | | `FocusEvent` | All five and Windows. On iOS, Android, Linux and Windows, only text fields send these events. |
 | `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On iOS, Android and Linux, listen for focus on text fields. |
 | `accessibilityfocuschange` | Any element | `within: bool` | | iOS. See [when it runs](accessibility.md#know-when-voiceover-is-in-a-group). |
 
-On the web, iOS, macOS, Android and Linux, use `within` to close a popup only when focus leaves it. Moving from First to Last keeps this popup open. Moving to Outside closes it.
+On the web, iOS, macOS, Android and Linux, use `within` with `focusout` to close a popup only when focus leaves it. Moving from First to Last keeps this popup open. Moving to Outside closes it.
 
 ```contract
 component App
@@ -2005,13 +2005,13 @@ On Android and Linux, text fields send the focus events. On Linux, the other ele
 
 On Android, a press on a button leaves the focus in the field. [Tab also reaches the buttons and other controls](accessibility.md#focus). When Tab moves the focus between a field and a button or slider, `relatedTarget` is `none`. A tab of a tab bar that Android draws itself is the exception: `relatedTarget` then holds the ID of the tab, if it has one.
 
-In a native app, a field that stays focused while its window is in the background sends no event. If the platform does take the focus from it, `relatedTarget` is `none`.
+In a native app other than on Windows, a field that stays focused while its window is in the background sends no event. If the platform does take the focus from it, `relatedTarget` is `none`.
 
 On iOS, text fields send the focus events. The other element can also be a `canvas` or `view` with `tabindex` and `keydown` or `keyup`. A press on a button leaves the focus in the field.
 
 On macOS, text fields, toolbar search, buttons and views with `tabindex` can send these events. A control can be the other element even when it has no focus handler.
 
-Windows refuses all four focus events.
+On Windows, a text `input` and a `textarea` send `focus` and `blur`. The other element can also be a button or another control. When the person switches to another window, the field sends `blur`, and it sends `focus` on return. Both have `none` as `relatedTarget`. Windows refuses `focusin` and `focusout`.
 
 ### Keys
 
@@ -2830,7 +2830,7 @@ component App:
       button "Add eggs" press=merge(0, 0, "Eggs\n")
 ```
 
-The field keeps the caret and what the person typed, and `input` then brings the new text, so do not assign it as well. `setRangeText` gives the field the focus, so assign the value while the field does not have it. Windows refuses the `focus` and `blur` events, so this example does not build for Windows. `start` and `end` count UTF-16 units in the text that the field holds when the command runs. If another edit is still on its way to the app, compare the next `input` with the text you expected before you send it on.
+The field keeps the caret and what the person typed, and `input` then brings the new text, so do not assign it as well. `setRangeText` gives the field the focus, so assign the value while the field does not have it. `start` and `end` count UTF-16 units in the text that the field holds when the command runs. If another edit is still on its way to the app, compare the next `input` with the text you expected before you send it on.
 
 #### Learn what a field selected
 

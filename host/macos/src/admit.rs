@@ -584,6 +584,12 @@ pub(super) fn plan_refusals(
             }
         }
     }
+    if is_origin && exact_core_plan::host_facts::reads_visible_visits(plan) {
+        out.push(keyed(
+            "resource.exactSurface",
+            "To measure panes with `exact.navigation`, build a standalone Mac app without a collection.",
+        ));
+    }
     if is_origin && exact_core_plan::confirms_leave(plan) {
         out.push(keyed(
             "prop.confirmLeave",

@@ -869,6 +869,21 @@ The columns move at once, and the URL stays the same. Each visit to the list has
 
 `navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. Without a split route, `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux and Windows refuse it. Linux takes `"none"` there.
 
+To choose a layout from a pane’s actual width, read `exactSurface("exact.navigation")` in the component that owns the router. Use an `outlet` or give both the root and the visit panes a `navigationKey`.
+
+```text
+type Pane = { id: string, interactive: bool, width: number }
+type Visible = { entries: Pane[] }
+component App:
+  resource panes = exactSurface("exact.navigation") as shape Visible
+```
+
+On iOS and macOS, the record appears after the first scene in both `exact dev` and standalone builds. Use an app without a collection. On iOS, a custom Canvas drawer or a GPU world also rules out this reader. Android, Linux and Windows refuse this reader.
+
+On a live standalone web page with the `app-sources` module, [turn on browser measurements](../../@main/web/INTERACTIONS.md#find-the-width-of-a-visible-pane) by setting `web_routes.report_visible_visits` to `true` in `app.json`. Leave it off if the host supplies its own record. While the browser or an Apple app measures panes, a host write cannot replace or clear the measurements.
+
+`panes.entries` lists visits in stack order. A pane must have some area on screen. A partially clipped pane reports its full width in points on Apple platforms or CSS pixels on the web. An empty detail has no visit. A sheet or an open modal dialog leaves the visit behind it in the list with `interactive` set to `false`. A full screen removes the visits behind it until it closes. Apple platforms measure the pane where layout places it, so a `transform` on a pane changes neither its width nor its place in the list.
+
 ### Three panes that become two, then one
 
 A mail app shows folders, letters and the open letter in a wide window. A middle width has room for two, and there the folders are the ones to hide. `minWidth` alone cannot do that. The folders' split cannot need a wider window than the split inside it (`route-split-width`), so the folders would stay, and the letter would cover the list.

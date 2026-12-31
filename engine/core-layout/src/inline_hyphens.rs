@@ -28,6 +28,11 @@ pub(super) fn dividing(breaks: Option<LabelBreaks>, rows: &TypographyRows) -> Op
     breaks.filter(|it| DIVIDES_WORDS && asked(it))?.divide
 }
 
+/// Whether a word goes on with this character.
+fn is_letter(ch: char) -> bool {
+    ch.is_alphabetic() || ch == SOFT
+}
+
 /// `text` with soft hyphens. A word stays whole that goes on before or after the text, or that has
 /// soft hyphens of its own (CSS Text 3 §6.1).
 fn divided(
@@ -35,14 +40,13 @@ fn divided(
     [before, after]: [bool; 2],
     (divide, language): (Divide, Language),
 ) -> String {
-    let letter = |ch: char| ch.is_alphabetic() || ch == SOFT;
     let language = exact_schema::Language::from_bytes(language.bytes());
     let mut out = String::with_capacity(text.len() + text.len() / 4);
     let mut rest = text;
     while !rest.is_empty() {
-        let (gap, word) = rest.split_at(rest.find(letter).unwrap_or(rest.len()));
+        let (gap, word) = rest.split_at(rest.find(is_letter).unwrap_or(rest.len()));
         out.push_str(gap);
-        let end = word.find(|ch| !letter(ch)).unwrap_or(word.len());
+        let end = word.find(|ch| !is_letter(ch)).unwrap_or(word.len());
         let (word, next) = word.split_at(end);
         let whole = before && out.is_empty()
             || after && next.is_empty()
@@ -67,13 +71,15 @@ pub(super) fn divided_text(text: &str, by: (Divide, Language)) -> String {
 }
 
 pub(super) fn divided_runs(runs: &[OwnedTextRun], divide: Divide) -> Vec<String> {
-    let letter = |ch: Option<char>| ch.is_some_and(char::is_alphabetic);
+    let joins = |ch: Option<char>| ch.is_some_and(is_letter);
     let run = |(at, run): (usize, &OwnedTextRun)| {
-        let before = runs[..at].last().and_then(|it| it.text.chars().last());
-        let after = runs.get(at + 1).and_then(|it| it.text.chars().next());
+        // An empty run ends no word.
+        let mut others = runs[..at].iter().rev();
+        let before = others.find_map(|it| it.text.chars().last());
+        let after = runs[at + 1..].iter().find_map(|it| it.text.chars().next());
         divided(
             &run.text,
-            [letter(before), letter(after)],
+            [joins(before), joins(after)],
             (divide, run.language),
         )
     };
@@ -148,6 +154,22 @@ mod tests {
             of("number number number", [true; 2]),
             "number num-ber number"
         );
+    }
+
+    #[test]
+    fn a_word_goes_on_after_an_empty_run_and_in_a_hyphen() {
+        let half: Divide = |word, _| vec![word.len() / 2];
+        let run = |text: &str| OwnedTextRun {
+            text: text.into(),
+            ..Default::default()
+        };
+        let runs = ["number", "", "number", " number"].map(run);
+        assert_eq!(
+            divided_runs(&runs, half),
+            ["number", "", "number", " num\u{ad}ber"]
+        );
+        let runs = ["number", "\u{ad}"].map(run);
+        assert_eq!(divided_runs(&runs, half), ["number", "\u{ad}"]);
     }
 
     #[test]
