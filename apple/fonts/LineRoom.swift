@@ -7,7 +7,7 @@
 // The engine sends `line-height="-exact-gap(4px)"` as a line height less than zero. Its bits hold
 // the height of a line and the room before the next one, in 1/64 point.
 private func lineBits(_ height: CGFloat?) -> UInt32? {
-  guard let height, height < 0 else { return nil }
+  guard let height, height < 0, Float(height).bitPattern & 0x7fff != 0 else { return nil }
   return Float(height).bitPattern
 }
 

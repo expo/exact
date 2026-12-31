@@ -701,11 +701,15 @@ pub(super) fn select_opt_in_hosts(
     hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
+    hooks.font_leading = reloadable || exact_core_plan::font_leading(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
     sources.swift(
-        hooks.text_size_limit || own.config.uikit.button_metrics || selection::grouped_labels(plan),
+        hooks.text_size_limit
+            || hooks.font_leading
+            || own.config.uikit.button_metrics
+            || selection::grouped_labels(plan),
         "text-size/TextSizeCategory",
     );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");

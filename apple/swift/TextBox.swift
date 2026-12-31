@@ -7,8 +7,9 @@ private struct TextBoxCuts {
   let top, bottom: CGFloat
 
   init(_ trim: UInt32, _ edge: UInt32, _ font: UIFont, _ height: CGFloat?) {
-    let height = fixedLine(height) ?? normalLineHeight(font)
-    let baseline = typographyBaseline(font, height)
+    let leading = fontLine(height, font)
+    let height = leading?.height ?? fixedLine(height) ?? normalLineHeight(font)
+    let baseline = leading?.first ?? typographyBaseline(font, height)
     let over: CGFloat
     switch SceneKernelTextBoxEdge(rawValue: edge) {
     case .cap, .capalphabetic: over = font.capHeight

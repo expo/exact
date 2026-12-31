@@ -194,3 +194,72 @@ component App:
         );
     }
 }
+
+#[test]
+fn font_leading_carries_the_style_and_category_through_resize_and_restyle() {
+    let plan = compile(
+        r#"component App:
+  state compact = true
+  action toggle:
+    compact = !compact
+  view:
+    column:
+      column font="-exact-footnote":
+        text "Note" testId="note" user-select="text" line-height=(compact ? "-exact-tight" : "-exact-loose")
+      button "Toggle" press=toggle testId="toggle"
+"#,
+    );
+    let label = Label("Note", Rc::default());
+    let viewport = |font| Viewport {
+        width: 360.,
+        height: 600.,
+        font,
+    };
+    let mut inputs = host(viewport(17.));
+    inputs.platform = Box::new(label.clone());
+    let mut engine = uikit(&plan, inputs);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut check = |engine: &mut CoreEngine, size, bits| {
+        sync_snapshot(engine, &mut scene);
+        let (points, line, face) = label.1.take().unwrap();
+        assert_eq!((points, line.unwrap().to_bits(), face), (size, bits, 0));
+        #[cfg(exact_typography)]
+        assert_eq!(
+            scene
+                .row::<exact_scene::TextStyle>(node_id(engine, "note"))
+                .unwrap()
+                .0
+                .line_height
+                .to_bits(),
+            bits
+        );
+    };
+    check(&mut engine, 13., 0xa094_0000);
+    assert_eq!(engine.resize(viewport(28.)), Verdict::Accepted);
+    check(&mut engine, 23., 0xa098_0000);
+    press_toggle(&mut engine);
+    check(&mut engine, 23., 0xa098_8000);
+}
+
+#[test]
+fn font_leading_leaves_an_unnamed_face_at_its_normal_height() {
+    let plan = compile(
+        r#"component App:
+  view:
+    column font="-exact-footnote" line-height="-exact-tight":
+      text "Note" font-size=13
+"#,
+    );
+    let label = Label("Note", Rc::default());
+    let mut inputs = host(Viewport {
+        width: 360.,
+        height: 600.,
+        font: 17.,
+    });
+    inputs.platform = Box::new(label.clone());
+    let mut engine = uikit(&plan, inputs);
+    engine.open("/").unwrap();
+    sync_snapshot(&mut engine, &mut Snapshot::default());
+    assert_eq!(label.1.take(), Some((13., None, 0)));
+}

@@ -44,14 +44,23 @@ fn only_grouped_sections_link_the_table_fonts() {
 
 #[test]
 fn only_a_plan_with_room_between_lines_links_it() {
-    for (height, linked) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
+    for (height, linked, leading) in [
+        ("1.5", false, false),
+        ("\"-exact-gap(4px)\"", true, false),
+        ("\"-exact-tight\"", true, true),
+    ] {
         let plan = plan(&format!("text \"One\" line-height={height}"));
         let mut sources = Vec::new();
         text_sources(&mut sources, true, true, &plan, None);
-        for files in [
-            sources,
-            host_without("").emit(&plan).unwrap().required_sources,
-        ] {
+        let host = host_without("").emit(&plan).unwrap();
+        assert_eq!(host.swift.contains("func fontLine("), leading);
+        assert_eq!(
+            host.required_sources
+                .iter()
+                .any(|p| p.ends_with("TextSizeCategory.swift")),
+            leading
+        );
+        for files in [sources, host.required_sources] {
             let room = files.iter().any(|path| path.ends_with("LineRoom.swift"));
             assert_eq!(room, linked, "{height}: {files:?}");
         }

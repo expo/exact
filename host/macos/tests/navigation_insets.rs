@@ -276,6 +276,12 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn appkit_font_leading() {
+    layer_parity("checkFontLeading()");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn appkit_editors_raise_only_the_lines_with_taller_glyphs() {
     let (source, flags) = parity_source("checkEditorLines()");
     let run = |source: &str| {
@@ -367,6 +373,7 @@ fn parity_source(check: &str) -> (String, Vec<String>) {
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
         include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
         include_str!("../swift/TextMark.swift"),
+        &exact_apple_tool::build::font_leading_swift(false),
         include_str!("../../../apple/fonts/LineRoom.swift"),
         include_str!("../../../apple/fonts/NormalBox.swift"),
         include_str!("../swift/NormalLine.swift"),

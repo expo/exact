@@ -218,6 +218,9 @@ class MacMenuView: SceneSelectView {
         splits && !settings => ["func exact_mac_prepare_probe_settings() { prepareSplitDirectory() }\n"]);
     swift_sources!(swift; settings || splits => [include_str!("../swift/ProbeSettings.swift")]
         else "@inline(__always) func macProbeSettingsError(_ view: SessionView) -> String? { nil }\n");
+    if selected.font_leading {
+        swift.push_str(&exact_apple_tool::build::font_leading_swift(false));
+    }
     swift_sources!(swift; selected.line_room => [include_str!("../../../apple/fonts/LineRoom.swift")];
         selected.line_room && selected.worker_engine => [include_str!("../../../apple/worker/LineRoom.swift")]);
     if selected.worlds {

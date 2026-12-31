@@ -230,3 +230,50 @@ class MacGrowingBase: NSTextView {
     }
   }
 }
+
+@MainActor func checkFontLeading() {
+  _ = NSApplication.shared
+  let text = "HHHH HHHH HHHH"
+  let bytes = Array(text.utf8)
+  // First baseline and pitches read from the footnote and body styles in NSHostingView.
+  for (index, size, first, tight, loose): (UInt32, CGFloat, CGFloat, CGFloat, CGFloat) in [
+    (8, 10, 10, 11, 13), (5, 13, 13, 14, 18),
+  ] {
+    let width = 4 * size
+    let view = SceneTextView(frame: NSRect(x: 0, y: 0, width: width, height: 100))
+    let reader = NSTextView(usingTextLayoutManager: true)
+    reader.frame = view.bounds
+    reader.textContainer?.lineFragmentPadding = 0
+    reader.isVerticallyResizable = false
+    reader.drawsBackground = false
+    for (flag, pitch) in [tight, loose].enumerated() {
+      let height = Float(bitPattern: 0xa000_0000 | (index + 1) << 20 | UInt32(flag) << 15)
+      var run = ExactSceneMeasureRun()
+      run.text_count = UInt32(bytes.count)
+      run.style.size = Float(size)
+      var paragraph = ExactSceneMeasureParagraph()
+      paragraph.strut = run.style
+      (paragraph.strut.line_height_set, paragraph.strut.line_height) = (1, height)
+      var result = ExactSceneMetrics()
+      measureStyledTextMac(&run, 1, &paragraph, bytes, bytes.count, Float(width), &result)
+      view.configure(
+        text: text, font: .systemFont(ofSize: size), lightInk: 0, darkInk: 0,
+        hasInk: false, alignment: .left, decoration: 0, spacing: 0, lineHeight: CGFloat(height),
+        clamp: 0, ellipsis: false, whitespace: 0)
+      let label = view.label!
+      let content = view.readerText(label)
+      let positions = view.textLines(label, content).1.map(\.y)
+      reader.frame.size.height = CGFloat(result.height)
+      reader.textStorage!.setAttributedString(content)
+      reader.textLayoutManager!.ensureLayout(for: reader.textLayoutManager!.documentRange)
+      let selection = inkEdges(reader)
+      let expected = [first, first + pitch, first + pitch * 2]
+      precondition(
+        positions == expected && selection == expected,
+        "at \(size) pt expected \(expected), drew \(positions) and selected \(selection)")
+      precondition(
+        CGFloat(result.baseline) == first && CGFloat(result.height) == expected[2] + 3,
+        "at \(size) pt expected \(expected), measured \(result)")
+    }
+  }
+}
