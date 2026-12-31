@@ -1162,8 +1162,15 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
 }"#];
         }
         if selected.search_tokens() {
-            swift_sources!(swift; selected.spaced_field => [
-                "private class MacTokenCellBase: MacHeaderSearchCell, MacSpacedCell {\n", SPACING, "}\n"
+            swift_sources!(swift; selected.spaced_field || selected.archive_plan.hint_size => [
+                "private class MacTokenCellBase: MacHeaderSearchCell",
+                optional(selected.spaced_field, ", MacSpacedCell"), " {\n",
+                optional(selected.spaced_field, SPACING),
+                optional(selected.archive_plan.hint_size, r"  override func endEditing(_ text: NSText) {
+    (text as? NSTextView)?.textContainerInset.height = 0
+    super.endEditing(text)
+  }
+"), "}\n"
             ] else "private typealias MacTokenCellBase = MacHeaderSearchCell\n");
         }
         swift_sources!(swift; selected.archive_plan.hint_size => [include_str!("../swift/HintSize.swift")]);

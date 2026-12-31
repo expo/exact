@@ -30,9 +30,21 @@ extension NSTextField {
 }
 
 @MainActor func hintOverhang(_ field: NSTextField) -> Bool {
-  guard let face = (field.cell as? MacInsetCell)?.placeholderCache?.font, let font = field.font
+  guard field.stringValue.isEmpty, let font = field.font,
+    let text = field.placeholderAttributedString, text.length > 0,
+    let face = text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
   else { return false }
-  return face.pointSize > font.pointSize && field.stringValue.isEmpty
+  return face.pointSize > font.pointSize
+}
+
+@MainActor func alignSearchHint(_ field: NSTextField) -> Bool {
+  guard let cell = field.cell as? NSSearchFieldCell,
+    let editor = field.currentEditor() as? NSTextView,
+    let clip = editor.superview as? NSClipView, clip.superview === field,
+    editor.textContainerInset.height != 0 || hintOverhang(field)
+  else { return false }
+  showTallGlyphs(editor, in: clip, cell.searchTextRect(forBounds: field.bounds))
+  return true
 }
 
 extension SceneTextAreaView {

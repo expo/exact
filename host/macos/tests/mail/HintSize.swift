@@ -69,3 +69,27 @@ checkHintSizes()
   }
 }
 checkAreaHints()
+
+// The search cell reserves space for tokens and clips the shared editor to one line.
+@MainActor func checkSearchHint() {
+  let field = NSSearchField(frame: NSRect(x: 10, y: 20, width: 220, height: 48))
+  content.addSubview(field)
+  defer { field.removeFromSuperview() }
+  field.applyMacFont(.systemFont(ofSize: 16))
+  field.applyPlaceholder("HH", colour: nil, size: 28)
+  precondition(window.makeFirstResponder(field))
+  let view = editor(field)
+  let cell = field.cell as! NSSearchFieldCell
+  for value in ["", "HH", ""] {
+    view.insertText(value, replacementRange: NSRange(0..<view.string.utf16.count))
+    window.layoutIfNeeded()
+    field.alignMacEditor()
+    let line = cell.searchTextRect(forBounds: field.bounds)
+    let clip = view.superview!.frame
+    let room = view.textContainerInset.height
+    precondition(value.isEmpty ? room >= 5 : room == 0, "search hint room \(room) for '\(value)'")
+    precondition(abs(clip.midY - line.midY) <= 1 && clip.height >= line.height + 2 * room - 1)
+  }
+  precondition(window.makeFirstResponder(other))
+}
+checkSearchHint()

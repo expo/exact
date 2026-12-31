@@ -144,6 +144,7 @@ class MacPlaceholderLabel: NSTextField {
   _ attrs: inout [NSAttributedString.Key: Any], _ field: T, _ hint: NSFont?
 ) {}
 @inline(__always) private func hintLineHeight<T>(_ cell: T) -> CGFloat? { nil }
+@inline(__always) func alignSearchHint<T>(_ field: T) -> Bool { false }
 @inline(__always) private func hintOverhang<T>(_ field: T) -> Bool { false }
 
 struct MacPlaceholderCache: Equatable {
@@ -227,8 +228,11 @@ extension NSTextField {
   func alignMacEditor(fieldNarrowed: Bool = false) {
     // AppKit retains the clip installed at selection time across padding
     // changes. Resize it in place so marked text and selection stay intact.
-    guard let cell = cell as? MacInsetCell,
-      let clip = currentEditor()?.superview as? NSClipView, clip.superview === self
+    guard let cell = cell as? MacInsetCell else {
+      _ = alignSearchHint(self)
+      return
+    }
+    guard let clip = currentEditor()?.superview as? NSClipView, clip.superview === self
     else { return }
     let rect = cell.drawingRect(forBounds: bounds)
     let narrowed = fieldNarrowed || rect.width < clip.frame.width
@@ -275,7 +279,7 @@ extension SceneTextField: NSTextLayoutManagerDelegate {
 
 /// AppKit clips the editor of a field to the line of the field's font. Extend the clip where a glyph
 /// of another font, such as a Thai or Arabic mark, reaches past that line. The line stays in place.
-@MainActor private func showTallGlyphs(_ editor: NSTextView, in clip: NSClipView, _ line: NSRect) {
+@MainActor func showTallGlyphs(_ editor: NSTextView, in clip: NSClipView, _ line: NSRect) {
   let room = tallGlyphRoom(editor)
   let rect = line.insetBy(dx: 0, dy: -room)
   if editor.textContainerInset.height != room {
