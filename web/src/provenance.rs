@@ -520,10 +520,11 @@ pub(crate) fn selection_expression(
         projected.facts.app_module = page.facts.app_module.clone();
     }
     // Both plans start from the compiled plan's derives, and the page's own come after them. A
-    // selection can therefore call the page's function for a derive by the same id. The profile
-    // decides which arguments that function takes.
-    projected.facts.development = page.facts.development;
-    projected.facts.test_hooks = page.facts.test_hooks;
+    // selection can therefore call the page's function for a derive by the same id. These facts
+    // decide which arguments that function takes. The record evaluates conditions that the page
+    // skips, so its own text leaves `development` off and counts no list steps.
+    projected.facts.test_hooks = true;
+    projected.facts.joined = crate::routes::joined(page).into();
     projected
         .facts
         .derive_cache
@@ -589,7 +590,11 @@ pub(crate) fn selection_expression(
     selections.module = projected.facts.app_module;
     selections.transactional = projected.facts.transactional;
     selections.reached = projected.facts.reached;
-    let js = format!("JSON.stringify({{{}}})", rows.join(","));
+    let mut js = format!("JSON.stringify({{{}}})", rows.join(","));
     crate::derive::flush_pending_in_js(page, &derives, &js)?;
+    // Every derive that the record calls is defined by now, and one with a list needs the counter.
+    if crate::expr::Helper::ListSteps.needed(page) {
+        js = format!("$uncounted(()=>{js})");
+    }
     Ok(Some(js))
 }

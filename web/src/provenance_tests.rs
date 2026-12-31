@@ -331,7 +331,7 @@ component App:
     assert!(html.contains("function d1("), "{html}");
 }
 
-/// The row's derive reads no row, so only the development profile gives its function the rows.
+/// The row's derive reads no row, but on a development page its function still takes the rows.
 #[test]
 fn a_style_selection_gives_a_row_derive_the_arguments_of_its_function() {
     let (_temp, request) = fixture(
@@ -374,7 +374,7 @@ component Other:
     assert!(html.contains("winner:(d1(k,items)?0:1)"), "{html}");
 }
 
-/// Both styles give the same opacity, so only the selection filters a list.
+/// Both styles give the same opacity, so only the selection makes a range.
 #[test]
 fn a_page_defines_the_helpers_that_only_a_style_selection_calls() {
     let (_temp, request) = fixture(
@@ -389,14 +389,76 @@ component App:
   view:
     column:
       button "More" press=more
-      text count.toString() class=([1, 2, 3].filter(n => n > count).length > 1 ? On : Off)
+      text count.toString() class=(range(count).filter(n => n > 1).length > 1 ? On : Off)
 "#,
     );
     let result = build(&request);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-    assert!(html.contains("winner:(($each("), "{html}");
-    assert!(html.contains("const $each="), "{html}");
+    assert!(html.contains("winner:(($range("), "{html}");
+    assert!(html.contains("const $range="), "{html}");
+}
+
+/// A page never counts the steps of a condition that it skips, but the record evaluates it.
+#[test]
+fn a_style_selection_does_not_count_list_steps() {
+    let (_temp, request) = fixture(
+        r#"style Few:
+  opacity=0.3
+style Many:
+  opacity=0.6
+style Some:
+  opacity=0.9
+component App:
+  state count = 1
+  action more:
+    count = count + 1
+  view:
+    column:
+      button "More" press=more
+      text count.toString() class=(count < 9 ? Few : ([1, 2, 3].filter(n => n > count).length > 1 ? Many : Some))
+"#,
+    );
+    let result = build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    let selection = html.split("'data-selection':").nth(1).unwrap();
+    let (selection, binding) = selection.split_once("}})").unwrap();
+    assert!(selection.contains(".filter("), "{selection}");
+    assert!(!selection.contains("$each("), "{selection}");
+    assert!(binding.contains("$each("), "{html}");
+}
+
+/// The function of a row's derive counts its steps. The page skips this one, but the record reads it.
+#[test]
+fn a_style_selection_reads_list_derives_uncounted() {
+    let (_temp, request) = fixture(
+        r#"style Few:
+  opacity=0.3
+style Many:
+  opacity=0.6
+style Some:
+  opacity=0.9
+component App:
+  state count = 1
+  action more:
+    count = count + 1
+  view:
+    column:
+      button "More" press=more
+      for row in [10, 20] key=row:
+        let big = [1, 2, 3].filter(n => n > count + row).length
+        text `${row} ${count}` class=(count < 9 ? Few : (big > 1 ? Many : Some))
+"#,
+    );
+    let result = build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("value:(d0(k,v)>1)"), "{html}");
+    assert!(
+        html.contains("'data-selection':$uncounted(()=>JSON"),
+        "{html}"
+    );
 }
 
 #[test]
