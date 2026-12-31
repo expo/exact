@@ -923,6 +923,15 @@ test "drag the selection":
   tap "field" drag 180 0 from 2 16 mouse
   type "field" key "Backspace"
   expect text "echo" == "Empty"
+test "drag before focus":
+  tap "field" drag 180 0 from 2 16 mouse
+  type "field" key "Backspace"
+  expect text "echo" == "Empty"
+test "release after submit":
+  tap "field"
+  type "field" key "Enter" down
+  expect text "status" == "Closed"
+  type "field" key "Enter" up
 test "still open":
   tap "field"
   remember screenshot "blank" at 0 0 size 200 32 as blank
@@ -944,7 +953,7 @@ test "outside":
     );
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert!(
-        text.contains("4 tests, 2 failed")
+        text.contains("6 tests, 2 failed")
             && text.contains("still open")
             && text.contains("Keep the whole screenshot region")
             && !text.contains("unknown"),

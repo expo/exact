@@ -42,7 +42,7 @@ pub(super) unsafe fn keyboard(port: &super::Port, node: u32, code: isize) -> Req
         };
         #[cfg(feature = "forms")]
         if let Some(editor) = &port.children.forms {
-            if port.children.editor().is_some() {
+            if port.children.editor().is_some_and(|e| e.node == node) {
                 return match editor.type_text(port, node, text, append) {
                     Ok(true) => Request::Delivered,
                     _ => Request::Refused,
@@ -50,8 +50,9 @@ pub(super) unsafe fn keyboard(port: &super::Port, node: u32, code: isize) -> Req
             }
         }
         #[cfg(feature = "surfaces")]
-        return Request::Commit(node, text);
-        #[cfg(not(feature = "surfaces"))]
+        if !append {
+            return Request::Commit(node, text);
+        }
         return Request::Refused;
     }
     let down = code > 0;
@@ -73,16 +74,16 @@ pub(super) unsafe fn keyboard(port: &super::Port, node: u32, code: isize) -> Req
         #[cfg(not(feature = "forms"))]
         return Request::Refused;
     }
-    state[vk] = if down { 0x80 } else { 0 };
+    let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC_EX);
+    let (message, flags) = crate::authored::key_message(&mut state, vk as u16, down, scan);
     if SetKeyboardState(state.as_ptr()) == 0 {
         return Request::Refused;
     }
-    let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC_EX);
     let msg = MSG {
         hwnd,
-        message: if down { WM_KEYDOWN } else { WM_KEYUP },
+        message,
         wParam: vk,
-        lParam: crate::authored::key_flags(scan, down),
+        lParam: flags,
         ..Default::default()
     };
     #[cfg(feature = "fields")]
@@ -95,7 +96,12 @@ pub(super) unsafe fn keyboard(port: &super::Port, node: u32, code: isize) -> Req
     DispatchMessageW(&msg);
     // A field receives the translated character separately. Queue the receipt after its edit.
     let mut typed = MSG::default();
-    while PeekMessageW(&mut typed, hwnd, WM_CHAR, WM_DEADCHAR, PM_REMOVE) != 0 {
+    let (first, last) = if message == WM_SYSKEYDOWN {
+        (WM_SYSCHAR, WM_SYSDEADCHAR)
+    } else {
+        (WM_CHAR, WM_DEADCHAR)
+    };
+    while PeekMessageW(&mut typed, hwnd, first, last, PM_REMOVE) != 0 {
         if typed.message == WM_QUIT {
             PostQuitMessage(typed.wParam as i32);
             return Request::Refused;
@@ -167,8 +173,9 @@ pub(super) fn publish<C: crate::Sources>(
             "id": id,
             "node": place.node,
             "focused": host.focus() == Some(place.node),
-            "disabled": flags & exact_scene::flag::DISABLED != 0,
+            "disabled": crate::authored::disabled(host, place.node),
             "editable": editable,
+            "canvas": kind == Some(Kind::Canvas),
             "point": [bounds.x + bounds.w / 2, bounds.y + bounds.h / 2],
             "text": crate::tree::visible_text(host.snapshot(), place.node),
             "boxes": [[edges(place.rect), edges(shown)]],

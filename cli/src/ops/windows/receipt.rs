@@ -18,6 +18,7 @@ pub(super) struct Target {
     pub focused: bool,
     pub disabled: bool,
     pub editable: bool,
+    canvas: bool,
     point: (i32, i32),
     pub text: String,
     /// The box of each fragment, and the part of it that the page shows.
@@ -81,12 +82,16 @@ pub(super) fn ready(
     tapped: bool,
 ) -> Result<bool, String> {
     let t = target(&frame.targets, id)?;
-    if let WindowsInput::Drag(Step::Drag {
-        to: Some((name, offset)),
-        ..
-    }) = input
-    {
-        place(frame, name, *offset)?;
+    if let WindowsInput::Drag(Step::Drag { from, to, .. }) = input {
+        place(frame, id, *from)?;
+        if let Some((name, offset)) = to {
+            place(frame, name, *offset)?;
+        }
+    }
+    if t.canvas && matches!(input, WindowsInput::Type(_, true)) {
+        return Err(format!(
+            "Omit `append` for {id:?}. A canvas receives text at its cursor."
+        ));
     }
     let edit = matches!(input, WindowsInput::Type(..));
     let key = matches!(input, WindowsInput::Key { phase, .. } if *phase != Some("up"));
@@ -126,7 +131,9 @@ fn place(frame: &Frame, id: &str, at: Option<Point>) -> Result<Point, String> {
         return Ok((x.into(), y.into()));
     };
     let target = target(&frame.targets, id)?;
-    let ([left, top, ..], [l, t, r, b]) = target.boxes[0];
+    let Some(&([left, top, ..], [l, t, r, b])) = target.boxes.first() else {
+        return Err(format!("No visible box for {id:?}."));
+    };
     let (x, y) = (x + f64::from(left), y + f64::from(top));
     if !(f64::from(l)..f64::from(r)).contains(&x) || !(f64::from(t)..f64::from(b)).contains(&y) {
         return Err(format!("Choose a visible point inside {id:?}."));
@@ -378,7 +385,7 @@ mod tests {
             "window": 1, "delivered": 0, "hold": 2, "keyboard": 4, "held": null, "version": 3, "bitmap": true,
             "scale": [1.0, 1.0],
             "targets": [{
-                "id": "meter", "node": 42, "focused": true, "disabled": false, "editable": true, "point": [184, 64], "text": "",
+                "id": "meter", "node": 42, "focused": true, "disabled": false, "editable": true, "canvas": true, "point": [184, 64], "text": "",
                 "boxes": [[[24, 40, 344, 88], [24, 40, 344, 88]]],
             }],
             "passwords": [],
@@ -396,6 +403,7 @@ mod tests {
             focused: false,
             disabled: false,
             editable: false,
+            canvas: false,
             point: (x, y),
             text: String::new(),
             boxes: Vec::new(),
@@ -421,6 +429,11 @@ mod tests {
         assert_eq!(ready(&unfocused, "meter", &type_text, false), Ok(true));
         assert!(ready(&unfocused, "meter", &type_text, true).is_err());
         assert!(ready(&unfocused, "meter", &key, false).is_err());
+        assert!(
+            ready(&unfocused, "meter", &WindowsInput::Type("ink", true), false)
+                .unwrap_err()
+                .contains("append")
+        );
         for (name, value) in [("disabled", true), ("editable", false)] {
             let refused = frame(|f| f["targets"][0][name] = value.into());
             assert!(ready(&refused, "meter", &type_text, false).is_err());
@@ -431,7 +444,7 @@ mod tests {
     fn a_drag_waits_until_both_ends_are_visible_in_one_frame() {
         let file = contract_syntax::parse(
             r#"test "drop":
-  tap "meter" drag to "bin"
+  tap "meter" drag to "bin" from 12 16
 "#,
         )
         .unwrap();
@@ -445,6 +458,14 @@ mod tests {
         bin.node += 1;
         bin.point = (80, 96);
         shown.targets.push(bin);
+        let boxes = std::mem::take(&mut shown.targets[0].boxes);
+        assert!(ready(&shown, "meter", &drag, false).is_err());
+        shown.targets[0].boxes = boxes;
+        shown.targets[0].boxes[0].1[0] = 37;
+        assert!(ready(&shown, "meter", &drag, false)
+            .unwrap_err()
+            .contains("meter"));
+        shown.targets[0].boxes[0].1[0] = 36;
         assert_eq!(ready(&shown, "meter", &drag, false), Ok(false));
         let mut events = Vec::new();
         assert!(drive(&shown, "meter", drag, |event| {

@@ -27,6 +27,10 @@ pub(super) fn observe<C: Sources>(
     }
 }
 
+pub(super) fn disabled<C: Sources>(host: &crate::Host<C>, node: u32) -> bool {
+    !host.usable(node)
+}
+
 pub(super) fn editable(kind: Option<Kind>, flags: u32, meta: Option<&TerminalNodeMeta>) -> bool {
     let prefs = meta.and_then(|m| m.preferences.as_ref());
     match kind {
@@ -44,6 +48,34 @@ pub(super) fn key_flags(scan: u32, down: bool) -> isize {
     let extended = u32::from(scan >> 8 == 0xe0);
     let flags = if down { 0 } else { 3 << 30 };
     (1 | (scan & 255) << 16 | extended << 24 | flags) as isize
+}
+
+/// The layout reads generic modifiers. A control can also ask which side is down.
+pub(super) fn key_message(state: &mut [u8; 256], vk: u16, down: bool, scan: u32) -> (u32, isize) {
+    use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+    let value = if down { 0x80 } else { 0 };
+    state[usize::from(vk)] = value;
+    let left = match vk {
+        VK_SHIFT => Some(VK_LSHIFT),
+        VK_CONTROL => Some(VK_LCONTROL),
+        VK_MENU => Some(VK_LMENU),
+        _ => None,
+    };
+    if let Some(key) = left {
+        state[usize::from(key)] = value;
+    }
+    let held = |key: u16| state[usize::from(key)] & 0x80 != 0;
+    let alt = (vk == VK_MENU || held(VK_MENU)) && !held(VK_CONTROL);
+    let message = match (alt || vk == VK_F10, down) {
+        (true, true) => WM_SYSKEYDOWN,
+        (true, false) => WM_SYSKEYUP,
+        (false, true) => WM_KEYDOWN,
+        (false, false) => WM_KEYUP,
+    };
+    (
+        message,
+        key_flags(scan, down) | (isize::from(alt && held(VK_MENU)) << 29),
+    )
 }
 
 #[cfg(all(test, feature = "pointers"))]
@@ -74,6 +106,37 @@ mod tests {
         page.view.publish(true, true, true);
         assert_eq!(observe(&page, &release, count, &mut dragging), None);
         assert_eq!(observe(&page, &press, Some(0), &mut dragging), None);
+    }
+
+    #[test]
+    fn an_inert_button_is_disabled_and_a_modal_hides_the_page_targets() {
+        let plan = contract::compile(
+            r#"component App:
+  view:
+    column:
+      button "Open" commandfor="edit" command="show-modal" testId="open" width=100 height=30
+      column inert=true:
+        button "Behind" testId="behind" width=100 height=30
+      dialog id="edit" aria-label="Edit":
+        button "Close" commandfor="edit" command="close" testId="close"
+"#,
+        )
+        .unwrap();
+        let mut page = Display::boot(plan, (300, 200), 96).unwrap();
+        page.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
+        let open = page.host.find("open").unwrap();
+        let behind = page.host.find("behind").unwrap();
+        let shown = page.host.presented().unwrap();
+        assert!(shown.places.iter().any(|p| p.node == behind));
+        assert!(disabled(&page.host, behind));
+        assert!(!disabled(&page.host, open));
+        for input in [Input::Down(5, 5), Input::Up(5, 5)] {
+            page.dispatch(input, |frame, _| Ok(frame)).unwrap();
+        }
+        let shown = page.host.presented().unwrap();
+        assert!(shown.card.is_some());
+        assert!(!shown.places.iter().any(|p| p.node == open));
+        assert!(!disabled(&page.host, page.host.find("close").unwrap()));
     }
 
     #[cfg(feature = "forms")]
@@ -127,6 +190,36 @@ mod tests {
             assert_eq!(active.face.field.node, node);
             assert_eq!(active.face.read_only, !writable);
         }
+    }
+
+    #[test]
+    fn alt_chords_use_system_messages_and_control_alt_types() {
+        use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+        let mut state = [0; 256];
+        for (key, left) in [
+            (VK_SHIFT, VK_LSHIFT),
+            (VK_CONTROL, VK_LCONTROL),
+            (VK_MENU, VK_LMENU),
+        ] {
+            for down in [true, false] {
+                key_message(&mut state, key, down, 0);
+                assert_eq!(state[usize::from(left)] != 0, down);
+            }
+        }
+        let mut send = |vk, down| key_message(&mut state, vk, down, 0);
+        assert_eq!(send(VK_MENU, true).0, WM_SYSKEYDOWN);
+        for key in [VK_A, VK_LEFT, VK_RETURN] {
+            let (message, flags) = send(key, true);
+            assert_eq!(message, WM_SYSKEYDOWN);
+            assert_ne!(flags & (1 << 29), 0);
+            assert_eq!(send(key, false).0, WM_SYSKEYUP);
+        }
+        assert_eq!(send(VK_MENU, false).0, WM_SYSKEYUP);
+        assert_eq!(send(VK_F10, true), (WM_SYSKEYDOWN, 1));
+        assert_eq!(send(VK_F10, false).0, WM_SYSKEYUP);
+        assert_eq!(send(VK_CONTROL, true).0, WM_KEYDOWN);
+        assert_eq!(send(VK_MENU, true).0, WM_KEYDOWN);
+        assert_eq!(send(VK_A, true), (WM_KEYDOWN, 1));
     }
 
     #[cfg(feature = "surfaces")]

@@ -34,6 +34,8 @@ struct Window {
     process: PROCESS_INFORMATION,
     data: tempfile::TempDir,
     delivered: usize,
+    /// A key can outlive the element that took its press.
+    pressed: std::collections::BTreeMap<u16, (String, u32)>,
     /// How many times the driver asked for a still window.
     holds: usize,
 }
@@ -97,6 +99,7 @@ impl Window {
                 process: Default::default(),
                 data,
                 delivered: 0,
+                pressed: Default::default(),
                 holds: 0,
             };
             let startup = STARTUPINFOW {
@@ -215,6 +218,18 @@ impl Window {
         })
     }
 
+    fn transition(
+        &mut self,
+        window: usize,
+        message: u32,
+        w: usize,
+        l: isize,
+    ) -> Result<(), Problem> {
+        self.post(window, message, w, l)?;
+        self.delivered += 1;
+        self.wait(|_| Ok(()))
+    }
+
     /// Read the crop while the window presents nothing. None if the page changed meanwhile.
     fn still(&self, seen: &Frame, id: &str, rect: [u32; 4]) -> Result<Option<Shot>, Problem> {
         let request = self.holds;
@@ -296,6 +311,26 @@ fn picture(hwnd: HWND, crop: Crop) -> Result<Shot, Problem> {
 impl WindowsTestHost for Window {
     fn input(&mut self, id: &str, input: WindowsInput<'_>) -> Result<(), Problem> {
         use receipt::Event;
+        if let WindowsInput::Key {
+            code,
+            phase: Some("up"),
+            ..
+        } = input
+        {
+            if let Some(&(_, node)) = self.pressed.get(&code).filter(|(name, _)| name == id) {
+                let (window, keyboard) = self.wait(|frame| Ok((frame.window, frame.keyboard)))?;
+                self.transition(window, keyboard, node as usize, -(code as isize))?;
+                self.pressed.remove(&code);
+                return Ok(());
+            }
+        }
+        let hold_key = matches!(
+            input,
+            WindowsInput::Key {
+                phase: Some("down"),
+                ..
+            }
+        );
         let read = |frame: &Frame, tapped| {
             let tap = receipt::ready(frame, id, &input, tapped)?;
             Ok((frame.clone(), tap))
@@ -315,11 +350,16 @@ impl WindowsTestHost for Window {
                     fs::write(self.data.path().join("edit"), data).map_err(|e| e.to_string())?;
                     (frame.keyboard, node as usize, 0)
                 }
-                Event::Key(node, code) => (frame.keyboard, node as usize, code),
+                Event::Key(node, code) => {
+                    if hold_key {
+                        self.pressed.insert(code as u16, (id.into(), node));
+                    } else if code < 0 {
+                        self.pressed.remove(&(-code as u16));
+                    }
+                    (frame.keyboard, node as usize, code)
+                }
             };
-            self.post(frame.window, message, w, l)?;
-            self.delivered += 1;
-            self.wait(|_| Ok(()))
+            self.transition(frame.window, message, w, l)
         })
     }
 

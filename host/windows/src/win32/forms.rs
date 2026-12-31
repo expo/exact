@@ -257,6 +257,17 @@ impl Editor {
         w: usize,
         l: isize,
     ) -> Option<Result<()>> {
+        // Posted messages leave the physical mouse alone. An editor installed after
+        // the press consults this thread's button state before replaying it.
+        if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP) {
+            let mut state = [0; 256];
+            if let Err(error) = GetKeyboardState(&mut state).and_then(|()| {
+                state[usize::from(VK_LBUTTON.0)] = if msg == WM_LBUTTONDOWN { 0x80 } else { 0 };
+                SetKeyboardState(&state)
+            }) {
+                return Some(Err(error));
+            }
+        }
         let open = self.current()?;
         let at = (l as i16 as i32, (l >> 16) as i16 as i32);
         let hwnd = open.control.hwnd;
