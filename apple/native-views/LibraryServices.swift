@@ -197,7 +197,7 @@ final class MainClosureBox: @unchecked Sendable {
   }
 }
 
-#if canImport(UIKit)
+#if os(iOS)
   @MainActor
   private func nearestViewController(from view: UIView) -> UIViewController? {
     var responder: UIResponder? = view
@@ -511,7 +511,7 @@ public final class ExactLibraryServicesHost: @unchecked Sendable {
         return
       }
       MainActor.assumeIsolated {
-        #if canImport(UIKit)
+        #if os(iOS)
           let (scene, window, vc) = resolveIosHandles(presenter: self.presenter)
           withExtendedLifetime((scene, window, vc)) {
             let h0 = scene.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) }

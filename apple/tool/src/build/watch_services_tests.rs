@@ -254,7 +254,8 @@ impl WatchSvcApp {
         task.end();
         let ev1 = timeout(Duration::from_secs(2), stream.next()).await.ok().flatten();
         let ev2 = timeout(Duration::from_secs(2), stream.next()).await.ok().flatten();
-        Ok(format!("LIFE:{st}:{task_ok}:{ev1:?}:{ev2:?}"))
+        let ev3 = timeout(Duration::from_secs(2), stream.next()).await.ok().flatten();
+        Ok(format!("LIFE:{st}:{task_ok}:{ev1:?}:{ev2:?}:{ev3:?}"))
     }
 
     async fn run_secrets(&self) -> Result<String, Error> {
@@ -288,13 +289,28 @@ impl WatchSvcApp {
         let rd = files::private::read_string("notes/hello.txt").await?.unwrap_or_default();
         let list = files::private::list("notes").await?.join(",");
         files::private::remove("notes/hello.txt").await?;
-        let mut watcher = files::watch(&dirs.data, false).await?;
-        let marker = dirs.data.join("watch-ev.txt");
-        let marker_w = marker.clone();
-        blocking(move || std::fs::write(&marker_w, b"ping")).await
-            .map_err(|e| Error::code("E_THREAD", e.to_string()))?
-            .map_err(|e| Error::code("E_IO", e.to_string()))?;
-        let watched = timeout(Duration::from_secs(3), watcher.next()).await.ok().flatten().is_some();
+        let mut watcher = files::watch(&dirs.data, true).await?;
+        let nested_dir = dirs.data.join("sub-b20");
+        let nested_file = nested_dir.join("watch-ev.txt");
+        blocking(move || {
+            std::fs::create_dir_all(&nested_dir)?;
+            std::thread::sleep(Duration::from_millis(80));
+            std::fs::write(&nested_file, b"ping")
+        })
+        .await
+        .map_err(|e| Error::code("E_THREAD", e.to_string()))?
+        .map_err(|e| Error::code("E_IO", e.to_string()))?;
+        let mut saw_nested = false;
+        for _ in 0..8 {
+            let Some(ev) = timeout(Duration::from_secs(2), watcher.next()).await.ok().flatten() else {
+                break;
+            };
+            if ev.path.to_string_lossy().contains("sub-b20") {
+                saw_nested = true;
+                break;
+            }
+        }
+        let watched = saw_nested;
         let pick_unsup = matches!(files::pick(&files::PickOptions::default()).await, Err(e) if e.code == "E_UNSUPPORTED");
         Ok(format!("FILES:asset={asset}:rd={rd}:list={list}:watch={watched}:pick_unsup={pick_unsup}"))
     }
@@ -867,18 +883,23 @@ final class ProbeDelegate: ExactWatchServicesDelegate, @unchecked Sendable {{
       frame = next
       try await ackAll()
     }}
-    // Drive real WKApplicationDelegate lifecycle transitions (background -> foreground).
+    // Drive real WKApplicationDelegate lifecycle transitions including duplicate FOREGROUND
+    // (willEnterForeground + didBecomeActive) followed by Background (B.8).
     Task {{
       try? await Task.sleep(nanoseconds: 150_000_000)
       probeDel.host?.deliverLifeEvent(2, taskId: 0)
       try? await Task.sleep(nanoseconds: 50_000_000)
       probeDel.host?.deliverLifeEvent(1, taskId: 0)
+      try? await Task.sleep(nanoseconds: 30_000_000)
+      probeDel.host?.deliverLifeEvent(1, taskId: 0)
+      try? await Task.sleep(nanoseconds: 50_000_000)
+      probeDel.host?.deliverLifeEvent(2, taskId: 0)
     }}
     var iter = stream.makeAsyncIterator()
     for _ in 0..<80 {{
       let texts = frame.items.map(\.title)
       let hasT = texts.contains {{ $0.hasPrefix("TIMERS:true:true:true:true") }}
-      let hasL = texts.contains {{ $0.hasPrefix("LIFE:fg:true:") && $0.contains("Background") && $0.contains("Foreground") }}
+      let hasL = texts.contains {{ $0 == "LIFE:fg:true:Some(Background):Some(Foreground):Some(Background)" }}
       let hasS = texts.contains {{ $0 == "SECRETS:big=73728:gone=true:denied=true:pub=65:sig=true:ecdh=true:kgone=true" }}
       let hasF = texts.contains {{ $0 == "FILES:asset=watch-asset-ok:rd=watch-files:list=hello.txt:watch=true:pick_unsup=true" }}
       let hasB = texts.contains {{ $0 == "BG:system-relaunch" }}
