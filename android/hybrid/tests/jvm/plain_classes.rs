@@ -71,6 +71,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
         "PageKeyframesStubKt.class",
+        "PointerFactsStubKt.class",
         "PointerInputStubKt.class",
         "NativeSlotsStubKt.class",
         "SlottedChildStub.class",
@@ -251,6 +252,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
                 "\0\u{1e}exact/android/FocusPairsStubKt",
                 "\0\u{1e}exact/android/KeySurfaceStubKt",
                 "\0\u{1e}exact/android/EventFactsStubKt",
+                "\0\u{20}exact/android/PointerFactsStubKt",
                 // An inlined call leaves its name inside a longer one.
                 "\0\u{b}takePalette",
                 "\0\u{b}bootSession",

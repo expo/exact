@@ -44,7 +44,7 @@ pub use exact_uniform_text::{Face, GlyphKey};
 pub use gradient::{Gradient, Ramp};
 pub use letter::{Letter, LetterKey};
 pub use lines::Lines;
-pub use links::mark_links;
+pub use links::{link_bytes, mark_links};
 pub use looks::{Change, Live, Look, Other, State, To, hovered};
 pub use lower::{
     Apart, Corners, Fade, Glyph, Group, Image, Item, Lack, Outlined, Page, Posed, Quad, Scheme,

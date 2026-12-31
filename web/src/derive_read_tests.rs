@@ -375,3 +375,249 @@ if (read() !== 6 || reads !== 3) throw Error("stale " + reads);
     );
     crate::tests::run_js(&script);
 }
+
+#[test]
+fn changing_one_price_updates_only_the_rows_that_read_it() {
+    let compiled = contract::compile(
+        r#"component App:
+  state prices = [1, 2, 3]
+  view:
+    column:
+      for product, i in [4, 5, 6] key=product:
+        let prior = prices.at(i - 1) ?? 0
+        let spread = (prices.at(i + 1) ?? 0) - prior
+        text spread.toString()
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    let arm = plan.derives[0].owner;
+    let mut scope = Scope::at_arm(&plan, arm);
+    scope.flat = true;
+    let (codes, _) = crate::bindings::codes(&plan, None, arm);
+    let row = crate::bindings::inputs(&plan, codes, &scope).unwrap();
+    assert_eq!(row, ["s0?.at(items[1]+1)", "s0?.at(items[1]-1)"]);
+    plan.facts.development = true;
+    plan.facts.derive_cache.set(true);
+    define(&plan, 1).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const $work={{derives:{{}}}};
+let s0=[1,2,3];
+function check(i,want) {{
+    if(d1('item',[4,i])!==want)throw Error('stale spread');
+}}
+check(0,-1);
+s0=[7,2,3];
+check(0,-1);
+s0=[7,2,4];
+check(0,-2);
+check(2,-2);
+s0=[7,2,4,9];
+check(2,7);
+if($work.derives[1]!==4)throw Error('compared an unused price');
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}
+
+#[test]
+fn a_shared_body_reads_the_list_at_each_of_its_own_rows() {
+    let compiled = contract::compile(
+        r#"component App:
+  state prices = [1, 2, 3]
+  view:
+    column:
+      for outer, i in [4, 5] key=outer:
+        let left = prices.at(i + 1) ?? 0
+        text left.toString()
+        for inner, j in [6, 7] key=inner:
+          let right = prices.at(j + 1) ?? 0
+          text right.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    let inner = plan.derives[1].owner;
+    let mut scope = Scope::at_arm(&plan, inner);
+    scope.flat = true;
+    // Both bodies count from the row that declares them. The inner row reads each at its own depth.
+    let codes = [0, 1].map(|id| {
+        let read = |c: &Code| {
+            instructions(plan.code(*c))
+                .any(|i| i.is_ok_and(|i| i.op == Opcode::LoadDerive && i.args[0] == id))
+        };
+        let mut all = crate::bindings::codes(&plan, None, plan.derives[id as usize].owner).0;
+        all.retain(read);
+        all[0]
+    });
+    let row = crate::bindings::inputs(&plan, codes.to_vec(), &scope).unwrap();
+    assert_eq!(row, ["s0?.at(items[1]+1)", "s0?.at(items[3]+1)"]);
+}
+
+#[test]
+fn nested_rows_read_scalar_fields_from_the_parent_frame() {
+    let compiled = contract::compile(
+        r#"type Group = { title: string, enabled: bool }
+component App:
+  state groups = [Group(title="Fruit", enabled=true)]
+  view:
+    column:
+      for group in groups key=group.title:
+        let title = group.title
+        let enabled = group.enabled
+        if group.title != "":
+          for item in ["a","b"] key=item:
+            let label = enabled ? title : item
+            text label
+"#,
+    )
+    .unwrap();
+    for indexed in [false, true] {
+        let plan = Plan::new(&compiled);
+        plan.facts.joined.set(true).unwrap();
+        plan.facts.indexed.set(indexed).unwrap();
+        plan.facts.derive_cache.set(true);
+        let scope = Scope::at_arm(&plan, plan.derives[2].owner);
+        let title = call(&plan, 0, &scope).unwrap();
+        let enabled = call(&plan, 1, &scope).unwrap();
+        let offset = if indexed { 2 } else { 1 };
+        assert_eq!(title, format!("items[{offset}][0]"));
+        assert_eq!(enabled, format!("items[{offset}][1]"));
+        let label = call(&plan, 2, &scope).unwrap();
+        crate::tests::run_js(&format!(
+            r#"{}{}
+function read(row) {{
+    const k = 'row', items = ['a',{}row];
+    return {label};
+}}
+if (read(['Fruit', true]) !== 'Fruit' || read(['Veg', true]) !== 'Veg'
+    || read(['Veg', false]) !== 'a') throw Error('stale field');
+"#,
+            runtime(false, false, false),
+            prelude(&plan),
+            if indexed { "0," } else { "" },
+        ));
+    }
+}
+
+#[test]
+fn a_nested_row_reads_only_the_rows_its_label_names() {
+    let compiled = contract::compile(
+        r#"type Group = { title: string, notes: string[] }
+component App:
+  state groups = [Group(title="Fruit", notes=["ripe"])]
+  view:
+    column:
+      for group in groups key=group.title:
+        match first(group.notes):
+          some(note):
+            let caption = `${note}: ${group.title}`
+            text caption
+          none:
+            text "None"
+        for item in ["a"] key=item:
+          let label = `${group.title}!`
+          text label
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    define(&plan, 0).unwrap();
+    define(&plan, 1).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+for(const title of ['Fruit','Veg']) {{
+    const inner=[,[title]];
+    Object.defineProperty(inner,0,{{get(){{throw Error('read an unused row');}}}});
+    if(d1('k',inner)!==title+'!')throw Error('stale label');
+    for(const note of ['ripe','new'])
+        if(d0('k',[note,[title]])!==note+': '+title)throw Error('stale caption');
+}}
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}
+
+#[test]
+fn rows_test_a_short_text_without_a_cache_entry() {
+    let compiled = contract::compile(
+        r#"type Product = { code: string, label: string, hidden: bool }
+component App:
+  state products = [Product(code="P", label="Apple", hidden=false)]
+  view:
+    column:
+      for p in products key=p.code:
+        let code = p.code
+        let width = code.startsWith("P") ? 32 : 16
+        let fresh = !p.hidden && p.label.endsWith("le")
+        let chosen = p.label.startsWith(p.hidden ? p.code : "A")
+        text `${width} ${fresh} ${chosen}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    for id in 0..4 {
+        define(&plan, id).unwrap();
+    }
+    crate::tests::run_js(&format!(
+        r#"{}{}
+function check(row, width, fresh, chosen) {{
+    if(d1('p',[row])!==width||d2('p',[row])!==fresh)throw Error('wrong text');
+    if(deriveCache.size)throw Error('cached a short test');
+    // The prefix can be the whole code, so its length has no bound.
+    if(d3('p',[row])!==chosen||deriveCache.size!==1)throw Error('compared an unbounded text');
+    deriveCache.clear();
+}}
+check(['P','Apple',false],32,true,true);
+check(['C','Berry',true],16,false,false);
+check(['','',false],16,false,false);
+check(['P','\u05d0le',false],32,true,false);
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}
+
+#[test]
+fn rows_compare_a_short_tag_without_a_cache_entry() {
+    let long = "x".repeat(33);
+    let compiled = contract::compile(&format!(
+        r#"type Product = {{ code: string, count: number }}
+component App:
+  state products = [Product(code="Sale", count=2)]
+  view:
+    column:
+      for p in products key=p.code:
+        let standard = p.code != "Sale" && p.count > 1
+        let long = p.code == "{long}"
+        let pair = p.code == (p.count > 1 ? p.code : "Sale")
+        text `${{standard}} ${{long}} ${{pair}}`
+"#
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    for id in 0..3 {
+        define(&plan, id).unwrap();
+    }
+    assert!(emit_definitions(&plan).contains("derived('d|1|"));
+    crate::tests::run_js(&format!(
+        r#"{}{}
+if(d0('p',[['Sale',2]])||!d0('p',[['New',2]])||d0('p',[['New',1]]))throw Error('wrong tag');
+if(deriveCache.size)throw Error('cached a short comparison');
+if(!d2('p',[['New',2]])||d2('p',[['New',1]])||deriveCache.size!==1)throw Error('unbounded text');
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}

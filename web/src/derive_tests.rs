@@ -180,13 +180,15 @@ fn only_arguments_independent_of_the_row_share_a_cache_entry() {
 component App:
   resource labels = read(part) for part in ["a", "b"] key=part as shape string
   state prefix = "new"
+  state fresh = "new"
+  state one = "a"
   action change:
     prefix = "used"
   view:
     column:
       button("Change", press=change)
       for item in ["a", "b"] key=item:
-        Entry(title=(prefix=="new" ? "n" : "u"), code=(item=="a" ? "1" : "2"), busy=(pending(labels) && prefix == "used"))
+        Entry(title=(prefix==fresh ? "n" : "u"), code=(item==one ? "1" : "2"), busy=(pending(labels) && prefix == "used"))
 component Entry(title: string, code: string, busy: bool):
   view:
     Label(title=title, code=code, busy=busy)
@@ -206,6 +208,7 @@ component Label(title: string, code: string, busy: bool):
     let script = format!(
         r#"{}{}
 let s0="new";
+const s1="new",s2="a";
 const resources=[{{pending:true}}];
 function read(k){{const items=[k];return {title}+{code};}}
 if(read('a')!=='n1'||read('b')!=='n2')throw Error('initial');
@@ -1252,7 +1255,6 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
             id,
             DeriveEntry::Structured(std::sync::Arc::new(StructuredDerive {
                 params: "items".into(),
-                joined_frames: true,
                 owned: true,
                 direct: false,
                 unsettled: false,
@@ -1261,8 +1263,8 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
                 development: true,
                 check_fn: Some("check"),
                 label: format!("\"field#{id}\"").into(),
-                deps_template: "[v,\x010\x01,\x001\x00]".into(),
-                body_template: "\x000\x00(k)+v+\x010\x01".into(),
+                deps_template: "[items[0],\x010\x01,\x001\x00]".into(),
+                body_template: "\x000\x00(k)+items[0]+\x010\x01".into(),
                 // The second column mixes a tabled function with a named one.
                 callees: Box::new([id + 20, if id == 0 { 1 } else { 20 }]),
                 route_slots: Box::new([id as usize]),

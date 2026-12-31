@@ -80,24 +80,43 @@ fn unused_tab(plan: &Plan, scope: &Scope, visit: RegionsId) -> bool {
         && !plan.derives.iter().any(|derive| inherited(derive.owner))
 }
 
-fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, u64)> {
+fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, Option<u64>)> {
     use exact_plan::{Opcode, TypeKind};
-    let subject = plan.region(row).subject;
-    let (base, offset) = match crate::plan::direct(plan, subject) {
-        Some(op) if op.op == Opcode::LoadDerive => {
-            let d = &plan.derives[op.args[0] as usize];
-            (d.body, scope.owner(plan, d.owner).ok()?.shift())
-        }
-        _ => (subject, 0),
-    };
+    // Follow aliases of the list or a containing record. A declaration
+    // addresses the rows in its own scope, even across intervening loops.
+    let mut base = plan.region(row).subject;
+    let mut offset = 0;
+    // When an alias names the whole group, the last field taken from it holds the rows.
+    let mut chosen = None;
+    for _ in 0..plan.derives.len() {
+        let load = crate::plan::direct(plan, base).or_else(|| {
+            let [load, field] = crate::plan::pair(plan, base)?;
+            (field.op == Opcode::Field).then(|| {
+                chosen = Some(field.args[0]);
+                load
+            })
+        });
+        let Some(op) = load.filter(|op| op.op == Opcode::LoadDerive) else {
+            break;
+        };
+        let d = &plan.derives[op.args[0] as usize];
+        base = d.body;
+        offset = scope.owner_offset(plan, d.owner).ok()?;
+    }
     // The full group is still available to the list expression, including any filter or slice.
     let mut ops = exact_plan::bytecode::instructions(plan.code(base));
     let load = ops.next()?.ok()?;
-    let field = ops.next()?.ok()?;
-    if load.op != Opcode::LoadItem || field.op != Opcode::Field {
+    if load.op != Opcode::LoadItem {
         return None;
     }
     let depth = load.args[0] + u64::from(offset);
+    let field = ops.next()?.ok()?;
+    if field.op == Opcode::Return {
+        return Some((depth, chosen));
+    }
+    if field.op != Opcode::Field {
+        return None;
+    }
     // A longer expression can also start with a scalar field, such as the count of a range.
     if ops.next()?.ok()?.op != Opcode::Return {
         let item = plan.item_type(scope.frame_region(depth)?)?;
@@ -106,7 +125,7 @@ fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, u64)>
             return None;
         }
     }
-    Some((depth, field.args[0]))
+    Some((depth, Some(field.args[0])))
 }
 
 fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {
@@ -115,7 +134,7 @@ fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {
     let used = |group, field| {
         reads
             .get(&(group, row))
-            .is_some_and(|fields| fields.contains(&Some(field)))
+            .is_some_and(|fields| fields.contains(&field))
     };
     if let Some((depth, field)) = group_field(plan, scope, row) {
         return (!used(scope.frame_region(depth)?, field)).then_some(depth);
@@ -143,7 +162,7 @@ fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {
     let mut has_list = false;
     for (i, field) in item.fields.iter().enumerate() {
         if plan.type_(plan.field(field).ty).kind == TypeKind::List {
-            if used(group, i as u64) {
+            if used(group, Some(i as u64)) {
                 return None;
             }
             has_list = true;
@@ -165,9 +184,30 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
     {
         return None;
     }
-    let value = match plan.facts.outer_item_reads.borrow().get(&(group, row)) {
+    let reads = plan.facts.outer_item_reads.borrow();
+    let fields = reads.get(&(group, row));
+    if !scope.uses_route_frames(plan) {
+        // A standalone list passes its enclosing rows by name. Keep the
+        // positions of indices and other rows when this group goes unread.
+        if fields.is_some() {
+            return None;
+        }
+        let name = scope.item(plan, depth)?;
+        let mut env = environment(plan, scope);
+        *env.iter_mut().find(|v| **v == name)? = "undefined".into();
+        return Some(match env.as_slice() {
+            [one] => format!(",{one}"),
+            _ => format!(",[{}]", env.join(",")),
+        });
+    }
+    let value = match fields {
         None => "undefined".into(),
         Some(fields) if fields.contains(&None) => return None,
+        // Every child compares this record. Omit trailing unread fields
+        // when the fields it needs already occupy the first positions.
+        Some(fields) if (0..).zip(fields).all(|(i, &field)| field == Some(i)) => {
+            format!("v.slice(0,{})", fields.len())
+        }
         Some(fields) => {
             let used = fields
                 .iter()
@@ -311,7 +351,12 @@ pub(super) fn emit(
                     ",[],",
                 )
                 .into()
-            } else if joined && scope.flat && lazy.is_none() {
+            } else if lazy.is_none()
+                && (joined
+                    || compact
+                        && scope.component_def.is_none()
+                        && crate::viewport_list::retained(plan, id))
+            {
                 group_inputs(plan, scope, row).unwrap_or_else(|| capture(plan, scope))
             } else {
                 capture(plan, scope)
@@ -525,8 +570,6 @@ pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Censu
 /// A region whose rows are ready to lower: what its arms and the row around them share.
 struct Region {
     id: usize,
-    /// The arm that this route shows.
-    selected: Option<usize>,
     subject: String,
     /// The names of the row and of its index.
     item: String,
@@ -565,8 +608,8 @@ pub(super) fn regions(
         };
         let listed = plan.regions[id].arms;
         let mut arms = Arms::with_capacity(listed.len as usize);
-        for (n, arm) in listed.iter().enumerate() {
-            if enter_arm(view, census, &region, n, arm, &mut arms) {
+        for arm in listed.iter() {
+            if enter_arm(view, census, &region, arm, &mut arms) {
                 let (body, inner) = arms.last_mut().expect("the entered arm");
                 *body = Some(super::nested(plan, None, Some(arm), census, inner, split)?);
             }
@@ -676,7 +719,6 @@ fn enter(
     }
     Ok(Entered::Region(Box::new(Region {
         id,
-        selected,
         subject,
         item,
         index,
@@ -693,14 +735,11 @@ fn enter_arm(
     view: super::View<'_>,
     census: &mut Census,
     region: &Region,
-    n: usize,
     arm: ArmsId,
     arms: &mut Arms,
 ) -> bool {
     let super::View { plan, scope, .. } = view;
-    if !plan.baked_arm(arm)
-        || crate::bindings::dead_length_arms(plan).contains(&arm)
-        || region.selected.is_some_and(|selected| selected != n)
+    if !crate::regions::included(plan, None, Some(arm))
         || census.literal_regions && plan.empty_arm(arm)
     {
         let empty = (!census.literal_regions).then(|| "[]".to_owned());
@@ -746,7 +785,6 @@ fn leave(
         reader,
         joined,
         inputs,
-        ..
     } = region;
     let (id, reader, joined) = (*id, *reader, *joined);
     let region = &plan.regions[id];
