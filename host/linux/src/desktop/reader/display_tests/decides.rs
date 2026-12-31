@@ -164,7 +164,7 @@ fn seeded_an_app_decides_about_each_step_of_a_web_page() {
             Some(1.)
         );
 
-        // An allowed step loads once, with whatever it was.
+        // An allowed step loads once.
         tab.mount.ask(Ask::Navigate(format!("{home}/link")));
         arrives!("/link", "<", &["GET /link"]);
         // The page loads again and goes back to what the app has allowed.
