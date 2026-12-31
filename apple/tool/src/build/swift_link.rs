@@ -205,7 +205,7 @@ pub(super) fn select_system_bars(sources: &mut Vec<PathBuf>, plan: &Plan, reload
 // different font size.
 fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
     use exact_core_link::parse_style;
-    use exact_core_plan::StyleValue::{Auto, Em, Factor, Length};
+    use exact_core_plan::StyleValue::{Auto, Em, Factor, Keyword, Length};
     use exact_core_plan::{binding_closed_values, literal_value, node_bindings, Declaration::Set};
     let is_text = |node: &NodesRow| node.node_type == exact_schema::NodeType::Text as u8;
     let sized_run = plan.nodes.iter().any(|node| {
@@ -224,7 +224,7 @@ fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
         let styles = |id| node_bindings(plan, &node).filter(move |b| b.is_style(id));
         styles(LineHeight).any(|b| {
             binding_closed_values(plan, &b, |v| match parse_style(plan, &b, &v)? {
-                Set(Auto) => Some(()),
+                Set(Auto | Keyword(1)) => Some(()),
                 Set(Factor(bits)) => fits(f32::from_bits(bits)),
                 // Room between lines, which keep the height of their font.
                 Set(Length(room)) if room < 0 => Some(()),

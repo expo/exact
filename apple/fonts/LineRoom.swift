@@ -7,7 +7,7 @@
 // The engine sends `line-height="-exact-gap(4px)"` as a line height less than zero. Its bits hold
 // the height of a line and the room before the next one, in 1/64 point.
 private func lineBits(_ height: CGFloat?) -> UInt32? {
-  guard let height, height < 0, Float(height).bitPattern & 0x7fff != 0 else { return nil }
+  guard let height, height < 0 else { return nil }
   return Float(height).bitPattern
 }
 
@@ -16,6 +16,7 @@ func lineRoom(_ height: CGFloat?) -> CGFloat { CGFloat((lineBits(height) ?? 0) &
 /// The height of every line, or nil where the font gives it.
 func fixedLine(_ height: CGFloat?) -> CGFloat? {
   guard let bits = lineBits(height) else { return height }
+  guard bits & 0x7fff != 0 else { return nil }
   let line = bits >> 15 & 0xffff
   return line == 0 ? nil : CGFloat(line) / 64
 }

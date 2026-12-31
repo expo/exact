@@ -30,7 +30,10 @@ class GrowingTextArea: SceneTextArea {
         return Line(
           font: font, height: height, spacing: CGFloat(r.spacing), alignment: textAlignment)
       }
-      let normal = row.map { $0.line_height_set == 0 || fixedLine(CGFloat($0.line_height)) == nil }
+      let normal = row.map { style in
+        let height: CGFloat? = CGFloat(style.line_height)
+        return style.line_height_set == 0 || (lineRoom(height) > 0 && fixedLine(height) == nil)
+      }
       editorFallback(
         textLayoutManager,
         hints?.content_sizing == 1 && hints?.markdown == 0 && normal == true

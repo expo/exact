@@ -109,10 +109,19 @@ fn font_leading_matches_system_text() {
     files.push(repo_root().join("apple/text-size/TextSizeCategory.swift"));
     let bin = tmp.path().join("leading");
     let paths: Vec<_> = files.iter().map(PathBuf::as_path).collect();
-    compile_swift_with(&["TYPOGRAPHY", "FIELD"], &paths, &bin);
     let sim = Simulator::named("font-leading").unwrap();
-    let output = simctl(&["spawn", &sim.id, bin.to_str().unwrap()]).unwrap();
+    let run = || {
+        compile_swift_with(&["TYPOGRAPHY", "FIELD"], &paths, &bin);
+        simctl(&["spawn", &sim.id, bin.to_str().unwrap()])
+    };
+    let output = run().unwrap();
     assert!(output.contains("LEADING_PASSED"), "{output}");
+    let source = fs::read_to_string(paths[HOOK]).unwrap();
+    let seed = source.replace("let loose = bits & 0x8000 != 0", "let loose = false");
+    assert_ne!(source, seed);
+    fs::write(paths[HOOK], seed).unwrap();
+    let failure = run().expect_err("loose leading lost").to_string();
+    assert!(failure.contains("FAIL: leading "), "{failure}");
 }
 
 #[test]

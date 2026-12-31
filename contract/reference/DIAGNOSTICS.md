@@ -12777,6 +12777,7 @@ the iPhone widget draws a `text` in one style; put the pieces beside each other 
 ### `snapshot-value`
 
 ```text
+`…` cannot use `-exact-tight` or `-exact-loose` on `line-height`. …
 `…`: a snapshot cannot scroll or stick; write static, relative or absolute as literal choices
 `…`: a snapshot cannot scroll; write visible, hidden or clip on both axes
 a tap on the Android notification opens one `link` of `lockScreen`, and this one is inside an `if`, a `match` or a `for`: choose the address in one `link` outside of it, such as `path("order", id)` with string fields of the state

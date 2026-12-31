@@ -6,14 +6,28 @@ import CoreText
   import AppKit
 #endif
 
+// When the app also uses gaps, LineRoom supplies the concrete overloads.
+func fixedLine<T: BinaryFloatingPoint>(_ height: T?) -> T? {
+  height.flatMap { $0 < 0 ? nil : $0 }
+}
+
+func lineRoom(_ paragraph: some NSParagraphStyle) -> CGFloat { paragraph.lineSpacing }
+
 /// The scene reserves negative line heights with zero gap for a font request.
+private func leadingBits(_ height: Float) -> UInt32? {
+  let bits = height.bitPattern
+  return bits & 0xf800_7fff == 0xa000_0000 ? bits : nil
+}
+
+func looseLeading(_ height: Float) -> Bool {
+  (leadingBits(height) ?? 0) & 0x8000 != 0
+}
+
 /// Use the category that sized the run, including a local Dynamic Type limit.
 func fontLine(_ height: CGFloat?, _ face: @autoclosure () -> CTFont)
   -> (pitch: CGFloat, first: CGFloat, height: CGFloat)?
 {
-  guard let height, height < 0 else { return nil }
-  let bits = Float(height).bitPattern
-  guard bits & 0xf800_7fff == 0xa000_0000 else { return nil }
+  guard let height, let bits = leadingBits(Float(height)) else { return nil }
   let index = Int(bits >> 20 & 127) - 1
   let loose = bits & 0x8000 != 0
   let font = face()

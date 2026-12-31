@@ -47,13 +47,17 @@ fn only_a_plan_with_room_between_lines_links_it() {
     for (height, linked, leading) in [
         ("1.5", false, false),
         ("\"-exact-gap(4px)\"", true, false),
-        ("\"-exact-tight\"", true, true),
+        ("\"-exact-tight\"", false, true),
+        ("\"-exact-loose\"", false, true),
     ] {
         let plan = plan(&format!("text \"One\" line-height={height}"));
         let mut sources = Vec::new();
         text_sources(&mut sources, true, true, &plan, None);
         let host = host_without("").emit(&plan).unwrap();
         assert_eq!(host.swift.contains("func fontLine("), leading);
+        if leading {
+            assert!(!host.swift.contains("func workerLineRoom("));
+        }
         assert_eq!(
             host.required_sources
                 .iter()
@@ -61,6 +65,11 @@ fn only_a_plan_with_room_between_lines_links_it() {
             leading
         );
         for files in [sources, host.required_sources] {
+            assert_eq!(
+                files.iter().any(|p| p.ends_with("LineHeight.swift")),
+                height.contains("tight"),
+                "{height}"
+            );
             let room = files.iter().any(|path| path.ends_with("LineRoom.swift"));
             assert_eq!(room, linked, "{height}: {files:?}");
         }

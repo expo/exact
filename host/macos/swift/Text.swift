@@ -379,6 +379,13 @@ private func macLineOverflows(_ line: CTLine, width: CGFloat, text: NSString) ->
 @inline(__always) func omitsLineGap(_: some NSTextView, _: Bool) {}
 @inline(__always) func readerLines<T>(_ text: T, _: some NSTextView) -> T { text }
 
+// TextKit rounds the descent. Only the spacing between lines changes.
+func macLeading(_ height: CGFloat?, _ font: NSFont) -> (line: CGFloat, spacing: CGFloat)? {
+  guard let leading = fontLine(height, font) else { return nil }
+  let line = leading.first - font.descender.rounded()
+  return (line, leading.pitch - line)
+}
+
 private func macParagraphStyle(_ height: CGFloat?) -> NSMutableParagraphStyle {
   let style = NSMutableParagraphStyle()
   let fixed = fixedLine(height) ?? 0
@@ -812,9 +819,11 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   private func makeAttributed(_ label: MacLabel, _ color: Any, dark: Bool? = nil)
     -> NSAttributedString
   {
-    let leading = fontLine(label.lineHeight, label.font)
-    let style =
-      (leading?.pitch ?? label.lineHeight).map(macParagraphStyle) ?? NSMutableParagraphStyle()
+    let style = macParagraphStyle(label.lineHeight)
+    if let leading = macLeading(label.lineHeight, label.font) {
+      (style.minimumLineHeight, style.maximumLineHeight) = (leading.line, leading.line)
+      style.lineSpacing = leading.spacing
+    }
     style.alignment = label.alignment
     if label.ellipsis {
       style.allowsDefaultTighteningForTruncation =
@@ -827,12 +836,6 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     var attrs: [NSAttributedString.Key: Any] = [
       .font: label.font, .foregroundColor: color, .paragraphStyle: style,
     ]
-    if let leading {
-      // TextKit rounds the descent. Adjust only the distance to the next line.
-      let line = leading.first - label.font.descender.rounded()
-      (style.minimumLineHeight, style.maximumLineHeight) = (line, line)
-      style.lineSpacing = leading.pitch - line
-    }
     if label.spacing != 0 { attrs[.kern] = CGFloat(label.spacing) }
     if macosHasTypography && label.decoration != 0 && !drawsColumns(label) {
       for (k, v) in macTextDecoration(label.decoration) { attrs[k] = v }

@@ -263,3 +263,42 @@ fn font_leading_leaves_an_unnamed_face_at_its_normal_height() {
     sync_snapshot(&mut engine, &mut Snapshot::default());
     assert_eq!(label.1.take(), Some((13., None, 0)));
 }
+
+#[test]
+fn local_style_and_size_limit_choose_the_leading() {
+    for (outer, name, size, bits) in [
+        ("", "headline", 17., 0xa054_0000),
+        ("body", "footnote", 13., 0xa094_0000),
+        ("body", "headline", 17., 0xa054_0000),
+        ("footnote", "body", 17., 0xa064_0000),
+    ] {
+        let parent = if outer.is_empty() {
+            String::new()
+        } else {
+            format!(r#" font="-exact-{outer}""#)
+        };
+        let plan = compile(&format!(
+            r#"component App:
+  view:
+    column{parent} -exact-max-text-size="large":
+      text "Note" font="-exact-{name}" line-height="-exact-tight"
+"#
+        ));
+        let label = Label("Note", Rc::default());
+        let mut inputs = host(Viewport {
+            width: 360.,
+            height: 600.,
+            font: 28.,
+        });
+        inputs.platform = Box::new(label.clone());
+        let mut engine = uikit(&plan, inputs);
+        engine.open("/").unwrap();
+        sync_snapshot(&mut engine, &mut Snapshot::default());
+        let (points, line, family) = label.1.take().unwrap();
+        assert_eq!(
+            (points, line.map(f32::to_bits), family),
+            (size, Some(bits), 0),
+            "{name} inside {outer}"
+        );
+    }
+}

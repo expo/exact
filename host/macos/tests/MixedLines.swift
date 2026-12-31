@@ -235,10 +235,11 @@ class MacGrowingBase: NSTextView {
   _ = NSApplication.shared
   let text = "HHHH HHHH HHHH"
   let bytes = Array(text.utf8)
-  // First baseline and pitches read from the footnote and body styles in NSHostingView.
-  for (index, size, first, tight, loose): (UInt32, CGFloat, CGFloat, CGFloat, CGFloat) in [
-    (8, 10, 10, 11, 13), (5, 13, 13, 14, 18),
+  for (index, style, reference): (UInt32, NSFont.TextStyle, Font) in [
+    (8, .footnote, .footnote), (5, .body, .body),
   ] {
+    let size = NSFont.preferredFont(forTextStyle: style).pointSize
+    let font = NSFont.systemFont(ofSize: size)
     let width = 4 * size
     let view = SceneTextView(frame: NSRect(x: 0, y: 0, width: width, height: 100))
     let reader = NSTextView(usingTextLayoutManager: true)
@@ -246,34 +247,70 @@ class MacGrowingBase: NSTextView {
     reader.textContainer?.lineFragmentPadding = 0
     reader.isVerticallyResizable = false
     reader.drawsBackground = false
-    for (flag, pitch) in [tight, loose].enumerated() {
-      let height = Float(bitPattern: 0xa000_0000 | (index + 1) << 20 | UInt32(flag) << 15)
+    let scene = Snapshot()
+    scene.runs = [("HHHH ", font), ("HHHH HHHH", font)]
+    var fonts = MacUpdateFonts()
+    let inline = MacInlineRuns(SessionView(), scene, 0, "", &fonts)
+    for loose in [false, true] {
+      let height = Float(bitPattern: 0xa000_0000 | (index + 1) << 20 | (loose ? 0x8000 : 0))
       var run = ExactSceneMeasureRun()
-      run.text_count = UInt32(bytes.count)
       run.style.size = Float(size)
       var paragraph = ExactSceneMeasureParagraph()
       paragraph.strut = run.style
       (paragraph.strut.line_height_set, paragraph.strut.line_height) = (1, height)
-      var result = ExactSceneMetrics()
-      measureStyledTextMac(&run, 1, &paragraph, bytes, bytes.count, Float(width), &result)
-      view.configure(
-        text: text, font: .systemFont(ofSize: size), lightInk: 0, darkInk: 0,
-        hasInk: false, alignment: .left, decoration: 0, spacing: 0, lineHeight: CGFloat(height),
-        clamp: 0, ellipsis: false, whitespace: 0)
-      let label = view.label!
-      let content = view.readerText(label)
-      let positions = view.textLines(label, content).1.map(\.y)
-      reader.frame.size.height = CGFloat(result.height)
-      reader.textStorage!.setAttributedString(content)
-      reader.textLayoutManager!.ensureLayout(for: reader.textLayoutManager!.documentRange)
-      let selection = inkEdges(reader)
-      let expected = [first, first + pitch, first + pitch * 2]
+      let chosen = reference.leading(loose ? .loose : .tight)
+      let single = systemLines("HHHH", chosen, width, 1)
+      var one = ExactSceneMetrics()
+      run.text_count = 4
+      measureStyledTextMac(&run, 1, &paragraph, bytes, bytes.count, Float(width), &one)
       precondition(
-        positions == expected && selection == expected,
-        "at \(size) pt expected \(expected), drew \(positions) and selected \(selection)")
+        CGFloat(one.height) == single.height && CGFloat(one.baseline) == single.baselines[0],
+        "single line measured \(one), expected \(single)")
+      run.text_count = UInt32(bytes.count)
+      for clamp in [1, 2, 0] {
+        let (_, expected) = systemLines(text, chosen, width, clamp)
+        let h = single.height + expected.last! - single.baselines[0]
+        let name = "leading at \(size) pt, loose \(loose), clamp \(clamp)"
+        var result = ExactSceneMetrics()
+        paragraph.clamp = UInt32(clamp)
+        measureStyledTextMac(&run, 1, &paragraph, bytes, bytes.count, Float(width), &result)
+        precondition(
+          CGFloat(result.baseline) == expected[0] && CGFloat(result.height) == h,
+          "\(name) expected \(expected) in \(h), measured \(result)")
+        for runs in [MacInlineRuns(), inline] {
+          view.configure(
+            text: text, font: font, lightInk: 0, darkInk: 0,
+            hasInk: false, alignment: .left, decoration: 0, spacing: 0, lineHeight: CGFloat(height),
+            clamp: clamp, ellipsis: false, whitespace: 0, runs: runs)
+          let label = view.label!
+          let content = view.readerText(label)
+          let positions = view.textLines(label, content).1.map(\.y)
+          reader.frame.size.height = CGFloat(result.height)
+          reader.textContainer?.maximumNumberOfLines = clamp
+          reader.textStorage!.setAttributedString(content)
+          reader.textLayoutManager!.ensureLayout(for: reader.textLayoutManager!.documentRange)
+          let selection = inkEdges(reader)
+          precondition(
+            positions == expected && selection == expected,
+            "\(name) inline \(runs.joined != nil) expected \(expected), drew \(positions) and selected \(selection)"
+          )
+        }
+        paragraph.trim = SceneKernelTextBoxTrim.trimend.rawValue
+        paragraph.edge = SceneKernelTextBoxEdge.textalphabetic.rawValue
+        measureStyledTextMac(&run, 1, &paragraph, bytes, bytes.count, Float(width), &result)
+        precondition(CGFloat(result.height) == expected.last!, "\(name) trimmed to \(result)")
+        paragraph.trim = 0
+      }
+      let editor = MacGrowingArea(usingTextLayoutManager: true)
+      editor.authoredStyle = (font, .black)
+      editor.applyGrowingEditor(paragraph.strut)
+      let style = editor.defaultParagraphStyle!
+      let (_, lines) = systemLines(text, chosen, width, 0)
       precondition(
-        CGFloat(result.baseline) == first && CGFloat(result.height) == expected[2] + 3,
-        "at \(size) pt expected \(expected), measured \(result)")
+        style.minimumLineHeight > 0
+          && style.minimumLineHeight + style.lineSpacing == lines[1] - lines[0],
+        "editor leading \(style)")
+      precondition(fixedLine(Optional(CGFloat(height))) == nil, "leading became a fixed line")
     }
   }
 }

@@ -77,7 +77,7 @@ func lineAttributes(
 func editorLineAttributes(
   _ font: UIFont, _ height: CGFloat?, _ alignment: NSTextAlignment, _ spacing: CGFloat
 ) -> [NSAttributedString.Key: Any] {
-  guard height != nil, fixedLine(height) == nil, let line = normalLineHeight(font)
+  guard lineRoom(height) > 0, fixedLine(height) == nil, let line = normalLineHeight(font)
   else { return lineAttributes(font, height, alignment, .byWordWrapping, spacing) }
   let attributes = lineAttributes(font, line, alignment, .byWordWrapping, spacing)
   (attributes[.paragraphStyle] as? NSMutableParagraphStyle)?.lineSpacing = lineRoom(height)
@@ -402,7 +402,7 @@ extension SessionView {
     applyTightening(label, row?.numeric ?? 0)
     let authored = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
     let gap = lineRoom(authored)
-    let height = fixedLine(authored)
+    let height = gap > 0 ? fixedLine(authored) : authored
     let (text, white) = (rawText ?? label.text ?? "", row?.whitespace ?? 0)
     let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)
     if label.numberOfLines != lines { label.numberOfLines = lines }
