@@ -1200,6 +1200,7 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
             config["grants"] = ["signin.apple", "device.private-cloud-compute"]
             self.assertNotIn(cloud, grants())
             for name, entitlement, capability in (
+                ("device.age-range", "com.apple.developer.declared-age-range", "Declared Age Range"),
                 ("device.private-cloud-compute", cloud, "Private Cloud Compute"),
                 ("device.health-read", release.HEALTH, "HealthKit"),
                 ("device.health-write", release.HEALTH, "HealthKit"),

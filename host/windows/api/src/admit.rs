@@ -266,6 +266,9 @@ const EVENTS: &[EventKind] = {
         Navigate,
         Reachstart,
         Reachend,
+        Scroll,
+        Scrollend,
+        Scrollsnapchange,
         Hover,
         Pointerdown,
         Pointermove,
@@ -362,6 +365,7 @@ const STANDARD: &[&str] = &[
     "groups and second lines in a select",
     "key targets",
     "focus targets",
+    "the focus of a field",
     "event streams",
     "packed fonts",
     "the marks of a slider",
@@ -388,6 +392,7 @@ const STANDARD: &[&str] = &[
     "appearance none on a radiogroup",
     "appearance none on a list",
     "a color input and a select in showPicker, and showPicker from a key",
+    "web pages that ask the app before each step",
 ];
 
 struct Report<'a> {
@@ -773,6 +778,12 @@ impl Report<'_> {
             if exact_core_plan::presentation::optional_sidebar(self.plan, node, &binding) {
                 continue;
             }
+            if let Some(why) = exact_core_plan::spin_value_refusal(&binding, "Windows") {
+                if !exact_core_plan::is_own_spinbutton(self.plan, node) {
+                    self.refuse(why, Some(site));
+                }
+                continue;
+            }
             match MENU.iter().any(|p| binding.is_prop(*p)) {
                 true => self.menu(node, &binding, site),
                 false if binding.is_prop(PropId::TabIndex) => {
@@ -893,6 +904,9 @@ const HINT: &str =
 const UNFOCUSED: &str =
     "Windows sends `keydown` from the element that has the focus and to those around it. This element never has the focus. Put `keydown` on a field, a button or the root of the page, or give an element other than an `iframe` a `tabindex`.";
 
+const FIELD_FOCUS: &str =
+    "Windows sends `focus` and `blur` only from a text `input` or a `textarea`. Move them there.";
+
 const RUN_FOCUS: &str =
     "Windows gives no focus to a `text` inside another `text` unless it has a `press` or a nonempty `href`. Put `tabindex` on the outer `text`, or put this `text` beside it in a `row`.";
 
@@ -960,6 +974,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         menus: Menus::read(plan),
         hints,
     };
+    if exact_core_plan::host_facts::navigation_reader(plan).is_some() {
+        report.refuse(
+            format!("Windows {}", exact_core_plan::host_facts::NAVIGATION_REMEDY),
+            None,
+        );
+        return Err(report.refusals);
+    }
     #[cfg(feature = "video")]
     let video = match video::Videos::read(plan, app) {
         Ok(source) => source.is_some(),
@@ -1012,6 +1033,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             {
                 continue;
             }
+            let field = |n: usize| {
+                let node = plan.node(NodesId(n as u32));
+                node.node_type == NodeType::TextInput as u8
+                    && !exact_core_plan::color_input(plan, &node)
+            };
+            if matches!(handler.event, EventKind::Focus | EventKind::Blur)
+                && owner.is_some_and(field)
+            {
+                continue;
+            }
             let swipe = handler.event == EventKind::Toggle
                 && owner.is_some_and(|n| {
                     let node = plan.node(NodesId(n as u32));
@@ -1026,17 +1057,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "Windows does not deliver `keyup` yet. Use `keydown`.".into()
                 } else if handler.event == EventKind::Keycapture {
                     "Windows does not deliver `keycapture` yet. Put `keydown` on the element that has the focus, or name the chord in the `aria-keyshortcuts` of a button.".into()
-                } else if handler.event == EventKind::Blur && owner.is_some_and(|n| {
-                    literal(plan, &plan.node(NodesId(n as u32)), PropId::InputMode)
-                        .is_some_and(|mode| mode.eq_ignore_ascii_case("decimal"))
-                }) {
-                    "Windows does not deliver `blur`, which numeric `bind` with `inputmode=\"decimal\"` needs. Bind a string and call `parseNumber` from a button action.".into()
+                } else if matches!(handler.event, EventKind::Focus | EventKind::Blur) {
+                    FIELD_FOCUS.into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
-                    format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
+                    format!("Windows does not deliver the event {:?} yet. Use `scroll` for movement and `scrollend` when it stops.", handler.event)
                 } else if handler.event == EventKind::Accessibilityfocuschange {
                     "Windows does not deliver `accessibilityfocuschange`. Keep the controls on screen.".into()
-                } else if handler.event == EventKind::Scrollsnapchange {
-                    "Windows does not deliver `scrollsnapchange` yet, and nothing there reports where a scroller comes to rest. Let the reader choose with a button on each card.".into()
                 } else if matches!(handler.event, EventKind::Pinch | EventKind::Pinchrelease) {
                     format!("Windows does not deliver `{}` yet. Put buttons beside it that run the same action.", handler.event.name())
                 } else {

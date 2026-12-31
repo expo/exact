@@ -875,3 +875,78 @@ fn decoder_refusals_leave_a_web_photo_to_windows() {
     assert_eq!(received.try_iter().collect::<Vec<_>>(), ["first", "second"]);
     assert_eq!(pixel(&page.display, 1, 1), 0xff00ff);
 }
+
+#[cfg(feature = "provider-images")]
+#[test]
+fn decoder_reads_what_a_source_answers() {
+    let folder = tempfile::tempdir().unwrap();
+    let heic = include_bytes!("../../tests/files/red.heic");
+    let open = |body: &[u8]| {
+        let source = r#"source photo(id: string, token: string) -> Image:
+  url "ORIGIN/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state there = true
+  state loads = 0
+  resource shot = photo("a", "demo")
+  action loaded:
+    loads = loads + 1
+  action turn:
+    there = !there
+  view:
+    column align-items="start":
+      if there && shot.src != "":
+        image shot.src width=40 height=30 alt="Lake" testId="shot" load=loaded
+      button "Turn" press=turn testId="turn"
+      if failed(shot):
+        text "failed" testId="told"
+      else:
+        text `${shot.width} by ${shot.height}, ${loads} loaded` testId="told"
+"#
+        .replace("ORIGIN", &serve(body.to_vec()));
+        let (plan, mut calls) = linked(&source, folder.path());
+        let art = Arc::make_mut(calls.artwork.as_mut().unwrap());
+        // A HEIC that no module takes is red.
+        art.codec = Codec(Arc::new(Mutex::new(red)));
+        let (send, asked) = std::sync::mpsc::channel();
+        art.decoders.get_or_insert_with(Default::default).0.insert(
+            "photo".into(),
+            Arc::new(move |file, (width, height)| {
+                send.send((width, height)).unwrap();
+                match file {
+                    b"torn" => return Some(Err("torn rows".into())),
+                    b"other" => return None,
+                    _ => (),
+                }
+                let raster = Raster {
+                    width,
+                    height,
+                    rgba: [0, 0, 0xff, 0xff].repeat((width * height) as usize),
+                };
+                Some(Ok((raster, (4000, 3000))))
+            }),
+        );
+        let page = Page::open(|wake| Display::with_calls(plan, calls, SIZE, 192, wake).unwrap());
+        (page, asked)
+    };
+    for file in [b"DOT".as_slice(), heic] {
+        let (mut page, asked) = open(file);
+        page.says("4000 by 3000, 1 loaded");
+        wait_for_color(&mut page, 0xff);
+        // The resource needs only the size of the original, and the image the pixels of its box.
+        assert_eq!(asked.try_iter().collect::<Vec<_>>(), [(1, 1), (80, 60)]);
+        for _ in 0..2 {
+            let (x, y) = middle(&page.display, "turn");
+            press(&mut page.display, x * 2, y * 2);
+        }
+        page.says("4000 by 3000, 2 loaded");
+        wait_for_color(&mut page, 0xff);
+        assert_eq!(asked.try_iter().count(), 0, "the page still has the pixels");
+    }
+    for file in [b"torn".as_slice(), b"other"] {
+        let (mut page, asked) = open(file);
+        page.says("failed");
+        assert_eq!(asked.try_iter().count(), 1);
+    }
+}

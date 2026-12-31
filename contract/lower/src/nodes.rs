@@ -122,6 +122,10 @@ impl Lowerer<'_> {
             .unzip();
         let attrs = bar_attrs.as_ref().unwrap_or(attrs);
         let children = bar_children.as_ref().unwrap_or(children);
+        let (menu_attrs, menu_children) =
+            self.menu_look(tag, attrs, children, *span, scope).unzip();
+        let attrs = menu_attrs.as_ref().unwrap_or(attrs);
+        let children = menu_children.as_ref().unwrap_or(children);
         // Two layout refusals the compiler can make without measuring
         // (LLP 1017 P1c; the measured ones are bake's). Conservative:
         // only the case nothing on the path can bound is refused.
@@ -451,7 +455,14 @@ impl Lowerer<'_> {
             expanded,
             self.animates_transform(expanded),
         ) {
-            Ok(rows) => (rows, class_len),
+            Ok(rows) => {
+                if rows.is_some() {
+                    if let Some(a) = expanded.iter().find(|a| a.name == "transform") {
+                        self.check_slot_transform(a, *span);
+                    }
+                }
+                (rows, class_len)
+            }
             Err(error) => {
                 self.errors.push(native::name_the_fix(n, error));
                 let refused = |a: &Attr| a.name == "transform" && !native::leftover(tag, a);
@@ -466,9 +477,10 @@ impl Lowerer<'_> {
         };
         let expanded = boxed.as_deref().unwrap_or(expanded);
         if let Some(a) = (boxed.iter().flatten()).find(|a| a.name == "transform") {
-            self.note_transform(&a.value, a.span, *span);
+            self.note_transform(&a.value, a.span);
         }
         self.check_svg(tag, parent_tag, expanded)?;
+        self.check_video_cuts(tag, positional, expanded)?;
         let vertical =
             self.check_inline_content(tag, parent_tag, attrs, expanded, in_text, in_svg)?;
         // @ref LLP 1055.000 D4 — an `svg` inside an `svg` is a viewport.
@@ -1185,7 +1197,15 @@ impl Lowerer<'_> {
                 }
             }
         }
-        self.data_row(tag, expanded, scope, locals, &mut bindings, &mut origins);
+        self.data_row(
+            tag,
+            expanded,
+            class_len,
+            scope,
+            locals,
+            &mut bindings,
+            &mut origins,
+        );
         // Two bindings for one row — a style's and the node's own, a
         // tag's fixed row and an attribute — the last one wins.
         let competing = crate::class::dedup_bindings(
@@ -1337,7 +1357,7 @@ impl Lowerer<'_> {
             crate::tables::implied_bodies(tag, authored_children, *span, *instance)
         {
             std::borrow::Cow::Owned(bodies)
-        } else if let Some(children) = bar_children {
+        } else if let Some(children) = menu_children.or(bar_children) {
             std::borrow::Cow::Owned(children)
         } else if option_text.is_some() {
             std::borrow::Cow::Borrowed(&[][..])

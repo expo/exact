@@ -117,8 +117,12 @@ let uniformFont: UniformFont = { session, face, size in
   return (view, host.snapshot.map { host.placement(top, in: $0).frame.origin })
 }
 
-/// Gives the pictures that were decoded before their views were on a page.
-@MainActor func uniformOffer(_ host: SessionView) { host.views.values.forEach(offerMacPicture) }
+/// Gives the pictures that were decoded before their views were on a page. With `all`, gives those of every
+/// view, which a renderer that has just opened does not have.
+@MainActor func uniformOffer(_ host: SessionView, all: Bool) {
+  guard all else { return offerMacPictures(host) }
+  for view in host.views.values { offerMacPicture(view, host) }
+}
 
 @MainActor func uniformLayer(_ view: NSView) -> CALayer? { view.layer }
 
@@ -190,10 +194,20 @@ private final class UniformFace: NSView {
     behind: colour.map { [$0] } ?? [])
 }
 
-/// Makes a view ready for AppKit's picture of it: that leaves out what a GPU has drawn, and draws the
-/// layers in a view before all of its subviews. Returns what puts everything back.
-@MainActor func uniformStill(_ host: SessionView, _ view: NSView) -> () -> Void {
+/// Makes the view of a node, or the window's, ready for AppKit's picture of it, of `scale` pixels to a
+/// point. AppKit leaves out what the page draws below the view and what a GPU has drawn in it, and draws
+/// the layers in a view before all of its subviews. Returns what puts everything back.
+@MainActor func uniformStill(
+  _ host: SessionView, _ view: NSView, _ node: UInt32?, _ scale: CGFloat?
+) -> () -> Void {
   UniformPages.of(host)?.finish()
+  let own = CALayer()
+  if node != nil { uniformOffer(host, all: true) }
+  if let node, let still = uniformStill(host, node, view.bounds.size, scale, whole: false) {
+    own.contents = still.cgImage
+    own.frame = CGRect(origin: view.bounds.origin, size: still.size)
+    view.layer?.insertSublayer(own, at: 0)
+  }
   let shades = uniformShades(view)
   var drawn: [(CALayer, Any?)] = []
   var layers = [view.layer].compactMap { $0 }
@@ -209,7 +223,22 @@ private final class UniformFace: NSView {
   return {
     for (layer, contents) in drawn { layer.contents = contents }
     for shade in shades { shade.close() }
+    own.removeFromSuperlayer()
   }
+}
+
+/// What the page draws of a node, by itself.
+@MainActor func uniformStill(
+  _ host: SessionView, _ node: UInt32, _ size: CGSize, _ scale: CGFloat?, whole: Bool
+) -> NSBitmapImageRep? {
+  let scale = scale ?? host.window?.backingScaleFactor ?? 1
+  let dark = host.isDarkAppearance
+  let pages = UniformPages.of(host)
+  guard let image = pages?.still(node, size, scale: scale, dark: dark, whole: whole)
+  else { return nil }
+  let still = NSBitmapImageRep(cgImage: image)
+  still.size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+  return still
 }
 
 /// Stands for a layer that is over a subview, for as long as a picture takes.
@@ -266,4 +295,11 @@ private func uniformImage(_ surface: IOSurfaceRef, _ window: CGColorSpace?) -> C
     width: IOSurfaceGetWidth(surface), height: height, bitsPerComponent: 8, bitsPerPixel: 32,
     bytesPerRow: rows, space: space, bitmapInfo: CGBitmapInfo(rawValue: info), provider: provider,
     decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+}
+
+/// Has the engine's thread draw a revision before the main thread hears of it.
+let seesUniform: @Sendable @convention(c) (UnsafeMutableRawPointer?, UnsafeRawPointer?) -> Void = {
+  view, revision in
+  let revision = UnsafeMutableRawPointer(mutating: revision)
+  exact_uniform_see(view, exact_revision_header(revision), revision, exact_revision_rows)
 }

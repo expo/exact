@@ -720,6 +720,9 @@ impl Program {
         if !cfg!(feature = "shell") && exact_core_plan::lists::has_scroll_from_end(&plan) {
             return Err("This display does not scroll sideways. Build exact-windows with --features shell, or remove scroll-start from the scroll.".into());
         }
+        if !cfg!(feature = "shell") && exact_core_plan::snap_changes(&plan) {
+            return Err("This display does not rest on elements. Build exact-windows with --features shell, or remove scrollsnapchange from the scroll.".into());
+        }
         let mut caption = false;
         for node in plan.nodes.iter() {
             use NodeType::*;
@@ -1356,6 +1359,13 @@ impl<C: Sources> Display<C> {
             spare: Vec::new(),
             batch: Vec::new(),
         })
+    }
+
+    /// Tell the page whether its window has the keyboard. The next frame reports what a field
+    /// gains or loses with it.
+    #[cfg(feature = "forms")]
+    pub fn follow_keyboard(&mut self, here: bool) {
+        self.view.forms.away = !here;
     }
 
     /// The editor that the shown frame needs, and the fields that keep a draft.

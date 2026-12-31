@@ -68,3 +68,69 @@ fn show_file_never_skips_the_read_grant() {
     let errors = admit(&file, &app).unwrap_err();
     assert!(errors.iter().any(|e| e.message.contains("showFile")));
 }
+
+#[test]
+fn text_fields_report_their_focus_and_nothing_else_does() {
+    let page = |control: &str| {
+        plan(&format!(
+            "component App:\n  state on = false\n  action enter:\n    on = true\n  view:\n    column:\n      {control} aria-label=\"A\"\n"
+        ))
+    };
+    for field in ["input", "input type=\"password\"", "textarea"] {
+        admit(
+            &page(&format!("{field} focus=enter blur=enter")),
+            &App::default(),
+        )
+        .unwrap();
+    }
+    for other in [
+        "button width=40 height=40",
+        "input type=\"color\"",
+        "input type=\"checkbox\"",
+    ] {
+        for event in ["focus", "blur"] {
+            let why = refused(&page(&format!("{other} {event}=enter")));
+            assert!(why.contains("only from a text `input`"), "{other}: {why}");
+        }
+    }
+    // The number is read as the field loses the focus.
+    let source = "component App:\n  state speed = 1.25\n  view:\n    input bind=speed inputmode=\"decimal\" aria-label=\"Speed\"\n";
+    admit(&plan(source), &App::default()).unwrap();
+}
+
+#[test]
+fn a_card_can_stop_a_swipe() {
+    for stop in [r#""always""#, r#"(on ? "always" : "normal")"#] {
+        let page = plan(&format!(
+            "component App:\n  state on = false\n  view:\n    scroll height=100 scroll-snap-type=\"y mandatory\":\n      view height=100 scroll-snap-align=\"start\" scroll-snap-stop={stop}\n"
+        ));
+        admit(&page, &App::default()).unwrap();
+    }
+}
+
+#[test]
+fn a_scroller_tells_where_it_is_and_where_it_rests() {
+    for (extra, runner) in RUNNERS {
+        for element in ["scroll", "list virtualized=true estimated-item-height=80"] {
+            let page = plan(&format!(
+                r#"component App:
+  state at = 0
+  state card = ""
+  action moved(x: number, y: number, e: ScrollEvent):
+    at = y
+  action settled(e: SnapEvent):
+    card = e.snapTargetBlock?.id ?? ""
+  action ended:
+    at = round(at)
+  view:
+    column:
+      {element} height=80 scroll-snap-type="y mandatory" scroll=moved scrollsnapchange=settled scrollend=ended:
+        for n in [1, 2] key=n:
+          view id="card" height=80 scroll-snap-align="start"
+      {extra}
+"#
+            ));
+            assert_eq!(admit(&page, &App::default()).unwrap(), runner, "{element}");
+        }
+    }
+}

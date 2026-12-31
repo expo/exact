@@ -102,7 +102,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.symbol_effect", "Remove `-exact-symbol-effect` on this host. The image will change immediately."),
         ("value.style.clip_path", "On iOS, put clip-path on the enclosing text or button. Use a literal rectangular inset() or none. SVG shapes and groups accept a local url(#id)."),
         ("style.clip_path", "Remove `clip-path` on this host. Keep the control visible to preserve its accessible name and action."),
-        ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
+        ("value.style.scroll_behavior", r#"On iOS and macOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
@@ -558,6 +558,7 @@ pub struct Playback {
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
+    pub video_cuts: bool,
     pub video_start: bool,
     pub poster: bool,
     /// A video can float above other apps, for the app's command or the system's own button.
@@ -584,6 +585,7 @@ impl Playback {
         self.audio
             || self.video_policy
             || self.part
+            || self.video_cuts
             || self.video_start
             || self.poster
             || self.picture
@@ -649,6 +651,7 @@ pub(crate) fn playback(
         .or(video_seek)
         .or(events)
         .or(part)
+        .or(exact_apple_stamp::classify::unlinked_video_cuts(plan))
         .or(exact_apple_stamp::classify::unlinked_video_start(plan))
         .or(exact_apple_stamp::classify::unlinked_video_poster(plan))
         .or(picture);
@@ -684,10 +687,11 @@ pub(crate) fn playback(
             && players().any(|n| last_prop(plan, &n, PropId::CurrentTime).is_some()),
         audio_level,
         video_seek: video_seek.is_some(),
-        video_reports: events.is_some(),
+        video_reports: events.is_some() || exact_core_plan::native_tables::video_cuts(plan),
         video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
         video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
+        video_cuts: exact_core_plan::native_tables::video_cuts(plan),
         video_start: exact_core_plan::native_tables::video_start(plan),
         poster: exact_core_plan::native_tables::video_poster(plan),
         part: part.is_some(),

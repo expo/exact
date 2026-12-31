@@ -71,7 +71,7 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS only a text field sends them and starts with `autofocus`. On Android a [canvas or box that takes keys](#type-into-a-canvas) does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, the [canvases and boxes that take keys](#type-into-a-canvas) and, [under some conditions](accessibility.md#focus), a button, link, checkbox or switch. On both hosts, the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
+- The web, iOS, Android, macOS, Linux and Windows send `focus` and `blur`. On Windows only a text `input` and a `textarea` send them, also when the person switches to another window and back. On iOS only a text field sends them and starts with `autofocus`. On Android a [canvas or box that takes keys](#type-into-a-canvas) does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, the [canvases and boxes that take keys](#type-into-a-canvas) and, [under some conditions](accessibility.md#focus), a button, link, checkbox or switch. On both hosts, the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. If a server counts bytes, [set a third of its limit or count the bytes](contract.md#send-a-mutation). Set a smaller share if the app sends the text in upper case, normalized or through `foldAccents` or `foldLatinAccents`.
 - At the `maxlength` limit, the web, iOS, Android, macOS, Linux, Windows and [terminal apps](platforms/terminal.md) cut a paste to fit. They keep both halves of a UTF-16 surrogate pair together, so a single scalar such as `😀` stays whole. A cut can still separate a letter from its accent, an emoji from its skin tone or the two parts of a flag. An input method can compose a longer reading. The limit applies when it commits the text. An action can still assign a longer value. Windows caps the limit at 1,048,576. If the app lowers the limit during composition on Windows and the result is too long, the field restores the original text and selection. On iOS, Android and macOS, `input type="email" multiple=true` counts the whole address list, including separators. On macOS a comma and a space separate the addresses, so each separator takes two units.
@@ -207,6 +207,25 @@ On macOS, such a chord also does not press its button in these cases:
 On macOS, a chord with Command or Control, such as `Mod+D`, can still press a button in a closed popover, unless a dialog without that popover is open.
 
 On macOS, a dialog, an alert or a sheet has the keys while it is open, and the buttons on the page behind it do not hear them. A dialog on Linux does the same. A button in an open popover hears a key first, then a button behind the popover. A column with `inspector` is not a sheet, so both it and the page beside it hear their keys.
+
+On iPhone and iPad, put `-exact-menu="shortcut only"` on a separate button outside a toolbar that becomes inert. The button has no box, touch target or accessibility element. It keeps its shortcut while the toolbar is hidden. Give both buttons the same action and disabled condition. Put the shortcut on the page button alone.
+
+```contract
+component App:
+  state hidden = false
+  state changed = true
+  action undo:
+    changed = false
+  action toggle:
+    hidden = !hidden
+  view:
+    column:
+      button "Undo" -exact-menu="shortcut only" aria-keyshortcuts="Meta+z" disabled=(!changed) press=undo
+      row inert=hidden aria-hidden=hidden opacity=(hidden ? 0 : 1):
+        button "Undo" disabled=(!changed) press=undo
+      button "Toggle toolbar" press=toggle
+      text (changed ? "Changed" : "Restored")
+```
 
 On Android, the shortcuts work with a hardware keyboard:
 
@@ -514,6 +533,11 @@ component Sort:
 ```
 
 The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS and macOS, the Sort button opens a native pull-down in the page body.
+
+The web and Android draw the menu in the page's own style: below its button and inside the window, with padded items. A `role="menuitemradio"` or `role="menuitemcheckbox"` shows a check mark while its `aria-checked` is true. Your own styles replace this look one element at a time:
+
+- A menu with a `position-area`, a `position` or an inset of its own stays where you put it.
+- A menu or an item with any other style, a `class` or a `style` gets no look from Exact, so write all of it. An item can have a `color` and a font of its own and keep the look.
 
 On iOS and macOS, set `-exact-menu-indicator="visible"` on a native page button that opens a `role="menu"` popover by its literal ID. A chevron follows the title and takes the button's one symbol slot. With `"hidden"` the chevron takes no space. Omit the attribute or use `"automatic"` for the platform default.
 
@@ -1086,7 +1110,7 @@ Use one literal name starting with `--` on each side. The compiler checks that t
 
 On iOS, add `navigationDetent="auto"` to a named popover to let it open as a standard sheet in a compact window. For example, write `column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":` for a definition. When the window widens, the same definition returns to its anchor. To choose the sheet heights, use `navigationDetent="medium large"`. For a palette that should stay a popover at every width, omit `navigationDetent` and anchor it to the whole element.
 
-**Position.** Use `position-area="inline-end"` to open a definition beside a word on the web, iPad and Mac. It prefers the right in a left-to-right layout and the left in a right-to-left layout. Use `position-area="right"` to keep the same preference in both. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android reads both words of `position-area`, which must be a literal. A panel with only a `position-anchor` opens below the box, and one with neither attribute in the middle of the screen. A `role="alertdialog"` popover is always there, as a system alert, and takes no `position-anchor`.
+**Position.** Use `position-area="inline-end"` to open a definition beside a word on the web, iPad and Mac. It prefers the right in a left-to-right layout and the left in a right-to-left layout. Use `position-area="right"` to keep the same preference in both. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android reads both words of `position-area`, which must be a literal. A panel with only a `position-anchor` opens below the box, and one with neither attribute in the middle of the screen. A menu with neither opens below its button. A `role="alertdialog"` popover is always there, as a system alert, and takes no `position-anchor`.
 
 On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both flips. Native hosts refuse `position-try-fallbacks`. Apple popovers already try the opposite side automatically.
 
@@ -1094,9 +1118,24 @@ On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both
 
 ## Scrolling
 
-On iOS and the web, `scroll-behavior="smooth"` on a `scroll` animates changes to
+On iOS, macOS and the web, `scroll-behavior="smooth"` on a `scroll` animates changes to
 `scrollLeft` and `scrollTop`. The initial position and `"auto"` apply the offset
-immediately, as Reduce Motion does on iOS. To reveal a mounted date by its id,
+immediately, as Reduce Motion does on iOS and macOS.
+
+```contract
+component App:
+  state top = 0
+  action next:
+    top = top + 100
+  view:
+    column:
+      button "Next row" press=next
+      scroll height=100 scrollTop=top scroll-behavior="smooth":
+        for n in range(10) key=n:
+          text `Row ${n}` height=100 flex-shrink=0
+```
+
+To reveal a mounted date by its id,
 call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
 
 In a right-to-left layout, a sideways `scroll` starts at its right edge and continues to the left. `scrollLeft` is 0 at the start and counts down, as in a browser: `scrollLeft=(-240)` opens 240 pixels further on. A `scroll` action receives the same values. Content that arrives later leaves the reader in place.
@@ -1105,7 +1144,7 @@ When a keyed row arrives, leaves or changes height above the top edge of a verti
 
 A browser scrolls a page that is taller than its window. On iOS, Android and macOS the page stays still, so put one that can grow in `scroll width="100%" height="100%":`. `exact check ios`, `android` or `macos` warns when a `for` can make a page taller than its window and nothing around it scrolls. Ignore the warning if the rows always fit the smallest window. A list that ends in `.slice(0, 5)`, or fewer, has no warning.
 
-A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops, except on Linux and Windows. `scrollIntoView("id")` scrolls an element into view.
+A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops, except on Linux. `scrollIntoView("id")` scrolls an element into view.
 
 ```contract
 component Chapters:
@@ -1126,9 +1165,34 @@ component Chapters:
           text "The end" id="end"
 ```
 
-- Every host except Windows sends `scroll`. Windows refuses both `scroll` and `scrollend`. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+This page hides its bar while the notes move and shows where they stopped. Set the state only when it changes, because `scroll` runs on every step.
+
+```contract
+component Notes:
+  state moving = false
+  state offset = 0
+  state place = 0
+  action moved(x: number, y: number):
+    offset = y
+    if !moving:
+      moving = true
+  action rested:
+    moving = false
+    place = offset
+  view:
+    column width="100%" height=400:
+      scroll flex=1 min-height=0 scroll=moved scrollend=rested aria-label="Notes":
+        for n in range(40) key=n:
+          text `Note ${n + 1}` height=32
+      if !moving:
+        row height=40:
+          text `Stopped at ${round(place)}`
+```
+
+- Every host sends `scroll`. To load more rows near an end, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+- On Windows, `scrollend` runs once nothing has moved the element for 120 milliseconds, and not while the person holds its scroll bar. Several turns of the wheel in a row are one movement.
 - On Linux, `scrollend` does not wait until scrolling stops. With a `scroll` action on the same element, it runs on each offset change. Without one it can miss the movement, so bind both. An app that shows a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) gets no `scrollend` there.
-- On iOS, macOS, Android and Linux, a virtualized list reports movement along its list axis. For other scrollers, `scroll` follows the only axis that can scroll. If the content can scroll both ways, the action receives [one offset and zero for the other](geometry.md#is-there-more-below).
+- On iOS, macOS, Android, Linux and Windows, a virtualized list reports movement along its list axis. For other scrollers, `scroll` follows the only axis that can scroll. If the content can scroll both ways, the action receives [one offset and zero for the other](geometry.md#is-there-more-below).
 - `scroll` runs each time the reported position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. The Android presenter handles both. Without `block` and `inline`, the element's top moves to the top of its scroller, and a sideways scroller moves only as far as it must. On Linux, `behavior="smooth"` animates the element form, and the keyed form moves at once. An app that draws its own Wayland window ignores `inline` and `behavior`. Windows always moves at once.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
@@ -1284,14 +1348,13 @@ On macOS, `scrolldragend` runs once on release or when a wheel without phases co
 The web, Linux and Windows send neither drag event.
 
 - `exact check web` warns at each drag handler, and fails only with `--strict`. The web build leaves both handlers out of the page, so you can share the view with native apps.
-- `exact check linux` refuses both attributes. Use `scroll` to follow movement.
-- `exact check windows` refuses both attributes, and also `scroll` and `scrollend`. To load more rows, use `reachend` on a virtualized `list`.
+- `exact check linux` and `exact check windows` refuse both attributes. Use `scroll` to follow movement, and on Windows `scrollend` for its end.
 
 In an app that also runs on Linux or Windows, put the list with these handlers under `if page.platform == "ios" || page.platform == "android" || page.platform == "macos":` and a list without them under `else:`. Get `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
 
 ### Follow until a person scrolls
 
-A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over. On iPadOS this also covers keyboard paging and wheel pans between two calls to `scrollIntoView`.
+A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over. On iPadOS, keyboard paging and wheel pans can take over even while a row is moving into view. If the gesture only bounces at the edge, the reveal continues.
 
 ```contract
 component Transcript:
@@ -1417,13 +1480,28 @@ component Days:
                 box height=20
 ```
 
-On the web, iOS, macOS and Android, set `scroll-snap-stop="always"` on each card to advance one card per flick. On macOS, the trackpad can carry the rail past a card during momentum. When momentum ends, the rail settles on the first marked card it crossed. Other hosts refuse the attribute at `exact check`.
+Set `scroll-snap-stop="always"` on each card to advance one card per flick:
+
+```contract
+component Pages:
+  view:
+    scroll display="flex" flex-direction="row" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" width=240 height=120:
+      for i in range(12) key=i:
+        column width=240 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop="always":
+          text `Page ${i + 1}`
+```
+
+- The web, iOS, macOS, Android, Linux and Windows accept the attribute.
+- On macOS, the trackpad can carry the rail past a card during momentum. When momentum ends, the rail settles on the first marked card it crossed.
+- On Linux and Windows, a turn of the mouse wheel or a swipe on the touchpad stops at the first marked card. The next turn in the same direction counts after a pause of 120 milliseconds, and a turn back counts at once. Inside a marked card that is longer than the scroller, turns go on to its end.
+- `scrollBy` stops at the first marked card on Linux and Windows, as in Chromium. `scrollIntoView` goes to its element, past any cards between.
+- Chromium applies the attribute to a finger and to `scrollBy`, but not to the mouse wheel.
 
 On iOS, VoiceOver can announce the month a calendar scrolls to in place of the page number. Put `role="status" aria-live="off"` on the snap target in a `scroll` or `list`. Give it an `aria-label` such as `"March 2027"`, or let a `text` target supply its own words. UIKit asks for the status at the new position, even when a flick skips several months. With `aria-live="off"`, updating the month sends no separate live announcement. Leave off the status to keep the system announcement.
 
 ### Know which card a scroll rests on
 
-On the web, in standalone iOS apps, on macOS and on Android, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
+On the web, in standalone iOS apps, on macOS, on Android and on Windows, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
 
 ```contract
 component Shelf:
@@ -1445,10 +1523,10 @@ component Shelf:
 - `id` is empty when the element has none. Put `id=` on the element that has `scroll-snap-align`. `key` is `none` outside a `for`, and text for a number: `"7"`.
 - The event runs before `scrollend`. The element at the start is not reported, so give the state its first value yourself.
 - A scroll that ends on the same element sends no event. Neither does a book that arrives before the one shown.
-- When the element at rest is removed, a browser can report the next one at once. iOS, macOS and Android report it when the next scroll ends.
+- When the element at rest is removed, a browser can report the next one at once. iOS, macOS, Android and Windows report it when the next scroll ends.
 - In a browser without the event, Exact finds the element from the layout at `scrollend`.
 
-Linux and Windows do not send it yet, and `exact check` refuses it there by name.
+Linux does not send it yet, and `exact check` refuses it there by name.
 
 ### Show the shadows of a row of cards
 
@@ -1617,7 +1695,7 @@ component Album:
 
 On macOS, a scrollbar that always shows takes its width from the squares. A height that can only be a number may be computed. Put a longer calculation in a `derive`, and write a number from a record as `photo.height + 0`. On iOS, macOS and Android, an element inside a `row` can take a percentage as its height only if that `row` has a height.
 
-On the web, iOS, macOS, Android, Linux and Windows, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. The row keeps its state, and a focused field keeps its text and focus. This example uses the field’s focus to choose the row on the web, iOS, macOS, Android and Linux. The web keeps the row that has focus even without the attribute.
+On the web, iOS, macOS, Android, Linux and Windows, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. The row keeps its state, and a focused field keeps its text and focus. This example uses the field’s focus to choose the row. The web keeps the row that has focus even without the attribute.
 
 ```contract
 component App:
@@ -1642,19 +1720,7 @@ component App:
 - On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build a [standalone app](platforms/ios.md#build-a-standalone-simulator-app). iOS refuses the attribute in an app with a Canvas drawer, `surfaces` or `worlds`.
 - On Android, use a stable key so the editor follows its row when another row arrives above it. A video player can still stop when it scrolls completely out of view.
 - On Linux, the caret stays in place when the row scrolls out of view. Typing into the field scrolls it back into view.
-- Windows refuses `focus` and `blur` on an element. Name the row from `input` there, which keeps it from the first edit on:
-
-  ```contract
-  component App:
-    state editing = -1
-    action write(id: number, value: string):
-      editing = id
-    view:
-      list virtualized=true keep-mounted=[editing] height=320:
-        for id in range(100) key=id:
-          row height=40:
-            input input=write(id) aria-label=`Field ${id + 1}` placeholder="Note"
-  ```
+- On Windows, the field also sends `blur` when the person switches to another window, and `focus` on return. A row that `blur` releases while it is offscreen starts over, so a draft that must survive belongs in the app's state.
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
@@ -2896,7 +2962,7 @@ A button, a box, a text, an image and an SVG can take `dblclick` there. `exact c
 
 See [Motion and gestures](motion.md#gestures) for the gesture clauses, their defaults and examples of drag handles.
 
-On the web, tilt a card in the direction of a pan. A positive Y turn makes the right edge recede. With Reduce Motion on, the card follows the pointer and stays flat. Releasing or cancelling the pan resets all three properties.
+On the web, iOS and macOS, tilt a card in the direction of a pan. A positive Y turn makes the right edge recede. With Reduce Motion on, the card follows the pointer and stays flat. Releasing or cancelling the pan resets all three properties.
 
 ```contract
 type Preferences = {
@@ -2923,7 +2989,11 @@ component App:
           text taps.toString()
 ```
 
-On a `row`, `column` or `box`, choose between literal turns and `"none"`. Keep `translate` and `rotate` separate so they still move the card. Omit `perspective(800px)` to keep the edges the same height. Native hosts refuse these Y turns in `transform`.
+On a `row`, `column` or `box`, choose between literal turns and `"none"`. Keep `translate`, `rotate` and `scale` separate. All four properties share the same `transform-origin`. Omit `perspective(800px)` to keep the edges the same height. Keep transitions and keyframes for `transform` off the tilted box.
+
+In a list, put the pan and the turn on the card inside the item. Leave room above and below it for the near edge to grow. On iOS, `pan` can share a box with the tilt. If you use `gesture="swipe(both, knee=64)"` or move a box with `transformDragFor`, put the tilt on a child of the moving box.
+
+On other hosts, use a flat card. Guard the tilted version with `if page.platform == "web" || page.platform == "ios" || page.platform == "macos":` when sharing the view.
 
 ### Start a pan at one side
 

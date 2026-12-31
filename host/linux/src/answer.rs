@@ -12,6 +12,9 @@ pub(crate) enum Mail {
     /// The answer to the call as an IBSL v1 table shared without a copy (LLP 1279 D4).
     #[cfg(feature = "app-code")]
     CalledTable(u64, exact_engine_api::SharedBytes),
+    /// A compiled-code stream update or resource refresh (LLP 1279 step 5c).
+    #[cfg(feature = "app-code")]
+    Compiled(crate::app_code::CompiledMail),
     Fetched(Capability, Reply),
     #[cfg(feature = "loopback-stream")]
     Records(crate::ndjson::Batch),
@@ -47,6 +50,13 @@ pub(crate) struct Read {
 }
 
 impl Mail {
+    #[cfg(feature = "reminder-clicks")]
+    pub(crate) fn launch_clicks(mail: &[Self]) -> usize {
+        mail.iter()
+            .filter(|m| matches!(m, Self::Reminder(_) | Self::ReminderClick(_)))
+            .count()
+    }
+
     fn streamed(&self) -> bool {
         #[cfg(feature = "event-streams")]
         if let Self::Streamed(..) = self {
@@ -55,6 +65,10 @@ impl Mail {
         #[cfg(any(test, feature = "services"))]
         if let Self::Sent(..) = self {
             return true;
+        }
+        #[cfg(feature = "app-code")]
+        if let Self::Compiled(mail) = self {
+            return mail.streamed();
         }
         #[cfg(all(any(test, feature = "services"), feature = "script-worker"))]
         if let Self::Read(..) = self {
@@ -343,10 +357,18 @@ const _: fn() = || {
 fn a_reminder_click_alone_has_the_press() {
     let mail = Mailbox::default();
     mail.put(Mail::Typed(None));
+    mail.put(Mail::Reminder(None));
     mail.put(Mail::ReminderClick(Box::new(serde_json::Value::Null)));
     mail.put(Mail::Typed(None));
-    assert!(matches!(&mail.take(true)[..], [Mail::Typed(None)]));
-    assert!(matches!(&mail.take(true)[..], [Mail::ReminderClick(_)]));
+    let first = mail.take(true);
+    assert!(matches!(
+        &first[..],
+        [Mail::Typed(None), Mail::Reminder(None)]
+    ));
+    assert_eq!(Mail::launch_clicks(&first), 1);
+    let next = mail.take(true);
+    assert!(matches!(&next[..], [Mail::ReminderClick(_)]));
+    assert_eq!(Mail::launch_clicks(&next), 1);
     assert!(matches!(&mail.take(true)[..], [Mail::Typed(None)]));
 }
 

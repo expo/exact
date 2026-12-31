@@ -54,9 +54,20 @@ entry named `notfound`.
 `--fragment left` writes content for an existing element with `id="left"`.
 Insert `index.html` inside that element and keep the rest of your page outside it:
 the app's script removes other content, such as a loading placeholder. The fragment omits the host element,
-head and document shell. Its host typography is scoped with `@scope (#left)`.
-Authored styles belong to the emitted elements. Build each mount with a
-different root id so generated login form ids stay unique.
+head and document shell. Its style sheet applies only inside the element that holds it.
+Build each mount with a different root id so generated login form ids stay unique.
+
+To keep the styles of the page around it out too, put the fragment in a shadow root. The
+element with the id is its host:
+
+```html
+<div id="left">
+  <template shadowrootmode="open">
+    <!-- index.html of the fragment -->
+  </template>
+</div>
+```
+
 A fragment shows one page at a time, also when its routes declare a `split`.
 Use `--embed` for columns.
 
@@ -295,6 +306,13 @@ after each save. Use it to watch which files a route loads. If a route in
 [`web_routes.separate`](../contract/reference/APP-JSON.md#routes-that-load-separately)
 does not load separately, the browser shows the reason. Tests and `exact open`
 need the ordinary development pages, and offline storage stays off.
+
+### Start the preview again
+
+If nothing changed since the last run, `exact dev` serves the site of that run
+at once and prints `from the last run`. It builds the app behind it and reloads
+the page only if the result differs. After an edit, or with another value for a
+setting in `app.json`, the first page waits for the build.
 
 ### Preview through a reverse proxy
 
@@ -620,13 +638,19 @@ command or a module operation that can need a press, and warns in the
 console. An `async` operation of a `local/*` module needs none.
 
 Direct comparisons such as `if top(nav).name == "item":` let the build
-identify a route's view without rendering it. A derived condition can
-leave that view in the shared script. An app with fewer than eight routes
-splits only if it sends data or a request reads the route. A guard is asked
-before its page's view loads, so the browser requests no view that a guard
-refuses. The file of that view stays public. The first page of a tab loads
-when the tab first shows. A list that shows every tab at once needs all of
-them at the start.
+identify a route's view without rendering it. In a client shell a condition
+can also read the name through a `derive` and combine it with a boolean,
+equality, prefix or suffix test, as in `page == "item" && open`. The build
+can separate the view when the condition fails on every other route,
+whatever the state. An ordered comparison such as `count < 9`, an option
+test or a resource read can keep the view in the shared script.
+With a document per route, a condition that
+also tests the state can leave the view in the shared script. An app with
+fewer than eight routes splits only if it sends data or a request reads the
+route. A guard is asked before its page's view loads, so the browser requests
+no view that a guard refuses. The file of that view stays public. The first
+page of a tab loads when the tab first shows. A list that shows every tab at
+once needs all of them at the start.
 
 A client shell with cookie or browser sign-in can split too. If a guard
 refuses the open page after the login changes, that page closes at once. The

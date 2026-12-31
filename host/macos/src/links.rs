@@ -627,6 +627,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
     } else {
         ("create", "ExactMeasure", "measurePlainTextMac")
     };
+    let panes = selected.archive_plan.visible_visits && !selected.worker_engine;
     if let Some(captured) = selected.captured {
         let prefix = captured.prefix();
         let commands = selected.dialog_commands && selected.archive_plan.piece == "inputs";
@@ -659,9 +660,9 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
             );
             swift.push_str(include_str!("../swift/WorkerDialogs.swift"));
         } else if commands {
-            appkit::emit_dialog_ack(header, swift, prefix);
+            appkit::emit_dialog_ack(header, swift, prefix, panes);
         } else {
-            swift.push_str(appkit::PLAIN_ACK);
+            appkit::emit_plain_ack(swift, panes);
         }
         captured.emit_appkit(
             header,
@@ -768,7 +769,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
             ));
         }
     } else {
-        swift.push_str(appkit::PLAIN_ACK);
+        appkit::emit_plain_ack(swift, panes);
     }
 
     swift_sources!(swift; selected.scroll => ["let queryAppScrollQuiet = exact_session_scroll_quiet\n\
@@ -960,7 +961,12 @@ extension MacTextBox {
     swift_sources!(swift; selected.scroll && selected.scroll_positions => [
         include_str!("../../../apple/swift/ScrollPositionAxes.swift"),
         include_str!("../swift/MacDeferredWrites.swift"),
-        include_str!("../swift/ScrollPositions.swift")
+        include_str!("../swift/ScrollPositions.swift"),
+        if selected.smooth_positions {
+            include_str!("../swift/SmoothPosition.swift")
+        } else {
+            "@MainActor func movePosition(_ scroll: SceneScrollView, _ point: CGPoint, _: Bool) { scroll.moveClip(to: point) }\n"
+        }
     ] else r#"struct MacDeferredWrites {
   @inline(__always) func remove(_ view: NSView) {}
   @inline(__always) func resume(_ view: NSView) {}

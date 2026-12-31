@@ -40,7 +40,7 @@ fn segment(height: u32) -> Vec<u8> {
 /// Answers a file below `/data/` for the server at an address with its type and its bytes.
 type Data = fn(&str, &str) -> Option<(&'static str, Vec<u8>)>;
 
-pub(super) struct Server {
+pub(in crate::desktop) struct Server {
     pub address: String,
     pub asked: Arc<Mutex<Vec<String>>>,
 }

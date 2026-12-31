@@ -156,7 +156,7 @@ pub enum HostCommand<Id = u32, Target = u32, Element = Id> {
     StillTransitions,
     /// Answer this ticket when the motions that the carrying revision starts on the element have
     /// ended. Node 0 names no element, so nothing moves.
-    #[cfg(exact_motion_results)]
+    #[cfg(any(not(exact_core_product), exact_motion_results))]
     AwaitMotion(u32, Id),
 }
 
@@ -527,8 +527,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// On Linux and Windows a key opens each picker that a press opens
-    /// (https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event).
+    /// On Linux and Windows a key opens each picker that a press opens.
     pub(super) fn collect_after_key(&mut self, _listener: exact_core::SlotId) {
         #[cfg(any(exact_show_picker, not(exact_core_product)))]
         if self.calls_picker() {
@@ -633,7 +632,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             name if exact_core_plan::document_command(name, n) => !authored,
             // The Windows form reads these in order with its field edits from the session.
             #[cfg(any(windows, not(exact_core_product)))]
-            "focus" | "blur" if self.admitted.links().windows_forms() => false,
+            "focus" | "blur" | "hideWindow" if self.admitted.links().windows_forms() => false,
             "setScheme" | "blur" => true,
             // The test viewport moves the focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
@@ -1372,6 +1371,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Fullscreen(on) => Some(Fullscreen(on)),
                 #[cfg(exact_motion_transaction)]
                 StillTransitions => (!cfg!(exact_apple_motion)).then_some(StillTransitions),
+                // A build without the results creates none.
+                #[cfg(not(any(exact_core_product, exact_motion_results)))]
+                AwaitMotion(..) => None,
                 #[cfg(exact_motion_results)]
                 AwaitMotion(ticket, id) => {
                     let node = match target(&id) {

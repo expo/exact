@@ -765,6 +765,10 @@ component App:
         }
         if host != AdmissionHost::UIKit {
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
+                if host == AdmissionHost::AppKit && key == "style.scroll_behavior" {
+                    assert_eq!(lookup(key), Some(Lower::Metadata));
+                    continue;
+                }
                 // The Android canvas blurs images and shades the text of a label.
                 if host == AdmissionHost::AndroidCanvas && key != "style.scroll_behavior"
                     || host == AdmissionHost::AppKit && key == "style.text_shadow"
@@ -799,7 +803,7 @@ component App:
             }
         }
         let stop = "style.scroll_snap_stop";
-        if apple || host == AdmissionHost::AndroidCanvas {
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
             assert_eq!(
                 lookup(stop),
                 Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))

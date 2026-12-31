@@ -271,6 +271,9 @@ pub(crate) fn framed_candidate<'a>(
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
                     framed_scroller(attrs)?;
+                    if crate::collection::is_virtual_list(tag, attrs) && holds() {
+                        return Err("placed-scroller");
+                    }
                     if holds() && !(scrolled && plain_scroller(attrs)) {
                         return Err("scrolled-children");
                     }
@@ -334,11 +337,14 @@ pub(crate) fn framed_candidate<'a>(
     Ok((saw_framed_feature || scrolls || placed_views, untyped))
 }
 
-/// Refuse a `list` or a `scroll` that reads its place or its call: a window of rows, a grouped
-/// list, or the page's own scroll.
+/// Refuse a `list` or a `scroll` that reads its place or its call: a window sized by its
+/// parent, a grouped list, or the page's own scroll.
 fn framed_scroller(attrs: &[Attr]) -> Result<(), &'static str> {
     let reads = |a: &Attr| match a.name.as_str() {
         "listStyle" => !matches!(&a.value, Expr::Str(style, _) if style == "none"),
+        "virtualized" if matches!(a.value, Expr::Bool(true, _)) => !attrs
+            .iter()
+            .any(|a| a.name == "height" && matches!(a.value, Expr::Number(n, _) if n > 0.)),
         "virtualized" | "document" => !matches!(a.value, Expr::Bool(false, _)),
         "appearance" | "bind" | "refresh" => true,
         name => name.starts_with("reorder"),

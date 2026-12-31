@@ -64,7 +64,7 @@ pub(super) fn resolve(
     let get = |name: &str| rules.get(name).map(String::as_str);
     match (get("column-width"), get("column-count")) {
         (None, None) => (),
-        (Some(_), Some(_)) if get("contain") == Some("size") => {
+        (Some(width), Some(_)) if width != "auto" && get("contain") == Some("size") => {
             if let Some(gap) = get("column-gap") {
                 if gap != "normal" && !matches!(values::dimension(gap), Some((_, "px"))) {
                     return Err("column sizing".into());
@@ -184,7 +184,7 @@ impl Resolved {
             parent,
             calc,
             [Overflow::Visible; 2],
-            self.size_containment.is_some(),
+            self.size_containment.is_some() || self.column_part.is_some(),
             None,
         )
         .map_err(|reason| format!("style adapter {reason}"))?;

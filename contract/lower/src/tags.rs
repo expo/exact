@@ -628,6 +628,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "loop" => Prop(Loop),
         "muted" => Prop(Muted),
         "preload" => Prop(Preload),
+        "-exact-video-cuts" => Prop(VideoCuts),
         "-exact-video-start" => Prop(VideoStart),
         "playsinline" => Prop(Playsinline),
         "crossorigin" => Prop(Crossorigin),
@@ -850,6 +851,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1020.002 D1, §9 — a top-level guest's own storage, and
         // `WKWebView`'s words under the platform's key (`frames.rs`).
         "partition" => Prop(Partition),
+        "-exact-navigation" => Prop(FrameNavigation),
         "messageOrigins" => Prop(MessageOrigins),
         "apple.allowsBackForwardNavigationGestures" =>
             Prop(AppleAllowsBackForwardNavigationGestures),

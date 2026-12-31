@@ -67,7 +67,7 @@ required-features = ["app-code-direct-http"]
 
 [features]
 # Compiled app code (`app.rs`, `app.c`) loaded as a DLL (LLP 1279), without HTTP or a JS engine.
-app-code = ["display/app-code"]
+app-code = ["display/app-code", "windows-sys/Win32_Graphics_Dwm"]
 # Pooled WinHTTP outbound HTTP for compiled app code under `net.fetch` grants, without a JS engine.
 app-code-http = ["app-code", "display/app-code-http"]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
@@ -82,6 +82,7 @@ shell = [
     "display/clear-ground",
     "display/dialogs",
     "display/pointing",
+    "display/scroll-rests",
     "display/sized-buttons",
     "windows-sys/Win32_Graphics_Dwm",
     "windows-sys/Win32_UI_Controls",
@@ -172,7 +173,17 @@ modules = [
 ]
 taskbar-badge = ["modules", "tray", "display/reminders", "windows/Win32_UI_Shell", "windows/Win32_UI_WindowsAndMessaging"]
 # Local reminders as toasts (LLP 1271.008 D14).
-reminders = ["modules", "tray", "display/reminder-clicks", "dep:sha2", "windows/Data_Xml_Dom", "windows/Foundation_Collections", "windows/UI_Notifications"]
+reminders = ["modules", "tray", "display/reminder-clicks", "dep:sha2", "windows-sys/Win32_System_RemoteDesktop", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Time", "windows/Data_Xml_Dom", "windows/Foundation_Collections", "windows/UI_Notifications"]
+toast-identity = ["reminders", "windows-sys/Win32_Storage_Packaging_Appx"]
+toast-activation = [
+    "toast-identity",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:getrandom",
+    "dep:windows-core",
+    "windows/Win32_UI_Notifications",
+    "windows/Win32_System_Com",
+]
 # Pictures that an app's own module saved (LLP 1271.003 D1).
 provider-images = ["modules", "own-pictures", "display/provider-images", "dep:exact-core-engine", "exact-uniform?/reduced-pictures"]
 own-pictures = ["artwork", "dep:exact-fs"]
@@ -392,6 +403,7 @@ image = { version = "0.25.10", default-features = false, optional = true }
 exact-windows-editor = { path = "editor", optional = true }
 exact-windows-raster = { path = "raster", optional = true }
 exact-vector = { path = "../../vector", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 sha2 = { version = "0.10", optional = true }
 exact-fs = { path = "../../fs", optional = true }

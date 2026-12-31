@@ -457,13 +457,13 @@ names. Use `exact test` without a browser or device for both secret steps.
 
 If `exact verify` reports `requests` as unknown and asks for a named
 failure view, give each failed call its own visible message and test ID.
-In release Notes, add these two guards inside the outer `column`, before
-the sign-in button. The verifier can then replay each failure and check
-that its message appears.
+The release Notes editor uses these guards before the sign-in button.
+The verifier replays each failure and checks that its message appears.
 
 ```text
 if failed(account):
   text "Account unavailable" role="status" testId="account-failed"
+  button "Retry" press=retryAccount testId="retry-account"
 if failed(signInAttempt):
   text "Sign-in unavailable" role="status" testId="sign-in-failed"
 ```
@@ -892,7 +892,7 @@ test "Two callers share a refresh":
 - The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
 - `clock +5000` runs the actor’s timers as their time comes. `clock settle` runs only those that are due now. `Date` keeps the real time.
 - [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a `WebSocket`.
-- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, or in an iOS or macOS development build of a standalone app or an [account app](sign-in.md#keep-records-per-account).
+- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, or in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account).
 - The actor can [keep a secret](typescript.md#keep-a-secret). A `reload` starts a new module and keeps the store, so a test can check that a sign-in outlives the app. `stored secret` seeds a token before launch.
 - `expect no failures` allows every caller of a request to fail with it.
 - For an [iOS or macOS account app](sign-in.md#keep-records-per-account) with `dataActor`, pass `--target ios` or `--target macos`, because `exact test` without a target refuses it.

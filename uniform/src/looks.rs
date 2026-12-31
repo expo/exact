@@ -32,6 +32,8 @@ pub enum State {
     Keyed,
     /// `:active`.
     Held,
+    /// The host has turned it off by itself, and the scene does not know.
+    Off,
 }
 
 /// One thing that a node shows otherwise while `element`, which is the node or around it, is in a state.

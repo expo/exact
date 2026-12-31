@@ -32,6 +32,8 @@ mod covered;
 mod data;
 #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
 mod page_motion;
+#[cfg(exact_visible_visits)]
+mod presented;
 #[cfg(any(
     not(exact_core_product),
     exact_mac_key_groups,
@@ -145,6 +147,8 @@ mod later;
 mod lifecycle;
 #[cfg(any(exact_geometry_observers, feature = "intersections"))]
 mod root_margin;
+#[cfg(any(all(exact_native, exact_snap_changes), feature = "scroll-rests"))]
+mod scroll_rests;
 #[cfg(not(exact_core_no_std))]
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
@@ -250,7 +254,7 @@ pub use submit::{ends_held_state, ExternalHrefOutcome, GONE};
 #[cfg(not(exact_core_no_std))]
 mod terminal_companion;
 #[cfg(not(exact_core_no_std))]
-pub use carried::WidgetFacts;
+pub use carried::{spin_to, SpinFacts, WidgetFacts};
 #[cfg(not(exact_core_no_std))]
 pub mod terminal_height;
 #[cfg(not(exact_core_no_std))]

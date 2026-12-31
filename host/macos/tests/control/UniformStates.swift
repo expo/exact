@@ -124,5 +124,13 @@ extension ExactMacAppDelegate {
       if Date() >= deadline { fatalError("inert tile beside a popover kept its focus colour") }
       turn()
     }
+
+    // A reader finds the words of a button once, as its name.
+    let button = view("open") as! SceneBoxView
+    _ = host.accessibilityChildren()
+    let children = button.accessibilityChildren() ?? []
+    guard button.accessibilityLabel() == "Panel", children.isEmpty else {
+      fatalError("a reader finds \(button.accessibilityLabel() ?? "no name"), and in it \(children)")
+    }
   }
 }

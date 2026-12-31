@@ -362,6 +362,7 @@ pub fn native_hints(plan: &Plan) -> bool {
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
+        || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "shortcut")
         || icon_rows(plan)
         || selection_actions(plan)
         || keyboard_actions(plan)
@@ -377,7 +378,6 @@ pub fn native_hints(plan: &Plan) -> bool {
         || !plan.result_actions().is_empty()
 }
 
-// MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
 pub fn menu_commands(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         // A computed placement is that of a selection action.
@@ -390,6 +390,7 @@ pub fn menu_commands(plan: &Plan) -> bool {
                             | "dock"
                             | "status"
                             | "selection"
+                            | "shortcut"
                             | "only"
                             | "search"
                             | "separator"
@@ -1105,11 +1106,13 @@ pub(crate) fn scroll_drag_end(plan: &Plan) -> bool {
     listens(plan, EventKind::Scrolldragend)
 }
 
-/// Lists read offsets for windowing and edges. Plain scrollers need reports
-/// only for authored callbacks (LLP 1172.005 E2), such as the `toggle` of a row's swipe.
+/// Lists read offsets for windowing and edges. A plain scroller can move a pane
+/// across its clip even when the app has no scroll handler.
 pub fn reports(plan: &Plan) -> bool {
     exact_core_plan::geometry_scroll_phase(plan)
         || has_node(plan, NodeType::List)
+        || has_node(plan, NodeType::ScrollView)
+            && exact_core_plan::host_facts::reads_visible_visits(plan)
         || exact_core_plan::uses_scroll_metrics(plan)
         || exact_core_plan::snap_changes(plan)
         || exact_core_plan::presentation::has_swipe_toggles(plan)
@@ -1170,10 +1173,9 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         node.node_type == NodeType::Image as u8
             && mounts.ancestors(&node).into_iter().any(|parent| {
-                matches!(
-                    NodeType::from_wire(plan.node(parent).node_type),
-                    Some(NodeType::Control | NodeType::Pressable)
-                )
+                let parent = plan.node(parent);
+                parent.node_type == NodeType::Control as u8
+                    || keys::custom_control(plan, &parent, native_kind(plan, &parent))
             })
     })
 }

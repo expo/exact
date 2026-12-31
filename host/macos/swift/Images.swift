@@ -1268,13 +1268,27 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     }
   }
 
-  /// Gives the uniform renderer the decoded picture, once this view is on a page.
-  func givePicture() {
+  /// Gives the uniform renderer the decoded picture. A view that is on no page needs to be told whose
+  /// it is.
+  func givePicture(to host: SessionView? = nil) {
     let shown = currentImage.map { (source, $0) } ?? standIn(self).map { ($0.2, $0.0) }
     guard kind != 2, let (name, image) = shown else { return }
     let above = sequence(first: self as NSView, next: \.superview)
-    guard let host = above.first(where: { $0 is SessionView }) as? SessionView else { return }
+    guard let host = host ?? above.first(where: { $0 is SessionView }) as? SessionView
+    else { return Self.unplaced.add(self) }
     giveMacUniform(host, name, image)
+  }
+
+  /// Views that had a picture for the uniform renderer while they were on no page.
+  private static let unplaced = NSHashTable<SceneImageView>.weakObjects()
+
+  /// Gives the pictures of a page's views that had them before they were on it.
+  static func givePictures(to host: SessionView) {
+    guard unplaced.count > 0 else { return }
+    for view in unplaced.allObjects where host.views[view.nodeId] === view {
+      unplaced.remove(view)
+      view.givePicture(to: host)
+    }
   }
 
   func applyImageLayer() {

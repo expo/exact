@@ -158,6 +158,22 @@ component Card:
 }
 
 #[test]
+fn age_range_links_with_the_service_entitlement() {
+    let app =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages/age-range/tests/search");
+    for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
+        let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(plan.module_link, "{:?}", plan.native_reasons);
+        let entry = "<key>com.apple.developer.declared-age-range</key><true/>";
+        assert!(
+            plan.entitlements.contains(entry),
+            "{sdk:?} {}",
+            plan.entitlements
+        );
+    }
+}
+
+#[test]
 fn a_passkey_app_links_with_its_domain() {
     let app =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages/passkeys/tests/account");

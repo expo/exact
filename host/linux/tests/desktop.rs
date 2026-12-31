@@ -27,6 +27,7 @@ mod moving_boxes;
 
 #[cfg(all(
     feature = "activity-queries",
+    feature = "field-decorations",
     feature = "orientation",
     feature = "region-provider",
     feature = "signed-live",

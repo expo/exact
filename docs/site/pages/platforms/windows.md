@@ -330,8 +330,7 @@ before moving the executable. Windows can also block a registered app in
 {
   "app": { "id": "com.example.notes", "name": "Notes" },
   "packages": ["@exact/notifications"],
-  "grants": ["notifications.deliver"],
-  "host": { "windows": { "window": { "keepRunning": true } } }
+  "grants": ["notifications.deliver"]
 }
 ```
 
@@ -366,9 +365,48 @@ The toast appears when the call runs. A second call with the same `id` replaces 
 
 **Ask for edits** posts a toast with a text field. Type `Shorten the title` and press **Send** to see `note-42 edit Shorten the title` in the app. Clicking the toast body leaves `e.action` and `e.reply` empty. For a button without a field, set both `placeholder` and `textInputButtonTitle` to `none`. Write up to four buttons in Contract and omit `tapUrl` when using them.
 
-Windows keeps a toast in the notification center after the app ends. A click on it does nothing then. The next run can still remove it with `cancelLocal`. The check refuses `at` and `daily`, so choose the moment with a timer while the app runs.
+To try a click after exit, run `exact build windows` and open the built `Notes.exe`. Press **Ask for edits**, close the app, then press **Win+N** and send the reply from Notification Center. Windows starts Notes and the first frame shows the reply. Try **Remind me** the same way to open Note 42. Replacing or cancelling a reminder retires the old click.
 
-The app needs no installer for this. Its first reminder writes `app.name` and the largest square PNG in `icons` under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`, where Windows looks up the sender of a toast. `exact dev windows` uses `<app.id>-dev`. Deleting the app's folder leaves the key, so an uninstaller should delete it.
+### Remind at a set time
+
+Pass `at` for one time or `daily` for every day. This app reminds in an hour, and every morning until the person stops it:
+
+```contract
+use scheduleLocal, cancelLocal from "@exact/notifications"
+component App:
+  resource time = exactTime()
+  action soon:
+    scheduleLocal(id="tea", title="Drink some tea", at=time.epochAtZero + performanceNow() + 3600000)
+  action everyMorning:
+    scheduleLocal(id="walk", title="Go for a walk", daily="08:30")
+  action stop:
+    cancelLocal(id="walk")
+  view:
+    column gap=8:
+      button "In an hour" press=soon
+      button "Every morning" press=everyMorning
+      button "Stop" press=stop
+```
+
+- While the app runs, it shows the toast itself, and a click works as above.
+- After the app has closed, [Windows shows the toast](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/app-notifications-scheduled) five seconds after its time. A click starts the built app. It opens the page in `tapUrl` or runs the root’s `notificationclick` handler, just like an immediate reminder.
+- Windows drops a toast if the computer was off for more than five minutes after its time. The app shows it at its next start, one with `daily` once.
+- If the computer slept through the time while the app was closed, the app cannot tell whether Windows showed the toast. It does not show it again unless the person has signed in since.
+- `daily` follows the clock of the computer through daylight saving time and a new time zone. While the app is closed, Windows keeps the instants it was given, so a new time zone counts from the next start.
+- Windows gets the next 30 days of a `daily` reminder at each start and after each day that the app runs. After 30 days without a start, the toasts stop.
+- Deleting the app's folder does not stop the toasts that Windows holds. Offer a button that cancels them, as above.
+
+[Remind at a set time](../../../@main/modules/PACKAGES.md#remind-at-a-set-time) lists the rules of every host.
+
+### Registration and permission
+
+**Portable apps.** The first post registers the sender's name, icon and click handler under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`. Windows finds the program through the corresponding `CLSID` key. If you move the folder or single executable, post again from the new location.
+
+Before deleting this example, cancel any scheduled reminders, close the app and run `Start-Process .\Notes.exe -ArgumentList '--unregister-toasts' -Wait` in PowerShell to remove both registrations, the saved clicks and the toast icon. If the command names another copy that you already deleted, post a reminder from the remaining copy, close it and run the command again.
+
+Development uses `<app.id>-dev` and hears clicks only while the app runs.
+
+**MSIX packages.** If you package the build yourself, put the executable at the package root. Run `.\Notes.exe --toast-manifest | Out-String` in PowerShell and add the resulting `Extensions` element to the app's `Application` in `AppxManifest.xml`. If it already has an `Extensions` element, merge the two children and their namespace declarations. Windows registers the [toast activator and COM server](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/migrate-to-windows-app-sdk/guides/toast-notifications) on install and removes them on uninstall.
 
 Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears. To tell them, read the choice and read it again when they come back to the window:
 
@@ -616,7 +654,7 @@ $to.Dispose(); $copy.Dispose()
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits, [`truncationchange`](../styles.md#offer-the-full-text-when-a-label-is-cut) and `text-transform` | A `font-family` that starts with a font the app does not bundle |
-| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state, and `scroll-snap-stop` |
+| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers, scroll snapping with [`scroll-snap-stop`](../interactions.md#rest-on-a-card-or-a-page), and the events [`scroll`, `scrollend`](../interactions.md#scrolling) and [`scrollsnapchange`](../interactions.md#know-which-card-a-scroll-rests-on) | A scrolling `overflow` that changes with state |
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines) | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
 | Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input, a `color` input or a `select` | `showPicker` with the `id` of a `color` input or a `select` with a literal `display="none"` |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
@@ -846,7 +884,7 @@ component App:
 
 An `image` can show a HEIC or AVIF still from the web, or one that the app's [own Rust](#call-win32) saved. Windows decodes it with extensions from the Microsoft Store: the HEIF Image Extensions, and the HEVC Video Extensions for HEIC or the AV1 Video Extension for AVIF.
 
-An app with a [Rust decoder](#use-a-rust-crate) can also show these photos without the extensions and open photos from the package or a file input. If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
+An app with a [Rust decoder](#use-a-rust-crate) can also show these photos without the extensions and open photos from the package, a file input or a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header). If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
 
 A photo from the web or the package can have 8 MiB and 16 megapixels. The Windows codec reduces its longer side to 1024 pixels. For packaged formats other than JPEG, PNG and WebP, `exact check windows` looks for a Rust provider and checks the header of a HEIC or AVIF. Only `exact build windows` can verify that a compiled provider exports `IMAGE_DECODER`. Your decoder decides which formats it accepts at run time. The clipboard still requires PNG, JPEG or WebP for `writeImage`.
 
@@ -940,7 +978,7 @@ component App:
 - The address starts with `https://`. The app names it, or each one that it can choose from. An address that the app gets from elsewhere, such as from a server, shows as unavailable.
 - `sandbox="allow-scripts"` runs the scripts of the page and `sandbox=""` keeps them off. A web page exchanges no messages with the app.
 - Give the `iframe` a `width` and a `height`. The page scrolls inside it.
-- A person can follow links to other pages in the same place. `load` runs for each page that has loaded. A new window, a download, an `alert`, another program and a permission such as the camera are refused. So is a server's question for a password or a certificate that the browser itself would ask.
+- A person can follow links to other pages in the same place, unless [the app decides](../contract-grammar.md#decide-where-a-web-page-goes). `load` runs for each page that has loaded. A new window, a download, an `alert`, another program and a permission such as the camera are refused. So is a server's question for a password or a certificate that the browser itself would ask.
 - If a page fails, the browser's own error page says why and `load` does not run. `reload(id)` loads the page again that is there now. With `ignoreCache=true` it also asks the server again for what the browser has kept.
 - `navigate("status", address)` goes to any `http://` or `https://` address, such as one that the person typed, or to `about:blank`. The page stays as it is when the address is of another kind. `traverseHistory("status", -1)` goes back a page and `1` goes forward, if there is one. `stopLoading("status")` stops a page that is on its way. A new `src` starts with an empty history.
 - `currententrychange`, `navigatesuccess`, `navigateerror` and `navigate` tell the app where the page is, its title, whether it can go back or forward, why it failed and which link the person follows. [Frames and canvases](../contract-grammar.md#frames-and-canvases) shows the page of a browser tab with them. The page cannot tell that the app listens. The app gets each address whole, with what its query carries.
@@ -1018,7 +1056,7 @@ module:
   read picture(path: string) -> string
 ```
 
-Write it in `modules/photo/rust/lib.rs`. The guard lets the same file compile on other native hosts. Only Windows and Linux call the decoder. The web has no `data_dir()`, and there [a script of the module](../../../@main/modules/AUTHORING.md#decode-pictures-on-the-web) decodes pictures.
+Write it in `modules/photo/rust/lib.rs`. The guard lets the same file compile on the other hosts. Windows and Linux call the decoder. On the web, [one line in the module's `web` folder](../../../@main/modules/AUTHORING.md#use-the-rust-decoder-on-the-web) uses it, and a script there answers `picture`.
 
 ```rust
 use super::api::{Context, Operations, PictureArgs};
@@ -1039,7 +1077,7 @@ impl Operations for Provider {
         Ok(format!("app:/data/modules/photo/{name}"))
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_family = "wasm"))]
     const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, _target| {
         use super::api::picture::Srgb;
         use heic_rs::{DecodeOptions, PixelLayout, decode};
@@ -1118,6 +1156,8 @@ The same provider can open a photo directly from the server, the package or a fi
 ```
 
 Use the path in the same window. A worker asks the decoders in module name order, up to 8 MiB per file. The first answer wins. If all return `None`, Windows tries its codec. PNG, JPEG and WebP stay with the built-in readers. A chosen baseline JPEG can be up to 32 MiB. See [large photo limits](#show-large-photos). [Linux](linux.md#show-heic-and-avif-photos) tries the installed codec first. For a provider without this callback, save a PNG and return its address instead.
+
+The decoders also read what a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header) answers, for example a photo behind a token. The worker calls the decoder twice: first with a target of 1 by 1, for the `width` and `height` of the resource, and then with the size of the box. If it answers an error, the resource fails with the code `error` and `exact dev windows` prints the reason.
 
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 

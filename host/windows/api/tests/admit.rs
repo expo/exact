@@ -16,6 +16,8 @@ mod iframes;
 mod menus;
 #[path = "admit/motion.rs"]
 mod motion;
+#[path = "admit/panes.rs"]
+mod panes;
 
 fn plan(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"))
@@ -301,6 +303,29 @@ fn only_a_slider_takes_suggestions() {
     assert_eq!(refused(&input("")), field);
 }
 
+#[test]
+fn only_a_spinbutton_that_takes_the_arrow_keys_has_a_value() {
+    let refused = |element: &str| {
+        refused(&plan(&format!(
+            "component App:\n  state n = 1\n  action adjust(key: string):\n    n = n + 1\n  view:\n    {element} aria-label=\"Boxes\" aria-valuenow=n aria-valuemin=0 aria-valuemax=9 aria-valuetext=`${{n}} boxes`:\n      text \"Boxes\"\n"
+        )))
+    };
+    assert_eq!(
+        refused(r#"row role="spinbutton" tabindex=0 keydown=adjust"#),
+        ""
+    );
+    for element in [
+        r#"row role="spinbutton" tabindex=0"#,
+        r#"row role="slider" tabindex=0 keydown=adjust"#,
+    ] {
+        let refusal = refused(element);
+        for name in ["now", "min", "max", "text"] {
+            let says = format!("Windows gives a screen reader `aria-value{name}` only");
+            assert!(refusal.contains(&says), "{element}: {refusal}");
+        }
+    }
+}
+
 /// Each construct used to be accepted without being performed.
 /// A page that names the element it grows out of opens as usual here.
 #[test]
@@ -583,42 +608,16 @@ fn seeded_hover_press_and_links_work_inside_a_paragraph() {
 }
 
 #[test]
-fn decimal_binding_names_the_missing_blur_and_a_working_draft() {
-    let source = r#"component App:
-  state speed = 1.25
-  view:
-    input bind=speed inputmode="decimal" aria-label="Speed"
-"#;
-    let why = refused(&plan(source));
-    for word in ["`blur`", "`bind`", "decimal", "string", "`parseNumber`"] {
-        assert!(why.contains(word), "{why}");
-    }
-    let draft = plan(&source.replace("1.25", r#""1.25""#));
-    admit(&draft, &App::default()).unwrap();
-}
-
-#[test]
 fn a_drag_of_a_list_is_refused_with_what_windows_has() {
     for event in ["scrolldragstart", "scrolldragend"] {
         let why = refused(&plan(&format!(
             "component App:\n  state held = false\n  action drag:\n    held = true\n  view:\n    list height=80 {event}=drag:\n      text \"Hello\"\n"
         )));
         assert!(
-            why.contains("Scrolldrag") && why.contains("`reachend`"),
+            why.contains("Scrolldrag") && why.contains("`scrollend`"),
             "{why}"
         );
     }
-}
-
-#[test]
-fn a_snap_change_is_refused_with_what_windows_has() {
-    let why = refused(&plan(
-        "component App:\n  state stops = 0\n  action settled:\n    stops = stops + 1\n  view:\n    scroll height=80 scrollsnapchange=settled:\n      text \"Hello\"\n",
-    ));
-    assert!(
-        why.contains("`scrollsnapchange`") && why.contains("button"),
-        "{why}"
-    );
 }
 
 #[test]

@@ -603,6 +603,10 @@ impl Lowerer<'_> {
                 let fns = &self.fns;
                 shorthands::computed_list(&row.name, &row.value, &|f| fns.get(f).map(|(_, b)| *b))?;
             }
+            // Exact's own look also has rows that only a state in the fold below can take.
+            if !row.written && !literal_rows(state) {
+                continue;
+            }
             if let Some(e) = refusal(state, row, true) {
                 return Err(e);
             }
@@ -614,7 +618,7 @@ impl Lowerer<'_> {
                 "opacity" => "-exact-press-opacity",
                 _ => continue,
             };
-            if base.iter().any(|a| a.name == paint) {
+            if base.iter().any(|a| a.written && a.name == paint) {
                 return err(
                     "lower-state-press-paint",
                     format!("`{}` in `:{state}` and `{paint}` both say the press's look: keep one spelling", row.name),

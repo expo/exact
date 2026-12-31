@@ -38,6 +38,20 @@ fn android_frames_require_an_unconditional_veto_in_a_sandbox_or_tab() {
     let check = |src: &str| {
         require_presenters(&contract::compile(src).unwrap(), Some(android_targets()[0]))
     };
+    let all = |s: &str| s.replace("navigate=went", r#"navigate=went -exact-navigation="all""#);
+    check(&all(&passive)).unwrap();
+    let opted = contract::compile(&all(&passive)).unwrap();
+    for host in ["iOS", "macOS", "Windows", "Linux"] {
+        let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let events = &exact_core_plan::FRAME_EVENTS;
+        let error = crate::reader::documents(&opted, app, false, host, events, None).unwrap_err();
+        assert!(error.contains("-exact-navigation"), "{error}");
+    }
+    check(&all(&vetoed)).unwrap();
+    assert!(check(&all(source))
+        .unwrap_err()
+        .contains("-exact-navigation"));
+    assert!(contract::compile(&all(source).replace(r#""all""#, r#""some""#)).is_err());
     check(&passive).unwrap();
     for page in [&passive, &vetoed] {
         check(&page.replace("data:text/html,Hello", "https://example.com/")).unwrap();
@@ -183,6 +197,40 @@ fn android_frames_admit_only_served_pages_and_commands() {
     ] {
         let error = check(&source.replace(from, to)).unwrap_err();
         assert!(error.contains(key) && error.contains("iframe"), "{error}");
+    }
+}
+
+#[test]
+fn a_web_page_lets_the_app_decide_only_before_any_branch() {
+    let source = r#"component App
+  state last = ""
+  action went(e: FrameNavigation)
+    preventDefault()
+    last = e.navigationType
+    if e.destination == "https://example.com/end"
+      navigate("tab", e.destination)
+  view
+    iframe id="tab" src="https://example.com/" sandbox="" navigate=went height=200
+"#;
+    let late = source
+        .replace("    preventDefault()\n", "")
+        .replace("      navigate", "      preventDefault()\n      navigate");
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let web = crate::reader::Web {
+        allows: &[],
+        moves: true,
+    };
+    for host in ["Windows", "Linux"] {
+        let read = |source: &str| {
+            let plan = contract::compile(source).unwrap();
+            crate::reader::documents(&plan, app, false, host, &[], Some(web))
+        };
+        assert!(read(source).unwrap().is_empty());
+        let error = read(&late).unwrap_err();
+        assert!(
+            error.contains(host) && error.contains("Move `preventDefault()` before any branch"),
+            "{error}"
+        );
     }
 }
 

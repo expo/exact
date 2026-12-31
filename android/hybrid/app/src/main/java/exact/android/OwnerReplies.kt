@@ -7,6 +7,7 @@ import exact.android.images.readPicture
 internal fun ExactActivity.wakeSession(h: Long): Boolean {
     val answered = APP_HTTP && wakeAppHttp(h, nowMs())
     val coded = APP_CODE && wakeAppCode(h, nowMs())
+    if (APP_CODE) appCodeStreams?.scheduleIfPending(h)
     return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h, nowMs())) || answered || coded
 }
 
@@ -45,6 +46,16 @@ internal fun ExactActivity.syncViewportFit(h: Long): Boolean {
         windowInsets.unpad(rootLayout)
     }
     return true
+}
+
+/**
+ * Pads the root for a page inside the system bars while its session opens. Padding that arrives with the first page
+ * comes after the first layout of the window, and gives the window a second one and a surface of another size.
+ */
+internal fun ExactActivity.padAhead(app: Long, window: WindowSample) {
+    if (Native.appOpensCovered(app)) return
+    inSafeArea = true
+    postOwnerResult { scene.keyboardMotion.pad(window, window.bottom, ::padSafeArea) }
 }
 
 internal fun ExactActivity.padSafeArea(sample: WindowSample) {

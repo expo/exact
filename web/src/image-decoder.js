@@ -3,7 +3,10 @@
 // before the page's images, so it hears every `error` first.
 // The images of one address share a job, which has the largest picture that one of them needs.
 const root=/*root*/null,shared=new Map(),jobs=new WeakMap(),told=new WeakSet();
+// The jobs that have a picture and no image, the oldest first. An image can come back to its address.
+const kept=new Set();
 const reason=error=>String(error?.message??error);
+const report=(address,error)=>console.error('exact: '+address.slice(0,200)+': '+reason(error));
 // A decoder has a worker of its own, which reads one picture at a time.
 const decoders=/*decoders*/[].map(address=>{
   let worker,/*embed{*/own,/*}else{*//*}embed*/turn=Promise.resolve();
@@ -66,7 +69,7 @@ async function download(address,signal){
   for(let part;body&&!(part=await body.read()).done;){
     if((size+=part.value.length)>8388608){
       body.cancel();
-      throw Error('the file is larger than 8 MiB');
+      throw Object.assign(Error('the file is larger than 8 MiB'),{kind:'Refused'});
     }
     parts.push(part.value);
   }
@@ -94,21 +97,26 @@ function place(image){
   return sides.map(side=>side>0?side:2048);
 }
 const whole=({width,height,natural})=>width===natural.width&&height===natural.height;
-const images=job=>[...job.images].map(held=>held.deref()).filter(Boolean);
-function drop([job,held]){
-  job.images.delete(held);
-  if(!job.images.size)job.stop.abort();
+// Keeps 32 MiB, or the newest picture alone if it is larger.
+function keep(job){
+  kept.add(job);
+  let size=0;
+  for(const {file,picture} of [...kept].reverse()){
+    size+=picture.file.size+(file?.size??0);
+    if(size>33554432&&kept.size>1)kept.values().next().value.stop.abort();
+  }
 }
-const unused=new FinalizationRegistry(drop);
 function leave(image){
-  const [job,held]=jobs.get(image);
+  const job=jobs.get(image);
   jobs.delete(image);
-  unused.unregister(held);
   boxes.unobserve(image);
   told.delete(image);
   delete image.complete;
   delete image.naturalHeight;
-  drop([job,held]);
+  job.images.delete(image);
+  if(job.images.size)return;
+  if(!job.picture||job.reads||job.gone)job.stop.abort();
+  else keep(job);
 }
 function put(image,{url,picture}){
   const {width,height,natural}=picture;
@@ -124,18 +132,51 @@ function put(image,{url,picture}){
     try{boxes.observe(image,{box:'device-pixel-content-box'});}catch{boxes.observe(image);}
   }else boxes.unobserve(image);
 }
+async function decode(file,target,signal){
+  for(const decoder of decoders){
+    const picture=await decoder.read([file,target],signal);
+    signal.throwIfAborted();
+    if(picture)return picture;
+  }
+  throw Error('no decoder of the app reads this format');
+}
+/*sources{*/
+// The address of each source's request, by the local blob address of its reply. A query can hold a
+// secret, so the console does not get it.
+const answers=new Map();
+root._pictures={
+  // The resource needs the original dimensions before its images have boxes. The blob holds the
+  // reply, so neither the worker nor the page repeats the authenticated request.
+  async size(src,address,signal){
+    answers.set(src,address=address.split(/[?#]/)[0]);
+    try{
+      const picture=await decode(await download(src,signal),{width:1,height:1},signal);
+      if(whole(picture))keep(Object.assign(open(src),{picture,url:URL.createObjectURL(picture.file)}));
+      return picture.natural;
+    }catch(error){
+      if(!signal.aborted)report(address,error);
+      throw error;
+    }
+  },
+  // The resource has let go of its reply.
+  forget(src){
+    const job=shared.get(src);
+    answers.delete(src);
+    if(!job)return;
+    job.gone=true;
+    if(!job.images.size)job.stop.abort();
+  },
+};
+/*}else{*//*}sources*/
 async function read(job){
   const {signal}=job,known=job.picture;
   let url;
   job.reads=true;
   try{
     job.file??=await download(job.src,signal);
-    const sides=images(job).map(known?box:place);
+    const sides=[...job.images].map(known?box:place);
     const [width,height]=job.asked=[0,1].map(i=>Math.min(8192,Math.max(...sides.map(side=>side[i]),job.asked[i])));
-    let picture;
-    for(const decoder of decoders)if(picture??=await decoder.read([job.file,{width,height}],signal))break;
-    signal.throwIfAborted();
-    if(!picture)throw Error('no decoder of the app reads this format');
+    const picture=await decode(job.file,{width,height},signal);
     url=URL.createObjectURL(picture.file);
     if(known){
       // The images keep the smaller picture until the browser has this one.
@@ -148,25 +189,25 @@ async function read(job){
     Object.assign(job,{url,picture});
     // The original pixels are there, so nothing asks for the file again.
     if(whole(picture))job.file=null;
-    for(const image of images(job))put(image,job);
+    for(const image of job.images)put(image,job);
     URL.revokeObjectURL(old);
   }catch(error){
     // The job also ends when its last image leaves it below.
     const {aborted}=signal;
     if(url!==job.url)URL.revokeObjectURL(url);
-    if(!aborted)console.error('exact: '+job.src.slice(0,200)+': '+reason(error));
+    if(!aborted)report(/*sources{*/answers.get(job.src)??/*}else{*//*}sources*/job.src,error);
     // A larger picture that fails leaves the one that is there.
-    if(!known)for(const image of images(job)){
+    if(!known)for(const image of job.images){
       leave(image);
       if(!aborted)image.dispatchEvent(new Event('error'));
     }
   }
   job.reads=false;
-  if(job.picture)images(job).forEach(grow);
+  if(job.picture)job.images.forEach(grow);
 }
 // Asks for more pixels once a box has outgrown both the picture and what the decoder was asked for.
 function grow(image){
-  const [job]=jobs.get(image)??[];
+  const job=jobs.get(image);
   if(!job?.picture||job.reads||job.signal.aborted)return;
   const {width,height,natural}=job.picture,sides=box(image),fit=getComputedStyle(image).objectFit;
   const scales=[sides[0]/natural.width,sides[1]/natural.height];
@@ -174,20 +215,21 @@ function grow(image){
   if(Math.min(width/natural.width,height/natural.height)<Math.min(1,scale)&&sides.some((side,i)=>Math.min(8192,side)>job.asked[i]))read(job);
 }
 const boxes=new ResizeObserver(entries=>{for(const {target} of entries)grow(target)});
+function open(src){
+  const stop=new AbortController(),signal=/*signal*/stop.signal,job={src,stop,signal,images:new Set(),asked:[0,0]};
+  shared.set(src,job);
+  signal.addEventListener('abort',()=>{
+    kept.delete(job);
+    if(shared.get(src)===job)shared.delete(src);
+    URL.revokeObjectURL(job.url);
+  });
+  return job;
+}
 function show(image){
-  const {src}=image,held=new WeakRef(image);
-  let job=shared.get(src);
-  if(!job){
-    const stop=new AbortController(),signal=/*signal*/stop.signal;
-    shared.set(src,job={src,stop,signal,images:new Set(),asked:[0,0]});
-    signal.addEventListener('abort',()=>{
-      if(shared.get(src)===job)shared.delete(src);
-      URL.revokeObjectURL(job.url);
-    });
-  }
-  job.images.add(held);
-  jobs.set(image,[job,held]);
-  unused.register(image,[job,held],held);
+  const {src}=image,job=shared.get(src)??open(src);
+  kept.delete(job);
+  job.images.add(image);
+  jobs.set(image,job);
   if(job.picture)return put(image,job);
   // The page goes on waiting for the picture, as while the browser loads one.
   Object.defineProperty(image,'complete',{value:false,configurable:true});
@@ -208,17 +250,28 @@ function loaded(event){
 }
 root.addEventListener('error',failed,true);
 root.addEventListener('load',loaded,true);
+function reset(image){
+  if(!jobs.has(image))return;
+  leave(image);
+  if(!image.srcset)return;
+  // Clearing srcset would otherwise fetch the original again on the detached element.
+  if(!root.contains(image))image.removeAttribute('src');
+  image.removeAttribute('sizes');
+  // Chromium would give the next picture the density of this one if no `1x` came between them.
+  if(image.getAttribute('src'))image.srcset=image.src+' 1x';
+  image.removeAttribute('srcset');
+}
 const sources=new MutationObserver(records=>{
-  for(const {target} of records){
-    if(!jobs.has(target))continue;
-    leave(target);
-    if(!target.srcset)continue;
-    target.removeAttribute('sizes');
-    // Chromium would give the next picture the density of this one if no `1x` came between them.
-    if(target.getAttribute('src'))target.srcset=target.src+' 1x';
-    target.removeAttribute('srcset');
+  for(const {type,target,removedNodes} of records){
+    if(type==='attributes')reset(target);
+    // A move within the page keeps its picture.
+    for(const node of removedNodes){
+      if(node.nodeType!==1||root.contains(node))continue;
+      reset(node);
+      for(const image of node.querySelectorAll('img'))reset(image);
+    }
   }
 });
-sources.observe(root,{subtree:true,attributeFilter:['src']});
+sources.observe(root,{subtree:true,childList:true,attributeFilter:['src']});
 /*added*/
 }

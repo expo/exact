@@ -809,6 +809,9 @@ private let macSendSplitWidth = ";
     if selected.video_reports {
         compile.arg(ws.join("apple/video/VideoReports.swift"));
     }
+    if selected.video_cuts {
+        compile.arg(ws.join("apple/video/VideoCuts.swift"));
+    }
     if selected.video_start {
         compile.arg(ws.join("apple/video/VideoStart.swift"));
     }

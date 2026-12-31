@@ -356,6 +356,7 @@ selection_flags! {
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         pane_choice: true from plan.pane_slots().next().is_some(),
+        visible_visits: true from exact_core_plan::host_facts::reads_visible_visits(plan),
         confirm_leave: true from exact_core_plan::confirms_leave(plan),
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
@@ -421,7 +422,7 @@ selection_flags! {
         show_picker: true from exact_core_plan::uses_show_picker(plan),
         file_picker: true from selection::native(plan, "File"),
         file_folders: true from exact_core_plan::folder_input(plan),
-        file_photos: true from exact_core_plan::photo_inputs(plan),
+        file_photos: true from exact_core_plan::photo_inputs(plan, false),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
         file_error: true [hint] from exact_core_plan::file_inputs(plan)
@@ -507,6 +508,7 @@ selection_flags! {
         reveal_following: true from !plan.reveal_actions().is_empty(),
         scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop])
             || exact_core_plan::lists::has_scroll_from_end(plan),
+        smooth_positions: true derived(base.scroll_positions && has_style(plan, StyleId::ScrollBehavior)),
         scroll_geometry: true [hint] from selection::geometry_scroll(plan),
         // A reveal that names an action is answered even where nothing scrolls.
         scroll: true => "macosHasScroll" from selection::native(plan, "Scroll")
@@ -855,13 +857,14 @@ selection_flags! {
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),
         video_seeks: false from (exact_core_link::plan_uses_video(plan) || exact_core_plan::native_tables::uses_audio(plan))
             && exact_core_plan::calls_command(plan, "fastSeek"),
+        video_cuts: false [shown] from exact_core_plan::native_tables::video_cuts(plan),
         video_start: false [shown] from exact_core_plan::native_tables::video_start(plan),
         video_poster: false [shown] from exact_core_plan::native_tables::video_poster(plan),
         video_part: false [shown] from exact_core_plan::native_tables::video_parts(plan).next().is_some(),
         video_picture: false [shown] from exact_core_link::plan_uses_video(plan)
             && (exact_core_plan::native_tables::drives_picture(plan)
                 || exact_core_plan::native_tables::picture_button(plan, true)),
-        video_reports: false [shown] from exact_apple_stamp::classify::unlinked_video_events(plan).is_some(),
+        video_reports: false [shown] from exact_core_plan::native_tables::video_cuts(plan) || exact_apple_stamp::classify::unlinked_video_events(plan).is_some(),
         webview: false [hint, standard_library] from crate::reader::selected(plan),
         prewarm_reader: false derived(config.prewarm_reader && base.webview
             && plan.nodes.iter().filter(|n| n.node_type == NodeType::WebView as u8).count()
@@ -871,6 +874,8 @@ selection_flags! {
         worlds: false,
         surfaces: false,
         surface_colours: false from plan.has_surface_colors(),
+        surface_platform: false derived(base.surface_colours
+            && (!release || exact_apple_tool::build::surface_platform(plan, "macos"))),
         surface_editor: false from exact_apple_tool::build::surface_editor(plan),
         shaders: false from exact_apple_tool::build::has_shader(plan),
         surface_events: false [shown] from exact_apple_tool::build::hears_surfaces(plan),
@@ -1370,6 +1375,7 @@ pub(crate) fn select_with_modules(
         playback: exact_apple_tool::admit::Playback {
             audio_level: exact_apple_tool::admit::reads_audio_level(plan).unwrap_or(false),
             video_seek: s.video && s.video_seeks,
+            video_cuts: s.video_cuts,
             video_start: s.video_start,
             poster: s.video_poster,
             part: s.video_part,
