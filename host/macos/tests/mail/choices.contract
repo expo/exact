@@ -26,3 +26,6 @@ component App:
       button "After" testId="after" tabindex=0
       input role="combobox" aria-label="Fruit" aria-expanded=true aria-controls="results" aria-activedescendant="apple"
       text selected testId="selected"
+      list virtualized=true aria-label="Log" height=80 estimated-item-height=24:
+        for n in range(300) key=n:
+          text `Entry ${n}` height=24
