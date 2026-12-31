@@ -39,6 +39,9 @@ pub const ROUTE_RESULTS: &str = "// route results\n";
 /// Follow each parallel send by its local key.
 pub const SEND_KEYS: &str = "// send keys\n";
 
+/// Leave the items that do not match out of a marked list.
+pub const SKIPPED_LISTS: &str = "// skipped lists\n";
+
 /// Select coalesced HTTP reads for a fixed product or a session archive.
 pub const REREADS: &str = "// HTTP rereads\n";
 /// Marker after the optional live source marker in an archive.
@@ -104,6 +107,8 @@ pub struct Archive {
     pub shared_answers: bool,
     /// Follow each parallel send by its local key.
     pub send_keys: bool,
+    /// Leave the items that do not match out of a marked list.
+    pub skipped_lists: bool,
     /// Keep a repeatable result for later readers in the same pass.
     pub shared_derives: bool,
     /// Keep room beside the text of an element inside a paragraph.
@@ -137,7 +142,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 29] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 30] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -168,6 +173,7 @@ impl Archive {
             (&mut self.swipe_groups, "+swipe-groups"),
             (&mut self.action_calls, "+action-calls"),
             (&mut self.bottom_bar, "+bottom-bar"),
+            (&mut self.skipped_lists, "+skipped-lists"),
         ]
     }
 
@@ -211,6 +217,7 @@ impl Archive {
             DIALS => self.dials,
             ACTION_CALLS => self.action_calls,
             BOTTOM_BAR => self.bottom_bar,
+            SKIPPED_LISTS => self.skipped_lists,
             _ => true,
         }
     }

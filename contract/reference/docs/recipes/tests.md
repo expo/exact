@@ -55,7 +55,7 @@ the same prefix and method. A line after an interaction changes future replies.
 `pass fetch` clears the rules at its prefix.
 
 Run a typed failure test with `exact test`. Use `fail fetch "<prefix>" as <kind> times N`
-with `timeout`, `refused`, `status` or `decode`. Use `fail call "<source>" as <kind> times N`
+with `unsent`, `timeout`, `refused`, `status` or `decode`. Use `fail call "<source>" as <kind> times N`
 with `unknown-source`, `bad-arguments` or `unavailable` for a declared app source.
 
 Every other form (drags, `perf`, `on web`): [the grammar](../contract-grammar.md#authored-tests).

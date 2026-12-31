@@ -165,29 +165,97 @@ component Labels(flag: bool, enabled: bool, name: string):
     }
 }
 
-#[test]
-fn the_census_distinguishes_self_sized_and_placed_windows() {
-    for (size, reason, copies) in [
-        ("height=90", None, 0),
-        ("flex=1", Some("placed-scroller"), 2),
-    ] {
-        let source = format!(
-            r#"component App:
+/// Two feeds, or four where an `if` is at the root, whose windowed list has the rows `size`.
+fn feeds(size: &str, ty: &str, calls: &[&str]) -> String {
+    let calls: String = (calls.iter().enumerate())
+        .map(|(i, h)| format!("      Feed(count={}, h={h})\n", 20 + i))
+        .collect();
+    let list = |size: &str, pad: &str| {
+        format!(
+            r#"{pad}list virtualized=true listStyle="none" {size} estimated-item-height=44:
+{pad}  for i in range(count) key=i:
+{pad}    text `${{i}}` height=44
+"#
+        )
+    };
+    let view = match size.split_once(" | ") {
+        Some((then, otherwise)) => format!(
+            "    if h == \"\":\n{}    else:\n{}",
+            list(then, "      "),
+            list(otherwise, "      ")
+        ),
+        None => list(size, "    "),
+    };
+    format!(
+        r#"component App:
   view:
     column height=400:
-      Feed(count=20)
-      Feed(count=30)
-component Feed(count: number):
+{calls}component Feed(count: number, h: {ty}):
   view:
-    list virtualized=true {size}:
-      for i in range(count) key=i:
-        text `${{i}}` height=30
-"#
-        );
-        let (_, census) = lower_with_census(&source, None, crate::ComponentTier::Frames, true);
-        let census = census.unwrap();
-        let feed = census.components.iter().find(|c| c.name == "Feed").unwrap();
-        assert_eq!(feed.rejection_reason.as_deref(), reason);
-        assert_eq!(feed.remaining_inline_uses, copies);
+{view}"#
+    )
+}
+
+/// The reason that `Feed` has a copy for each call, or `None` where all share one body.
+fn feed_copied(source: &str, web_target: bool) -> Option<String> {
+    let mut options = crate::LowerOptions::default();
+    options.capture_framing_census = true;
+    options.web_target = web_target;
+    let (_, census) = lower_with_options(source, None, crate::ComponentTier::Frames, options);
+    let census = census.unwrap();
+    let feed = census.components.iter().find(|c| c.name == "Feed").unwrap();
+    assert_eq!(
+        feed.rejection_reason.is_none(),
+        feed.remaining_inline_uses == 0,
+        "{source}"
+    );
+    feed.rejection_reason.clone()
+}
+
+#[test]
+fn a_window_shares_its_body_however_its_height_is_given() {
+    let fill = "flex=1 min-height=0";
+    let either = format!("{fill} | height=h");
+    for (size, ty, calls) in [
+        ("height=88", "number", &["88", "88"][..]),
+        ("height=h", "number", &["88", "88"]),
+        ("height=h", "number", &["88", "132"]),
+        ("height=h", "string", &["\"88px\"", "\"132px\""]),
+        ("height=\"100%\"", "number", &["88", "88"]),
+        (fill, "number", &["88", "88"]),
+        ("class=fill", "number", &["88", "88"]),
+        (
+            &either,
+            "string",
+            &["\"\"", "\"\"", "\"132px\"", "\"88px\""],
+        ),
+    ] {
+        let source = feeds(size, ty, calls) + "style fill:\n  flex=1\n  min-height=0\n";
+        for web in [false, true] {
+            assert_eq!(feed_copied(&source, web), None, "web {web}: {source}");
+        }
+    }
+}
+
+#[test]
+fn a_window_that_a_call_leaves_without_an_end_stays_with_its_call() {
+    for (size, ty, calls) in [
+        // The page scrolls such a list on the web, so its rows depend on the boxes around the call.
+        ("max-height=\"none\"", "number", &["1", "2"]),
+        ("max-height=h", "string", &["\"none\"", "\"90px\""]),
+        // A strip needs a height above zero, which only the call shows.
+        ("display=\"flex\" height=h", "number", &["88", "88"]),
+        ("class=strip height=h", "number", &["88", "88"]),
+        // Only the call shows whether the list can shrink to its share.
+        ("flex=1 min-height=h", "number", &["0", "0"]),
+    ] {
+        let source = feeds(size, ty, calls).replace(" height=44\n", " height=44 width=44\n");
+        let source = if size.contains("flex\"") || size.contains("strip") {
+            source.replace("estimated-item-height", "estimated-item-width")
+        } else {
+            source
+        };
+        let source = source + "style strip:\n  display=\"flex\"\n";
+        assert!(feed_copied(&source, true).is_some(), "{source}");
     }
 }

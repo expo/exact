@@ -261,7 +261,8 @@ source used by `event_streams`, which does not read error bodies. Binary
 On a status outside 200–299, Exact reads only members that the JSON body itself
 holds. A nonempty string in the top-level `reason` wins. Otherwise Exact tries the
 declared field. A nonempty string supplies both `code` and `reason`. If neither qualifies,
-`code` is `"error"` and `reason` is `""`. Only successful replies use the
+`code` is `"unknown"` for a mutation answered 502 or 504, otherwise `"error"`;
+`reason` is `""`. Only successful replies use the
 `pointer` and result shape.
 
 For a `graphql` source, a nonempty `errors` list in a 2xx reply is a failure
@@ -270,12 +271,13 @@ even if the reply includes `data`. Exact reads the first error's
 supplies both `code` and `reason`. If neither qualifies, `code` is `"error"`
 and `reason` is `""`.
 
-Without a domain code, `failure(x).code` uses one of the six
+Without a domain code, `failure(x).code` uses one of the seven
 [infrastructure codes](../../../data/seam/src/failure.rs) below.
 
 | Code | When |
 | --- | --- |
-| `offline` | A request the source made reached no server (no connection, DNS, TLS, a reset, the driver's `fail fetch`) and the source let the rejection through |
+| `offline` | A resource lost its connection, or a mutation over a declared HTTP source has an empty `reason` and Exact proves that no server has the write: none received all of it, or the only server that did refused it with 401 without applying it |
+| `unknown` | A declared HTTP mutation lost its connection, or received 502 or 504 without a server reason; a server may have the write |
 | `timeout` | A request reached its source's `timeout`, its deadline in `app.ts` (`exactTimeout`, let through) or the host's own limit |
 | `refused` | A request exceeded the app's grants or limits and the source let the refusal through. On the web, this code also covers a module operation that Contract calls directly if the operation throws [without a valid `code`](../../../modules/AUTHORING.md#choose-the-public-interface). |
 | `shape` | The answer is outside the resource's declared shape |
@@ -290,10 +292,9 @@ every host. A request the caller aborted is `error`. A response over its size
 limit (`exactIndependentHttp.maxResponseBytes`, else the host's 64 MiB; a
 stream's event or message over its ceiling) is `refused` on every host: the
 server answered, and the host will not take more than the app said it would;
-asking again gets the same answer, which `offline` would not imply. A
-new code is a breaking change; branch with a default case.
+asking again gets the same answer, which `offline` would not imply. Codes can be added; branch with a default case.
 
-`failure(x).reason` retains the domain string as well, empty when none was supplied.
+`failure(x).reason` retains the domain string as well, empty when none was supplied. A function in `app.ts` or compiled code can throw `offline` with an empty `reason`; this gives no proof.
 For a mutation, failure belongs to its latest send: a new send, a successful answer,
 or an explicit assignment clears it. A `parallel` mutation's belongs to its latest
 send to conclude: a send's failure shows unless a later send has already answered
@@ -670,7 +671,7 @@ the first component on its own. It must take no props.
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
 | [`exact test ios`](recipes/ios-driving.md) | On a Mac with Xcode, each test without `on` or with `ios` in its list opens a fresh simulator app. Use a leading `at`, plain `tap`, replacement `type`, `back` and `expect text` by test ID. A straight drag along a scroll view’s main axis, such as `tap "list" drag 0 -80 over 300`, runs the case on live time without a replay checkpoint. Other steps make the case `unknown` before launch. |
 | [`exact test windows`](../../../docs/site/pages/platforms/windows.md#run-tests-for-windows) | On Windows x64 or Arm, each test without `on` or with `windows` in its list opens a real window on a private desktop. The driver accepts taps, drags, typing, key presses, checks for text, focus and availability, and screenshot comparisons. Tests for other hosts and tests with unsupported steps are `unknown` before launch. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `prefer pointer`, `prefer permission.notifications`, `stored NAME JSON` and `before data`. It runs `tap`, `scroll`, `type`, `pick`, `burst`, `back` and [the browser’s pointer, key and drag steps](#steps-that-need-a-host), `answer events` for a stream in `event_streams`, `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `remember layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `prefer pointer`, `prefer permission.notifications`, `stored NAME JSON` and `before data`. It runs `tap`, `scroll`, `type`, `pick`, `burst`, `back` and [the browser’s pointer, key and drag steps](#steps-that-need-a-host), `answer events` for a stream in `event_streams`, `answer socket`, `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `remember layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -699,10 +700,10 @@ prefix, method and `body`. You can change `answer`, `fail` and `prefer` between 
 | `locale "<tag>"` | A BCP 47 language tag. The app chooses among the languages it ships as it does on a device. | `locale "fr-FR"` |
 | `prefer NAME VALUE` | `prefers-color-scheme` (`dark`, `light`), `prefers-reduced-motion` (`reduce`, `no-preference`), `pointer` (`coarse`, `fine`), `visibility-state` (`hidden`, `visible`), `root-font-size`, `safe-area`, `hinge` or `permission.notifications` (`granted`, `denied`). Quote a value that holds a number. | `prefer safe-area "47 0 34 0"` |
 | `answer events "<name>" with [at MS JSON, …] [close at MS or error at MS]` | Supply an ordered list, optionally empty, for each subscription to a declared HTTP, local module or standard package stream. The name is that of the resource, or of the local module's stream if `app.ts` reads it. Resources that share a call share its list. Times are whole milliseconds since subscription. Omit the end to keep the stream open. | `answer events "message" with [at 99 {"text":"Hi"}, at 100 {"text":"!"}] close at 101` |
-| `answer socket "<prefix>" with [at MS MESSAGE, …] [close [CODE] at MS or error at MS]` | Accepts each `WebSocket` that a [session actor](../../../docs/site/pages/testing.md#answer-a-websocket-from-typescript) opens at an address with this prefix, and sends the messages. The longest matching prefix wins. A message is quoted text or JSON, up to 64 KiB. Times are whole milliseconds since opening. The code is from 1000 through 4999, or 1000 when omitted. | `answer socket "wss://feed.example.com/" with [at 0 "Hi"] close 4000 at 50` |
-| `answer fetch "<prefix>" [method METHOD] [body JSON] with STATUS [header "<name>" "<value>"]… [BODY]` | Answers matching requests. The longest matching prefix wins. With `body`, the request’s JSON body must hold these values, and an object in it can have more fields. At the same prefix, a rule with a `body` wins over one without, and the longer JSON over the shorter. Then a rule for the method wins over one for all methods. The status is from 200 through 599, without the redirects 301, 302, 303, 307 and 308. `BODY`, the body of the reply, is quoted text or JSON, up to 64 KiB, and empty for 204, 205 and 304. | `answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id": 1}]` |
+| `answer socket "<prefix>" with [at MS MESSAGE, …] [close [CODE] at MS or error at MS]` | Accepts each `WebSocket` that a [session actor](../../../docs/site/pages/testing.md#answer-a-websocket-from-typescript), [`app.rs`](../../../docs/site/pages/rust.md#websockets) or `app.c` opens at an address with this prefix, and sends the messages. The longest matching prefix wins. A message is quoted text or JSON, up to 64 KiB. Times are whole milliseconds since opening. The code is from 1000 through 4999, or 1000 when omitted. | `answer socket "wss://feed.example.com/" with [at 0 "Hi"] close 4000 at 50` |
+| `answer fetch "<prefix>" [method METHOD] [body JSON] with STATUS [header "<name>" "<value>"]… [BODY or parts [at MS CHUNK, …] [error at MS]]` | Answers matching requests. The longest matching prefix wins. With `body`, the request’s JSON body must hold these values, and an object in it can have more fields. At the same prefix, a rule with a `body` wins over one without, and the longer JSON over the shorter. Then a rule for the method wins over one for all methods. The status is from 200 through 599, without the redirects 301, 302, 303, 307 and 308. `BODY`, the body of the reply, is quoted text or JSON, up to 8 MiB, and empty for 204, 205 and 304. `parts` gives the body in chunks to [`app.rs` or `app.c`](../../../docs/site/pages/testing.md#answer-a-request-from-compiled-app-code) that reads it as it arrives. Each chunk is quoted text or JSON, up to 64 KiB, and the chunks together have the limits of `BODY`. Times are whole milliseconds, none earlier than the one before. `error at` breaks off the reply for that code. | `answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id": 1}]` |
 | `answer call "<name>" with JSON`, `answer source "<name>" with JSON` | Supplies up to 64 KiB of JSON matching the return type of the named source or module operation. In a hostless test, `answer source "exactActivities"` gives [what the host knows of the app's Live Activities](../../../modules/BUILTINS.md#start-an-activity-by-push-on-ios). | `answer call "loadMeals" with "Soup"` |
-| `fail fetch "<prefix>" [times N]`, `fail fetch "<prefix>" as KIND times N` | Fails the next `N` matching requests, or all of them until `pass fetch`. With `times`, a line that no request matches fails the test. `N` must be positive. The kind is `timeout`, `refused`, `status` or `decode`. Without one, the connection is lost. | `fail fetch "https://api.example.com/" as timeout times 1` |
+| `fail fetch "<prefix>" [times N]`, `fail fetch "<prefix>" as KIND times N` | Fails the next `N` matching requests, or all of them until `pass fetch`. With `times`, a line that no request matches fails the test. `N` must be positive. The kind is `unsent`, `timeout`, `refused`, `status` or `decode`. `unsent` supplies that kind to the request. A declared HTTP source gives `offline` for `unsent`; without a kind, it gives `unknown` to a mutation and `offline` to a resource. App code decides what it lets through. | `fail fetch "https://api.example.com/" as timeout times 1` |
 | `fail call "<name>" as KIND times N` | Fails the next `N` calls, where `N` is a positive whole number. If the app makes none, the test fails. The kind is `unknown-source`, `bad-arguments` or `unavailable`. | `fail call "loadMeals" as unavailable times 1` |
 | `fail call "<name>" as error "<code>" times N` | Fails the next `N` calls with an application `code` of 1 to 64 printable ASCII characters without spaces, leaving `reason` empty. | `fail call "loadMeals" as error "menu_closed" times 1` |
 | `fail secret "<name>" as unavailable` | Fails the next `exact:secrets` operation on a name that `secret.keep` declares, with `SecretUnavailable`, and keeps the stored value. If the app makes none, the test fails. | `fail secret "totp.entries" as unavailable` |
@@ -897,6 +898,22 @@ Give the first crop a unique name with `as NAME`.
 `matches NAME` compares an equally sized crop with that earlier one pixel by pixel.
 Optional `within N` permits a difference of up to N in each 8-bit channel, from 0
 (the default) through 255. It never shifts the images to improve the match.
+Optional `except P%`, after `within` if both are present, lets up to that share of the crop’s
+pixels differ by more than N. P is from 0 (the default) to 99.99, with at most two decimals. The
+number of pixels is rounded down. A Windows app counts physical pixels.
+
+Use `except` for lettering drawn by two renderers. The edges of the letters can differ by almost
+the full range in both an aligned pair and a shifted one, but fewer pixels differ in the aligned pair:
+
+```contract-test
+test "The drawing keeps the lettering in place" on web, windows:
+  type "words" "Ink"
+  remember screenshot "stage" at 8 8 size 30 27 as typed
+  type "words" key "Enter"
+  expect screenshot "stage" at 8 8 size 30 27 matches typed except 28%
+```
+
+A failure gives the first pixel that differs, the number and share of pixels that differ, and the limit.
 The hostless commands report the test as `unknown`.
 
 `exact test web` also runs these steps. It sends them as the browser's own input, so an

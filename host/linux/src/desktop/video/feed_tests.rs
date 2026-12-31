@@ -94,7 +94,7 @@ fn data(server: &str, file: &str) -> Option<(&'static str, Vec<u8>)> {
     Some(("application/json", serde_json::to_vec(&rows).unwrap()))
 }
 
-fn below<T: IsA<Widget>>(widget: &Widget) -> Vec<T> {
+pub(super) fn below<T: IsA<Widget>>(widget: &Widget) -> Vec<T> {
     let children = std::iter::successors(widget.first_child(), Widget::next_sibling);
     let own = widget.clone().downcast().ok();
     own.into_iter()

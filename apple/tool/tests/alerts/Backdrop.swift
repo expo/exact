@@ -52,6 +52,33 @@ final class Observe: XCTestCase {
     try check(capture(), tint: 153, panel: 238)
     outside.tap()
     XCTAssertTrue(change.waitForNonExistence(timeout: 5))
+    app.buttons["Board"].firstMatch.tap()
+    let flip = app.buttons["Switch"].firstMatch
+    XCTAssertTrue(flip.waitForExistence(timeout: 5))
+    for style in [UIUserInterfaceStyle.light, .dark] {
+      if style == .dark { flip.tap() }
+      let traits = UIScreen.main.traitCollection.modifyingTraits { $0.userInterfaceStyle = style }
+      let teal = UIColor.systemTeal.resolvedColor(with: traits).cgColor
+      let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+      let expected = try XCTUnwrap(
+        teal.converted(to: space, intent: .defaultIntent, options: nil)?.components)
+      let actual = try sample(capture(), 0.9)
+      for i in 0..<3 {
+        XCTAssertEqual(Int(actual[i]), Int((expected[i] * 255).rounded()), accuracy: 1)
+      }
+    }
+    outside.tap()
+    XCTAssertTrue(flip.waitForNonExistence(timeout: 5))
+    app.buttons["Grid"].firstMatch.tap()
+    let grid = app.buttons["Flip"].firstMatch
+    XCTAssertTrue(grid.waitForExistence(timeout: 5))
+    for expected in [[0xaa, 0x33, 0x77], [0x11, 0x88, 0x44]] {
+      let actual = try sample(capture(), 0.9)
+      for i in 0..<3 { XCTAssertEqual(Int(actual[i]), expected[i], accuracy: 1) }
+      grid.tap()
+    }
+    outside.tap()
+    XCTAssertTrue(grid.waitForNonExistence(timeout: 5))
     app.buttons["Blur"].firstMatch.tap()
     let close = app.buttons["Close"].firstMatch
     XCTAssertTrue(close.waitForExistence(timeout: 5))

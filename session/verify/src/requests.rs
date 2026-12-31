@@ -9,12 +9,13 @@ use exact_session::{Carries, Provenance};
 
 pub use crate::failure_view::Target;
 
-const FAILURES: [FailureKind; 5] = [
+const FAILURES: [FailureKind; 6] = [
     FailureKind::Network,
     FailureKind::Timeout,
     FailureKind::Refused,
     FailureKind::Status,
     FailureKind::Decode,
+    FailureKind::Unsent,
 ];
 
 pub(crate) fn refused_after_delivery(turn: &Turn, ticket: Ticket) -> bool {
@@ -181,7 +182,7 @@ impl Checks {
         calls: bool,
     ) -> Claim {
         let mut walked = walk.walked.clone();
-        walked.varied.push("each live HTTP capability receives one Network, Timeout, Refused, Status or Decode failure in a separate fork".into());
+        walked.varied.push("each live HTTP capability receives one Network, Timeout, Refused, Status, Decode or Unsent failure in a separate fork".into());
         walked.fixed.retain(|x| !x.starts_with("HTTP answers"));
         walked.fixed.push("one failure per path; every other HTTP reply is withheld; inspect the settled scene before more input; a release already cancelled at the turn boundary gets no failure".into());
         let mut coverage = format!("{} failure outcomes delivered for {} live HTTP releases; {} already cancelled at their release boundary", self.outcomes, self.requests, self.cancelled);

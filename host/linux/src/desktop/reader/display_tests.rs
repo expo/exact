@@ -597,6 +597,7 @@ fn seeded_a_web_page_stays_at_its_address_and_in_its_sandbox() {
             html: format!(r#"<a href="{MORE}" style="display:block">More</a>"#).into(),
             scripts: false,
             links,
+            all: false,
         };
         let mail = Tab::open(shared.clone(), "/mail.html", link(true));
         until("a document of the app", || mail.loads() == 1).await;
@@ -846,6 +847,7 @@ fn seeded_a_document_hears_a_text_with_every_character() {
         html: DECK.into(),
         scripts: true,
         links: false,
+        all: false,
     };
     let mut tab = Tab::open(Default::default(), "/deck.html", page);
     tab.mount.ask(Ask::Post("a\0é".into()));
@@ -893,6 +895,7 @@ fn seeded_the_keyboard_opens_the_links_of_a_document_without_scripts() {
             html: html.replace("NAME", name).into(),
             scripts: false,
             links: false,
+            all: false,
         };
         let tab = Tab::within(window.clone(), app.clone(), name, page);
         fixed.put(&tab.mount.root, 0., y);
@@ -905,6 +908,7 @@ fn seeded_the_keyboard_opens_the_links_of_a_document_without_scripts() {
         html: r#"<body data-keys="" onkeydown="this.dataset.keys += event.key">Type"#.into(),
         scripts: true,
         links: false,
+        all: false,
     };
     let typed = Tab::within(window.clone(), app.clone(), "typed", page);
     fixed.put(&typed.mount.root, 0., 500.);
@@ -1047,6 +1051,7 @@ fn seeded_a_document_ends_its_messages_once() {
         html: PAGE.into(),
         scripts: true,
         links: false,
+        all: false,
     };
     let mut tab = Tab::open(Default::default(), "/deck.html", page);
     let heard = RefCell::new(Vec::new());
@@ -1100,6 +1105,7 @@ fn seeded_a_document_is_as_wide_as_its_box_on_a_display_without_a_resolution() {
         html: r#"<body style="margin:0"><div style="height:25vw">Wide</div>"#.into(),
         scripts: false,
         links: false,
+        all: false,
     };
     let fixed = gtk4::Fixed::new();
     let window = Window::builder().child(&fixed).build();

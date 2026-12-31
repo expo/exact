@@ -151,7 +151,7 @@ With `by platform` at the end of the line, a build for iOS reads `parts.ios.cont
 
 ```text
 type          = "type" NAME "=" "{" member-field { ( "," | ";" | NL ) member-field } [ "," ] "}" ;
-member-field  = NAME ":" type-expr [ where ] [ "=" field-default ] ;
+member-field  = NAME ":" type-expr [ where ] [ "skip" "invalid" ] [ "=" field-default ] ;
 field-default = [ "-" ] NUMBER | STRING | "true" | "false" | "none" | "[" "]" ;
 variant-field = NAME ":" type-expr ;
 enum          = "enum" NAME "=" ( cases | strings ) ;
@@ -238,10 +238,11 @@ A declaration in a component hides file-level `data` of the same name only in th
 ```text
 source      = "source" NAME "(" [ params ] ")"
               ( "->" type-expr | "as" ( "shape" type-expr | "remote" "X3RS" ) )
+              [ "skip" "invalid" ]
               block(source-line) ;
 api         = "api" NAME block( source-line | endpoint ) ;
 endpoint    = "source" NAME "(" [ params ] ")" ( "->" type-expr | "as" "shape" type-expr )
-              [ block( verb-line | source-line ) ] ;
+              [ "skip" "invalid" ] [ block( verb-line | source-line ) ] ;
 verb-line   = ( "get" | "post" | "patch" | "put" | "delete" ) STRING NL ;
 source-line = ( "url" STRING
               | "socket" NAME
@@ -1342,9 +1343,9 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | --- | --- |
 | `persist`, `restore`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`, `exactTime`) are also root-only or on a route screen rendered only through `outlet`. |
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
-| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). An option `match` arm or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, its arguments and `when` can read the screen’s own state, so each visit asks with its own draft. There it cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
+| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). An option `match` arm or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, the arguments and `when` can read the visit’s own state and the values of resources declared earlier on that screen. They cannot use `current`, `pending`, `failed` or `failure` on those resources. A screen resource cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
 | A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=`, in a tab panel or on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`. |
-| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list accepts the call directly. A non-virtualized list with `listStyle="none"` can wrap the call in a `column`, `row` or `view`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux and Windows, a screen shown by `outlet` can run the same tasks [for each visit](contract.md#pause-while-a-page-is-covered) if it declares `state` and omits scheduling options. Outside a tab panel, a child on that screen can do the same if it has local state and no mutation or data resource. On the web and tvOS, keep the task and its state in the root, and pass the state and actions with [`provide` and `inject`](contract.md#provide-and-inject). An option `match` arm outside a row or a page cannot hold a child with a task. |
+| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list accepts the call directly. A non-virtualized list with `listStyle="none"` can wrap the call in a `column`, `row` or `view`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux, Windows and the web, a screen shown by `outlet` can run the same tasks [for each visit](contract.md#pause-while-a-page-is-covered) if it declares `state` and omits scheduling options. Outside a tab panel, a child on that screen can do the same if it has local state and no mutation or data resource. On tvOS, keep the task and its state in the root, and pass the state and actions with [`provide` and `inject`](contract.md#provide-and-inject). An option `match` arm outside a row or a page cannot hold a child with a task. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
 Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. Name resources declared in the same component as the mutation. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To refresh a root resource, show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
@@ -1810,7 +1811,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
-| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web |
+| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web and fixed sizes on Android text inputs |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Windows and Linux (colour only on Linux) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
@@ -2031,6 +2032,7 @@ Android sends them from a focused text field, or a `canvas` or `view` with `tabi
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
+| `pointerdowncapture` | Any element | | `PointerEvent` | Web, [before the child hears the press](interactions.md#track-one-hold) |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. iOS on a [button, box, range or text](interactions.md#track-one-hold). Android: any element but a text field, an `iframe`, a native view and text inside other text. Windows: any element but a text field and text inside other text. [Linux](interactions.md#track-one-hold): as Android, and not inside a button or a link |
 | `pointercancel` | Any element | | `PointerEvent` | Web, macOS. iOS on a button, box, range or text. Android, Windows and Linux: as `pointerdown` |
 | `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) or `PointerEvent` | All six accept `PointerEvent`. The web, iOS, macOS, Linux and Windows accept `HoverEvent`, including on text inside other text. On Android, the canvas sends `hover` only to handlers that take the pointer. A module’s native view can send the boolean alone. Android refuses the pointer on a text field, an `iframe`, a native view or a `text` inside another `text`. |
@@ -2179,7 +2181,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | --- | --- | --- | --- | --- |
 | `close`, `cancel` | `dialog` | | | All six |
 | `close` | `iframe` | | | macOS, Windows and Linux with a local document, `sandbox="allow-scripts"` and a `message` handler. Windows and Linux also with `navigate` in place of `message`. |
-| `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
+| `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS, Windows |
 | `toggle` | A `details` with `open` | | `ToggleEvent` | All five, Windows |
 | `toggle` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | `ToggleEvent` | iOS |
 | `toggle` | A row or card [with `delete`](interactions.md#know-when-a-row-shows-delete) | | `ToggleEvent` | iOS, Android, macOS |
@@ -2290,7 +2292,7 @@ component App
 | `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, and on Linux also when a link of the page that is still there takes the place of the new one, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
 | `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. By default, a web page follows the link without waiting for the action. The app can [decide first](#decide-where-a-web-page-goes), and a message can stay, as below. |
 
-Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. For these documents, `navigationType` tells a link from a [form](#know-when-a-form-in-a-message-is-sent). On a web page all three platforms leave `navigationType` empty, unless [the app decides about each step](#decide-where-a-web-page-goes).
+Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. For these documents, `navigationType` tells you whether someone pressed a link, sent a [form](#know-when-a-form-in-a-message-is-sent) or the document tried to leave by itself. On a web page all three platforms leave `navigationType` empty, unless [the app decides about each step](#decide-where-a-web-page-goes).
 
 To keep a message visible on Android, iOS, macOS, Windows and Linux, give its `iframe` a `navigate=` action. The frame blocks the load before the action runs. Use `e.destination` to decide which links to open in the browser.
 
@@ -2324,7 +2326,7 @@ By default, a script that clicks a link by itself gets no report. It can use a p
 
 Use `sandbox="allow-scripts"` only with scripts you trust. On iOS it requires `navigate=`. On macOS, Windows and Linux you can use `message=` instead or together with `navigate=`.
 
-On Android, add `-exact-navigation="all"` to hear about attempts to leave a message without a press. Put `preventDefault()` before any branch. The message stays visible. This example shows `automatic https://example.com/next` for the refresh and opens the browser only for a press on **Read more**.
+On Android, iOS, macOS, Windows and Linux, add `-exact-navigation="all"` to hear when a message tries to open an HTTP or HTTPS address in its own frame without a press. Call `preventDefault()` before any branch in the `navigate=` action. The frame blocks the request and keeps the message visible. This example shows `automatic https://example.com/next` for the refresh and opens the browser only for a press on **Read more**.
 
 ```contract
 component App
@@ -2340,7 +2342,9 @@ component App
       text last
 ```
 
-A meta refresh or a script setting `location` without a gesture reports `"automatic"`. WebView reports a gesture as `"push"`, even when a script uses the press to choose the address. Check both fields before opening it. The same rules apply with `sandbox="allow-scripts"`. Form reports still omit field values. Omit `-exact-navigation` to keep automatic attempts out of the action.
+A meta refresh reports `"automatic"`. With `sandbox="allow-scripts"`, a script that sets `location` or clicks a link without a press also reports `"automatic"`. A script can use a press to choose another address, so check both `e.navigationType` and `e.destination` before opening it. A submitted form still reports `"form"` and its action address without field values. A jump to `#note` stays inside the message and gives no report.
+
+Omit `-exact-navigation` to hear only about presses. The web host refuses the attribute. On iOS and macOS, use a standalone app.
 
 #### Decide where a web page goes
 
@@ -3020,8 +3024,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `showModal(id)`, `close(id)` | Opens and closes a `dialog`. On iOS, `close(id)` also [ends the search](navigation.md#put-controls-beside-the-search-field) of a route's `header`. For a search field outside a `header`, or on any other host, use `blur()`. | All five, Windows |
-| `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS |
-| `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS |
+| `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS, Windows |
+| `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS, Windows |
 | `showPopover(id, source=, sourceRect=)`, `togglePopover(id, source=, sourceRect=)` | Points at a [rectangle in the source](interactions.md#popovers). Pass a `DOMRect` in points from the view's top left. | iOS, iPadOS, macOS |
 | `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS |
 | `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |

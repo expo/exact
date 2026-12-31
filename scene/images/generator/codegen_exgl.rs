@@ -418,7 +418,12 @@ fn decode_triplet(chunk: &[u8]) -> Result<[u8; 3], &'static str> {{
     Ok([(a << 2) | (b >> 4), (b << 4) | (c >> 2), (c << 6) | d])
 }}
 
+// The boxes of runs, which can follow (`run_boxes`), end with a line.
 fn base64_bytes(input: &str) -> Result<&[u8], &'static str> {{
+    let input = match input.ends_with('\n') {{
+        true => input.split('\n').next().unwrap_or_default(),
+        false => input,
+    }};
     if input.is_empty() || input.len() % 4 != 0 {{
         return Err("invalid base64 length");
     }}
@@ -1061,7 +1066,8 @@ enum ExglWire {{
 
   static func decodeWire(_ wire: String) -> DecodedDocument? {{
     let decodeUTF8: (UnsafeBufferPointer<UInt8>) -> DecodedDocument? = {{ src in
-      let n = src.count
+      // The boxes of runs, which can follow the lines, end with a line.
+      let n = src.last == 10 ? src.firstIndex(of: 10)! : src.count
       guard n >= 4, (n & 3) == 0 else {{ return nil }}
       let pad: Int
       if src[n - 1] == 61 {{
@@ -1208,7 +1214,9 @@ object ExglWire {{
     fun decodeWire(b64: String): DecodedDocument? {{
         if (b64.isEmpty()) return null
         val raw = try {{
-            Base64.decode(b64, Base64.DEFAULT)
+            // The boxes of runs, which can follow the lines, end with a line.
+            val lines = if (b64.endsWith('\n')) b64.substringBefore('\n') else b64
+            Base64.decode(lines, Base64.DEFAULT)
         }} catch (_: Throwable) {{
             return null
         }}

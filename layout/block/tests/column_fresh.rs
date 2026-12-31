@@ -1196,3 +1196,53 @@ fn a_shift_can_clip_a_descendant_outside_scrollable_overflow() {
         }
     }
 }
+
+/// The offset and height of each child of `columns` after each turn, which gives that box the
+/// next of `styles`.
+fn turns(
+    (tree, root, columns): (SimpleTree, NodeKey, NodeKey),
+    styles: &[&BoxStyle],
+) -> Vec<Vec<(LayoutPoint, LayoutUnit)>> {
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    let turn = |style: &&BoxStyle| {
+        job.begin_txn();
+        job.txn_set_style(columns, BoxStyle::clone(style));
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, space(300), Solver::Block)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        slices
+            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            .unwrap();
+        drop(task);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let layout = job.arena().get(job.accepted_fragment(columns).unwrap());
+        let child = |c: &PlacedChild| (c.offset, job.arena().get(c.fragment).size.height);
+        layout.children.iter().map(child).collect()
+    };
+    styles.iter().map(turn).collect()
+}
+
+/// Lays out a box cut between two columns, then without the columns, and both once more.
+fn switch_columns(set: impl FnOnce(&mut BoxStyle)) {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, block());
+    let columns = tree.insert(Some(root), block());
+    tree.insert(Some(columns), common::sized(20., 10.));
+    let mut style = block();
+    style.column_style_mut().gap = LengthValue::Px(0.);
+    set(&mut style);
+    let found = turns((tree, root, columns), &[&style, &block(), &style, &block()]);
+    let at = |x, height| (LayoutPoint { x: px(x), y: px(0) }, px(height));
+    let (cut, whole) = (vec![at(0, 5), at(150, 5)], vec![at(0, 10)]);
+    assert_eq!(found, [cut.clone(), whole.clone(), cut, whole]);
+}
+
+#[test]
+fn a_child_is_whole_again_without_a_column_count() {
+    switch_columns(|style| set_count(style, 2, ColumnFill::Balance));
+}
+
+#[test]
+fn a_child_is_whole_again_without_a_column_width() {
+    switch_columns(|style| style.column_style_mut().width = Some(px(150)));
+}

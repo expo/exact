@@ -76,10 +76,12 @@ epoch before dispatch and the door checks it again at delivery, even after
 waiting for the store lease. A token refresh preserves the login and realm.
 On iOS and macOS, each new actor WebSocket resolves its name off the worker
 and checks every address against the module’s `net.websocket` grants before
-opening. One refusal ends the attempt. The transport dials the preferred
-checked address and uses the original name for TLS and the HTTP upgrade.
+opening. One grant refusal ends the attempt. The transport tries the checked
+addresses in the same order and at the same intervals as HTTP (LLP 1266.000).
+Only the first connection ready for the upgrade may send it. The others
+close before sending any HTTP headers. TLS and the upgrade use the original name.
 A close or reset during lookup cancels the opening. In an account app the
-door checks the login after lookup and keeps the address if it has to wait
+door checks the login after lookup and keeps the addresses if it has to wait
 for the lease. Check with `cargo test -p exact-apple-session --features data-actor --lib actor_tests::sockets`
 and `cargo test -p exact-macos --test socket_streams an_actor_waits`.
 
@@ -96,8 +98,8 @@ existing sockets alone. Only a bundle with a socket grant links the transport.
 
 The account worker can await a complete
 `exact:http` reply. Each hop needs its own `net.fetch` grant and uses the
-address checked by the HTTP carrier. The door removes the fragment before
-matching the issuer origin and sending the request. Only the account door
+addresses checked by the HTTP carrier, including on a token retry. The door
+removes the fragment before matching the issuer origin and sending the request. Only the account door
 may add the bearer, while signed in and for the issuer origin. A 401 uses the same
 refresh and single retry as a declared request. If a reply echoes the
 bearer, only a 401 status may pass through. The door checks the login,
@@ -135,10 +137,15 @@ check of `exact:http` with the `net.websocket` grants, and dials only an address
 passed. It needs `wss://`, except for a numeric loopback address under
 `exact dev linux`. `exact:secrets` keeps its values in
 the desktop keyring, in the namespace that the Rust data sources use. The actor has
-a presenter of its own, `exact-linux-script-actor`, so the other presenters link
-none of this. A collection, compiled app code, a Rust query worker, a document
-store, operations and views of packages, reminders, live activities, drags, signed updates and a
-drawing presenter have windows of other kinds, and the build refuses each by name.
+a presenter of its own, `exact-linux-script-actor`, and one for an app with a device
+collection, `exact-linux-origin-script-actor`, so the other presenters link none of
+this. Beside compiled app code or packages the build links the actor into the app's
+program. There the window hands each call to the part that owns its source. The
+packages answer both the actor and the other sources of `app.ts` through one gate,
+and a reset or the end of the window cancels what the actor asked of them. A live
+activity and a drawing presenter have windows that run no `app.ts`. The build refuses
+these by name, and signed updates, an account's collection, a Rust query worker, a
+document store and drags.
 
 `exact test` runs the actor too, on the one thread of the session's
 TypeScript functions. A test step plays the network, so a held request leaves

@@ -1054,14 +1054,25 @@ fn quoted_css(value: &str) -> String {
     )
 }
 
+/// The name of a family in CSS. The page around an embedded app can have another family of that
+/// name, so one with files of the app has a mark. A family without files is one of the system.
+fn family_css(plan: &crate::plan::Plan, family: &exact_plan::FamiliesRow) -> String {
+    let name = plan.str(family.name);
+    match &plan.facts.embedded_faces {
+        Some(faces) if family.faces.len > 0 => quoted_css(&format!("{name} {}", faces.mark)),
+        _ => quoted_css(name),
+    }
+}
+
 pub(crate) fn font_faces(
     plan: &crate::plan::Plan,
     assets: &crate::assets::Cache,
 ) -> Result<String, String> {
     use std::fmt::Write as _;
+    let root = crate::embed_build::root(plan);
     let mut css = String::new();
     for family in &plan.families {
-        let name = quoted_css(plan.str(family.name));
+        let name = family_css(plan, family);
         for face in family.faces.iter().map(|id| plan.face(id)) {
             let authored = plan.str(face.source);
             let (asset, suffix) = crate::assets::local_asset(authored)
@@ -1085,7 +1096,7 @@ pub(crate) fn font_faces(
             // A browser tries the last rule first, and a mark is in every piece. The first piece
             // goes last, so that a mark on a common letter does not load another.
             for file in asset.files.iter().rev() {
-                let source = quoted_css(&format!("/{}{suffix}", file.path));
+                let source = quoted_css(&format!("{root}{}{suffix}", file.path));
                 let range = match file.range.as_str() {
                     "" => String::new(),
                     range => format!(";unicode-range:{range}"),
@@ -1104,10 +1115,7 @@ fn stack(plan: &crate::plan::Plan, handle: usize) -> Option<String> {
     let members = row.members.iter().map(|id| {
         let member = plan.stack_member(id);
         match (member.kind, member.family) {
-            (K::Family, Some(family)) => {
-                let family = &plan.families[family.0 as usize];
-                Some(quoted_css(plan.str(family.name)))
-            }
+            (K::Family, Some(family)) => Some(family_css(plan, &plan.families[family.0 as usize])),
             (K::Family, None) => None,
             (kind, _) => Some(kind.name().to_string()),
         }

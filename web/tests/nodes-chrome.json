@@ -774,6 +774,10 @@
    "reason": "Remove `tabPlacement` outside iOS."
   },
   {
+   "property": "glassUnion",
+   "reason": "Remove `-exact-glass-union` outside iOS and macOS, and give the row around the buttons the background."
+  },
+  {
    "property": "listRotor",
    "reason": "Remove `-exact-rotor` outside iOS."
   },
@@ -807,7 +811,11 @@
   },
   {
    "property": "videoCuts",
-   "reason": "Remove `-exact-video-cuts` or build a standalone iOS or macOS app."
+   "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "frameNavigation",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
   }
  ],
  "View": {

@@ -6187,6 +6187,12 @@ Its result, when it passes:
         "null"
       ]
     },
+    "saved_states": {
+      "enum": [
+        "checked",
+        "not checked"
+      ]
+    },
     "sequence": {
       "type": [
         "integer",
