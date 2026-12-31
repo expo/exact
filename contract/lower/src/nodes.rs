@@ -298,11 +298,11 @@ impl Lowerer<'_> {
             grouped::native_rows(&mut sheet, margins);
         }
         let undrawn;
-        let mut carried = Vec::new();
+        let (mut carried, mut drawn_children) = (Vec::new(), None);
         let attrs = if drawn {
             let said: Vec<_> = class.iter().chain(attrs).collect();
-            let look = self.drawn_button(&said, *span)?;
-            carried = look.caption;
+            let look = self.drawn_button(&said, children, *span)?;
+            (carried, drawn_children) = (look.caption, look.children);
             sheet.splice(0..0, look.rows);
             let face = |a: &Attr| crate::drawn::FACE.contains(&&*a.name);
             expanded
@@ -519,7 +519,7 @@ impl Lowerer<'_> {
         };
         let t = kind.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
         crate::roles::check_widgets(tag, &t, expanded)?;
-        let face = self.control_children(tag, control, children, *span)?;
+        let face = drawn_children.or(self.control_children(tag, control, children, *span)?);
         let face = if let Some(a) = expanded.iter().find(|a| a.name == menu_rows::INDICATOR) {
             self.menu_indicator(
                 a,

@@ -226,6 +226,13 @@ pub(crate) fn in_track(span: Span) -> Attr {
     row(IN_TRACK, Expr::Bool(true, span))
 }
 
+/// The second line of a button.
+const SUBTITLE: Rows = &[
+    ("font-size", "0.8em"),
+    ("line-height", "16px"),
+    ("font-weight", "400"),
+];
+
 const INK: &str = "light-dark(#1b1b1f, #f4f4f6)";
 const PAPER: &str = "light-dark(#ffffff, #1b1b1f)";
 const FAINT: &str = "light-dark(#1b1b1f66, #f4f4f666)";
@@ -276,6 +283,8 @@ pub(crate) struct Drawn {
     pub rows: Vec<Attr>,
     /// What its texts take ([`caption`]).
     pub caption: Vec<Attr>,
+    /// Its children, where they are not what the author wrote.
+    pub children: Option<Vec<Node>>,
 }
 
 fn row(name: &str, value: Expr) -> Attr {
@@ -375,6 +384,41 @@ fn look_off(style: &str) -> &str {
     }
 }
 
+/// Whether a text is the second line of a button, which is not a label.
+pub(crate) fn is_subtitle(attrs: &[Attr]) -> bool {
+    let (name, size) = SUBTITLE[0];
+    let same = |a: &Attr| matches!(&a.value, Expr::Str(value, _) if value == size);
+    attrs
+        .iter()
+        .any(|a| !a.written && a.name == name && same(a))
+}
+
+/// Two texts in a column are a title and a smaller line under it.
+fn with_subtitle(attrs: &[&Attr], children: &[Node]) -> Option<Vec<Node>> {
+    use crate::headings::texts;
+    fn mark(nodes: &mut [Node], mut before: usize) {
+        for node in nodes {
+            let here = texts(std::slice::from_ref(node));
+            if let Node::Element { attrs, span, .. } = node {
+                if here == 1 && before == 1 {
+                    attrs.splice(0..0, fixed(SUBTITLE, *span));
+                }
+            } else {
+                let lists = node.child_lists_mut().into_iter();
+                lists.for_each(|list| mark(list, before));
+            }
+            before += here;
+        }
+    }
+    let direction = attrs.iter().rfind(|a| a.name == "flex-direction")?;
+    let column = matches!(&direction.value, Expr::Str(v, _) if v == "column");
+    (column && texts(children) == 2).then(|| {
+        let mut children = children.to_vec();
+        mark(&mut children, 0);
+        children
+    })
+}
+
 impl Lowerer<'_> {
     /// Whether the platform presents what stands here, and so draws the buttons in it: an alert, or
     /// a bar of UIKit or AppKit.
@@ -397,7 +441,12 @@ impl Lowerer<'_> {
     }
 
     /// A button whose look is not the author's own.
-    pub(crate) fn drawn_button(&self, attrs: &[&Attr], span: Span) -> Result<Drawn, LowerError> {
+    pub(crate) fn drawn_button(
+        &self,
+        attrs: &[&Attr],
+        children: &[Node],
+        span: Span,
+    ) -> Result<Drawn, LowerError> {
         let said = |name: &str| attrs.iter().rfind(|a| a.name == name).copied();
         let mut around = self.inherited_styles.iter().flatten();
         let segment = around.any(|a| a.name == IN_TRACK);
@@ -441,9 +490,14 @@ impl Lowerer<'_> {
         if self.row_depth == 1 {
             rows.retain(|a| !a.name.starts_with(":hover"));
         }
+        let children = with_subtitle(attrs, children);
+        if children.is_some() {
+            rows.push(row("gap", Expr::Number(0., span)));
+        }
         Ok(Drawn {
             rows,
             caption: caption(attrs, span),
+            children,
         })
     }
 

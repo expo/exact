@@ -371,3 +371,18 @@ fn a_look_is_that_of_its_group_or_of_the_apps_choice() {
         assert_eq!(paint(choice("2 < 1")), paint(save("")), "{word}");
     }
 }
+
+#[test]
+fn the_second_text_of_a_column_is_a_smaller_line() {
+    let texts = |direction: &str, first: &str, second: &str| {
+        style(&format!(
+            "      button appearance=\"auto\" {direction}:\n        text \"Good\" {first}\n        text \"10 minutes\" {second}\n"
+        ))
+    };
+    let (at, column) = ("testId=\"at\"", "flex-direction=\"column\"");
+    let [title, line] = [texts(column, at, ""), texts(column, "", at)];
+    assert_ne!(line.font_size, title.font_size);
+    assert_eq!(texts("", "", at).font_size, title.font_size);
+    let own = texts(column, "", &format!("{at} font-size=\"20px\""));
+    assert_eq!(own.font_size, 20.);
+}
