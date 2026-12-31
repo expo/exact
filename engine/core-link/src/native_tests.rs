@@ -1225,6 +1225,9 @@ fn only_a_plan_that_calls_an_action_links_the_call() {
         let archive = crate::archive_code(&plan);
         assert_eq!(archive.links(ACTION_CALLS), linked);
         assert!(archive.with_any_expression().links(ACTION_CALLS));
+        // Development links serve the next edit too, which can cross the limit.
+        let development = emit_module_development(&plan, false, false).unwrap();
+        assert!(development.contains(ACTION_CALLS));
         for emit in [emit_uikit, emit_appkit] {
             let links = emit(&plan, false, false, true, false).unwrap();
             assert_eq!(links.contains(ACTION_CALLS), linked);
