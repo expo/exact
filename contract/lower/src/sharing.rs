@@ -348,7 +348,7 @@ impl Lowerer<'_> {
         locals: u16,
         svg_limit: Option<crate::keyframes::Limit>,
     ) -> Result<(ArmsId, ArmsId, Scope, Option<Option<String>>), LowerError> {
-        let subject = self.expr_code(cond, scope, locals)?;
+        let subject = self.sharing_general(|l| l.expr_code(cond, scope, locals))?;
         let key = self.when_key(svg_limit, cond);
         let (_r, arms) = self.b.region(
             exact_plan::RegionKind::When,
@@ -435,7 +435,7 @@ impl Lowerer<'_> {
         scope: &Scope,
         locals: u16,
     ) -> Result<(ArmsId, ArmsId, Scope, Scope), LowerError> {
-        let (code, subject_ty) = self.typed_code(subject, scope, locals)?;
+        let (code, subject_ty) = self.sharing_general(|l| l.typed_code(subject, scope, locals))?;
         let unit = self.b.constant(&exact_plan::Value::Unit);
         let (_r, arms) = self.b.region(
             exact_plan::RegionKind::Match,

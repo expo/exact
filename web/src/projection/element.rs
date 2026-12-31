@@ -513,7 +513,7 @@ pub(super) fn open(
                     let art =
                         props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
-                    page.file_symbol |= art.mask.is_some();
+                    art.note_retry(&mut page.file_symbol);
                     symbol = Some(art);
                 }
                 PropId::Min if stepped_range => {}
