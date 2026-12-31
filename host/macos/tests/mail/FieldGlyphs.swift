@@ -128,24 +128,58 @@ let tall = ["ปู่ฎุ๋ ที่นี้", "བརྒྱུད་ས�
   }
 }
 
-for font in [
-  NSFont.systemFont(ofSize: 16), .systemFont(ofSize: 28), NSFont(name: "ArialMT", size: 16)!,
-  NSFont(name: "ArialMT", size: 28)!,
-] {
-  let line = ceil(font.ascender - font.descender)
-  for height in [line, 60] { checkGlyphs(font, height) }
+@MainActor func checkBareFields() {
+  for font in [
+    NSFont.systemFont(ofSize: 16), .systemFont(ofSize: 28), NSFont(name: "ArialMT", size: 16)!,
+    NSFont(name: "ArialMT", size: 28)!,
+  ] {
+    let line = ceil(font.ascender - font.descender)
+    for height in [line, 60] { checkGlyphs(font, height) }
+  }
 }
 
-// A system border keeps its place around the line, and a paste stays on one line.
-let bordered = SceneTextField(nodeId: 7, frame: NSRect(x: 20, y: 20, width: 210, height: 27))
-bordered.host = host
-bordered.font = .systemFont(ofSize: 16)
-content.addSubview(bordered)
-precondition(window.makeFirstResponder(bordered))
-let line = bordered.cell!.drawingRect(forBounds: bordered.bounds)
-precondition(editor(bordered).superview!.frame == line)
-editor(bordered).insertText("ปู่\nฎุ๋", replacementRange: NSRange())
-window.layoutIfNeeded()
-let clip = editor(bordered).superview!.frame
-precondition(clip.minY <= line.minY - 3 && clip.maxY >= line.maxY + 3, "\(clip) around \(line)")
-precondition(editor(bordered).string == "ปู่ ฎุ๋", "\(editor(bordered).string.debugDescription)")
+@MainActor func checkBorderedFields() {
+  // A system border keeps its place around the line, and a paste stays on one line.
+  let bordered = SceneTextField(nodeId: 7, frame: NSRect(x: 20, y: 20, width: 210, height: 27))
+  bordered.host = host
+  bordered.font = .systemFont(ofSize: 16)
+  content.addSubview(bordered)
+  precondition(window.makeFirstResponder(bordered))
+  let line = bordered.cell!.drawingRect(forBounds: bordered.bounds)
+  precondition(editor(bordered).superview!.frame == line)
+  editor(bordered).insertText("ปู่\nฎุ๋", replacementRange: NSRange())
+  window.layoutIfNeeded()
+  let clip = editor(bordered).superview!.frame
+  precondition(clip.minY <= line.minY - 3 && clip.maxY >= line.maxY + 3, "\(clip) around \(line)")
+  precondition(editor(bordered).string == "ปู่ ฎุ๋", "\(editor(bordered).string.debugDescription)")
+
+  precondition(window.makeFirstResponder(other))
+  window.layoutIfNeeded()
+  precondition(window.makeFirstResponder(bordered))
+  let active = editor(bordered)
+  precondition(active.superview!.frame == clip, "initial focus clipped the value")
+
+  active.insertText("", replacementRange: NSRange(0..<active.string.utf16.count))
+  bordered.applyPlaceholder(tall[0], colour: nil)
+  let room = active.textContainerInset.height
+  precondition(room > 0, "missed a new plain placeholder")
+  bordered.applyMacFont(.systemFont(ofSize: 28))
+  precondition(active.textContainerInset.height > room, "missed the larger font")
+  bordered.applyPlaceholder("Name", colour: nil)
+  precondition(active.textContainerInset.height == 0, "kept the old placeholder")
+  bordered.applyPlaceholder(tall[0], colour: .black)
+  precondition(active.textContainerInset.height > room, "missed a new styled placeholder")
+  precondition(window.makeFirstResponder(other))
+
+  let secure = SceneSecureTextField(nodeId: 7, frame: bordered.frame)
+  secure.host = host
+  secure.font = .systemFont(ofSize: 16)
+  secure.applyPlaceholder(tall[0], colour: nil)
+  content.addSubview(secure)
+  window.layoutIfNeeded()
+  precondition(window.makeFirstResponder(secure))
+  let masked = editor(secure)
+  precondition(masked.textContainerInset.height == room, "initial focus clipped the placeholder")
+  masked.insertText(tall[0], replacementRange: NSRange())
+  precondition(masked.textContainerInset.height == 0, "measured a hidden password")
+}

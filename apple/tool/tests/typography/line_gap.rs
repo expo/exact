@@ -283,6 +283,13 @@ fn every_line_has_the_height_that_its_fonts_give() {
             "text.length : text.length",
             "FAIL: text area wrapped",
         ),
+        (MEASURE, " && p.field < 2", "", "FAIL: text area breaks"),
+        (
+            HOOK,
+            "paragraph.field < 2 && ",
+            "",
+            "FAIL: text area breaks",
+        ),
         (
             EDITOR,
             "var contentInsets = UIEdgeInsets.zero",

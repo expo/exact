@@ -31,6 +31,9 @@ fn a_field_shows_the_whole_glyphs_of_taller_scripts() {
         .unwrap();
     let script = [common, include_str!("FieldGlyphs.swift")].join("\n");
     let contract = include_str!("fields.contract");
+    let ordinary = contract.replace("outline=\"none\", ", "");
+    run(&ordinary, &format!("{script}\ncheckBorderedFields()"));
+    let script = format!("{script}\ncheckBareFields()\ncheckBorderedFields()");
     run(contract, &script);
     for (find, replace, expected) in [
         (
@@ -39,6 +42,26 @@ fn a_field_shows_the_whole_glyphs_of_taller_scripts() {
             "in an edit",
         ),
         ("fitTallGlyphs()\n    guard", "guard", "Latin text kept"),
+        (
+            "field.cell is NSSecureTextFieldCell && editor.textStorage?.length != 0",
+            "false",
+            "hidden password",
+        ),
+        (
+            "placeholderString = text\n      fitTallGlyphs()",
+            "placeholderString = text",
+            "new plain placeholder",
+        ),
+        (
+            "placeholderAttributedString = next\n      fitTallGlyphs()",
+            "placeholderAttributedString = next",
+            "new styled placeholder",
+        ),
+        (
+            "font = face\n    alignMacEditor()",
+            "font = face",
+            "larger font",
+        ),
         (
             "restoreSelection(selection, in: old)\n      fitTallGlyphs()",
             "restoreSelection(selection, in: old)",

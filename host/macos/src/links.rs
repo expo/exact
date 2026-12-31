@@ -1054,7 +1054,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   ) {
     super.edit(
       withFrame: editorFrame(rect), in: view, editor: editor, delegate: delegate, event: event)
-    alignMacBareEditor(view)
+    (view as? NSTextField)?.alignMacEditor()
     spaceMacEditor(view)
   }
 
@@ -1064,7 +1064,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     super.select(
       withFrame: editorFrame(rect), in: view, editor: editor, delegate: delegate, start: start,
       length: length)
-    alignMacBareEditor(view)
+    (view as? NSTextField)?.alignMacEditor()
     spaceMacEditor(view)
   }
 }
@@ -1095,19 +1095,6 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   }
 "#;
     const EDITOR: &str = r#"
-  override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
-    let editor = super.setUpFieldEditorAttributes(textObj)
-    removeLinePadding(of: editor)
-    smoothMacEditor(controlView, editor)
-    return editor
-  }
-"#;
-    let accessibility = crate::links_desktop::field_cell_accessibility(selected);
-    swift_sources! { swift;
-        selected.field => [
-            optional(!selected.field_paste, "final "),
-            r#"class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
-"#, optional(selected.spaced_field, SPACING), r#"
   // The first keystroke can precede controlTextDidBeginEditing.
   override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
     let editor = super.setUpFieldEditorAttributes(textObj)
@@ -1118,7 +1105,13 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     smoothMacEditor(controlView, editor)
     return editor
   }
-"#, &accessibility, GEOMETRY,
+"#;
+    let accessibility = crate::links_desktop::field_cell_accessibility(selected);
+    swift_sources! { swift;
+        selected.field => [
+            optional(!selected.field_paste, "final "),
+            "class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {",
+            optional(selected.spaced_field, SPACING), EDITOR, &accessibility, GEOMETRY,
             "final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {", EDITOR, &accessibility, GEOMETRY
         ];
     }
@@ -1126,7 +1119,6 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
         // AppKit insets the clip of a bare field's editor when the field has no focus ring, and
         // scrolls the text by that inset after an edit.
         hooks! { swift, selected.bare_field;
-            @MainActor "alignMacBareEditor(_ view: NSView)" => "(view as? NSTextField)?.alignMacEditor()";
             @MainActor "clearMacEditorInset(_ clip: NSClipView)" => [r#"{
   if !NSEdgeInsetsEqual(clip.contentInsets, NSEdgeInsets()) { clip.contentInsets = NSEdgeInsets() }
 }"#];
@@ -1294,7 +1286,7 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
         r#"    field.isEditable = editable
 "#,
         optional(selected.sized_field, "    let font = macFieldFont(field, snapshot, id, font)\n"),
-        r#"    if field.font != font { field.font = font }
+        r#"    field.applyMacFont(font)
     field.applyMacAlignment(alignment)
     applyMacFieldBox(field, node, snapshot, dark)
     field.textColor = color

@@ -294,7 +294,7 @@ final class WorkerCoreTextMeasurer {
         let fixedLH =
           fixedLH
           ?? workerNormalLine(self, &content, ctFont, field: paragraph.field == 1)
-        let label = workerParagraph(self, content, paragraph.whitespace)
+        let label = workerParagraph(self, content, paragraph)
         width = fittingWidth(offer, label, paragraph.wrap, &breaks)
         let labelWidth = offer == 0 ? width : labelOffer
         let measureWidth: Float = preserveNoWrap ? .infinity : width
@@ -328,7 +328,7 @@ final class WorkerCoreTextMeasurer {
             self,
             inLanguage(
               attributed(text, ctFont, run.style.spacing, lineHeight: fixedLH), run, bytes),
-            paragraph.whitespace)
+            paragraph)
         let result = measureMultilineAttr(
           combined: multiLabel, width: measureWidth, clamp: clamp,
           fixedLH: fixedLH, gap: gap, naturalLH: naturalLH, baseAscender: baseAscender)
@@ -370,7 +370,7 @@ final class WorkerCoreTextMeasurer {
       (sharedLH, combined) = (line, combine(line))
     }
     let text = atomAdvances(
-      placeRooms(workerParagraph(self, combined, paragraph.whitespace) as NSAttributedString))
+      placeRooms(workerParagraph(self, combined, paragraph) as NSAttributedString))
     let width = preserveNoWrap ? .infinity : fittingWidth(offer, text, paragraph.wrap, &breaks)
     var metrics = measureMultilineAttr(
       combined: text, width: width, clamp: clamp, fixedLH: sharedLH, gap: gap,
@@ -601,7 +601,7 @@ func measureWorkerCoreText(
   _: T, _ height: CGFloat?
 ) -> CGFloat? { height }
 @inline(__always) private func workerParagraph<T: AnyObject>(
-  _: T, _ text: CFAttributedString, _: UInt32
+  _: T, _ text: CFAttributedString, _: ExactSceneMeasureParagraph
 ) -> CFAttributedString { text }
 @inline(__always) private func resolveWorkerCustomFontHook<T: AnyObject>(
   _: T, _: UInt32, _: CGFloat, _: UInt32, _: UInt32

@@ -349,6 +349,24 @@ extension MultilineLineHeightMain {
       emoji.frame.size.width = wide.width
       emoji.layoutIfNeeded()
       check(emoji.sizeThatFits(wide).height == middle.above + middle.below, "widened text area")
+      if size == 32 {
+        // TextKit wraps the original string. Hints for labels can split the two emoji.
+        emoji.frame.size.width = 80
+        for value in ["H foo/bar 🧩🧩 HH", "H release-123 🧩🧩 HH"] {
+          emoji.text = value
+          emoji.layoutIfNeeded()
+          let manager = emoji.textLayoutManager!
+          manager.ensureLayout(for: manager.documentRange)
+          let drawn = manager.usageBoundsForTextContainer.height
+          for worker in [false, true] {
+            let measured = gapMeasure(
+              [GapRun(text: value, size: size)], p, worker: worker, width: 80)
+            check(
+              measured.height == Float(drawn),
+              "text area breaks in \(value) gave \(measured.height) for \(drawn), worker \(worker)")
+          }
+        }
+      }
       emoji.frame = area.frame
       emoji.text = "H\n🧩H\nH"
       host.snapshot!.style.line_height_set = 1
@@ -407,6 +425,10 @@ extension MultilineLineHeightMain {
           + (0..<image.width).filter { bytes[y * image.bytesPerRow + $0 * 4 + 3] >= 128 }.count
       }
     }
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    window.rootViewController = UIViewController()
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
     for font in [UIFont.systemFont(ofSize: 32), gapFont(8, 32)] {
       for text in ["Hg", "ปู่ฎุ๋", "བརྒྱུད་སྤྱིཧཱུྃ"] {
         for pad: CGFloat in [0, 8] {
@@ -420,10 +442,27 @@ extension MultilineLineHeightMain {
           field.layoutIfNeeded()
           let label = UILabel(frame: CGRect(x: 100, y: 100, width: 300, height: 200))
           (label.font, label.text) = (font, text)
-          let (shown, whole) = (ink(field), ink(label))
-          check(
-            whole > 0 && abs(shown - whole) <= whole / 200,
-            "input cuts \(text) at \(pad): \(shown) of \(whole) pixels")
+          let whole = ink(label)
+          field.tintColor = .clear
+          window.rootViewController!.view.addSubview(field)
+          func verify(_ state: String) {
+            field.layoutIfNeeded()
+            let shown = ink(field)
+            check(
+              whole > 0 && abs(shown - whole) <= whole / 200,
+              "input cuts \(state) \(text) at \(pad): \(shown) of \(whole) pixels")
+          }
+          verify("text")
+          field.text = ""
+          field.attributedPlaceholder = NSAttributedString(
+            string: text, attributes: [.font: font, .foregroundColor: UIColor.black])
+          verify("placeholder")
+          check(field.becomeFirstResponder() && field.isEditing, "input did not begin editing")
+          verify("focused placeholder")
+          field.insertText(text)
+          verify("editing")
+          field.resignFirstResponder()
+          field.removeFromSuperview()
         }
       }
     }

@@ -168,7 +168,8 @@ final class TextMeasurementResources {
       }
     }
     let prewrap = p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue
-    let final = spaceLines(prewrap ? prewrappedLayout(paragraph) : paragraph, gap)
+    // TextKit wraps the original text of an editor, without the hints used for labels.
+    let final = spaceLines(prewrap && p.field < 2 ? prewrappedLayout(paragraph) : paragraph, gap)
     let width = fittingWidth(width, atomAdvances(final), p.wrap, &breaks)
     if useBounds {
       let box = CGSize(

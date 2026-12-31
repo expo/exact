@@ -157,6 +157,12 @@ extension NSTextField {
     usesSingleLineMode = true
   }
 
+  func applyMacFont(_ face: NSFont) {
+    guard font != face else { return }
+    font = face
+    alignMacEditor()
+  }
+
   func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool = false) {
     let insetCell = cell as? MacInsetCell
     // AppKit draws plain placeholders at nearly full contrast in a bare field.
@@ -164,8 +170,11 @@ extension NSTextField {
     let resolved = colour ?? (bare ? (dark ? macBareDark : macBareLight) : nil)
     guard !text.isEmpty, let resolved else {
       insetCell?.placeholderCache = nil
+      guard placeholderAttributedString != nil || !macSameUTF8(placeholderString ?? "", text)
+      else { return }
       if placeholderAttributedString != nil { placeholderAttributedString = nil }
-      if !macSameUTF8(placeholderString ?? "", text) { placeholderString = text }
+      placeholderString = text
+      fitTallGlyphs()
       return
     }
     let resolvedFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
@@ -182,7 +191,10 @@ extension NSTextField {
       attrs[.paragraphStyle] = paragraph
     }
     let next = NSAttributedString(string: text, attributes: attrs)
-    if placeholderAttributedString != next { placeholderAttributedString = next }
+    if placeholderAttributedString != next {
+      placeholderAttributedString = next
+      fitTallGlyphs()
+    }
     insetCell?.placeholderCache = key
   }
 
@@ -240,6 +252,8 @@ extension NSTextField {
 /// How far the shown text or placeholder reaches past its line, on the side where it reaches farther.
 @MainActor private func tallGlyphRoom(_ editor: NSTextView) -> CGFloat {
   guard let field = editor.delegate as? NSTextField, let font = field.font else { return 0 }
+  // The shared editor stores the password, but only its bullets are drawn.
+  if field.cell is NSSecureTextFieldCell && editor.textStorage?.length != 0 { return 0 }
   var text = editor.textStorage as NSAttributedString?
   if text?.length == 0 {
     text =
