@@ -1261,3 +1261,25 @@ fn mac_nearest_reveals_reuse_the_opening_rows_in_both_directions() {
     settle(&mut s, id, observed);
     assert!(mounted_rows(&s, id).len() > slots);
 }
+
+#[test]
+fn a_virtualized_list_of_routes_keeps_its_window() {
+    for each in ["t in nav.tabs key=t.name", "e in stack(nav) key=e.id"] {
+        let mut s = boot(&format!(
+            r#"routes nav:
+  tab home "/"
+  tab away "/away"
+  notfound
+component App:
+  view:
+    list listStyle="none" virtualized=true estimated-item-height=20 height=20 width=120 testId="list":
+      for {each}:
+        view height=20
+"#,
+        ));
+        let id = s.target("list").unwrap();
+        s.report_window(id, 0.)
+            .unwrap_or_else(|e| panic!("{each}: {e:?}"));
+        assert_eq!(s.window_position(id).unwrap().0, 0.);
+    }
+}

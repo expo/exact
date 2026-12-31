@@ -290,7 +290,7 @@ fn boot_reading(seed: Option<Seed>) -> BootReading {
     unsafe {
         assert!(exact_origin_view_live_clock(raw, now));
         open(raw, true);
-        let due = (*raw.cast::<Presentation>())
+        let due = (&*raw.cast::<Presentation>())
             .started
             .engine
             .0
@@ -349,7 +349,7 @@ fn supplied_clock(seed: Option<Seed>) -> (Option<f64>, Option<f64>, Option<Value
             ..Launch::NONE
         };
         launching_with(launch, || open(raw, false));
-        let due = (*raw.cast::<Presentation>())
+        let due = (&*raw.cast::<Presentation>())
             .started
             .engine
             .0
@@ -570,7 +570,7 @@ fn wake_behind_a_press(seeded: bool) -> (Option<Value>, Option<Value>, f64, usiz
         }
         let waited = (*raw.cast::<Presentation>()).clock.waiting.len();
         assert!(exact_origin_view_run(raw));
-        let clock = (*raw.cast::<Presentation>()).started.engine.0.now_ms();
+        let clock = (&*raw.cast::<Presentation>()).started.engine.0.now_ms();
         let read = (slot(raw, "first"), slot(raw, "second"), clock, waited);
         exact_origin_view_free(raw);
         read

@@ -1409,3 +1409,22 @@ fn seeded_cursor_rejects_an_unknown_literal_or_choice_in_a_package() {
         assert!(refused(&p).contains("cursor"), "{value}");
     }
 }
+
+#[test]
+fn seeded_only_a_virtualized_list_follows_its_end() {
+    let refused = |element: &str| {
+        refused(&view(&format!(
+            "{element} width=300 height=200:\n        for i in range(9) key=i:\n          text `Row ${{i}}` width=200"
+        )))
+    };
+    for element in [
+        r#"list virtualized=true estimated-item-height=20 scroll-start="end" scrollFollowEnd=true"#,
+        r#"list virtualized=true estimated-item-height=20 scrollFollowEnd=false"#,
+        r#"scroll overflow-x="scroll" overflow-y="hidden" scroll-start="end""#,
+        "scroll scrollFollowEnd=false",
+    ] {
+        assert_eq!(refused(element), "", "{element}");
+    }
+    let message = refused("scroll scrollFollowEnd=true");
+    assert!(message.contains("list virtualized=true"), "{message}");
+}

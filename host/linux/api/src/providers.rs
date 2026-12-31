@@ -124,9 +124,10 @@ pub struct WindowServices {
 }
 
 impl WindowServices {
-    /// A collection without reminders uses the clipboard.
-    pub fn select(reminders: bool, collection: bool, script: bool) -> Self {
-        if !reminders {
+    /// The row for an app with reminders, or with a collection that uses the clipboard.
+    pub fn select(plan: &Plan, collection: bool, script: bool) -> Self {
+        // app.ts brings the commands' dependencies, so its lockfiles fit both windows.
+        if !reminders(plan) {
             let (features, lock): (&[_], _) = match script {
                 false => (&["commands", "origin"], "commands-origin-Provider.lock"),
                 true => (
@@ -140,12 +141,29 @@ impl WindowServices {
                 uses: "the clipboard in an app with a collection",
             };
         }
-        let (features, lock): (&[_], _) = match (collection, script) {
-            (false, false) => (&["notifications"], "Provider.lock"),
-            (true, false) => (&["notifications", "origin"], "origin-Provider.lock"),
-            (false, true) => (&["notifications", "script"], "script-Provider.lock"),
-            (true, true) => (
+        let commands = match collection {
+            true => origin::commands(plan),
+            false => presenter::window_commands(plan),
+        };
+        let (features, lock): (&[_], _) = match (collection, script, commands) {
+            (false, false, false) => (&["notifications"], "Provider.lock"),
+            (false, false, true) => (&["commands", "notifications"], "commands-Provider.lock"),
+            (true, false, false) => (&["notifications", "origin"], "origin-Provider.lock"),
+            (true, false, true) => (
+                &["commands", "notifications", "origin"],
+                "commands-origin-Provider.lock",
+            ),
+            (false, true, false) => (&["notifications", "script"], "script-Provider.lock"),
+            (false, true, true) => (
+                &["commands", "notifications", "script"],
+                "script-Provider.lock",
+            ),
+            (true, true, false) => (
                 &["notifications", "script", "origin"],
+                "script-origin-Provider.lock",
+            ),
+            (true, true, true) => (
+                &["commands", "notifications", "script", "origin"],
                 "script-origin-Provider.lock",
             ),
         };
@@ -183,8 +201,9 @@ impl WindowServices {
             }
             _ => return None,
         };
-        let (reminds, collection) = (reminders(plan), data.collection.is_some());
-        (reminds || collection).then(|| Self::select(reminds, collection, data.module.is_some()))
+        let collection = data.collection.is_some();
+        (reminders(plan) || collection)
+            .then(|| Self::select(plan, collection, data.module.is_some()))
     }
 
     pub(super) fn collection(&self) -> bool {
@@ -202,14 +221,10 @@ impl WindowServices {
             let mut modules = plan.modules.iter();
             modules.any(|m| other(provider_interface(plan.str(m.package))))
         };
-        let omit = if reads_page(plan) {
+        let omit = if self.collection() && reads_page(plan) {
             "exactPage"
         } else if remote_images || !self.features.contains(&"account") && !plan.fetches.is_empty() {
             "network requests and remote images"
-        } else if !self.commands()
-            && (presenter::commands(plan).open_window || origin::commands(plan))
-        {
-            "commands such as openWindow, checkbox, select, title and aria-keyshortcuts"
         } else if self.features.contains(&"account") && images::pastes(plan) {
             "readImage"
         } else if presenter::commands(plan).open_window {

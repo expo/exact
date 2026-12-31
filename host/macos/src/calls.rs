@@ -241,7 +241,7 @@ pub(crate) fn compile_mapped(
     exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved)
         .map_err(|why| format!("app.ts: {why}"))?;
     if account_actor {
-        exact_apple_tool::build::admit_account_actor(dir, &bytes)?;
+        exact_apple_tool::build::admit_account_actor(&bytes)?;
     }
     let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
     Ok(Provider {

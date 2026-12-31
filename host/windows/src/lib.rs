@@ -183,6 +183,8 @@ pub use reads::Host;
 pub use sources::Sources;
 #[cfg(feature = "surfaces")]
 pub use sources::SurfaceLibrary;
+#[cfg(all(feature = "authored-tests", any(windows, test)))]
+mod authored;
 #[cfg(feature = "web-pictures")]
 mod detail;
 #[cfg(all(test, feature = "web-pictures"))]
@@ -667,6 +669,9 @@ impl Program {
         if !cfg!(feature = "shell") && exact_core_plan::lists::uses_strip(&plan) {
             return Err("This display does not scroll sideways. Build exact-windows with --features shell, or omit virtualized=true from the list with display=\"flex\".".into());
         }
+        if !cfg!(feature = "shell") && exact_core_plan::lists::has_scroll_from_end(&plan) {
+            return Err("This display does not scroll sideways. Build exact-windows with --features shell, or remove scroll-start from the scroll.".into());
+        }
         let mut caption = false;
         for node in plan.nodes.iter() {
             use NodeType::*;
@@ -975,9 +980,8 @@ pub struct Message {
     /// The menu of a button that the system closed, and the row that the person picked in it.
     #[cfg(all(windows, feature = "tray"))]
     popover: Option<win32::popover::Closed>,
-    /// The number of a test driver's request to keep the window still.
     #[cfg(all(windows, feature = "authored-tests"))]
-    hold: Option<usize>,
+    request: Option<win32::observations::Request>,
     window: Targets,
     version: u64,
     #[cfg(feature = "motion")]
