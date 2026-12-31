@@ -35,18 +35,21 @@ pub(crate) fn timing(value: &exact_plan::Value) -> Option<[f64; 2]> {
     let text = crate::presentation::transition_text(value)?;
     let list = exact_motion::Transitions::parse(text).ok()?;
     let t = list.matching(exact_motion::Property::Visibility)?;
+    t.starts().then_some([ms(t.delay), ms(t.duration)])
+}
+
+#[cfg(not(exact_core_no_std))]
+fn ms(seconds: f64) -> f64 {
     // Undo the parser's seconds conversion without moving a whole-millisecond
     // deadline one floating-point step past the corresponding clock tick.
-    let ms = |seconds: f64| {
-        let value = seconds * 1000.;
-        let nearest = value.round();
-        if (value - nearest).abs() <= 2. * f64::EPSILON * value.abs() {
-            nearest
-        } else {
-            value
-        }
-    };
-    t.starts().then_some([ms(t.delay), ms(t.duration)])
+
+    let value = seconds * 1000.;
+    let nearest = value.round();
+    if (value - nearest).abs() <= 2. * f64::EPSILON * value.abs() {
+        nearest
+    } else {
+        value
+    }
 }
 
 #[cfg(exact_core_no_std)]
@@ -66,8 +69,90 @@ pub(crate) fn timed_list(p: &Plan, node: &NodesRow) -> Option<BindingsRow> {
         .filter(|b| timed_binding(p, b))
 }
 
+#[cfg(not(exact_core_no_std))]
+/// Delay and duration in milliseconds for a single filled hide from mount.
+pub fn fade(p: &Plan, b: &BindingsRow) -> Option<f64> {
+    use exact_motion::{Direction, Easing, FillMode, Property};
+    if !cfg!(exact_visibility_keyframes) || !b.is_style(StyleId::Animation) {
+        return None;
+    }
+    let value = crate::literal_value(p, b)?;
+    let list = crate::named_animations(p, value.as_str()?)?;
+    let [a] = list.0.as_slice() else { return None };
+    let [start, end] = &*a.keyframes.0 else {
+        return None;
+    };
+    let shows = |f: &exact_motion::animation::Keyframe| {
+        f.values
+            .iter()
+            .find(|(k, _)| *k == Property::Visibility)
+            .map(|(_, v)| v.x > 0.)
+    };
+    if a.paused
+        || a.iterations != 1.
+        || a.direction != Direction::Normal
+        || a.fill != FillMode::Both
+        || a.duration <= 0.
+        || a.delay < 0.
+        || !matches!(
+            a.easing,
+            Easing::Linear | Easing::Ease | Easing::EaseIn | Easing::EaseOut | Easing::EaseInOut
+        )
+        || start.offset != 0.
+        || end.offset != 1.
+        || start.easing.is_some()
+        || shows(start) != Some(true)
+        || shows(end) != Some(false)
+        || a.keyframes.0.iter().any(|f| {
+            f.transform.is_some()
+                || f.values
+                    .iter()
+                    .any(|(k, _)| !matches!(k, Property::Opacity | Property::Visibility))
+        })
+    {
+        return None;
+    }
+    Some(ms(a.delay) + ms(a.duration))
+}
+
+#[cfg(exact_core_no_std)]
+pub fn fade(_: &Plan, _: &BindingsRow) -> Option<f64> {
+    None
+}
+
+pub fn fades(p: &Plan) -> bool {
+    cfg!(exact_visibility_keyframes)
+        && !p.keyframes.is_empty()
+        && p.bindings.iter().any(|b| fade(p, &b).is_some())
+}
+
+pub(crate) fn owns_fade(p: &Plan, node: &NodesRow) -> bool {
+    !awaited(p, node)
+        && node_bindings(p, node).all(|b| {
+            !b.is_style(StyleId::AnimationTimeline)
+                && !b.is_style(StyleId::AnimationStartTime)
+                && !b.is_style(StyleId::ExitAnimation)
+                && !b.is_style(StyleId::Transition)
+                && !declaration(&b)
+        })
+        && node_bindings(p, node)
+            .filter(|b| b.is_style(StyleId::Animation))
+            .count()
+            == 1
+}
+
 pub fn timed(p: &Plan) -> bool {
-    p.nodes.iter().any(|n| timed_list(p, &n).is_some())
+    fades(p) || p.nodes.iter().any(|n| timed_list(p, &n).is_some())
+}
+
+pub(crate) fn changing_panel(p: &Plan, node: &NodesRow) -> Option<BindingsRow> {
+    node_bindings(p, node)
+        .any(|b| declaration(&b) && crate::literal_value(p, &b).is_none())
+        .then(|| timed_list(p, node))?
+}
+
+pub fn has_changing_panel(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| changing_panel(p, &n).is_some())
 }
 
 /// A hidden layer keeps the transform from which its next transition starts.

@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 mod inset;
 mod line_inks;
+#[cfg(exact_native)]
+mod moves;
 mod over;
 
 use exact_scene::{
@@ -11,6 +13,10 @@ use exact_scene::{
 use inset::{has_insets, inset};
 use line_inks::line_inks;
 pub use line_inks::LineInk;
+#[cfg(exact_native)]
+use moves::moved;
+#[cfg(exact_native)]
+pub use moves::{movers, stays};
 use std::{collections::HashMap, fmt::Write, sync::Arc};
 
 pub type Frame = (f32, f32, f32, f32);
@@ -58,6 +64,8 @@ pub struct Picture {
     /// The light and dark colour of `-exact-tint-color`, or of the `color` of a symbol, if the image has
     /// one. It is drawn wherever the picture is, as opaque as the picture is there.
     pub tint: Option<[u32; 2]>,
+    /// The source that shows until this one's picture is there.
+    pub stand_in: Option<String>,
 }
 
 /// What an `svg` element shows. Its shapes are in the drawing that the app's build made of the
@@ -821,22 +829,6 @@ fn native_effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
     .find_map(|(shown, what)| shown.then_some(what))
 }
 
-/// Whether the row of a box that stays in its place says only how its corners curve.
-#[cfg(exact_native)]
-pub fn stays(row: &exact_scene::Transform) -> bool {
-    row.continuous != 0 && row.touch_action == 0 && row.transitions == 0 && !moved(row)
-}
-
-/// Whether a box is elsewhere than the layout puts it. The row of one that is not says how it goes there.
-#[cfg(exact_native)]
-fn moved(row: &exact_scene::Transform) -> bool {
-    let by = [row.tx, row.ty, row.tx_pct, row.ty_pct, row.tz, row.angle];
-    let moved = by != [0.; 6] || [row.scale, row.scale_y] != [1.; 2];
-    #[cfg(exact_box_transforms)]
-    let moved = moved || row.has_list != 0;
-    moved
-}
-
 /// What a box shows of its `backgroundMaterial` where no view has it: a colour that lets what is behind it
 /// through, and a thin line around it. A background or a border of its own is drawn instead.
 #[cfg(exact_native)]
@@ -1002,6 +994,7 @@ fn picture(s: &Snapshot, node: u32) -> Option<Picture> {
         source: source.clone(),
         fit: style.fit,
         tint: (style.tint != 0).then_some([style.light, style.dark]),
+        stand_in: stand_in(s, node),
     })
 }
 
@@ -1052,6 +1045,29 @@ fn symbol_role(_: &Snapshot, _: u32, _: bool) -> u8 {
 /// Whether the node is an icon of a set, by its name.
 pub fn is_symbol(s: &Snapshot, node: u32) -> bool {
     picture(s, node).is_some_and(|picture| picture.kind == SYMBOL)
+}
+
+// A scene has the table of these under this condition (`scene/images/generator`), and on Android too. There
+// the host shows what stands in for a picture itself.
+#[cfg(all(
+    exact_canvas_images,
+    not(target_os = "android"),
+    any(exact_image_fade, not(any(target_os = "ios", exact_no_scene_colours))),
+))]
+fn stand_in(s: &Snapshot, node: u32) -> Option<String> {
+    let (_, source) = s.row::<exact_scene::ImageStandIn>(node)?;
+    (!source.is_empty()).then(|| source.clone())
+}
+
+#[cfg(all(
+    exact_canvas_images,
+    any(
+        target_os = "android",
+        all(not(exact_image_fade), any(target_os = "ios", exact_no_scene_colours)),
+    ),
+))]
+fn stand_in(_: &Snapshot, _: u32) -> Option<String> {
+    None
 }
 
 /// Only the scene of a build whose app has vectors carries these.

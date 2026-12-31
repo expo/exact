@@ -387,6 +387,7 @@ const STANDARD: &[&str] = &[
     "popover panels and submenus",
     "appearance none on a radiogroup",
     "appearance none on a list",
+    "a color input and a select in showPicker, and showPicker from a key",
 ];
 
 struct Report<'a> {
@@ -878,7 +879,7 @@ const COLOUR_EVENTS: &str =
     "A `color` input opens a dialog on Windows and does not send `submit` or `compositionstart`. Handle `change` instead.";
 
 const PICKER: &str =
-    "On Windows, `showPicker` opens only the dialog of a file input. Give it the `id` of an `input type=\"file\"`. A press on a `select` or a `color` input opens that control.";
+    "On Windows, `showPicker` opens a file input, a `color` input or a `select`. Give it the `id` of one. A `color` input and a `select` cannot have `display=\"none\"`.";
 
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
@@ -1169,7 +1170,19 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         false
     });
     if exact_core_plan::uses_show_picker(plan)
-        && !exact_core_plan::file_picker_targets(plan, |_, _| false)
+        && !exact_core_plan::picker_targets(
+            plan,
+            |plan, node| {
+                use exact_core_plan::{color_input, file_input, node_bindings, popup_button};
+                let unseen = |b: exact_plan::BindingsRow| {
+                    b.is_style(StyleId::Display) && b.direct_text(plan) == Some("none")
+                };
+                file_input(plan, node)
+                    || (color_input(plan, node) || popup_button(plan, node))
+                        && !node_bindings(plan, node).any(unseen)
+            },
+            |_, _| false,
+        )
     {
         report.refuse(PICKER.into(), None);
     }

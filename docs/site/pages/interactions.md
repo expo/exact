@@ -1552,6 +1552,31 @@ For a screen shared with Linux or Windows, omit both attributes and use a button
 
 A `list virtualized=true` builds the rows in and near the visible area. Give the list a bounded height and one direct `for` with a `key`. A list needs a height for each item before it measures it. It takes the numeric `height`, `min-height` and `max-height` of the element under the `for`, combined as CSS combines them. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
 
+Use a stable key for an ordinary list beside a virtualized one. Here, adding day 1 leaves days 2 through 4 with the same keys and labels. The engine can reuse their rows when the app does not read the loop index. Selecting a different day also changes the hour labels, so the list updates the visible hours.
+
+```contract
+component Days:
+  state days = [2, 3, 4]
+  state selected = 2
+  action earlier:
+    days = [1, 2, 3, 4]
+  action choose(day: number):
+    selected = day
+  view:
+    column:
+      button "Show earlier day" press=earlier
+      for day in days key=day:
+        if day == selected:
+          text `Day ${day} (selected)`
+        else:
+          button `Day ${day}` press=choose(day)
+      list virtualized=true height=240:
+        for hour in range(24) key=hour:
+          text `Day ${selected} at ${hour}:00` height=40
+```
+
+To load another page as the reader approaches the end, use `reachend`.
+
 ```contract
 type Item = {
   id: string,
@@ -1706,7 +1731,7 @@ The page still holds every item of a list that snaps in these cases:
 - The items are `section`s.
 - The list is vertical and its items have a margin both above and below. The page overlaps the two margins between items, which a list with only some of its items can't do. Use a margin on one side.
 - The list is vertical, its items are `view`s in a block layout, and an element inside one has a margin above or below. That margin can move the whole item. Make the item a `column`, or give it padding above and below.
-- The list is a strip of items that differ in width, and the app is built with `--embed` or `--fragment`. The page around it can run from right to left.
+- The list is a strip of items that differ in width, and it can [run from right to left](#run-a-strip-from-right-to-left). In an app built with `--embed` or `--fragment`, that is every strip without a written direction. Write `direction="ltr"` on a list that always runs from left to right.
 - The item is `100%` as long as the list and has a margin, a minimum or a maximum along the list, or padding or a border without `box-sizing="border-box"`.
 
 It also holds every item of a list whose items have another percentage as their size, an `order` or an automatic margin. There the browser lays out only the items near the visible area, and with a wrong estimate they can shift when someone scrolls back over them.
@@ -2018,6 +2043,8 @@ component App:
 ```
 
 `start` and `end` mean the edges where the strip starts and ends, in `scrollIntoView`, `scroll-start`, `reachstart` and `reachend`. If the direction changes while the app runs, the first visible card stays first. As in CSS, `scrollLeft` is 0 at the right edge and counts down to the left, and `scrollBy("shelf", -456, 0)` moves towards the end.
+
+In an app built with `--embed` or `--fragment`, a strip without a written `direction` follows the page that shows the app. On a right-to-left page it starts at the right edge.
 
 To keep a strip running from left to right in every language, such as a timeline, write `direction="ltr"` on the list.
 

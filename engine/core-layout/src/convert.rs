@@ -585,7 +585,7 @@ const SAFE: u16 = 1;
 const UNSAFE: u16 = 2;
 
 /// Splits an alignment keyword into its position and `SAFE`, `UNSAFE` or 0.
-fn split_overflow(code: u16) -> (u16, u16) {
+pub(crate) fn split_overflow(code: u16) -> (u16, u16) {
     if SAFE_ALIGNMENT {
         (code & 15, code >> 4)
     } else {

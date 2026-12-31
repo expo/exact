@@ -23,6 +23,11 @@ pub fn clipboard(plan: &Plan) -> bool {
         || modules.any(|m| provider_interface(plan.str(m.package)) == clipboard::PACKAGE_ID)
 }
 
+/// Whether the app calls a package that the window of its collection links.
+pub fn beside_collection(plan: &Plan) -> bool {
+    reminders(plan) || clipboard(plan) || login_item(plan)
+}
+
 pub fn describe(root: &Path, p: &Plan, dev: bool, input: [u8; 32]) -> Result<App, Refusals> {
     Linked {
         input,
@@ -137,13 +142,17 @@ pub struct WindowServices {
 }
 
 impl WindowServices {
-    /// The row for an app with reminders, or with a collection that uses the clipboard.
+    /// The row for an app with reminders, or with a collection that uses the clipboard or the
+    /// login item.
     pub fn select(plan: &Plan, collection: bool, script: bool) -> Self {
         // app.ts brings the commands' dependencies, so its lockfiles fit both windows.
         if !reminders(plan) {
-            let (features, lock): (&[_], _) = match script {
-                false => (&["commands", "origin"], "commands-origin-Provider.lock"),
-                true => (
+            let commands = clipboard(plan) || origin::commands(plan);
+            let (features, lock): (&[_], _) = match (script, commands) {
+                (false, false) => (&["origin"], "origin-Provider.lock"),
+                (false, true) => (&["commands", "origin"], "commands-origin-Provider.lock"),
+                (true, false) => (&["script", "origin"], "script-origin-Provider.lock"),
+                (true, true) => (
                     &["commands", "script", "origin"],
                     "script-origin-Provider.lock",
                 ),
@@ -151,7 +160,10 @@ impl WindowServices {
             return Self {
                 features,
                 lock,
-                uses: "the clipboard in an app with a collection",
+                uses: match clipboard(plan) {
+                    true => "the clipboard in an app with a collection",
+                    false => "the login item in an app with a collection",
+                },
             };
         }
         let commands = match collection {
@@ -189,7 +201,7 @@ impl WindowServices {
 
     /// An account signs in with the client that also reads its profile.
     #[cfg(feature = "account")]
-    fn account(script: bool) -> Self {
+    fn account(plan: &Plan, script: bool) -> Self {
         let (features, lock): (&[_], _) = match script {
             false => (&["commands", "account"], "commands-account-Provider.lock"),
             true => (
@@ -200,7 +212,10 @@ impl WindowServices {
         Self {
             features,
             lock,
-            uses: "the clipboard in an app with an account",
+            uses: match clipboard(plan) {
+                true => "the clipboard in an app with an account",
+                false => "the login item in an app with an account",
+            },
         }
     }
 
@@ -210,7 +225,7 @@ impl WindowServices {
             #[cfg(feature = "account")]
             Some(Payload::Account(account)) => {
                 let linked = account.linked.as_ref()?;
-                return Some(Self::account(linked.script));
+                return Some(Self::account(plan, linked.script));
             }
             _ => return None,
         };
@@ -244,8 +259,10 @@ impl WindowServices {
             "openWindow"
         } else if !plan.views.is_empty()
             || uses(&|package| {
-                !matches!(package, NOTIFICATIONS | clipboard::PACKAGE_ID)
-                    && (self.collection() || package != login_item::PACKAGE_ID)
+                !matches!(
+                    package,
+                    NOTIFICATIONS | clipboard::PACKAGE_ID | login_item::PACKAGE_ID
+                )
             })
         {
             "other native modules and views"
@@ -276,13 +293,14 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             );
         }
     }
+    if data.collection.is_some() && !beside_collection(plan) {
+        return Err(
+            "Use only local reminders, the clipboard and the login item with Linux collections."
+                .into(),
+        );
+    }
     #[cfg(feature = "app-code")]
     if let Some(code) = &app.app_code {
-        if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
-            return Err(
-                "Use only local reminders and the clipboard with Linux collections.".into(),
-            );
-        }
         if let Some(module) = &data.module {
             #[cfg(not(feature = "script"))]
             {
@@ -314,11 +332,6 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         };
     }
     if data.collection.is_some() || data.module.is_some() {
-        if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
-            return Err(
-                "Use only local reminders and the clipboard with Linux collections.".into(),
-            );
-        }
         #[cfg(not(feature = "script"))]
         if data.module.is_some() {
             return Err("Use a Linux provider linked with app.ts.".into());

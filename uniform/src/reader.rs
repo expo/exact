@@ -1,12 +1,12 @@
 //! Turns each scene of the engine into a page, for a window that knows its scene as the engine has it.
 use crate::{
     Colours, Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture, Pictures, RowLine,
-    Scheme, Texts, Vectors, lower_rest, mark_links,
+    Scheme, Texts, Vectors, lower_rest,
 };
 use exact_painted::{APART, Part};
 use exact_scene::{Snapshot, exgl::ExglDocument};
 use exact_vector::record::Seg;
-use std::{collections::HashSet, ops::Range, sync::Arc};
+use std::{collections::HashSet, ops::Range};
 
 /// What a letter of one of the system's fonts draws. Positions are in CSS pixels, right and down from the
 /// pen on the baseline.
@@ -211,7 +211,7 @@ impl<P> Reader<P> {
         for (node, links, dark) in known.links {
             let mut texts = read.display.iter_mut().filter(|text| text.node == *node);
             if let Some(text) = texts.next().and_then(|text| text.glyphs.as_mut()) {
-                mark_links(Arc::make_mut(text), links, *dark, known.forced);
+                self.texts.mark(*node, text, links, *dark, known.forced);
             }
         }
         for text in read.display.iter().filter_map(|text| text.glyphs.as_ref()) {

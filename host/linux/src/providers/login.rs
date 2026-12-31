@@ -345,4 +345,4 @@ fn run(command: &[&str]) -> bool {
 
 #[cfg(test)]
 #[path = "login/tests.rs"]
-mod tests;
+pub(crate) mod tests;

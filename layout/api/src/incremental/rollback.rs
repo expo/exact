@@ -106,6 +106,7 @@ impl LayoutJob {
                 self.state.txn.retired.clear();
                 self.state.memos_from = Epoch(u64::MAX);
                 self.state.drop_resizes_of_turn();
+                self.state.deferred.disturb();
                 if let Some(work) = &mut self.state.spare_work {
                     work.memos_of = Default::default();
                 }

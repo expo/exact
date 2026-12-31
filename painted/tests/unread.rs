@@ -64,6 +64,19 @@ fn a_drawing_names_the_effect_it_cannot_hold() {
     assert_eq!(unread(curved), [""; 0]);
 }
 
+#[cfg(exact_native)]
+#[test]
+fn a_box_with_a_transition_moves_only_once_it_is_elsewhere() {
+    let movers = |shown: &str| {
+        let page = support::source(&format!(
+            "component Page:\n  view:\n    column width=200 height=200:\n      column width=20 height=20 {shown}\n"
+        ));
+        exact_painted::movers(page.snapshot()).count()
+    };
+    assert_eq!(movers("transition=\"translate 1s\""), 0);
+    assert_eq!(movers("transition=\"translate 1s\" translate=\"4px 0\""), 1);
+}
+
 /// The lines of a Markdown text say how each run looks.
 #[cfg(all(exact_native, exact_markdown_labels))]
 #[test]
