@@ -291,3 +291,21 @@ fn place(pan: f64, stereo: bool) -> [f64; 4] {
         (true, false) => [left, right, 0., 1.],
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeded_only_a_hit_or_a_loop_starts_a_voice() {
+        let records = |kinds: &[u64]| {
+            let words = kinds.iter().flat_map(|kind| [*kind, 1, 0, 0, 0, 0, 0]);
+            words.flat_map(u64::to_ne_bytes).collect::<Vec<_>>()
+        };
+        assert!(!starts(&records(&[])));
+        assert!(!starts(&records(&[SET, END])));
+        // The bits above the kind name the clip.
+        assert!(starts(&records(&[END, PLAY | 3 << 8])));
+        assert!(starts(&records(&[LOOP])));
+    }
+}

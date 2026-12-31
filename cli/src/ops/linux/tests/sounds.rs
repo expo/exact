@@ -31,8 +31,6 @@ fn seeded_an_app_asks_for_the_sound_player_only_for_a_sound() {
         let (app, plan, _) = compile(root, false, None).unwrap();
         let (_, _, needs) = presenter(&app, &plan, false);
         assert_eq!(needs.contains(&PLAYER), sounds);
-        let (features, _) = app_code_host(&app, &plan, false).unwrap();
-        assert_eq!(features.contains(&"sounds"), sounds, "{features:?}");
         let packages = debian_dependencies(&app, &plan, false);
         for package in [
             "libgstreamer-plugins-base1.0-0",
@@ -43,6 +41,23 @@ fn seeded_an_app_asks_for_the_sound_player_only_for_a_sound() {
         assert!(!packages.contains("gstreamer1.0-libav"), "{packages}");
         let files: Vec<_> = api::sounds::files(&plan).collect();
         assert_eq!(files == ["assets/kick.wav"], sounds);
+    }
+}
+
+#[test]
+fn seeded_app_code_links_the_sound_player_only_for_a_sound() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let code = "#include \"exact_types.h\"\ntypedef struct { int unused; } App;\nstatic void greeting(App *a, exact_call *c) { exact_answer_greeting(c, exact_str_lit(\"C\")); }\nEXACT_EXPORT(App, greeting);\n";
+    fs::write(root.join("app.c"), code).unwrap();
+    let read =
+        "  resource words = greeting() as shape string\n  view:\n    column:\n      text words\n";
+    for (source, sounds) in [(HELLO, false), (KICK, true)] {
+        let source = source.replace("  view:\n    column:\n", read);
+        write(root, &source, "{}");
+        let (app, plan, _) = compile(root, false, None).unwrap();
+        let (features, _) = app_code_host(&app, &plan, false).unwrap();
+        assert_eq!(features.contains(&"sounds"), sounds, "{features:?}");
     }
 }
 
