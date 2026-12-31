@@ -33,14 +33,10 @@ fn pane<'a>(html: &'a str, test_id: &str) -> &'a str {
 }
 
 fn assert_top(html: &str) {
-    assert!(
-        pane(html, "list").contains("data-route-top=\"false\""),
-        "cold list carries the non-top fact"
-    );
-    assert!(
-        pane(html, "pane-first").contains("data-route-top=\"true\""),
-        "cold detail carries the top fact"
-    );
+    for (id, top) in [("list", false), ("pane-first", true)] {
+        let fact = format!(r#"data-route-top="{top}""#);
+        assert!(pane(html, id).contains(&fact), "cold {id} needs {fact}");
+    }
 }
 
 #[test]
@@ -50,10 +46,7 @@ fn declared_split_has_separate_top_markup() {
     let directory = requested.as_deref().unwrap_or_else(|| temp.path());
     for html in pages(directory, CONTRACT, "first/index.html") {
         assert_top(&html);
-        assert!(
-            html.contains("[data-route-top=false]"),
-            "live readers select the top fact"
-        );
+        assert!(html.contains("[data-route-top=false]"));
     }
     if requested.is_some() {
         let source = CONTRACT.replacen(
@@ -705,7 +698,7 @@ fn law(rows: usize, scroll: bool, tabs: bool) -> String {
 }
 
 #[test]
-#[should_panic(expected = "cold list carries the non-top fact")]
+#[should_panic(expected = "cold list needs data-route-top")]
 fn seeded_split_covered_list_cannot_be_top() {
     let html = release(CONTRACT, "first/index.html");
     assert_top(&html);
@@ -753,11 +746,8 @@ fn assert_width_refused(source: &str) {
             result.exit_code, 0,
             "a detail's width cannot select split support"
         );
-        assert!(result.findings.iter().any(|finding| {
-            finding
-                .message
-                .contains("navigationSplit belongs on the stack's root visit pane")
-        }));
+        let reason = "navigationSplit belongs on the stack's root visit pane";
+        assert!(result.findings.iter().any(|f| f.message.contains(reason)));
         assert!(!out.exists(), "a refused split publishes nothing");
     }
 }
@@ -840,15 +830,13 @@ fn cold_form_uses_the_visited_routes_width_and_first_detent() {
     for (key, source) in [("id", &source), ("url", &by_url)] {
         for html in pages(&temp.path().join(key), source, "sheet/index.html") {
             let sheet = pane(&html, "sheet");
-            assert!(
-                sheet.contains(r#"data-sheet-placement="leading""#),
-                "{sheet}"
-            );
-            assert!(sheet.contains(r#"data-sheet-width="640""#), "{sheet}");
-            assert!(
-                sheet.contains(r#"navigationdetent="fit-content""#),
-                "{sheet}"
-            );
+            for attribute in [
+                r#"data-sheet-placement="leading""#,
+                r#"data-sheet-width="640""#,
+                r#"navigationdetent="fit-content""#,
+            ] {
+                assert!(sheet.contains(attribute), "missing {attribute} in {sheet}");
+            }
             assert!(!pane(&html, "list").contains("data-sheet-width"));
             assert_eq!(html.matches("--sheet-width:640px").count(), 1);
         }
@@ -985,9 +973,6 @@ fn container_units_use_the_open_split_column() {
     let source=CONTRACT.replace("            scroll height=170", "            column width=\"50cqw\" height=\"calc(10cqh - env(safe-area-inset-top) / 2)\" testId=`photo-${visit.name}`\n            scroll height=170");
     for html in first_pages("container", &source) {
         assert!(html.contains("50cqw") && html.contains("10cqh"));
-        assert!(
-            html.contains("container-type:inline-size"),
-            "use the pane as a query container"
-        );
+        assert!(html.contains("container-type:inline-size"));
     }
 }

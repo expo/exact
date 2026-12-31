@@ -238,21 +238,18 @@ if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._
   const node=document.getElementById(part);
   if(r.contains(node)&&routeVisible(node))node.scrollIntoView({behavior:'instant'});
 }/*}no-parts*//*}embed*//*}stack-hash*//*document-scroll{*/routePagesLeft=null;
-/*}else{*//*}document-scroll*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(Math.abs(scrollX-left)>=1||Math.abs(scrollY-top)>=1))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
+/*}else{*//*}document-scroll*/if(saved&&/*scroll-peers{*/!movedPanes/*pending-panes{*/?.has(window)/*}else{*//*}pending-panes*/&&/*}else{*//*}scroll-peers*/(Math.abs(scrollX-left)>=1||Math.abs(scrollY-top)>=1))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
 function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/(/*scroll-peers{*/event/*}else{*//*}scroll-peers*/){
- /*native-pop{*//*pending-panes{*/if(event&&pending){
-   const visit=routeTop();
-   if(!pending.panes?.has(visit))pending.panes=new WeakSet([visit]);
-   for(const target of event.composedPath())pending.panes.add(target);
-   return;
- }
- /*}else{*//*}pending-panes*//*}else{*//*}native-pop*//*scroll-peers{*/if(event&&scrollWait()){
+ /*scroll-peers{*/if(event&&(/*pending-panes{*/pending||/*}else{*//*}pending-panes*/scrollWait())){
    const pane=event.target.closest?.(/*split-top{*/scrollers/*}else{*//*retained-scroll{*/scrollers/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*//*own-boxes*/);
    if(pane){
-     movedPanes??=new WeakSet();
-     if(movedPanes.has(pane))return;
-     for(const target of event.composedPath())movedPanes.add(target);
-     return routeScrollRestore(true);
+     /*pending-panes{*/if(pending&&!pending.panes?.has(routeTop()))pending.panes=new WeakSet([routeTop()]);
+     /*}else{*//*}pending-panes*/const panes=/*pending-panes{*/pending?.panes??/*}else{*//*}pending-panes*/(movedPanes??=new WeakSet());
+     if(panes.has(pane))return;
+     for(let n=pane;n;n=n.parentElement)panes.add(n);
+     /*pending-panes{*/if(!pending){/*}else{*//*}pending-panes*/panes.add(window);
+       return routeScrollRestore(true);
+     /*pending-panes{*/}/*}else{*//*}pending-panes*/
    }
  }
 /*}else{*//*}scroll-peers*/routeScrollWaiting=null;/*split-top{*/routeScrollPreserved=undefined;scrollOutside=false;/*}else{*//*}split-top*/routeScrollEpoch++;routeScrollObserver.disconnect();}
@@ -481,7 +478,7 @@ pub(crate) fn scroll_session(
     retained: bool,
     task: bool,
     carry: bool,
-    private: bool,
+    native: bool,
     (keep_rows, document_window): (bool, bool),
 ) -> Result<String, String> {
     use crate::projection::nodes::{disposition, Disposition::Element, SVG};
@@ -561,6 +558,7 @@ pub(crate) fn scroll_session(
     let mut runtime = select_template(&runtime, "scroll-task", task);
     runtime.push_if(retained, include_str!("route-retained-scroll.js"));
     let runtime = select_template(&runtime, "marked", plan.facts.route_options.mark_scrollers);
+    let private = private_paths(plan);
     let pattern = private.then(|| private_pattern(plan)).flatten();
     let paths = pattern.map(|pattern| {
         let source = include_str!("route-recorded-paths.js");
@@ -648,7 +646,7 @@ function routeRestore(/*continuation{*//*route-scroll{*/sameVisit,/*}else{*//*}r
     let source = source.replace("/*own-boxes*/", &more);
     let peers = shown > 1 || shared || !own.is_empty();
     // The set holds the visible visit and its moved elements. A second Back can change the visit.
-    let pending = peers && !direct && !kinds.is_empty();
+    let pending = native && peers && !direct && !kinds.is_empty();
     let source = select_template(&source, "pending-panes", pending);
     let source = select_template(&source, "scroll-peers", peers);
     let source = select_template(&source, "kept", crate::commands::scrolls_placed(plan));
