@@ -872,12 +872,8 @@ fn a_virtual_list_that_differs_by_call_stays_inline() {
     let filling = WINDOW.replace("height=90", "flex=1 min-height=0");
     let whole = WINDOW.replace("height=90", "height=\"100%\"");
     let fixed = row("height=30");
-    let [block, pressed, snaps] = [
-        "display=\"block\"",
-        "press=show",
-        "scroll-snap-type=\"y mandatory\"",
-    ]
-    .map(|own| format!("{WINDOW} {own}"));
+    let [block, snaps] = ["display=\"block\"", "scroll-snap-type=\"y mandatory\""]
+        .map(|own| format!("{WINDOW} {own}"));
     let bordered = WINDOW.to_owned() + " border-width=1";
     let tall = "height=(log == \"\" ? 30 : 40)";
     for (list, first, shared) in [
@@ -888,7 +884,6 @@ fn a_virtual_list_that_differs_by_call_stays_inline() {
         (&kept, fixed.clone(), 0),
         (&unknown, fixed.clone(), 0),
         (&block, fixed.clone(), 0),
-        (&pressed, fixed.clone(), 0),
         (&snaps, fixed.clone(), 0),
         (WINDOW, row("min-height=\"50%\""), 2),
         (WINDOW, row("min-height=20 margin-top=4"), 3),
