@@ -147,8 +147,11 @@ func namedLinkFiles(_ paths: [String], _ names: [String], _ resources: URL?) -> 
   return LinkPhoto.collection(paths, names, dragHome, storage)
 }
 
+let address = "https://example.org/report"
 if CommandLine.arguments.count == 2 {
   let board = NSPasteboard(name: .init(CommandLine.arguments[1]))
+  let item = board.pasteboardItems!.first!
+  precondition(item.string(forType: .URL) == address && item.string(forType: .string) == address)
   let files =
     board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as! [URL]
   precondition(files.count == 1 && files[0].lastPathComponent == "Report.pdf")
@@ -184,10 +187,12 @@ MainActor.assumeIsolated {
   sourceScene.offer?.has_pictures = 1
   let cardOffer = LinkOffer(sourceScene, 9, resources: folder)!
   precondition(cardOffer.localTransfer?.data == "42" && !cardOffer.files)
-  @MainActor func album(_ paths: String, _ names: String) -> LinkOffer? {
-    sourceScene.bytes = Data((paths + names).utf8) as NSData
+  @MainActor func album(_ paths: String, _ names: String, _ plain: String = "") -> LinkOffer? {
+    let end = UInt32(plain.utf8.count)
+    sourceScene.bytes = Data((plain + paths + names).utf8) as NSData
     sourceScene.offer = ExactSceneDragOffer(
-      plain_end: 0, html_end: 0, type_end: 0, data_end: 0, assets_end: UInt32(paths.utf8.count))
+      plain_end: end, html_end: end, type_end: end, data_end: end,
+      assets_end: end + UInt32(paths.utf8.count))
     return LinkOffer(sourceScene, 9, resources: folder)
   }
   let pair = picture + "assets%2Fa%20b.png\n"
@@ -286,6 +291,13 @@ MainActor.assumeIsolated {
   precondition(mixed.writers.count == 1 && Set(mixed.item.types) == [rich, .string, .html])
   precondition(mixed.localTransfer?.data == "42")
   checkDocument(mixed.item.data(forType: rich), mixed.item.data(forType: .html))
+  let captioned =
+    LinkSource(album(pair, titles, "Peak")!, lift: nil)!.writers as! [NSFilePromiseProvider]
+  let pasteboard = NSPasteboard.withUniqueName()
+  defer { pasteboard.releaseGlobally() }
+  precondition(captioned[0].pasteboardPropertyList(forType: .string) as? String == "Peak")
+  precondition(!captioned[0].writableTypes(for: pasteboard).contains(.URL))
+  precondition(!captioned[1].writableTypes(for: pasteboard).contains(.string))
   let promises = autoreleasepool {
     LinkSource(fileOffer, lift: nil)!.writers as! [NSFilePromiseProvider]
   }
@@ -428,9 +440,11 @@ MainActor.assumeIsolated {
   precondition(copy.operations(in: .withinApplication) == .copy)
   precondition(copy.operations(in: .outsideApplication).isEmpty)
 
-  scene.bytes = Data((path + name).utf8) as NSData
+  let end = UInt32(address.utf8.count)
+  scene.bytes = Data((address + path + name).utf8) as NSData
   scene.offer = ExactSceneDragOffer(
-    plain_end: 0, html_end: 0, type_end: 0, data_end: 0, assets_end: UInt32(path.utf8.count))
+    plain_end: end, html_end: end, type_end: end, data_end: end,
+    assets_end: end + UInt32(path.utf8.count))
   press(initial, at: point)
   initial.beginLift()
   precondition(link.lifts.count == 1 && host.ends == 1)
@@ -451,8 +465,8 @@ MainActor.assumeIsolated {
   try! reader.run()
   reader.waitUntilExit()
   precondition(reader.terminationStatus == 0)
-  let staged = link.lastWriter as! NSURL
-  try! FileManager.default.removeItem(at: (staged as URL).deletingLastPathComponent())
+  let staged = URL(string: board.string(forType: .fileURL)!)!
+  try! FileManager.default.removeItem(at: staged.deletingLastPathComponent())
   link.lifts.removeAll()
   scene.bytes = originalBytes
   scene.offer = originalOffer

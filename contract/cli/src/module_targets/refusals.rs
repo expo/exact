@@ -541,15 +541,21 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
         }
         .into()
     };
-    if target == "android" {
-        let message = "`android` does not start drags yet, so `files` in a `DataTransfer` has no effect there. Remove the drag, or use it in an iOS, macOS or Linux entry.";
-        // A component that the app uses twice has two lists in one place.
+    if !matches!(target, "ios" | "macos") {
+        // A component used twice has two lists at one source location.
         let lists = BTreeSet::from_iter(&sites.drag_files);
-        let lists = lists.into_iter();
-        return lists.map(|&span| refusal(span, message.into())).collect();
-    }
-    if !matches!(target, "ios" | "macos" | "linux") {
-        return Vec::new();
+        let errors: Vec<_> = lists.into_iter().filter_map(|&(span, field)| {
+            let message = match (target, field) {
+                ("linux", Some(key)) => format!("`linux` cannot drag `files` with `{key}`. Remove `{key}` from the Linux entry."),
+                (_, Some(key)) => format!("`{target}` cannot drag `files` with `{key}`. Use this drag only in the iOS and macOS entries."),
+                ("android", None) => "`android` does not start drags yet, so `files` in a `DataTransfer` has no effect there. Remove the drag, or use it in an iOS, macOS or Linux entry.".into(),
+                _ => return None,
+            };
+            Some(refusal(span, message))
+        }).collect();
+        if target != "linux" || !errors.is_empty() {
+            return errors;
+        }
     }
     let dragged = |path: &contract_lower::DragPath| {
         let text = path.text.as_str();

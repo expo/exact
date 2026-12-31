@@ -113,3 +113,22 @@ fn a_host_names_the_files_that_it_cannot_drag() {
         assert!(message.contains("`android` does not start drags"));
     }
 }
+
+#[test]
+fn only_apple_hosts_offer_text_with_a_file() {
+    for field in ["url", "text"] {
+        let fields = format!(r#"["assets/a.png"], {field}="https://example.org/report""#);
+        for host in ["ios", "macos"] {
+            assert!(refusals(&fields, host).is_empty());
+        }
+        for host in ["linux", "android", "web", "windows"] {
+            let errors = refusals(&fields, host);
+            assert!(
+                errors
+                    .iter()
+                    .any(|msg| msg.contains(field) && msg.contains("files")),
+                "{host}: {errors:?}"
+            );
+        }
+    }
+}
