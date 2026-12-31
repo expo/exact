@@ -53,7 +53,7 @@ pub fn render_zig_entry(ir: &AppIr, export: &ExportDecl) -> String {
     let has_sources = !export.sources.is_empty();
     if has_sources {
         out.push_str(
-            "fn openApp(rt: *exact.Runtime) ?*anyopaque {\n\
+            "fn openApp(rt: *exact.Runtime) callconv(.c) ?*anyopaque {\n\
              \x20   const inst = exact.allocator.create(app.App) catch return null;\n\
              \x20   if (@hasDecl(app.App, \"init\")) {\n\
              \x20       inst.* = app.App.init(rt);\n\
@@ -62,19 +62,33 @@ pub fn render_zig_entry(ir: &AppIr, export: &ExportDecl) -> String {
              \x20   }\n\
              \x20   return inst;\n\
              }\n\
-             fn closeApp(raw: ?*anyopaque, alloc: std.mem.Allocator) void {\n\
+             fn closeApp(raw: ?*anyopaque) callconv(.c) void {\n\
              \x20   const inst: *app.App = @ptrCast(@alignCast(raw orelse return));\n\
              \x20   if (@hasDecl(app.App, \"deinit\")) {\n\
-             \x20       inst.deinit(alloc);\n\
+             \x20       inst.deinit(exact.allocator);\n\
              \x20   }\n\
-             \x20   alloc.destroy(inst);\n\
+             \x20   exact.allocator.destroy(inst);\n\
              }\n\n",
         );
 
         out.push_str(
-            "fn dispatch(rt: *exact.Runtime, call: *exact.Call, source: []const u8, args: *exact.slab.ValReader, views: []const exact.View) bool {\n\
+            "fn dispatch(\n\
+             \x20   rt: *exact.Runtime,\n\
+             \x20   call: *exact.Call,\n\
+             \x20   source_ptr: ?[*]const u8,\n\
+             \x20   source_len: usize,\n\
+             \x20   args_ptr: ?[*]const u8,\n\
+             \x20   args_len: usize,\n\
+             \x20   views_ptr: ?[*]const exact.View,\n\
+             \x20   view_count: usize,\n\
+             ) callconv(.c) bool {\n\
              \x20   const inst = rt.app(app.App);\n\
              \x20   const arena = call.turnAllocator();\n\
+             \x20   const source: []const u8 = if (source_len > 0) source_ptr.?[0..source_len] else &.{};\n\
+             \x20   const args_slice: []const u8 = if (args_len > 0) args_ptr.?[0..args_len] else &.{};\n\
+             \x20   var args_reader = exact.slab.ValReader{ .data = args_slice };\n\
+             \x20   const args = &args_reader;\n\
+             \x20   const views: []const exact.View = if (view_count > 0) views_ptr.?[0..view_count] else &.{};\n\
              \x20   _ = .{ inst, arena, source, args, views };\n",
         );
         for s in ir.sources.iter().filter(|s| s.exported && s.active) {
@@ -129,15 +143,15 @@ pub fn render_zig_entry(ir: &AppIr, export: &ExportDecl) -> String {
     }
     out.push_str("};\n\n");
 
-    let hooks_expr = if has_sources {
-        ".{ .app_open = openApp, .app_close = closeApp, .dispatch = dispatch }"
+    let open_args = if has_sources {
+        "host, openApp, closeApp, dispatch"
     } else {
-        ".{}"
+        "host, null, null, null"
     };
     let _ = writeln!(
         out,
         "fn libOpen(host: ?*const exact.Host) callconv(.c) ?*anyopaque {{\n\
-         \x20   return exact.Runtime.openImpl(host, {hooks_expr});\n\
+         \x20   return exact.Runtime.openImpl({open_args});\n\
          }}\n\
          fn libTurn(raw: ?*anyopaque, ev: ?*const exact.Batch, w: ?*exact.Batch) callconv(.c) i32 {{\n\
          \x20   return exact.Runtime.turnImpl(raw, ev, w);\n\
@@ -154,7 +168,7 @@ pub fn render_zig_entry(ir: &AppIr, export: &ExportDecl) -> String {
          \x20   .turn = libTurn,\n\
          \x20   .release = libRelease,\n\
          \x20   .close = libClose,\n\
-         \x20   .drop_view = exact.slab.dropView,\n\
+         \x20   .drop_view = exact.dropView,\n\
          }};\n\
          var lib_inited: u32 = 0;\n\
          fn ensureInit() void {{\n\
@@ -176,7 +190,9 @@ pub fn render_zig_entry(ir: &AppIr, export: &ExportDecl) -> String {
          \x20       @export(&wasmReserve, .{ .name = \"exact_reserve\" });\n\
          \x20       @export(&wasmAlloc, .{ .name = \"exact_alloc\" });\n\
          \x20       @export(&wasmFree, .{ .name = \"exact_free\" });\n\
-         \x20       @export(&exact.slab.dropView, .{ .name = \"exact_drop_view\" });\n\
+         \x20       @export(&wasmExtAlloc, .{ .name = \"exact_zig_wasm_alloc\" });\n\
+         \x20       @export(&wasmExtFree, .{ .name = \"exact_zig_wasm_free\" });\n\
+         \x20       @export(&exact.dropView, .{ .name = \"exact_drop_view\" });\n\
          \x20       @export(&wasmOpen, .{ .name = \"exact_open\" });\n\
          \x20       @export(&wasmTurn, .{ .name = \"exact_turn\" });\n\
          \x20       @export(&wasmRelease, .{ .name = \"exact_release\" });\n\
@@ -222,6 +238,17 @@ pub fn render_zig_entry(ir: &AppIr, export: &ExportDecl) -> String {
          \x20   const p = ptr orelse return;\n\
          \x20   const aligned: [*]align(8) u8 = @alignCast(p);\n\
          \x20   const need = @max(length, 8);\n\
+         \x20   exact.allocator.free(aligned[0..need]);\n\
+         }\n\
+         fn wasmExtAlloc(size: usize, _: usize) callconv(.c) ?[*]align(16) u8 {\n\
+         \x20   const need = @max(size, 16);\n\
+         \x20   const slice = exact.allocator.alignedAlloc(u8, .@\"16\", need) catch return null;\n\
+         \x20   return slice.ptr;\n\
+         }\n\
+         fn wasmExtFree(ptr: ?[*]u8, size: usize) callconv(.c) void {\n\
+         \x20   const p = ptr orelse return;\n\
+         \x20   const aligned: [*]align(16) u8 = @alignCast(p);\n\
+         \x20   const need = @max(size, 16);\n\
          \x20   exact.allocator.free(aligned[0..need]);\n\
          }\n\
          fn wasmOpen(host: ?*const exact.Host) callconv(.c) ?*anyopaque {\n\

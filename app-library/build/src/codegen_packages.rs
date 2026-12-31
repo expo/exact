@@ -7,7 +7,7 @@ mod langs;
 #[path = "codegen_packages_script.rs"]
 mod script;
 
-pub use langs::{render_packages_cpp, render_packages_zig};
+pub use langs::{render_packages_cpp, render_packages_zig, render_zig_packages_c};
 pub use script::{render_packages_blood, render_packages_laser};
 
 use crate::codegen::ContractPlans;
@@ -1339,6 +1339,39 @@ mod tests {
             cpp_status.success(),
             "generated exact_packages.hpp for all 31 packages failed clang++ -std=c++20 -Werror"
         );
+
+        // Verify the generated Zig C shim for ALL 31 packages passes clang -std=c11 -Werror,
+        // and the generated `exact_packages.zig` passes `zig ast-check` when zig is installed.
+        let zig_pkgs_c = render_zig_packages_c(&all).unwrap();
+        let zig_c_path = cpp_tmp.path().join("exact_zig_pkgs.c");
+        fs::write(&zig_c_path, &zig_pkgs_c).unwrap();
+        let zig_c_status = std::process::Command::new("clang")
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
+            .arg("-I")
+            .arg(cpp_tmp.path())
+            .arg("-I")
+            .arg(root.join("app-library/abi/include"))
+            .arg("-I")
+            .arg(root.join("app-library/c"))
+            .arg(&zig_c_path)
+            .status()
+            .unwrap();
+        assert!(
+            zig_c_status.success(),
+            "generated exact_zig_pkgs.c for all 31 packages failed clang -std=c11 -Werror"
+        );
+        let zig_pkgs_path = cpp_tmp.path().join("exact_packages.zig");
+        fs::write(&zig_pkgs_path, &all_zig).unwrap();
+        if let Ok(zig_st) = std::process::Command::new("zig")
+            .arg("ast-check")
+            .arg(&zig_pkgs_path)
+            .status()
+        {
+            assert!(
+                zig_st.success(),
+                "generated exact_packages.zig for all 31 packages failed zig ast-check"
+            );
+        }
 
         // Verify scanner picks up C++, Zig (including import alias), Laser S, and Blood.
         let tmp = tempfile::tempdir().unwrap();

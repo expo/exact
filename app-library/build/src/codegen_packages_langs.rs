@@ -461,16 +461,16 @@ fn emit_zig_write_val(
 ) {
     match ty {
         WireType::Unit => {
-            let _ = writeln!(out, "{indent}try w.writeUnit();");
+            let _ = writeln!(out, "{indent}try w.unitVal();");
         }
         WireType::Bool => {
-            let _ = writeln!(out, "{indent}try w.writeBool({expr});");
+            let _ = writeln!(out, "{indent}try w.boolVal({expr});");
         }
         WireType::Number => {
-            let _ = writeln!(out, "{indent}try w.writeF64({expr});");
+            let _ = writeln!(out, "{indent}try w.f64Val({expr});");
         }
         WireType::String => {
-            let _ = writeln!(out, "{indent}try w.writeStr({expr});");
+            let _ = writeln!(out, "{indent}try w.textVal({expr});");
         }
         WireType::Bytes => {
             let _ = writeln!(
@@ -480,21 +480,21 @@ fn emit_zig_write_val(
         }
         WireType::Named(name) => {
             if pkg.enums.contains_key(name) {
-                let _ = writeln!(out, "{indent}try w.writeStr(({expr}).asStr());");
+                let _ = writeln!(out, "{indent}try w.textVal(({expr}).asStr());");
             } else {
                 let _ = writeln!(out, "{indent}try ({expr}).encode(alloc, w, views);");
             }
         }
         WireType::Option(inner) => {
             let _ = writeln!(out, "{indent}if ({expr}) |opt_v| {{");
-            let _ = writeln!(out, "{indent}    try w.writeSome();");
+            let _ = writeln!(out, "{indent}    try w.someVal();");
             emit_zig_write_val(out, inner, "opt_v", pkg, &format!("{indent}    "));
             let _ = writeln!(out, "{indent}}} else {{");
-            let _ = writeln!(out, "{indent}    try w.writeNone();");
+            let _ = writeln!(out, "{indent}    try w.noneVal();");
             let _ = writeln!(out, "{indent}}}");
         }
         WireType::List(inner) => {
-            let _ = writeln!(out, "{indent}try w.writeList(@intCast(({expr}).len));");
+            let _ = writeln!(out, "{indent}try w.listHeader(@intCast(({expr}).len));");
             let _ = writeln!(out, "{indent}for ({expr}) |item_v| {{");
             emit_zig_write_val(out, inner, "item_v", pkg, &format!("{indent}    "));
             let _ = writeln!(out, "{indent}}}");
@@ -522,12 +522,12 @@ fn emit_zig_read_val(
             let _ = writeln!(out, "{indent}{target} = try r.readF64();");
         }
         WireType::String => {
-            let _ = writeln!(out, "{indent}{target} = try r.readStr();");
+            let _ = writeln!(out, "{indent}{target} = try r.readText();");
         }
         WireType::Bytes => {
             let _ = writeln!(
                 out,
-                "{indent}{target} = try exact.packages.readBytesRef(alloc, r, views);"
+                "{indent}{target} = try exact.packages.readBytesRef(rt, alloc, r, views);"
             );
         }
         WireType::Named(name) => {
@@ -535,10 +535,13 @@ fn emit_zig_read_val(
             if pkg.enums.contains_key(name) {
                 let _ = writeln!(
                     out,
-                    "{indent}{target} = {zt}.parse(try r.readStr()) orelse return error.InvalidValue;"
+                    "{indent}{target} = {zt}.parse(try r.readText()) orelse return error.InvalidValue;"
                 );
             } else {
-                let _ = writeln!(out, "{indent}{target} = try {zt}.decode(alloc, r, views);");
+                let _ = writeln!(
+                    out,
+                    "{indent}{target} = try {zt}.decode(rt, alloc, r, views);"
+                );
             }
         }
         WireType::Option(inner) => {
@@ -557,24 +560,82 @@ fn emit_zig_read_val(
             let nvar = format!("n_{depth}");
             let arr = format!("arr_{depth}");
             let idx = format!("i_{depth}");
-            let _ = writeln!(out, "{indent}const {nvar} = try r.readList();");
+            let _ = writeln!(out, "{indent}{{");
+            let _ = writeln!(out, "{indent}    const {nvar} = try r.readListLen();");
             let _ = writeln!(
                 out,
-                "{indent}const {arr} = try alloc.alloc({inner_ty}, {nvar});"
+                "{indent}    const {arr} = try alloc.alloc({inner_ty}, {nvar});"
             );
-            let _ = writeln!(out, "{indent}for (0..{nvar}) |{idx}| {{");
+            let _ = writeln!(out, "{indent}    for (0..{nvar}) |{idx}| {{");
             emit_zig_read_val(
                 out,
                 inner,
                 &format!("{arr}[{idx}]"),
                 pkg,
-                &format!("{indent}    "),
+                &format!("{indent}        "),
                 depth + 1,
             );
+            let _ = writeln!(out, "{indent}    }}");
+            let _ = writeln!(out, "{indent}    {target} = {arr};");
             let _ = writeln!(out, "{indent}}}");
-            let _ = writeln!(out, "{indent}{target} = {arr};");
         }
     }
+}
+
+/// Renders `exact_zig_pkgs.c` exposing extern wrappers around generated `exact_packages.h` ONLY
+/// for the packages in `used` (P9).
+pub fn render_zig_packages_c(used: &BTreeSet<String>) -> Result<String, String> {
+    let mut out = String::from(
+        "/* @generated from modules/registry/declarations; do not edit. */\n\
+         #if defined(__wasm__)\n\
+         #define EXACT_WASM_EXTERNAL_ALLOC_ 1\n\
+         #include <stddef.h>\n\
+         #include <stdint.h>\n\
+         extern void *exact_zig_wasm_alloc(size_t size, size_t align);\n\
+         extern void exact_zig_wasm_free(void *ptr, size_t size);\n\
+         #endif\n\
+         #include \"exact_packages.h\"\n\n",
+    );
+    let pkgs = parse_used(used)?;
+    for pkg in &pkgs {
+        let prefix = rust_mod_name(&pkg.slug);
+        for op in &pkg.operations {
+            let cname = c_snake(&op.wire_name);
+            if op.options.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "void exact_zig_pkg_{prefix}_{cname}(exact_call *call, exact_pkg_cb cb, exact_drop_cb dr, void *ud) {{\n\
+                     \x20   exact_pkg_{prefix}_{cname}(call, cb, dr, ud);\n\
+                     }}"
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "void exact_zig_pkg_{prefix}_{cname}(\n\
+                     \x20   exact_call *call, const uint8_t *args, size_t args_len,\n\
+                     \x20   const exact_bytes *views, size_t vcount,\n\
+                     \x20   exact_pkg_cb cb, exact_drop_cb dr, void *ud\n\
+                     ) {{\n\
+                     \x20   exact_pkg_{prefix}_{cname}(call, args, args_len, views, vcount, cb, dr, ud);\n\
+                     }}"
+                );
+            }
+        }
+        for st in &pkg.streams {
+            let cname = c_snake(&st.wire_name);
+            let _ = writeln!(
+                out,
+                "uint64_t exact_zig_pkg_{prefix}_{cname}(\n\
+                 \x20   exact_call *call, const uint8_t *args, size_t args_len,\n\
+                 \x20   const exact_bytes *views, size_t vcount,\n\
+                 \x20   exact_pkg_event_cb cb, exact_drop_cb dr, void *ud\n\
+                 ) {{\n\
+                 \x20   return exact_pkg_{prefix}_{cname}(call, args, args_len, views, vcount, cb, dr, ud);\n\
+                 }}"
+            );
+        }
+    }
+    Ok(out)
 }
 
 /// Renders `exact_packages.zig` for Zig app code, emitting ONLY used packages (P9).
@@ -595,7 +656,8 @@ pub fn render_packages_zig(used: &BTreeSet<String>) -> Result<String, String> {
 }
 
 fn emit_zig_package(out: &mut String, pkg: &ParsedPackage) {
-    let mod_name = zig_ident(&rust_mod_name(&pkg.slug));
+    let prefix = rust_mod_name(&pkg.slug);
+    let mod_name = zig_ident(&prefix);
     let _ = writeln!(out, "pub const {mod_name} = struct {{");
     let _ = writeln!(out, "    pub const PACKAGE_ID = {:?};", pkg.package_id);
 
@@ -648,19 +710,19 @@ fn emit_zig_package(out: &mut String, pkg: &ParsedPackage) {
             "        pub fn encode(self: @This(), alloc: std.mem.Allocator, w: *exact.slab.ValWriter, views: *std.ArrayList([]const u8)) !void {\n\
              \x20           _ = .{ self, alloc, views };\n",
         );
-        let _ = writeln!(out, "            try w.writeRecord({});", fields.len());
+        let _ = writeln!(out, "            try w.recordHeader({});", fields.len());
         for f in fields {
             let zf = zig_ident(&field_name(&f.wire_name));
             emit_zig_write_val(out, &f.ty, &format!("self.{zf}"), pkg, "            ");
         }
         out.push_str(
             "        }\n\
-             \x20       pub fn decode(alloc: std.mem.Allocator, r: *exact.slab.ValReader, views: []const []const u8) !@This() {\n\
-             \x20           _ = .{ alloc, views };\n",
+             \x20       pub fn decode(rt: *exact.Runtime, alloc: std.mem.Allocator, r: *exact.slab.ValReader, views: []const []const u8) !@This() {\n\
+             \x20           _ = .{ rt, alloc, views };\n",
         );
         let _ = writeln!(
             out,
-            "            if (try r.readRecord() != {}) return error.InvalidValue;\n            var out: @This() = .{{}};",
+            "            if (try r.readRecordLen() != {}) return error.InvalidValue;\n            var out: @This() = .{{}};",
             fields.len()
         );
         for f in fields {
@@ -670,9 +732,9 @@ fn emit_zig_package(out: &mut String, pkg: &ParsedPackage) {
         out.push_str(
             "            return out;\n\
              \x20       }\n\
-             \x20       pub fn decodeReply(alloc: std.mem.Allocator, rep: exact.PkgReply) !@This() {\n\
-             \x20           var r = exact.slab.ValReader.init(rep.value);\n\
-             \x20           return decode(alloc, &r, rep.views);\n\
+             \x20       pub fn decodeReply(rt: *exact.Runtime, alloc: std.mem.Allocator, rep: exact.PkgReply) !@This() {\n\
+             \x20           var r = exact.slab.ValReader{ .data = rep.value };\n\
+             \x20           return decode(rt, alloc, &r, rep.views);\n\
              \x20       }\n\
              \x20   };\n",
         );
@@ -680,11 +742,24 @@ fn emit_zig_package(out: &mut String, pkg: &ParsedPackage) {
 
     for op in &pkg.operations {
         let fn_name = zig_ident(&lower_camel(&op.wire_name));
+        let cname = c_snake(&op.wire_name);
+        let c_sym = format!("exact_zig_pkg_{prefix}_{cname}");
         let visible_opts: Vec<&PkgField> = op
             .options
             .iter()
             .filter(|f| !contract_only_option(&pkg.package_id, &f.wire_name))
             .collect();
+        if op.options.is_empty() {
+            let _ = writeln!(
+                out,
+                "    extern fn {c_sym}(*exact.Call, exact.services.CPkgCb, ?exact.CDropCb, ?*anyopaque) callconv(.c) void;"
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "    extern fn {c_sym}(*exact.Call, ?[*]const u8, usize, ?[*]const exact.Bytes, usize, exact.services.CPkgCb, ?exact.CDropCb, ?*anyopaque) callconv(.c) void;"
+            );
+        }
         if visible_opts.is_empty() {
             let _ = writeln!(
                 out,
@@ -693,25 +768,24 @@ fn emit_zig_package(out: &mut String, pkg: &ParsedPackage) {
             if op.options.is_empty() {
                 let _ = writeln!(
                     out,
-                    "        exact.packages.call(call, PACKAGE_ID, {:?}, &.{{}}, &.{{}}, ctx, on_reply, on_drop);",
-                    op.wire_name
+                    "        exact.packages.callEmptyC(call, &{c_sym}, ctx, on_reply, on_drop);"
                 );
             } else {
                 let _ = writeln!(
                     out,
                     "        const alloc = call.turnAllocator();\n\
-                     \x20       var w = exact.slab.ValWriter.init(alloc);\n\
-                     \x20       w.writeList(1) catch return;\n\
-                     \x20       w.writeRecord({}) catch return;",
+                     \x20       var buf: std.ArrayList(u8) = .empty;\n\
+                     \x20       var w = exact.slab.ValWriter{{ .buf = &buf, .alloc = alloc }};\n\
+                     \x20       w.listHeader(1) catch return;\n\
+                     \x20       w.recordHeader({}) catch return;",
                     op.options.len()
                 );
                 for _ in &op.options {
-                    out.push_str("        w.writeNone() catch return;\n");
+                    out.push_str("        w.noneVal() catch return;\n");
                 }
                 let _ = writeln!(
                     out,
-                    "        exact.packages.call(call, PACKAGE_ID, {:?}, w.bytes(), &.{{}}, ctx, on_reply, on_drop);",
-                    op.wire_name
+                    "        exact.packages.callArgsC(call, &{c_sym}, buf.items, &.{{}}, ctx, on_reply, on_drop);"
                 );
             }
             out.push_str("    }\n");
@@ -737,20 +811,20 @@ fn emit_zig_package(out: &mut String, pkg: &ParsedPackage) {
             let _ = writeln!(
                 out,
                 "    pub fn {fn_name}(call: *exact.Call, options: {opt_name}, ctx: ?*anyopaque, on_reply: exact.PkgCb, on_drop: ?exact.DropCb) void {{\n\
-                 \x20       const alloc = call.turnAllocator();\n\
-                 \x20       var w = exact.slab.ValWriter.init(alloc);\n\
-                 \x20       var views: std.ArrayList([]const u8) = .empty;\n\
-                 \x20       _ = &views;\n\
+                 \x20       const a = call.turnAllocator();\n\
+                 \x20       var buf: std.ArrayList(u8) = .empty;\n\
+                 \x20       var wr = exact.slab.ValWriter{{ .buf = &buf, .alloc = a }};\n\
+                 \x20       var vs: std.ArrayList([]const u8) = .empty;\n\
                  \x20       (struct {{\n\
-                 \x20           fn enc(a: std.mem.Allocator, wr: *exact.slab.ValWriter, vs: *std.ArrayList([]const u8), opt: {opt_name}) !void {{\n\
-                 \x20               const alloc = a; const w = wr; const views = vs; _ = .{{ alloc, w, views, opt }};\n\
-                 \x20               try w.writeList(1);\n\
-                 \x20               try w.writeRecord({});",
+                 \x20           fn enc(alloc: std.mem.Allocator, w: *exact.slab.ValWriter, views: *std.ArrayList([]const u8), opt: {opt_name}) !void {{\n\
+                 \x20               _ = .{{ alloc, w, views, opt }};\n\
+                 \x20               try w.listHeader(1);\n\
+                 \x20               try w.recordHeader({});",
                 op.options.len()
             );
             for f in &op.options {
                 if contract_only_option(&pkg.package_id, &f.wire_name) {
-                    out.push_str("                try w.writeNone();\n");
+                    out.push_str("                try w.noneVal();\n");
                 } else {
                     let zf = zig_ident(&field_name(&f.wire_name));
                     emit_zig_write_val(out, &f.ty, &format!("opt.{zf}"), pkg, "                ");
@@ -759,13 +833,12 @@ fn emit_zig_package(out: &mut String, pkg: &ParsedPackage) {
             let _ = writeln!(
                 out,
                 "            }}\n\
-                 \x20       }}).enc(alloc, &w, &views, options) catch {{\n\
+                 \x20       }}).enc(a, &wr, &vs, options) catch {{\n\
                  \x20           call.fail(\"E_ENCODE\", \"failed to encode package options\");\n\
                  \x20           return;\n\
                  \x20       }};\n\
-                 \x20       exact.packages.call(call, PACKAGE_ID, {:?}, w.bytes(), views.items, ctx, on_reply, on_drop);\n\
-                 \x20   }}",
-                op.wire_name
+                 \x20       exact.packages.callArgsC(call, &{c_sym}, buf.items, vs.items, ctx, on_reply, on_drop);\n\
+                 \x20   }}"
             );
         }
     }
@@ -778,12 +851,14 @@ fn emit_zig_package(out: &mut String, pkg: &ParsedPackage) {
     }
     for st in &pkg.streams {
         let fn_name = zig_ident(&lower_camel(&st.wire_name));
+        let cname = c_snake(&st.wire_name);
+        let c_sym = format!("exact_zig_pkg_{prefix}_{cname}");
         let _ = writeln!(
             out,
-            "    pub fn {fn_name}(call: *exact.Call, ctx: ?*anyopaque, on_event: exact.PkgEventCb, on_drop: ?exact.DropCb) u64 {{\n\
-             \x20       return exact.packages.subscribe(call, PACKAGE_ID, {:?}, &.{{}}, &.{{}}, ctx, on_event, on_drop);\n\
-             \x20   }}",
-            st.wire_name
+            "    extern fn {c_sym}(*exact.Call, ?[*]const u8, usize, ?[*]const exact.Bytes, usize, exact.services.CPkgEventCb, ?exact.CDropCb, ?*anyopaque) callconv(.c) u64;\n\
+             \x20   pub fn {fn_name}(call: *exact.Call, ctx: ?*anyopaque, on_event: exact.PkgEventCb, on_drop: ?exact.DropCb) u64 {{\n\
+             \x20       return exact.packages.subscribeC(call, &{c_sym}, &.{{}}, &.{{}}, ctx, on_event, on_drop);\n\
+             \x20   }}"
         );
     }
     out.push_str("};\n\n");
