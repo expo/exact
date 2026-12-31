@@ -5,6 +5,8 @@ mod attr_cuts;
 mod authoring_diagnostics;
 #[path = "editor_grammars.rs"]
 mod editor_grammars;
+#[path = "kept_mutations.rs"]
+mod kept_mutations;
 #[path = "llp1245_regressions.rs"]
 mod llp1245_regressions;
 #[path = "llp1254_001_data_and_svg.rs"]

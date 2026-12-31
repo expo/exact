@@ -136,7 +136,7 @@ pub(super) fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
   let effect: ExactSceneEffect? = host.snapshot?.row(id, .effect)
   if let effect, effect.opacity < 1 {{ return nil }}
   var area = host.entryContent(entry)
-  if entry.modal_group != 0 {{
+  if entry.modal_group != 0 && entry.presentation != ScenePresentation.fullscreen.rawValue {{
     // A sheet can be taller than its page, which starts below its bar in a covered window too.
     area = host.controllers[entry.visit]?.viewIfLoaded?.safeAreaLayoutGuide.layoutFrame ?? area
     area.size.height = 0
@@ -159,7 +159,11 @@ pub(super) fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
     );
     out.when(
         hooks.page_grounds,
-        r"  if entry.modal_group == 0 && entry.column != 3 {
+        r"  if entry.presentation == ScenePresentation.fullscreen.rawValue {
+    // UIKit keeps the presenter behind an overlay across appearance changes.
+    return needsFullscreenBackdrop(host, id) ? nil : entry
+  }
+  if entry.modal_group == 0 && entry.column != 3 {
     // UIKit's material shows through the page of a sidebar.
     let material = host.controllers[entry.visit]?.viewIfLoaded?.backgroundColor == .clear
     return material && host.splitColumnCount(entry.outlet) > 1 ? nil : entry

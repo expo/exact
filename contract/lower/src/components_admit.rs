@@ -315,6 +315,9 @@ fn use_contexts<'a>(
                     .or_default()
                     .push((*span, chain, context, bad_kind));
                 at.bad |= around.scrolled.in_list(name);
+                if around.scrolled.in_window(name) {
+                    (at.plain, at.windowed) = (false, true);
+                }
             }
             Node::WithStyle { .. } => at.bad |= strict,
             Node::Element { children, .. } if children.is_empty() => continue,

@@ -57,7 +57,15 @@ import AppKit
     let row: ExactSceneText? = snapshot.row(id, .text)
     let rect = view.label?.contentRect(view.bounds) ?? view.bounds
     let next: MacParagraph?
-    if (row?.selectable ?? 0) == 0 {
+    let selectable = row?.selectable ?? 0
+    let paints =
+      selectable != 0 && view.label.map { !keepsReader(snapshot, id, selectable, $0) } == true
+    if paints {
+      view.offerSelection(host, id, takesPointer: enabled && !pointerNone)
+    } else {
+      view.withdrawSelection(selectable == 0 ? 0 : id)
+    }
+    if selectable == 0 || paints {
       next = nil
     } else if let group = inheritedReader(host, snapshot, id, old, rect) {
       next = group
@@ -117,6 +125,21 @@ import AppKit
     text.selectionWatch.bind(host, id, view, text)
   }
 }
+
+/// Whether a paragraph needs a text view of its own, because the host cannot find its characters in
+/// what it draws or because AppKit follows something in it.
+@MainActor private func keepsReader(
+  _ scene: Snapshot, _ id: UInt32, _ selectable: UInt32, _ label: MacLabel
+) -> Bool {
+  macosIsUniform || selectable > 1 || drawsColumns(label)
+    || label.text.utf16.contains(0xFFFC) || holdsAtoms(label.runs)
+    || !ParagraphLinks(scene, id, matching: label.text).isEmpty
+    || scene.node(id).map { appContextTarget(scene, $0) } == true || inArticle(scene, id)
+}
+
+@inline(__always) private func holdsAtoms<T>(_: T) -> Bool { false }
+
+@inline(__always) private func inArticle<T>(_: T, _: UInt32) -> Bool { false }
 
 @inline(__always) private func inheritedReader<T>(
   _: T, _: Snapshot, _: UInt32, _: MacParagraph?, _: NSRect

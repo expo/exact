@@ -395,6 +395,9 @@ pub const DIALS: &str = "// dials\n";
 /// Root values carried in window restoration records.
 pub const RESTORATION_STATE: &str = "// restoration state\n";
 
+/// Fixed products decode kept operations only when their plan declares them.
+pub const KEPT_MUTATIONS: &str = "// kept mutations\n";
+
 /// Fixed products only read the colours of surface arguments when a canvas passes one.
 pub const SURFACE_COLORS: &str = "// surface colours\n";
 

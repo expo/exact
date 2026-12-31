@@ -78,6 +78,37 @@ impl SwiftHooks {
         }
     }
 
+    fn checks_plan(&self) -> bool {
+        self.delivery == DeliveryHooks::View && !self.resident
+    }
+
+    pub(in crate::build) fn link_update_check(
+        &self,
+        plan: &exact_plan::Plan,
+        shared: bool,
+        header: &mut String,
+        registry: &mut String,
+    ) -> Result<(), String> {
+        if !self.checks_plan() {
+            return Ok(());
+        }
+        // Staging runs off main. Even a deferred session can measure UIKit controls.
+        header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
+        let mut kinds = Vec::new();
+        if self.canvas || shared {
+            kinds = exact_core_link::kinds(plan)?;
+            kinds.extend(crate::selection::registry_kinds(plan));
+        }
+        writeln!(
+            registry,
+            "private let deliveryKinds = {:?}",
+            kinds.join(" ")
+        )
+        .unwrap();
+        registry.push_str(include_str!("../../../delivery/swift/PlanCheck.swift"));
+        Ok(())
+    }
+
     pub(in crate::build) fn checks_script(&self) -> bool {
         match self.delivery {
             DeliveryHooks::None => false,
@@ -449,11 +480,14 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let delivery_view = self.delivery == DeliveryHooks::View;
         let shared_delivery = self.window_host && self.in_app_abi && delivery_view;
         swift_sources! { out;
-            delivery_view && !self.resident => [swift(
-                self.canvas || self.worker_engine,
-                include_str!("../../../delivery/swift/PlanCheck.swift"),
-                include_str!("../../../delivery/swift/SessionCheck.swift"),
-            )];
+            self.checks_plan() => [
+                include_str!("../../../delivery/swift/StageCheck.swift"),
+                swift(
+                    self.canvas || self.worker_engine,
+                    "func deliverySessionRefusal(_ plan: Data) -> String? { deliveryStageRefusal(plan) }\n",
+                    include_str!("../../../delivery/swift/SessionCheck.swift"),
+                )
+            ];
             self.checks_script() =>
                 [include_str!("../../../delivery/swift/ScriptCheck.swift")];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];
@@ -842,4 +876,61 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.field, "resetRecycledInput(_ id: UInt32, _ view: UIView)";
         }
     }
+}
+
+#[test]
+fn delivery_checks_the_plan_before_starting_each_standalone_session() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Today\"\n").unwrap();
+
+    let checks = |hooks: SwiftHooks| {
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        let session = links.contains("func deliverySessionRefusal(");
+        assert_eq!(links.contains("func deliveryAdmitsStage("), session);
+        let mut header = String::new();
+        let mut registry = String::new();
+        hooks
+            .link_update_check(&plan, true, &mut header, &mut registry)
+            .unwrap();
+        assert_eq!(header.contains("exact_apple_check_update("), session);
+        assert_eq!(registry.contains("exact_apple_check_update("), session);
+        assert_eq!(registry.contains("func deliveryStageRefusal("), session);
+        session
+    };
+    let view = || SwiftHooks {
+        delivery: DeliveryHooks::View,
+        ..SwiftHooks::default()
+    };
+    assert!(checks(view()));
+    assert!(checks(SwiftHooks {
+        switch_control: true,
+        ..view()
+    }));
+    assert!(checks(SwiftHooks {
+        window_host: true,
+        in_app_abi: true,
+        ..view()
+    }));
+    assert!(!checks(SwiftHooks::default()));
+    for delivery in [
+        DeliveryHooks::Origin,
+        DeliveryHooks::Account { script: false },
+        DeliveryHooks::Account { script: true },
+    ] {
+        assert!(!checks(SwiftHooks {
+            delivery,
+            ..SwiftHooks::default()
+        }));
+    }
+    for canvas in [false, true] {
+        assert!(checks(SwiftHooks {
+            worker_engine: !canvas,
+            canvas,
+            ..view()
+        }));
+    }
+    assert!(!checks(SwiftHooks {
+        resident: true,
+        ..view()
+    }));
 }

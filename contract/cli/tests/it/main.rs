@@ -136,6 +136,7 @@ mod image_fade;
 mod inference_order;
 mod input_labels;
 mod insets;
+mod kept_mutations;
 mod keyframes;
 mod launch_identity;
 mod library_rules;
