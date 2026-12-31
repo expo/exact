@@ -534,7 +534,8 @@ component App:
   action exit:
     send left = signOut()
   action leave:
-    nav = reset(nav, path("home"))
+    if left == some(false):
+      nav = reset(nav, path("home"))
   view:
     column gap=8 padding=16:
       if connection.code != 0:
@@ -567,7 +568,7 @@ component App:
 - **`refused` is `SESSION_ENDED` when the server has ended the session.** The other words are those of Convex Auth, such as `INVALID_CREDENTIALS`. It is empty while someone is signed in.
 - **A sign-in fails after 15 seconds without an answer**, for example without a network, and `failed(entered)` shows it. A refresh waits until the network is back, so a long drop signs nobody out.
 - **`signIn`, `resume` and `signOut` return whether someone is signed in then.** Before that, `live`, `query`, `mutation` and `action` fail with `Sign in first`.
-- **You can sign in while `signOut` waits for the server.** The wait lasts up to 3 seconds. When it ends, it leaves the new sign-in alone.
+- **You can sign in while `signOut` waits for the server.** The wait lasts up to 3 seconds. When it ends, `signOut` leaves the new sign-in alone and returns `true` if it has succeeded. A reset would end that sign-in too, so `leave` resets only on `false`. `signOut` also returns `false` while the new password is still being checked. If your app can start a sign-in that early, do not reset while `pending(entered)` is true.
 - **Signing out closes the connection.** The `reset` in `then` also clears the live list. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them.
 
 ### Keep the Convex sign-in on iOS and macOS

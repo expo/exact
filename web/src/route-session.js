@@ -172,9 +172,10 @@ function routeFenceCommit(){
       return !redirected&&!held;
     })))/*stays{*/stays=true;/*}else{*/return;/*}stays*/
   }catch{}}
-  routeFenceBusy=true;try{/*client{*/$clientFence/*}else{*/turn/*}client*/(()=>{/*answers{*/$dropAnswers();/*}else{*//*}answers*/
+  routeFenceBusy=true;try{/*client{*/$clientFence/*}else{*/turn/*}client*/((/*client{*/refused/*}else{*//*}client*/)=>{/*answers{*/$dropAnswers();/*}else{*//*}answers*/
     /*refusable-tabs{*/routeRefused=true;/*}else{*//*}refusable-tabs*/
     /*stays{*/if(stays)return;/*}else{*//*}stays*/
+    /*client{*/if(refused)return;/*}else{*//*}client*/
     nav=routeMove('open',typeof routeShape==='function'?routeShape({tabs:[],tab:'',next:nav.next}):{stack:[],next:nav.next},safeUrl);
   });/*restored{*/if(stays)writeRecord({});/*}else{*//*}restored*/}catch{}finally{routeFenceBusy=false;}}
 function routeFencePoll(){

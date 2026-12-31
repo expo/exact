@@ -2,7 +2,7 @@
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::routes::{operations, refusable_tabs, select_template};
-use exact_plan::ResourcesRow;
+use exact_plan::{ResourcesId, ResourcesRow};
 use std::path::Path;
 
 /// The instance of `app.ts` that `dataActor` keeps (LLP 1192 D1).
@@ -90,7 +90,10 @@ pub(super) fn row_restarts(plan: &Plan, row: &ResourcesRow) -> bool {
 }
 
 pub(crate) fn restarts(plan: &Plan) -> bool {
-    plan.resources.iter().any(|row| row_restarts(plan, row))
+    // A reset ends the pages of a resource without a retry.
+    plan.resources.iter().enumerate().any(|(id, row)| {
+        plan.pagination(ResourcesId(id as u32)).is_none() && row_restarts(plan, row)
+    })
 }
 
 /// Makes the end of the client part of the turn that resets the router.

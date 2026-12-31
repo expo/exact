@@ -1,7 +1,7 @@
 // The instance of app.ts that `dataActor` keeps on a page: its state, its timers, its sockets and
 // what ends them.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { webPublisher } from './support/browser.mjs';
@@ -708,6 +708,34 @@ component App:
   expect(out.text).toContain('Check `batch`. Only dataActor sources used exclusively for resources without pages');
 });
 
+test('a page whose actor resources all have pages carries no code that asks again', () => {
+  const site = published(app('pages-reset', { dataActor: { scope: 'session-reset', sources: ['batch'] } }, {
+    'app.contract': `type Page = { token: string? }
+routes nav:
+  home "/"
+  detail "/detail"
+
+component App:
+  resource feed = batch(cursor)
+    pages cursor: string
+    next page => page.token
+    limit 3
+    as shape Page
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      text \`\${feed.length} \${top(nav).url}\`
+      button "Leave" press=leave
+`,
+    'app.ts': 'export function batch(cursor: string | null) { return { token: null } }',
+  }));
+  const scripts = readdirSync(site, { recursive: true }).filter(name => /\.(html|js)$/.test(name))
+    .map(name => readFileSync(join(site, name), 'utf8')).join('\n');
+  expect(scripts).toContain('$clientOpen');
+  expect(scripts).not.toMatch(/\$client(Restart|Gates)/);
+});
+
 test('each screen and each item of a list follows its own iterator', async () => {
   site = published(app('iterator-screen', {
     dataActor: { scope: 'session-reset', sources: ['list', 'add'] },
@@ -1088,9 +1116,24 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   }, 30000);
 }
 
+// An account page that only another tab can sign out.
+const fenced = accounts.replace(/  action (leave|switch|refuse):\n(    .*\n)+/g, '').replace(/.*press=(leave|switch|refuse)\n/g, '');
+// What the browser sends when another tab clears the storage of the site, on a page whose history
+// entry refuses the first change.
+const refusedSignOut = page => page.evaluate(() => {
+  const update = navigation.updateCurrentEntry;
+  let refused = false;
+  navigation.updateCurrentEntry = () => {
+    navigation.updateCurrentEntry = update;
+    refused = true;
+    throw new DOMException('Refused', 'SecurityError');
+  };
+  dispatchEvent(new StorageEvent('storage', { key: null }));
+  return [refused, ...['items', 'who'].map(id => document.querySelector(`[data-testid=${id}]`).textContent)];
+});
+
 test('a sign-out in another tab clears a page that has no reset of its own', async () => {
-  const contract = accounts.replace(/  action (leave|switch|refuse):\n(    .*\n)+/g, '').replace(/.*press=(leave|switch|refuse)\n/g, '');
-  site = published(app('accounts-fence', mailing, { 'app.contract': contract, 'app.ts': mailbox }));
+  site = published(app('accounts-fence', mailing, { 'app.contract': fenced, 'app.ts': mailbox }));
   await open(async ({ page, press, items }) => {
     await press('Ada');
     await until('the mail', async () => await items() === 'ada 1/false/false');
@@ -1100,20 +1143,31 @@ test('a sign-out in another tab clears a page that has no reset of its own', asy
     await press('Kit');
     await until('the mail of the next person', async () => await items() === 'kit 1/false/false');
     // A failed history write cannot undo another tab's sign-out.
-    const result = await page.evaluate(() => {
-      const update = navigation.updateCurrentEntry;
-      let refused = false;
-      navigation.updateCurrentEntry = () => {
-        navigation.updateCurrentEntry = update;
-        refused = true;
-        throw new DOMException('Refused', 'SecurityError');
-      };
-      dispatchEvent(new StorageEvent('storage', { key: null }));
-      return [refused, document.querySelector('[data-testid=items]').textContent];
-    });
-    expect(result).toEqual([true, '/true/false']);
+    expect((await refusedSignOut(page)).slice(0, 2)).toEqual([true, '/true/false']);
     await press('Ada');
     await until('the new subscription', async () => await items() === 'ada 1/false/false');
+  });
+}, 15000);
+
+test('a refused sign-out from another tab gives a waiting resource no old answer of another', async () => {
+  site = published(app('accounts-shared', { dataActor: { scope: 'session-reset', sources: ['signIn', 'mail'] } }, {
+    'app.contract': fenced
+      .replace('who = profile()', 'who = mail(1) when more')
+      .replace('  state ratio', '  state more = false\n  state ratio')
+      .replace('  view:', '  action open:\n    more = true\n  view:')
+      .replace('      outlet', '      button "More" press=open\n      outlet'),
+    // A list that opens after a sign-in waits for the next person.
+    'app.ts': mailbox.replace('let shown = ""', 'let shown = person'),
+  }));
+  await open(async ({ page, press, items }) => {
+    const both = async () => [await items(), await page.getByTestId('who').textContent()].join(' ');
+    await press('Ada');
+    await until('the mail', async () => await items() === 'ada 1/false/false');
+    await press('More');
+    await until('the second list', async () => await both() === 'ada 1/false/false /true/false');
+    expect(await refusedSignOut(page)).toEqual([true, '/true/false', '/true/false']);
+    await press('Kit');
+    await until('the mail of the next person', async () => await both() === 'kit 1/false/false kit 1/false/false');
   });
 }, 15000);
 
@@ -1177,6 +1231,61 @@ component App:
     await press('Kit');
     await until('the next value', async () => await items() === 'kit 1');
     expect(stops).toEqual([]);
+  });
+}, 15000);
+
+test('a field that saves a draft during a reset asks each resource once', async () => {
+  site = published(app('draft-reset', mailing, {
+    'app.contract': `routes nav:
+  home "/"
+  detail "/detail"
+
+component App:
+  state draft = ""
+  resource inbox = mail(1) as shape string else empty()
+  resource who = profile() as shape string else empty()
+  mutation entered as shape string
+  action enter(name: string):
+    send entered = signIn(name)
+  action leave:
+    nav = reset(nav, "/")
+  action keep:
+    draft = "saved"
+  view:
+    column:
+      text inbox testId="items"
+      text (draft + top(nav).url) testId="draft"
+      text \`\${who}/\${pending(who)}\` testId="who"
+      input blur=keep aria-label="Draft"
+      button "Ada" press=enter("ada")
+      button "Kit" press=enter("kit")
+      button "Leave" press=leave
+`,
+    'app.ts': mailbox,
+  }));
+  // The page skips a job that a later one replaced, so read the jobs where it starts them.
+  let read = 0;
+  for (const file of readdirSync(site, { recursive: true }).filter(name => /\.(html|m?js)$/.test(name))) {
+    const text = readFileSync(join(site, file), 'utf8').replaceAll('integrity', 'unchecked');
+    const seen = text.replace('const jobs=$appPending;', 'const jobs=$appPending;(globalThis.asked??=[]).push(...jobs.map(job=>job[2]));');
+    if (seen !== text) read++;
+    writeFileSync(join(site, file), seen);
+  }
+  expect(read).toBeGreaterThan(0);
+  await open(async ({ page, press, items }) => {
+    await press('Ada');
+    await until('the mail', async () => await items() === 'ada 1');
+    await page.getByLabel('Draft').focus();
+    const asked = await page.getByRole('button', { name: 'Leave' }).evaluate(button => {
+      globalThis.asked = [];
+      button.click();
+      return globalThis.asked;
+    });
+    expect(await page.getByTestId('draft').textContent()).toBe('saved/');
+    expect(asked).toEqual(['mail']);
+    expect(await items()).toBe('');
+    await press('Kit');
+    await until('the next mail', async () => await items() === 'kit 1');
   });
 }, 15000);
 

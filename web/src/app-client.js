@@ -143,8 +143,8 @@ function $clientFence(move){
   /*restart{*/if(!$client)return turn(move);
   const readers=new Set($readers.keys());
   $clientEnd();
-  const restart=()=>$clientRestart(readers);
-  if(turn(()=>{restart();move();})==='CommitRefused')turn(restart);
+  const leave=refused=>turn(()=>{$clientRestart(readers);move(refused);});
+  if(leave(false)==='CommitRefused')leave(true);
   /*}else{*/$clientEnd();
   turn(move);
   /*}restart*/
@@ -153,7 +153,9 @@ function $clientFence(move){
 const $clientEnds=()=>$client&&$clientReset&&!(nav.tabs?.flatMap(([,stack])=>stack)??nav.stack).some(([id])=>id<$clientNext);
 /*restart{*/function $clientGates(saved){
   if($clientEnds()){
-    /*blur{*/if(!routeBlur.field)$clientReset=saved.resources;
+    /*blur{*/// The turn around this one has cleared the rows and asked again.
+    if(Array.isArray($clientReset))return;
+    if(!routeBlur.field)$clientReset=saved.resources;
     /*}else{*//*}blur*/$clientRestart();
   }/*blur{*/else if(Array.isArray(saved.client)){
     // Blur restored a visit. Run its gates from the outer turn's committed reads.
