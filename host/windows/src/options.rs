@@ -21,6 +21,9 @@ pub(crate) struct Menu {
 impl Menu {
     pub fn of<C: crate::Sources>(display: &crate::Display<C>, node: u32) -> Option<(Id, Self)> {
         let host = &display.host;
+        if !host.usable(node) {
+            return None;
+        }
         let shown = host.presented().into_iter().flat_map(|p| &p.controls);
         let place = shown.filter(|c| c.node == node).next_back()?;
         let grid = display::frame::Grid::new(host.size(), display.view.shown);
@@ -94,7 +97,8 @@ impl<F, M> Pending<F, M> {
 }
 
 impl<F> Pending<F, Menu> {
-    /// Move a queued menu to where this frame shows its select, or drop it with the select.
+    /// Move a queued menu to where this frame shows its select, or drop it when a person cannot use
+    /// the select any more.
     /// Returns whether the window has to be asked for it again.
     pub fn follow_frame<C: crate::Sources>(&mut self, display: &crate::Display<C>) -> bool {
         let version = display.view.targets.version.load(Ordering::Acquire);
@@ -137,50 +141,62 @@ fn a_queued_menu_follows_its_select_through_a_repaint() {
     use crate::{Display, Input};
     let plan = contract::compile(
         r#"component App:
-  state step = 0
-  action next:
-    step = step + 1
+  state now = "start"
+  action change(next: string):
+    now = next
+  action ask:
+    showModal("ask")
   view:
     column:
-      button "Next" press=next testId="next"
-      if step > 0:
+      button "Move" press=change("moved") testId="moved"
+      button "Remove" press=change("removed") testId="removed"
+      button "Disable" press=change("disabled") testId="disabled"
+      button "Inert" press=change("inert") testId="inert"
+      button "Ask" press=ask testId="ask-first"
+      if now == "moved":
         text "More" height=40
-      if step < 2:
-        select value="tea" aria-label="Kind" testId="kind":
-          option "Tea" value="tea"
-          option "Rice" value="rice"
+      if now != "removed":
+        column inert=(now == "inert"):
+          select value="tea" aria-label="Kind" disabled=(now == "disabled") testId="kind":
+            option "Tea" value="tea"
+            option "Rice" value="rice"
+      dialog id="ask" aria-label="Sure?" width=20 height=20:
+        text "?"
 "#,
     )
     .unwrap();
-    let mut display = Display::with_calls(plan, (), (320, 200), 96, || {}).unwrap();
-    let show = |display: &mut Display| {
-        display
-            .dispatch(Input::Expose, |frame, _| Ok(frame))
-            .unwrap();
-        display.view.targets.version.load(Ordering::Acquire)
-    };
-    let mut version = show(&mut display);
-    let node = display.host.find("kind").unwrap();
-    let (id, menu) = Menu::of(&display, node).unwrap();
-    let mut top = menu.under.y;
-    let mut pending = Pending::<(), Menu>::default();
-    assert!(pending.post(Request::Select(version, id, menu)));
-    assert!(!pending.follow_frame(&display), "the same frame");
+    let changes = ["moved", "removed", "disabled", "inert", "ask-first"];
+    let opens = changes.map(|change| {
+        let mut display = Display::with_calls(plan.clone(), (), (320, 400), 96, || {}).unwrap();
+        let show = |display: &mut Display| {
+            display
+                .dispatch(Input::Expose, |frame, _| Ok(frame))
+                .unwrap();
+            display.view.targets.version.load(Ordering::Acquire)
+        };
+        let before = show(&mut display);
+        let node = display.host.find("kind").unwrap();
+        let (id, menu) = Menu::of(&display, node).unwrap();
+        let top = menu.under.y;
+        let mut pending = Pending::<(), Menu>::default();
+        assert!(pending.post(Request::Select(before, id, menu)));
+        assert!(!pending.follow_frame(&display), "the same frame");
 
-    for shows in [true, false] {
-        let next = display.host.find("next").unwrap();
-        display.host.press(next).unwrap();
-        let now = show(&mut display);
-        assert_ne!(now, version);
-        version = now;
-        assert!(pending.begin(version).is_none(), "the old place");
-        assert_eq!(pending.follow_frame(&display), shows);
-        if let Pending::Queued(Request::Select(_, _, menu)) = &pending {
-            assert!(menu.under.y > top);
-            top = menu.under.y;
-        }
-    }
-    assert!(matches!(pending, Pending::Idle), "the select has left");
+        let button = display.host.find(change).unwrap();
+        display.host.press(button).unwrap();
+        let version = show(&mut display);
+        assert_ne!(version, before, "{change}");
+        assert!(pending.begin(version).is_none(), "{change}: the old place");
+        let asks = pending.follow_frame(&display);
+        let menu = match pending.begin(version) {
+            Some(Request::Select(_, _, menu)) => Some(menu),
+            _ => None,
+        };
+        assert_eq!(asks, menu.is_some(), "{change}");
+        menu.map(|menu| menu.under.y > top)
+    });
+    // Only a select that a person can still use keeps its list, below the text that came in.
+    assert_eq!(opens, [Some(true), None, None, None, None]);
 }
 
 #[test]
