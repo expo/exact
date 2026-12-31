@@ -121,6 +121,16 @@ extension TextAreaProbeMain {
         }
       }
       field.active = true
+      if let area = field as? UITextView {
+        _ = area.layoutManager
+        check(area.textLayoutManager == nil, "expected TextKit 1")
+        select(1, 1)
+        host.textAreaSelections.observe(field)
+        settleSelection()
+        check(
+          host.selections.last?.2.hasPrefix("1 1 none change") == true,
+          "TextKit 1 reported a caret side")
+      }
       if field === bar.editor {
         // A composition listener would settle the text itself.
         scene.hints[1]!.editor_events = 0

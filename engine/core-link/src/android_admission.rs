@@ -183,7 +183,8 @@ pub fn check_android_commands(
             ("setRangeText", _) => {
                 Err("setRangeText requires --cfg exact_field_commands --cfg exact_set_range_text")
             }
-            ("focus" | "selectText", 1) | ("blur", 0 | 1) | ("setSelectionRange" | "format", _) if fields => Ok(()),
+            ("setSelectionRange", 5) => Err("Remove `affinity` from `setSelectionRange` on Android."),
+            ("focus" | "selectText", 1) | ("blur", 0 | 1) | ("setSelectionRange", 3 | 4) | ("format", _) if fields => Ok(()),
             ("focus" | "selectText" | "blur" | "setSelectionRange" | "format", _) => {
                 Err("Use focus(id), selectText(id), blur(), blur(id), setSelectionRange(id, start, end) or format(id, command) with --cfg exact_field_commands")
             }

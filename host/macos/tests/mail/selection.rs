@@ -679,6 +679,12 @@ fn caret_affinity_on_appkit() {
     let app = r#"component App:
   state side = ""
   state draft = "alpha beta gamma delta"
+  state answers = ""
+  action done(outcome: string, start: number, end: number):
+    answers = answers + `${outcome} ${start} ${end};`
+  action check(a: number, b: number):
+    setSelectionRange("note", a, b, affinity="upstream", then=done)
+    setSelectionRange("note", a, a, affinity="downstream", then=done)
   action moved(e: InputEvent):
     side = `${e.selectionStart}:${e.selectionEnd}:${e.selectionAffinity}`
   action place(where: string):
@@ -689,6 +695,8 @@ fn caret_affinity_on_appkit() {
       textarea id="note" testId="note" aria-label="Note" bind=draft selectionchange=moved font-size=20 width=90 height=160
       button "Up" testId="upstream" press=place("upstream")
       button "Down" testId="downstream" press=place("downstream")
+      button "Check" testId="check" press=check(1.2, 1.8)
+      text answers testId="answers"
       text side testId="side"
 "#;
     let window = r#"extension ExactMacAppDelegate {
@@ -726,6 +734,12 @@ fn caret_affinity_on_appkit() {
     let upper = place("upstream")
     let lower = place("downstream")
     precondition(upper.minY < lower.minY && upper.minX > lower.minX, "\(upper) \(lower)")
+    precondition(host.performAccessiblePress(id("check")!))
+    area.setMarkedText(
+      "仮", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: 6, length: 0))
+    until { host.snapshot?.text(id("answers")!) == "unavailable -1 -1;composing -1 -1;" }
+    precondition(area.hasMarkedText())
   }
 }"#;
     for worker in [false, true] {

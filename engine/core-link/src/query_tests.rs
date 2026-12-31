@@ -139,9 +139,12 @@ fn each_plan_flag_has_one_searchable_name() {
 }
 
 #[test]
-fn android_refuses_a_field_command_without_its_presenter() {
+fn android_refuses_caret_affinity_and_requires_field_presenters() {
     for command in [
         "blur()",
+        r#"setSelectionRange("note", 1, 1)"#,
+        r#"setSelectionRange("note", 1, 2, "forward")"#,
+        r#"setSelectionRange("note", 1, 1, affinity="upstream")"#,
         r#"format("note", "bold")"#,
         r#"setRangeText("note", "…")"#,
     ] {
@@ -160,6 +163,10 @@ fn android_refuses_a_field_command_without_its_presenter() {
         let check = |fields, replacements| {
             crate::check_android_commands(&plan, fields, replacements, false, false)
         };
+        if command.contains("affinity") {
+            assert!(check(true, true).unwrap_err().contains("affinity"));
+            continue;
+        }
         assert_eq!(check(true, true), Ok(()), "{command}");
         assert_eq!(
             check(true, false).is_err(),
