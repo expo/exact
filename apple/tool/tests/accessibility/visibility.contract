@@ -9,8 +9,9 @@ component App:
     column padding=40 gap=12:
       button "Toggle" testId="toggle" press=toggle
       column width="12rem" position="relative":
-        button "Behind" testId="behind" appearance="none" position="absolute" width="12rem" height=56 press=behind
-        column width="12rem" position="relative" z-index=1 background-color="light-dark(#ff0000, #dd1111)" visibility=(open ? "visible" : "hidden"):
-          button "Settings" testId="settings" appearance="none" width="12rem" height=56 press=toggle
+        button "Behind" testId="behind" appearance="none" position="absolute" width="12rem" height=112 press=behind
+        column width="12rem" position="relative" z-index=1 opacity=0.9 background-color="light-dark(#ff0000, #dd1111)" visibility=(open ? "visible" : "hidden"):
+          button testId="settings" appearance="none" width="12rem" height=56 press=toggle:
+            text "Settings"
           button "Stays" testId="stays" visibility="visible" width="12rem" height=56 press=toggle
       text `Count ${count}` testId="count"

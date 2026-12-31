@@ -1414,3 +1414,27 @@ fn bound_visibility_keeps_space_and_passes_presses_through() -> Result<()> {
         "BoundVisibility",
     )
 }
+
+#[test]
+#[ignore = "observes the drawer in a stamped development app"]
+fn bound_visibility_on_the_resident_host() -> Result<()> {
+    let app = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let source = app.path().join("app.contract");
+    fs::copy(
+        root().join("apple/tool/tests/accessibility/visibility.contract"),
+        &source,
+    )
+    .map_err(|error| error.to_string())?;
+    fs::copy(
+        root().join("apps/hello/app.json"),
+        app.path().join("app.json"),
+    )
+    .map_err(|error| error.to_string())?;
+    let product = build::build_resident_from("visibility", &app.path().join("stamp"), &source)?;
+    observe_product(
+        "resident-visibility",
+        &product,
+        include_str!("accessibility/BoundVisibility.swift"),
+        "BoundVisibility",
+    )
+}
