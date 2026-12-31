@@ -34,7 +34,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A colour button opens a `GtkColorDialog`. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring. Press a [file button](platforms/windows.md#what-windows-shows) to open the system file dialog. A colour button opens the [Windows colour dialog](https://learn.microsoft.com/en-us/windows/win32/dlgbox/color-dialog-box).
 
-On iOS, macOS, Android, Linux and Windows, you can open the file picker from your own button. Keep the filters and handlers on the input. Give it an accessible name even when `display="none"` keeps it out of the focus order.
+On iOS, macOS, Android, Linux and Windows, you can open the file picker from your own button. Keep the filters and handlers on the input. Give it an accessible name even when `display="none"` keeps it out of the focus order. On the web, Linux and Windows, an input with `visibility="hidden"` opens too. iOS, macOS and Android refuse `visibility` on an input, so use `display="none"` in an app for every host.
 
 ```contract
 component App:
@@ -52,7 +52,7 @@ component App:
       text status
 ```
 
-For a file input, call `showPicker` within five seconds of a press or menu choice. Each can open one picker. Enter or Space on the focused button counts as a press, as does a shortcut in the button’s `aria-keyshortcuts`. A key down counts too. On Linux and Windows, Escape and the repeats of a held key do not. A Linux app with a collection cannot use `keydown`.
+For a file input, call `showPicker` within five seconds of a press or menu choice. Each can open one picker. Enter or Space on the focused button counts as a press, as does a shortcut in the button’s `aria-keyshortcuts`. A key down counts too, also when a held key repeats. Escape does not count. A Linux app with a collection cannot use `keydown`.
 
 For other pickers, call `showPicker` directly in the press handler. On Linux and Windows a `keydown` action can open them too. On Windows a `color` input and a `select` open this way, but not while they have `display="none"`.
 
@@ -76,7 +76,7 @@ component App:
       input id="notes" type="file" change=receive display="none" aria-label="Import notes"
 ```
 
-A choice in the menu of a [panel icon on Linux](platforms/linux.md#put-an-icon-in-the-panel) or a [notification area icon on Windows](platforms/windows.md#put-an-icon-in-the-notification-area) brings the window to the front before the picker opens.
+A choice in the menu of a [panel icon on Linux](platforms/linux.md#put-an-icon-in-the-panel) or a [notification area icon on Windows](platforms/windows.md#put-an-icon-in-the-notification-area) brings the window to the front before the picker opens. The choice can remove its own row from the menu in the same action.
 
 A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. On Windows, using a shortcut leaves focus on the control that had it.
 

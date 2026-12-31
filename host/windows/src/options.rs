@@ -1,10 +1,36 @@
 //! The window runs a nested message loop while a menu or a dialog is open.
 use crate::tree::Id;
+use display::host::choosing::Choices;
+use std::sync::atomic::Ordering;
 
 pub(crate) enum Request<F, M> {
     Files(F),
     Colour(Id, String),
     Select(u64, Id, M),
+}
+
+/// The list of a select, where the frame shows it.
+pub(crate) struct Menu {
+    pub list: Choices,
+    /// The select's box in client pixels.
+    pub under: display::Rect,
+    /// The menu lines up with the right edge of the select, and its rows start there.
+    pub rtl: bool,
+}
+
+impl Menu {
+    pub fn of<C: crate::Sources>(display: &crate::Display<C>, node: u32) -> Option<(Id, Self)> {
+        let host = &display.host;
+        let shown = host.presented().into_iter().flat_map(|p| &p.controls);
+        let place = shown.filter(|c| c.node == node).next_back()?;
+        let grid = display::frame::Grid::new(host.size(), display.view.shown);
+        let menu = Self {
+            list: host.choices(node)?,
+            under: grid.rect(place.rect.intersect(place.clip)),
+            rtl: host.reads_leftward(node),
+        };
+        (!menu.under.is_empty()).then_some((Id::of(host, node)?, menu))
+    }
 }
 
 #[derive(Default)]
@@ -27,20 +53,17 @@ impl<F, M> Pending<F, M> {
     }
 
     pub fn begin(&mut self, version: u64) -> Option<Request<F, M>> {
-        let request = match std::mem::take(self) {
-            Self::Queued(request) => request,
-            other => {
-                *self = other;
-                return None;
-            }
-        };
-        // Only the menu has to line up with a box in the frame.
-        *self = match &request {
-            Request::Files(_) | Request::Colour(..) => Self::Dialog,
-            Request::Select(at, id, _) if *at == version => Self::Menu(*id),
+        // Only the menu has to line up with a box in the frame. A menu of an earlier frame waits
+        // for `follow_frame`.
+        let next = match self {
+            Self::Queued(Request::Files(_) | Request::Colour(..)) => Self::Dialog,
+            Self::Queued(Request::Select(at, id, _)) if *at == version => Self::Menu(*id),
             _ => return None,
         };
-        Some(request)
+        match std::mem::replace(self, next) {
+            Self::Queued(request) => Some(request),
+            _ => None,
+        }
     }
 
     /// Whether the window can take what a press opened. `away` is a hidden or minimized window.
@@ -70,6 +93,24 @@ impl<F, M> Pending<F, M> {
     }
 }
 
+impl<F> Pending<F, Menu> {
+    /// Move a queued menu to where this frame shows its select, or drop it with the select.
+    /// Returns whether the window has to be asked for it again.
+    pub fn follow_frame<C: crate::Sources>(&mut self, display: &crate::Display<C>) -> bool {
+        let version = display.view.targets.version.load(Ordering::Acquire);
+        let id = match self {
+            Self::Queued(Request::Select(at, id, _)) if *at != version => *id,
+            _ => return false,
+        };
+        let next = Menu::of(display, id.node).filter(|(now, _)| *now == id);
+        let moved = next.is_some();
+        *self = next.map_or(Self::Idle, |(id, menu)| {
+            Self::Queued(Request::Select(version, id, menu))
+        });
+        moved
+    }
+}
+
 #[cfg(test)]
 const SELECT: Id = Id {
     session: 1,
@@ -79,14 +120,67 @@ const SELECT: Id = Id {
 };
 
 #[test]
-fn a_repaint_invalidates_only_the_menu_anchor() {
+fn a_menu_opens_only_over_the_frame_that_it_was_placed_in() {
     let mut pending = Pending::default();
     assert!(pending.post(Request::Select(3, SELECT, ())));
     assert!(pending.begin(4).is_none());
+    assert!(pending.begin(3).is_some());
+    pending = Pending::Idle;
     assert!(pending.post(Request::Select(4, SELECT, ())));
     assert!(pending.post(Request::Files(())));
     assert!(!pending.post(Request::Select(5, SELECT, ())));
     assert!(matches!(pending.begin(5), Some(Request::Files(_))));
+}
+
+#[test]
+fn a_queued_menu_follows_its_select_through_a_repaint() {
+    use crate::{Display, Input};
+    let plan = contract::compile(
+        r#"component App:
+  state step = 0
+  action next:
+    step = step + 1
+  view:
+    column:
+      button "Next" press=next testId="next"
+      if step > 0:
+        text "More" height=40
+      if step < 2:
+        select value="tea" aria-label="Kind" testId="kind":
+          option "Tea" value="tea"
+          option "Rice" value="rice"
+"#,
+    )
+    .unwrap();
+    let mut display = Display::with_calls(plan, (), (320, 200), 96, || {}).unwrap();
+    let show = |display: &mut Display| {
+        display
+            .dispatch(Input::Expose, |frame, _| Ok(frame))
+            .unwrap();
+        display.view.targets.version.load(Ordering::Acquire)
+    };
+    let mut version = show(&mut display);
+    let node = display.host.find("kind").unwrap();
+    let (id, menu) = Menu::of(&display, node).unwrap();
+    let mut top = menu.under.y;
+    let mut pending = Pending::<(), Menu>::default();
+    assert!(pending.post(Request::Select(version, id, menu)));
+    assert!(!pending.follow_frame(&display), "the same frame");
+
+    for shows in [true, false] {
+        let next = display.host.find("next").unwrap();
+        display.host.press(next).unwrap();
+        let now = show(&mut display);
+        assert_ne!(now, version);
+        version = now;
+        assert!(pending.begin(version).is_none(), "the old place");
+        assert_eq!(pending.follow_frame(&display), shows);
+        if let Pending::Queued(Request::Select(_, _, menu)) = &pending {
+            assert!(menu.under.y > top);
+            top = menu.under.y;
+        }
+    }
+    assert!(matches!(pending, Pending::Idle), "the select has left");
 }
 
 #[test]

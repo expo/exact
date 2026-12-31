@@ -760,9 +760,9 @@ impl<
                 }
                 // The panel took the front from the window that the picker belongs to.
                 #[cfg(all(feature = "status-item", feature = "kept-window"))]
-                if self.placed.as_ref().is_some_and(|p| p.holds(_opener)) {
+                if self.placed.as_ref().is_some_and(|p| p.pressed(_opener)) {
                     let (scene, gtk) = (&self.snapshot, self.native_aim.is_some());
-                    if self.inert(id)
+                    if self.picker_inert(id)
                         || !super::opens_picker(scene, &self.companion, &self.engine, id, gtk)
                     {
                         continue;
@@ -772,7 +772,7 @@ impl<
                 // The window takes it as a press on the input.
                 #[cfg(feature = "toggles")]
                 if self.native_aim.is_none()
-                    && !self.inert(id)
+                    && !self.picker_inert(id)
                     && matches!(self.kind(id), Some(Kind::File | Kind::Color | Kind::Select))
                 {
                     self.opened = Some(id);
