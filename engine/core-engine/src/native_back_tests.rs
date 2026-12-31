@@ -578,6 +578,27 @@ fn a_swiped_picker_returns_nothing_and_opens_again_as_a_new_visit() {
 }
 
 #[test]
+fn browser_header_takes_precedence_over_a_large_title() {
+    let host = presented(
+        r#"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header toolbarPlacement="browser":
+            h1 "Library"
+"#,
+    );
+    let (entry, _) = host.scene.entries().into_iter().next().unwrap();
+    assert_eq!(
+        host.scene.row::<Chrome>(entry.node).unwrap().0.title_mode,
+        4
+    );
+}
+
+#[test]
 fn bar_axis_changes_without_replacing_the_action() {
     let mut host = presented(
         r#"routes nav:
