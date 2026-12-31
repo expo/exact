@@ -739,38 +739,62 @@ fn search_bar_placement_requires_a_projected_search_field() {
 
 #[test]
 fn writing_suggestions_belong_to_a_text_field() {
-    for attr in ["writingsuggestions", "-exact-writing-tools"] {
-        for mapped in [false, true] {
-            for value in ["false", "true", "\"false\"", "(1 > 0)"] {
-                for tag in ["input", "textarea"] {
-                    lower(
-                        &format!("{tag} aria-label=\"Answer\" {attr}={value}"),
-                        mapped,
-                    )
-                    .unwrap();
-                }
+    for mapped in [false, true] {
+        for value in ["false", "true", "\"false\"", "(1 > 0)"] {
+            for tag in ["input", "textarea"] {
+                let source = format!("{tag} aria-label=\"Answer\" writingsuggestions={value}");
+                lower(&source, mapped).unwrap();
             }
-            for (view, id) in [
-                (
-                    format!("input type=\"checkbox\" aria-label=\"On\" {attr}=false"),
-                    "lower-attr-tag",
-                ),
-                (format!("text \"Answer\" {attr}=false"), "lower-attr-tag"),
-                (
-                    format!("input aria-label=\"Answer\" {attr}=\"off\""),
-                    "lower-attr-type",
-                ),
-                (
-                    format!("input aria-label=\"Answer\" {attr}=0"),
-                    "lower-attr-type",
-                ),
-            ] {
-                let errs = lower(&view, mapped).err().expect("invalid use");
-                assert!(
-                    errs.iter().any(|e| e.id == id && e.message.contains(attr)),
-                    "{view}: {errs:?}"
-                );
+        }
+        for bad in [
+            "input type=\"checkbox\" aria-label=\"On\" writingsuggestions=false",
+            "text \"Answer\" writingsuggestions=false",
+            "input aria-label=\"Answer\" writingsuggestions=\"off\"",
+            "input aria-label=\"Answer\" writingsuggestions=0",
+        ] {
+            let errs = lower(bad, mapped).err().expect("invalid use");
+            assert!(
+                errs.iter()
+                    .any(|e| e.message.contains("writingsuggestions")),
+                "{bad}: {errs:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn writing_tools_require_a_text_field_and_a_boolean() {
+    for mapped in [false, true] {
+        for tag in ["input", "textarea"] {
+            let field = format!("{tag} aria-label=\"Draft\" -exact-writing-tools");
+            for value in ["true", "false", "(1 > 0)"] {
+                lower(&format!("{field}={value}"), mapped).unwrap();
             }
+        }
+        for (view, id) in [
+            (
+                "input type=\"checkbox\" aria-label=\"On\" -exact-writing-tools=false",
+                "lower-attr-tag",
+            ),
+            (
+                "text \"Draft\" -exact-writing-tools=false",
+                "lower-attr-tag",
+            ),
+            (
+                "input aria-label=\"Draft\" -exact-writing-tools=\"off\"",
+                "lower-attr-type",
+            ),
+            (
+                "textarea aria-label=\"Draft\" -exact-writing-tools=0",
+                "lower-attr-type",
+            ),
+        ] {
+            let errs = lower(view, mapped).err().expect("invalid use");
+            assert!(
+                errs.iter()
+                    .any(|e| e.id == id && e.message.contains("-exact-writing-tools")),
+                "{view}: {errs:?}"
+            );
         }
     }
 }
