@@ -372,6 +372,10 @@ EXACT_DEV_PUBLIC_URL=https://preview.example.com/ \
 EXACT_DEV_PREVIEW_URL=https://stories.example.com/ exact dev web --port 8765
 ```
 
+Give the two origins the same parent domain, as here. This port also accepts a
+frame whose `Sec-Fetch-Site` is `same-site`, but answers 403 if it is
+`cross-site`.
+
 ### Open without a connection
 
 Set `host.web.offline` in `app.json` for an app that people open where there is no signal:

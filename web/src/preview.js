@@ -42,7 +42,7 @@ function update(host) {
   const sharedOrigin = source?.origin === location.origin ||
     (source?.protocol === 'http:' && location.protocol !== 'http:');
   if (!source || source.username || source.password ||
-      /*preview.relative{*/(relative ? source.origin !== /*preview.paths{*/paths/*}else{*/location.origin/*}preview.paths*/ :
+      /*preview.relative{*/(relative ? source.origin !== /*preview.paths{*/paths || !isolated/*}else{*/location.origin/*}preview.paths*/ :
       /*}else{*//*}preview.relative*//*preview.document{*/!(source.protocol === 'data:' ?
       !tokens?.length && (origins.has('data:') || host.dataset.exactPreview === 'data:') : origins.has(source.origin))/*}else{*/!origins.has(source.origin)/*}preview.document*//*preview.relative{*/)/*}else{*//*}preview.relative*/ ||
       !valid || (isolated && sharedOrigin)) {

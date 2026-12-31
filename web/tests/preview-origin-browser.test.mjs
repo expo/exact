@@ -3,7 +3,7 @@ import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSyn
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {scriptIn, webPublisher} from './support/browser.mjs';
+import {publishedPage, scriptIn, webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 // The computer's address on a private network, as a second device opens it.
@@ -79,21 +79,28 @@ async function stories(page, ready) {
   }
 }
 
+/** `exact dev` for `app`, and a wait for the port that a line of its log names. */
+function serve(app, args, env = {}) {
+  const dev = Bun.spawn([webPublisher(process.env.EXACT_BIN), 'dev', ...args, '--port', '0', '--no-interactive'],
+    {cwd:app, stdin:'ignore', stdout:'ignore', stderr:'pipe', env:{...process.env, ...env}});
+  let log = '';
+  (async () => { for await (const chunk of dev.stderr) log += new TextDecoder().decode(chunk); })();
+  const port = async pattern => {
+    for (const end = Date.now() + 20_000; !pattern.test(log); await Bun.sleep(20)) {
+      if (Date.now() > end || dev.exitCode !== null) throw new Error(log);
+    }
+    return pattern.exec(log)[1];
+  };
+  return {dev, port};
+}
+
 test('exact dev serves previews from an origin of their own on every address', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-gallery-'));
   let dev, browser;
   try {
     writeGallery(app, 'dev');
-    dev = Bun.spawn([webPublisher(process.env.EXACT_BIN), 'dev', '--lan', '--port', '0', '--no-interactive'],
-      {cwd:app, stdin:'ignore', stdout:'ignore', stderr:'pipe'});
-    let log = '';
-    (async () => { for await (const chunk of dev.stderr) log += new TextDecoder().decode(chunk); })();
-    const port = async pattern => {
-      for (const end = Date.now() + 20_000; !pattern.test(log); await Bun.sleep(20)) {
-        if (Date.now() > end || dev.exitCode !== null) throw new Error(log);
-      }
-      return pattern.exec(log)[1];
-    };
+    let port;
+    ({dev, port} = serve(app, ['--lan']));
     const previews = await port(/serving previews on port (\d+)/);
     const main = await port(/serving http:\/\/127\.0\.0\.1:(\d+)/);
     browser = await suiteBrowser('chromium', {args:[`--host-resolver-rules=MAP ${lan} 127.0.0.1`]});
@@ -131,6 +138,55 @@ test('exact dev serves previews from an origin of their own on every address', a
     rmSync(app, {recursive:true, force:true});
   }
 }, 90_000);
+
+test('behind a proxy, exact dev writes the preview origin that the environment names', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-gallery-proxy-'));
+  let dev;
+  try {
+    writeGallery(app, 'dev');
+    let port;
+    ({dev, port} = serve(app, [], {EXACT_DEV_PREVIEW_URL:'https://stories.example/'}));
+    const main = await port(/serving http:\/\/127\.0\.0\.1:(\d+)/);
+    const html = await (await fetch(`http://127.0.0.1:${main}/`)).text();
+    expect(html).toContain('content="frame-src https://stories.example"');
+    expect(html).toContain('data-preview-paths="https://stories.example"');
+  } finally {
+    dev?.kill();
+    await dev?.exited;
+    rmSync(app, {recursive:true, force:true});
+  }
+}, 30_000);
+
+test('a bound path stays out of a frame without an origin of its own', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-gallery-opaque-'));
+  let browser;
+  try {
+    const other = 'https://other.example';
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      name:'Gallery', app:{id:'dev.exact.gallery', name:'Gallery'},
+      web_previews:{paths:'https://stories.example', origin:other},
+    }));
+    writeFileSync(join(app, 'app.contract'), `component App:
+  state path = "/story"
+  state other = "${other}/card"
+  view:
+    column:
+      iframe src=path sandbox="allow-scripts" title="Opaque path"
+      iframe src=path sandbox="allow-scripts allow-same-origin" title="Isolated path"
+      iframe src=other sandbox="allow-scripts" title="Opaque address"
+`);
+    browser = await suiteBrowser('chromium');
+    const page = await publishedPage(app, join(app, 'site'), browser);
+    // The three mount in one pass, in document order.
+    await page.waitForFunction(() => [...document.querySelectorAll('exact-preview')].at(-1)?.shadowRoot?.querySelector('iframe'));
+    const mounted = await page.evaluate(() => [...document.querySelectorAll('exact-preview')]
+      .map(host => host.shadowRoot?.querySelector('iframe')?.src ?? null));
+    expect(mounted).toEqual([null, 'https://stories.example/story', other + '/card']);
+  } finally {
+    await browser?.close();
+    rmSync(app, {recursive:true, force:true});
+  }
+}, 30_000);
 
 test('a publication loads preview paths only from the origin that app.json names', () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-gallery-policy-'));

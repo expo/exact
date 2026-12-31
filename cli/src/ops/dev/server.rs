@@ -1329,11 +1329,13 @@ fn preview_origin_for(public_url: &str, value: Option<&str>) -> Result<Option<St
     };
     let origin = url::Url::parse(value)
         .ok()
-        .filter(|url| matches!(url.scheme(), "http" | "https") && url.path() == "/")
-        .map(|url| url.origin().ascii_serialization())
-        .ok_or(
-            "Set EXACT_DEV_PREVIEW_URL to an HTTP or HTTPS address without a path, or unset it.",
-        )?;
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .map(|url| (url.origin().ascii_serialization(), url))
+        .filter(|(origin, url)| {
+            url.as_str().strip_suffix('/') == Some(origin) && !value.chars().any(char::is_control)
+        })
+        .map(|(origin, _)| origin)
+        .ok_or("Set EXACT_DEV_PREVIEW_URL to an HTTP or HTTPS origin, such as https://stories.example.com, or unset it.")?;
     let page = url::Url::parse(public_url).map(|url| url.origin().ascii_serialization());
     if page.is_ok_and(|page| page == origin) {
         return Err("Set EXACT_DEV_PREVIEW_URL to an origin other than the page's.".into());

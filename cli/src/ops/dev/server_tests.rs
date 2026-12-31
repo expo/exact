@@ -329,6 +329,10 @@ fn a_public_preview_origin_differs_from_the_page() {
     for value in [
         page,
         "https://stories.example/v1",
+        "https://stories.example/?theme=dark",
+        "https://stories.example/#story",
+        "https://name:secret@stories.example/",
+        "https://stories.exam\nple/",
         "file:///stories",
         "stories",
     ] {
