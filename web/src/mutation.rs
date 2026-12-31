@@ -141,6 +141,9 @@ pub(crate) fn script(
         instances && crate::component_factories::mounts_tasks(plan, &instance_slots);
     let flat = selection::flat(plan, census, cold);
     plan.facts.flat_view.set(flat);
+    plan.facts
+        .open_row_edits
+        .set(crate::tx_opt::open_row_edits(plan, development, census));
     let reached = slots(plan);
     if let Some(continuation) = authored.filter(|original| original.facts.cold_region.is_some()) {
         if reached != slots(continuation) {

@@ -903,7 +903,14 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     }
 
     pub(crate) fn deliver_step(&mut self, capability: &DoorCapability, reply: Delivery) -> Verdict {
-        self.follow();
+        // A lease can become available between samples, before the scheduled pump.
+        if cfg!(any(feature = "account-modules", feature = "account-actor"))
+            && !self.replies.is_empty()
+        {
+            self.pump();
+        } else {
+            self.follow();
+        }
         if self.contended {
             self.replies.push((capability.clone(), reply));
             return Verdict::Queued;
