@@ -1027,7 +1027,7 @@ For a short tip under an iPad pointer, use [`title`](#gestures-and-pointer-event
 
 For content that can be taller than the panel, set a limit such as `max-height=320` on the popover. The panel then scrolls, and the page behind it keeps its layout. To cut the content off instead, add `overflow="hidden"`.
 
-On the web, iOS and macOS, an action can open and close a popover too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. `togglePopover` opens a closed popover and closes an open one. On iOS, the `source` also needs a constant `id` outside any `for` or `if`.
+On the web, iOS, macOS and [Windows](platforms/windows.md#open-a-menu-from-a-button), an action can open and close a popover too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. `togglePopover` opens a closed popover and closes an open one. On iOS, the `source` also needs a constant `id` outside any `for` or `if`.
 
 On the web, iOS, macOS and Android, a `dialog` with `popover` can open two ways. If you open it with `showModal` or `command="show-modal"`, popover commands leave it open. If you open it as a popover, `close(id)`, `command="close"` and `command="request-close"` leave it open. Use `command="hide-popover"` or `popovertargetaction="hide"` to dismiss it. Dismissing a popover fires neither `cancel` nor `close`.
 
@@ -1088,7 +1088,7 @@ component App:
 - The field needs a unique constant `id` outside any `for`. On iOS it must also be outside any `if`. Password and search fields, Markdown fields and fields with `atoms` are refused.
 - The arrow follows the first visible part of the range as the text scrolls or wraps. If the range becomes invalid or scrolls entirely out of view, the panel closes. It cannot open while the range is invalid or hidden.
 - `togglePopover` does not take the offsets.
-- The web, Android, Linux and Windows refuse the offsets. On the web, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
+- The web, Android, Linux and Windows refuse the offsets. On the web and Windows, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android and Windows. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
 
@@ -1419,7 +1419,7 @@ This works on the web, iOS, macOS and Android. Linux and Windows refuse `then=`.
 
 ### Keep a gesture inside a nested scroll
 
-On the web and macOS, a vertical wheel or trackpad gesture that starts at the top or bottom edge of a nested `scroll` can move the view around it. To keep the gesture in the inner view, set `overscroll-behavior-y="contain"` on it:
+On the web, macOS and Linux, a vertical wheel or trackpad gesture that starts at the top or bottom edge of a nested `scroll` can move the view around it. On Linux a gesture that reaches the edge on its way stays in the nested `scroll`. A new wheel gesture starts after a pause of half a second or a pointer move of at least 10 pixels. In a GTK window, pressing or releasing a modifier key also starts a new gesture. To keep the gesture in the inner view, set `overscroll-behavior-y="contain"` on it:
 
 ```contract
 component Notes:
@@ -1434,11 +1434,11 @@ component Notes:
         text "End of page" height=120
 ```
 
-- `"contain"` keeps vertical gestures in the inner view. On macOS it does so even when that view has nothing to scroll. Horizontal gestures can still move the view around it.
-- `"none"` does the same and turns off the inner view's vertical bounce.
+- `"contain"` keeps vertical gestures in the inner view. On macOS and Linux it does so even when that view has nothing to scroll. Horizontal gestures can still move the view around it.
+- `"none"` does the same and, on the web and macOS, turns off the inner view's vertical bounce.
 - `"auto"` is the default and lets the gesture move the view around it.
 
-You can also set it on a `list`. The web and macOS accept `overscroll-behavior-y`. iOS, Android, Linux and Windows refuse it, so leave it out for those hosts. macOS refuses `overscroll-behavior-x` and the `overscroll-behavior` shorthand, so write the `-y` property there. The web accepts all three.
+You can also set it on a `list`. The web, macOS and Linux accept `overscroll-behavior-y`. iOS, Android and Windows refuse it, so leave it out for those hosts. macOS and Linux refuse `overscroll-behavior-x` and the `overscroll-behavior` shorthand, so write the `-y` property there. The web accepts all three.
 
 ### Rest on a card or a page
 
@@ -2911,6 +2911,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Yes | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | With a `PointerEvent` | Yes |
 | `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
+| `pointerdowncapture` | Before the child hears the down, with a `PointerEvent` | Yes | Refused | Refused | Refused | Refused |
 | `pointerdown`, `pointerup` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [Yes](#track-one-hold) | [Yes](#track-one-hold) |
 | `pointermove` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [While held](#track-one-hold) | [Yes](#track-one-hold) |
 | `pointercancel` | With a `PointerEvent`, when the system takes the pointer | Yes | Yes | Yes | [Yes](#track-one-hold) | [Yes](#track-one-hold) |
@@ -2918,7 +2919,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
 
-Windows sends `hover`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel`, and refuses the other events in this table.
+Windows sends `hover`, [`pan`](#drag-a-divider), `pointerdown`, `pointermove`, `pointerup` and `pointercancel`, and refuses the other events in this table.
 
 For a short tip, set `title` on the element. On a Mac, AppKit shows it. On an iPad, rest a mouse or trackpad pointer over the element for about two thirds of a second. Move to the next day to see its title. A press, a scroll or leaving the element hides the tip.
 
@@ -3013,6 +3014,39 @@ In a list, put the pan and the turn on the card inside the item. Leave room abov
 
 On other hosts, use a flat card. Guard the tilted version with `if page.platform == "web" || page.platform == "ios" || page.platform == "macos":` when sharing the view.
 
+### Drag a divider
+
+Put `pan` on the strip between two panes to let a person change their widths. This runs on the web, iOS, macOS, Android and Windows:
+
+```contract
+component App:
+  state wide = 240
+  state settled = 240
+  derive side = min(max(wide, 160), 480)
+  action pull(dx: number, dy: number):
+    wide = wide + dx
+  action settle(vx: number, vy: number):
+    let next = vx < -800 ? 160 : side
+    wide = next
+    settled = next
+  action undo:
+    wide = settled
+  view:
+    row width="100%" height="100%":
+      column width=side flex-shrink=0 padding=12:
+        text "Files"
+      column width=8 cursor="ew-resize" background-color="-exact-fill" touch-action="none"
+        pan=pull
+        panrelease=settle
+        pancancel=undo
+      column flex=1 padding=12:
+        text "Editor"
+```
+
+`pull` gets the distance since its last call, in layout pixels. The first distance is from the press. `settle` gets the speed at the release in pixels a second, which is 0 after a rest, so a fast throw to the left makes the pane as narrow as it can be. `wide` keeps the full distance and `side` its limits, so a pointer that went too far has to come back before the divider follows it again.
+
+On Windows a drag begins after more than four pixels and then takes the press of a button inside the element. It goes on outside the window. Escape, a switch to another window and a dialog that opens over the element end it with `pancancel`, or with `panrelease` at a speed of zero if the element has no `pancancel`. A finger and a pen drag as far as Windows turns them into mouse input.
+
 ### Start a pan at one side
 
 On iOS, macOS, Android and the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
@@ -3033,6 +3067,8 @@ component App:
 ```
 
 The distance is measured from the element's own box, where it is on the screen when the finger lands. `inline-start` is the left side in left-to-right text and the right side in right-to-left text. A pan that has started continues outside the strip. A drag that starts elsewhere runs no pan handler of this element, and a `pan` on an element around it can take the drag. `auto`, the default, starts the pan anywhere. Write each value as a literal, on the element with `pan` and without a `gesture`.
+
+`exact check` refuses the attribute on Windows. There, put `pan` on a narrow box at that side.
 
 Changing the band during a drag affects the next contact. On iOS, a swipe from the edge of a pushed page still gives the system Back gesture priority.
 
@@ -3067,7 +3103,7 @@ On iOS, macOS, Android and the web, put `none` on a layout box (such as a `box`,
 
 ### Turn a pan off
 
-On the web, iOS and macOS, `pan=(off ? none : action)` turns the `pan` of an element off while the condition is true. This card stops taking grading drags while its owner draws on it, and the button in it still works:
+On the web, iOS, macOS and Windows, `pan=(off ? none : action)` turns the `pan` of an element off while the condition is true. This card stops taking grading drags while its owner draws on it, and the button in it still works:
 
 ```contract
 component App:
@@ -3182,6 +3218,23 @@ The second button does the opposite. It fills its row, so the empty space betwee
 ### Track one hold
 
 On the web, iOS and Android, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. On iOS and Android, `e.isPrimary` is therefore true in these three handlers. On the web, an action that reads `e.isPrimary` hears every finger instead, and the field is true only for the first one. Use `e.pointerId` to tell the others apart.
+
+On the web, use `pointerdowncapture` to hear a press before the controls inside a container. The browser visits the outermost listener first, even when the pressed button is disabled. In this example, pressing the card shows `card down`. The column records the target before the card adds ` down`.
+
+```contract
+component App:
+  state log = ""
+  action heard(e: PointerEvent):
+    log = e.target
+  action card:
+    log = log + " down"
+  view:
+    column pointerdowncapture=heard:
+      box id="card" height=60 pointerdown=card
+      text log
+```
+
+In `heard`, call `stopPropagation()` to keep the child from hearing the down. To cancel the browser’s default action and still let the child hear the down, call `preventDefault()` instead. Capture here sets the order of handlers. It doesn't hold the pointer for a drag.
 
 An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, a button and the boxes around it can all hear the press. Unless a drag takes the pointer, an element under the release also hears `pointerup`. A listener on both paths hears it once. On iOS, Windows, Android and Linux, only the innermost element with a pointer handler hears a press.
 

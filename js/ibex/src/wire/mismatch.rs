@@ -8,6 +8,9 @@ pub(crate) struct Mismatch {
     /// Field names and list indexes leading to the value, as in `rows[1].price`.
     path: String,
     detail: String,
+    /// A limit, which a marked list does not leave out.
+    #[cfg(exact_skipped_lists)]
+    pub(super) limit: bool,
 }
 
 /// A longer path keeps its inner end. Field names have no limit of their own.
@@ -18,6 +21,16 @@ impl Mismatch {
         Self {
             path: String::new(),
             detail: detail.into(),
+            #[cfg(exact_skipped_lists)]
+            limit: false,
+        }
+    }
+
+    #[cfg(exact_skipped_lists)]
+    pub(super) fn limit(detail: String) -> Self {
+        Self {
+            limit: true,
+            ..Self::new(detail)
         }
     }
 

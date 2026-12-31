@@ -235,3 +235,108 @@ fn a_limit_alone_gives_the_host_a_deadline() {
         assert_eq!(engine.issued_deadline().map(|due| due.at_ms), expected);
     }
 }
+
+#[test]
+fn write_failure_codes_preserve_whether_the_request_was_sent() {
+    let source = include_str!("../tests/timeouts/write-failures.contract");
+    for (reply, read, write, message, reason) in [
+        (
+            Reply::Failed {
+                kind: FailureKind::Network,
+                message: "lost".into(),
+            },
+            "offline",
+            "unknown",
+            "lost",
+            "",
+        ),
+        (
+            Reply::Failed {
+                kind: FailureKind::Unsent,
+                message: "unsent".into(),
+            },
+            "offline",
+            "offline",
+            "unsent",
+            "",
+        ),
+        (
+            Reply::Failed {
+                kind: FailureKind::Timeout,
+                message: "late".into(),
+            },
+            "timeout",
+            "timeout",
+            "late",
+            "",
+        ),
+        (
+            Reply::Failed {
+                kind: FailureKind::Refused,
+                message: "denied".into(),
+            },
+            "refused",
+            "refused",
+            "denied",
+            "",
+        ),
+        (
+            Reply::Response {
+                status: 502,
+                headers: vec![],
+                body: b"gateway".to_vec(),
+            },
+            "error",
+            "unknown",
+            "HTTP 502",
+            "",
+        ),
+        (
+            Reply::Response {
+                status: 504,
+                headers: vec![],
+                body: b"{}".to_vec(),
+            },
+            "error",
+            "unknown",
+            "HTTP 504",
+            "",
+        ),
+        (
+            Reply::Response {
+                status: 502,
+                headers: vec![],
+                body: br#"{"reason":"closed"}"#.to_vec(),
+            },
+            "closed",
+            "closed",
+            "HTTP 502",
+            "closed",
+        ),
+        (
+            Reply::Response {
+                status: 500,
+                headers: vec![],
+                body: b"{}".to_vec(),
+            },
+            "error",
+            "error",
+            "HTTP 500",
+            "",
+        ),
+    ] {
+        let mut app = App::open(source);
+        app.press("save");
+        assert_eq!(app.asked.len(), 2);
+        app.deliver(0, reply.clone());
+        app.deliver(1, reply.clone());
+        for (id, code) in [("read", read), ("write", write)] {
+            let text = app.text(id);
+            assert!(
+                text.starts_with(&format!("{code}|{reason}|")),
+                "{reply:?} {id}: {text}"
+            );
+            assert!(text.contains(message), "{reply:?} {id}: {text}");
+        }
+    }
+}

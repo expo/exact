@@ -318,6 +318,87 @@ fn seeded_a_touchpad_moves_and_flings_the_page_as_gtk_does() {
 }
 
 #[test]
+fn seeded_a_gesture_stays_with_the_scroller_where_it_began() {
+    let source = r##"component App
+  view
+    scroll width="100%" height="100%"
+      scroll height=100 flex-shrink=0 EDGE
+        view height=300 flex-shrink=0
+      view height=900 flex-shrink=0
+"##;
+    // How far the inner scroller and the page have moved after each step.
+    let along = |app: &str, steps: &[(f32, Travel)]| {
+        let mut window = Window::open(app, ONE);
+        let mut offsets = Vec::new();
+        for &(y, step) in steps {
+            window.host.wheel(100., y, step);
+            let ports = window
+                .host
+                .frame
+                .controls
+                .iter()
+                .filter(|c| c.port.is_some());
+            let mut at: Vec<_> = ports
+                .map(|c| (c.rect.h, window.host.offsets[&c.target]))
+                .collect();
+            at.sort_by_key(|(height, _)| *height);
+            offsets.push((at[0].1, at[1].1));
+        }
+        offsets
+    };
+    let plain = source.replace("EDGE", "");
+    let contained = source.replace("EDGE", r#"overscroll-behavior-y="contain""#);
+    let finger = |pixels, ended| Travel {
+        pixels,
+        ended,
+        finger: true,
+        ..Travel::default()
+    };
+    let swipes = [
+        finger(100., false),
+        finger(20., false),
+        finger(0., true),
+        finger(20., false),
+        finger(-8., false),
+    ];
+    let swipes = swipes.map(|step| (50., step));
+    // A pixel of the touchpad moves the page 2.5.
+    let stays = [(200., 0.), (200., 0.), (200., 0.), (200., 50.), (200., 30.)];
+    assert_eq!(along(&plain, &swipes), stays);
+    let turn = |notches, time| Travel {
+        notches,
+        time,
+        ..Travel::default()
+    };
+    let turns = [turn(20., 0), turn(1., 400), turn(1., 800), turn(1., 1400)];
+    let turns = turns.map(|step| (50., step));
+    let turned = along(&plain, &turns);
+    assert_eq!(turned[..3], [(200., 0.); 3]);
+    assert!(turned[3].0 == 200. && turned[3].1 > 0.);
+    // Some wheels report only pixels.
+    let roll = |pixels, time| Travel {
+        pixels,
+        time,
+        ..Travel::default()
+    };
+    let rolls = [roll(100., 0), roll(20., 400), roll(20., 1000)];
+    assert_eq!(
+        along(&plain, &rolls.map(|step| (50., step))),
+        [(200., 0.), (200., 0.), (200., 50.)]
+    );
+    assert_eq!(along(&contained, &swipes)[3..], [(200., 0.), (180., 0.)]);
+    assert_eq!(along(&contained, &turns)[3], (200., 0.));
+    // A wheel gesture ends ten pixels from its first turn, even over the same scroller.
+    let drift = [(50., rolls[0]), (59., rolls[1]), (60., roll(20., 410))];
+    assert_eq!(along(&plain, &drift), [(200., 0.), (200., 0.), (200., 50.)]);
+    // The first turn after a pause has no room. The pointer then crosses the bottom edge.
+    let edge = [(98., rolls[0]), (98., rolls[2]), (101., roll(20., 1100))];
+    assert_eq!(along(&contained, &edge), [(200., 0.); 3]);
+    let fits = contained.replace("height=300", "height=50");
+    assert_eq!(along(&fits, &edge), [(0., 0.); 3]);
+}
+
+#[test]
 fn seeded_a_click_repaints_its_button_alone() {
     let source = CARDS.replace(
         "action like\n    liked = !liked",

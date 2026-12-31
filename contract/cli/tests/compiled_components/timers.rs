@@ -917,3 +917,20 @@ component Row(onDone: action):
         assert_eq!(texts(&r, ["kept"]), [Some("a".into())]);
     }
 }
+
+#[test]
+fn only_the_replacement_key_delivers_its_captured_arguments() {
+    let source = include_str!("keyed_callback.contract");
+    let mut r = boot(contract::compile(source).unwrap()).unwrap();
+    r.advance(60.).unwrap();
+    let button = find_by_test_id(&r, "switch").unwrap();
+    r.dispatch(button, Event::Press).unwrap();
+    for (at, log) in [
+        (159., ""),
+        (160., "b! 0 - 0 - reset"),
+        (400., "b! 0 - 0 - reset"),
+    ] {
+        r.advance(at).unwrap();
+        assert_eq!(texts(&r, ["log"]), [Some(log.into())], "{at} ms");
+    }
+}

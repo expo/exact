@@ -90,16 +90,16 @@ fn arguments_and_gates_resolve_to_the_owning_slots() {
 
 #[test]
 fn unavailable_inputs_name_the_binding_and_remedy() {
-    let second = SEARCH
+    let forward = SEARCH
         .replace(
-            "resource hits",
-            "resource first = lookup(q) as shape string\n  resource hits",
+            "action another:",
+            "resource later = lookup(q) as shape string\n  action another:",
         )
-        .replace("derive term = query", "derive term = first");
-    let error = contract::compile(&second).unwrap_err();
+        .replace("derive term = query", "derive term = later");
+    let error = contract::compile(&forward).unwrap_err();
     assert_eq!(error.id, "syntax-child-request-state", "{error}");
     assert!(
-        error.message.contains("first") && error.message.contains("route parameter"),
+        error.message.contains("later") && error.message.contains("earlier"),
         "{error}"
     );
     let cycle = SEARCH.replace("state query = q", "state query = hits");
@@ -693,4 +693,79 @@ fn replacing_a_dirty_covered_visit_reports_refusal() {
     assert_eq!(engine.run(), Verdict::Accepted);
     assert_eq!(engine.back_top_visit(), Some(preview));
     assert_eq!(engine.url(), "/preview");
+}
+
+#[test]
+fn dependent_reads_follow_their_own_visit() {
+    let source = SEARCH
+        .replace("derive term = query", "derive term = item")
+        .replace(
+            "resource hits",
+            "resource item = lookup(query) as shape string else empty()\n  resource hits",
+        );
+    let mut engine = visit_engine(&source);
+    engine.open("/?q=first").unwrap();
+    present(&mut engine);
+    let first = lookup(&mut engine, "first");
+    post(&mut engine, "push-0", None);
+    let second = lookup(&mut engine, "second");
+    assert_eq!(engine.deliver(&second, reply("B")), Verdict::Accepted);
+    present(&mut engine);
+    let b = lookup(&mut engine, "B");
+    assert_eq!(engine.deliver(&first, reply("A")), Verdict::Accepted);
+    present(&mut engine);
+    let a = lookup(&mut engine, "A");
+    assert_eq!(engine.post(Event::Back), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine);
+    assert_eq!(engine.deliver(&b, reply("Late")), Verdict::Cancelled);
+    assert_eq!(engine.deliver(&a, reply("First")), Verdict::Accepted);
+    present(&mut engine);
+    assert_text(&mut engine, "hits-0", "First");
+    assert!(engine.take_work().is_empty());
+}
+
+#[test]
+fn dependent_read_waits_for_the_visit_to_replace_its_placeholder() {
+    let mut engine = visit_engine(
+        r#"
+routes nav:
+  home "/" Home
+
+type Item = { id: string }
+source load() -> Item:
+  url "https://notes.example/search?q=first"
+source details(id: string) -> string:
+  url "https://notes.example/search?q={id}"
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  resource item = load() as shape Item else empty(id="loading")
+  resource detail = details(item.id) when item.id != "loading" as shape string
+  view:
+    column:
+      text item.id testId="id"
+      text detail testId="detail"
+"#,
+    );
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let first = lookup(&mut engine, "first");
+    assert_text(&mut engine, "id", "loading");
+    let answer = Reply::Response {
+        status: 200,
+        headers: vec![],
+        body: br#"{"id":"A"}"#.to_vec(),
+    };
+    assert_eq!(engine.deliver(&first, answer), Verdict::Accepted);
+    present(&mut engine);
+    let detail = lookup(&mut engine, "A");
+    assert_eq!(engine.deliver(&detail, reply("Ready")), Verdict::Accepted);
+    present(&mut engine);
+    assert_text(&mut engine, "detail", "Ready");
+    assert!(engine.take_work().is_empty());
 }

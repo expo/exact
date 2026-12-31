@@ -27,6 +27,8 @@ pub(in crate::desktop) struct End {
     pub opens: bool,
     /// A reader at the end of a list stays there.
     pub follows: bool,
+    /// Vertical gestures stay with it (`overscroll-behavior-y`).
+    pub contains: bool,
     /// The length of the box, which GTK has yet to measure when a window opens.
     pub page: i32,
 }

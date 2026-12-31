@@ -246,6 +246,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-video", link::plan_uses_video),
     ("--has-video-alpha", native_tables::stacked_video),
     ("--has-video-controls", link::plan_uses_video_controls),
+    ("--has-video-cuts", native_tables::video_cuts),
     ("--has-video-part", |plan| {
         native_tables::video_parts(plan).next().is_some()
     }),

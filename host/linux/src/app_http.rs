@@ -161,3 +161,36 @@ impl JsHttpTransport for Sender {
         Ok(js_download::read)
     }
 }
+
+#[cfg(all(test, feature = "web-writes"))]
+mod writes_once {
+    use super::*;
+    use crate::http_tests::{assert_once, Server};
+    use exact_service_http::HttpMethod;
+
+    #[test]
+    fn app_ts_sends_each_write_once() {
+        for method in [HttpMethod::Post, HttpMethod::Put, HttpMethod::Delete] {
+            for body in [b"".as_slice(), b"write".as_slice()] {
+                let server = Server::open();
+                let owner = Arc::new(HttpCalls::default());
+                owner.issue(1, ());
+                let weak = Arc::downgrade(&owner);
+                HttpCalls::enter(&weak, 1);
+                let req = HttpRequest {
+                    url: server.url("/drop"),
+                    origin: exact_service_http::Origin::new("http", "127.0.0.1", server.at.port()),
+                    alternatives: Vec::new(),
+                    method,
+                    headers: Vec::new(),
+                    body: body.to_vec(),
+                    file: None,
+                    streaming: false,
+                };
+                assert!(send_hop_with(&weak, &req, server.at.ip(), &mut |_| Ok(())).is_err());
+                assert_once(&server, method.as_str(), body);
+                assert_eq!(server.connections(), 1);
+            }
+        }
+    }
+}

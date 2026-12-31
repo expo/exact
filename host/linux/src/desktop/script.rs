@@ -60,49 +60,6 @@ pub fn run<const MOTION: bool, const TRANSFER: bool, S: Requests + Default>() ->
     windows::run::<MOTION, _>(app, plan, entry, dev, open)
 }
 
-/// The window of an app whose `dataActor` keeps a client.
-#[cfg(feature = "script-actor")]
-pub fn run_actor() -> Result<(), String> {
-    use crate::data_actor::{Kept, Network, Script};
-    let provider = api::Provider::ScriptActor;
-    let Some((bundle, dev, entry)) = entry::package_for::<true>(provider)? else {
-        return Ok(());
-    };
-    let (mut app, plan) = bundle.decode(api::script::decode_actor)?;
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--verify")
-    {
-        return entry::check_surfaces(&app);
-    }
-    if dev && !app.dev {
-        return Err("Use a development build for --dev".into());
-    }
-    entry.admit(&plan)?;
-    let Some(entry) = entry.first(&plan, dev)? else {
-        return Ok(());
-    };
-    let Some(api::Payload::Script(module)) = app.payload.take() else {
-        return Err("Missing app.ts module".into());
-    };
-    let sources = std::mem::take(&mut app.data_actor);
-    let development = app.dev;
-    let space = if development { "dev" } else { "apps" };
-    let (root, id) = (data_root()?.join("secrets").join(space), app.id.clone());
-    let secrets = std::sync::Arc::new(Kept::new(move || {
-        exact_secrets::LinuxStore::open_service(&root, &id)
-    }));
-    let folder = data_dir(&app);
-    let open = move |plan: &Plan| {
-        let files = std::sync::Arc::<crate::app_files::AppFiles>::default();
-        files.keep(folder.clone());
-        let (module, sources) = (module.clone(), sources.clone());
-        let network = Network::new(development);
-        Script::open(plan, module, sources, files, Some(secrets.clone()), network)
-    };
-    windows::run::<true, _>(app, plan, entry, dev, open)
-}
-
 /// Starts the worker of each window. The windows share the app's folder, and each has its own
 /// picked files.
 #[cfg(feature = "script")]
@@ -118,7 +75,7 @@ pub(super) fn opener<S: Requests + Default>(
 }
 
 #[cfg(feature = "origin")]
-type Capability = exact_engine_origin::Capability;
+pub(super) type Capability = exact_engine_origin::Capability;
 
 /// Opens the calls of a collection's window once its plan is known.
 #[cfg(feature = "origin")]
@@ -205,6 +162,10 @@ pub(super) enum Arrived {
 
 #[cfg(feature = "origin")]
 pub(super) struct CollectionCalls<C> {
+    /// The client that `dataActor` keeps for the window. It ends first, because it can still ask a
+    /// package until then.
+    #[cfg(feature = "data-actor")]
+    actor: Option<Box<crate::data_actor::Actor<C>>>,
     worker: Destination,
     replies: Arc<crate::answer::Mailbox>,
     pending: HashMap<u64, C>,
@@ -273,7 +234,29 @@ impl<C: Clone> CollectionCalls<C> {
             replies,
             pending: HashMap::new(),
             next: 0,
+            #[cfg(feature = "data-actor")]
+            actor: None,
         }
+    }
+
+    #[cfg(feature = "script-actor")]
+    pub(super) fn keeping(mut self, actor: crate::data_actor::Actor<C>) -> Self {
+        self.actor = Some(Box::new(actor));
+        self
+    }
+
+    /// Let the actor take its own calls out of `calls`. Returns whether the engine has something
+    /// new.
+    #[cfg(feature = "data-actor")]
+    pub(super) fn run_actor(
+        &mut self,
+        engine: &mut impl crate::data_actor::Owner<Capability = C>,
+        calls: &mut Vec<exact_engine_api::Call<C>>,
+        press: bool,
+        streams: bool,
+    ) -> bool {
+        let actor = self.actor.as_mut();
+        actor.is_some_and(|actor| actor.turn(engine, &self.replies, calls, press, streams))
     }
 
     /// End the calls that the engine cancelled, and with them what they started.
@@ -472,6 +455,8 @@ impl<C: Clone> CollectionCalls<C> {
 
 #[cfg(all(feature = "account", feature = "script"))]
 mod account;
+#[cfg(feature = "script-actor")]
+pub mod actor;
 #[cfg(all(feature = "account", feature = "script"))]
 pub(super) use account::AccountCalls;
 
