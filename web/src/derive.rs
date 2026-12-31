@@ -371,15 +371,12 @@ pub(crate) fn binding_inputs(
                     None => continue,
                 },
             };
-            if op == Opcode::LoadItem
-                && !plan.facts.development
-                && !plan.facts.test_hooks
-                && projection.suffix == "?.[0]"
-                && projection.row_index.is_none()
-            {
-                if let Some(width) = direct::item_width(plan, scope, operand + u64::from(offset)) {
-                    records.insert(value.clone(), width);
-                }
+            if let Some(width) = projection.record_width(plan, scope, op, operand, offset) {
+                let (_, fields) = records
+                    .entry(value)
+                    .or_insert_with(|| (width, BTreeSet::new()));
+                fields.insert(projection.suffix.as_str());
+                continue;
             }
             value.push_str(&projection.suffix);
             // Resolve the declaring row here. Two readers can reach it at different depths.
@@ -389,14 +386,19 @@ pub(crate) fn binding_inputs(
             inputs.insert(value);
         }
     }
-    // A complete set of direct fields has the row's structural equality.
-    for (row, width) in records {
-        let field = |i| format!("{row}?.[{i}]");
-        if width <= inputs.len() && (0..width).all(|i| inputs.contains(&field(i))) {
-            for i in 0..width {
-                inputs.remove(&field(i));
-            }
-            inputs.insert(row);
+    // A complete set of direct fields has the record's structural equality.
+    // Four projections pay for one call that selects just those fields.
+    for (value, (width, fields)) in records {
+        if inputs.contains(&value) {
+            continue;
+        }
+        if fields.len() == width {
+            inputs.insert(value);
+        } else if fields.len() >= 4 && value.ends_with("('')") {
+            let paths = fields.into_iter().collect::<Vec<_>>().join(",r");
+            inputs.insert(format!("(r=>[r{paths}])({value})"));
+        } else {
+            inputs.extend(fields.into_iter().map(|path| format!("{value}{path}")));
         }
     }
     // A direct reader outside a cached derive needs the whole frame.

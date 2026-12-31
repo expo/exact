@@ -994,3 +994,40 @@ if(d2("a",[row])!==8 || reads!==2) throw Error("partial input");
         runtime(false, false, false)
     ));
 }
+
+#[test]
+fn a_binding_reads_each_settled_record_once() {
+    let compiled = contract::compile(
+        r#"type Box = { x: number, y: number, w: number, h: number, z: number }
+component App:
+  state n = 2
+  state depth = 4
+  derive frame = Box(x=n, y=3, w=5, h=7, z=depth)
+  derive total = frame.y + frame.x + frame.w + frame.h + frame.z
+  derive edges = frame.y + frame.x + frame.h + frame.w + frame.x
+  derive same = (frame == Box(x=0, y=3, w=5, h=7, z=4)) == (frame.x == frame.y)
+  view:
+    text `${total} ${edges} ${same}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let deps = |i: usize| inputs(&plan, plan.derives[i].body, &Scope::default()).unwrap();
+    assert_eq!(deps(1), ["d0('')"]);
+    assert_eq!(deps(3), ["d0('')"]);
+    let fields = deps(2).join(",");
+    assert_eq!(fields.matches("d0('')").count(), 1);
+    crate::tests::run_js(&format!(
+        r#"{}{}
+let s0=2,s1=4;
+const read=()=>[{fields}],before=read();
+s1=9;
+if(!cacheEqual(before,read()))throw Error('read depth');
+s0=3;
+if(cacheEqual(before,read()))throw Error('missed x');
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}

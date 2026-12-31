@@ -168,7 +168,7 @@ pub(super) fn row_field(plan: &Plan, body: Code) -> bool {
 
 // A direct list gives the exact record layout for this frame. A map
 // can change that layout, and an option frame has no list subject.
-pub(super) fn item_width(plan: &Plan, scope: &super::Scope, depth: u64) -> Option<usize> {
+fn item_width(plan: &Plan, scope: &super::Scope, depth: u64) -> Option<usize> {
     let region = plan.region(scope.frame_region(depth)?);
     if region.kind != exact_plan::RegionKind::Each {
         return None;
@@ -183,4 +183,35 @@ pub(super) fn item_width(plan: &Plan, scope: &super::Scope, depth: u64) -> Optio
     };
     let item = plan.type_(plan.type_(list).elem?);
     (item.kind == TypeKind::Record && item.fields.len > 1).then_some(item.fields.len as usize)
+}
+
+impl super::Projection {
+    pub(super) fn record_width(
+        &self,
+        plan: &Plan,
+        scope: &super::Scope,
+        op: Opcode,
+        operand: u64,
+        offset: u32,
+    ) -> Option<usize> {
+        if plan.facts.development || plan.facts.test_hooks || self.row_index.is_some() {
+            return None;
+        }
+        // A nested path, a length or a comparison can ignore part of a field.
+        self.suffix
+            .strip_prefix("?.[")?
+            .strip_suffix(']')?
+            .parse::<u32>()
+            .ok()?;
+        match op {
+            Opcode::LoadItem => item_width(plan, scope, operand + u64::from(offset)),
+            Opcode::LoadDerive
+                if scope.component_def.is_none() && super::settled_root(plan, operand as usize) =>
+            {
+                let ty = plan.type_(plan.derives[operand as usize].ty);
+                (ty.kind == TypeKind::Record && ty.fields.len > 1).then_some(ty.fields.len as usize)
+            }
+            _ => None,
+        }
+    }
 }
