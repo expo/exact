@@ -865,6 +865,16 @@ component App:
         !emit(&stock.replace("change(i)", "change(label.stock.length)"))
             .contains("items.map((v,i)=>i===")
     );
+    // An alias of the whole group still counts as a read of the list it leads to.
+    let whole = source
+        .replace("group.id + 1", "group")
+        .replace("in group.rows", "in label.rows");
+    assert!(emit(&whole.replace("change(i)", "change(group.id)")).contains(projected));
+    assert_eq!(omitted(&whole), Some(0));
+    for read in ["group.rows.length", "group.id + group.rows.length"] {
+        let js = emit(&whole.replace("change(i)", &format!("change({read})")));
+        assert!(!js.contains("items.map((v,i)=>i==="), "{read}");
+    }
     let named = source
         .replace("group.id + 1", "group.id")
         .replace("change(i)", "change(label)");

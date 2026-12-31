@@ -86,10 +86,15 @@ fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, Optio
     // addresses the rows in its own scope, even across intervening loops.
     let mut base = plan.region(row).subject;
     let mut offset = 0;
+    // When an alias names the whole group, the last field taken from it holds the rows.
+    let mut chosen = None;
     for _ in 0..plan.derives.len() {
         let load = crate::plan::direct(plan, base).or_else(|| {
             let [load, field] = crate::plan::pair(plan, base)?;
-            (field.op == Opcode::Field).then_some(load)
+            (field.op == Opcode::Field).then(|| {
+                chosen = Some(field.args[0]);
+                load
+            })
         });
         let Some(op) = load.filter(|op| op.op == Opcode::LoadDerive) else {
             break;
@@ -107,7 +112,7 @@ fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, Optio
     let depth = load.args[0] + u64::from(offset);
     let field = ops.next()?.ok()?;
     if field.op == Opcode::Return {
-        return Some((depth, None));
+        return Some((depth, chosen));
     }
     if field.op != Opcode::Field {
         return None;
