@@ -56,14 +56,30 @@ class Socket internal constructor(
         override val message: String,
         val status: Int? = null,
         val headers: List<Http.Header> = emptyList(),
-    ) : ExactError(kind.wireCode, message) {
+    ) : ExactError(codeOf(kind), message) {
         companion object {
+            private fun codeOf(kind: Http.ErrorKind): String = when (kind) {
+                Http.ErrorKind.TIMEOUT -> "E_TIMEOUT"
+                Http.ErrorKind.REFUSED_BY_GRANT -> "E_DENIED"
+                Http.ErrorKind.CANCELLED -> "E_CANCELLED"
+                Http.ErrorKind.INVALID_INPUT -> "E_INVALID"
+                Http.ErrorKind.PROTOCOL -> "E_PROTOCOL"
+                else -> "E_SOCKET"
+            }
+
             internal fun fromWire(
                 kindCode: Int,
                 message: String,
                 status: Int? = null,
                 headers: List<Http.Header> = emptyList(),
-            ): Error = Error(Http.ErrorKind.fromWire(kindCode), message, status, headers)
+            ): Error {
+                val kind = if (status != null) {
+                    Http.ErrorKind.HTTP_STATUS
+                } else {
+                    Http.ErrorKind.fromWire(kindCode)
+                }
+                return Error(kind, message, status, headers)
+            }
         }
     }
 

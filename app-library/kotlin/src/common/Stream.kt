@@ -188,7 +188,7 @@ internal class EveryChannel<T>(
                     waiterId = id
                 }
             }
-            if (closed) throw ExactError.code("E_STREAM_CLOSED", "the stream is closed")
+            if (closed) throw ExactError.code("E_CLOSED", "the stream closed")
             if (shouldWake) {
                 shared.wakeStream(this.callId)
                 return
@@ -217,7 +217,7 @@ internal class EveryChannel<T>(
                 sync.awaitUninterruptibly()
             }
             if (closedByHost || closedBySender) {
-                throw ExactError.code("E_STREAM_CLOSED", "the stream is closed")
+                throw ExactError.code("E_CLOSED", "the stream closed")
             }
             queue.addLast(value)
             credits--
@@ -244,7 +244,7 @@ internal class EveryChannel<T>(
                 sync.signalAll()
             }
         }
-        val err = Result.failure<Unit>(ExactError.code("E_STREAM_CLOSED", "the stream is closed"))
+        val err = Result.failure<Unit>(ExactError.code("E_CLOSED", "the stream closed"))
         for (w in toWake) w.resolve(err)
         if (shouldWake) shared.wakeStream(callId)
     }
@@ -258,7 +258,7 @@ internal class EveryChannel<T>(
             asyncWaiters.clear()
             sync.signalAll()
         }
-        val err = Result.failure<Unit>(ExactError.code("E_STREAM_CLOSED", "the stream is closed"))
+        val err = Result.failure<Unit>(ExactError.code("E_CLOSED", "the stream closed"))
         for (w in toWake) w.resolve(err)
     }
 
@@ -329,7 +329,7 @@ class Stream<T> internal constructor(
 
     fun push(value: T) {
         if (channel.trySend(value) == StreamTrySendResult.CLOSED) {
-            throw ExactError.code("E_STREAM_CLOSED", "the stream is closed")
+            throw ExactError.code("E_CLOSED", "the stream closed")
         }
     }
 

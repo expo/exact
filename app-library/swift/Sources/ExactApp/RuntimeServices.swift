@@ -40,12 +40,12 @@ internal enum ServiceSlot {
 
 internal final class LifeSubState {
   var queue: [LifeEvent] = []
-  var waiter: Waiter<LifeEvent?>?
+  var waiters = WaiterQueue<LifeEvent?>()
 }
 
 internal final class WatchState {
   var queue: [Files.Change] = []
-  var waiter: Waiter<Files.Change?>?
+  var waiters = WaiterQueue<Files.Change?>()
 }
 
 extension Runtime {
@@ -89,7 +89,6 @@ extension Runtime {
           .number(Double(nanos)),
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -112,7 +111,6 @@ extension Runtime {
           .number(Double(timerId)),
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -157,8 +155,7 @@ extension Runtime {
 
   func unsubscribeLifeOnTurnThread(_ subId: UInt64) {
     if let sub = lifeSubs.removeValue(forKey: subId) {
-      sub.waiter?.resolve(.success(nil))
-      sub.waiter = nil
+      sub.waiters.finish(.success(nil))
     }
   }
 
@@ -167,8 +164,7 @@ extension Runtime {
     if !sub.queue.isEmpty {
       return sub.queue.removeFirst()
     }
-    let waiter = Waiter<LifeEvent?>()
-    sub.waiter = waiter
+    let waiter = sub.waiters.add()
     do {
       return try await waiter.wait()
     } catch {
@@ -193,7 +189,6 @@ extension Runtime {
           .text(name),
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -211,7 +206,6 @@ extension Runtime {
           .number(Double(taskId)),
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -239,7 +233,6 @@ extension Runtime {
           options,
         ]),
         body: data,
-        timeout: nil,
         viewIndex: 5
       )
     )
@@ -276,7 +269,6 @@ extension Runtime {
           extra,
         ]),
         body: data,
-        timeout: nil,
         viewIndex: 5
       )
     )
@@ -301,7 +293,6 @@ extension Runtime {
           .number(Double(leaseId)),
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -318,8 +309,7 @@ extension Runtime {
     if !state.queue.isEmpty {
       return state.queue.removeFirst()
     }
-    let waiter = Waiter<Files.Change?>()
-    state.waiter = waiter
+    let waiter = state.waiters.add()
     do {
       return try await waiter.wait()
     } catch {
@@ -330,8 +320,7 @@ extension Runtime {
   func emitStopWatch(_ watchId: UInt64) {
     guard watchId != 0 else { return }
     if let state = watchers.removeValue(forKey: watchId) {
-      state.waiter?.resolve(.success(nil))
-      state.waiter = nil
+      state.waiters.finish(.success(nil))
     }
     nextRequest += 1
     let number = nextRequest
@@ -349,7 +338,6 @@ extension Runtime {
           .number(Double(watchId)),
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -374,7 +362,6 @@ extension Runtime {
           extra,
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -396,7 +383,6 @@ extension Runtime {
         request: number,
         payload: .platformMain(closure),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -456,15 +442,8 @@ extension Runtime {
         ev = nil
       }
       if let ev {
-        for sub in lifeSubs.values {
-          if let w = sub.waiter {
-            sub.waiter = nil
-            if !w.resolve(.success(ev)) {
-              sub.queue.append(ev)
-            }
-          } else {
-            sub.queue.append(ev)
-          }
+        for sub in lifeSubs.values where !sub.waiters.give(ev) {
+          sub.queue.append(ev)
         }
       }
       return true
@@ -617,14 +596,7 @@ extension Runtime {
         let state = watchers[watchId]
       {
         let change = Files.Change(kind: kind, path: path)
-        if let w = state.waiter {
-          state.waiter = nil
-          if !w.resolve(.success(change)) {
-            state.queue.append(change)
-          }
-        } else {
-          state.queue.append(change)
-        }
+        if !state.waiters.give(change) { state.queue.append(change) }
       }
       return true
 

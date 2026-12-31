@@ -54,7 +54,6 @@ internal struct WorkItem {
   let request: UInt64?
   var payload: Payload
   let body: [UInt8]?
-  let timeout: HTTP.Timeout?
   let viewIndex: Int?
 }
 
@@ -225,11 +224,6 @@ internal struct AppBox: @unchecked Sendable {
   let app: any App
 }
 
-private struct ReplyEntry {
-  let call: UInt64
-  let waiter: Waiter<HTTP.Reply>
-}
-
 private struct KeepEntry {
   let bytes: exact_bytes
   var waiters: [Waiter<Kept>]
@@ -253,7 +247,6 @@ internal final class Runtime: @unchecked Sendable {
   internal var work = WorkQueue()
   fileprivate var keeps: [UInt64] = []
   internal var nextRequest: UInt64 = 0
-  fileprivate var replies: [UInt64: ReplyEntry] = [:]
   fileprivate var keeping: [UInt64: KeepEntry] = [:]
   fileprivate var threads: [TrackedThread] = []
   internal var blockingPool: BlockingPool?
@@ -325,44 +318,6 @@ internal final class Runtime: @unchecked Sendable {
     }
   }
 
-  func send(
-    method: String,
-    url: String,
-    headers: [HTTP.Header],
-    body: [UInt8]?,
-    timeout: HTTP.Timeout
-  ) async throws -> HTTP.Reply {
-    let call = CurrentContext.callID
-    if call != UInt64(EXACT_SESSION) {
-      guard calls[call] != nil else {
-        throw ExactError.code("E_NETWORK", "the call that sent it was dropped")
-      }
-    }
-    nextRequest += 1
-    let number = nextRequest
-    let waiter = Waiter<HTTP.Reply>()
-    replies[number] = ReplyEntry(call: call, waiter: waiter)
-    let encodedHeaders = Value.list(headers.map { .list([.text($0.name), .text($0.value)]) })
-    work.pushBack(
-      WorkItem(
-        call: call,
-        request: number,
-        payload: .record([
-          .number(Double(EXACT_SEND)),
-          .number(Double(call)),
-          .number(Double(number)),
-          .text(method),
-          .text(url),
-          encodedHeaders,
-        ]),
-        body: body,
-        timeout: timeout,
-        viewIndex: nil
-      )
-    )
-    return try await waiter.wait()
-  }
-
   func keep(handle: UInt64, bytes: exact_bytes) async throws -> Kept {
     let waiter = Waiter<Kept>()
     if keeping[handle] != nil {
@@ -382,8 +337,8 @@ internal final class Runtime: @unchecked Sendable {
   ) {
     if let request {
       let err = ExactError.code(code, why)
-      if replies[request] != nil {
-        reply(request: request, result: .failure(ExactError.code("E_NETWORK", why)))
+      if let stream = net.httpStreams.removeValue(forKey: request) {
+        stream.fail(HTTP.Error(kind: .invalidInput, code: code, message: why))
       } else if let entry = serviceReplies.removeValue(forKey: request) {
         entry.slot.fail(err)
       }
@@ -399,16 +354,9 @@ internal final class Runtime: @unchecked Sendable {
             .text(why),
           ]),
           body: nil,
-          timeout: nil,
           viewIndex: nil
         )
       )
-    }
-  }
-
-  fileprivate func reply(request: UInt64, result: Result<HTTP.Reply, any Error>) {
-    if let entry = replies.removeValue(forKey: request) {
-      entry.waiter.resolve(result)
     }
   }
 
@@ -514,7 +462,6 @@ internal final class Runtime: @unchecked Sendable {
         request: nil,
         payload: payload,
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -536,7 +483,6 @@ internal final class Runtime: @unchecked Sendable {
             .text(err.exactMessage),
           ]),
           body: nil,
-          timeout: nil,
           viewIndex: nil
         )
       )
@@ -552,7 +498,6 @@ internal final class Runtime: @unchecked Sendable {
             .text("the call was cancelled"),
           ]),
           body: nil,
-          timeout: nil,
           viewIndex: nil
         )
       )
@@ -586,14 +531,6 @@ internal final class Runtime: @unchecked Sendable {
     let task = calls.removeValue(forKey: id)
     work.removeAll { $0.call == id }
 
-    var stopped: [Waiter<HTTP.Reply>] = []
-    for (request, entry) in replies where entry.call == id {
-      stopped.append(entry.waiter)
-      replies.removeValue(forKey: request)
-    }
-    for waiter in stopped {
-      waiter.resolve(.failure(ExactError.code("E_NETWORK", "the call that sent it was dropped")))
-    }
     let dropErr = ExactError.code("E_CANCELLED", "the call was dropped")
     for (tid, entry) in timers where entry.call == id {
       timers.removeValue(forKey: tid)
@@ -702,12 +639,6 @@ internal final class OpenSession {
       }
     }
 
-    let pendingReplies = runtime.replies
-    runtime.replies.removeAll()
-    for (_, entry) in pendingReplies {
-      entry.waiter.resolve(.failure(CancellationError()))
-    }
-
     let pendingKeeps = runtime.keeping
     runtime.keeping.removeAll()
     for (_, entry) in pendingKeeps {
@@ -717,9 +648,9 @@ internal final class OpenSession {
     }
     for (_, entry) in runtime.timers { entry.waiter.resolve(.failure(CancellationError())) }
     runtime.timers.removeAll()
-    for (_, sub) in runtime.lifeSubs { sub.waiter?.resolve(.success(nil)) }
+    for (_, sub) in runtime.lifeSubs { sub.waiters.finish(.success(nil)) }
     runtime.lifeSubs.removeAll()
-    for (_, w) in runtime.watchers { w.waiter?.resolve(.success(nil)) }
+    for (_, w) in runtime.watchers { w.waiters.finish(.success(nil)) }
     runtime.watchers.removeAll()
     for (_, entry) in runtime.serviceReplies { entry.slot.fail(CancellationError()) }
     runtime.serviceReplies.removeAll()
@@ -825,47 +756,6 @@ internal final class OpenSession {
       runtime.dropCall(id: id)
       return true
 
-    case Int32(EXACT_REPLY):
-      guard fields.count == 5,
-        let request = fields[1].whole,
-        let status = fields[2].whole,
-        status <= UInt64(UInt16.max),
-        case .list(let rawHeaders) = fields[3],
-        let place = fields[4].whole,
-        place < UInt64(views.count)
-      else { return false }
-      var headers: [HTTP.Header] = []
-      headers.reserveCapacity(rawHeaders.count)
-      for pair in rawHeaders {
-        guard case .list(let items) = pair,
-          items.count == 2,
-          let name = items[0].text,
-          let value = items[1].text
-        else { return false }
-        headers.append(HTTP.Header(name: name, value: value))
-      }
-      let viewBytes = views[Int(place)].bytes
-      let body: [UInt8]
-      if viewBytes.length == 0 {
-        body = []
-      } else if let data = viewBytes.data {
-        body = Array(UnsafeBufferPointer(start: data, count: viewBytes.length))
-      } else {
-        return false
-      }
-      runtime.reply(
-        request: request,
-        result: .success(HTTP.Reply(status: UInt16(status), headers: headers, body: body)))
-      return true
-
-    case Int32(EXACT_REPLY_FAILED):
-      guard fields.count == 3,
-        let request = fields[1].whole,
-        let reason = fields[2].text
-      else { return false }
-      runtime.reply(request: request, result: .failure(ExactError.code("E_NETWORK", reason)))
-      return true
-
     case Int32(EXACT_KEPT):
       guard fields.count == 3,
         let handle = fields[1].whole,
@@ -939,8 +829,8 @@ internal final class OpenSession {
     for req in netCleanups.httpCancels {
       runtime.httpCancelOnTurnThread(req)
     }
-    for req in netCleanups.bodyEofs {
-      runtime.httpBodyChunk(requestId: req, chunk: nil, eof: true)
+    for upload in netCleanups.uploads {
+      runtime.uploadClose(state: upload)
     }
     for sid in netCleanups.wsCloses {
       runtime.wsCloseOnTurnThread(sid)
@@ -1093,20 +983,6 @@ internal final class OpenSession {
         if let viewIdx = item.viewIndex {
           fields[viewIdx] =
             item.body != nil ? .option(.number(Double(views.count))) : .option(nil)
-        } else if item.request != nil && item.timeout != nil {
-          let place: Value =
-            item.body != nil ? .option(.number(Double(views.count))) : .option(nil)
-          fields.append(place)
-          let encodedTimeout: Value
-          switch item.timeout ?? .idle {
-          case .idle:
-            encodedTimeout = .option(nil)
-          case .none:
-            encodedTimeout = .option(.number(0))
-          case .milliseconds(let ms):
-            encodedTimeout = .option(.number(Double(ms)))
-          }
-          fields.append(encodedTimeout)
         }
         if !Value.list(fields).tryEncode(into: &recordsScratch, depth: 1) {
           recordsScratch.removeSubrange(start..<recordsScratch.count)

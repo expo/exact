@@ -115,6 +115,7 @@ private final class Careless: App {
   private var trackDeinit = false
   private let closing = AtomicFlag()
   private let bgEntered = AtomicFlag()
+  private let rules = Rules()
 
   init(afterFailure: Bool) {}
 
@@ -628,7 +629,7 @@ private final class Careless: App {
       return .text("refreshed")
 
     default:
-      throw ExactError.code("E_ARGUMENTS", source)
+      return try await rules.call(source: source)
     }
   }
 

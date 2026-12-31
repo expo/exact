@@ -180,6 +180,37 @@ internal class Waiter<T> {
     }
 }
 
+/** Tasks that wait for the same thing, in the order in which they asked. */
+internal class WaiterQueue<T> {
+    private val waiters = ArrayDeque<Waiter<T>>()
+
+    fun isEmpty(): Boolean {
+        waiters.removeAll { !it.isWaiting() }
+        return waiters.isEmpty()
+    }
+
+    fun add(): Waiter<T> = Waiter<T>().also { waiters.addLast(it) }
+
+    fun remove(waiter: Waiter<T>) {
+        waiters.remove(waiter)
+    }
+
+    /** Gives [value] to the first task that still waits. Returns false when none does. */
+    fun give(value: T): Boolean {
+        while (true) {
+            val waiter = waiters.removeFirstOrNull() ?: return false
+            if (waiter.resolve(Result.success(value))) return true
+        }
+    }
+
+    /** Ends every wait with [result]. */
+    fun finish(result: Result<T>) {
+        val ended = waiters.toList()
+        waiters.clear()
+        for (waiter in ended) waiter.resolve(result)
+    }
+}
+
 /**
  * Optional bridge supplied by `exact-coroutines.jar` when an app uses `kotlinx.coroutines`.
  * Keeps apps without `kotlinx.coroutines` free of any coroutines dependency (P9).
@@ -246,7 +277,6 @@ internal class WorkItem(
     val request: Long?,
     val fields: MutableList<Value>,
     val body: ByteArray? = null,
-    val timeout: Http.Timeout? = null,
     val viewIndex: Int? = null,
     val tableBytes: ByteArray? = null,
     val answerHandle: Long? = null,
@@ -258,8 +288,6 @@ internal class WorkItem(
     val extraViewsFieldIndex: Int? = null,
     val streamEmitView: Boolean = false,
 )
-
-private class ReplyEntry(val call: Long, val waiter: Waiter<Http.Reply>)
 
 private class KeepEntry(
     val length: Int,
@@ -307,7 +335,6 @@ internal class Runtime(val shared: SharedState) {
     private val work = ArrayDeque<WorkItem>()
     internal val keeps = ArrayList<Long>()
     private var nextRequest: Long = 0L
-    private val replies = LinkedHashMap<Long, ReplyEntry>()
     private val keeping = LinkedHashMap<Long, KeepEntry>()
 
     internal val services = ServiceRuntime(this)
@@ -464,6 +491,20 @@ internal class Runtime(val shared: SharedState) {
         }
     }
 
+    /** Waits in [queue], and leaves it again when the task stops waiting. */
+    internal suspend fun <T> awaitIn(
+        queue: WaiterQueue<T>,
+        callId: Long,
+        onCancel: (() -> Unit)? = null,
+    ): T {
+        val waiter = queue.add()
+        try {
+            return awaitWaiter(callId, waiter, onCancel)
+        } finally {
+            queue.remove(waiter)
+        }
+    }
+
     internal suspend fun yieldCall(callId: Long) {
         // Always suspend before checking cancellation so an uncooperative coroutine that catches
         // cancellation around `yield()` still yields the turn and respects `MAX_CLOSE_TURNS`.
@@ -536,45 +577,6 @@ internal class Runtime(val shared: SharedState) {
 
     internal fun rootCallIdOf(callId: Long): Long =
         if (callId >= 0) callId else (childCalls[callId]?.id ?: callId)
-
-    internal suspend fun send(
-        callId: Long,
-        method: String,
-        url: String,
-        headers: List<Http.Header>,
-        body: ByteArray?,
-        timeout: Http.Timeout = Http.Timeout.Idle,
-    ): Http.Reply {
-        ensureTurnThread()
-        val rootId = rootCallIdOf(callId)
-        val state = callState(callId)
-        if (state == null || state.cancelled || (rootId != Abi.SESSION && !calls.containsKey(rootId))) {
-            throw ExactError("E_NETWORK", "the call that sent it was dropped")
-        }
-        val number = ++nextRequest
-        val waiter = Waiter<Http.Reply>()
-        replies[number] = ReplyEntry(rootId, waiter)
-        val encodedHeaders = Value.List(
-            headers.map { Value.List(listOf(Value.Text(it.name), Value.Text(it.value))) }
-        )
-        work.addLast(
-            WorkItem(
-                call = rootId,
-                request = number,
-                fields = mutableListOf(
-                    Value.Number(Abi.WORK_SEND.toDouble()),
-                    Value.Number(rootId.toDouble()),
-                    Value.Number(number.toDouble()),
-                    Value.Text(method),
-                    Value.Text(url),
-                    encodedHeaders,
-                ),
-                body = body,
-                timeout = timeout,
-            )
-        )
-        return awaitWaiter(callId, waiter)
-    }
 
     internal suspend fun keep(
         callId: Long,
@@ -748,28 +750,10 @@ internal class Runtime(val shared: SharedState) {
                 workIter.remove()
             }
         }
-        val stopped = ArrayList<Waiter<Http.Reply>>()
-        val iter = replies.entries.iterator()
-        while (iter.hasNext()) {
-            val entry = iter.next()
-            if (entry.value.call == id) {
-                stopped.add(entry.value.waiter)
-                iter.remove()
-            }
-        }
-        val err = Result.failure<Http.Reply>(
-            ExactError("E_NETWORK", "the call that sent it was dropped")
-        )
-        for (waiter in stopped) waiter.resolve(err)
         net.dropCall(id)
         streams.remove(id)?.closeFromHost()
         services.dropCall(id)
         state?.cancel()
-    }
-
-    internal fun deliverReply(request: Long, result: Result<Http.Reply>) {
-        val entry = replies.remove(request) ?: return
-        entry.waiter.resolve(result)
     }
 
     internal fun deliverKept(handle: Long, ok: Boolean): Boolean {
@@ -804,16 +788,11 @@ internal class Runtime(val shared: SharedState) {
         code: String = "E_TOO_LARGE",
         why: String = "WebAssembly memory limit: payload exceeds 16 MiB batch limit",
     ) {
-        if (net.refuseWork(item, why)) return
+        if (net.refuseWork(item, code, why)) return
         val call = item.call
         val request = item.request
         if (request != null) {
-            val err = ExactError(code, why)
-            if (replies.containsKey(request)) {
-                deliverReply(request, Result.failure(ExactError("E_NETWORK", why)))
-            } else {
-                services.refuseRequest(request, err)
-            }
+            services.refuseRequest(request, ExactError(code, why))
         } else {
             work.addFirst(
                 WorkItem(
@@ -839,11 +818,6 @@ internal class Runtime(val shared: SharedState) {
         val activeChildren = childCalls.values.toList()
         childCalls.clear()
         for (state in activeChildren) state.cancel()
-
-        val pendingReplies = replies.values.toList()
-        replies.clear()
-        val cancelReply = Result.failure<Http.Reply>(CallCancelledException())
-        for (entry in pendingReplies) entry.waiter.resolve(cancelReply)
 
         val pendingKeeps = keeping.values.toList()
         keeping.clear()
@@ -923,19 +897,6 @@ internal class Runtime(val shared: SharedState) {
                 )
             } else if (item.streamEmitView) {
                 item.fields[2] = Value.Number(viewsOut.size.toDouble())
-            } else if (item.request != null && item.timeout != null) {
-                val place = if (item.body != null) {
-                    Value.some(Value.Number(viewsOut.size.toDouble()))
-                } else {
-                    Value.none
-                }
-                item.fields.add(place)
-                val encodedTimeout = when (val t = item.timeout) {
-                    Http.Timeout.Idle -> Value.none
-                    Http.Timeout.None -> Value.some(Value.Number(0.0))
-                    is Http.Timeout.Milliseconds -> Value.some(Value.Number(t.ms.toDouble()))
-                }
-                item.fields.add(encodedTimeout)
             } else if (item.mainClosureId != null) {
                 item.fields[3] = Value.Number(viewsOut.size.toDouble())
             } else if (item.tableBytes != null) {
@@ -975,9 +936,6 @@ internal class Runtime(val shared: SharedState) {
                         item.fields[item.extraViewsFieldIndex] = Value.List(emptyList())
                     } else if (item.streamEmitView) {
                         item.fields[2] = Value.Number(0.0)
-                    } else if (item.request != null && item.timeout != null) {
-                        item.fields.removeAt(item.fields.lastIndex)
-                        item.fields.removeAt(item.fields.lastIndex)
                     } else if (item.mainClosureId != null) {
                         item.fields[3] = Value.Number(0.0)
                     } else if (item.tableBytes != null) {
@@ -1199,37 +1157,6 @@ internal class OpenSession(
                 if (fields.size != 2) return false
                 val id = fields[1].whole ?: return false
                 runtime.dropCall(id)
-                true
-            }
-            Abi.EVENT_REPLY -> {
-                if (fields.size != 5) return false
-                val request = fields[1].whole ?: return false
-                val status = fields[2].wholeInt ?: return false
-                if (status < 0 || status > 0xffff) return false
-                val rawHeaders = (fields[3] as? Value.List)?.items ?: return false
-                val headers = ArrayList<Http.Header>(rawHeaders.size)
-                for (pair in rawHeaders) {
-                    val items = (pair as? Value.List)?.items ?: return false
-                    if (items.size != 2) return false
-                    val name = items[0].text ?: return false
-                    val value = items[1].text ?: return false
-                    headers.add(Http.Header(name, value))
-                }
-                val place = fields[4].wholeInt ?: return false
-                if (place < 0 || place >= views.size) return false
-                val view = views[place]
-                val body = view.raw.copyAll(view.handle, view.length) ?: return false
-                runtime.deliverReply(request, Result.success(Http.Reply(status, headers, body)))
-                true
-            }
-            Abi.EVENT_REPLY_FAILED -> {
-                if (fields.size != 3) return false
-                val request = fields[1].whole ?: return false
-                val reason = fields[2].text ?: return false
-                runtime.deliverReply(
-                    request,
-                    Result.failure(ExactError("E_NETWORK", reason)),
-                )
                 true
             }
             Abi.EVENT_KEPT -> {

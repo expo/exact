@@ -191,18 +191,14 @@ public enum HTTP {
     }
 
     public func send() async throws -> Reply {
-      if progressCallback == nil {
-        switch bodyKind {
-        case .none:
-          return try await HTTP.send(
-            method: method, url: url, headers: headers, body: nil, timeout: timeout)
-        case .bytes(let data):
-          return try await HTTP.send(
-            method: method, url: url, headers: headers, body: data, timeout: timeout)
-        case .stream, .file:
-          break
-        }
+      // On macOS 14 and iOS 16–17 the child tasks of a task group start on the global pool.
+      if currentRuntimeOnTurnThread() == nil, let turnActor = CurrentContext.runtime?.serialActor {
+        return try await turnActor.send(self)
       }
+      return try await sendOnTurnThread()
+    }
+
+    internal func sendOnTurnThread() async throws -> Reply {
       let reply = try await open()
       let body = try await reply.bytes()
       return Reply(status: reply.status, headers: reply.headers, body: body)
@@ -279,18 +275,8 @@ public enum HTTP {
     body: [UInt8]? = nil,
     timeout: Timeout = .idle
   ) async throws -> Reply {
-    if let runtime = currentRuntimeOnTurnThread() {
-      return try await runtime.send(
-        method: method, url: url, headers: headers, body: body, timeout: timeout)
-    }
-    // On macOS 14 / iOS 16–17, `withThrowingTaskGroup` child tasks start on the global pool
-    // without TaskExecutor preference; hop onto `TurnActor` so turn state stays single-threaded.
-    if let runtime = CurrentContext.runtime, let turnActor = runtime.serialActor {
-      return try await turnActor.send(
-        method: method, url: url, headers: headers, body: body, timeout: timeout)
-    }
-    throw ExactError.code(
-      "E_CONTEXT", "only the code of a source can do this, on the library's thread")
+    try await Request(method: method, url: url, headers: headers, body: body, timeout: timeout)
+      .send()
   }
 }
 

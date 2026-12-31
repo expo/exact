@@ -7,14 +7,20 @@ private const val WS_MAX_READ_CREDITS = 32
 private const val WS_MAX_IN_FLIGHT_FRAMES = 64
 private const val WS_MAX_IN_FLIGHT_BYTES = 256 * 1024
 
+/** The body of one upload. Its sender may close it from any thread. */
 internal class UploadChannelState {
     var requestId: Long? = null
     var wantBytes: Long = 0L
-    var wantWaiter: Waiter<Unit>? = null
+    val wantWaiters = WaiterQueue<Unit>()
     var closed: Boolean = false
     var eofSent: Boolean = false
     var failed: Http.Error? = null
-    var pendingSend: ByteArray? = null
+
+    /** Ends every send, now and later, with [error]. */
+    fun fail(error: Http.Error) {
+        if (failed == null) failed = error
+        wantWaiters.finish(Result.success(Unit))
+    }
 }
 
 internal data class HttpHeadInfo(val status: Int, val headers: List<Http.Header>)
@@ -23,42 +29,85 @@ internal class HttpStreamState(
     val callId: Long,
     val progress: ((Http.Progress) -> Unit)?,
     val upload: UploadChannelState?,
+    /** True while Exact owes a chunk. It sends the first one of a streamed reply unasked. */
+    var readInFlight: Boolean,
 ) {
     var head: Result<HttpHeadInfo>? = null
-    var headWaiter: Waiter<HttpHeadInfo>? = null
+    val headWaiters = WaiterQueue<HttpHeadInfo>()
     val chunks = ArrayDeque<ByteArray>()
-    var chunkWaiter: Waiter<ByteArray?>? = null
+    val chunkWaiters = WaiterQueue<ByteArray?>()
     var done: Boolean = false
     var error: Http.Error? = null
-    var readInFlight: Boolean = false
     var fileDone: Long? = null
-    var fileWaiter: Waiter<Long>? = null
+    val fileWaiters = WaiterQueue<Long>()
+
+    /** Ends the request, and every wait on it, with [error]. */
+    fun fail(error: Http.Error) {
+        if (head == null) head = Result.failure(error)
+        if (this.error == null) this.error = error
+        done = true
+        finishWaiters(error)
+        upload?.fail(error)
+    }
+
+    fun finishWaiters(error: Throwable) {
+        headWaiters.finish(Result.failure(error))
+        chunkWaiters.finish(Result.failure(error))
+        fileWaiters.finish(Result.failure(error))
+    }
+
+    /** Ends the upload of a request that is over. */
+    fun endUpload() {
+        if (upload == null || upload.eofSent) return
+        upload.fail(
+            Http.Error(
+                Http.ErrorKind.OTHER,
+                "the reply ended before the request body was sent",
+                "E_CLOSED",
+            )
+        )
+    }
 }
 
 internal data class WsOpenedInfo(val protocol: String, val headers: List<Http.Header>)
 
 internal class WsSocketState(val callId: Long) {
+    /** Null while the socket connects. An open one no longer ends with the call that asked for it. */
     var opened: Result<WsOpenedInfo>? = null
-    var openWaiter: Waiter<WsOpenedInfo>? = null
+    val openWaiters = WaiterQueue<WsOpenedInfo>()
     val messages = ArrayDeque<Socket.Message>()
-    var recvWaiter: Waiter<Socket.Message?>? = null
+    val recvWaiters = WaiterQueue<Socket.Message?>()
     var readCreditsOut: Int = 0
     var readWindow: Int = 1
     var receivedSinceGrant: Int = 0
     var nextSeq: Long = 0L
     val pendingSends = LinkedHashMap<Long, Int>()
     var pendingSendBytes: Int = 0
-    val sendWaiters = ArrayList<Waiter<Unit>>()
+    val sendWaiters = WaiterQueue<Unit>()
     var sendError: Socket.Error? = null
     var closeSent: Boolean = false
     var closed: Socket.CloseInfo? = null
-    val closeWaiters = ArrayList<Waiter<Socket.CloseInfo>>()
+    val closeWaiters = WaiterQueue<Socket.CloseInfo>()
     var failed: Socket.Error? = null
+
+    /** Ends the socket, and every wait on it, with [error]. */
+    fun fail(error: Socket.Error) {
+        if (opened == null) opened = Result.failure(error)
+        if (failed == null) failed = error
+        finishWaiters(error)
+    }
+
+    fun finishWaiters(error: Throwable) {
+        openWaiters.finish(Result.failure(error))
+        recvWaiters.finish(Result.failure(error))
+        sendWaiters.finish(Result.failure(error))
+        closeWaiters.finish(Result.failure(error))
+    }
 }
 
 private class TransferSubState {
     val queue = ArrayDeque<Http.TransferEvent>()
-    var waiter: Waiter<Http.TransferEvent?>? = null
+    val waiters = WaiterQueue<Http.TransferEvent?>()
 }
 
 internal class NetRuntime(private val rt: Runtime) {
@@ -77,6 +126,7 @@ internal class NetRuntime(private val rt: Runtime) {
             callId = callId,
             request = request,
             responseSpec = Value.List(listOf(Value.Number(Abi.HTTP_RESPONSE_STREAM.toDouble()))),
+            streamed = true,
         )
         val head = awaitHttpHead(callId, reqId, st)
         return Http.StreamReply(rt, rt.shared, reqId, st, head.status, head.headers)
@@ -91,6 +141,7 @@ internal class NetRuntime(private val rt: Runtime) {
             responseSpec = Value.List(
                 listOf(Value.Number(Abi.HTTP_RESPONSE_FILE.toDouble()), Value.Text(path))
             ),
+            streamed = false,
         )
         val head = awaitHttpHead(callId, reqId, st)
         val written = awaitHttpFileDone(callId, reqId, st)
@@ -101,6 +152,7 @@ internal class NetRuntime(private val rt: Runtime) {
         callId: Long,
         request: Http.Request,
         responseSpec: Value,
+        streamed: Boolean,
     ): Pair<Long, HttpStreamState> {
         val rootId = rt.rootCallIdOf(callId)
         val reqId = rt.allocRequestId()
@@ -136,7 +188,7 @@ internal class NetRuntime(private val rt: Runtime) {
             Http.Timeout.None -> Value.some(Value.Number(0.0))
             is Http.Timeout.Milliseconds -> Value.some(Value.Number(t.ms.toDouble()))
         }
-        val st = HttpStreamState(rootId, request.progressHandler, uploadState)
+        val st = HttpStreamState(rootId, request.progressHandler, uploadState, streamed)
         httpStreams[reqId] = st
         rt.enqueueWork(
             WorkItem(
@@ -171,18 +223,7 @@ internal class NetRuntime(private val rt: Runtime) {
         st: HttpStreamState,
     ): HttpHeadInfo {
         st.head?.let { return it.getOrThrow() }
-        st.error?.let { throw it }
-        val waiter = Waiter<HttpHeadInfo>()
-        st.headWaiter = waiter
-        return try {
-            rt.awaitWaiter(callId, waiter) {
-                rt.shared.scheduleHttpCancel(reqId)
-            }
-        } catch (t: Throwable) {
-            if (st.headWaiter === waiter) st.headWaiter = null
-            cancelHttpOnTurnThread(reqId)
-            throw t
-        }
+        return awaitOrCancel(st.headWaiters, callId, reqId)
     }
 
     private suspend fun awaitHttpFileDone(
@@ -192,41 +233,29 @@ internal class NetRuntime(private val rt: Runtime) {
     ): Long {
         st.fileDone?.let { return it }
         st.error?.let { throw it }
-        val waiter = Waiter<Long>()
-        st.fileWaiter = waiter
-        return try {
-            rt.awaitWaiter(callId, waiter) {
-                rt.shared.scheduleHttpCancel(reqId)
-            }
-        } catch (t: Throwable) {
-            if (st.fileWaiter === waiter) st.fileWaiter = null
-            cancelHttpOnTurnThread(reqId)
-            throw t
-        }
+        return awaitOrCancel(st.fileWaiters, callId, reqId)
+    }
+
+    /** Waits for what only this task can use, so the request ends when the task stops waiting. */
+    private suspend fun <T> awaitOrCancel(
+        queue: WaiterQueue<T>,
+        callId: Long,
+        reqId: Long,
+    ): T = try {
+        rt.awaitIn(queue, callId) { rt.shared.scheduleHttpCancel(reqId) }
+    } catch (t: Throwable) {
+        cancelHttpOnTurnThread(reqId)
+        throw t
     }
 
     suspend fun httpNextChunk(callId: Long, reqId: Long, st: HttpStreamState): ByteArray? {
         rt.ensureTurnThread()
-        if (st.chunks.isNotEmpty()) {
-            return st.chunks.removeFirst()
-        }
+        st.chunks.removeFirstOrNull()?.let { return it }
         st.error?.let { throw it }
         if (st.done) return null
-        if (httpStreams[reqId] !== st) return null
         rt.checkNotCancelled(callId)
-        if (!st.readInFlight) {
-            st.readInFlight = true
-            emitHttpRead(reqId)
-        }
-        val waiter = Waiter<ByteArray?>()
-        st.chunkWaiter = waiter
-        return try {
-            rt.awaitWaiter(callId, waiter) {
-                rt.shared.scheduleHttpCancel(reqId)
-            }
-        } finally {
-            if (st.chunkWaiter === waiter) st.chunkWaiter = null
-        }
+        askHttpRead(reqId, st)
+        return rt.awaitIn(st.chunkWaiters, callId)
     }
 
     suspend fun httpSendBody(callId: Long, up: UploadChannelState, data: ByteArray) {
@@ -236,17 +265,13 @@ internal class NetRuntime(private val rt: Runtime) {
         while (offset < data.size) {
             up.failed?.let { throw it }
             if (up.closed || up.eofSent) {
-                throw Http.Error(Http.ErrorKind.INVALID_INPUT, "upload body stream is closed")
+                throw Http.Error(
+                    Http.ErrorKind.INVALID_INPUT, "upload body stream is closed", "E_INVALID"
+                )
             }
             val reqId = up.requestId
             if (reqId == null || up.wantBytes <= 0L) {
-                val waiter = Waiter<Unit>()
-                up.wantWaiter = waiter
-                try {
-                    rt.awaitWaiter(callId, waiter)
-                } finally {
-                    if (up.wantWaiter === waiter) up.wantWaiter = null
-                }
+                rt.awaitIn(up.wantWaiters, callId)
                 continue
             }
             val avail = minOf(up.wantBytes, HTTP_UPLOAD_CHUNK_BYTES.toLong()).toInt().coerceAtLeast(1)
@@ -262,7 +287,9 @@ internal class NetRuntime(private val rt: Runtime) {
         }
     }
 
-    private fun emitHttpRead(reqId: Long) {
+    private fun askHttpRead(reqId: Long, st: HttpStreamState) {
+        if (st.readInFlight) return
+        st.readInFlight = true
         rt.enqueueWork(
             WorkItem(
                 call = Abi.SESSION,
@@ -294,20 +321,7 @@ internal class NetRuntime(private val rt: Runtime) {
 
     fun cancelHttpOnTurnThread(reqId: Long) {
         val st = httpStreams.remove(reqId) ?: return
-        val err = Http.Error(Http.ErrorKind.CANCELLED, "HTTP stream cancelled")
-        if (st.error == null) st.error = err
-        st.done = true
-        st.headWaiter?.resolve(Result.failure(err))
-        st.headWaiter = null
-        st.chunkWaiter?.resolve(Result.failure(err))
-        st.chunkWaiter = null
-        st.fileWaiter?.resolve(Result.failure(err))
-        st.fileWaiter = null
-        st.upload?.let { up ->
-            if (up.failed == null) up.failed = err
-            up.wantWaiter?.resolve(Result.failure(err))
-            up.wantWaiter = null
-        }
+        st.fail(Http.Error(Http.ErrorKind.CANCELLED, "HTTP stream cancelled"))
         rt.enqueueWork(
             WorkItem(
                 call = Abi.SESSION,
@@ -321,6 +335,8 @@ internal class NetRuntime(private val rt: Runtime) {
     }
 
     fun sendBodyEofOnTurnThread(up: UploadChannelState) {
+        // A send that still waits finds the body closed.
+        up.wantWaiters.finish(Result.success(Unit))
         val reqId = up.requestId ?: return
         if (up.eofSent || !httpStreams.containsKey(reqId)) return
         up.eofSent = true
@@ -350,7 +366,11 @@ internal class NetRuntime(private val rt: Runtime) {
                 ),
             )
         )
-        return rt.awaitWaiter(callId, waiter)
+        return try {
+            rt.awaitWaiter(callId, waiter)
+        } catch (e: ExactError) {
+            throw Http.Error.fromTransfer(e)
+        }
     }
 
     fun subscribeTransfers(): Long {
@@ -361,28 +381,13 @@ internal class NetRuntime(private val rt: Runtime) {
 
     fun unsubscribeTransferOnTurnThread(subId: Long) {
         val sub = transferSubs.remove(subId) ?: return
-        sub.waiter?.resolve(Result.success(null))
-        sub.waiter = null
+        sub.waiters.finish(Result.success(null))
     }
 
     suspend fun nextTransferEvent(callId: Long, subId: Long): Http.TransferEvent? {
         rt.ensureTurnThread()
         val sub = transferSubs[subId] ?: return null
-        if (sub.queue.isNotEmpty()) return sub.queue.removeFirst()
-        if (rt.isCancelled(callId)) return null
-        val waiter = Waiter<Http.TransferEvent?>()
-        sub.waiter = waiter
-        return try {
-            rt.awaitWaiter(callId, waiter) {
-                waiter.resolve(Result.success(null))
-            }
-        } catch (_: CallCancelledException) {
-            null
-        } finally {
-            if (transferSubs[subId]?.waiter === waiter) {
-                transferSubs[subId]?.waiter = null
-            }
-        }
+        return sub.queue.removeFirstOrNull() ?: rt.awaitIn(sub.waiters, callId)
     }
 
     // --- WebSockets ---
@@ -413,20 +418,11 @@ internal class NetRuntime(private val rt: Runtime) {
                 ),
             )
         )
-        val opened = if (st.opened != null) {
-            st.opened!!.getOrThrow()
-        } else {
-            val waiter = Waiter<WsOpenedInfo>()
-            st.openWaiter = waiter
-            try {
-                rt.awaitWaiter(callId, waiter) {
-                    rt.shared.scheduleWsClose(sid)
-                }
-            } catch (t: Throwable) {
-                if (st.openWaiter === waiter) st.openWaiter = null
-                closeWsOnTurnThread(sid)
-                throw t
-            }
+        val opened = try {
+            rt.awaitIn(st.openWaiters, callId) { rt.shared.scheduleWsClose(sid) }
+        } catch (t: Throwable) {
+            closeWsOnTurnThread(sid)
+            throw t
         }
         return Socket(rt, rt.shared, sid, opened.protocol, opened.headers, st)
     }
@@ -450,13 +446,7 @@ internal class NetRuntime(private val rt: Runtime) {
             val withinBytes = st.pendingSends.isEmpty() ||
                 st.pendingSendBytes + payload.size <= WS_MAX_IN_FLIGHT_BYTES
             if (withinFrames && withinBytes) break
-            val waiter = Waiter<Unit>()
-            st.sendWaiters.add(waiter)
-            try {
-                rt.awaitWaiter(callId, waiter)
-            } finally {
-                st.sendWaiters.remove(waiter)
-            }
+            rt.awaitIn(st.sendWaiters, callId)
         }
         val seq = ++st.nextSeq
         st.pendingSends[seq] = payload.size
@@ -487,13 +477,7 @@ internal class NetRuntime(private val rt: Runtime) {
             if (st.closed != null) {
                 throw Socket.Error(Http.ErrorKind.NO_CONNECTION, "WebSocket closed while flushing")
             }
-            val waiter = Waiter<Unit>()
-            st.sendWaiters.add(waiter)
-            try {
-                rt.awaitWaiter(callId, waiter)
-            } finally {
-                st.sendWaiters.remove(waiter)
-            }
+            rt.awaitIn(st.sendWaiters, callId)
         }
         st.sendError?.let { throw it }
     }
@@ -508,32 +492,25 @@ internal class NetRuntime(private val rt: Runtime) {
         st.failed?.let { throw it }
         if (st.closed != null) return null
         rt.checkNotCancelled(callId)
-        if (st.readCreditsOut == 0) {
-            val grant = st.readWindow.coerceIn(1, WS_MAX_READ_CREDITS)
-            st.readCreditsOut += grant
-            st.receivedSinceGrant = 0
-            emitWsRead(sid, grant)
-        }
-        val waiter = Waiter<Socket.Message?>()
-        st.recvWaiter = waiter
-        return try {
-            rt.awaitWaiter(callId, waiter)
-        } finally {
-            if (st.recvWaiter === waiter) st.recvWaiter = null
-        }
+        askWsRead(sid, st)
+        return rt.awaitIn(st.recvWaiters, callId)
     }
 
     private fun maybeGrantWsCredits(sid: Long, st: WsSocketState) {
-        if (st.closed != null || st.failed != null) return
-        if (st.messages.isEmpty() && st.readCreditsOut == 0) {
-            if (st.receivedSinceGrant >= st.readWindow && st.readWindow < WS_MAX_READ_CREDITS) {
-                st.readWindow = (st.readWindow * 2).coerceAtMost(WS_MAX_READ_CREDITS)
-            }
-            val grant = st.readWindow.coerceIn(1, WS_MAX_READ_CREDITS)
-            st.readCreditsOut += grant
-            st.receivedSinceGrant = 0
-            emitWsRead(sid, grant)
+        if (st.closed != null || st.failed != null || st.messages.isNotEmpty()) return
+        if (st.readCreditsOut > 0) return
+        if (st.receivedSinceGrant >= st.readWindow && st.readWindow < WS_MAX_READ_CREDITS) {
+            st.readWindow = (st.readWindow * 2).coerceAtMost(WS_MAX_READ_CREDITS)
         }
+        askWsRead(sid, st)
+    }
+
+    private fun askWsRead(sid: Long, st: WsSocketState) {
+        if (st.readCreditsOut > 0) return
+        val grant = st.readWindow.coerceIn(1, WS_MAX_READ_CREDITS)
+        st.readCreditsOut = grant
+        st.receivedSinceGrant = 0
+        emitWsRead(sid, grant)
     }
 
     suspend fun wsClose(
@@ -547,14 +524,15 @@ internal class NetRuntime(private val rt: Runtime) {
         st.closed?.let { return it }
         st.failed?.let { throw it }
         rt.checkNotCancelled(callId)
-        emitWsClose(sid, st, code, reason)
-        val waiter = Waiter<Socket.CloseInfo>()
-        st.closeWaiters.add(waiter)
-        return try {
-            rt.awaitWaiter(callId, waiter)
-        } finally {
-            st.closeWaiters.remove(waiter)
+        try {
+            wsFlush(callId, st)
+        } catch (_: Socket.Error) {
+            // What could not be sent does not keep the socket open.
         }
+        st.closed?.let { return it }
+        st.failed?.let { throw it }
+        emitWsClose(sid, st, code, reason)
+        return rt.awaitIn(st.closeWaiters, callId)
     }
 
     fun closeWsOnTurnThread(sid: Long) {
@@ -611,42 +589,18 @@ internal class NetRuntime(private val rt: Runtime) {
         }
     }
 
-    fun refuseWork(item: WorkItem, why: String): Boolean {
+    fun refuseWork(item: WorkItem, code: String, why: String): Boolean {
         val kind = item.fields.firstOrNull()?.wholeInt ?: return false
         val req = item.request ?: return false
         return when (kind) {
             Abi.WORK_HTTP_OPEN, Abi.WORK_HTTP_BODY_CHUNK -> {
                 val st = httpStreams.remove(req) ?: return false
-                val err = Http.Error(Http.ErrorKind.OTHER, why)
-                if (st.error == null) st.error = err
-                st.done = true
-                st.headWaiter?.resolve(Result.failure(err))
-                st.headWaiter = null
-                st.chunkWaiter?.resolve(Result.failure(err))
-                st.chunkWaiter = null
-                st.fileWaiter?.resolve(Result.failure(err))
-                st.fileWaiter = null
-                st.upload?.let { up ->
-                    if (up.failed == null) up.failed = err
-                    up.wantWaiter?.resolve(Result.failure(err))
-                    up.wantWaiter = null
-                }
+                st.fail(Http.Error(Http.ErrorKind.INVALID_INPUT, why, code))
                 true
             }
             Abi.WORK_WS_CONNECT, Abi.WORK_WS_SEND -> {
                 val st = sockets.remove(req) ?: return false
-                val err = Socket.Error(Http.ErrorKind.OTHER, why)
-                if (st.failed == null) st.failed = err
-                st.openWaiter?.resolve(Result.failure(err))
-                st.openWaiter = null
-                st.recvWaiter?.resolve(Result.failure(err))
-                st.recvWaiter = null
-                val sw = st.sendWaiters.toList()
-                st.sendWaiters.clear()
-                for (w in sw) w.resolve(Result.failure(err))
-                val cw = st.closeWaiters.toList()
-                st.closeWaiters.clear()
-                for (w in cw) w.resolve(Result.failure(err))
+                st.fail(Socket.Error(Http.ErrorKind.INVALID_INPUT, why))
                 true
             }
             else -> false
@@ -654,83 +608,33 @@ internal class NetRuntime(private val rt: Runtime) {
     }
 
     fun dropCall(callId: Long) {
-        val httpErr = Http.Error(Http.ErrorKind.CANCELLED, "the call was dropped")
-        val hIter = httpStreams.entries.iterator()
-        while (hIter.hasNext()) {
-            val e = hIter.next()
-            if (e.value.callId == callId) {
-                val reqId = e.key
-                val st = e.value
-                hIter.remove()
-                if (st.error == null) st.error = httpErr
-                st.done = true
-                st.headWaiter?.resolve(Result.failure(httpErr))
-                st.headWaiter = null
-                st.chunkWaiter?.resolve(Result.failure(httpErr))
-                st.chunkWaiter = null
-                st.fileWaiter?.resolve(Result.failure(httpErr))
-                st.fileWaiter = null
-                st.upload?.let { up ->
-                    if (up.failed == null) up.failed = httpErr
-                    up.wantWaiter?.resolve(Result.failure(httpErr))
-                    up.wantWaiter = null
-                }
-                rt.enqueueWork(
-                    WorkItem(
-                        call = Abi.SESSION,
-                        request = null,
-                        fields = mutableListOf(
-                            Value.Number(Abi.WORK_HTTP_CANCEL.toDouble()),
-                            Value.Number(reqId.toDouble()),
-                        ),
-                    )
-                )
-            }
+        // Exact stops the requests of a call that it dropped, but not its sockets.
+        val httpErr = Http.Error(Http.ErrorKind.CANCELLED, "the call that sent it was dropped")
+        for ((reqId, st) in httpStreams.filterValues { it.callId == callId }) {
+            httpStreams.remove(reqId)
+            st.fail(httpErr)
         }
-        val wsErr = Socket.Error(Http.ErrorKind.CANCELLED, "the call was dropped")
-        val wIter = sockets.entries.iterator()
-        while (wIter.hasNext()) {
-            val e = wIter.next()
-            if (e.value.callId == callId && e.value.opened == null) {
-                val sid = e.key
-                val st = e.value
-                wIter.remove()
-                emitWsClose(sid, st, 1000, "")
-                if (st.failed == null) st.failed = wsErr
-                st.openWaiter?.resolve(Result.failure(wsErr))
-                st.openWaiter = null
-                st.recvWaiter?.resolve(Result.failure(wsErr))
-                st.recvWaiter = null
-                val sw = st.sendWaiters.toList()
-                st.sendWaiters.clear()
-                for (w in sw) w.resolve(Result.failure(wsErr))
-                val cw = st.closeWaiters.toList()
-                st.closeWaiters.clear()
-                for (w in cw) w.resolve(Result.failure(wsErr))
-            }
+        val wsErr = Socket.Error(
+            Http.ErrorKind.CANCELLED, "the call that opened the WebSocket was dropped"
+        )
+        for ((sid, st) in sockets.filterValues { it.callId == callId && it.opened == null }) {
+            sockets.remove(sid)
+            emitWsClose(sid, st, 1000, "")
+            st.fail(wsErr)
         }
     }
 
     fun clearOnClose() {
         val cancelErr = CallCancelledException()
-        for (st in httpStreams.values.toList()) {
+        for (st in httpStreams.values) {
             st.done = true
-            st.headWaiter?.resolve(Result.failure(cancelErr))
-            st.chunkWaiter?.resolve(Result.failure(cancelErr))
-            st.fileWaiter?.resolve(Result.failure(cancelErr))
-            st.upload?.wantWaiter?.resolve(Result.failure(cancelErr))
+            st.finishWaiters(cancelErr)
+            st.upload?.wantWaiters?.finish(Result.failure(cancelErr))
         }
         httpStreams.clear()
-        for (st in sockets.values.toList()) {
-            st.openWaiter?.resolve(Result.failure(cancelErr))
-            st.recvWaiter?.resolve(Result.failure(cancelErr))
-            for (w in st.sendWaiters) w.resolve(Result.failure(cancelErr))
-            for (w in st.closeWaiters) w.resolve(Result.failure(cancelErr))
-        }
+        for (st in sockets.values) st.finishWaiters(cancelErr)
         sockets.clear()
-        for (sub in transferSubs.values.toList()) {
-            sub.waiter?.resolve(Result.success(null))
-        }
+        for (sub in transferSubs.values) sub.waiters.finish(Result.success(null))
         transferSubs.clear()
     }
 
@@ -743,14 +647,9 @@ internal class NetRuntime(private val rt: Runtime) {
             val headers = decodeExactHeaders(fields[3]) ?: return false
             val st = httpStreams[req]
             if (st != null) {
-                val info = HttpHeadInfo(status, headers)
-                val w = st.headWaiter
-                if (w != null) {
-                    st.headWaiter = null
-                    if (!w.resolve(Result.success(info))) st.head = Result.success(info)
-                } else {
-                    st.head = Result.success(info)
-                }
+                val info = Result.success(HttpHeadInfo(status, headers))
+                st.head = info
+                st.headWaiters.finish(info)
             }
             true
         }
@@ -769,25 +668,15 @@ internal class NetRuntime(private val rt: Runtime) {
             val st = if (done) httpStreams.remove(req) else httpStreams[req]
             if (st != null) {
                 st.readInFlight = false
-                if (bytes != null && bytes.isNotEmpty()) {
+                if (bytes != null && bytes.isNotEmpty() && !st.chunkWaiters.give(bytes)) {
                     st.chunks.addLast(bytes)
                 }
-                if (done) st.done = true
-                val w = st.chunkWaiter
-                if (w != null) {
-                    if (st.chunks.isNotEmpty()) {
-                        val next = st.chunks.removeFirst()
-                        st.chunkWaiter = null
-                        if (!w.resolve(Result.success(next))) {
-                            st.chunks.addFirst(next)
-                        }
-                    } else if (st.done) {
-                        st.chunkWaiter = null
-                        w.resolve(Result.success(null))
-                    } else {
-                        st.readInFlight = true
-                        emitHttpRead(req)
-                    }
+                if (done) {
+                    st.done = true
+                    st.chunkWaiters.finish(Result.success(null))
+                    st.endUpload()
+                } else if (!st.chunkWaiters.isEmpty()) {
+                    askHttpRead(req, st)
                 }
             }
             true
@@ -799,9 +688,7 @@ internal class NetRuntime(private val rt: Runtime) {
             val up = httpStreams[req]?.upload
             if (up != null) {
                 up.wantBytes += maxBytes
-                val w = up.wantWaiter
-                up.wantWaiter = null
-                w?.resolve(Result.success(Unit))
+                up.wantWaiters.finish(Result.success(Unit))
             }
             true
         }
@@ -813,9 +700,8 @@ internal class NetRuntime(private val rt: Runtime) {
             if (st != null) {
                 st.fileDone = written
                 st.done = true
-                val w = st.fileWaiter
-                st.fileWaiter = null
-                w?.resolve(Result.success(written))
+                st.fileWaiters.finish(Result.success(written))
+                st.endUpload()
             }
             true
         }
@@ -838,24 +724,7 @@ internal class NetRuntime(private val rt: Runtime) {
             val req = fields[1].whole ?: return false
             val kindCode = fields[2].wholeInt ?: return false
             val reason = fields[3].text ?: return false
-            val err = Http.Error.fromWire(kindCode, reason)
-            val st = httpStreams.remove(req)
-            if (st != null) {
-                if (st.head == null) st.head = Result.failure(err)
-                if (st.error == null) st.error = err
-                st.done = true
-                st.headWaiter?.resolve(Result.failure(err))
-                st.headWaiter = null
-                st.chunkWaiter?.resolve(Result.failure(err))
-                st.chunkWaiter = null
-                st.fileWaiter?.resolve(Result.failure(err))
-                st.fileWaiter = null
-                st.upload?.let { up ->
-                    if (up.failed == null) up.failed = err
-                    up.wantWaiter?.resolve(Result.failure(err))
-                    up.wantWaiter = null
-                }
-            }
+            httpStreams.remove(req)?.fail(Http.Error.fromWire(kindCode, reason))
             true
         }
         Abi.EVENT_TRANSFER_RESULT -> {
@@ -899,13 +768,7 @@ internal class NetRuntime(private val rt: Runtime) {
             )
             if (ev != null) {
                 for (sub in transferSubs.values) {
-                    val w = sub.waiter
-                    if (w != null) {
-                        sub.waiter = null
-                        if (!w.resolve(Result.success(ev))) sub.queue.addLast(ev)
-                    } else {
-                        sub.queue.addLast(ev)
-                    }
+                    if (!sub.waiters.give(ev)) sub.queue.addLast(ev)
                 }
             }
             true
@@ -917,14 +780,9 @@ internal class NetRuntime(private val rt: Runtime) {
             val headers = decodeExactHeaders(fields[3]) ?: return false
             val st = sockets[sid]
             if (st != null) {
-                val info = WsOpenedInfo(proto, headers)
-                val w = st.openWaiter
-                if (w != null) {
-                    st.openWaiter = null
-                    if (!w.resolve(Result.success(info))) st.opened = Result.success(info)
-                } else {
-                    st.opened = Result.success(info)
-                }
+                val info = Result.success(WsOpenedInfo(proto, headers))
+                st.opened = info
+                st.openWaiters.finish(info)
             }
             true
         }
@@ -958,29 +816,16 @@ internal class NetRuntime(private val rt: Runtime) {
                 }
                 parsed.fold(
                     onSuccess = { msg ->
-                        val w = st.recvWaiter
-                        if (w != null) {
-                            st.recvWaiter = null
-                            if (!w.resolve(Result.success(msg))) {
-                                st.messages.addLast(msg)
-                            }
-                        } else {
+                        if (!st.recvWaiters.give(msg)) {
                             st.messages.addLast(msg)
+                        } else if (!st.recvWaiters.isEmpty()) {
+                            askWsRead(sid, st)
                         }
                     },
                     onFailure = { err ->
-                        val wsErr = err as Socket.Error
                         sockets.remove(sid)
                         emitWsClose(sid, st, 1007, "invalid UTF-8")
-                        if (st.failed == null) st.failed = wsErr
-                        st.recvWaiter?.resolve(Result.failure(wsErr))
-                        st.recvWaiter = null
-                        val sw = st.sendWaiters.toList()
-                        st.sendWaiters.clear()
-                        for (w in sw) w.resolve(Result.failure(wsErr))
-                        val cw = st.closeWaiters.toList()
-                        st.closeWaiters.clear()
-                        for (w in cw) w.resolve(Result.failure(wsErr))
+                        st.fail(err as Socket.Error)
                     },
                 )
             }
@@ -1001,9 +846,7 @@ internal class NetRuntime(private val rt: Runtime) {
                 if (!ok && st.sendError == null) {
                     st.sendError = Socket.Error(Http.ErrorKind.NO_CONNECTION, reason)
                 }
-                val waiters = st.sendWaiters.toList()
-                st.sendWaiters.clear()
-                for (w in waiters) w.resolve(Result.success(Unit))
+                st.sendWaiters.finish(Result.success(Unit))
             }
             true
         }
@@ -1023,18 +866,12 @@ internal class NetRuntime(private val rt: Runtime) {
                         "WebSocket closed before opening ($code: $reason)",
                     )
                     st.opened = Result.failure(openErr)
-                    st.openWaiter?.resolve(Result.failure(openErr))
-                    st.openWaiter = null
+                    st.openWaiters.finish(Result.failure(openErr))
                 }
                 st.closed = info
-                st.recvWaiter?.resolve(Result.success(null))
-                st.recvWaiter = null
-                val sw = st.sendWaiters.toList()
-                st.sendWaiters.clear()
-                for (w in sw) w.resolve(Result.success(Unit))
-                val cw = st.closeWaiters.toList()
-                st.closeWaiters.clear()
-                for (w in cw) w.resolve(Result.success(info))
+                st.recvWaiters.finish(Result.success(null))
+                st.sendWaiters.finish(Result.success(Unit))
+                st.closeWaiters.finish(Result.success(info))
             }
             true
         }
@@ -1046,22 +883,7 @@ internal class NetRuntime(private val rt: Runtime) {
             val statusOpt = fields[4] as? Value.Option ?: return false
             val status = if (statusOpt.value != null) statusOpt.value.wholeInt ?: return false else null
             val headers = decodeExactHeaders(fields[5]) ?: return false
-            val err = Socket.Error.fromWire(kindCode, reason, status, headers)
-            val st = sockets.remove(sid)
-            if (st != null) {
-                if (st.opened == null) st.opened = Result.failure(err)
-                if (st.failed == null) st.failed = err
-                st.openWaiter?.resolve(Result.failure(err))
-                st.openWaiter = null
-                st.recvWaiter?.resolve(Result.failure(err))
-                st.recvWaiter = null
-                val sw = st.sendWaiters.toList()
-                st.sendWaiters.clear()
-                for (w in sw) w.resolve(Result.failure(err))
-                val cw = st.closeWaiters.toList()
-                st.closeWaiters.clear()
-                for (w in cw) w.resolve(Result.failure(err))
-            }
+            sockets.remove(sid)?.fail(Socket.Error.fromWire(kindCode, reason, status, headers))
             true
         }
         else -> false

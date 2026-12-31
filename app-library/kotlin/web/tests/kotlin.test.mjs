@@ -26,6 +26,7 @@ describe.if(HAS_KOTLIN)('Kotlin/Wasm Careless SDK limits', () => {
     careless = await buildKotlinWasm(
       [
         'app-library/kotlin/fixture/src/Careless.kt',
+        'app-library/kotlin/fixture/src/Rules.kt',
         'app-library/kotlin/fixture/src/CarelessWasm.kt',
       ],
       'careless_kotlin',

@@ -207,6 +207,9 @@ public func withTimeout<T: Sendable>(
   let timerTask = runtime.startChildTask {
     do {
       try await timerWaiter.wait()
+      // What arrived in this turn wins over the time limit: `operation` may already hold bytes
+      // that nothing can read again.
+      await Task.yield()
       if race.resolve(.failure(ExactTimeoutError())) {
         opTask.cancel()
       }

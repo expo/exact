@@ -39,6 +39,7 @@ internal class Careless(afterFailure: Boolean) : App {
     private var borrower: Continuation<Value>? = null
     private var sharedToken: Task<String>? = null
     internal val platformState = CarelessPlatformState()
+    private val rules = Rules()
 
     override fun close() {
         platformState.markClosing()
@@ -426,7 +427,11 @@ internal class Careless(afterFailure: Boolean) : App {
                 Value.StreamDone
             }
 
-            else -> carelessPlatformCall(platformState, source, args, tables)
+            else -> if (source.startsWith("rules ")) {
+                rules.call(source)
+            } else {
+                carelessPlatformCall(platformState, source, args, tables)
+            }
         }
     }
 

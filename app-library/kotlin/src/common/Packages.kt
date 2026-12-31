@@ -14,9 +14,10 @@ internal sealed class PkgEventItem {
     class Failure(val code: String, val message: String) : PkgEventItem()
 }
 
-internal class PkgSubState {
+internal class PkgSubState(val callId: Long) {
+    /** Ends with the item that ended the subscription. */
     val queue = ArrayDeque<PkgEventItem>()
-    var waiter: Waiter<PkgEventItem>? = null
+    val waiters = WaiterQueue<PkgEventItem>()
     var ended: Boolean = false
 }
 
@@ -83,16 +84,16 @@ object Packages {
         return PackageEvents(ctx.runtime, ctx.runtime.shared, subId, decode)
     }
 
-    /** Encodes a binary payload into the package view table and returns its index [Value]. */
+    /** Adds [bytes] to [views] and returns the text that stands for them in a package's values. */
     fun encodeBytes(bytes: ByteArray, views: MutableList<ByteArray>): Value {
-        val idx = views.size
         views.add(bytes)
-        return Value.Number(idx.toDouble())
+        return Value.Text("@${views.lastIndex}")
     }
 
-    /** Decodes a binary payload index [Value] back out of the package reply views. */
+    /** Reads bytes that stand in a package's value as the place of a view, or as base64. */
     fun decodeBytes(value: Value, views: List<ByteArray>): ByteArray? {
-        val idx = value.wholeInt ?: return null
-        return if (idx in views.indices) views[idx] else null
+        val text = value.text ?: return null
+        if (!text.startsWith("@")) return decodeExactBase64(text)
+        return views.getOrNull(text.substring(1).toIntOrNull() ?: return null)
     }
 }

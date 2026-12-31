@@ -71,12 +71,12 @@ internal sealed class ServiceSlot(val callId: Long) {
 
 private class LifeSubState {
     val queue = ArrayDeque<LifeEvent>()
-    var waiter: Waiter<LifeEvent?>? = null
+    val waiters = WaiterQueue<LifeEvent?>()
 }
 
 private class WatchState {
     val queue = ArrayDeque<Files.Change>()
-    var waiter: Waiter<Files.Change?>? = null
+    val waiters = WaiterQueue<Files.Change?>()
 }
 
 internal class ServiceRuntime(private val rt: Runtime) {
@@ -183,28 +183,14 @@ internal class ServiceRuntime(private val rt: Runtime) {
 
     fun unsubscribeLifeOnTurnThread(subId: Long) {
         val sub = lifeSubs.remove(subId) ?: return
-        sub.waiter?.resolve(Result.success(null))
-        sub.waiter = null
+        sub.waiters.finish(Result.success(null))
     }
 
     suspend fun nextLifeEvent(callId: Long, subId: Long): LifeEvent? {
         rt.ensureTurnThread()
         val sub = lifeSubs[subId] ?: return null
         if (sub.queue.isNotEmpty()) return sub.queue.removeFirst()
-        if (rt.isCancelled(callId)) return null
-        val waiter = Waiter<LifeEvent?>()
-        sub.waiter = waiter
-        return try {
-            rt.awaitWaiter(callId, waiter) {
-                waiter.resolve(Result.success(null))
-            }
-        } catch (_: CallCancelledException) {
-            null
-        } finally {
-            if (lifeSubs[subId]?.waiter === waiter) {
-                lifeSubs[subId]?.waiter = null
-            }
-        }
+        return rt.awaitIn(sub.waiters, callId)
     }
 
     suspend fun beginLifeTask(callId: Long, name: String): LifeTaskInfo {
@@ -342,9 +328,7 @@ internal class ServiceRuntime(private val rt: Runtime) {
 
     fun emitStopWatch(watchId: Long) {
         if (watchId == 0L) return
-        val w = watchers.remove(watchId)
-        w?.waiter?.resolve(Result.success(null))
-        w?.waiter = null
+        watchers.remove(watchId)?.waiters?.finish(Result.success(null))
         val number = rt.allocRequestId()
         rt.enqueueWork(
             WorkItem(
@@ -368,20 +352,7 @@ internal class ServiceRuntime(private val rt: Runtime) {
         rt.ensureTurnThread()
         val state = watchers[watchId] ?: return null
         if (state.queue.isNotEmpty()) return state.queue.removeFirst()
-        if (rt.isCancelled(callId)) return null
-        val waiter = Waiter<Files.Change?>()
-        state.waiter = waiter
-        return try {
-            rt.awaitWaiter(callId, waiter) {
-                waiter.resolve(Result.success(null))
-            }
-        } catch (_: CallCancelledException) {
-            null
-        } finally {
-            if (watchers[watchId]?.waiter === waiter) {
-                watchers[watchId]?.waiter = null
-            }
-        }
+        return rt.awaitIn(state.waiters, callId)
     }
 
     suspend fun bgOp(callId: Long, action: Int, taskId: String, extra: Value): Value {
@@ -490,7 +461,7 @@ internal class ServiceRuntime(private val rt: Runtime) {
         rt.checkNotCancelled(callId)
         val rootId = rt.rootCallIdOf(callId)
         val subId = ++nextPkgSubId
-        pkgSubs[subId] = PkgSubState()
+        pkgSubs[subId] = PkgSubState(rootId)
         rt.enqueueWork(
             WorkItem(
                 call = rootId,
@@ -514,9 +485,8 @@ internal class ServiceRuntime(private val rt: Runtime) {
     fun emitPackageUnsubscribe(subId: Long) {
         if (subId == 0L) return
         val st = pkgSubs.remove(subId) ?: return
-        st.ended = true
-        st.waiter?.resolve(Result.success(PkgEventItem.End))
-        st.waiter = null
+        if (st.ended) return
+        st.waiters.finish(Result.success(PkgEventItem.End))
         rt.enqueueWork(
             WorkItem(
                 call = Abi.SESSION,
@@ -532,21 +502,9 @@ internal class ServiceRuntime(private val rt: Runtime) {
     suspend fun nextPackageEvent(callId: Long, subId: Long): PkgEventItem? {
         rt.ensureTurnThread()
         val st = pkgSubs[subId] ?: return null
-        if (st.queue.isNotEmpty()) return st.queue.removeFirst()
-        if (st.ended || rt.isCancelled(callId)) return null
-        val waiter = Waiter<PkgEventItem>()
-        st.waiter = waiter
-        return try {
-            rt.awaitWaiter(callId, waiter) {
-                waiter.resolve(Result.success(PkgEventItem.End))
-            }
-        } catch (_: CallCancelledException) {
-            null
-        } finally {
-            if (pkgSubs[subId]?.waiter === waiter) {
-                pkgSubs[subId]?.waiter = null
-            }
-        }
+        val item = st.queue.removeFirstOrNull() ?: return rt.awaitIn(st.waiters, callId)
+        if (st.ended && st.queue.isEmpty()) pkgSubs.remove(subId)
+        return item
     }
 
     fun takeMainClosure(closureId: Long): ((Int, Any?, Any?, Any?) -> Unit)? =
@@ -586,6 +544,11 @@ internal class ServiceRuntime(private val rt: Runtime) {
 
     fun dropCall(callId: Long) {
         val dropErr = ExactError("E_CANCELLED", "the call was dropped")
+        // Exact ends the subscriptions of a call that it dropped.
+        for ((subId, st) in pkgSubs.filterValues { it.callId == callId }) {
+            pkgSubs.remove(subId)
+            st.waiters.finish(Result.success(PkgEventItem.End))
+        }
         val tIter = timers.entries.iterator()
         while (tIter.hasNext()) {
             val e = tIter.next()
@@ -620,18 +583,11 @@ internal class ServiceRuntime(private val rt: Runtime) {
             entry.second.cancelWith(cancelErr)
         }
         timers.clear()
-        for (sub in lifeSubs.values.toList()) {
-            sub.waiter?.resolve(Result.success(null))
-        }
+        for (sub in lifeSubs.values) sub.waiters.finish(Result.success(null))
         lifeSubs.clear()
-        for (w in watchers.values.toList()) {
-            w.waiter?.resolve(Result.success(null))
-        }
+        for (w in watchers.values) w.waiters.finish(Result.success(null))
         watchers.clear()
-        for (p in pkgSubs.values.toList()) {
-            p.ended = true
-            p.waiter?.resolve(Result.success(PkgEventItem.End))
-        }
+        for (p in pkgSubs.values) p.waiters.finish(Result.success(PkgEventItem.End))
         pkgSubs.clear()
         for (slot in serviceReplies.values.toList()) {
             slot.fail(cancelErr)
@@ -669,15 +625,7 @@ internal class ServiceRuntime(private val rt: Runtime) {
             val ev = LifeEvent.fromWire(k, tid)
             if (ev != null) {
                 for (sub in lifeSubs.values) {
-                    val w = sub.waiter
-                    if (w != null) {
-                        sub.waiter = null
-                        if (!w.resolve(Result.success(ev))) {
-                            sub.queue.addLast(ev)
-                        }
-                    } else {
-                        sub.queue.addLast(ev)
-                    }
+                    if (!sub.waiters.give(ev)) sub.queue.addLast(ev)
                 }
             }
             true
@@ -810,15 +758,7 @@ internal class ServiceRuntime(private val rt: Runtime) {
                 val state = watchers[watchId]
                 if (state != null) {
                     val change = Files.Change(kind, path)
-                    val w = state.waiter
-                    if (w != null) {
-                        state.waiter = null
-                        if (!w.resolve(Result.success(change))) {
-                            state.queue.addLast(change)
-                        }
-                    } else {
-                        state.queue.addLast(change)
-                    }
+                    if (!state.waiters.give(change)) state.queue.addLast(change)
                 }
             }
             true
@@ -891,30 +831,20 @@ internal class ServiceRuntime(private val rt: Runtime) {
             val msg = fields[6].text ?: return false
             val st = pkgSubs[subId]
             if (st != null) {
-                val item: PkgEventItem? = when (evKind) {
+                val item: PkgEventItem = when (evKind) {
                     Abi.PKG_EVENT_ITEM -> PkgEventItem.Item(fields[3], evViews)
-                    Abi.PKG_EVENT_END -> {
-                        st.ended = true
-                        pkgSubs.remove(subId)
-                        PkgEventItem.End
-                    }
-                    Abi.PKG_EVENT_ERROR -> {
-                        st.ended = true
-                        pkgSubs.remove(subId)
-                        PkgEventItem.Failure(code, msg)
-                    }
-                    else -> null
+                    Abi.PKG_EVENT_END -> PkgEventItem.End
+                    Abi.PKG_EVENT_ERROR -> PkgEventItem.Failure(code, msg)
+                    else -> return false
                 }
-                if (item != null) {
-                    val w = st.waiter
-                    if (w != null) {
-                        st.waiter = null
-                        if (!w.resolve(Result.success(item))) {
-                            st.queue.addLast(item)
-                        }
-                    } else {
-                        st.queue.addLast(item)
-                    }
+                if (item is PkgEventItem.Item) {
+                    if (!st.waiters.give(item)) st.queue.addLast(item)
+                } else if (st.waiters.isEmpty()) {
+                    st.ended = true
+                    st.queue.addLast(item)
+                } else {
+                    pkgSubs.remove(subId)
+                    st.waiters.finish(Result.success(item))
                 }
             }
             true

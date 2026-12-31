@@ -512,7 +512,6 @@ extension Runtime {
           .number(Double(capacity)),
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -545,7 +544,6 @@ extension Runtime {
               request: nil,
               payload: payload,
               body: nil,
-              timeout: nil,
               viewIndex: nil
             )
           )
@@ -560,7 +558,6 @@ extension Runtime {
                 .number(Double(call)),
               ]),
               body: nil,
-              timeout: nil,
               viewIndex: nil
             )
           )
@@ -582,7 +579,6 @@ extension Runtime {
             .list(names),
           ]),
           body: nil,
-          timeout: nil,
           viewIndex: nil
         )
       )

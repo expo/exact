@@ -27,6 +27,9 @@ extension HTTP {
     case httpStatus
     case invalidInput
     case `protocol`
+    /// No server has the request, or the only one that had it refused it with 401. Sending it
+    /// again cannot do its work twice.
+    case unsent
     case other
 
     internal init(wire code: UInt8) {
@@ -40,6 +43,7 @@ extension HTTP {
       case Int32(EXACT_NET_ERR_HTTP_STATUS): self = .httpStatus
       case Int32(EXACT_NET_ERR_INVALID_INPUT): self = .invalidInput
       case Int32(EXACT_NET_ERR_PROTOCOL): self = .protocol
+      case Int32(EXACT_NET_ERR_UNSENT): self = .unsent
       default: self = .other
       }
     }
@@ -136,21 +140,17 @@ extension HTTP {
 
     /// Reads the next chunk of the response body, returning `nil` at EOF.
     ///
-    /// A slow reader holds the host transport back without filling memory.
+    /// A slow reader holds the host transport back without filling memory. A cancelled read
+    /// leaves the reply open.
     public func chunk() async throws -> [UInt8]? {
       if finished { return nil }
       guard let runtime = currentRuntimeOnTurnThread() else {
         throw ExactError.code(
           "E_CONTEXT", "only the code of a source can do this, on the library's thread")
       }
-      do {
-        let next = try await runtime.nextHttpChunk(requestId: requestId, state: state)
-        if next == nil { finished = true }
-        return next
-      } catch {
-        finished = true
-        throw error
-      }
+      let next = try await runtime.nextHttpChunk(requestId: requestId, state: state)
+      if next == nil { finished = true }
+      return next
     }
 
     /// Collects all remaining body chunks into a single byte array.
@@ -250,13 +250,13 @@ extension HTTP {
 
   /// Creates a streaming request body of unknown length.
   public static func bodyChannel() -> (BodySender, BodyStream) {
-    let state = UploadChannelState()
+    let state = UploadChannelState(shared: currentRuntimeOnTurnThread()?.shared)
     return (BodySender(state: state), BodyStream(length: nil, state: state))
   }
 
   /// Creates a streaming request body with a known `Content-Length` of `length` bytes.
   public static func bodyChannel(length: UInt64) -> (BodySender, BodyStream) {
-    let state = UploadChannelState()
+    let state = UploadChannelState(shared: currentRuntimeOnTurnThread()?.shared)
     return (BodySender(state: state), BodyStream(length: length, state: state))
   }
 

@@ -899,16 +899,17 @@ fn swift_service_protocol_edge_cases_cleanup_same_batch_and_mismatch() {
     }
     struct SvcServer(Sender<SvcHeard>);
     impl Services for SvcServer {
-        fn send(&mut self, token: Token, _: Request) {
-            let _ = self.0.send(SvcHeard::Http(token));
-        }
+        fn send(&mut self, _: Token, _: Request) {}
         fn stop(&mut self, _: Token) {}
         fn close_opening(&mut self, _: u64) {}
         fn clock(&mut self) -> Option<exact_library_carrier::ClockSample> {
             None
         }
         fn service(&mut self, op: ServiceOp) {
-            let _ = self.0.send(SvcHeard::Op(op));
+            let _ = self.0.send(match op {
+                ServiceOp::HttpOpen { token, .. } => SvcHeard::Http(token),
+                op => SvcHeard::Op(op),
+            });
         }
     }
 

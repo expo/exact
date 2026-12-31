@@ -23,42 +23,49 @@ object Http {
     }
 
     /** Category of a network or WebSocket failure reported by the host. */
-    enum class ErrorKind(val wire: Int, val wireCode: String) {
-        OTHER(Abi.NET_ERR_OTHER, "E_NETWORK"),
-        TIMEOUT(Abi.NET_ERR_TIMEOUT, "E_TIMEOUT"),
-        NO_CONNECTION(Abi.NET_ERR_NO_CONNECTION, "E_NO_CONNECTION"),
-        NAME_NOT_FOUND(Abi.NET_ERR_NAME_NOT_FOUND, "E_NAME_NOT_FOUND"),
-        TLS(Abi.NET_ERR_TLS, "E_TLS"),
-        REFUSED_BY_GRANT(Abi.NET_ERR_REFUSED_BY_GRANT, "E_GRANT"),
-        CANCELLED(Abi.NET_ERR_CANCELLED, "E_CANCELLED"),
-        HTTP_STATUS(Abi.NET_ERR_HTTP_STATUS, "E_HTTP_STATUS"),
-        INVALID_INPUT(Abi.NET_ERR_INVALID_INPUT, "E_INVALID"),
-        PROTOCOL(Abi.NET_ERR_PROTOCOL, "E_PROTOCOL");
+    enum class ErrorKind(val wire: Int) {
+        OTHER(Abi.NET_ERR_OTHER),
+        TIMEOUT(Abi.NET_ERR_TIMEOUT),
+        NO_CONNECTION(Abi.NET_ERR_NO_CONNECTION),
+        NAME_NOT_FOUND(Abi.NET_ERR_NAME_NOT_FOUND),
+        TLS(Abi.NET_ERR_TLS),
+        REFUSED_BY_GRANT(Abi.NET_ERR_REFUSED_BY_GRANT),
+        CANCELLED(Abi.NET_ERR_CANCELLED),
+        HTTP_STATUS(Abi.NET_ERR_HTTP_STATUS),
+        INVALID_INPUT(Abi.NET_ERR_INVALID_INPUT),
+        PROTOCOL(Abi.NET_ERR_PROTOCOL),
+
+        /** No server has the request, or the only one that got it refused it with 401. */
+        UNSENT(Abi.NET_ERR_UNSENT);
 
         companion object {
-            fun fromWire(code: Int): ErrorKind = when (code) {
-                Abi.NET_ERR_TIMEOUT -> TIMEOUT
-                Abi.NET_ERR_NO_CONNECTION -> NO_CONNECTION
-                Abi.NET_ERR_NAME_NOT_FOUND -> NAME_NOT_FOUND
-                Abi.NET_ERR_TLS -> TLS
-                Abi.NET_ERR_REFUSED_BY_GRANT -> REFUSED_BY_GRANT
-                Abi.NET_ERR_CANCELLED -> CANCELLED
-                Abi.NET_ERR_HTTP_STATUS -> HTTP_STATUS
-                Abi.NET_ERR_INVALID_INPUT -> INVALID_INPUT
-                Abi.NET_ERR_PROTOCOL -> PROTOCOL
-                else -> OTHER
-            }
+            fun fromWire(code: Int): ErrorKind = entries.firstOrNull { it.wire == code } ?: OTHER
         }
     }
 
-    /** Typed HTTP error extending [ExactError] so callers can catch either cleanly. */
+    /** Why a request, an upload or a background transfer failed. */
     class Error(
         val kind: ErrorKind,
         override val message: String,
-    ) : ExactError(kind.wireCode, message) {
+        code: String = "E_NETWORK",
+    ) : ExactError(code, message) {
         companion object {
             internal fun fromWire(kindCode: Int, message: String): Error =
                 Error(ErrorKind.fromWire(kindCode), message)
+
+            /** A background transfer reports its failure with a code instead of a kind. */
+            internal fun fromTransfer(error: ExactError): Error {
+                val kind = when (error.code) {
+                    "E_ALREADY_RUNNING", "E_INVALID" -> ErrorKind.INVALID_INPUT
+                    "E_NETWORK" -> ErrorKind.NO_CONNECTION
+                    "E_DENIED" -> ErrorKind.REFUSED_BY_GRANT
+                    "E_CANCELLED" -> ErrorKind.CANCELLED
+                    "E_TIMEOUT" -> ErrorKind.TIMEOUT
+                    "E_UNSUPPORTED" -> ErrorKind.OTHER
+                    else -> return Error(ErrorKind.OTHER, error.message, "E_TRANSFER")
+                }
+                return Error(kind, error.message, error.code)
+            }
         }
     }
 
@@ -190,16 +197,7 @@ object Http {
 
         /** Sends the request and buffers the full reply body. */
         suspend fun send(): Reply {
-            val fast = progressHandler == null &&
-                (bodySource is HttpBodySource.None || bodySource is HttpBodySource.Bytes)
-            if (fast) {
-                return Http.send(method, url, headers, body, timeout)
-            }
-            val reply = open()
-            reply.use { r ->
-                val data = r.bytes()
-                return Reply(r.status, r.headers, data)
-            }
+            return open().use { reply -> Reply(reply.status, reply.headers, reply.bytes()) }
         }
 
         /** Sends the request and returns a streaming reply whose body chunks are pulled on demand. */
@@ -703,10 +701,7 @@ object Http {
         headers: List<Header> = emptyList(),
         body: ByteArray? = null,
         timeout: Timeout = Timeout.Idle,
-    ): Reply {
-        val ctx = currentCallContextAnyThread()
-        return ctx.runtime.send(ctx.callId, method, url, headers, body, timeout)
-    }
+    ): Reply = Request(method, url, headers, body, timeout).send()
 }
 
 internal fun findHeader(headers: List<Http.Header>, name: String): String? {

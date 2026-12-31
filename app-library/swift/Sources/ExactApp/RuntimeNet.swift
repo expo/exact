@@ -4,6 +4,16 @@
 
 import CExactLibrary
 
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#elseif canImport(Android)
+  import Android
+#elseif canImport(Musl)
+  import Musl
+#endif
+
 private let maxUploadChunkBytes = 256 * 1024
 private let wsMaxInFlightFrames = 64
 private let wsMaxInFlightBytes = 256 * 1024
@@ -21,23 +31,58 @@ internal enum OpenResponse {
   case file(path: String)
 }
 
+/// The body of one upload. Everything but `closeOffThread` runs on the turn thread.
 internal final class UploadChannelState: @unchecked Sendable {
   var requestId: UInt64?
-  var shared: SharedState?
   var wantBytes: Int = 0
-  var wantWaiter: Waiter<Void>?
-  var closed = false
+  var wantWaiters = WaiterQueue<Void>()
   var eofSent = false
   var failed: HTTP.Error?
 
+  private var mutex = pthread_mutex_t()
+  private var shared: SharedState?
+  private var isClosed = false
+
+  /// `shared` is nil when no library runs on this thread; the request then brings its own.
+  init(shared: SharedState?) {
+    self.shared = shared
+    pthread_mutex_init(&mutex, nil)
+  }
+
+  deinit {
+    pthread_mutex_destroy(&mutex)
+  }
+
+  var closed: Bool {
+    pthread_mutex_lock(&mutex)
+    defer { pthread_mutex_unlock(&mutex) }
+    return isClosed
+  }
+
+  /// Closes the body, and returns the library that has to hear of it.
+  @discardableResult
+  func markClosed() -> SharedState? {
+    pthread_mutex_lock(&mutex)
+    defer { pthread_mutex_unlock(&mutex) }
+    isClosed = true
+    return shared
+  }
+
+  func attach(to request: UInt64, of shared: SharedState) {
+    requestId = request
+    pthread_mutex_lock(&mutex)
+    self.shared = shared
+    pthread_mutex_unlock(&mutex)
+  }
+
   func closeOffThread() {
-    if let req = requestId, let shared, !eofSent && failed == nil {
-      closed = true
-      eofSent = true
-      shared.scheduleHttpBodyEof(req)
-    } else {
-      closed = true
-    }
+    markClosed()?.scheduleUploadClose(self)
+  }
+
+  /// Ends every send, now and later, with `error`.
+  func fail(_ error: HTTP.Error) {
+    if failed == nil { failed = error }
+    wantWaiters.finish(.success(()))
   }
 }
 
@@ -49,14 +94,14 @@ internal struct HttpHeadReply: Sendable {
 internal final class HttpStreamState: @unchecked Sendable {
   let call: UInt64
   var head: Result<HttpHeadReply, HTTP.Error>?
-  var headWaiter: Waiter<HttpHeadReply>?
+  var headWaiters = WaiterQueue<HttpHeadReply>()
   var chunks: [[UInt8]] = []
   var chunkHead = 0
   var done = false
   var fileDone: UInt64?
-  var fileWaiter: Waiter<UInt64>?
+  var fileWaiters = WaiterQueue<UInt64>()
   var error: HTTP.Error?
-  var chunkWaiter: Waiter<[UInt8]?>?
+  var chunkWaiters = WaiterQueue<[UInt8]?>()
   /// True while a response chunk has already been demanded (initial open grants 1 chunk).
   var readInFlight: Bool
   let upload: UploadChannelState?
@@ -72,6 +117,30 @@ internal final class HttpStreamState: @unchecked Sendable {
     self.readInFlight = readInFlight
     self.upload = upload
     self.progress = progress
+  }
+
+  /// Ends the request, and every wait on it, with `error`.
+  func fail(_ error: HTTP.Error) {
+    if head == nil { head = .failure(error) }
+    if self.error == nil { self.error = error }
+    done = true
+    finishWaiters(error)
+    upload?.fail(error)
+  }
+
+  func finishWaiters(_ error: any Error) {
+    headWaiters.finish(.failure(error))
+    chunkWaiters.finish(.failure(error))
+    fileWaiters.finish(.failure(error))
+  }
+
+  /// Ends the upload of a request that is over.
+  func endUpload() {
+    guard let upload, !upload.eofSent else { return }
+    upload.fail(
+      HTTP.Error(
+        kind: .other, code: "E_CLOSED",
+        message: "the reply ended before the request body was sent"))
   }
 
   func popChunk() -> [UInt8]? {
@@ -96,11 +165,13 @@ internal struct WsOpenedInfo: Sendable {
 
 internal final class WsSocketState: @unchecked Sendable {
   let openCall: UInt64
+  /// The host opened the socket, so it no longer ends with the call that asked for it.
+  var isOpen = false
   var opened: Result<WsOpenedInfo, Socket.Error>?
-  var openWaiter: Waiter<WsOpenedInfo>?
+  var openWaiters = WaiterQueue<WsOpenedInfo>()
   var messages: [Socket.Message] = []
   var msgHead = 0
-  var recvWaiter: Waiter<Socket.Message?>?
+  var recvWaiters = WaiterQueue<Socket.Message?>()
   var inFlightCredits: UInt32 = 0
   var fastStreak: UInt32 = 0
   var lastMsgTurn: UInt64 = 0
@@ -108,15 +179,29 @@ internal final class WsSocketState: @unchecked Sendable {
   var nextSendSeq: UInt64 = 0
   var pendingSends: [UInt64: Int] = [:]
   var pendingSendBytes = 0
-  var sendWaiters: [Waiter<Void>] = []
+  var sendWaiters = WaiterQueue<Void>()
   var sendError: Socket.Error?
   var closed: Socket.CloseInfo?
   var failed: Socket.Error?
-  var closeWaiters: [Waiter<Socket.CloseInfo>] = []
+  var closeWaiters = WaiterQueue<Socket.CloseInfo>()
   var closeSent = false
 
   init(openCall: UInt64) {
     self.openCall = openCall
+  }
+
+  /// Ends the socket, and every wait on it, with `error`.
+  func fail(_ error: Socket.Error) {
+    if opened == nil { opened = .failure(error) }
+    if failed == nil { failed = error }
+    finishWaiters(error)
+  }
+
+  func finishWaiters(_ error: any Error) {
+    openWaiters.finish(.failure(error))
+    recvWaiters.finish(.failure(error))
+    sendWaiters.finish(.failure(error))
+    closeWaiters.finish(.failure(error))
   }
 
   var bufferedMessageCount: Int {
@@ -140,7 +225,7 @@ internal final class WsSocketState: @unchecked Sendable {
 
 internal final class TransferSubState {
   var queue: [HTTP.TransferEvent] = []
-  var waiter: Waiter<HTTP.TransferEvent?>?
+  var waiters = WaiterQueue<HTTP.TransferEvent?>()
 }
 
 internal final class NetState {
@@ -177,8 +262,7 @@ extension Runtime {
       bodyBytes = data
       bodySpec = .list([.number(Double(EXACT_HTTP_BODY_BYTES)), .number(0)])
     case .stream(let length, let state):
-      state.requestId = number
-      state.shared = self.shared
+      state.attach(to: number, of: self.shared)
       if state.closed && !state.eofSent {
         state.eofSent = true
         sendEofAfter = true
@@ -241,7 +325,6 @@ extension Runtime {
         request: number,
         payload: .httpOpen(fields: fields, bodyBytes: bodyBytes),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -259,10 +342,8 @@ extension Runtime {
       state.head = nil
       return try head.get()
     }
-    let waiter = Waiter<HttpHeadReply>()
-    state.headWaiter = waiter
     let shared = self.shared
-    return try await waiter.wait {
+    return try await state.headWaiters.add().wait {
       shared.scheduleHttpCancel(requestId)
     }
   }
@@ -285,10 +366,8 @@ extension Runtime {
         message: "file download ended without completion status"
       )
     }
-    let waiter = Waiter<UInt64>()
-    state.fileWaiter = waiter
     let shared = self.shared
-    return try await waiter.wait {
+    return try await state.fileWaiters.add().wait {
       shared.scheduleHttpCancel(requestId)
     }
   }
@@ -303,7 +382,6 @@ extension Runtime {
           .number(Double(requestId)),
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -321,7 +399,6 @@ extension Runtime {
           .bool(eof),
         ]),
         body: chunk,
-        timeout: nil,
         viewIndex: 2
       )
     )
@@ -329,19 +406,7 @@ extension Runtime {
 
   internal func httpCancelOnTurnThread(_ requestId: UInt64) {
     guard let st = net.httpStreams.removeValue(forKey: requestId) else { return }
-    let err = HTTP.Error(kind: .cancelled, code: "E_NETWORK", message: "request cancelled")
-    if let up = st.upload {
-      if up.failed == nil { up.failed = err }
-      let w = up.wantWaiter
-      up.wantWaiter = nil
-      w?.resolve(.failure(err))
-    }
-    st.headWaiter?.resolve(.failure(err))
-    st.headWaiter = nil
-    st.chunkWaiter?.resolve(.failure(err))
-    st.chunkWaiter = nil
-    st.fileWaiter?.resolve(.failure(err))
-    st.fileWaiter = nil
+    st.fail(HTTP.Error(kind: .cancelled, code: "E_NETWORK", message: "request cancelled"))
     work.pushBack(
       WorkItem(
         call: UInt64(EXACT_SESSION),
@@ -351,7 +416,6 @@ extension Runtime {
           .number(Double(requestId)),
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -372,9 +436,7 @@ extension Runtime {
       state.readInFlight = true
       httpRead(requestId: requestId)
     }
-    let waiter = Waiter<[UInt8]?>()
-    state.chunkWaiter = waiter
-    return try await waiter.wait()
+    return try await state.chunkWaiters.add().wait()
   }
 
   internal func uploadSend(state: UploadChannelState, bytes: [UInt8]) async throws {
@@ -394,9 +456,7 @@ extension Runtime {
           kind: .invalidInput, code: "E_INVALID", message: "upload body stream is closed")
       }
       guard let reqId = state.requestId, state.wantBytes > 0 else {
-        let waiter = Waiter<Void>()
-        state.wantWaiter = waiter
-        try await waiter.wait()
+        try await state.wantWaiters.add().wait()
         continue
       }
       let take = min(bytes.count - offset, min(state.wantBytes, maxUploadChunkBytes))
@@ -414,7 +474,9 @@ extension Runtime {
   }
 
   internal func uploadClose(state: UploadChannelState) {
-    state.closed = true
+    state.markClosed()
+    // A send that still waits sees that the body is closed.
+    state.wantWaiters.finish(.success(()))
     if state.failed == nil && !state.eofSent, let reqId = state.requestId {
       state.eofSent = true
       httpBodyChunk(requestId: reqId, chunk: nil, eof: true)
@@ -440,7 +502,6 @@ extension Runtime {
           extra,
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -456,8 +517,7 @@ extension Runtime {
 
   internal func unsubscribeTransferOnTurnThread(_ subId: UInt64) {
     if let sub = net.transferSubs.removeValue(forKey: subId) {
-      sub.waiter?.resolve(.success(nil))
-      sub.waiter = nil
+      sub.waiters.finish(.success(nil))
     }
   }
 
@@ -466,8 +526,7 @@ extension Runtime {
     if !sub.queue.isEmpty {
       return sub.queue.removeFirst()
     }
-    let waiter = Waiter<HTTP.TransferEvent?>()
-    sub.waiter = waiter
+    let waiter = sub.waiters.add()
     do {
       return try await waiter.wait()
     } catch {
@@ -502,7 +561,6 @@ extension Runtime {
           protos,
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -518,9 +576,7 @@ extension Runtime {
       state.opened = nil
       return try res.get()
     }
-    let waiter = Waiter<WsOpenedInfo>()
-    state.openWaiter = waiter
-    return try await waiter.wait {
+    return try await state.openWaiters.add().wait {
       shared.scheduleWsClose(socketId)
     }
   }
@@ -542,9 +598,7 @@ extension Runtime {
         && (state.pendingSends.count >= wsMaxInFlightFrames
           || state.pendingSendBytes + len > wsMaxInFlightBytes)
       {
-        let waiter = Waiter<Void>()
-        state.sendWaiters.append(waiter)
-        try await waiter.wait()
+        try await state.sendWaiters.add().wait()
         continue
       }
       state.nextSendSeq += 1
@@ -563,7 +617,6 @@ extension Runtime {
             .option(nil),
           ]),
           body: payload.isEmpty ? nil : payload,
-          timeout: nil,
           viewIndex: 4
         )
       )
@@ -580,9 +633,7 @@ extension Runtime {
         throw Socket.Error(
           kind: .noConnection, message: "WebSocket closed before queued sends finished")
       }
-      let waiter = Waiter<Void>()
-      state.sendWaiters.append(waiter)
-      try await waiter.wait()
+      try await state.sendWaiters.add().wait()
     }
   }
 
@@ -598,7 +649,6 @@ extension Runtime {
           .number(Double(credits)),
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -638,9 +688,7 @@ extension Runtime {
       state.inFlightCredits += target
       wsRead(socketId: socketId, credits: target)
     }
-    let waiter = Waiter<Socket.Message?>()
-    state.recvWaiter = waiter
-    return try await waiter.wait()
+    return try await state.recvWaiters.add().wait()
   }
 
   internal func wsSendClose(
@@ -659,7 +707,6 @@ extension Runtime {
           .text(reason),
         ]),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -676,13 +723,9 @@ extension Runtime {
   ) async throws -> Socket.CloseInfo {
     _ = try? await wsFlush(state: state)
     wsSendClose(socketId: socketId, state: state, code: code, reason: reason)
-    while true {
-      if let info = state.closed { return info }
-      if let err = state.failed { throw err }
-      let waiter = Waiter<Socket.CloseInfo>()
-      state.closeWaiters.append(waiter)
-      return try await waiter.wait()
-    }
+    if let info = state.closed { return info }
+    if let err = state.failed { throw err }
+    return try await state.closeWaiters.add().wait()
   }
 
   internal func dropCallNet(id: UInt64) {
@@ -690,37 +733,14 @@ extension Runtime {
       kind: .cancelled, code: "E_NETWORK", message: "the call that sent it was dropped")
     for (req, st) in net.httpStreams where st.call == id {
       net.httpStreams.removeValue(forKey: req)
-      if st.head == nil { st.head = .failure(httpErr) }
-      if st.error == nil { st.error = httpErr }
-      st.done = true
-      st.headWaiter?.resolve(.failure(httpErr))
-      st.headWaiter = nil
-      st.chunkWaiter?.resolve(.failure(httpErr))
-      st.chunkWaiter = nil
-      st.fileWaiter?.resolve(.failure(httpErr))
-      st.fileWaiter = nil
-      if let up = st.upload {
-        if up.failed == nil { up.failed = httpErr }
-        up.wantWaiter?.resolve(.failure(httpErr))
-        up.wantWaiter = nil
-      }
+      st.fail(httpErr)
     }
     let wsErr = Socket.Error(
       kind: .cancelled, message: "the call that opened the WebSocket was dropped")
-    for (sid, st) in net.sockets where st.openCall == id && st.opened == nil {
+    for (sid, st) in net.sockets where st.openCall == id && !st.isOpen {
       net.sockets.removeValue(forKey: sid)
-      st.opened = .failure(wsErr)
-      if st.failed == nil { st.failed = wsErr }
-      st.openWaiter?.resolve(.failure(wsErr))
-      st.openWaiter = nil
-      st.recvWaiter?.resolve(.failure(wsErr))
-      st.recvWaiter = nil
-      let sw = st.sendWaiters
-      st.sendWaiters.removeAll()
-      for w in sw { w.resolve(.failure(wsErr)) }
-      let cw = st.closeWaiters
-      st.closeWaiters.removeAll()
-      for w in cw { w.resolve(.failure(wsErr)) }
+      wsSendClose(socketId: sid, state: st, code: 1000, reason: "")
+      st.fail(wsErr)
     }
   }
 
@@ -728,31 +748,15 @@ extension Runtime {
     let cancel = CancellationError()
     for (_, st) in net.httpStreams {
       st.done = true
-      st.headWaiter?.resolve(.failure(cancel))
-      st.headWaiter = nil
-      st.chunkWaiter?.resolve(.failure(cancel))
-      st.chunkWaiter = nil
-      st.fileWaiter?.resolve(.failure(cancel))
-      st.fileWaiter = nil
-      st.upload?.wantWaiter?.resolve(.failure(cancel))
-      st.upload?.wantWaiter = nil
+      st.finishWaiters(cancel)
+      st.upload?.wantWaiters.finish(.failure(cancel))
     }
     net.httpStreams.removeAll()
     for (_, sub) in net.transferSubs {
-      sub.waiter?.resolve(.success(nil))
-      sub.waiter = nil
+      sub.waiters.finish(.success(nil))
     }
     net.transferSubs.removeAll()
-    for (_, st) in net.sockets {
-      st.openWaiter?.resolve(.failure(cancel))
-      st.openWaiter = nil
-      st.recvWaiter?.resolve(.failure(cancel))
-      st.recvWaiter = nil
-      for w in st.sendWaiters { w.resolve(.failure(cancel)) }
-      st.sendWaiters.removeAll()
-      for w in st.closeWaiters { w.resolve(.failure(cancel)) }
-      st.closeWaiters.removeAll()
-    }
+    for (_, st) in net.sockets { st.finishWaiters(cancel) }
     net.sockets.removeAll()
   }
 
@@ -769,14 +773,7 @@ extension Runtime {
       else { return false }
       if let st = net.httpStreams[req] {
         let reply = HttpHeadReply(status: status, headers: headers)
-        if let w = st.headWaiter {
-          st.headWaiter = nil
-          if !w.resolve(.success(reply)) {
-            st.head = .success(reply)
-          }
-        } else {
-          st.head = .success(reply)
-        }
+        if !st.headWaiters.give(reply) { st.head = .success(reply) }
       }
       return true
 
@@ -803,24 +800,17 @@ extension Runtime {
       let st = done ? net.httpStreams.removeValue(forKey: req) : net.httpStreams[req]
       if let st {
         st.readInFlight = false
-        if let chunk = bytes, !chunk.isEmpty {
+        // A task waits only when no chunk does.
+        if let chunk = bytes, !chunk.isEmpty, !st.chunkWaiters.give(chunk) {
           st.chunks.append(chunk)
         }
-        if done { st.done = true }
-        if let w = st.chunkWaiter {
-          if let next = st.popChunk() {
-            st.chunkWaiter = nil
-            if !w.resolve(.success(next)) {
-              st.chunks.insert(next, at: st.chunkHead)
-            }
-          } else if st.done {
-            st.chunkWaiter = nil
-            w.resolve(.success(nil))
-          } else {
-            // Empty non-final chunk; demand another chunk to keep waiter moving.
-            st.readInFlight = true
-            httpRead(requestId: req)
-          }
+        if done {
+          st.done = true
+          st.chunkWaiters.finish(.success(nil))
+          st.endUpload()
+        } else if !st.chunkWaiters.isEmpty {
+          st.readInFlight = true
+          httpRead(requestId: req)
         }
       }
       return true
@@ -833,9 +823,7 @@ extension Runtime {
       if let up = net.httpStreams[req]?.upload {
         let clamped = Int(clamping: maxBytes)
         up.wantBytes = up.wantBytes &+ clamped
-        let w = up.wantWaiter
-        up.wantWaiter = nil
-        w?.resolve(.success(()))
+        up.wantWaiters.finish(.success(()))
       }
       return true
 
@@ -847,9 +835,8 @@ extension Runtime {
       if let st = net.httpStreams.removeValue(forKey: req) {
         st.fileDone = written
         st.done = true
-        let w = st.fileWaiter
-        st.fileWaiter = nil
-        w?.resolve(.success(written))
+        st.fileWaiters.finish(.success(written))
+        st.endUpload()
       }
       return true
 
@@ -880,22 +867,7 @@ extension Runtime {
         let reason = fields[3].text
       else { return false }
       let err = HTTP.Error.fromWire(kindCode: kindByte, message: reason)
-      if let st = net.httpStreams.removeValue(forKey: req) {
-        if st.head == nil { st.head = .failure(err) }
-        if st.error == nil { st.error = err }
-        st.done = true
-        st.headWaiter?.resolve(.failure(err))
-        st.headWaiter = nil
-        st.chunkWaiter?.resolve(.failure(err))
-        st.chunkWaiter = nil
-        st.fileWaiter?.resolve(.failure(err))
-        st.fileWaiter = nil
-        if let up = st.upload {
-          if up.failed == nil { up.failed = err }
-          up.wantWaiter?.resolve(.failure(err))
-          up.wantWaiter = nil
-        }
-      }
+      net.httpStreams.removeValue(forKey: req)?.fail(err)
       return true
 
     case Int32(EXACT_TRANSFER_RESULT):
@@ -969,15 +941,8 @@ extension Runtime {
         responseHeaders: headers,
         responseBody: body
       ) {
-        for sub in net.transferSubs.values {
-          if let w = sub.waiter {
-            sub.waiter = nil
-            if !w.resolve(.success(ev)) {
-              sub.queue.append(ev)
-            }
-          } else {
-            sub.queue.append(ev)
-          }
+        for sub in net.transferSubs.values where !sub.waiters.give(ev) {
+          sub.queue.append(ev)
         }
       }
       return true
@@ -990,14 +955,8 @@ extension Runtime {
       else { return false }
       if let st = net.sockets[sid] {
         let info = WsOpenedInfo(protocolName: proto, headers: headers)
-        if let w = st.openWaiter {
-          st.openWaiter = nil
-          if !w.resolve(.success(info)) {
-            st.opened = .success(info)
-          }
-        } else {
-          st.opened = .success(info)
-        }
+        st.isOpen = true
+        if !st.openWaiters.give(info) { st.opened = .success(info) }
       }
       return true
 
@@ -1041,27 +1000,17 @@ extension Runtime {
         if let st = net.sockets[sid] {
           if st.inFlightCredits > 0 { st.inFlightCredits -= 1 }
           st.lastMsgTurn = self.turn
-          if let w = st.recvWaiter {
-            st.recvWaiter = nil
-            if !w.resolve(.success(msg)) {
-              st.messages.append(msg)
-            }
-          } else {
+          if !st.recvWaiters.give(msg) {
             st.messages.append(msg)
+          } else if st.inFlightCredits == 0 && !st.recvWaiters.isEmpty {
+            st.inFlightCredits = 1
+            wsRead(socketId: sid, credits: 1)
           }
         }
       case .failure(let err):
         if let st = net.sockets.removeValue(forKey: sid) {
           wsSendClose(socketId: sid, state: st, code: 1007, reason: "invalid UTF-8")
-          if st.failed == nil { st.failed = err }
-          st.recvWaiter?.resolve(.failure(err))
-          st.recvWaiter = nil
-          let sw = st.sendWaiters
-          st.sendWaiters.removeAll()
-          for w in sw { w.resolve(.failure(err)) }
-          let cw = st.closeWaiters
-          st.closeWaiters.removeAll()
-          for w in cw { w.resolve(.failure(err)) }
+          st.fail(err)
         }
       }
       return true
@@ -1080,9 +1029,7 @@ extension Runtime {
         if !ok && st.sendError == nil {
           st.sendError = Socket.Error(kind: .noConnection, message: reason)
         }
-        let waiters = st.sendWaiters
-        st.sendWaiters.removeAll(keepingCapacity: true)
-        for w in waiters { w.resolve(.success(())) }
+        st.sendWaiters.finish(.success(()))
       }
       return true
 
@@ -1096,24 +1043,18 @@ extension Runtime {
       else { return false }
       if let st = net.sockets.removeValue(forKey: sid) {
         let info = Socket.CloseInfo(code: code, reason: reason, clean: clean)
-        if st.opened == nil {
+        if !st.isOpen {
           let openErr = Socket.Error(
             kind: .noConnection,
             message: "WebSocket closed before opening (\(code): \(reason))"
           )
           st.opened = .failure(openErr)
-          st.openWaiter?.resolve(.failure(openErr))
-          st.openWaiter = nil
+          st.openWaiters.finish(.failure(openErr))
         }
         st.closed = info
-        st.recvWaiter?.resolve(.success(nil))
-        st.recvWaiter = nil
-        let sw = st.sendWaiters
-        st.sendWaiters.removeAll()
-        for w in sw { w.resolve(.success(())) }
-        let cw = st.closeWaiters
-        st.closeWaiters.removeAll()
-        for w in cw { w.resolve(.success(info)) }
+        st.recvWaiters.finish(.success(nil))
+        st.sendWaiters.finish(.success(()))
+        st.closeWaiters.finish(.success(info))
       }
       return true
 
@@ -1135,22 +1076,7 @@ extension Runtime {
       }
       let err = Socket.Error.fromWire(
         kindCode: kindByte, message: reason, status: status, headers: headers)
-      if let st = net.sockets.removeValue(forKey: sid) {
-        if st.opened == nil {
-          st.opened = .failure(err)
-          st.openWaiter?.resolve(.failure(err))
-          st.openWaiter = nil
-        }
-        if st.failed == nil { st.failed = err }
-        st.recvWaiter?.resolve(.failure(err))
-        st.recvWaiter = nil
-        let sw = st.sendWaiters
-        st.sendWaiters.removeAll()
-        for w in sw { w.resolve(.failure(err)) }
-        let cw = st.closeWaiters
-        st.closeWaiters.removeAll()
-        for w in cw { w.resolve(.failure(err)) }
-      }
+      net.sockets.removeValue(forKey: sid)?.fail(err)
       return true
 
     default:

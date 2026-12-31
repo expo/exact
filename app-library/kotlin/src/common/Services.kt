@@ -136,6 +136,9 @@ suspend fun <T> withTimeout(duration: Duration, block: suspend () -> T): T {
             rt.awaitWaiter(ctx.callId, timerWaiter) {
                 shared.scheduleTimerClear(tid)
             }
+            // What arrived in this turn wins over the time limit: `block` may already hold bytes
+            // that nothing can read again.
+            rt.yieldCall(ctx.callId)
             if (race.resolve(Result.failure(ExactTimeoutException()))) {
                 opTask.cancel()
             }

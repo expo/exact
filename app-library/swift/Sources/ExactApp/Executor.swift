@@ -56,7 +56,7 @@ internal final class SharedState: @unchecked Sendable {
   private var stoppedWatches: [UInt64] = []
   private var unsubscribedLifeSubs: [UInt64] = []
   private var cancelledHttp: [UInt64] = []
-  private var httpBodyEofs: [UInt64] = []
+  private var closedUploads: [UploadChannelState] = []
   private var closedSockets: [UInt64] = []
   private var unsubscribedTransfers: [UInt64] = []
   private var unsubscribedPkgSubs: [UInt64] = []
@@ -236,7 +236,7 @@ internal final class SharedState: @unchecked Sendable {
     let hasMoreWork =
       !queue.isEmpty || !free.isEmpty || !cancelledTimers.isEmpty || !endedLifeTasks.isEmpty
       || !closedPickedLeases.isEmpty || !stoppedWatches.isEmpty || !cancelledHttp.isEmpty
-      || !httpBodyEofs.isEmpty || !closedSockets.isEmpty || !unsubscribedPkgSubs.isEmpty
+      || !closedUploads.isEmpty || !closedSockets.isEmpty || !unsubscribedPkgSubs.isEmpty
       || !readyStreams.isEmpty || refreshAllFlag || !refreshNames.isEmpty
     pthread_mutex_unlock(&mutex)
     return (autoKeeps, freed, hasMoreWork)
@@ -258,7 +258,7 @@ internal final class SharedState: @unchecked Sendable {
     let hasWork =
       !queue.isEmpty || !free.isEmpty || !cancelledTimers.isEmpty || !endedLifeTasks.isEmpty
       || !closedPickedLeases.isEmpty || !stoppedWatches.isEmpty || !cancelledHttp.isEmpty
-      || !httpBodyEofs.isEmpty || !closedSockets.isEmpty || !unsubscribedPkgSubs.isEmpty
+      || !closedUploads.isEmpty || !closedSockets.isEmpty || !unsubscribedPkgSubs.isEmpty
       || !readyStreams.isEmpty || refreshAllFlag || !refreshNames.isEmpty
     pthread_mutex_unlock(&mutex)
     return hasWork
@@ -336,14 +336,13 @@ internal final class SharedState: @unchecked Sendable {
     if shouldWake { wakeHost() }
   }
 
-  func scheduleHttpBodyEof(_ requestId: UInt64) {
-    guard requestId != 0 else { return }
+  func scheduleUploadClose(_ upload: UploadChannelState) {
     pthread_mutex_lock(&mutex)
     if closed {
       pthread_mutex_unlock(&mutex)
       return
     }
-    httpBodyEofs.append(requestId)
+    closedUploads.append(upload)
     let shouldWake = !turning && !closing
     pthread_mutex_unlock(&mutex)
     if shouldWake { wakeHost() }
@@ -446,22 +445,23 @@ internal final class SharedState: @unchecked Sendable {
   }
 
   func drainNetAndPackageCleanups() -> (
-    httpCancels: [UInt64], bodyEofs: [UInt64], wsCloses: [UInt64], transferSubs: [UInt64],
+    httpCancels: [UInt64], uploads: [UploadChannelState], wsCloses: [UInt64],
+    transferSubs: [UInt64],
     pkgSubs: [UInt64]
   ) {
     pthread_mutex_lock(&mutex)
     let hc = cancelledHttp
-    let be = httpBodyEofs
+    let cu = closedUploads
     let wc = closedSockets
     let ts = unsubscribedTransfers
     let ps = unsubscribedPkgSubs
     if !hc.isEmpty { cancelledHttp.removeAll(keepingCapacity: true) }
-    if !be.isEmpty { httpBodyEofs.removeAll(keepingCapacity: true) }
+    if !cu.isEmpty { closedUploads.removeAll(keepingCapacity: true) }
     if !wc.isEmpty { closedSockets.removeAll(keepingCapacity: true) }
     if !ts.isEmpty { unsubscribedTransfers.removeAll(keepingCapacity: true) }
     if !ps.isEmpty { unsubscribedPkgSubs.removeAll(keepingCapacity: true) }
     pthread_mutex_unlock(&mutex)
-    return (hc, be, wc, ts, ps)
+    return (hc, cu, wc, ts, ps)
   }
 
   func drainServiceCleanups() -> (
@@ -721,15 +721,8 @@ internal actor TurnActor {
     await runtime.runSpawned(sid: sid, box: box)
   }
 
-  func send(
-    method: String,
-    url: String,
-    headers: [HTTP.Header],
-    body: [UInt8]?,
-    timeout: HTTP.Timeout
-  ) async throws -> HTTP.Reply {
-    try await runtime.send(
-      method: method, url: url, headers: headers, body: body, timeout: timeout)
+  func send(_ request: HTTP.Request) async throws -> HTTP.Reply {
+    try await request.sendOnTurnThread()
   }
 }
 
@@ -823,6 +816,13 @@ internal final class Waiter<T: Sendable>: @unchecked Sendable {
     }
   }
 
+  /// False once the wait has a result or was cancelled.
+  var isWaiting: Bool {
+    pthread_mutex_lock(&mutex)
+    defer { pthread_mutex_unlock(&mutex) }
+    return resolved == nil
+  }
+
   @discardableResult
   func resolve(_ result: Result<T, any Error>) -> Bool {
     pthread_mutex_lock(&mutex)
@@ -836,6 +836,36 @@ internal final class Waiter<T: Sendable>: @unchecked Sendable {
     pthread_mutex_unlock(&mutex)
     continuation?.resume(with: result)
     return true
+  }
+}
+
+/// The tasks that wait on one reply, socket, or subscription, served in the order they came.
+internal struct WaiterQueue<T: Sendable> {
+  private var waiters: [Waiter<T>] = []
+
+  /// Whether no task waits. A cancelled task no longer does.
+  var isEmpty: Bool { !waiters.contains { $0.isWaiting } }
+
+  mutating func add() -> Waiter<T> {
+    waiters.removeAll { !$0.isWaiting }
+    let waiter = Waiter<T>()
+    waiters.append(waiter)
+    return waiter
+  }
+
+  /// Gives `value` to the first task that still waits, and returns whether there was one.
+  mutating func give(_ value: T) -> Bool {
+    while !waiters.isEmpty {
+      if waiters.removeFirst().resolve(.success(value)) { return true }
+    }
+    return false
+  }
+
+  /// Ends every wait with `result`.
+  mutating func finish(_ result: Result<T, any Error>) {
+    let ended = waiters
+    waiters.removeAll()
+    for waiter in ended { waiter.resolve(result) }
   }
 }
 

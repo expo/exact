@@ -12,7 +12,7 @@ internal final class PackageSubState {
   let call: UInt64
   var queue: [Result<PackageReplyData, ExactError>] = []
   var ended = false
-  var waiter: Waiter<PackageReplyData?>?
+  var waiters = WaiterQueue<PackageReplyData?>()
 
   init(call: UInt64) {
     self.call = call
@@ -39,20 +39,24 @@ public final class PackageEvents<Element: Sendable>: AsyncSequence, @unchecked S
   }
 
   /// Awaits the next event or sample, returning `nil` when the subscription ends cleanly.
+  ///
+  /// A cancelled wait, or an event that does not decode, leaves the subscription open.
   public func next() async throws -> Element? {
     if closed { return nil }
     guard let runtime = currentRuntimeOnTurnThread() else { return nil }
+    let item: PackageReplyData?
     do {
-      guard let item = try await runtime.nextPackageEvent(subId: subId) else {
-        closed = true
-        return nil
-      }
-      var mutableViews = item.views
-      return try decode(item.value, &mutableViews)
-    } catch {
+      item = try await runtime.nextPackageEvent(subId: subId)
+    } catch let error as ExactError {
       closed = true
       throw error
     }
+    guard let item else {
+      closed = true
+      return nil
+    }
+    var mutableViews = item.views
+    return try decode(item.value, &mutableViews)
   }
 
   /// Cancels the subscription immediately.
@@ -169,7 +173,6 @@ extension Runtime {
           views: views
         ),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -199,7 +202,6 @@ extension Runtime {
           views: views
         ),
         body: nil,
-        timeout: nil,
         viewIndex: nil
       )
     )
@@ -219,15 +221,12 @@ extension Runtime {
       pkgSubs.removeValue(forKey: subId)
       return nil
     }
-    let waiter = Waiter<PackageReplyData?>()
-    sub.waiter = waiter
-    return try await waiter.wait()
+    return try await sub.waiters.add().wait()
   }
 
   internal func unsubscribePackageOnTurnThread(_ subId: UInt64) {
     if let sub = pkgSubs.removeValue(forKey: subId) {
-      sub.waiter?.resolve(.success(nil))
-      sub.waiter = nil
+      sub.waiters.finish(.success(nil))
       work.pushBack(
         WorkItem(
           call: UInt64(EXACT_SESSION),
@@ -237,7 +236,6 @@ extension Runtime {
             .number(Double(subId)),
           ]),
           body: nil,
-          timeout: nil,
           viewIndex: nil
         )
       )
@@ -304,35 +302,23 @@ extension Runtime {
     switch Int32(evKind) {
     case Int32(EXACT_PKG_EVENT_ITEM):
       let item = PackageReplyData(value: fields[3], views: viewBytes)
-      if let w = sub.waiter {
-        sub.waiter = nil
-        if !w.resolve(.success(item)) {
-          sub.queue.append(.success(item))
-        }
-      } else {
+      if !sub.waiters.give(item) {
         sub.queue.append(.success(item))
       }
     case Int32(EXACT_PKG_EVENT_END):
       sub.ended = true
-      if let w = sub.waiter {
-        sub.waiter = nil
-        w.resolve(.success(nil))
-        if sub.queue.isEmpty {
-          pkgSubs.removeValue(forKey: subId)
-        }
+      if !sub.waiters.isEmpty {
+        sub.waiters.finish(.success(nil))
+        pkgSubs.removeValue(forKey: subId)
       }
     case Int32(EXACT_PKG_EVENT_ERROR):
       let err = ExactError.code(code, msg)
       sub.ended = true
-      if let w = sub.waiter {
-        sub.waiter = nil
-        if !w.resolve(.failure(err)) {
-          sub.queue.append(.failure(err))
-        } else if sub.queue.isEmpty {
-          pkgSubs.removeValue(forKey: subId)
-        }
-      } else {
+      if sub.waiters.isEmpty {
         sub.queue.append(.failure(err))
+      } else {
+        sub.waiters.finish(.failure(err))
+        pkgSubs.removeValue(forKey: subId)
       }
     default:
       return false
@@ -344,16 +330,14 @@ extension Runtime {
     for (subId, sub) in pkgSubs where sub.call == id {
       pkgSubs.removeValue(forKey: subId)
       sub.ended = true
-      sub.waiter?.resolve(.success(nil))
-      sub.waiter = nil
+      sub.waiters.finish(.success(nil))
     }
   }
 
   internal func clearPackagesOnClose() {
     for (_, sub) in pkgSubs {
       sub.ended = true
-      sub.waiter?.resolve(.success(nil))
-      sub.waiter = nil
+      sub.waiters.finish(.success(nil))
     }
     pkgSubs.removeAll()
   }
