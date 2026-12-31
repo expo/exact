@@ -14,7 +14,7 @@ use exact_scene::{
 use exact_uniform::{
     Colours, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, RowLine,
     Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered, in_scene, link_bytes, lower_rest,
-    mark_links,
+    mark_links, outlined,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
@@ -82,6 +82,8 @@ struct Surface {
     /// The scheme of the last page, and whether a drawing in it was on its way to another look.
     shown: Option<Scheme>,
     moves: bool,
+    /// Whether another window than the part's has the keyboard.
+    idle: bool,
     /// What views of their own show and what is in this part is over, in paint order: other parts, and
     /// nodes that the host shows itself.
     apart: Vec<u32>,
@@ -153,6 +155,8 @@ pub struct View {
     looks: Vec<Look>,
     /// Those between the rows of its grouped lists.
     lines: Vec<RowLine>,
+    /// Whether the person asks for visible borders, which the cards of grouped lists get.
+    bordered: bool,
     states: Vec<(State, u32)>,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
@@ -172,6 +176,7 @@ impl Surface {
             lowered: None,
             shown: None,
             moves: false,
+            idle: false,
             apart: vec![],
             asked: HashSet::new(),
             placed: false,
@@ -188,36 +193,38 @@ impl Surface {
     }
 }
 
-/// Gives a colour of the system's, by its number in the scene, for a page that is dark or not.
-pub type SystemColour = extern "C" fn(u32, bool) -> u32;
+/// Gives a colour of the system's, by its number in the scene, for a page that is dark or not, in a window
+/// that is idle, so another has the keyboard, or not.
+pub type SystemColour = extern "C" fn(u32, bool, bool) -> u32;
 
 /// The system's colours, which are UIKit's if the host does not give them.
 #[derive(Default)]
 struct System {
     ask: Option<SystemColour>,
-    /// Both forms of those that the page has asked for.
-    known: RefCell<HashMap<u32, [u32; 2]>>,
+    /// Both forms of those that a page has asked for, in an idle window or not.
+    known: RefCell<HashMap<(u32, bool), [u32; 2]>>,
 }
 
 impl System {
-    fn colour(&self, role: u32) -> Option<[u32; 2]> {
+    fn colour(&self, role: u32, idle: bool) -> Option<[u32; 2]> {
         let nth = usize::try_from(role).ok()?.checked_sub(1)?;
         let own = exact_schema::COLOR_ROLES.get(nth)?;
         let Some(ask) = self.ask else {
             return Some([own.light, own.dark]);
         };
         let mut known = self.known.borrow_mut();
-        let both = known.entry(role);
-        Some(*both.or_insert_with(|| [false, true].map(|dark| ask(role, dark))))
+        let both = known.entry((role, idle));
+        Some(*both.or_insert_with(|| [false, true].map(|dark| ask(role, dark, idle))))
     }
 }
 
+fn grouped(scene: &Snapshot, node: u32) -> u32 {
+    let site = scene.row::<Site>(node);
+    site.map_or(0, |(row, _)| row.grouped_edges)
+}
+
 fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
-    let bits = |node| {
-        scene
-            .row::<Site>(node)
-            .map_or(0, |(row, _)| row.grouped_edges)
-    };
+    let bits = |node| grouped(scene, node);
     // Few scenes have a row in a grouped list.
     let mut sites = scene.rows::<Site>().values();
     if !sites.any(|(row, _)| row.grouped_edges & 1 != 0) {
@@ -228,7 +235,7 @@ fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
     let colours = match cfg!(target_os = "macos") {
         // AppKit's drawing has these in a card.
         true => Some([0x0000000c, 0xffffff0c]),
-        false => separator.and_then(|at| system.colour(at as u32 + 1)),
+        false => separator.and_then(|at| system.colour(at as u32 + 1, false)),
     };
     colours.map_or(vec![], |colours| RowLine::of_scene(scene, colours, bits))
 }
@@ -236,7 +243,7 @@ fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
 /// What states change in a scene, in the order of the nodes. The host says of each node with a press of
 /// its own whether that shows, also where another control is pressed.
 fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
-    let (of, all) = in_scene(scene, |_, role| system.colour(role));
+    let (of, all) = in_scene(scene, |_, role| system.colour(role, false));
     let colours = Colours { of: &of, all };
     let ground = |node, own| colours.pair(node, Use::Ground, 0, own).unwrap_or(own);
     let mut looks = hovered(scene, colours);
@@ -345,6 +352,7 @@ impl View {
             scrollers: HashMap::new(),
             looks: vec![],
             lines: vec![],
+            bordered: false,
             states: vec![],
             said: HashSet::new(),
             moved: false,
@@ -407,6 +415,23 @@ impl View {
         surface.placed = true;
         if surface.corner != Some(corner) {
             (surface.corner, surface.lowered) = (Some(corner), None);
+        }
+    }
+
+    /// Says whether another window than a part's has the keyboard.
+    pub fn idle(&mut self, top: u32, idle: bool) {
+        if let Some(surface) = self.surfaces.get_mut(&top)
+            && surface.idle != idle
+        {
+            (surface.idle, surface.lowered) = (idle, None);
+        }
+    }
+
+    /// Says whether the person asks for visible borders.
+    pub fn bordered(&mut self, bordered: bool) {
+        if self.bordered != bordered {
+            self.bordered = bordered;
+            self.surfaces.values_mut().for_each(|it| it.lowered = None);
         }
     }
 
@@ -722,7 +747,7 @@ impl View {
             let course = self.vectors.course.get_mut();
             course.seek(CACurrentMediaTime(), is_still);
             let read = surface.read.as_ref();
-            let page = read.map(|(read, _)| self.page(read, shift, scheme, scale));
+            let page = read.map(|(read, _)| self.page(read, shift, scheme, scale, surface.idle));
             if let Some((page, refused)) = page {
                 surface.apart = page.apart.iter().map(|part| part.node).collect();
                 let shown = surface.tiles.show(&page.while_in(&self.states));
@@ -810,7 +835,14 @@ impl View {
     }
 
     /// The page without what this renderer does not draw, and why.
-    fn page(&self, read: &Read, by: [f32; 2], scheme: Scheme, scale: f32) -> (Page, Vec<String>) {
+    fn page(
+        &self,
+        read: &Read,
+        by: [f32; 2],
+        scheme: Scheme,
+        scale: f32,
+        idle: bool,
+    ) -> (Page, Vec<String>) {
         let (pictures, vectors) = (&self.pictures, &self.vectors);
         let mut clippers = read.clippers.clone();
         for clipper in &mut clippers {
@@ -824,9 +856,15 @@ impl View {
                 height + top + bottom,
             );
         }
-        let (of, all) = in_scene(&self.scene, |_, role| self.system.colour(role));
+        let (of, all) = in_scene(&self.scene, |_, role| self.system.colour(role, idle));
+        let outlined = self.bordered.then(|| {
+            let bits = |node| grouped(&self.scene, node);
+            // AppKit's drawing has these.
+            let ink = [0x00000080, 0xffffff8c];
+            outlined(&read.display, &self.scene, &self.looks, ink, bits)
+        });
         lower_rest(
-            &read.display,
+            outlined.as_ref().unwrap_or(&read.display),
             &clippers,
             pictures,
             vectors,

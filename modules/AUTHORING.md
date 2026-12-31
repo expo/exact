@@ -181,7 +181,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`alarms`](#ring-an-alarm-on-ios) | Standalone iOS 26+, development builds without another widget extension | `device.alarms` | `NSAlarmKitUsageDescription` |
 | [`audio`](#schedule-short-sounds) | Standalone iOS, macOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
-| `face-tracking` | Standalone iOS, Android | `media.camera` | `NSCameraUsageDescription` |
+| `face-tracking` | Standalone iOS, macOS, Android | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
@@ -220,8 +220,8 @@ Import the members you use, for example
 Start permission requests from a button press. Show a fallback when the
 call fails or the user declines.
 
-- Run `exact module install face-tracking` to animate one avatar on iOS or Android.
-  Add `media.camera` to `grants`. On iOS, set `apple.permissions.NSCameraUsageDescription`
+- Run `exact module install face-tracking` to animate one avatar on iOS, macOS or Android.
+  Add `media.camera` to `grants`. On iOS and macOS, set `apple.permissions.NSCameraUsageDescription`
   to a sentence such as “Use your expressions to animate your avatar on this device.”
   Explain how you use face data in your privacy policy. The installed provider
   keeps only the latest sample in memory. The generated `PrivacyInfo.xcprivacy`
@@ -231,13 +231,14 @@ call fails or the user declines.
   Release any camera preview first. From a button action, use
   `send started = startFaceTracking()` with `mutation started as shape bool`.
   On Android, disable Start until the call finishes. The host rejects a
-  second presentation while the first is pending. On iOS, starts that
+  second presentation while the first is pending. On iOS and macOS, starts that
   overlap a permission request share its result.
   Starting again during capture returns true. Offer manual controls on
   unsupported devices or after denial.
   Call `stopFaceTracking()` when leaving the avatar.
   After an interruption or failure, start again from a press.
-- Edit the installed file `modules/face-tracking/ios/Provider.swift`. Give
+- Edit `modules/face-tracking/ios/Provider.swift` on iOS or
+  `modules/face-tracking/macos/Provider.swift` on macOS. Give
   `FaceTrackingModule` a reference to your renderer and replace the body of
   `receive(_:at:)` with these lines, adapting the method names to your renderer.
 
@@ -247,16 +248,30 @@ call fails or the user declines.
   renderer.update(values, at: time)
   ```
 
-  Keep this callback short. It runs on the main queue at up to 60 frames per
-  second. Reset the avatar when the face leaves view or capture ends. Ignore
+  Keep this callback short. It runs on the main queue.
+  Reset the avatar when the face leaves view or capture ends. Ignore
   the timestamp on reset. For a binary input queue, copy the bytes of the
   unwrapped `values` with `withUnsafeBytes(of:)`
   before returning. Use `time` for the frame timestamp in seconds.
   The 256 bytes are 64 little-endian floats. Slots 0–51 are weights in
-  `FaceReader.locations` order, each from zero to one. Slots 52–55 give the
-  head rotation in ARKit world space. Slots 56–59 and 60–63 give the left
-  and right eye rotations relative to the head. Each quaternion is x, y, z, w.
+  the iOS `FaceReader.locations` order, each from zero to one. Slots 52–55 give the
+  head rotation in ARKit world space on iOS and relative to the camera on macOS.
+  Slots 56–59 and 60–63 give the left and right eye rotations relative to the
+  head. Each quaternion is x, y, z, w.
+  In an unmirrored image, positive rotations about x, y and z lower the chin,
+  turn the face toward image right and tilt the head counterclockwise, respectively.
   No sample passes through Contract.
+- On macOS, Vision tracks the largest face in the default camera feed.
+  Use a camera that delivers an upright picture.
+  The provider estimates brow down (0–1), outer brow up (3–4), blink (8–9),
+  wide eyes (20–21), jaw opening (24), pucker (37) and mouth stretch (45–46).
+  For example, use `values[24]` for jaw opening and `values[8]` for left blink.
+  Other weights stay at zero and both eye rotations stay at identity.
+  These estimates use landmark proportions and can vary by face and angle.
+  The provider requests up to 60 frames a second where the camera allows it
+  and drops late frames.
+  If you already installed the module, copy the `macos` directory from a fresh
+  install to preserve your renderer edits.
 - On Android, approve `android.permission.CAMERA` in `android.permissions`.
   The installer supplies the Kotlin files and locked Gradle project.
   Follow the [model and manifest steps](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md#bundle-the-model)
@@ -788,10 +803,10 @@ either way. Retry a slow read. You can reuse the shift for later cues
 while the app stays active. Measure again on resume. Output latency,
 clock resolution and playback stalls can still affect what you hear.
 
-On iOS, Android and the web, `start + shift` is also the start of the take for
+On iOS, macOS, Android and the web, `start + shift` is also the start of the take for
 [keyframes](https://exact.expo.dev/docs/learn/motion#start-with-a-sound). A note whose
 animation reaches the playhead after one second takes
-`-exact-animation-start-time=(start + shift + beatMs - 1000)`. macOS refuses it.
+`-exact-animation-start-time=(start + shift + beatMs - 1000)`.
 
 ### Ring an alarm on iOS
 
@@ -8630,17 +8645,19 @@ provider that requires both `speech.recognize` and `media.microphone` can
 replace the call's audio session. Exact refuses to link them alongside the
 transport. This includes the installed `local/speech` provider.
 
-To ring a stopped app, add [`@exact/calls`](packages/calls/README.md).
-It uses `app.launch` and `device.calls-push` to register with PushKit before
-the first window opens. Keep `device.calls` on the transport. Follow the
-[call events example](packages/calls/README.md) to run a transport operation
-on Answer or Decline while the phone is locked. Call the Swift module
-directly from a Contract action. It must work without a window or a user
-gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
-need a scene. A [local call history](packages/calls/tests/ios/history.contract)
-can record the event before the first window opens. Account collections
-cannot use `callEvents` on iOS. Canvas apps need a scene. Request
-microphone access beforehand.
+To ring a stopped app, add
+[`@exact/calls`](https://exact.expo.dev/docs/packages#exactcalls). It uses
+`app.launch` and `device.calls-push` to register with PushKit before the first
+window opens. Keep `device.calls` on the transport. Follow the
+[call events example](https://exact.expo.dev/docs/packages#exactcalls) to run
+a transport operation on Answer or Decline while the phone is locked. Call the
+Swift module directly from a Contract action. It must work without a window or
+a user gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
+need a scene. A
+[local call history](https://exact.expo.dev/docs/packages#keep-a-local-call-history)
+can record the event before the first window opens. Account collections cannot
+use `callEvents` on iOS. Canvas apps need a scene. Request microphone access
+beforehand.
 
 To follow CallKit audio activation, import `ExactCalls` and `AVFAudio` in
 the transport's iOS source and conform its `ExactModule` subclass to

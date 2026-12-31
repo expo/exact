@@ -614,7 +614,7 @@ selection_flags! {
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
-        selection_colours: true from !config.uniform && exact_core_link::appkit_selection_colours(plan),
+        selection_colours: true from exact_core_link::appkit_selection_colours(plan),
         system_backgrounds: true from !exact_core_link::appkit_system_colours(plan,false).is_empty(),
         vector_colours: true derived(base.vectors && (base.selection_colours || !exact_vector::appkit_system_colors(plan).is_empty() || !exact_core_link::appkit_system_colours(plan,true).is_empty())),
         vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Appkit)),
@@ -772,6 +772,7 @@ selection_flags! {
         run_symbol: true from exact_core_plan::symbol_runs(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
+        animation_start: true from selection::animation_start(plan),
         timelines: false,
         view_timelines: false => "macViewTimelines",
         scroll_timelines: false,
@@ -1006,6 +1007,11 @@ pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = 
         (selected.archive_plan.reader_selection, "READER_SELECTION"),
         (selected.system_backgrounds, "MAC_SYSTEM_BACKGROUNDS"),
         (selected.vector_colours, "VECTOR_SYSTEM_COLOURS"),
+        (
+            selected.uniform && selected.selection_colours,
+            "UNIFORM_SELECTION",
+        ),
+        (selected.uniform && selected.grouped_rows, "UNIFORM_CARDS"),
         (selected.vector_dashes, "VECTOR_DASHES"),
         (selected.vector_loops, "VECTOR_LOOPS"),
     ]
@@ -1188,6 +1194,7 @@ pub(crate) fn select_with_modules(
     let panes = !matches!(session, Session::Origin | Session::Account);
     let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules, panes);
     s.app_group = config.app_group.clone();
+    s.clock |= s.animation_start;
     if s.fades {
         let (named, view) = exact_apple_tool::build::timelines(plan);
         s.timelines = named || view;
