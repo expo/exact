@@ -11,6 +11,20 @@ package exact.app
 import kotlin.wasm.WasmImport
 import kotlin.wasm.unsafe.Pointer
 
+class PlatformHandles internal constructor(val kind: PlatformKind)
+
+object Platform {
+    suspend fun <R> mainThread(body: (PlatformHandles) -> R): R {
+        @Suppress("UNUSED_EXPRESSION")
+        body
+        throw ExactError(
+            "E_UNSUPPORTED",
+            "A web page has no native window, activity, or view controller handles; " +
+                "use browser APIs or device packages instead.",
+        )
+    }
+}
+
 typealias RawBytes = ByteArray
 
 val RawBytes.byteLength: Int get() = size

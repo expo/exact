@@ -290,6 +290,15 @@ impl<C> Carried<C> {
         false
     }
 
+    /// When an open stream of compiled app code stops holding up `settle`.
+    pub fn next_quiet(&self) -> Option<Instant> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(Running::Libraries(libraries)) = &self.running {
+            return libraries.next_quiet();
+        }
+        None
+    }
+
     /// `awaits` says whether the session still waits for the call that asks its host for something.
     fn heard(&mut self, heard: Heard, awaits: impl FnOnce(&C) -> bool) -> Vec<Delivery<C>> {
         if self.running.is_none() {
@@ -1206,6 +1215,12 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
                         return vec![];
                     }
                     let mut table = faults.lock();
+                    if table.presents.contains(&asked.source) && !state.pressed(asked.ticket) {
+                        // The message of an Android, Linux or browser host.
+                        let why = "Presentation needs a foreground user action";
+                        let refused = CallFailure::new(CallFailureKind::Unavailable, why);
+                        return vec![(capability, Reply::Called(Err(refused)))];
+                    }
                     if table.deliver(Release::Call(&asked.source), asked.ticket, |reply, fixture| {
                         state.test_delivery(asked.ticket, reply, fixture)
                     }) {

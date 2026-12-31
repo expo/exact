@@ -650,6 +650,10 @@ theme
     when palette=vivid: Canvas
   Canvas = light-dark(#fefefe, #010203)
   AccentColor = light-dark(oklch(0.5 0.1 hue), #66aaff)
+  host = -exact-platform-color(ios systemTealColor, web var(--ink), light-dark(#30b0c7, #40c8e0))
+  hosts = #c8102e
+    when palette=vivid: -exact-platform-color(macos systemRedColor, #ff383c80)
+  Field = -exact-platform-color(ios secondarySystemFillColor, light-dark(#e5e5ea, #3a3a3c))
 ";
     let source = r##"component App:
   action more:
@@ -678,7 +682,16 @@ component Pairs:
       box background-color="board" width=20 height=20
       box background-color="ink" width=20 height=20
       box background-color="AccentColor" width=20 height=20
-      canvas surface=board(a=color("board"), b=color("ink"), c=color("AccentColor")) width=20 height=20
+      box background-color="host" width=20 height=20
+      box background-color="hosts" width=20 height=20
+      box background-color="Field" width=20 height=20
+      canvas surface=board(a=color("board"), b=color("ink"), c=color("AccentColor"), d=color("host"), e=color("hosts"), f=color("Field")) width=20 height=20
+      text "Board" color="board"
+      text "Ink" color="ink"
+      text "Accent" color="AccentColor"
+      text "Host" color="host"
+      text "Hosts" color="hosts"
+      text "Field" color="Field"
 "##;
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app.contract");
@@ -729,6 +742,20 @@ component Pairs:
             let boxes: Vec<_> = boxes.collect();
             assert_eq!(drawn[..2].concat(), boxes, "{press} dark={dark}");
             assert_eq!(drawn[2], [boxes[1]], "{press} dark={dark}");
+            let texts = scene.all_reading_order().into_iter().filter_map(|node| {
+                let (ink, _) = scene.row::<exact_scene::TextColour>(node)?;
+                let (_, text) = scene.row::<exact_scene::Text>(node)?;
+                let of = ["Board", "Ink", "Accent", "Host", "Hosts", "Field"]
+                    .iter()
+                    .position(|name| text == name)?;
+                Some((of, [ink.light, ink.dark][usize::from(dark)]))
+            });
+            let texts: Vec<_> = texts.collect();
+            assert_eq!(texts.len(), 12);
+            for (at, (of, ink)) in texts.into_iter().enumerate() {
+                let shown = boxes[at / 6 * 6 + of];
+                assert_eq!(ink, shown, "text {at} {press} dark={dark}");
+            }
             seen.insert(boxes);
         }
     }
@@ -787,4 +814,125 @@ fn motion_answers_only_the_canvas_that_asked() {
         };
         assert_eq!(texts.join(""), expected);
     }
+}
+
+#[test]
+fn model_sends_follow_the_shown_canvas() {
+    use exact_engine_api::Calls;
+    let source = r#"component App:
+  state visible = true
+  mutation shown as shape bool
+  mutation cleared as shape bool
+  action replace:
+    send cleared = unloadModel("world", "stage")
+    send shown = loadModel("world", "stage", "https://example.org/next.model")
+  action load(url: string):
+    send shown = loadModel("world", "stage", url)
+  action clear:
+    send shown = unloadModel("world", "stage")
+  action toggle:
+    visible = !visible
+  view:
+    column:
+      canvas surface=other() width=80 height=48
+      if visible:
+        canvas surface=world() width=80 height=48 testId="game"
+        canvas surface=world() width=40 height=24 testId="second"
+      button "Load" press=load("https://example.org/fox.model") testId="load"
+      button "Clear" press=clear testId="clear"
+      button "Replace" press=replace testId="replace"
+      button "Toggle" press=toggle testId="toggle"
+      text match failure(shown) { case some(why) => why.message, case none => (shown ?? false) ? "full" : "empty" } testId="answer"
+"#;
+    let mut engine = boot_plan(contract::compile(source).unwrap());
+    tap(&mut engine, "load");
+    assert!(engine.take_calls().is_empty());
+    let read = |engine: &mut CoreEngine| {
+        present(engine);
+        let node = node(engine, "answer");
+        let Ok(Answered::Texts(texts)) = engine.sync(Question::Text { node }) else {
+            panic!("missing model answer");
+        };
+        texts.join("")
+    };
+    let game = node(&mut engine, "game");
+    assert_ne!(game, node(&mut engine, "second"));
+    let generation = engine.node_generation(game).unwrap();
+    let load = engine.pop_model_send().unwrap();
+    assert_eq!(engine.model_target(&load), Some((game, generation)));
+    assert_eq!(load.place, "stage");
+    assert_eq!(load.url.as_deref(), Some("https://example.org/fox.model"));
+    assert!(engine.pop_model_send().is_none());
+    assert_eq!(engine.answer_model(load, Ok(true)), Verdict::Accepted);
+    assert_eq!(read(&mut engine), "full");
+
+    tap(&mut engine, "clear");
+    let clear = engine.pop_model_send().unwrap();
+    assert_eq!(engine.model_target(&clear), Some((game, generation)));
+    assert_eq!(clear.place, "stage");
+    assert_eq!(clear.url, None);
+    assert_eq!(engine.answer_model(clear, Ok(false)), Verdict::Accepted);
+    assert_eq!(read(&mut engine), "empty");
+
+    tap(&mut engine, "load");
+    let load = engine.pop_model_send().unwrap();
+    let why = "stage has no free texture layers";
+    assert_eq!(
+        engine.answer_model(load, Err(why.into())),
+        Verdict::Accepted
+    );
+    assert_eq!(read(&mut engine), why);
+
+    tap(&mut engine, "load");
+    let old = engine.pop_model_send().unwrap();
+    assert!(engine.model_target(&old).is_some());
+    tap(&mut engine, "toggle");
+    tap(&mut engine, "toggle");
+    assert_eq!(engine.model_target(&old), None);
+    assert_eq!(engine.answer_model(old, Ok(true)), Verdict::Accepted);
+    assert!(read(&mut engine).contains("canvas `world` closed"));
+
+    tap(&mut engine, "toggle");
+    tap(&mut engine, "load");
+    tap(&mut engine, "toggle");
+    let missing = engine.pop_model_send().unwrap();
+    assert_eq!(engine.model_target(&missing), None);
+    assert_eq!(engine.answer_model(missing, Ok(true)), Verdict::Accepted);
+    assert!(read(&mut engine).contains("world"));
+
+    tap(&mut engine, "load");
+    let superseded = engine.pop_model_send().unwrap();
+    tap(&mut engine, "clear");
+    let clear = engine.pop_model_send().unwrap();
+    assert_eq!(engine.model_target(&superseded), None);
+    assert_eq!(engine.answer_model(clear, Ok(false)), Verdict::Accepted);
+    assert_eq!(
+        engine.answer_model(superseded, Ok(true)),
+        Verdict::Cancelled
+    );
+    assert_eq!(read(&mut engine), "empty");
+
+    tap(&mut engine, "load");
+    let pending = engine.pop_model_send().unwrap();
+    tap(&mut engine, "toggle");
+    assert_eq!(
+        engine.answer_model(pending, Err(why.into())),
+        Verdict::Accepted
+    );
+    let message = read(&mut engine);
+    assert!(
+        message.contains("world") && message.contains(why),
+        "{message}"
+    );
+    tap(&mut engine, "toggle");
+
+    tap(&mut engine, "replace");
+    let clear = engine.pop_model_send().unwrap();
+    let next = engine.pop_model_send().unwrap();
+    assert_eq!(clear.url, None);
+    assert_eq!(next.url.as_deref(), Some("https://example.org/next.model"));
+    assert_eq!(engine.answer_model(next, Ok(true)), Verdict::Accepted);
+    present(&mut engine);
+    assert_eq!(engine.answer_model(clear, Ok(false)), Verdict::Accepted);
+    assert_eq!(read(&mut engine), "full");
 }

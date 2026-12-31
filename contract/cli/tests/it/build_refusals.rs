@@ -634,6 +634,58 @@ echo '{{"Ok":[{esm},"{{}}","{bytes}"]}}'
     }
 }
 
+/// Development and release builds for Linux publish the confined bytecode of `dataActor`, and send
+/// the names that its secrets may not take.
+#[cfg(unix)]
+#[test]
+fn a_linux_build_confines_the_actor_and_reserves_its_secret_names() {
+    use sha2::{Digest, Sha256};
+    let app = App::new();
+    app.write(
+        "app.contract",
+        r#"component App:
+  resource answer = countLetters("abc") as shape number
+  view:
+    text `${answer}`
+"#,
+    );
+    app.write("app.ts", "export {countLetters} from 'lookup'");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.words","name":"Words"},"dataActor":{"scope":"session-reset","sources":["countLetters"]}}"#,
+    );
+    let tools = install_driver(&app);
+    let mut bytes = b"XAC1IBC0\x02\x00ok".to_vec();
+    bytes.extend(Sha256::digest(&bytes));
+    let hex = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    fs::write(
+        tools.join("bin/exact-ts-build"),
+        format!(
+            r#"#!/bin/sh
+case "$(cat)" in
+  *'"actor":true,"actor_native":true'*'"reserved":{{"auth":null,"headers":[]}}'*)
+    echo '{{"Ok":[null,"{{}}","{hex}"]}}' ;;
+  *) echo '{{"Err":{{"code":"contract-ts-admission","message":"not confined"}}}}' ;;
+esac
+"#
+        ),
+    )
+    .unwrap();
+    for flags in [&["--dev"][..], &[]] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args(["build", "app.contract", "--json", "-o", "out.plan"])
+            .args(["--target", "linux"])
+            .args(flags)
+            .env("EXACT_TS_TOOLS_DIR", &tools)
+            .current_dir(&app.0)
+            .output()
+            .unwrap();
+        assert!(diagnostics(&output, 0).is_empty());
+        assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), bytes);
+        fs::remove_file(app.0.join("app.ibc")).unwrap();
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn stateless_fetch_grant_warns_on_check_and_build() {
@@ -959,11 +1011,7 @@ component Scan:
     diagnostics(&build(&reporting), 0);
     let report = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
     contract::check_plan_target(&report, "android", None, &file).unwrap();
-    let errors = contract::check_plan_target(&report, "ios", None, &file).unwrap_err();
-    assert!(
-        errors.iter().any(|e| e.message.contains("settingschange")),
-        "{errors:?}"
-    );
+    contract::check_plan_target(&report, "ios", None, &file).unwrap();
     diagnostics(
         &build(&shared.replace(
             "camera-view facingMode",
@@ -977,11 +1025,11 @@ component Scan:
         "{mac:?}"
     );
     let rated = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
-    for target in ["android", "web"] {
+    for target in ["android", "web", "ios"] {
         contract::check_plan_target(&rated, target, None, &file).unwrap();
     }
-    for target in ["ios", "macos"] {
-        let errors = contract::check_plan_target(&rated, target, None, &file).unwrap_err();
+    {
+        let errors = contract::check_plan_target(&rated, "macos", None, &file).unwrap_err();
         assert!(
             errors.iter().any(|e| e.message.contains("frameRate")),
             "{errors:?}"

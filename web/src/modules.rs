@@ -104,6 +104,8 @@ pub(crate) struct Modules {
     pub(crate) image_decoders: Vec<String>,
     /// The page loads the app's trusted module, which can hold file handlers.
     pub(crate) app_sources: bool,
+    /// The trusted provider was bundled from app.ts.
+    pub(crate) bundled_app_ts: bool,
     pub(crate) file_picker: bool,
     pub(crate) file_input: bool,
     /// An action can share files, and the app has a module to supply them.
@@ -418,6 +420,10 @@ impl Modules {
                     } else if pkg == photos::PACKAGE_ID {
                         select_template(std::str::from_utf8(bytes).unwrap(), "crop", crop)
                             .into_bytes()
+                    } else if pkg == vision::PACKAGE_ID {
+                        let source = std::str::from_utf8(bytes).unwrap();
+                        let source = select_template(source, "cut", calls("cropImage"));
+                        select_template(&source, "resize", calls("resizeImage")).into_bytes()
                     } else if pkg == CLIPBOARD {
                         let (html, link) = (calls(WRITE_HTML), calls(WRITE_URL));
                         let source = std::str::from_utf8(bytes).unwrap();
@@ -529,7 +535,8 @@ impl Modules {
                 }
             }
         } else if trusted && app.join("app.ts").is_file() {
-            let (text, names) = crate::app_data::types::signatures(plan, map)?;
+            let exclude = exact_library_build::sources(app).unwrap_or_default();
+            let (text, names) = crate::app_data::types::signatures_excluding(plan, map, &exclude)?;
             if file_picker || shares_files || shows_file || saves_file || !names.is_empty() {
                 account_named = account;
                 let handlers: Vec<_> = [
@@ -582,6 +589,7 @@ impl Modules {
                 for (name, bytes) in files {
                     assets.insert(format!("exact-app-modules/{name}"), bytes);
                 }
+                modules.bundled_app_ts = true;
                 loaders.insert("app".into(), "exact-app-modules/index.mjs".into());
             }
         }

@@ -12,6 +12,8 @@
     private java.nio.ByteBuffer turn(java.nio.ByteBuffer, long[], java.nio.ByteBuffer[]);
     private void release();
     private void close();
+    private void invokeMainClosure(long, int, java.lang.Object, java.lang.Object, java.lang.Object);
+    private void dropMainClosure(long);
 }
 -keep class ExactAppEntry {
     public <init>(boolean);

@@ -8,7 +8,7 @@ import { decodePng } from '../../tools/browser/png.mjs';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { tool } from '../../tools/browser/paths.mjs';
 import { fixtureReady } from './support/browser.mjs';
-import { once } from './support/differential.mjs';
+import { once, rejectionMessage } from './support/differential.mjs';
 
 import { interestCopies, interestHints, keyboardPress, intrinsicBounds, intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
 import { blurWithoutHints, dialogHints, followingHints, pointerHints, pointerPolicies, shortcutHints } from './support/shortcut-hints.mjs';
@@ -689,7 +689,7 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
 });
 
 test('reused components preserve percentage widths through startup and updates', () => componentPercent(publish, visit));
-symbolTests(publish, visit, build);
+symbolTests(publish, visit, build, suiteBrowser);
 templateImageTests(build, visit, suiteBrowser);
 
 test('a function selects declared SVG artwork on startup and after a press', () => functionIcons(build, visit));
@@ -1155,7 +1155,7 @@ impl Rows {
     });
     await exercise(html);
     const missingBound = once(html, 'keptBounds(row.slice())', 'row');
-    await expect(exercise(missingBound, true)).rejects.toThrow('Received: "64"');
+    expect(await rejectionMessage(exercise(missingBound, true))).toContain('Received: "64"');
   }, 30000);
 
   test(`${mode} typed write work follows the plan with tabs and scrollers`, async () => {

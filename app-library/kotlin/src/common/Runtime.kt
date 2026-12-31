@@ -238,6 +238,7 @@ internal class CallState(val id: Long) {
 internal class OutView(
     val bytes: ByteArray,
     val ownedTable: Boolean,
+    val mainClosure: Boolean = false,
 )
 
 internal class WorkItem(
@@ -250,6 +251,7 @@ internal class WorkItem(
     val tableBytes: ByteArray? = null,
     val answerHandle: Long? = null,
     val keptTable: Kept? = null,
+    val mainClosureId: Long? = null,
     val autoHold: PlatformAutoHold? = null,
 )
 
@@ -620,7 +622,14 @@ internal class Runtime(val shared: SharedState) {
 
     internal fun dropCall(id: Long) {
         val state = calls.remove(id)
-        work.removeAll { it.call == id }
+        val workIter = work.iterator()
+        while (workIter.hasNext()) {
+            val item = workIter.next()
+            if (item.call == id) {
+                item.mainClosureId?.let { cid -> services.removeMainClosure(cid) }
+                workIter.remove()
+            }
+        }
         val stopped = ArrayList<Waiter<Http.Reply>>()
         val iter = replies.entries.iterator()
         while (iter.hasNext()) {
@@ -787,6 +796,8 @@ internal class Runtime(val shared: SharedState) {
                     is Http.Timeout.Milliseconds -> Value.some(Value.Number(t.ms.toDouble()))
                 }
                 item.fields.add(encodedTimeout)
+            } else if (item.mainClosureId != null) {
+                item.fields[3] = Value.Number(viewsOut.size.toDouble())
             } else if (item.tableBytes != null) {
                 item.fields.add(Value.Number(viewsOut.size.toDouble()))
             }
@@ -813,6 +824,8 @@ internal class Runtime(val shared: SharedState) {
                     } else if (item.request != null && item.timeout != null) {
                         item.fields.removeAt(item.fields.lastIndex)
                         item.fields.removeAt(item.fields.lastIndex)
+                    } else if (item.mainClosureId != null) {
+                        item.fields[3] = Value.Number(0.0)
                     } else if (item.tableBytes != null) {
                         item.fields.removeAt(item.fields.lastIndex)
                     }
@@ -826,7 +839,7 @@ internal class Runtime(val shared: SharedState) {
             emittedWork++
             viewBytesTotal += viewLen
             if (item.body != null) {
-                viewsOut.add(OutView(item.body, ownedTable = false))
+                viewsOut.add(OutView(item.body, ownedTable = false, mainClosure = item.mainClosureId != null))
             } else if (item.tableBytes != null) {
                 viewsOut.add(OutView(item.tableBytes, ownedTable = true))
             }
@@ -1073,7 +1086,11 @@ internal class OpenSession(
             Abi.EVENT_SECRET_RESULT,
             Abi.EVENT_FILE_RESULT,
             Abi.EVENT_FILE_CHANGED,
-            Abi.EVENT_BG_RESULT -> runtime.services.hear(kind, fields, views)
+            Abi.EVENT_BG_RESULT,
+            Abi.EVENT_PLATFORM_MAIN_RESULT,
+            Abi.EVENT_PACKAGE_RESULT,
+            Abi.EVENT_PACKAGE_EVENT,
+            Abi.EVENT_STREAM_DEMAND -> runtime.services.hear(kind, fields, views)
             else -> false
         }
     }

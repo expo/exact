@@ -31,7 +31,7 @@ impl CalleeCapture {
 #[derive(Debug, PartialEq)]
 pub(crate) struct StructuredDerive {
     pub(crate) params: Box<str>,
-    pub(crate) joined_frames: bool,
+    pub(crate) guard: Box<str>,
     pub(crate) owned: bool,
     pub(crate) direct: bool,
     pub(crate) unsettled: bool,
@@ -250,9 +250,6 @@ impl StructuredDerive {
             len += 1 + self.params.len();
         }
         len += "){".len();
-        if self.joined_frames {
-            len += "const v=items[0];".len();
-        }
         if self.direct {
             len += "const $input=".len()
                 + instantiated_len(&self.body_template, &self.callees, &self.route_slots, None)
@@ -262,7 +259,7 @@ impl StructuredDerive {
             let sl = digits_len(self.route_slots[pos]);
             len += "const s".len() + sl + "=routeLocal(".len() + sl + ",k).value;".len();
         }
-        len += return_prefix(self.list_steps, self.unsettled).len();
+        len += self.guard.len() + return_prefix(self.list_steps, self.unsettled).len();
         len += "derived('d|".len()
             + id_len
             + key_end(self.owned).len()
@@ -293,9 +290,6 @@ impl StructuredDerive {
         use std::fmt::Write;
         let comma = if self.params.is_empty() { "" } else { "," };
         let _ = write!(out, "function d{id}(k{comma}{}){{", self.params);
-        if self.joined_frames {
-            out.push_str("const v=items[0];");
-        }
         if self.direct {
             out.push_str("const $input=");
             write_instantiated(
@@ -311,6 +305,7 @@ impl StructuredDerive {
             let s = self.route_slots[pos];
             let _ = write!(out, "const s{s}=routeLocal({s},k).value;");
         }
+        out.push_str(&self.guard);
         out.push_str(return_prefix(self.list_steps, self.unsettled));
         let _ = write!(out, "derived('d|{id}{}", key_end(self.owned));
         write_instantiated(
@@ -371,9 +366,6 @@ impl StructuredDerive {
             params_len += 3 + digits_len(i);
         }
         let mut len = "function ".len() + name_len + 1 + params_len + "){".len();
-        if self.joined_frames {
-            len += "const v=items[0];".len();
-        }
         if self.direct {
             len += "const $input=".len()
                 + instantiated_len(
@@ -388,7 +380,7 @@ impl StructuredDerive {
             let pl = digits_len(pos);
             len += "const $r".len() + pl + "=routeLocal($s".len() + pl + ",k).value;".len();
         }
-        len += return_prefix(self.list_steps, self.unsettled).len();
+        len += self.guard.len() + return_prefix(self.list_steps, self.unsettled).len();
         len += "derived('d|'+$id+'".len()
             + key_end(self.owned).len()
             + instantiated_len(
@@ -450,9 +442,6 @@ impl StructuredDerive {
             let _ = write!(out, ",$s{i}");
         }
         out.push_str("){");
-        if self.joined_frames {
-            out.push_str("const v=items[0];");
-        }
         if self.direct {
             out.push_str("const $input=");
             write_instantiated(
@@ -467,6 +456,7 @@ impl StructuredDerive {
         for &pos in self.route_slot_decls.iter() {
             let _ = write!(out, "const $r{pos}=routeLocal($s{pos},k).value;");
         }
+        out.push_str(&self.guard);
         out.push_str(return_prefix(self.list_steps, self.unsettled));
         out.push_str("derived('d|'+$id+'");
         out.push_str(key_end(self.owned));
@@ -828,8 +818,8 @@ fn emit_definitions_filtered(plan: &Plan, live: Option<&BTreeSet<u32>>) -> Strin
         predicted_len += len;
         if let DeriveEntry::Structured(t) = entry {
             let key = (
-                &t.params,
-                (t.joined_frames, t.owned),
+                (&t.params, &t.guard),
+                t.owned,
                 t.direct,
                 t.unsettled,
                 t.list_steps,

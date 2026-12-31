@@ -7,6 +7,16 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
   // Delivery can replace the worker off main. Never lend its pointer across the lock.
   private let lock = NSLock()
   private var worker: AppWorker?
+  private var app: (@MainActor () -> UnsafeMutableRawPointer?)?
+
+  // Delivery may replace a registered carrier before the screen attaches it.
+  private var replaced = false
+
+  func useWindowPlan(_ current: @escaping @MainActor () -> UnsafeMutableRawPointer?) {
+    lock.withLock {
+      if !replaced { app = current }
+    }
+  }
   private weak var owner: SessionView?
 
   var servicesPresenter: AnyObject? { owner }
@@ -53,7 +63,25 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
   }
 
   @MainActor func pump(_ session: UnsafeMutableRawPointer) -> Bool {
-    withWorker(start: true) { exact_mac_calls_pump($0.raw, session) } ?? false
+    withWorker(start: true) { worker in
+      let ok = exact_mac_calls_pump(worker.raw, session)
+      if ok {
+        worker.scheduleStreamFrame { [weak self] in
+          guard let self, let owner = self.owner, Self.attached(to: owner) === self,
+            let session = owner.session
+          else { return false }
+          let outcome = self.withWorker(start: false) { w -> (Bool, Bool) in
+            let flushed = pumpLibraryStreamFrame(w.raw, session)
+            return (flushed, flushed && hasPendingLibraryLatestStream(w.raw))
+          }
+          guard let (flushed, more) = outcome, flushed else { return false }
+          owner.take()
+          return more
+            || (self.withWorker(start: false) { hasPendingLibraryLatestStream($0.raw) } ?? false)
+        }
+      }
+      return ok
+    } ?? false
   }
 
   // After a reload a prompt can be the first use. Its completion must never start a worker.
@@ -61,7 +89,7 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
     lock.withLock {
       if start, worker == nil, let source {
         worker = source.plan.withUnsafeBytes {
-          AppWorker(owner: self, plan: $0.bindMemory(to: UInt8.self), ibc: source.ibc)
+          AppWorker(owner: self, app: app?(), plan: $0.bindMemory(to: UInt8.self), ibc: source.ibc)
         }
       }
       return worker.flatMap(body)
@@ -80,6 +108,8 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
       lock.withLock {
         retired = worker
         worker = nil
+        replaced = true
+        app = nil
         source = next
       }
       if let raw { exact_ibex_carrier_free(raw) }

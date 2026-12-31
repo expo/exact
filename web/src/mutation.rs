@@ -190,6 +190,10 @@ pub(crate) fn script(
         "document.currentScript?.remove();"
     } else {
         js.push_str(ROOT);
+        if census.shell_entry.is_some() {
+            // Capture the address before removing this script. The import runs later.
+            js.push_str(r"const $appEntry=document.currentScript.dataset.exactModule;if(!/^\/exact-app-modules\/[a-f0-9]{12}\/index\.m?js$/.test($appEntry))throw Error('Invalid app module');");
+        }
         "document.currentScript.remove();"
     };
     if cold || census.split_regions {
@@ -389,13 +393,39 @@ pub(crate) fn script(
     }
     let mut early_equality = js[initial..].contains("equal(");
     use std::fmt::Write;
-    for pre in ["const read=()=>[", "],restore=v=>{["] {
-        js.push_str(pre);
-        for s in 0..reached.len() {
-            let _ = write!(js, "{}s{s}", if s > 0 { "," } else { "" });
-        }
+    js.push_str("const read=()=>[");
+    let start = js.len();
+    for i in 0..reached.len() {
+        let _ = write!(js, "{}s{i}", if i > 0 { "," } else { "" });
     }
-    js.push_str("]=v}");
+    let values = start..js.len();
+    // Row defaults never change. Only session slots need setters for edits
+    // and rollback. Pages with mutations already stage their writes together.
+    let session = || {
+        reached
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| plan.slots[**id as usize].owner.is_none())
+    };
+    let sparse = instances
+        && !cold
+        && plan.mutations.is_empty()
+        && plan.direct_local_defaults()
+        && session().count() * 4 <= reached.len();
+    if sparse {
+        js.push_str("],$setSlot=[");
+        let mut next = 0;
+        for (i, _) in session() {
+            js.extend(std::iter::repeat_n(',', i - next));
+            let _ = write!(js, "v=>s{i}=v,");
+            next = i + 1;
+        }
+        js.push_str("],restore=v=>$setSlot.forEach((set,i)=>set(v[i]))");
+    } else {
+        js.push_str("],restore=v=>{[");
+        js.extend_from_within(values);
+        js.push_str("]=v}");
+    }
     if !plan.mutations.is_empty() {
         js.push_str(",writes=[");
         for (i, id) in reached.iter().enumerate() {
@@ -425,7 +455,11 @@ pub(crate) fn script(
         js.push_str(&helpers);
     }
     let write_start = js.len();
-    js.push_str(crate::tx_opt::apply_write(plan, development));
+    js.push_str(if sparse {
+        "function applyWrite(i,v){$setSlot[i](v);}"
+    } else {
+        crate::tx_opt::apply_write(plan, development)
+    });
     let write_span = write_start..js.len();
     let direct = routed && !launch && crate::routes::requests::scalar_reads(plan);
     reply_source |= crate::tx_opt::emit_source_tables(
@@ -488,6 +522,9 @@ pub(crate) fn script(
     let adopt_windows = page.window_baked || continued;
     let component_keys = !census.emitted_component_defs.is_empty();
     census.emitted_component_defs.clear();
+    if crate::shapes::shares_literals(plan) {
+        census.view_functions.share_reads();
+    }
     let view_functions = census.view_functions.take();
     let mut view = view?;
     let direct_ranges = plan.facts.range_selection.get()
@@ -623,7 +660,7 @@ pub(crate) fn script(
             plan.facts
                 .drawings
                 .enabled()
-                .then(|| crate::drawing::runtime(&plan.facts.drawings))
+                .then(|| crate::drawing::runtime(plan))
                 .as_deref()
                 .map(|runtime| (runtime, crate::viewport_list::enabled(plan))),
         )?;
@@ -712,7 +749,7 @@ pub(crate) fn script(
         String::new()
     } else if variable_address {
         let body = optional(!adopt_site.is_empty(), || {
-            let flatten = pick(viewport_lists, "rows=viewportFlatten(rows);");
+            let flatten = pick(viewport_lists, "rows=rowLeaves(rows);");
             format!("{flatten}const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));for(const row of rows){{const node=old.get(row.key);if(!node)continue;{adopt_site}if(row.children{descend})adopt(node,row.children);}}")
         });
         format!("function adopt(parent,rows){{{body}}}")
@@ -818,12 +855,12 @@ pub(crate) fn script(
         && (!delivery || plan.resource_pages.is_empty())
     {
         if flat && f.binding_graph.get() {
-            // Surface replies decode fresh arrays. Share each comparison across
+            // Surface records and replies decode fresh arrays. Share each comparison across
             // retained rows without keeping either immutable input alive.
             js.push_script(&crate::control_emission::select_template(
                 include_str!("cache-lists.js"),
                 "lists",
-                f.worlds.reads_records() && crate::bindings::compares_surface_lists(plan),
+                crate::bindings::compares_lists(plan),
             ));
         } else {
             js.push_str(crate::bindings::EQUALITY);
@@ -975,7 +1012,7 @@ pub(crate) fn script(
                 let guard = crate::tx_patch::repeated_key_guard(plan);
                 (guard, crate::tx_patch::frame_step(plan))
             }),
-            plan.facts.live_rows.borrow().has_artwork(),
+            (plan.facts.live_rows.borrow().has_artwork(), offsets),
             plan.facts.fixed_buttons.get(),
             row_hooks.mount,
             row_hooks.placement(),
@@ -1218,7 +1255,11 @@ pub(crate) fn script(
     } else {
         activation.push_str("const view=");
         let start = activation.len();
-        let _ = write!(activation, "()=>{view};");
+        if crate::expr::Helper::SlotGroup.needed(plan) {
+            let _ = write!(activation, "()=>$withSlots(()=>{view});");
+        } else {
+            let _ = write!(activation, "()=>{view};");
+        }
         page.activation_view = Some(start..activation.len() - 1);
     }
     if census.split_regions {

@@ -427,7 +427,7 @@ fn prepare_inner(
         grouped::PointerChecks::default()
     };
     let mut pointer_local_insets = projection::styles::reads_local_inset(&census.pointer.css);
-    resource::sources::omit_unread_viewport(&mut compiled);
+    resource::sources::omit_unread_viewport(&mut compiled, &mut expansions);
     census.row_markup = None;
     let readers_plan = plan::Plan::new(&compiled);
     // A later action can select an inset expression absent from the opening markup.
@@ -924,8 +924,8 @@ fn prepare_inner(
         "select routes",
         || json!({"nodes":plan.nodes.len(),"routes":routes.len()}),
     );
-    let all_tabs = tab_keys::select(&plan);
-    plan.facts.tab_keys.clone_from(&all_tabs);
+    bindings::select_graph(&plan);
+    plan.facts.tab_keys = tab_keys::select(&plan);
     let client_shell = plan.facts.route_options.client_shell;
     // A page can have only one import map, and server-driven views need it for their modules.
     // Their document policy also excludes the blob modules of a split.
@@ -949,7 +949,7 @@ fn prepare_inner(
     let literal_regions = supports_regions
         && routed
         && matches!(cold_entries, ColdEntries::Automatic)
-        && regions::literal::admitted(&plan, &routes, census, &all_tabs);
+        && regions::literal::admitted(&plan, &routes, census, &plan.facts.tab_keys);
     let request_regions = supports_regions
         && match cold_entries {
             ColdEntries::Automatic => regions::eligible(&plan) && regions::can_defer(&plan),
@@ -983,6 +983,9 @@ fn prepare_inner(
         && !(options.development || census.split_regions || tx_split || census.edit_only)
         && matches!(cold_entries, ColdEntries::Automatic)
         && regions::data_split::admitted(&plan, &routes, map);
+    if cache_session && !census.data_regions && census.modules.app_sources {
+        census.shell_entry = census.modules.loaders.get("app").cloned();
+    }
     let publishes = standalone && !options.development && !census.edit_only;
     let release = publishes && !client_shell;
     // A required route waives the weight only where nothing splits, so no app changes splitter.
@@ -1032,7 +1035,7 @@ fn prepare_inner(
         app,
         routes: &routes,
         shells: &shells,
-        all_tabs: &all_tabs,
+        all_tabs: &plan.facts.tab_keys,
         control_mode_css: &control_mode_css,
         viewport_meta: &viewport_meta,
         preview_head: &preview_head,
@@ -1139,7 +1142,7 @@ fn prepare_inner(
         cache.clear_entries();
     }
     if cache_session && census.shell_codec.is_none() {
-        output::cache_session(&mut files, &activations);
+        output::cache_session(&mut files, &activations, census.shell_entry.as_deref());
     }
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(input_error("Restore the route table"))?;
@@ -1153,7 +1156,7 @@ fn prepare_inner(
         &region_scripts,
         &tx_docs,
         &activations,
-        &all_tabs,
+        &plan.facts.tab_keys,
         &mut tabs_by_document,
         &mut document_files,
         &mut files,

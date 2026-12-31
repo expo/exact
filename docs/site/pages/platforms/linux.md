@@ -44,6 +44,8 @@ The `linux` profile keeps the presenters small, and compiles for speed what a pa
 
 `exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one. Apps that use optional Linux capabilities such as collections or accounts need the matching Cargo features from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml).
 
+An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself.
+
 An app with [translations](../contract.md#translated-text), `exactTime()` or a countdown needs these two presenters.
 
 ```sh
@@ -132,7 +134,7 @@ component App:
 - `playbackRate` goes from 0.25 to 4, and the sound keeps its pitch. `poster` takes what the `src` of an `image` takes, except a `symbol:`.
 - `exact check linux` refuses `ratechange` and every `controls` value except the literal `false`. Put Play, Pause and the speed on buttons that change `paused` and `playbackRate`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
-- An app with live activities, signed updates, server regions, a game or `"renderer": "uniform"` plays no video.
+- An app with a game, a drawing of its own Rust or `"renderer": "uniform"` plays no video.
 
 The app needs presenters with the `videos` feature, which need the development files of GStreamer. Install the core presenters again with it:
 
@@ -141,7 +143,7 @@ sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,videos,wayland-desktop --bins
 ```
 
-For an app with [a collection](../data.md), add `origin` to the features, and for one with an account add `account`. This app keeps a row for each wave, and the video plays on while the row is saved:
+For an app with [a collection](../data.md), add `origin` to the features, and for one with an account add `account`. For an app with live activities add `activities`, or `activity-queries` if it also has queries in Rust. For one with server regions add `region-provider`. An app with [signed updates](#signed-updates) opens in the update presenter, which needs `videos` too. This app keeps a row for each wave, and the video plays on while the row is saved:
 
 ```contract
 type Move = { id: string, name: string }
@@ -280,6 +282,59 @@ cargo install --locked --profile linux --path host/linux --features local,sends,
 For an app with a collection, add `origin` to the features, and for one with an account add `account`. For an app with [live Rust queries](../rust-data.md#live-queries), install `exact-linux-query-commands` with it. An app with Rust packages needs no other presenter, because `exact build` compiles its window and links the item.
 
 It adds about 85 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
+
+## Open at login
+
+Run `exact module install login-item` in the app directory. This app offers the setting in the menu of its panel icon:
+
+```contract
+use loginItem, setLoginItem, openLoginItemSettings, LoginItem from "@exact/login-item"
+
+component App:
+  resource login = loginItem() as shape LoginItem
+  mutation saved as shape LoginItem
+  mutation opened as shape bool
+  action show:
+    focus()
+  action toggle:
+    send saved = setLoginItem(enabled=!login.enabled)
+  action settings:
+    send opened = openLoginItemSettings()
+  view:
+    column:
+      button -exact-menu="status" aria-label="Utility" title="Utility is running" popovertarget="tools" press=show:
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        if current(login):
+          button press=toggle popovertarget="tools" popovertargetaction="hide" aria-checked=login.enabled:
+            text "Open at login"
+      if current(login) && login.launchedAtLogin:
+        text "Started with your session"
+      if failed(saved):
+        button "Startup settings" press=settings
+```
+
+`setLoginItem` needs a press, in the window or in the menu of the icon. It writes `autostart/<app id>.desktop` in `$XDG_CONFIG_HOME`, which is `.config` in the home folder by default. This [XDG Autostart](https://specifications.freedesktop.org/autostart-spec/latest/) entry starts the executable that is running. `login.enabled` follows the file, so it also changes when the person turns the app off in the desktop's settings.
+
+- `login.launchedAtLogin` stays true for as long as an app that the login started runs.
+- After the app is removed, the desktop skips its entry. If you move the executable, turn the setting on again.
+- If another copy of the app with the same id opens at login, the stream and `setLoginItem` fail. Turn the setting off in that copy first.
+- `openLoginItemSettings()` opens the list of startup apps on GNOME, KDE Plasma, Cinnamon, MATE and Xfce. It fails if the desktop has no such program, for example on a GNOME without Tweaks.
+- In a Flatpak, `setLoginItem` asks the [Background portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Background.html). It fails if the portal refuses. The sandbox hides the desktop's own settings, so `login.enabled` then shows what the app set last.
+
+At login, an app with an [icon in the panel](#put-an-icon-in-the-panel) starts without its window. A click on the icon opens it if `press` calls `focus()`, as in the example, and so does opening the app again. Until then, state and timers go on, and `exactPage()` reads `visibilityState` as `"hidden"`. The window opens by itself in two cases:
+
+- The first frame has no icon. Do not put the button in an `if` that waits for data.
+- No panel shows the icon within 10 seconds, for example on a GNOME without the extension.
+
+An app without an icon opens its window at login.
+
+An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, call `openWindow`, show remote images, or use native views and modules other than these:
+
+- With a collection that stays on the device, the clipboard and reminders. The app cannot send network requests.
+- With a collection that belongs to an account, the clipboard without `readImage`. The app can send only the `GET` request that reads the profile of the signed-in person, and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
+
+If the collection belongs to an account, the sign-in screen opens at login for a person who is signed out, unless that screen has an icon too.
 
 ## Show a sidebar
 
@@ -619,8 +674,42 @@ In `live` mode, the app can check for an update with `deliveryCheck()` and switc
 
 To carry state across live updates, map each transferable root `state` name to a unique, nonblank ID of at most 128 UTF-8 bytes, such as `"slots": { "filter": "filter.v1" }`. Keep the ID stable while the value has the same meaning.
 
+To play [a video](#play-a-video), install the update presenter with `videos` as well:
+
+```sh
+cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network,orientation,videos
+```
+
+This app plays a clip and then offers the update that it has found:
+
+```contract
+type Release = { staged: bool }
+
+component App:
+  resource release = exactDelivery() as shape Release
+  state watched = false
+  action finish:
+    watched = true
+    deliveryCheck()
+  action again:
+    fastSeek("tour", 0)
+  action update:
+    deliveryActivate()
+  view:
+    column gap=12:
+      video "assets/tour.mp4" id="tour" autoplay=true muted=true ended=finish width=320 height=180
+      if watched:
+        button "Watch again" press=again
+      if release.staged:
+        button "Update now" press=update
+```
+
+Use live mode with `"slots": { "watched": "tour.watched.v1" }`. After the update the videos of the page start from the beginning.
+
+An update brings no video files. It can play each clip that the installed app has, and any `https` address. If an update names a clip that is not installed, the app keeps its release and [`exactDelivery()`](../../../@main/modules/BUILTINS.md#read-the-apps-release) reports `incompatible`. To add or change a clip, install a new build, and give a changed clip a new name so that no update expects the old one. In live mode a video has no `poster`, as the page has no pictures.
+
 An update brings no font files. A live update can use the installed [`font` declarations](../styles.md#bundled-fonts) in other lists of families, and its text has them as soon as it shows. To add a font file, install a new build. A drawing app with other fonts or lists of families shows them at its next start.
 
-Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()`, `setScheme(scheme)` and `setMode(axis, value)`. A live update keeps the scheme, and each [mode](../forma.md) that the new release still declares. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
+Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()`, `setScheme(scheme)`, `setMode(axis, value)` and `fastSeek(id, second)`. A live update keeps the scheme, and each [mode](../forma.md) that the new release still declares. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
 
 Run `exact check linux` on any computer. On Linux x86-64 with GTK 4, inspect the plan with `exact build linux --release --plan --json`, then run `exact build linux --release`. Save the build's copy of `delivery.json` for [checking and staging updates](../../../@main/toolchain/guides/app.md#check-one-pair-of-updates). It identifies the installed presenter and embedded app.

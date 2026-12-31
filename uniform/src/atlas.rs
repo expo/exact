@@ -44,6 +44,7 @@ thread_local! {
 /// Lets go of the letters that this thread keeps for its next page.
 pub fn forget_letters() {
     DRAWN.take();
+    crate::runs::forget();
 }
 
 /// What is drawn once as a mask that its colour is shown through, or as four rows of colours.
@@ -65,7 +66,11 @@ impl MaskKey {
             Item::Gradient(index) => Some(Self::Ramp(page.gradients[*index as usize].ramp.clone())),
             Item::Shadow(index) => Some(Self::Blurred(page.shadows[*index as usize].mask)),
             // The last two have any number.
-            Item::Quad(_) | Item::Image(_) | Item::Border(_) | Item::Shade(_) => None,
+            Item::Quad(_)
+            | Item::Image(_)
+            | Item::Border(_)
+            | Item::Shade(_)
+            | Item::Letters(_) => None,
         }
     }
 
@@ -92,6 +97,12 @@ pub(crate) struct Place {
 }
 
 impl Place {
+    /// Whether the other one is on the same shelf and begins where this one ends.
+    pub fn is_beside(&self, right: &Self) -> bool {
+        let end = [self.at[0] + self.size[0], self.at[1]];
+        self.texture == right.texture && end == right.at
+    }
+
     /// As the shader takes it.
     pub fn word(self) -> u32 {
         self.at[0] | self.at[1] << 16
@@ -122,6 +133,7 @@ pub(crate) struct Atlas {
     most: usize,
     /// Every mask drawn.
     pub masks: QuickMap<MaskKey, Held>,
+    letters: QuickMap<GlyphKey, Held>,
 }
 
 impl Atlas {
@@ -131,6 +143,7 @@ impl Atlas {
             shelves: vec![vec![]],
             most: 1,
             masks: QuickMap::default(),
+            letters: QuickMap::default(),
         }
     }
 
@@ -154,6 +167,17 @@ impl Atlas {
     /// How many textures it has.
     pub fn textures(&self) -> usize {
         self.shelves.len()
+    }
+
+    /// As [`Self::hold`].
+    #[inline(always)]
+    pub fn letter(&mut self, key: &GlyphKey, new: &mut Vec<(Place, Mask)>) -> Option<Held> {
+        if let Some(held) = self.letters.get(key) {
+            return Some(*held);
+        }
+        let held = self.hold(MaskKey::Glyph(*key), new)?;
+        self.letters.insert(*key, held);
+        Some(held)
     }
 
     /// Has a mask, and gives `new` one that was not here yet. None when it does not fit, and the atlas is

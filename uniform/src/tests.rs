@@ -26,7 +26,7 @@ use exact_layout::{
 };
 use exact_painted::{Clip, Clipper, Decor, Drawing, Faded, Figure};
 use exact_scene::{
-    Paint, Role, TextColour,
+    Paint, Role,
     exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
 };
 use exact_uniform_text::{BundledShaper, Face, GlyphKey};
@@ -47,6 +47,7 @@ pub(crate) fn boxed(paint: Paint) -> Drawing {
         font: None,
         heading: None,
         colour: None,
+        roles: Default::default(),
         figure: None,
         drawn_by_role: None,
         unread: None,
@@ -183,7 +184,7 @@ fn a_text_is_in_its_own_colour_or_in_its_schemes() {
     assert_eq!(text(Scheme::Light), [0, 0, 0, 255]);
     assert_eq!(text(Scheme::Dark), [255; 4]);
     let mut text = written("I", &FontStyle::default());
-    text.colour = Some(TextColour::new(7, 0x112233ff, 0x445566ff));
+    text.colour = Some([0x112233ff, 0x445566ff]);
     assert_eq!(
         glyphs(text.clone(), Scheme::Dark, 1.)[0].colour,
         [0x44, 0x55, 0x66, 0xff]
@@ -284,6 +285,20 @@ fn borders_wider_than_the_box_leave_no_hole() {
     assert_eq!(hole.edges[3] - hole.edges[1], 0.);
 }
 
+/// It has none on the page while a navigation bar shows it.
+#[test]
+fn a_text_without_lines_is_refused_only_where_it_has_a_place() {
+    let refused = |size| {
+        let mut title = boxed(Paint::default());
+        title.text = Some("Title".into());
+        (title.rectangle.2, title.rectangle.3) = size;
+        let (pictures, vectors) = (Pictures::default(), Vectors::default());
+        lower(&[title], &[], &pictures, &vectors, Scheme::Light, 1.).is_err()
+    };
+    assert!(refused((40., 20.)));
+    assert!(!refused((0., 0.)));
+}
+
 #[test]
 fn seeded_undrawn_parts_are_refused_by_name() {
     let refused = |change: &dyn Fn(&mut Drawing), part: &str| {
@@ -340,8 +355,6 @@ fn seeded_undrawn_parts_are_refused_by_name() {
             d.figure = Some(Box::new(Figure::Picture(picture)));
         }
     };
-    refused(&shows(|p| p.kind = 2), "a symbol");
-    refused(&shows(|p| p.extend = 1), "beyond its box");
     refused(&shows(|p| p.fit = 6), "unknown way");
 }
 
@@ -464,6 +477,47 @@ fn list(count: usize) -> Page {
         1.,
     )
     .unwrap()
+}
+
+#[test]
+fn what_cuts_a_round_box_itself_has_square_corners() {
+    let round = Paint {
+        top_left_x: 8.,
+        top_left_y: 8.,
+        ..filled()
+    };
+    let page = |within| {
+        let inner = Drawing {
+            node: 6,
+            within: Some(5),
+            ..boxed(filled())
+        };
+        let around = Drawing {
+            node: 5,
+            within,
+            ..boxed(round)
+        };
+        let clipper = Clipper {
+            node: 5,
+            within: None,
+            clip: (2.4, 2.4, 20., 20.),
+            content: None,
+        };
+        let (pictures, vectors) = (Pictures::default(), Vectors::default());
+        lower(
+            &[around, inner],
+            &[clipper],
+            &pictures,
+            &vectors,
+            Scheme::Light,
+            1.,
+        )
+        .unwrap()
+    };
+    assert_ne!(page(None).groups[1].corners, Corners::default());
+    let cut = page(Some(5));
+    assert_eq!(cut.groups[1].corners, Corners::default());
+    assert_eq!(cut.groups[1].clip, [2., 2., 22., 22.]);
 }
 
 fn count(frame: &Frame, what: impl Fn(&Command) -> bool) -> usize {
@@ -847,7 +901,7 @@ fn a_page_with_no_new_glyph_draws_and_uploads_none() {
     let mut host = Host::new();
     let first = host.show(&page(text("one two one two", &style)), 0);
     let kept = host.renderer.atlas.masks.len();
-    assert!((5..=kept).contains(&uploads(&first)));
+    assert!(kept >= 5 && uploads(&first) > 0);
     assert_eq!(uploads(&host.draw(0)), 0);
     let later = host.show(&page(text("one two one", &style)), 0);
     assert_eq!(
@@ -859,6 +913,37 @@ fn a_page_with_no_new_glyph_draws_and_uploads_none() {
     more.extend(text("x", &style));
     host.renderer.show(&page(more)).unwrap();
     assert_eq!(uploads(&host.show(&page(text("x", &style)), 0)), 1);
+}
+
+#[test]
+fn new_masks_side_by_side_are_one_write() {
+    let mut host = Host::new();
+    let mut texels = vec![0; 1024 * 1024];
+    for (letters, most) in [("The quick brown fox", 4), ("jumps over the lazy dog", 5)] {
+        let frame = host.show(&page(text(letters, &FontStyle::default())), 0);
+        assert!((1..=most).contains(&uploads(&frame)));
+        let side = host.renderer.atlas.side;
+        for command in &frame.commands {
+            let Command::WriteTexture(_, Rect { x, y, width, .. }, bytes, pitch, _) = command
+            else {
+                continue;
+            };
+            assert_eq!(width, pitch);
+            let written = &frame.bytes[bytes.offset as usize..][..bytes.length as usize];
+            for (row, line) in (*y..).zip(written.chunks(*width as usize)) {
+                texels[(row * side + x) as usize..][..line.len()].copy_from_slice(line);
+            }
+        }
+        for (key, held) in &host.renderer.atlas.masks {
+            let (Some(mask), Some(place)) = (key.rasterize(), held.place) else {
+                continue;
+            };
+            for (row, line) in (place.at[1]..).zip(mask.coverage.chunks(mask.width as usize)) {
+                let at = (row * side + place.at[0]) as usize;
+                assert_eq!(&texels[at..at + line.len()], line);
+            }
+        }
+    }
 }
 
 #[test]
@@ -1132,7 +1217,8 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
             scale: 1.,
             by: [0.; 2],
             looks: &[],
-            role: &|_| None,
+            lines: &[],
+            colours: Colours::default(),
         },
     );
     assert_eq!((page.items.len(), page.fades.len()), (1, 0));

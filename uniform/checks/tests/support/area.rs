@@ -220,6 +220,7 @@ impl Seen<'_> {
                 };
                 self.mask(mask, *origin, *group, size)
             }
+            Item::Letters(_) => unreachable!("`lower` gives each letter by itself"),
             Item::Shade(index) => {
                 let shade = &self.page.shades[*index as usize];
                 let from = |mask| Mask {
@@ -237,9 +238,13 @@ impl Seen<'_> {
 
     /// The colour that a picture adds to each pixel it reaches.
     fn picture(&self, image: &Image, size: [u32; 2]) -> Inks {
-        let raster = image
-            .key
-            .resample(&self.pictures[image.key.picture as usize]);
+        let mut washes = self.page.washes.iter();
+        let raster = match washes.find(|wash| wash.key == image.key) {
+            Some(wash) => wash.pixels(),
+            None => image
+                .key
+                .resample(&self.pictures[image.key.picture as usize]),
+        };
         let texel = |x: u32, y: u32| {
             let at = (y * image.key.size[0] + x) as usize;
             let Some([red, green, blue, alpha]) = image.tint else {
@@ -297,6 +302,7 @@ impl Seen<'_> {
             Item::Quad(index) => self.page.quads[*index as usize].colour,
             Item::Glyph(glyph) => glyph.colour,
             Item::Outlined(outlined) => outlined.colour,
+            Item::Letters(_) => unreachable!("`lower` gives each letter by itself"),
             Item::Shadow(index) => self.page.shadows[*index as usize].colour,
             Item::Border(index) => {
                 let border = self.border(&self.page.borders[*index as usize], size);

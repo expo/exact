@@ -223,6 +223,16 @@ A bare number in `line-height` is a multiple that each element applies to its ow
 
 A number suits text of several sizes.
 
+On iOS and macOS, use `line-height="-exact-tight"` or `line-height="-exact-loose"` to let a system text style choose the distance between baselines. The first baseline stays in place. The adjustment follows the text size and applies to selectable text too. A font without the requested adjustment keeps its normal spacing. In a widget, omit `line-height` or use a multiple such as `1.5`.
+
+```contract
+component App:
+  view:
+    column width="9rem" gap=12:
+      text "A short note below the photo." font="-exact-footnote" line-height="-exact-tight"
+      text "The train runs every half hour on weekdays." font="-exact-body" line-height="-exact-loose" user-select="text"
+```
+
 On iOS, macOS and Android, and in a `text` outside a button on Windows, `line-height="-exact-gap(4px)"` puts room between lines and leaves each line the height that its text style or font gives.
 
 ```contract
@@ -285,7 +295,8 @@ The action runs once when the text mounts and then each time the answer changes,
 - Put the event on the whole paragraph. An inline run cannot report it.
 - On iOS and macOS, a single line that fits with `-exact-allows-tightening` reports `false`, even when the letters move closer together. It reports `true` when an ellipsis replaces letters.
 - Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off. For a button on the same line, [show the first version that fits](#show-the-first-version-that-fits).
-- Linux and Windows do not report it, and `exact check` refuses it there. Offer the full text always, or in a component for those hosts.
+- Each mounted row of a virtualized list reports for itself, each time it comes into the list and when its answer changes.
+- The web, iOS, macOS, Android, Linux and Windows report it. An iOS app that uses a collection, draws a canvas or declares a game world does not, and `exact check ios` says so.
 
 In a hostless test, widths and line breaks are those of the test's own font, not of a device.
 
@@ -426,7 +437,7 @@ The web and iOS draw both shadows. Android draws one `text-shadow` on a standalo
 
 If the Android label uses a colour role such as `AccentColor`, an omitted shadow colour gives black in the light scheme and white in the dark scheme. Set the shadow colour explicitly to choose another colour.
 
-On macOS, put a `box-shadow` on a box instead. On Linux, Windows and in a terminal, set the text on a contrasting `background-color`.
+On macOS, put a `box-shadow` on a box instead. Windows draws both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In other Windows apps, on Linux and in a terminal, set the text on a contrasting `background-color`.
 
 iOS draws one of these shadows for each element:
 
@@ -437,7 +448,7 @@ iOS draws one of these shadows for each element:
 
 ### Blur a picture
 
-Put `filter="blur(16px)"` on an `image` to blur it. This works on the web, iOS and Android. Here a button switches between the blurred picture and the sharp one:
+Put `filter="blur(16px)"` on an `image` to blur it. This works on the web, iOS, Android, and Windows with the [uniform renderer](platforms/windows.md#before-you-ship). Here a button switches between the blurred picture and the sharp one:
 
 ```contract
 component App:
@@ -450,13 +461,13 @@ component App:
       button (clear ? "Blur" : "Show") press=toggle
 ```
 
-- Write each value out, as above. `exact check` refuses a radius computed from state that changes, such as ``filter=`blur(${size}px)` ``, on the web, iOS and Android.
-- On iOS and Android, use a single `blur()` with a radius from 0px to 64px.
-- On iOS, `blur()` also works on a standalone `text` that has no handlers, padding, background or border.
-- On iOS, `blur()` also works on an empty box. The box can set only `width`, `height`, `background-color`, `align-self`, `opacity` and one `border-radius` for all corners, as a fixed length and not a percentage. Write its `filter` as one fixed value, and give it no handlers. `exact check ios` refuses `blur()` on a `button` and on a box with children.
+- Write each value out, as above. `exact check` refuses a radius computed from state that changes, such as ``filter=`blur(${size}px)` ``, on the web, iOS, Android and Windows.
+- On iOS, Android and Windows, use a single `blur()` with a radius from 0px to 64px.
+- On iOS and Windows, `blur()` also works on a standalone `text` that has no handlers, padding, background or border.
+- On iOS and Windows, `blur()` also works on an empty box. The box can set only `width`, `height`, `background-color`, `align-self`, `opacity` and one `border-radius` for all corners, as a fixed length and not a percentage. Write its `filter` as one fixed value, and give it no handlers. `exact check` refuses `blur()` there on a `button` and on a box with children.
 - Android accepts `filter` only on an `image` that is not a `symbol:` icon, and only to blur it.
-- To blur a background on iOS or Android, blur an `image` behind the content.
-- `exact check` refuses `filter` on macOS, Linux and Windows, and a terminal app cannot draw it. On macOS, Linux and Windows, use a picture file that is already blurred.
+- To blur a background on iOS, Android or Windows, blur an `image` behind the content.
+- `exact check` refuses `filter` on macOS, on Linux and in other Windows apps, and a terminal app cannot draw it. There, use a picture file that is already blurred.
 
 ### Show something while a picture loads
 
@@ -476,9 +487,9 @@ component App:
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
-Use both attributes on the web and in the default renderer on iOS, macOS and Android. With the default renderer, Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
+Use both attributes on the web, on iOS and macOS, and on Android. With the default renderer, Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
 
-If you set `"renderer": "uniform"` in `app.json`, `exact check ios`, `exact check macos` and the Android build refuse both attributes. `exact check android` does not report this, and a check without a target can miss it. On Linux, the stand-in does not show. Remove `renderer` to use the attributes.
+If you set `"renderer": "uniform"` in `app.json`, the stand-in does not show on Linux. Remove `renderer` to use it there.
 
 ### Layer gradients behind a container
 
@@ -495,7 +506,8 @@ This app passes `exact check` on the web, iOS, macOS and Android. Each host take
 - **All four** draw `linear-gradient()` and `radial-gradient()`, with stops in percent.
 - **The web, iOS and macOS** also draw `conic-gradient()`, `repeating-linear-gradient()` and stops in `px`. A stop at `20px` stays there when the element changes size. On iOS and macOS, a stop can be at most 16,777,216 px before or after the start.
 - **The web** also draws system colors such as `AccentColor` in a stop, and an `in <space>` interpolation clause (such as `in oklch`) between plain sRGB colors.
-- **Linux, Windows and terminal apps** refuse `background-image`. Use `background-color` instead.
+- **Windows** takes the gradients of iOS in an app with the [uniform renderer](platforms/windows.md#before-you-ship).
+- **Linux, other Windows apps and terminal apps** refuse `background-image`. Use `background-color` instead.
 
 On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors or `light-dark()`. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
 
@@ -649,7 +661,7 @@ component App:
 
 On Linux, `:focus-visible` shows on an element that took the focus after a key, such as Tab, and not after a click. A text field shows it for any focus, as on the web.
 
-On iOS and macOS the look changes at once. For a hover background on both, use a literal colour such as `#9ac6ff` or a `light-dark()` pair. macOS draws only colour roles that your design sets. iOS also draws system roles. If the app sets `accent-color`, both hosts leave the resting background in place for `AccentColor`, even if your design sets it. On iOS this also applies to roles that follow the accent, such as `Highlight` and `LinkText`, unless your design sets those roles.
+On iOS and macOS the look changes at once. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) a `transition` eases the background. For a hover background on both, use a literal colour such as `#9ac6ff` or a `light-dark()` pair. macOS draws only colour roles that your design sets. iOS also draws system roles. If the app sets `accent-color`, both hosts leave the resting background in place for `AccentColor`, even if your design sets it. On iOS this also applies to roles that follow the accent, such as `Highlight` and `LinkText`, unless your design sets those roles.
 
 On the web, Android and Linux it changes at once unless the element has a [`transition`](motion.md#animate-a-change-with-transition) for that property. On Android that eases `opacity` and `scale` only, and the colours change at once. On these three hosts a `color` in `:hover` also reaches the text inside that inherits it. Android and Linux don't draw a state block on a `text` inside another `text`.
 
@@ -675,9 +687,7 @@ The table describes the default renderer and leaves out Windows:
 
 - **With either renderer,** Windows draws `:disabled`, `:checked` and `:destructive`. It refuses `:has(:active)`, and `#name:` in `:active`.
 - **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them, and refuses `:active`.
-- **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color` and `opacity` in `:hover` and `:focus-visible`, also under `#name:`, and refuses `scale` there. In `:active` it draws `background-color` and refuses the other rows.
-
-With the uniform renderer, Android leaves out `:hover`, and Linux leaves out `scale` in `:hover`, `:focus-visible` and `:active`.
+- **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color`, `opacity` and `scale` in `:hover` and `:focus-visible`, also under `#name:`. In `:active` it draws `background-color`, `opacity` and `scale`, and refuses the other rows. A `transition` eases the background, the opacity and the scale.
 
 To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.
 
@@ -730,7 +740,7 @@ A component that you use more than once needs a name that nothing else refers to
 
 The child's `opacity` and `scale` replace the ones it rests at, so a dot with `scale=0` can appear when the row's `:active` says `scale=1`. iOS, Android and Linux play the press without running a line of your app. They show one press on an element, so `exact check` refuses `:active` rows of its own on a child that an element's `:active` names, and a child that two elements name. A child's pressed `scale` is one number from 0 up there.
 
-A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing. On Linux, only a `transition` eases a press.
+A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing. On Linux, and on Windows with the [uniform renderer](platforms/windows.md#before-you-ship), only a `transition` eases a press.
 
 "Not yet" means that `exact check` accepts the look and the host shows the resting style. A native button, one without its own background, border or corner radius, keeps the platform's states: it takes `:active` only, and other states on it are refused with `lower-state-target`. So is `:checked` on `input type="checkbox"`. The [controls reference](controls.md) says when a button is native.
 
@@ -762,7 +772,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 
 | Part | On | Rows |
 | --- | --- | --- |
-| `::placeholder` | A text field | `color` |
+| `::placeholder` | A text field | `color`, and `font-size` on the web |
 | `::selection` | Text | `color`, `background-color` |
 | `::slider-track`, `::slider-fill` | `input type="range"` | `background-color`, and the track's `height` |
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
@@ -791,9 +801,33 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
+On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. Use `font-size=16` to keep the hint at 16px while the entered text follows the reader’s body size. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
+
+Use a length token with one value across app modes and platforms. A choice on the field can mix a number and a token, as in `font-size=(small ? 14 : "regular")`. If a shared style sets the hint size, `class=(small ? Compact : none)` restores the editor’s size when `small` is false. This button changes only the hint.
+
+```contract
+theme:
+  compact="14px"
+  regular="16px"
+
+component App:
+  state query = ""
+  state small = false
+  action change(value: string):
+    query = value
+  action toggle:
+    small = !small
+  view:
+    column:
+      input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+        ::placeholder:
+          font-size=(small ? "compact" : "regular")
+      button "Toggle hint size" press=toggle
+```
+
 | Part | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `::placeholder` | Yes | Yes | Yes | Yes | Yes |
+| `::placeholder` | Colour and size | Colour | Colour | Colour | Colour |
 | `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
@@ -830,7 +864,7 @@ On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 - macOS sheets keep the system’s dimming. The panel preview draws the backdrop over the document.
 - On both Apple hosts, any positive blur uses the system’s thinnest material under the colour. Reduce Transparency leaves the colour alone.
 - Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
-- Windows blurs the page under the colour when desktop composition and Transparency effects are on. With battery saver on, either effect off or the uniform renderer selected, Windows draws the colour alone.
+- Windows blurs the page under the colour when desktop composition and Transparency effects are on. With battery saver on or either effect off, Windows draws the colour alone.
 - Linux draws the colour without a blur. `exact check` accepts the `backdrop-filter` row and points out the missing blur.
 - In high contrast, Windows and Linux keep their own dimming.
 - Alerts, action sheets, page sheets and popovers keep their system appearance. `exact check` explains this at the block.
@@ -871,9 +905,11 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 
 `exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
 
+A native app can wrap the whole paragraph by the `white-space` of the outer `text`, whatever an inner `text` says. A line can then break inside an inner `text` with `white-space="nowrap"`, which the web keeps together. Put a no-break space, `"\u{a0}"`, between words that must stay on one line.
+
 ### Make the links of a Markdown text work
 
-A `text` with `markup="markdown"` shows `[the walk](https://example.org/walk)` as a link on the web and on Linux, where it opens in the browser. On iOS and macOS it shows only the words, which look like the rest and cannot be pressed. To make them links there, declare `"data": ["markdown-links"]` in `app.json` and write `user-select="text" data-markdown-links="true"` on the `text`. They then have the system's link colour, and on macOS an underline. `exact check ios` and `exact check macos` warn about a link written in the app's own code. They cannot see one that arrives in state or in a reply, so set the attributes on each text that can hold a link.
+A `text` with `markup="markdown"` shows `[the walk](https://example.org/walk)` as a link on the web and on Linux, where it opens in the browser. On iOS and macOS it shows only the words, which look like the rest and cannot be pressed. To make them links there, declare `"data": ["markdown-links"]` in `app.json` and write `user-select="text" data-markdown-links="true"` on the `text`. They then have the system's link colour, and on macOS an underline. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) they have the web's link colour and an underline on both. `exact check ios` and `exact check macos` warn about a link written in the app's own code. They cannot see one that arrives in state or in a reply, so set the attributes on each text that can hold a link.
 
 ### Colour an underline or a strike
 
@@ -1050,7 +1086,9 @@ The button is as wide as the longest of these titles and its own, in its current
 - `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `lower-symbol-platform` warns that a target may leave the image blank. This warning is advisory. The web build checks the artwork separately. If the image has no portable glyph, `exact check web` and the build fail with `web.static-required`.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
-On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`, in a native button and in a pill too. On Linux, `symbol:back` and `symbol:forward` turn around there too.
+On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`, in a native button and in a pill too. On Linux, `symbol:back` and `symbol:forward` turn around there too. Android, Windows and the web draw the same symbol in both directions. There, swap the symbol yourself. For Android, write `image (rtl && page.platform == "android" ? "symbol:back" : "symbol:forward-chevron") alt=""`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md) and a `rtl` that your app sets.
+
+`symbol:forward` is the curved arrow for forwarding a message, on Android too. For the next page or a row that opens one, use `symbol:forward-chevron`.
 
 To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. On the web, the name can also come from [a state, a record](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) or a function call. To choose between a symbol and a file, use two images and an `if`, because the web can refuse a source that lists both.
 
@@ -1361,7 +1399,7 @@ iOS, Android, macOS and Windows refuse `position="fixed"`. There, use `position=
 | `titlebar-area-x`, `-y`, `-width`, `-height` | The title bar's area beside the window's controls. |
 | `-exact-display-corner-radius` | The largest corner radius of the display. See [below](#follow-the-corners-of-the-display). |
 
-An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area. With `cover`, the page and [a dialog with a background of its own](interactions.md#dialogs-menus-and-sheets) start at the edges of the window.
+An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone without `viewport-fit="cover"`, the page and its dialogs already start inside the safe area, so do not add these as padding. They are 0 there, or still the window's insets, as in an app with tabs. With `cover`, the page and [a dialog with a background of its own](interactions.md#dialogs-menus-and-sheets) start at the edges of the window.
 
 Do not add `keyboardHeight` to an iOS or Android page as padding. The page already ends at the keyboard, and `keyboardHeight` still counts the whole keyboard, so the space would be there twice. On iOS only a `modal` route needs it: in an app that reads `keyboardHeight`, that page keeps its height. To make the room yourself, write `interactive-widget="resizes-visual"` on the app's root. The page then keeps its height on iOS and Android, as in a browser, and `padding-bottom=viewport.keyboardHeight` lifts what stands at its end. Linux refuses that value. On an iPhone without `viewport-fit="cover"` that leaves 34 points more than needed, because the page ends above the home indicator.
 

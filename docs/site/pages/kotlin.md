@@ -485,4 +485,4 @@ A `Rows<T>` parameter passed to a direct function (and any row read from it) is 
 | `exact test` (hostless) | Yes | Runs via `dlopen(libjvm)` with an isolated class loader per opening |
 | macOS, iOS, watchOS, Linux, Windows | Gap (2026-12-31) | Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped on macOS (1.30 MB static archive on `ios_simulator_arm64`) with 3.9–4.2 ms warm `dlopen` and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a separate ~1.0 GB `konanc` + LLVM distribution beyond `kotlinc`, and lacks JVM/Android APIs. Use [`app.swift`](swift.md), [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), or [`app.zig`](zig.md) on those hosts |
 
-Current limits for `app.kt` follow [the compiled-code limits](rust.md#current-limits). Sockets and current `Activity` handles (step 5c) remain open.
+Current limits for `app.kt` follow [the compiled-code limits](rust.md#platform-and-packaging-limits). Sockets and transfers remain open.

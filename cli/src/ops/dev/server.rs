@@ -103,6 +103,8 @@ pub struct DevServer {
     run_root: PathBuf,
     bound: SocketAddr,
     public_url: String,
+    /// Serve the pages of a release build, whose routes load as they do when published.
+    pub release: bool,
     generation: u64,
     session: exact_static_web::DevSession,
     ios_compiler: Option<Box<contract::CompileSession>>,
@@ -167,6 +169,7 @@ impl DevServer {
             run_root,
             bound,
             public_url,
+            release: false,
             generation: 0,
             session: exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile),
             ios_compiler: (std::env::var_os("EXACT_DEV_EMIT_IOS").as_deref() == Some("1".as_ref()))
@@ -207,16 +210,24 @@ impl DevServer {
         let gen = self.generation;
         let mut revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
-        let (envelope, mut source_paths) = self.session.build_observed(&exact_static_web::Build {
-            app: self.app.clone(),
-            out: out.clone(),
-            development: true,
-            fragment: None,
-        });
+        let (mut envelope, mut source_paths) =
+            self.session.build_observed(&exact_static_web::Build {
+                app: self.app.clone(),
+                out: out.clone(),
+                development: !self.release,
+                fragment: None,
+            });
+        if self.release {
+            // This worker would keep a stored copy of the site at this address after the server stops.
+            let _ = fs::remove_file(out.join("exact-offline.js"));
+        }
         let passed = envelope.verdict == Verdict::Pass;
         let app_code_error = !passed
             && !envelope.findings.is_empty()
             && envelope.findings.iter().all(|f| f.id == "web.app-code");
+        if !passed {
+            super::explain_shapes(&self.app, "web", &mut envelope.findings);
+        }
         let mut warnings: Vec<_> = envelope.findings.iter().map(exact_diag::render).collect();
         let compiler = envelope.result["layout_warnings"].as_array();
         let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());

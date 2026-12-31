@@ -510,4 +510,4 @@ A `Rows<T>` parameter passed to a direct function (and any `RowRef` read from it
 | Web (`exact test web`) | Gap (2026-12-31) | Official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain, standard `wasm32-unknown-wasip1` links 11 MB `libswiftCore.a` + 1.1 MB `libswift_Concurrency.a` + 3.9 MB `libc`/`libc++`, and Embedded Swift forbids untyped `throws` and existential protocols used by `ExactApp`. Use [`app.kt`](kotlin.md), [`app.rs`](rust.md), or [`app.c`](c.md) on the web |
 | Linux, Windows | Gap (2026-12-31) | Neither OS ships the Swift runtime, so standalone releases must bundle ~8.3 MB stripped core (~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux or Windows build hosts. Use [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), or [`app.zig`](zig.md) |
 
-Current limits for `app.swift` follow [the compiled-code limits](rust.md#current-limits). Sockets and platform handles for presenting SwiftUI/UIKit views remain open.
+Current limits for `app.swift` follow [the compiled-code limits](rust.md#platform-and-packaging-limits). Sockets and transfers remain open.

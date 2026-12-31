@@ -1,4 +1,5 @@
 AccessSetsStubKt.class
+AnimationStartStubKt.class
 AppCodeStubKt.class
 AppDownloadStubKt.class
 AppHttpStubKt.class
@@ -81,6 +82,7 @@ LayerPlacesStubKt.class
 LayoutPanStubKt.class
 LibraryHttpStubKt.class
 LibraryServicesStubKt.class
+LibrarySocketsStubKt.class
 LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
@@ -103,6 +105,7 @@ PageKeyframesStubKt.class
 PinchesStubKt.class
 PlaybackLevelStubKt.class
 PlayerReportsStubKt.class
+PointerFactsStubKt.class
 PointerInputStubKt.class
 PointersStubKt.class
 PopoverAnchorStubKt.class

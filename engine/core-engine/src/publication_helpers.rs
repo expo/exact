@@ -94,6 +94,29 @@ pub(super) fn mount_view_reader(
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
+    /// A spinner in a button has the colour of the button's words. The host draws every spinner, and
+    /// has a colour of its own for any other.
+    #[cfg(all(exact_native, feature = "uniform"))]
+    pub(super) fn spinner_ink(
+        &self,
+        core: &exact_core::CoreSession,
+        sides: &mut exact_scene::Sides,
+        node: u32,
+        kind: Kind,
+        row: &TextNode,
+    ) {
+        let own = row.layout.filter(|_| kind == Kind::Progress);
+        let Some(own) = own.filter(|own| own.text.colour()) else {
+            return;
+        };
+        let around = core::iter::successors(own.parent, |&id| core.layout_output(id)?.parent);
+        let mut kinds = around.filter_map(|id| Some(self.site(core, id)?.0));
+        if kinds.any(|kind| matches!(kind, Kind::Button | Kind::Pressable)) {
+            let [light, dark] = own.text.ink(own.color, own.dark);
+            side(sides, exact_scene::TextColour::new(node, light, dark));
+        }
+    }
+
     #[cfg(all(exact_native, exact_list_selection))]
     pub(super) fn list_selection(&self, declaration: u32) -> Option<exact_plan::ActionsId> {
         let apple = self.uikit || cfg!(exact_host_appkit);
@@ -262,10 +285,15 @@ pub(super) fn header_flags<const SELECT: u32>(
     site: exact_core_plan::Site,
     row: &TextNode,
 ) -> u32 {
-    if SELECT & exact_core_plan::PROPERTY_WORDS != 0
+    let android = cfg!(exact_android_canvas);
+    if (android || SELECT & exact_core_plan::PROPERTY_WORDS != 0)
         && row.layout.is_some_and(|layout| layout.sticky_top_edge())
-        && site.declaration != exact_core_plan::lists::VIEW
-        && exact_core_plan::Site::section_header(plan, exact_plan::NodesId(site.declaration))
+        && (android
+            || site.declaration != exact_core_plan::lists::VIEW
+                && exact_core_plan::Site::section_header(
+                    plan,
+                    exact_plan::NodesId(site.declaration),
+                ))
     {
         exact_scene::flag::STICKYTOPHEADER
     } else {

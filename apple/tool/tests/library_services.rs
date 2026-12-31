@@ -1,6 +1,7 @@
 //! Compiles and runs `apple/native-views/LibraryServices.swift` directly on macOS against C
 //! probes verifying teardown, scoped cancellation, `ExactBgCancel` concurrency, `ExpireBox`
 //! exact-once ownership, and zero-deadlock `runOnMainAbortable` during `stop()` (`LLP 1279`).
+#![cfg(target_os = "macos")]
 
 use exact_apple_tool::{build::LIBRARY_SERVICES_HEADER, root};
 use std::fs;
@@ -24,7 +25,8 @@ fn library_services_swift_teardown_cancellation_and_zero_deadlock() {
              int test_life_uaf_count(void);\n\
              int test_bg_cancel_uaf_count(void);\n\
              int test_bg_cancel_double_free_count(void);\n\
-             int test_bg_cancel_live_count(void);\n"
+             int test_bg_cancel_live_count(void);\n\
+             int test_bg_cancel_trigger_count(void);\n"
         ),
     )
     .unwrap();
@@ -44,6 +46,7 @@ static atomic_int life_uaf = 0;
 static atomic_int bg_uaf = 0;
 static atomic_int bg_double_free = 0;
 static atomic_int bg_live = 0;
+static atomic_int bg_trigger = 0;
 
 void *test_life_pusher_new(void) {
     Handle *h = calloc(1, sizeof(Handle));
@@ -55,6 +58,7 @@ int test_life_uaf_count(void) { return atomic_load(&life_uaf); }
 int test_bg_cancel_uaf_count(void) { return atomic_load(&bg_uaf); }
 int test_bg_cancel_double_free_count(void) { return atomic_load(&bg_double_free); }
 int test_bg_cancel_live_count(void) { return atomic_load(&bg_live); }
+int test_bg_cancel_trigger_count(void) { return atomic_load(&bg_trigger); }
 
 void *exact_library_services_install(
     void *w, void *h, const void *hooks, const void *folders, const uint8_t *ag, size_t ag_len
@@ -85,6 +89,7 @@ void exact_library_background_cancel_trigger(void *p) {
     if (!p) return;
     Handle *h = (Handle *)p;
     if (atomic_load(&h->state) != 1) atomic_fetch_add(&bg_uaf, 1);
+    atomic_fetch_add(&bg_trigger, 1);
 }
 void exact_library_background_cancel_free(void *p) {
     if (!p) return;
@@ -94,10 +99,13 @@ void exact_library_background_cancel_free(void *p) {
     atomic_fetch_sub(&bg_live, 1);
 }
 int32_t exact_library_background_run(
-    const void *l, const char *s, uint64_t ms, const void *c,
-    const void *f, const uint8_t *ag, size_t ag_len, const void *http
+    const uint8_t *plan, size_t plan_len, const void *l,
+    const uint8_t *s, size_t s_len, const uint8_t *a, size_t a_len,
+    uint64_t ms, void *c, const void *f, const uint8_t *ag, size_t ag_len,
+    const void *http, void *ctx, void (*write)(void *, const uint8_t *, size_t)
 ) {
-    (void)l; (void)s; (void)ms; (void)c; (void)f; (void)ag; (void)ag_len; (void)http;
+    (void)plan; (void)plan_len; (void)l; (void)s; (void)s_len; (void)a; (void)a_len;
+    (void)ms; (void)c; (void)f; (void)ag; (void)ag_len; (void)http; (void)ctx; (void)write;
     return 0;
 }
 "#,
@@ -117,12 +125,24 @@ int32_t exact_library_background_run(
     );
 
     let swiftc = Command::new("xcrun")
-        .args(["swiftc", "-swift-version", "5", "-parse-as-library", "-import-objc-header"])
+        .args([
+            "swiftc",
+            "-swift-version",
+            "5",
+            "-parse-as-library",
+            "-import-objc-header",
+        ])
         .arg(&header)
         .arg(root().join("apple/native-views/LibraryServices.swift"))
         .arg(root().join("apple/tool/tests/LibraryServicesHostTest.swift"))
         .arg(&stub_o)
-        .args(["-framework", "AppKit", "-framework", "LocalAuthentication", "-o"])
+        .args([
+            "-framework",
+            "AppKit",
+            "-framework",
+            "LocalAuthentication",
+            "-o",
+        ])
         .arg(&bin)
         .output()
         .expect("run swiftc");

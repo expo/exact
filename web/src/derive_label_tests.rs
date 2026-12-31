@@ -188,3 +188,143 @@ check("A");
     );
     crate::tests::run_js(&script);
 }
+
+#[test]
+fn a_nested_row_reads_its_negated_flag_once() {
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for flag in [true, false] key=flag:
+        let enabled = flag
+        for n in [1, 2] key=n:
+          let muted = !enabled
+          text (muted ? "off" : "on")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let read = call(&plan, 1, &Scope::at_arm(&plan, plan.derives[1].owner)).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const source = d0;
+let reads = 0;
+d0 = (...args) => {{ reads++; return source(...args) }};
+function check(n, flag) {{
+    const k = "row", items = [n, flag];
+    if ({read} !== !flag) throw Error("stale flag");
+}}
+check(1, true);
+check(2, true);
+check(2, false);
+if (reads !== 3) throw Error("source reads " + reads);
+if (deriveCache.size) throw Error("cached a direct flag");
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}
+
+#[test]
+fn row_fields_share_by_position_even_across_branches() {
+    let compiled = contract::compile(
+        r#"type Card = { label: string, active: bool }
+component App:
+  state cards = [Card(label="A",active=true)]
+  view:
+    column:
+      for card in cards key=card.label:
+        let name = card.label
+        text name
+        if card.active:
+          let same = card.label
+          text same
+        for nested in cards key=nested.label:
+          let outer = card.label
+          let inner = nested.label
+          text (outer + inner)
+          if nested.active:
+            let outerAgain = card.label
+            text outerAgain
+"#,
+    )
+    .unwrap();
+    for (indexed, dev, hooks) in [
+        (true, false, false),
+        (false, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = dev;
+        plan.facts.test_hooks = hooks;
+        plan.facts.joined.set(true).unwrap();
+        plan.facts.indexed.set(indexed).unwrap();
+        plan.facts.flat_view.set(true);
+        let [name, same, outer, inner, again] = [0, 1, 2, 3, 4].map(|id| {
+            let scope = Scope::at_arm(&plan, plan.derives[id].owner);
+            call(&plan, id as u32, &scope).unwrap()
+        });
+        let share = !dev && !hooks;
+        assert_eq!(name == same, share);
+        assert_eq!(name == inner, share);
+        assert_eq!(outer == again, share);
+        assert_ne!(same, outer);
+        let scope = Scope::at_arm(&plan, plan.derives[4].owner);
+        let parent = scope.frame_region(2).unwrap();
+        let branch = scope.frame_region(0).unwrap();
+        assert_eq!(
+            plan.facts.outer_item_reads.borrow()[&(parent, branch)],
+            BTreeSet::from([Some(0)])
+        );
+    }
+}
+
+#[test]
+fn row_labels_use_their_local_slots_without_storing_the_result() {
+    let compiled = contract::compile(
+        r#"type Info = { text: string }
+component App:
+  view:
+    column:
+      for n in [1, 2] key=n:
+        Card()
+component Card:
+  state selected = 0
+  state pending = 1
+  derive label = selected==0 || pending==0 ? "Open" : "Closed"
+  derive open = label == "Open"
+  derive info = Info(text=selected==0 ? "Open" : "Closed")
+  derive closed = info.text != "Open"
+  view:
+    text label
+    text (open && !closed ? "Selected" : "Other")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    define(&plan, 1).unwrap();
+    define(&plan, 3).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const values={{a:[0,1],b:[1,1]}},seen=[];
+function routeLocal(i,k){{seen.push(k+i);return {{value:values[k][i]}};}}
+if(d0("a")!=="Open"||d0("b")!=="Closed")throw Error("wrong row");
+values.b[1]=0;
+if(d0("b")!=="Open")throw Error("stale label");
+if(seen.join()!=="a0,a1,b0,b1,b0,b1")throw Error("lost local");
+if(deriveCache.size)throw Error("cached label");
+seen.length=0;
+if(!d1("a")||d3("a")||!d1("b")||!d3("b"))throw Error("wrong comparison");
+values.b[0]=0;
+if(d3("b"))throw Error("stale field");
+if(seen.join()!=="a0,a1,a0,b0,b1,b0,b0")throw Error("extra reads: "+seen);
+if(deriveCache.size!==2)throw Error("only records need entries");"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
+}

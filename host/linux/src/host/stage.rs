@@ -3,6 +3,14 @@ use super::*;
 #[cfg(feature = "native-fields")]
 use exact_core_engine::EditorCommand;
 
+#[cfg(feature = "contrast")]
+#[derive(Default)]
+pub(super) struct WindowColours {
+    pub(super) design: Option<[u32; 2]>,
+    pub(super) accent: Option<u32>,
+    pub(super) contrast: Option<Box<crate::paint::Contrast>>,
+}
+
 pub(super) enum Aim {
     Element(Aimed, String),
     /// A command for the window's own editor, first by the field's `id`.
@@ -41,6 +49,79 @@ impl<
             return Vec::new();
         }
         self.mailbox.take(streams)
+    }
+
+    /// Deliver one compiled-code stream update or `EXACT_REFRESH` wake into the engine.
+    #[cfg(feature = "app-code")]
+    pub(super) fn deliver_compiled(&mut self, mail: crate::app_code::CompiledMail) {
+        use crate::app_code::CompiledMail;
+        use exact_library_session::StreamSampleData;
+        match mail {
+            CompiledMail::StreamOpened { call, lossless } => {
+                if let Some(capability) = self.asked.get(&call).cloned() {
+                    if self.engine.open_stream_read(&capability, lossless)
+                        == exact_engine_api::Verdict::AppRefused
+                    {
+                        self.asked.remove(&call);
+                        self.calls.cancel(call);
+                        let failure = exact_engine_api::CallFailure::new(
+                            exact_engine_api::CallFailureKind::Unavailable,
+                            "compiled source opened a stream, which this caller cannot receive",
+                        );
+                        let _ = self
+                            .engine
+                            .deliver(&capability, exact_engine_api::Reply::Called(Err(failure)));
+                    }
+                }
+            }
+            CompiledMail::StreamSample {
+                call,
+                sequence,
+                sample,
+            } => {
+                let Some(capability) = self.asked.get(&call).cloned() else {
+                    return;
+                };
+                match sample {
+                    StreamSampleData::Bytes(bytes) => {
+                        let _ =
+                            self.engine
+                                .publish_stream_value_bytes(&capability, sequence, &bytes);
+                    }
+                    StreamSampleData::Table(table) => {
+                        let _ = self
+                            .engine
+                            .publish_stream_table(&capability, sequence, &table);
+                    }
+                    StreamSampleData::RawBytes(bytes) => {
+                        let _ = self
+                            .engine
+                            .publish_stream_bytes(&capability, sequence, &bytes);
+                    }
+                }
+                self.drain_input();
+                let due = self.engine.armed_deadline();
+                if let Some(arm) = due.filter(|arm| arm.time.at_ms <= arm.time.now_ms) {
+                    self.engine.post_deadline(arm, arm.time.now_ms);
+                }
+                self.obey();
+            }
+            CompiledMail::StreamEnded { call } => {
+                if let Some(capability) = self.asked.remove(&call) {
+                    let _ = self.engine.finish_actor_read(&capability);
+                }
+            }
+            CompiledMail::StreamFailed { call, failure } => {
+                if let Some(capability) = self.asked.remove(&call) {
+                    self.engine
+                        .deliver(&capability, Reply::Called(Err(failure)));
+                }
+            }
+            CompiledMail::Refresh(names) => {
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                let _ = self.engine.refresh_terminal_sources(&refs);
+            }
+        }
     }
 
     /// Show the values that a stream sent, each in a turn of its own. The page ends a stream
@@ -196,19 +277,27 @@ impl<
 
     /// Whether the page is dark, by the app's choice or else the system's.
     pub fn dark(&self) -> bool {
-        self.palette().dark
+        #[cfg(feature = "web-links")]
+        if let Some(dark) = self.scheme {
+            return dark;
+        }
+        self.dark
     }
 
     /// The colours of the window, before any scope in the page changes them.
     pub fn palette(&self) -> crate::paint::Palette {
         crate::paint::Palette {
-            #[cfg(not(feature = "web-links"))]
-            dark: self.dark,
-            #[cfg(feature = "web-links")]
-            dark: self.scheme.unwrap_or(self.dark),
+            dark: self.dark(),
             window: self.windowed,
             #[cfg(feature = "contrast")]
-            contrast: self.contrast,
+            contrast: self.desktop.contrast.as_deref().copied(),
+            #[cfg(feature = "contrast")]
+            default_accent: self
+                .desktop
+                .design
+                .or_else(|| self.desktop.accent.map(|c| [c; 2])),
+            #[cfg(not(feature = "contrast"))]
+            default_accent: self.design.as_deref().copied(),
             #[cfg(feature = "clear-ground")]
             clear: self.clear,
             ..Default::default()
@@ -224,12 +313,28 @@ impl<
         }
     }
 
-    /// Show the system's colours in place of the app's, or stop.
+    /// A contrast theme covers the accent until the theme ends.
     #[cfg(feature = "contrast")]
     pub fn set_contrast(&mut self, contrast: Option<crate::paint::Contrast>) {
-        if self.contrast != contrast {
-            self.contrast = contrast;
+        if self.desktop.contrast.as_deref() != contrast.as_ref() {
+            self.desktop.contrast = contrast.map(Box::new);
             self.recolour();
+        }
+    }
+
+    #[cfg(feature = "contrast")]
+    pub fn set_desktop(&mut self, desktop: crate::paint::Desktop) {
+        use crate::paint::Desktop;
+        match desktop {
+            Desktop::Contrast(theme) => self.set_contrast(Some(theme)),
+            Desktop::Accent(accent) => {
+                let covered = self.desktop.contrast.take().is_some();
+                let changed = self.desktop.design.is_none() && self.desktop.accent != accent;
+                if covered || changed {
+                    self.desktop.accent = accent;
+                    self.recolour();
+                }
+            }
         }
     }
 
@@ -299,6 +404,10 @@ impl<
     pub(super) fn refresh_navigation(&mut self) {
         let navigation =
             crate::navigation::Navigation::read(&self.snapshot, &self.companion, self.palette());
+        self.install_navigation(navigation);
+    }
+
+    pub(super) fn install_navigation(&mut self, navigation: crate::navigation::Navigation) {
         if (navigation.visit, &navigation.panels)
             != (self.navigation.visit, &self.navigation.panels)
         {
@@ -331,7 +440,7 @@ impl<
     pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {
         #[cfg(feature = "native-fields")]
         if self.native_aim.is_none()
-            && matches!(name, "setSelectionRange" | "setRangeText")
+            && matches!(name, "setSelectionRange" | "setRangeText" | "format")
             && self.engine.windows_forms()
         {
             if let Some((id, command)) = EditorCommand::read(name, arguments) {
@@ -563,8 +672,18 @@ impl<
                     let Some(node) = editor_node(&self.companion, &id) else {
                         continue;
                     };
-                    // `setRangeText` brings the focus. The other commands need it there.
-                    if matches!(command, EditorCommand::Replace(_)) {
+                    if matches!(command, EditorCommand::Format(_))
+                        && !self
+                            .companion
+                            .node(node)
+                            .is_some_and(|meta| meta.markup_markdown)
+                    {
+                        continue;
+                    }
+                    if matches!(
+                        command,
+                        EditorCommand::Replace(_) | EditorCommand::Format(_)
+                    ) {
                         if !self.editable(node) || !self.accepts_text(node) {
                             continue;
                         }
@@ -702,10 +821,33 @@ impl<
                 continue;
             }
             #[cfg(any(feature = "commands", feature = "toggles"))]
-            if let exact_core_engine::HostCommand::ShowPicker { id, .. } = command {
+            if let exact_core_engine::HostCommand::ShowPicker {
+                id,
+                opener: _opener,
+                ..
+            } = command
+            {
+                // Only a file input opens while the page does not show it.
+                if self.kind(id) != Some(Kind::File) && !self.displayed(id) {
+                    continue;
+                }
+                // The panel took the front from the window that the picker belongs to.
+                #[cfg(all(feature = "status-item", feature = "kept-window"))]
+                if self.placed.as_ref().is_some_and(|p| p.holds(_opener)) {
+                    let (scene, gtk) = (&self.snapshot, self.native_aim.is_some());
+                    if self.inert(id)
+                        || !super::opens_picker(scene, &self.companion, &self.engine, id, gtk)
+                    {
+                        continue;
+                    }
+                    self.asked_window = Some(true);
+                }
                 // The window takes it as a press on the input.
                 #[cfg(feature = "toggles")]
-                if self.native_aim.is_none() && self.kind(id) == Some(Kind::File) {
+                if self.native_aim.is_none()
+                    && !self.inert(id)
+                    && matches!(self.kind(id), Some(Kind::File | Kind::Color | Kind::Select))
+                {
                     self.opened = Some(id);
                 }
                 #[cfg(feature = "commands")]
@@ -1092,7 +1234,7 @@ impl<
         let node = self.snapshot.item(node)?.node;
         let size = [node.width, node.height];
         let (_, paint) = self.engine.painted_motion(node.node, size)?;
-        exact_core_engine::resting_pose(&paint, size).map(crate::paint::Pose)
+        exact_core_engine::resting_pose(&paint?, size).map(crate::paint::Pose)
     }
 
     pub fn stage_native_layers<const HARDWARE: bool>(
@@ -1101,6 +1243,19 @@ impl<
         native: &mut impl crate::paint::Native,
         batch: Option<&mut Vec<crate::paint::Quad>>,
         effect: impl Fn(u32) -> Effect,
+    ) -> Painted {
+        self.stage_presented_layers::<HARDWARE>(pixels, native, batch, effect, None)
+    }
+
+    /// Also draw the pictures of elements no longer in the scene.
+    pub fn stage_presented_layers<const HARDWARE: bool>(
+        &self,
+        pixels: Vec<u32>,
+        native: &mut impl crate::paint::Native,
+        batch: Option<&mut Vec<crate::paint::Quad>>,
+        effect: impl Fn(u32) -> Effect,
+        #[cfg(feature = "motion-ends")] motion: Option<&motion::Motion>,
+        #[cfg(not(feature = "motion-ends"))] _motion: Option<&()>,
     ) -> Painted {
         paint_with::<HARDWARE>(
             &self.view(),
@@ -1112,6 +1267,8 @@ impl<
             native,
             batch,
             &effect,
+            #[cfg(feature = "motion-ends")]
+            motion.map_or(&[], motion::Motion::leaving),
             None,
             Default::default(),
         )
@@ -1210,7 +1367,7 @@ impl<
             suggestions: Some(&self.engine),
             pictures: &self.given,
             #[cfg(feature = "artwork")]
-            artwork: self.artwork.as_deref(),
+            artwork: self.artwork.as_deref().map(|a| (a, &a.drawings)),
             #[cfg(feature = "dialogs")]
             actions: self.dialogs.as_ref().and_then(|d| d.actions),
             plan: self.engine.plan(),
@@ -1252,7 +1409,11 @@ impl<
         if let Some(revision) = revision {
             let shown = self.acknowledgement(revision);
             self.engine.acknowledge(shown);
-            #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
+            #[cfg(any(
+                feature = "commands",
+                feature = "surface-snapshots",
+                feature = "toggles"
+            ))]
             {
                 let commands = self.engine.take_acknowledged_host_commands(shown);
                 self.resolved_commands(commands);

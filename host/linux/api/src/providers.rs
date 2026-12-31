@@ -1,7 +1,8 @@
 //! A linked presenter accepts only its own app and provider inputs (LLP 1231.000 D29).
 use super::*;
 use exact_module_schema::local::{
-    clipboard, links_call, local_network, provider_interface, request_slice, NOTIFICATIONS,
+    clipboard, links_call, local_network, login_item, provider_interface, request_slice,
+    NOTIFICATIONS, REQUEST_PERMISSION, STATUS,
 };
 
 pub fn reminders(plan: &Plan) -> bool {
@@ -10,11 +11,21 @@ pub fn reminders(plan: &Plan) -> bool {
         .any(|m| provider_interface(plan.str(m.package)) == NOTIFICATIONS)
 }
 
+pub fn login_item(plan: &Plan) -> bool {
+    let mut modules = plan.modules.iter();
+    modules.any(|m| provider_interface(plan.str(m.package)) == login_item::PACKAGE_ID)
+}
+
 /// Whether the app calls the clipboard package or `copyText`.
 pub fn clipboard(plan: &Plan) -> bool {
     let mut modules = plan.modules.iter();
     exact_core_plan::clipboard_writer_required(plan)
         || modules.any(|m| provider_interface(plan.str(m.package)) == clipboard::PACKAGE_ID)
+}
+
+/// Whether the app calls a package that the window of its collection links.
+pub fn beside_collection(plan: &Plan) -> bool {
+    reminders(plan) || clipboard(plan) || login_item(plan)
 }
 
 pub fn describe(root: &Path, p: &Plan, dev: bool, input: [u8; 32]) -> Result<App, Refusals> {
@@ -52,9 +63,16 @@ impl Linked {
     }
 
     pub fn envelope(&self) -> Result<Option<exact_plan::collection::CollectionPlan>, String> {
+        self.envelope_for(false)
+    }
+
+    pub fn envelope_for(
+        &self,
+        has_app_code: bool,
+    ) -> Result<Option<exact_plan::collection::CollectionPlan>, String> {
         self.collection
             .as_deref()
-            .map(|bytes| origin::validated(bytes, self.module.is_some(), true))
+            .map(|bytes| origin::validated(bytes, self.module.is_some() || has_app_code, true))
             .transpose()
     }
 
@@ -124,13 +142,17 @@ pub struct WindowServices {
 }
 
 impl WindowServices {
-    /// The row for an app with reminders, or with a collection that uses the clipboard.
+    /// The row for an app with reminders, or with a collection that uses the clipboard or the
+    /// login item.
     pub fn select(plan: &Plan, collection: bool, script: bool) -> Self {
         // app.ts brings the commands' dependencies, so its lockfiles fit both windows.
         if !reminders(plan) {
-            let (features, lock): (&[_], _) = match script {
-                false => (&["commands", "origin"], "commands-origin-Provider.lock"),
-                true => (
+            let commands = clipboard(plan) || origin::commands(plan);
+            let (features, lock): (&[_], _) = match (script, commands) {
+                (false, false) => (&["origin"], "origin-Provider.lock"),
+                (false, true) => (&["commands", "origin"], "commands-origin-Provider.lock"),
+                (true, false) => (&["script", "origin"], "script-origin-Provider.lock"),
+                (true, true) => (
                     &["commands", "script", "origin"],
                     "script-origin-Provider.lock",
                 ),
@@ -138,7 +160,10 @@ impl WindowServices {
             return Self {
                 features,
                 lock,
-                uses: "the clipboard in an app with a collection",
+                uses: match clipboard(plan) {
+                    true => "the clipboard in an app with a collection",
+                    false => "the login item in an app with a collection",
+                },
             };
         }
         let commands = match collection {
@@ -170,13 +195,13 @@ impl WindowServices {
         Self {
             features,
             lock,
-            uses: "scheduleLocal, cancelLocal or setAppBadge",
+            uses: NOTIFICATIONS,
         }
     }
 
     /// An account signs in with the client that also reads its profile.
     #[cfg(feature = "account")]
-    fn account(script: bool) -> Self {
+    fn account(plan: &Plan, script: bool) -> Self {
         let (features, lock): (&[_], _) = match script {
             false => (&["commands", "account"], "commands-account-Provider.lock"),
             true => (
@@ -187,7 +212,10 @@ impl WindowServices {
         Self {
             features,
             lock,
-            uses: "the clipboard in an app with an account",
+            uses: match clipboard(plan) {
+                true => "the clipboard in an app with an account",
+                false => "the login item in an app with an account",
+            },
         }
     }
 
@@ -197,7 +225,7 @@ impl WindowServices {
             #[cfg(feature = "account")]
             Some(Payload::Account(account)) => {
                 let linked = account.linked.as_ref()?;
-                return Some(Self::account(linked.script));
+                return Some(Self::account(plan, linked.script));
             }
             _ => return None,
         };
@@ -230,7 +258,12 @@ impl WindowServices {
         } else if presenter::commands(plan).open_window {
             "openWindow"
         } else if !plan.views.is_empty()
-            || uses(&|package| !matches!(package, NOTIFICATIONS | clipboard::PACKAGE_ID))
+            || uses(&|package| {
+                !matches!(
+                    package,
+                    NOTIFICATIONS | clipboard::PACKAGE_ID | login_item::PACKAGE_ID
+                )
+            })
         {
             "other native modules and views"
         } else {
@@ -250,10 +283,8 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         _ => return Err("Missing Linux module binding".into()),
     };
     if data.has_queries() {
-        if data.collection.is_some() || data.module.is_some() || reminders(plan) {
-            return Err(
-                "Linux Rust queries need an app without a collection, app.ts and reminders.".into(),
-            );
+        if data.collection.is_some() || data.module.is_some() {
+            return Err("Linux Rust queries need an app without a collection or app.ts.".into());
         }
         if !exact_core_plan::has_app_sources(plan) {
             return Err(
@@ -262,13 +293,14 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             );
         }
     }
+    if data.collection.is_some() && !beside_collection(plan) {
+        return Err(
+            "Use only local reminders, the clipboard and the login item with Linux collections."
+                .into(),
+        );
+    }
     #[cfg(feature = "app-code")]
     if let Some(code) = &app.app_code {
-        if data.collection.is_some() || data.has_queries() {
-            return Err(
-                "Use compiled app code without collections or rust.module.package on Linux.".into(),
-            );
-        }
         if let Some(module) = &data.module {
             #[cfg(not(feature = "script"))]
             {
@@ -277,28 +309,29 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             }
             #[cfg(feature = "script")]
             {
-                if app.images.remote() || !plan.fetches.is_empty() {
+                if data.collection.is_none() && (app.images.remote() || !plan.fetches.is_empty()) {
                     return Err("To use app.ts beside the clipboard or native modules on Linux, omit network requests and remote images.".into());
                 }
                 app_code::verify_script(plan, module, &code.sources)?;
                 return Ok(());
             }
         }
-        if let Some(missing) = exact_core_plan::app_source_names(plan)
-            .find(|name| !code.sources.iter().any(|s| s == name))
-        {
-            return Err(format!(
-                "Linux compiled app code package does not list declared source `{missing}`"
-            ));
+        if !data.has_queries() {
+            if let Some(missing) = exact_core_plan::app_source_names(plan)
+                .find(|name| !code.sources.iter().any(|s| s == name))
+            {
+                return Err(format!(
+                    "Linux compiled app code package does not list declared source `{missing}`"
+                ));
+            }
         }
-        return network(app, plan);
+        return if data.collection.is_some() {
+            Ok(())
+        } else {
+            network(app, plan)
+        };
     }
     if data.collection.is_some() || data.module.is_some() {
-        if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
-            return Err(
-                "Use only local reminders and the clipboard with Linux collections.".into(),
-            );
-        }
         #[cfg(not(feature = "script"))]
         if data.module.is_some() {
             return Err("Use a Linux provider linked with app.ts.".into());
@@ -329,12 +362,16 @@ fn check_modules(app: &App, plan: &Plan) -> Result<(), String> {
             if provider_interface(plan.str(m.package)) == NOTIFICATIONS {
                 return !plan.str(m.package).starts_with("local/")
                     || m.live
-                    || !m.send
+                    || m.send == (plan.str(m.declared) == STATUS)
                     || match plan.str(m.declared) {
                         "scheduleLocal" => !plan.str(m.request).starts_with("schema:local:"),
                         "cancelLocal" => !plan.str(m.request).starts_with("schema:dismiss:"),
                         "setAppBadge" | "clearAppBadge" => {
                             !plan.str(m.request).starts_with("schema:badge:")
+                        }
+                        STATUS => !plan.str(m.request).starts_with("schema:status:"),
+                        REQUEST_PERMISSION => {
+                            !plan.str(m.request).starts_with("schema:permission:")
                         }
                         _ => true,
                     };
@@ -351,6 +388,11 @@ fn check_modules(app: &App, plan: &Plan) -> Result<(), String> {
                     || declared != local_network::NEARBY
                     || !plan.str(m.request).starts_with("schema:core:");
             }
+            if provider_interface(plan.str(m.package)) == login_item::PACKAGE_ID {
+                return !plan.str(m.package).starts_with("local/")
+                    || m.live != (declared == "loginItem")
+                    || !plan.str(m.request).starts_with("schema:core:");
+            }
             let own = plan.str(m.package).starts_with("local/");
             (m.live && !own)
                 || !(own || exact_core_plan::clipboard_module(plan, m))
@@ -358,7 +400,7 @@ fn check_modules(app: &App, plan: &Plan) -> Result<(), String> {
         })
     {
         return Err(
-            "Use Linux providers for the operations, streams and views of local modules, for local reminders and app badges, for the clipboard or for nearbyServices.".into(),
+            "Use Linux providers for the operations, streams and views of local modules, for local reminders and app badges, for the clipboard, for nearbyServices or for the login item.".into(),
         );
     }
     Ok(())
@@ -409,21 +451,19 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
         module: (!code.is_empty()).then(|| code.to_vec()),
         collection: (collection == 1).then(|| bytes.to_vec()),
     };
-    let plan = match linked.envelope()? {
+    #[cfg(feature = "app-code")]
+    let has_app_code = header.app.app_code.is_some();
+    #[cfg(not(feature = "app-code"))]
+    let has_app_code = false;
+    let plan = match linked.envelope_for(has_app_code)? {
         Some(envelope) => envelope.into_plan(),
         None => Plan::decode(bytes).map_err(|e| format!("{e:?}"))?,
     };
     header.app.payload = Some(Payload::Providers(linked));
-    Ok((validate_header::<false, true>(header, &plan)?, plan))
+    Ok((validate_header::<true, true>(header, &plan)?, plan))
 }
 
-/// Files the app can show, and the decoder of each module that owns them.
-#[derive(Clone)]
-pub struct Saved {
-    /// None if the session has no folder for the app's data.
-    pub root: Option<std::path::PathBuf>,
-    pub decoders: std::collections::BTreeMap<String, Decoder>,
-}
+pub use super::images::Saved;
 
 pub type Decoder = std::sync::Arc<
     dyn Fn(&[u8], (u32, u32)) -> Option<Result<(Raster, (u32, u32)), String>>
@@ -431,12 +471,6 @@ pub type Decoder = std::sync::Arc<
         + Sync
         + std::panic::RefUnwindSafe,
 >;
-
-impl std::fmt::Debug for Saved {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Saved").field(&self.root).finish()
-    }
-}
 
 impl Saved {
     /// What can decode the picture of `source`. A file that a module saved is for that module

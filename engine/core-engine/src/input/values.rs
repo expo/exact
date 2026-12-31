@@ -4,6 +4,17 @@ use super::*;
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    #[cfg(any(feature = "contact-input", feature = "pointer-events"))]
+    /// The innermost element under a point of the border box of `node`, also outside `node`.
+    pub(crate) fn under(&self, node: u32, aim: [f32; 2]) -> Option<SlotId> {
+        let (aim, session) = (aim.map(f64::from), self.session.as_ref()?);
+        match self.points()?.over(node, aim) {
+            Some(over) => self.view.numbers.resolve(&session.reader(), over?),
+            // Only the host knows where it shows an open popover.
+            None => Self::event_target::<false>(&self.view, session, node, Some(aim)),
+        }
+    }
+
     #[cfg(any(feature = "contact-input", feature = "windows-cursor"))]
     /// The `PointerEvent` of a `hover` action that takes one. Without a crossing the pointer has no
     /// place, and the record has zeros.
@@ -90,6 +101,8 @@ pub(crate) fn field_kind(action: &FieldAction) -> EventKind {
         Intersect { .. } => EventKind::Intersect,
         #[cfg(feature = "intersections")]
         Resize => EventKind::Resize,
+        #[cfg(feature = "intersections")]
+        Truncation => EventKind::Truncationchange,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,

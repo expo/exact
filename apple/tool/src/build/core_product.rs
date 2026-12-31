@@ -202,7 +202,9 @@ impl Selected {
                 return Self::of(&BuildAction::ModuleHost(dir, true))
             }
             BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
-            BuildAction::LinkPath { core: true, .. }
+            BuildAction::LinkInteractive(_)
+            | BuildAction::LinkPath { core: true, .. }
+            | BuildAction::LinkPathWithDsym { .. }
             | BuildAction::SignPath { .. }
             | BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
             BuildAction::LinkOwn(own) => (Some(*own), false),
@@ -339,8 +341,11 @@ impl Selected {
             self.config.reader_links = !reader::listeners(plan, EventKind::Navigate).is_empty();
             self.config.reader_place = !reader::listeners(plan, EventKind::Scroll).is_empty()
                 || reader::opens_at_a_place(plan);
-            self.config.document_commands = exact_core_plan::document_commands_required(plan);
         }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_editor_find(plan) {
+            reject_if!(!per_app => message.into());
+        }
+        self.config.document_commands = reader::document_commands(plan);
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_field_decorations(plan) {
             reject_if!(!per_app => message.into());
             self.config.field_decorations = true;
@@ -382,6 +387,7 @@ impl Selected {
             && !self.background_tasks
             && !self.config.sounds
             && !self.config.reader
+            && !self.config.document_commands
             && !(per_app && self.config.timer_delays)
             && !(per_app && self.config.confirm_leave)
             && !self.config.uikit.button_metrics
@@ -465,6 +471,13 @@ impl Selected {
         self.config.confirm_leave = uikit && (self.links_every_reader(resident) || confirms_leave);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
+        if !uikit {
+            if let Some((_, message)) = exact_apple_stamp::classify::unlinked_visible_visits(plan) {
+                return Err(message.into());
+            }
+        }
+        self.config.visible_visits = self.links_every_reader(resident)
+            || exact_core_plan::host_facts::reads_visible_visits(plan);
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
         self.config.glass_availability =
             self.links_every_reader(resident) || selection::glass_availability(plan);

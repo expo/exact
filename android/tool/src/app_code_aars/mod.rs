@@ -5,7 +5,9 @@
 //! app Kotlin dependencies (higher Maven version wins); and writes `assets/ExactKotlinAars.json`
 //! for fail-closed verification in `verify-hybrid`.
 
-use crate::hybrid_verify::{assets::is_host_asset, component_tree, library_background_tree};
+use crate::hybrid_verify::{
+    assets::is_host_asset, component_tree, manifest::library_background_tree,
+};
 use crate::native_views::resources::{drop_repeats, join_styleables, Receipt as ResourceReceipt};
 use crate::{verify, Result};
 use exact_library_build::cmp_maven_version;

@@ -166,7 +166,8 @@ fn release_verbs_report_an_unknown_profile_as_usage() {
         assert_eq!(envelope["verdict"], "usage", "{envelope}");
         let finding = &envelope["findings"][0];
         assert_eq!(finding["id"], "cli.argument-malformed");
-        assert_eq!(finding["actual"], "Preview");
+        // Profiles are read in lower case.
+        assert_eq!(finding["actual"], "preview");
         assert!(finding["message"].as_str().unwrap().contains("app-store"));
     }
 }

@@ -532,6 +532,7 @@ fn live_call(f: Stdlib) -> bool {
             | ToUpperCase
             | Normalize
             | FoldAccents
+            | FoldLatinAccents
             | ReplaceAll
             | EncodeURIComponent
             | ToFixed

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Manner, Pictures, Scheme, Vectors, lower_rest,
+    Colours, Manner, Pictures, Scheme, Vectors, lower_rest,
     tests::{boxed, faded, pictures, run, written},
 };
 use exact_layout::FontStyle;
@@ -24,7 +24,8 @@ fn page(list: &[Drawing], looks: &[Look]) -> Page {
         scale: 1.,
         by: [0.; 2],
         looks,
-        role: &|_| None,
+        lines: &[],
+        colours: Colours::default(),
     };
     let (pictures, vectors) = (Pictures::default(), Vectors::default());
     let (page, refused) = lower_rest(list, &[], &pictures, &vectors, manner);
@@ -74,7 +75,8 @@ fn a_state_gives_a_picture_another_tint_and_no_other_colour() {
         scale: 1.,
         by: [0.; 2],
         looks: &looks,
-        role: &|_| None,
+        lines: &[],
+        colours: Colours::default(),
     };
     let (page, _) = lower_rest(&[drawing], &[], &known, &Vectors::default(), manner);
     let tint = |state| {
@@ -140,7 +142,7 @@ fn a_look_of_some_sides_changes_those() {
 #[test]
 fn a_look_changes_the_letters_that_take_the_colour_of_their_text() {
     let mut text = written("Hi", &FontStyle::default());
-    let whole = page(std::slice::from_ref(&text), &[]).items.len();
+    let whole = page(std::slice::from_ref(&text), &[]).spelled().items.len();
     let looks = [look(text.node, State::Over, 3, Other::Ink([RED, CLEAR]))];
     let inked = page(std::slice::from_ref(&text), &looks);
     let over = inked.while_in(&[(State::Over, 3)]);
@@ -201,4 +203,33 @@ fn what_plays_covers_the_states_and_is_shown_as_it_goes_on() {
         live.turn(&over, &[Look::played(5, Other::Opacity(0.))])
             .is_none()
     );
+}
+
+#[test]
+fn a_change_on_its_way_is_between_what_it_leaves_and_what_it_comes_to() {
+    let looks = [
+        look(4, State::Held, 4, Other::Opacity(0.)),
+        look(7, State::Over, 7, Other::Background([RED, CLEAR])),
+        look(7, State::Held, 7, Other::Background([BLUE, CLEAR])),
+    ];
+    let page = page(
+        &[Drawing {
+            faded: faded(4, 1., None),
+            ..boxed(paint(CLEAR, GREY))
+        }],
+        &looks,
+    );
+    let turned = |over: f32, held: f32| {
+        let page = page.clone().turned(|look| match look.state {
+            State::Over => over,
+            _ => held,
+        });
+        (colours(&page)[0], page.fades.first().map(|it| it.opacity))
+    };
+    // A clear colour is no black.
+    assert_eq!(turned(0.5, 0.), (0xff000080, None));
+    assert_eq!(turned(1., 0.5), (0x800080ff, Some(128)));
+    assert_eq!(turned(0.5, 1.), (BLUE, Some(0)));
+    // What a spring has beyond its end is no other colour.
+    assert_eq!(turned(1.2, -0.1), (RED, None));
 }

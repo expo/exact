@@ -391,10 +391,20 @@ span in one walk. Across an unchanged gap, the order cursor skips
 whole subtrees by logical count, including rows of zero width
 (`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
 
-In a keyed list among siblings, check the common prefix and any common
-suffix at unchanged indices against their items, reads and local writes.
-Replace the entire intervening span together so a move cannot cross a
-retained row. On a trim include the last surviving row in the replacement.
+In a keyed list among siblings, check the common prefix and suffix
+against their items, reads and local writes. A root rendered by sites
+can keep a suffix at new positions if the plan never loads an index.
+Otherwise the indices must match. Replace the intervening span together
+so a move cannot cross a retained row. When a deletion leaves no new
+row in that span, include the first row of the suffix to account for
+the removed children. A tail trim can use an empty span.
+Beside a virtualized list, selecting a row, inserting at the front and
+removing the first item each render one node at both 70 and 2,400 rows.
+In a stack inside a tab panel the same edits render two nodes each,
+and Back renders one. The renderer still checks the keys and charges
+retained windows against the same string limit as a full render
+(`changing_shapes_beside_a_window_or_in_a_panel`).
+
 Retire old paths even if they emitted no rows. Replacing the first or
 last of three counters skips the other two buttons and labels.
 Restoring the removed counter starts its count at zero
@@ -1274,11 +1284,13 @@ Check short stacks before operand types, at the operator's wire position.
 Record and list instructions move operands directly from the stack into
 shared storage. A size check counts every occurrence against the value
 limit. It caches large nested containers when shared, including contents
-shared through an option. A map or filter that has charged at least 64
-nodes can leave its result and size in the same slot when no other reader
-holds the previous collection. Both callback paths release a discarded
-input first so the next result in a chain can take its place. Retention
-skips that result only if the measurement saw no NaN. The row allocation
+shared through an option. For a field below the sharing threshold with only
+scalar children and room for both levels, the check counts children by
+arity. It still counts text bytes and records NaNs. A map or filter that
+has charged at least 64 nodes can leave its result and size in the same
+slot when no other reader holds the previous collection. Both callback
+paths release a discarded input first so the next result in a chain can
+take its place. Retention skips that result only if the measurement saw no NaN. The row allocation
 test loads ten and then 100 records with 100 numbers apiece. Each extra row costs at most six
 allocations on average, with the row count and last cell checked after
 each load.
@@ -1564,12 +1576,22 @@ of a slot in a loop starts with mounted expressions and follows derives
 and component arguments. It visits unentered arms and handler arguments
 last. A failed check stops at the first disqualifying expression. The
 first check in a forest allocates a cache of answers by loop and slot.
-Each read of a changed slot must compare it for equality or inequality
-with the loop's key, an item, field path or index. Both operands must
+Each read of a changed slot must compare it with the loop's key.
+Equality and inequality can use an item, field path or index. Both operands must
 load in one basic block at the right lexical depth. A caller slot outlet,
 canvas surface or unknown read rules out narrowing.
 
-Only the old and new keys can change the answer. Kept rows look them
+For a loop keyed by the item in a literal `range(n)`, a comparison
+`i >= shown - 1` changes only for keys between the two lower bounds,
+including the smaller bound. For `i <= shown + 1` the interval includes
+the larger bound instead. Either comparison can add or subtract a
+constant. Fractional bounds, bounds outside signed 32-bit arithmetic
+and expansions past 64 candidate keys use ordinary invalidation.
+Moving from page 10 to 11 with content within one page and placeholders
+within six runs 37 bindings at both 24 and 240 pages
+(`a_page_turn_changes_only_the_edges_of_each_band`).
+
+For equality and inequality only the old and new keys can change the answer. Kept rows look them
 up by typed identity, which compares both signs of zero alike. Windows
 and siblings check identities during their existing passes. A repeated
 key disables narrowing for the whole kept loop or window. Among
@@ -1640,7 +1662,11 @@ the same number of bindings at 24 and 240 rows
 (`one_change_on_a_page_costs_the_same_beside_a_list_of_any_length`).
 A product whose only loops render pages omits the code that keeps
 lists beside other content (`a_router_without_a_list_uses_only_sites`).
-Each page can keep its own list. In a stack alone or a stack in each
+Each page can keep its own list. When a row changes shape, the list
+renders once to give its rows separate sites. Moving the selection again
+renders four nodes in a stack and three at the root at both 70 and 2,400
+rows (`a_root_list_whose_rows_change_shape_is_no_longer_kept`).
+In a stack alone or a stack in each
 of two tabs, a reply that changes one of 100 titles visits one row per
 mounted copy (`a_route_keeps_the_fetched_list_in_each_page`).
 In a direct loop over `stack(nav)`, Back can reuse the surviving visits
@@ -1798,15 +1824,20 @@ Share only repeatable bodies. A call, list callback or record construction
 qualifies. A leading at-read derive load followed by another load of the
 same derive or a local binding also qualifies if the
 input walk takes at most 64 instructions. Twelve rows share one calculation
-(`rows_share_a_calculation_with_two_derived_inputs`). Leave geometry
+(`rows_share_a_calculation_with_two_derived_inputs`). A conditional that
+loads at-read derives at two or more places also qualifies. A chain of
+them then runs each body once, not once for every path through the levels
+(`conditionals_that_read_two_earlier_ones_run_once_each`). Leave geometry
 measurements and navigation refusals with each reader. Check lazy
 arguments for those calls too. Each reader subscribes to the inputs
 the body actually read and spends its execution steps. Replay local
 reads in the reader's scope so a window's subscription to a captured
 slot stays in that window. If a limit would be crossed, run the body
 to report the failing instruction. Exclude a lone load in a binding
-that runs once. Fixed evaluators and mobile archives omit the cache
-when no derive qualifies.
+that runs once. At run time, count readers only when a repeatable body
+is first read from a possible lone binding. A load in a callback, arm
+or nested derive can run repeatedly at one site. Fixed evaluators and
+mobile archives omit the cache when no derive qualifies.
 Compare two sessions, one that evaluates every read and one that shares
 the value, for equal scenes, deltas and subscriptions
 (`a_child_derive_runs_once_for_its_rows`).
@@ -2212,7 +2243,7 @@ of retained values needs no traversal in this case. The evaluator checks both
 rules for two NaNs and negative zero nested in an option, a record and a list
 (`cargo test -p exact-core-eval --test eval_parity concat_equality_and_order_keep_string_and_number_semantics`).
 
-The core holds one NaN, and in this it differs from the current engine by design. The current engine keeps the bits a NaN was computed with, and a host can read them: on x86-64 the remainder of zero by zero is the NaN with its sign set and `max` of that and zero the NaN with its sign clear, and the canonical bytes of the current engine's state carry whichever was computed wherever a number is retained without a finiteness check. Those places are a match's bound value, as a number, a list's element or a record's field; a row's item, as a number or a record's field; and a number property. A handler's capture is not retained (`cargo test -p exact-core-plan --test all nan_bits::`). The core's one NaN is quiet, with its sign clear and no payload (`exact_core::vm::action::ONE_NAN`). A number is made that one where it is retained or encoded, not at the step that computes it: in a region's subject, whose items and bound value its rows and arms retain, in a keyed row's evaluated field, which the row caches for the next render to compare with by the bits it holds, so a field that holds the one NaN is the cached field and stages no write (a turn that renders two such rows again staged four writes where two were its text's), and in a float column of a published revision. A list retains no other number a NaN can reach: a key that is not finite is refused before it is an identity, a windowed list's membership holds its region's subject, its measured sizes are the solvers' frames, its estimate and reach margin are literals admission holds finite, and a host's offset that is not finite is refused before it is an anchor. A settled slot or derive holds only finite numbers. A subject that reads its value or one field directly needs no second scan. The reason is that a NaN's sign and payload are the processor's and the compiler's choice, no operation of the language reads them, and the Lean reference has one NaN. Were they retained, a core state's bytes would differ between targets and between builds, and a turn that changed only the sign its NaN was computed with would change an item and render its row. The comparison with the current engine compares a number's bits under one named rule, the one-NaN rule: the core's one NaN agrees with a NaN of the current engine whatever its bits. Each agreement by the rule is counted where the comparison uses it, as the operator family's counts above are, and a core that retains another NaN is a seed the family refuses. When measuring the size of a computed subject, the evaluator records whether it encounters a NaN. If it encounters none, its largest held measurement identifies one immutable collection that the retention scan can skip by allocation identity. The proof expires with the evaluation. The rule otherwise costs a scan of a computed subject's value at each evaluation, about twenty instructions for a number and as many again for each element of a list and each field of a record, which copies nothing unless it finds another NaN, and then makes again only that number and each list, record and option on the way to it, every value beside that way being the allocation it was; and one test of a float column's number as it is written. A resource's list is a computed subject, so the rows of a reply matched whole are scanned once after it is decoded, 86 instructions a row. A reply matched at the places its decoder named (C9.2) is not scanned, since the decoder admits no number that is not finite; whether any other resource read whole may stand unscanned as a settled slot does is open. A list that does hold another NaN keeps the saving for its other rows: with a row the plan makes after the reply's, holding a NaN computed with its sign set, a one-row reply compares 5 keys mounted whole, the changed row's and the made row's, and 8 windowed where the changed row is mounted, 2 where it is not, at 10, 100, 1,000 and 10,000 rows, where making every record again ran every key (10,004 and 10,007 at 10,000 rows). In a product with a region the scan and the rebuild are 1,336 B on arm64 macOS, 448 B of it for keeping what is beside a NaN. Hello has neither a region nor a float column and links none of it.
+The core holds one NaN, and in this it differs from the current engine by design. The current engine keeps the bits a NaN was computed with, and a host can read them: on x86-64 the remainder of zero by zero is the NaN with its sign set and `max` of that and zero the NaN with its sign clear, and the canonical bytes of the current engine's state carry whichever was computed wherever a number is retained without a finiteness check. Those places are a match's bound value, as a number, a list's element or a record's field; a row's item, as a number or a record's field; and a number property. A handler's capture is not retained (`cargo test -p exact-core-plan --test all nan_bits::`). The core's one NaN is quiet, with its sign clear and no payload (`exact_core::vm::action::ONE_NAN`). A number is made that one where it is retained or encoded, not at the step that computes it: in a region's subject, whose items and bound value its rows and arms retain, in a keyed row's evaluated field, which the row caches for the next render to compare with by the bits it holds, so a field that holds the one NaN is the cached field and stages no write (a turn that renders two such rows again staged four writes where two were its text's), and in a float column of a published revision. A list retains no other number a NaN can reach: a key that is not finite is refused before it is an identity, a windowed list's membership holds its region's subject, its measured sizes are the solvers' frames, its estimate and reach margin are literals admission holds finite, and a host's offset that is not finite is refused before it is an anchor. A settled slot or derive holds only finite numbers. A subject that reads its value or one field directly needs no second scan. The reason is that a NaN's sign and payload are the processor's and the compiler's choice, no operation of the language reads them, and the Lean reference has one NaN. Were they retained, a core state's bytes would differ between targets and between builds, and a turn that changed only the sign its NaN was computed with would change an item and render its row. The comparison with the current engine compares a number's bits under one named rule, the one-NaN rule: the core's one NaN agrees with a NaN of the current engine whatever its bits. Each agreement by the rule is counted where the comparison uses it, as the operator family's counts above are, and a core that retains another NaN is a seed the family refuses. When measuring the size of a computed subject, the evaluator records whether it encounters a NaN. If it encounters none, the retention scan can skip one measured collection by allocation identity. The evaluator keeps the largest shared collection across successful bindings. Until it finds one, it can use the same slot for a newly constructed list or record of at least 64 nodes. That measurement expires when the binding returns. For the rest of a computed subject, visit each child once. At the first replacement, copy the unchanged prefix and continue from the next child. Rebuild only the lists, records and options on paths to changed numbers. A float column checks each number as it is written. A resource's list is a computed subject, so the rows of a reply matched whole are scanned once after it is decoded, 86 instructions a row. A reply matched at the places its decoder named (C9.2) is not scanned, since the decoder admits no number that is not finite; whether any other resource read whole may stand unscanned as a settled slot does is open. A list that does hold another NaN keeps the saving for its other rows: with a row the plan makes after the reply's, holding a NaN computed with its sign set, a one-row reply compares 5 keys mounted whole, the changed row's and the made row's, and 8 windowed where the changed row is mounted, 2 where it is not, at 10, 100, 1,000 and 10,000 rows, where making every record again ran every key (10,004 and 10,007 at 10,000 rows). In a product with a region the scan and the rebuild are 1,336 B on arm64 macOS, 448 B of it for keeping what is beside a NaN. Hello has neither a region nor a float column and links none of it.
 
 At open and after each reply, action, retry or route change, number new member rows by the sweep in which their family joins, then by family declaration and first occurrence of the key. Each sweep visits root derives in declaration order, then declared resources in declaration order, then members present at the start of the sweep in row order. State, router and element parameters are available from the first sweep. A read of an unsettled derive or resource, including its status or failure, waits. Thus an expression can run in the latest sweep of its actual reads, adding one to each producer’s sweep if the consumer has already had its turn there. A family joins when its list and the keys of all its listed elements can run. A member can settle once joined and its gate and active arguments can run. An appended row first runs in the next sweep. The aggregate settles on the family's next visit after all its members have settled, or the next visit after an empty join. The core uses the candidate’s read sets, keeping list and key reads apart from argument and gate reads. During the existing dependency scan, mount retains at most one index per family whose list or key names a derive or resource, and only when at least two families are declared. Only those families distinguish join reads from argument reads. A direct slot alias keeps its original cell. Its producer is ready in the first sweep, so an earlier-declared derive that actually reads it records a one-sweep wait in a reader position already reserved for derives. When at least two families append rows and a join reads a producer, prepare follows the candidate’s reads to compute join sweeps. It indexes the mounted derive cells on the first such lookup and reuses the index for the session. Existing and reused rows keep their numbers. Declared requests precede member work, which is issued in row-number order. An index reply can therefore supply the list for one request per id. Across 2,460 plans with two to four families, ordered requests, reply frames and verdicts agree through replies, simultaneous additions, a retry and navigation. A typography draw within the unit is replayed with only the shared baseline rounded to the grid. The replay requires bit-equal frames. Numbering appended rows in declaration order changes 1,510 schedules.
 

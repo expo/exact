@@ -13,8 +13,17 @@ internal typealias UniformPage = Unit
 internal inline fun uniformPage() {}
 internal val UniformPage.draws: Boolean get() = false
 internal fun bundledFont(face: Int, size: Float): android.graphics.fonts.Font? = null
+internal fun lettersOf(
+    text: String, start: Int, weight: Int, language: String, rtl: Boolean, advances: FloatArray, ids: IntArray, units: IntArray,
+) {}
 internal fun UniformPage.prepare(cache: java.io.File) {}
-internal fun UniformPage.join(session: Long, cache: java.io.File) {}
+internal fun UniformPage.join(
+    session: Long,
+    cache: java.io.File,
+    density: Float,
+    dark: Boolean,
+    palette: IntArray?,
+) {}
 internal fun UniformPage.close() {}
 internal fun UniformPage.pictureArrived() {}
 internal fun UniformPage.trim() {}
@@ -33,3 +42,4 @@ internal fun UniformPage.beneath(view: ExactCanvasView, parent: ViewGroup) {}
 internal fun UniformPage.redraws(view: ExactCanvasView) = false
 internal fun UniformPage.shows(view: ExactCanvasView?) = false
 internal fun UniformPage.body(view: ExactCanvasView, canvas: Canvas, node: SceneNode) = false
+internal fun UniformPage.inside(view: ExactCanvasView, canvas: Canvas, node: SceneNode) = false

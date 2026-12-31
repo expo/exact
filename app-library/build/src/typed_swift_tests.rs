@@ -194,7 +194,8 @@ let exactApp = exactExport(
     let arch = std::env::consts::ARCH.replace("aarch64", "arm64");
     let swift_target = format!("{arch}-apple-macos14.0");
     let sdk_out = work.join("swift-sdk").join(&swift_target).join("debug");
-    let types_out = work.join("swift").join(&target).join("debug/types");
+    let out_dir = work.join("swift").join(&target).join("debug");
+    let types_out = out_dir.join("types");
     let sdk_path = crate::xcrun_sdk_path("macosx").unwrap();
     let golden_csv: String = GOLDEN_ORDER_BYTES
         .iter()

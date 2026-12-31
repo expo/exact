@@ -128,6 +128,8 @@ impl Resident {
     ) -> Result<InteractiveHost> {
         let uses_app_code = preview.is_none() || exact_core_plan::has_app_sources(plan);
         check_manifest(manifest)?;
+        reject_if!(preview.is_none() && manifest.json["renderer"] == "uniform" =>
+            Failure::check("The prebuilt host draws with UIKit’s views, and app.json sets `renderer` to `uniform`. Run exact dev ios from an Exact checkout on a Mac."));
         if uses_app_code {
             app_code::check_ios(app, plan, manifest, false, false).map_err(Failure::check)?;
         }
@@ -690,6 +692,7 @@ fn inspect(
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),
         classify::unlinked_video_events(plan),
+        classify::unlinked_video_cuts(plan),
         classify::unlinked_video_start(plan),
         classify::unlinked_video_poster(plan),
         classify::unlinked_video_part(plan),
@@ -697,10 +700,12 @@ fn inspect(
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan).filter(|_| !canvas.drawers.is_empty()),
+        classify::unlinked_visible_visits(plan).filter(|_| !canvas.drawers.is_empty()),
         classify::unlinked_pane_choice(plan),
         classify::unlinked_inspector_width(plan),
         classify::unlinked_sidebar(plan),
         classify::unlinked_reader(plan),
+        classify::unlinked_editor_find(plan).filter(|_| canvas.drawers.is_empty()),
     ];
     for (_, message) in checks.into_iter().flatten() {
         admission.push(message.into(), message.into());

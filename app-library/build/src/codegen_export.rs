@@ -2,7 +2,7 @@
 //! and `__exact_export!`) over [`crate::ir::AppIr`].
 
 use super::{inline_enum_values, rust_type_expr};
-use crate::ir::{AppIr, DirectParamIr, DirectReturnIr, SourceIr, SourceParamKind};
+use crate::ir::{AppIr, DirectParamIr, DirectReturnIr, SourceIr, SourceParamKind, StreamMode};
 use crate::rust_naming::{field_name, type_name};
 use std::fmt::Write as _;
 
@@ -237,6 +237,61 @@ fn emit_active_source_arm(out: &mut String, src: &SourceIr) {
         };
         write!(sig_params, ", __a{idx}: {rty}").unwrap();
         write!(call_args, ", __a{idx}").unwrap();
+    }
+
+    if let Some(stream_info) = src.stream {
+        let elem_ty = if stream_info.is_bytes {
+            "::exact_app::Bytes".to_owned()
+        } else {
+            ret_ty
+        };
+        let mode_ty = match stream_info.mode {
+            StreamMode::Latest => "::exact_app::Latest",
+            StreamMode::Every => "::exact_app::Every",
+        };
+        let stream_ty = format!("::exact_app::Stream<{elem_ty}, {mode_ty}>");
+        let stream_call_args = format!("{call_args}, __out");
+        let stream_method_call = if method == source_name {
+            let n = src.params.len();
+            if n == 0 {
+                "let $tok = __app; let $tok = $tok.$tok(__out); $tok".to_owned()
+            } else {
+                let mut tuple_items: Vec<String> = (0..n).map(|i| format!("__a{i}")).collect();
+                tuple_items.push("__out".to_owned());
+                let tuple = tuple_items.join(", ");
+                let fields = (0..=n)
+                    .map(|i| format!("$tok.{i}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("let $tok = ({tuple}); let $tok = __app.$tok({fields}); $tok")
+            }
+        } else {
+            let args_list: Vec<String> = (0..src.params.len())
+                .map(|i| format!("__a{i}"))
+                .chain(std::iter::once("__out".to_owned()))
+                .collect();
+            format!("__app.{method}({})", args_list.join(", "))
+        };
+        writeln!(
+            out,
+            "                #[allow(non_snake_case)]\n                \
+                 fn __call<'__a>(__app: &'__a $app{sig_params}, __out: {stream_ty}) -> impl ::core::future::Future<Output = impl ::exact_app::__private::IntoStreamOutcome> + '__a {{\n                    \
+                     {stream_method_call}\n                \
+                 }}\n                \
+                 let __app = ::std::rc::Rc::clone($this);\n                \
+                 let __out = <{stream_ty}>::open_for_current_call();\n                \
+                 ::core::option::Option::Some(::std::boxed::Box::pin(async move {{\n                    \
+                     let __res = __call(&__app.0{stream_call_args}).await;\n                    \
+                     ::exact_app::__private::IntoStreamOutcome::into_stream_outcome(__res)?;\n                    \
+                     ::core::result::Result::Ok(::exact_app::__private::Answer::StreamDone)\n                \
+                 }}) as ::exact_app::__private::Answering)\n            \
+             }}\n        \
+         }} else {{\n            \
+             ::core::option::Option::None\n        \
+         }}\n    }}}};"
+        )
+        .unwrap();
+        return;
     }
 
     let method_call = if method == source_name {

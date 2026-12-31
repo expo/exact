@@ -54,7 +54,8 @@ pub(super) fn link(
     let share_code = share_handler
         .map(|handler| {
             let ((_, map), ..) = compiled.as_ref().expect("checked share target");
-            share_target::compile(*handler, map, development).map_err(Failure::check)
+            let checked_app = app_bytecode.is_some() && app_dir.join("app.ts").is_file();
+            share_target::compile(*handler, map, development, checked_app).map_err(Failure::check)
         })
         .transpose()?;
     let unpublished = embedded || compile_only || reference;
@@ -544,15 +545,14 @@ pub(super) fn link(
             sources.sidebar_delegate(owner.sidebar);
         }
         let mut delivery_header = String::new();
-        delivery_json =
-            delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        delivery_json = delivery::record_ios_needs(
-            &bundle,
-            delivery_json,
-            &plan,
-            app_dir,
-            &manifest,
-            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
+        let secrets =
+            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets);
+        delivery_json = delivery::prepare_ios(
+            (&bundle, app_dir),
+            (&plan, &manifest),
+            &own.packages,
+            (secrets, app_code),
+            (&mut delivery_header, &mut sources),
         )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         own.config.update_refusals = exact_core_plan::host_facts::reads_delivery_refusal(&plan);
@@ -608,13 +608,22 @@ pub(super) fn link(
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }
-        let clock = enabled(selection::clock);
+        let saves = simulator_dev
+            && matches!(action, BuildAction::LinkInteractive(_))
+            && own.is_core()
+            && !canvas
+            && !multiple_scenes
+            && !hooks.shaders
+            && origin.is_none()
+            && own.config.queries.is_none()
+            && !own.config.uniform;
+        let clock = saves || enabled(selection::clock);
         // Collection openers and wake handlers already lend a live clock.
         let elapsed_only =
             origin.is_none() && !clock && exact_engine_origin::reads_elapsed_clock(&plan);
         selected_inputs = if canvas {
             None
-        } else if reloadable {
+        } else if reloadable || saves {
             Some(CapturedInputs::CLOCK_SHOWN)
         } else {
             captured_inputs::CapturedInputs::for_plan(
@@ -717,15 +726,8 @@ pub(super) fn link(
             ibex_carrier,
             app_code,
             app_code_loaded: app_code && simulator && development,
-            app_services: own.config.app_services.any(),
-            app_group: manifest
-                .json
-                .pointer("/host/ios/appGroups/0")
-                .and_then(|v| {
-                    v.as_str()
-                        .or_else(|| v.get("id").and_then(|id| id.as_str()))
-                })
-                .map(str::to_owned),
+            app_services: own.config.app_services,
+            app_group: swift_hooks::app_group_id(&manifest.json),
             secret_unlocks: own.config.app_secrets && own.packages.local_auth(),
             rust_queries: own.config.queries.is_some(),
             app_http,
@@ -752,6 +754,7 @@ pub(super) fn link(
         own.config.uikit.sheet_stops = hooks.sheet_stops;
         own.config.uikit.activities &= declares_activities;
         let worker_engine = !embedded
+            && !saves
             && hooks.worker_engine_enabled(
                 app_dir,
                 own.is_core() && !own.has_companions(),
@@ -1154,30 +1157,16 @@ pub(super) fn link(
         hooks.icon_items = exact_apple_stamp::plist::ios_info_keys(&manifest.json)?
             .keys()
             .any(|key| key.starts_with("UIApplicationShortcutItems"));
-        let compiled_sources: std::collections::BTreeSet<String> = if hooks.app_code {
-            app_code::sources(app_dir)
-                .unwrap_or_default()
-                .into_iter()
-                .collect()
-        } else {
-            std::collections::BTreeSet::new()
-        };
         hooks.prepare_background(
+            app_dir,
             &identifier,
             &manifest,
             &plan,
             app_bytecode.as_deref(),
-            &compiled_sources,
             own.packages.launches(),
+            &mut header,
+            &mut sources,
         )?;
-        if app_http
-            && !hooks.background_tasks.is_empty()
-            && hooks.ibex_carrier
-            && !hooks.compiled_background_tasks
-        {
-            header += http_links::WAKE_HTTP_HEADER;
-            sources.swift(true, "background/WakeHTTP");
-        }
         hooks.select_image_readers(&plan, reloadable);
         hooks.link_images(
             &own.config,
@@ -1213,9 +1202,14 @@ pub(super) fn link(
         );
         push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
-        if own.phone {
+        own.config.uikit.simulator_saves = saves;
+        if own.phone || own.config.uikit.simulator_saves {
             reject_if!(worker_engine || piece != "inputs" => "Phone saves require the direct clock and shown-input session.");
-            sources.swift(true, "phone/PhoneSaves");
+            sources.swift(true, "phone/SessionSaves");
+            sources.swift(
+                true,
+                swift(own.phone, "phone/PhoneSaves", "phone/SimulatorSaves"),
+            );
             header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
         }
         if hooks.checks_script() {
@@ -1420,7 +1414,11 @@ pub(super) fn link(
         swift_hooks::SwiftHooks::without_a_plan(typography, native_hints, is_resident)
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
-    let keeps = simulator_dev && matches!(action, BuildAction::LinkPath { core: true, .. });
+    let keeps = simulator_dev
+        && matches!(
+            action,
+            BuildAction::LinkPath { core: true, .. } | BuildAction::LinkInteractive(_)
+        );
     let drawing = (&app_worlds, &given);
     let target = (!compile_only).then(|| catalogue::target(simulator));
     let keep_world = keeps && own.packages.selected();

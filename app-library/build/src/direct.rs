@@ -15,6 +15,8 @@ pub struct ExportDecl {
     pub app_type: Option<String>,
     pub sources: Vec<String>,
     pub direct: Vec<String>,
+    /// Exported Rust source methods whose trailing parameter is `Stream<T>` / `EveryStream<T>`.
+    pub stream_sources: BTreeMap<String, crate::ir::StreamSourceIr>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -78,11 +80,105 @@ pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
         );
     }
     crate::rust_naming::check_source_methods(sources.iter().map(String::as_str))?;
+    let stream_sources = detect_rust_stream_sources(text, app_type.as_deref(), &sources);
     Ok(ExportDecl {
         app_type,
         sources,
         direct,
+        stream_sources,
     })
+}
+
+/// Inspects `app.rs` inherent `impl` methods matching exported sources to detect trailing
+/// `Stream<T>` / `EveryStream<T>` parameters without requiring extra export macro syntax.
+fn detect_rust_stream_sources(
+    text: &str,
+    app_type: Option<&str>,
+    sources: &[String],
+) -> BTreeMap<String, crate::ir::StreamSourceIr> {
+    let mut found = BTreeMap::new();
+    let Some(app_ty) = app_type else { return found };
+    let Ok(file) = syn::parse_file(text) else {
+        return found;
+    };
+    let want_ident = app_ty.rsplit("::").next().unwrap_or(app_ty).trim();
+    let method_to_source: BTreeMap<String, &str> = sources
+        .iter()
+        .map(|s| (crate::rust_naming::field_name(s), s.as_str()))
+        .collect();
+    for item in &file.items {
+        let syn::Item::Impl(imp) = item else { continue };
+        if imp.trait_.is_some() {
+            continue;
+        }
+        let syn::Type::Path(tp) = imp.self_ty.as_ref() else {
+            continue;
+        };
+        let Some(seg) = tp.path.segments.last() else {
+            continue;
+        };
+        if seg.ident != want_ident {
+            continue;
+        }
+        for impl_item in &imp.items {
+            let syn::ImplItem::Fn(func) = impl_item else {
+                continue;
+            };
+            let fn_name = func.sig.ident.to_string();
+            let Some(&source_name) = method_to_source.get(&fn_name) else {
+                continue;
+            };
+            let Some(syn::FnArg::Typed(last_arg)) = func.sig.inputs.last() else {
+                continue;
+            };
+            if let Some(info) = classify_stream_param_type(&last_arg.ty) {
+                found.insert(source_name.to_owned(), info);
+            }
+        }
+    }
+    found
+}
+
+fn classify_stream_param_type(ty: &syn::Type) -> Option<crate::ir::StreamSourceIr> {
+    let syn::Type::Path(tp) = ty else { return None };
+    let seg = tp.path.segments.last()?;
+    let ident = seg.ident.to_string();
+    let syn::PathArguments::AngleBracketed(ab) = &seg.arguments else {
+        return None;
+    };
+    let type_args: Vec<&syn::Type> = ab
+        .args
+        .iter()
+        .filter_map(|a| match a {
+            syn::GenericArgument::Type(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    if type_args.is_empty() {
+        return None;
+    }
+    let is_bytes = matches!(
+        type_args[0],
+        syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Bytes")
+    );
+    let mode = if ident == "EveryStream" {
+        crate::ir::StreamMode::Every
+    } else if ident == "Stream" {
+        let is_every = type_args.get(1).is_some_and(|t| {
+            matches!(
+                t,
+                syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Every")
+            )
+        });
+        if is_every {
+            crate::ir::StreamMode::Every
+        } else {
+            crate::ir::StreamMode::Latest
+        }
+    } else {
+        return None;
+    };
+    Some(crate::ir::StreamSourceIr { mode, is_bytes })
 }
 
 fn scan_rust_export_body(rest: &str) -> Option<String> {

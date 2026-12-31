@@ -116,7 +116,19 @@ fn only_an_app_that_can_do_without_vulkan_installs_without_it() {
         let status = std::process::Command::new("python3")
             .args(["-c", edit, source])
             .arg(&out)
-            .args(["org.example", "Fog", drawn, "", "29", "", "", optional])
+            .args([
+                "org.example",
+                "Fog",
+                drawn,
+                "",
+                "29",
+                "",
+                "",
+                optional,
+                "0",
+                "0",
+                "0",
+            ])
             .status();
         assert!(status.unwrap().success());
         std::fs::read_to_string(&out).unwrap()
@@ -148,6 +160,10 @@ installed=1 has_background_playback=0 strip_bin=
 packed() {{ sound_session=$1; . "$2"; sound_library; ls "$stage/lib/arm64-v8a"; }}
 test -z "$(packed 0 "$1")"
 test "$(packed ambient "$1")" = libexact_sound.so
+grep -q 'FAST_SOUND = false' "$stage/SoundSession.kt"
+test "$(packed playback+fast "$1")" = libexact_sound.so
+grep -q 'FAST_SOUND = true' "$stage/SoundSession.kt"
+grep -q 'SOUND_SESSION = "playback"' "$stage/SoundSession.kt"
 cmp "$stage/lib/arm64-v8a/libexact_sound.so" "$stage/unstripped/libexact_sound.so"
 "#
     );
@@ -1063,7 +1079,7 @@ has_markdown=0
 host_tool() {{ :; }}
 delivery_assets() {{ :; }}
 {queries}
-printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 lossless_changes=0 "$1" "$2" "$4" $bound > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 lossless_changes=0 has_data_actor=0 "$1" "$2" "$4" $bound > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"

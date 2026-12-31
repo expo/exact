@@ -140,6 +140,7 @@ pub(crate) fn parse_c_export_header(text: &str) -> Result<ExportDecl, String> {
         app_type,
         sources,
         direct,
+        ..Default::default()
     })
 }
 

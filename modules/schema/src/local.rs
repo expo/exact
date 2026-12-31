@@ -292,8 +292,14 @@ pub const PROGRAM: &str = "command";
 
 /// The names and absolute paths of the programs that the app may start.
 pub fn programs(manifest: &Value) -> impl Iterator<Item = &str> {
-    grant_lines(manifest)
-        .filter_map(|line| line.strip_prefix(PROCESS_RUN)?.strip_prefix(' '))
+    grant_lines(manifest).flat_map(programs_in)
+}
+
+/// Programs granted by one line of the packaged manifest.
+pub fn programs_in(line: &str) -> impl Iterator<Item = &str> {
+    line.strip_prefix(PROCESS_RUN)
+        .and_then(|rest| rest.strip_prefix(' '))
+        .into_iter()
         .flat_map(str::split_whitespace)
 }
 
@@ -707,11 +713,9 @@ impl ModuleSchema {
             return Some(reason);
         }
         Some(match slice {
-            "status" | "permission" => "Use iOS, macOS, Android or the web to check or request permission. Linux and Windows show a reminder without a prompt.",
             "settings" => "Remove notificationSettings() or use iOS, macOS or Android.",
             "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android, Linux and Windows support it.",
-            "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
-            "badge" => "Use iOS, macOS, Linux or the web to set the number on an icon.",
+            "badge" => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
             "push" => "Use iOS, Android or the web for push registration.",
             "events" => "Remove pushEvents() or use Android or the web.",
             "show" => SHOW_REFUSAL,
@@ -827,6 +831,13 @@ pub const SUBSCRIBE: &str = "subscribePush";
 pub const PUSH_SUBSCRIPTION: &str = "pushSubscription";
 pub const STATUS: &str = "notificationStatus";
 pub const REQUEST_PERMISSION: &str = "requestNotificationPermission";
+
+/// Whether the app that this schema was selected for reads or requests permission.
+pub fn asks_permission(schema: &ModuleSchema) -> bool {
+    let mut calls = schema.operations.iter();
+    calls.any(|op| matches!(&*op.name, STATUS | REQUEST_PERMISSION))
+}
+
 const UNSUBSCRIBE: &str = "unsubscribePush";
 const NOTIFICATION_SETTINGS: &str = "notificationSettings";
 const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
@@ -1060,7 +1071,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
-        | (vision::PACKAGE_ID, "faces" | "crop", _)
+        | (vision::PACKAGE_ID, "faces" | "crop" | "resize", _)
         | (language_model::PACKAGE_ID, _, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
@@ -1094,25 +1105,26 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "android" | "macos" | "linux" | "windows")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
-        (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows"),
+        (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows" | "linux"),
         (calls::PACKAGE_ID, _, _) => target == "ios",
         (vision::PACKAGE_ID | dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
         }
-        (NOTIFICATIONS, "local", SCHEDULE) | (NOTIFICATIONS, "dismiss", CANCEL) => {
+        (NOTIFICATIONS, "local", SCHEDULE)
+        | (NOTIFICATIONS, "dismiss", CANCEL)
+        | (NOTIFICATIONS, "status", STATUS)
+        | (NOTIFICATIONS, "permission", REQUEST_PERMISSION) => {
             matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
         (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE | PUSH_SUBSCRIPTION) => {
             matches!(target, "ios" | "android")
         }
         (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
-        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS)
-        | (NOTIFICATIONS, "status", STATUS)
-        | (NOTIFICATIONS, "permission", REQUEST_PERMISSION) => {
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => {
             matches!(target, "ios" | "macos" | "android")
         }
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
-            matches!(target, "ios" | "macos" | "linux")
+            matches!(target, "ios" | "macos" | "linux" | "windows")
         }
         _ => false,
     }

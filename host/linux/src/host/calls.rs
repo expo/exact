@@ -37,9 +37,20 @@ pub trait Calls {
     fn poll(&mut self) {}
 
     #[cfg(feature = "app-code")]
+    fn poll_frame(&mut self) {}
+
+    #[cfg(feature = "app-code")]
+    fn has_pending_latest_streams(&self) -> bool {
+        false
+    }
+
+    #[cfg(feature = "app-code")]
     fn dev_nav_dir(&self) -> Option<&std::path::Path> {
         None
     }
+
+    #[cfg(feature = "app-code")]
+    fn attach_platform_main(&self, _hook: crate::app_code::DesktopPlatformMainHook) {}
 
     /// The streams that the app's package declares.
     #[cfg(feature = "event-streams")]
@@ -57,6 +68,12 @@ pub trait Calls {
 
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     fn view_command(&self, _name: &str, _args: &[Value]) -> Option<crate::providers::ViewCommand> {
+        None
+    }
+
+    /// The client that `dataActor` keeps for the window.
+    #[cfg(feature = "data-actor")]
+    fn actor(&mut self) -> Option<&mut crate::data_actor::Actor> {
         None
     }
 
@@ -89,5 +106,24 @@ impl Calls for () {
         answer.give(Err(format!(
             "no function answers `{source}`; give the host the app's calls"
         )));
+    }
+}
+
+/// Committed form state and the increments used by the keyboard.
+#[cfg(feature = "slider")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliderValue {
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    pub small_change: f64,
+    pub large_change: f64,
+}
+
+#[cfg(feature = "slider")]
+impl SliderValue {
+    /// Core snaps accepted values to the step.
+    pub fn accepts(self, value: f64) -> bool {
+        value.is_finite() && (self.min..=self.max).contains(&value)
     }
 }

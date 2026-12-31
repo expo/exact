@@ -122,6 +122,12 @@ pub fn context_part(app: &App, plan: &Plan) -> bool {
 /// Whether the clock is a part of the app's presenter. Without requests and sample rows, the
 /// clock has a presenter of its own.
 pub fn clock(app: &App, plan: &Plan) -> bool {
+    #[cfg(feature = "providers")]
+    if let Some(Payload::Providers(data)) = &app.payload {
+        return data.collection.is_none()
+            && data.module.is_none()
+            && super::origin::reads_time(plan);
+    }
     app.payload.is_none()
         && app.regions.is_none()
         && (app.binding.is_some() || !plan.fetches.is_empty())
@@ -142,7 +148,6 @@ pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
         "command.openURL" => Some(OPEN_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
         super::videos::CONTROLS => Some(super::videos::CONTROLS_REPAIR),
-        "command.motion" => Some(exact_core_link::MOTION_REPAIR),
         _ => None,
     }) {
         advice.push_str(". ");
@@ -279,6 +284,7 @@ pub(super) fn window_commands(plan: &Plan) -> bool {
     let mut sources = plan.sources.iter().map(|s| plan.str(s.name));
     !commands(plan).open_window
         && (interactions(plan, false).collection_commands
+            || exact_core_plan::native_tables::plan_uses_transfers(plan)
             || opens_browser(plan)
             || sources.any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry")))
 }
@@ -458,14 +464,21 @@ impl DataWindow {
 
 impl Provider {
     #[cfg(feature = "transfers")]
-    pub(super) fn transfers(self) -> bool {
-        matches!(self, Self::Transfer | Self::DataTransfer(_))
+    pub(super) fn query_drops(self, app: &App) -> bool {
+        #[cfg(feature = "providers")]
+        if let Some(Payload::Providers(data)) = &app.payload {
+            return data.has_queries();
+        }
+        let _ = app;
+        self.query_window()
     }
 
     /// Whether this presenter links the motion runtime.
     pub(super) fn supports_motion(self) -> bool {
         match self {
             Self::Motion | Self::MotionWindow(_) => true,
+            #[cfg(feature = "data-actor")]
+            Self::ScriptActor => true,
             #[cfg(feature = "query-motion")]
             Self::QueryCommands => true,
             #[cfg(feature = "app-code")]
@@ -485,6 +498,8 @@ impl Provider {
             | Self::OriginScriptHttp
             | Self::MotionWindow(MotionWindow::ScriptHttp)
             | Self::DataTransfer(DataWindow::ScriptHttp) => true,
+            #[cfg(feature = "data-actor")]
+            Self::ScriptActor => true,
             #[cfg(feature = "app-code")]
             Self::AppCodeHttp => true,
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -542,6 +557,8 @@ impl Provider {
             Self::QueryCommands => Self::TimedQueries,
             #[cfg(feature = "script")]
             Self::ScriptHttp => Self::Script,
+            #[cfg(feature = "data-actor")]
+            Self::ScriptActor => Self::Script,
             #[cfg(feature = "app-code")]
             Self::AppCodeHttp => Self::AppCode,
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -728,6 +745,8 @@ impl Provider {
             Self::Script => "script-v7",
             #[cfg(feature = "script")]
             Self::ScriptHttp => "script-http-v1",
+            #[cfg(feature = "data-actor")]
+            Self::ScriptActor => "script-actor-v1",
             #[cfg(feature = "app-code")]
             Self::AppCode => "app-code-v1",
             #[cfg(feature = "app-code")]
@@ -803,6 +822,8 @@ impl Provider {
             Self::Script => "exact-linux-script",
             #[cfg(feature = "script")]
             Self::ScriptHttp => "exact-linux-script-http",
+            #[cfg(feature = "data-actor")]
+            Self::ScriptActor => "exact-linux-script-actor",
             #[cfg(feature = "app-code")]
             Self::AppCode => "exact-linux-app-code",
             #[cfg(feature = "app-code")]
@@ -876,6 +897,10 @@ impl App {
                         true => Provider::ScriptAppCodeHttp,
                         false => Provider::ScriptAppCode,
                     };
+                }
+                #[cfg(feature = "data-actor")]
+                if !self.data_actor.is_empty() {
+                    return Provider::ScriptActor;
                 }
                 let motion = interactions(plan, false).motion;
                 let window = match super::script::sends(module) {

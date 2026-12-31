@@ -395,6 +395,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.symbol_variants => [include_str!("../../../image-pipeline/SymbolVariant.swift")]
                 else include_str!("../../../image-pipeline/SymbolVariantStub.swift");
         }
+        if self.font_leading {
+            out.push_str(&font_leading_swift(true));
+        }
         out.when(
             self.font_lines && self.worker_engine && self.typography,
             include_str!("../../../worker/NormalLine.swift"),
@@ -462,19 +465,41 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("extension SearchEvents { @inline(__always) func syncSearchScopes(_: SessionView, _: UISearchBar, _: Snapshot, _: ExactSceneChromeItem?) {} }\n");
         }
         window_hooks::emit_owner_hooks(out, self);
-        let worker = self.ibex_carrier || self.rust_queries || self.app_code;
-        let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
-        let ibex_http = self.app_http && (self.ibex_carrier || !self.app_code);
+        let worker =
+            !self.account_view && (self.ibex_carrier || self.rust_queries || self.app_code);
+        let queries =
+            !self.account_view && (self.rust_queries || (self.app_code && !self.ibex_carrier));
+        let ibex_http =
+            !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code);
         let library_http = self.app_http && self.app_code;
-        let library_services = self.app_code && self.app_services;
+        let library_transfers = library_http && self.app_services.transfers;
+        let library_sockets = self.app_services.sockets && self.app_code;
+        let library_services = self.app_code && self.app_services.any();
+        let library_streams = self.app_code && self.app_services.streams;
         out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
         out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
+        out.when(
+            library_http && !library_transfers,
+            crate::build::LIBRARY_TRANSFERS_STUB,
+        );
+        out.when(
+            library_transfers,
+            crate::build::LIBRARY_TRANSFERS_APP_DELEGATE,
+        );
+        out.when(
+            worker && !library_sockets,
+            crate::build::LIBRARY_SOCKETS_STUB,
+        );
         out.when(
             worker && !library_services,
             crate::build::LIBRARY_SERVICES_STUB,
         );
         out.when(
-            library_services && !self.compiled_background_tasks,
+            worker && !library_streams,
+            crate::build::LIBRARY_STREAMS_STUB,
+        );
+        out.when(
+            library_services && self.background_tasks.is_empty(),
             crate::build::LIBRARY_BG_OP_STUB,
         );
         if library_services {
@@ -495,6 +520,15 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 (true, false) => crate::build::app_code::LINKED,
                 (false, _) => crate::build::app_code::NONE,
             });
+            if self.local_collection && self.app_code {
+                out.push_str("let exact_mac_calls_pump = exact_origin_app_calls_pump\n");
+                out.push_str("@MainActor func installOriginAppCode(_ startup: OriginStartup, _ view: SessionView) { installQueriesWorker(view) }\n");
+            }
+        } else if self.account_view && self.app_code {
+            out.push_str(&crate::build::app_code::account_swift(
+                self.app_code_loaded,
+                library_http,
+            ));
         }
         out.when(ibex_http && !self.app_upload, crate::build::APP_UPLOAD_STUB);
         out.when(
@@ -502,10 +536,12 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             crate::build::APP_DOWNLOAD_STUB,
         );
         out.when(self.app_upload || self.app_download, "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
-        out.when(self.ibex_carrier,
-            "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
-             func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",
-        );
+        if self.ibex_carrier {
+            out.push_str("@MainActor func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) {\n  let carrier = screen.prepareIbexCarrier() as? IbexCarrierHost\n");
+            out.when(self.window_host && self.in_app_abi && !self.resident && (shared_delivery || self.delivery == DeliveryHooks::None),
+                "  carrier?.useWindowPlan { (UIApplication.shared.delegate as? AppDelegate)?.loadedExactApp }\n");
+            out.push_str("  IbexCarrierHost.attach(carrier, to: view)\n}\nfunc closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n");
+        }
         out.when(
             self.app_modules,
             crate::build::native_views::calls::notice(self.development),
@@ -601,13 +637,22 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             ]));
         }
         out.push_str("}\n");
-        background::emit_hooks_for_host(
+        let delivery_plan = match self.delivery {
+            DeliveryHooks::None => None,
+            DeliveryHooks::View => Some("hello.plan"),
+            DeliveryHooks::Origin | DeliveryHooks::Account { .. } => Some("origin.plan"),
+        };
+        background::emit_hooks(
             out,
             &self.background_tasks,
             &self.activity_presses,
+            &self.compiled_background_handlers,
             self.background_calls,
-            self.app_http,
-            self.compiled_background_tasks,
+            ibex_http,
+            library_http,
+            self.app_code_loaded,
+            delivery_plan,
+            library_services,
         );
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");

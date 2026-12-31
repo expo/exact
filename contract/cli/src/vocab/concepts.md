@@ -82,8 +82,8 @@ component App
   In standalone iOS apps and on macOS, `scroll-padding-bottom=80` keeps the end of an
   `iframe` document clear of a bar over it. Use `sandbox=""` on iOS. macOS also supports
   `sandbox="allow-scripts"`.
-- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS and Android.
-  `exact check` refuses it for Linux and Windows, which take the other two.
+- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS, Android, Linux
+  and Windows.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
   `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS and Android.
 
@@ -1024,7 +1024,7 @@ names: record, struct, interface, typedef, model
 `type Item = { field: type, ... }` declares a record; a type is `number`, `string`, `bool`,
 `T?`, `T[]` or another shape. Build a record with named arguments, `Item(id="1", ...)`,
 and update it with postfix `item with { done: true }`. A resource's `as shape T` and a data
-source's answer are this type.
+source's answer are this type. A field can start with `$`: `item.$type`.
 
 ```contract
 type Item = {
@@ -1845,14 +1845,17 @@ component App
   its text or selection changed first. The offsets of a refusal are -1.
 - On the web, an action cannot name itself with `then=`.
 
-## ::placeholder: a text field's placeholder colour
+## ::placeholder: a text field's hint
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after
 
-CSS's `::placeholder { color }` is a block: `::placeholder` on its own line under an `input` or a
-`textarea` (before its children; there a value may compute) or in a `style`, then `color=…`
-indented beneath it. It admits `color` alone, with its own alpha; the field's own block wins over its
-class's; without one each platform keeps its own placeholder colour (UIKit's, AppKit's, the
-browser's).
+Write `::placeholder` under a text `input` or `textarea`, or in a shared `style`.
+Indent `color` beneath it to set the hint colour and alpha. On the field, the colour
+can follow state. The field's own block takes precedence over its shared style.
+Without a colour, the platform chooses one.
+
+On the web, size the hint independently with `font-size=16`, a length token
+with one value across modes and platforms, or a choice such as `font-size=(compact ? 14 : 16)`.
+Omit the size on other hosts to use the field's font.
 
 ```contract
 style Field
@@ -1869,8 +1872,7 @@ component App
           color=(dark ? "#9ca3af" : "#6b7280")
 ```
 
-- Another property in the block (`font-style`, `opacity`) is refused; so is the block on any other
-  element, which has no placeholder.
+- For `font-style` or `opacity`, style the field itself.
 - `::before` and `::after` are refused: Contract has no generated box. Write what they would show as
   a child (a `text`, an `image`).
 
@@ -2223,12 +2225,11 @@ component App:
 When a host refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-In standalone iOS and macOS apps, `share(files=["app:/data/words.csv"])` sends a copy named
-`words.csv`. Grant `fs.read app:/data/words.csv` in app.json and write the file
+In an Android app and in standalone iOS and macOS apps,
+`share(files=["app:/data/words.csv"])` sends a copy named `words.csv`. Grant `fs.read app:/data/words.csv` in app.json and write the file
 before sharing. You can share up to 20 regular files under `app:/data/`,
 `app:/cache/` or `app:/tmp/`, up to 16 MiB in all. A missing or ungranted file
-keeps the sheet closed. Android shares pictures only in `files=`. Use
-`if page.canShareFiles` to offer text elsewhere.
+keeps the sheet closed. Use `if page.canShareFiles` to offer text elsewhere.
 
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file
@@ -2427,10 +2428,12 @@ names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe
 Inside a route, leave it unsaid: the host keeps the route's content clear of the status bar
 and its bars (UIKit's inset on the route's scroller, else the route's padding), and a
 scroller's end clear of the home indicator, as a hand-built screen is. `env()` is CSS's, in
-any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). On a native host
-under the default `viewport-fit="auto"` it is 0, so `env()` padding inside a route adds
-nothing; under the root's `viewport-fit="cover"` it is the device's insets, and a route's
-content goes under the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
+any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). Under the default
+`viewport-fit="auto"` it is 0 on Android. On iOS it can still be the window's inset, as in an
+app with tabs, and as padding inside a route it then doubles the gap: read
+`var(--exact-safe-area-inset-top)`, which is 0 where the route is already clear. Under the
+root's `viewport-fit="cover"` it is the device's insets, and a route's content goes under
+the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
 `env()` leaves out the navigation bar. On the web it is the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
 
 `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`) is the safe area where

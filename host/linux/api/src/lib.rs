@@ -96,6 +96,10 @@ pub struct App {
     /// replaces it with the row that the engine reads (LLP 1016.000 D11).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub streams: String,
+    /// The sources of app.ts that share the client of `dataActor` (LLP 1192 D1).
+    #[cfg(feature = "data-actor")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data_actor: Vec<String>,
     /// The `fs.read` lines of app.ts, for the app files that a link drags out.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub drag_reads: String,
@@ -115,6 +119,9 @@ pub struct App {
     /// How long hover and keyboard focus wait before they open a hint.
     #[serde(default, skip_serializing_if = "hints::unset")]
     pub hint_delays: hints::Delays,
+    /// Whether the app chose the uniform renderer, which is in a program linked for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uniform: bool,
 }
 #[derive(Clone, Debug)]
 pub enum Payload {
@@ -177,6 +184,9 @@ pub enum Provider {
     /// As `Script`, for an app.ts that sends requests.
     #[cfg(feature = "script")]
     ScriptHttp,
+    /// An app.ts whose `dataActor` keeps a client, with whatever its window needs.
+    #[cfg(feature = "data-actor")]
+    ScriptActor,
     #[cfg(feature = "app-code")]
     AppCode,
     #[cfg(feature = "app-code")]
@@ -341,11 +351,14 @@ fn describe_build(
         #[cfg(feature = "app-code")]
         app_code,
         streams: streams::names(&json, plan),
+        #[cfg(feature = "data-actor")]
+        data_actor: strings(&json["dataActor"]["sources"]),
         drag_reads: String::new(),
         regions: regions::request(&json)?,
-        images: Images::collect(root, plan)?,
+        images: Images::collect(root, plan, payload.as_ref())?,
         vectors,
         hint_delays: hints::delays(&json, plan)?,
+        uniform: json["renderer"] == "uniform",
         id,
         name,
         workspace: workspace::Workspace::read(&json)?,
@@ -368,6 +381,13 @@ fn describe_build(
     admit::<true, true>(&mut app, plan)?;
     videos::held(root, plan)?;
     Ok(app)
+}
+
+#[cfg(feature = "data-actor")]
+fn strings(rows: &serde_json::Value) -> Vec<String> {
+    let rows = rows.as_array().into_iter().flatten();
+    rows.filter_map(|row| row.as_str().map(str::to_owned))
+        .collect()
 }
 
 /// Prefer the GTK theme for these roles. Other portable symbols use their baked paths.
@@ -426,6 +446,9 @@ fn decorations(p: &Plan) -> Result<(), Refusals> {
 }
 
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
+    if exact_core_plan::host_facts::navigation_reader(p).is_some() {
+        return Err(format!("Linux {}", exact_core_plan::host_facts::NAVIGATION_REMEDY).into());
+    }
     presenter::check_geometry(p)?;
     if app.id.len() > 120
         || !app.id.contains('.')
@@ -451,7 +474,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             );
         }
     }
-    app.images.check(p)?;
+    app.images.check(p, app.payload.as_ref())?;
     #[cfg(feature = "photos")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
@@ -474,16 +497,22 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             return Err(presenter::BEFORE_UNLOAD_REFUSAL.into());
         }
     }
+    #[cfg(feature = "data-actor")]
+    if !app.data_actor.is_empty() && presenter != Provider::ScriptActor {
+        return Err("A Linux window keeps the client of `dataActor` only for an app whose app.ts answers every source. Remove `dataActor` from app.json for this Linux app.".into());
+    }
     streams::admit(app, presenter)?;
     if cfg!(not(feature = "wall-clock")) && clock(app, p) {
         return Err(CLOCK_REPAIR.into());
     }
-    if exact_core_plan::native_tables::plan_uses_transfers(p) {
+    let uses_transfers = exact_core_plan::native_tables::plan_uses_transfers(p);
+    if uses_transfers {
         #[cfg(not(feature = "transfers"))]
         return Err("Linux transfers need a transfer presenter".into());
         #[cfg(feature = "transfers")]
         {
-            if !presenter.transfers() {
+            let ordinary = matches!(presenter, Provider::Transfer | Provider::DataTransfer(_));
+            if !ordinary && (!presenter.query_drops(app) || interactions(p, false).motion) {
                 return Err(transfers::refusal(p).into());
             }
         }
@@ -505,7 +534,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if MOTION {
         motion::owned(app, p, presenter, drags)?;
     }
-    if motion && (!MOTION || !presenter.supports_motion()) {
+    if motion && (!MOTION || !motion::plays(app, presenter)) {
         return Err("wrong Linux host or launch mode".into());
     }
     if !DATA
@@ -647,8 +676,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     decorations(p)?;
     videos::admit(app, p)?;
     #[cfg(feature = "transfers")]
-    if presenter.transfers() {
-        transfers::validate(p)?;
+    if uses_transfers {
+        transfers::validate(p, presenter.query_drops(app))?;
     }
     frames::check_moves(p)?;
     if !p.modules.is_empty() && !linked {
@@ -1125,6 +1154,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | BorderWidthLeft
                         | ScrollSnapType
                         | ScrollSnapAlign
+                        | ScrollSnapStop
                         | FontWeight
                         | TextAlign
                         | TextColor
@@ -1185,8 +1215,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     return Ok(());
                 }
                 #[cfg(feature = "transfers")]
-                if presenter.transfers() && exact_core_plan::native_tables::transfer_property(prop)
-                {
+                if uses_transfers && exact_core_plan::native_tables::transfer_property(prop) {
                     return Ok(());
                 }
                 if prop == BackgroundMaterial {

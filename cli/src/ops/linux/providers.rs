@@ -10,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
 struct Sources {
     camera: bool,
@@ -20,6 +23,10 @@ struct Sources {
     image: bool,
     /// The app pastes a picture, which takes the sanitizer too.
     paste: bool,
+    /// The app reads or requests permission for its reminders.
+    permission: bool,
+    /// The app's id and name.
+    app: (String, String),
     stage: Stage,
 }
 
@@ -46,9 +53,11 @@ impl Sources {
             out.image |= calls(WRITE_IMAGE) || calls(WRITE_PNG);
             out.paste |= calls(READ_IMAGE);
             out.rich |= calls(WRITE_HTML) || calls(WRITE_URL) || out.image;
+            out.permission |= local::asks_permission(&schema);
             let file = match schema.package_id.as_str() {
                 local::NOTIFICATIONS => REMINDERS,
                 local::local_network::PACKAGE_ID => NEARBY,
+                local::login_item::PACKAGE_ID => LOGIN,
                 _ => READER,
             };
             out.stage.files.insert(
@@ -84,7 +93,8 @@ impl Sources {
     }
 
     fn verified(root: &Path, plan: &Plan, app: &api::App) -> Result<(Self, [u8; 32]), String> {
-        let sources = Self::collect(root, plan)?;
+        let mut sources = Self::collect(root, plan)?;
+        sources.app = (app.id.clone(), app.name.clone());
         let input = sources.identity();
         if api::providers::input(app) != Some(input) {
             return Err("Linux provider inputs changed during the build".into());
@@ -109,12 +119,20 @@ impl Sources {
                 local::local_network::PACKAGE_ID,
                 "src/providers/nearby.rs",
             ),
+            (
+                LOGIN,
+                local::login_item::PACKAGE_ID,
+                "src/providers/login.rs",
+            ),
         ] {
             if self.stage.files.contains_key(file) {
                 let rich = (self.rich && file == READER).then_some(RICH);
                 let image = (self.image && file == READER).then_some(IMAGE);
                 let paste = (self.paste && file == READER).then_some(PASTE);
-                let sources = [Some(source), rich, image, paste].into_iter().flatten();
+                let portal = (file == LOGIN).then_some(PORTAL);
+                let asks = (self.permission && file == REMINDERS).then_some(PERMISSION);
+                let sources = [Some(source), rich, image, paste, portal, asks];
+                let sources = sources.into_iter().flatten();
                 self.bind(id, sources.map(|source| host.join(source)))?;
             }
         }
@@ -164,8 +182,17 @@ impl Sources {
                 "exact_linux::providers::Package::nearby_services(include_bytes!(\"nearby.json\"))?,\n",
             );
         }
+        if self.stage.files.contains_key(LOGIN) {
+            let (id, name) = &self.app;
+            packages.push_str(&format!(
+                "exact_linux::providers::Package::login_item(include_bytes!(\"login.json\"), {id:?}, {name:?})?,\n",
+            ));
+        }
         if reminders {
-            packages.push_str("reminders,");
+            packages.push_str(match self.permission {
+                true => "reminders.with_permission(exact_linux::providers::allowed),",
+                false => "reminders,",
+            });
         }
         for name in &self.stage.packages {
             main.push_str(&format!("mod {name};\n"));
@@ -202,6 +229,9 @@ impl Sources {
 const REMINDERS: &str = "src/reminders.json";
 const READER: &str = "src/clipboard.json";
 const NEARBY: &str = "src/nearby.json";
+const LOGIN: &str = "src/login.json";
+const PORTAL: &str = "src/portal.rs";
+const PERMISSION: &str = "src/providers/reminders.rs";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 const IMAGE: &str = "src/desktop/clipboard_read/image.rs";
 const PASTE: &str = "src/desktop/clipboard_read/paste.rs";
@@ -235,7 +265,7 @@ pub(super) fn describe(
     }
     let sources = Sources::collect(root, plan)?;
     let script = match app_code {
-        Some(code) => !code.script_sources.is_empty(),
+        Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
         None => root.join("app.ts").exists(),
     };
     if script {
@@ -290,17 +320,17 @@ pub(super) fn describe(
 pub(super) fn check_settings(plan: &Plan, drawing: bool) -> Result<(), String> {
     if drawing {
         return Err(
-            "To use scheduleLocal, cancelLocal or setAppBadge on Linux, omit host.linux.drawing from app.json."
-                .into(),
+            "To use @exact/notifications on Linux, omit host.linux.drawing from app.json.".into(),
         );
     }
     if api::services::sends(plan) {
-        return Err("To use scheduleLocal, cancelLocal or setAppBadge on Linux, remove startActivity, updateActivity and endActivity.".into());
+        return Err("To use @exact/notifications on Linux, remove startActivity, updateActivity and endActivity.".into());
     }
     Ok(())
 }
 
-/// An app with reminders, or with a collection whose window uses the clipboard.
+/// An app with reminders, or with a collection whose window uses the clipboard or the login
+/// item.
 pub(super) fn window(
     map: &contract::SourceMap,
     plan: &Plan,
@@ -311,22 +341,22 @@ pub(super) fn window(
 ) -> Result<api::App, api::Refusals> {
     let root = map.compiled_app_root();
     let script = match app_code {
-        Some(code) => !code.script_sources.is_empty(),
+        Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
         None => root.join("app.ts").exists(),
     };
     let services = api::providers::WindowServices::select(plan, collection.is_some(), script);
     let uses = services.uses;
-    if root.join("app.ibc").exists()
-        || exact_static_web::rust_snapshot::package(root)
-            .map_err(|e| e.detail)?
-            .is_some()
-    {
+    let package = exact_static_web::rust_snapshot::package(root).map_err(|e| e.detail)?;
+    services.check(plan, false)?;
+    if collection.is_none() && package.is_some() {
+        return describe(map, plan, dev, release, package.as_deref(), app_code);
+    }
+    if root.join("app.ibc").exists() || package.is_some() {
         return Err(format!("To use {uses} on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.").into());
     }
     if !contract::kept_secret_names(root).is_empty() {
         return Err(format!("To use {uses} on Linux, omit kept secrets.").into());
     }
-    services.check(plan, false)?;
     let module = if script {
         let native = app_code.map_or(&[][..], |c| c.owned.as_slice());
         let direct =
@@ -348,7 +378,7 @@ pub(super) fn window(
         queries: None,
         module,
     };
-    if let Some(envelope) = linked.envelope()? {
+    if let Some(envelope) = linked.envelope_for(app_code.is_some())? {
         if envelope.plan() != plan {
             return Err("The Linux collection changed during the build.".into());
         }
@@ -967,58 +997,13 @@ fn seeded_an_app_links_the_player_beside_its_modules_only_for_a_video() {
     }
 }
 
-#[test]
-fn a_window_with_reminders_links_the_browser_for_an_address() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    fs::write(root.join("app.json"), r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
-    for (action, features, lock) in [
-        ("", r#"desktop", "notifications"#, "Provider.lock"),
-        (
-            "\n    openURL(\"https://help.example/\")",
-            r#"desktop", "commands", "notifications", "web-links"#,
-            "commands-Provider.lock",
-        ),
-    ] {
-        let source = format!("use cancelLocal from \"@exact/notifications\"\ncomponent Notes:\n  action clear:\n    cancelLocal(id=\"one\"){action}\n  view:\n    button \"Clear\" press=clear\n");
-        fs::write(root.join("app.contract"), source).unwrap();
-        let (app, plan, _) = super::compile(root, false, None).unwrap();
-        let linked = services(&app, &plan, false);
-        assert_eq!(linked, (features.to_owned(), lock.to_owned()));
-    }
-}
-
-#[test]
-fn an_app_links_the_search_for_nearby_services() {
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/local-network/tests");
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    for file in ["app.json", "app.contract"] {
-        fs::copy(fixture.join("speakers").join(file), root.join(file)).unwrap();
-    }
-    let (app, plan, _) = super::compile(root, false, None).unwrap();
-    let recommended = super::recommends(&app.images, &plan);
-    assert_eq!(recommended, "Recommends: avahi-daemon\n");
-    let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
-    sources.main(b"");
-    let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
-    assert!(main.contains("Package::nearby_services(include_bytes!(\"nearby.json\"))"));
-    assert!(sources.stage.files.contains_key(NEARBY));
-    let source = "src/providers/nearby.rs";
-    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host/linux");
-    assert!(sdk.join(source).exists());
-    let id = local::local_network::PACKAGE_ID;
-    binds_installed_source(&mut sources, root, id, source);
-}
-
 pub(super) fn camera(root: &Path, plan: &Plan, app: &api::App) -> Result<bool, String> {
     let (sources, _) = Sources::verified(root, plan, app)?;
     Ok(sources.camera)
 }
 
 /// The features of the presenter's services, and the lockfile that fits them.
-fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
+pub(super) fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
     use api::Transport;
     let (extra, lock) = match api::transport(app, plan) {
         Transport::Offline => ("desktop", "Provider.lock"),
@@ -1034,17 +1019,15 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
         if api::module_commands(app, plan) && api::opens_browser(plan) {
             features.push_str(r#"", "web-links"#);
         }
-        return (features, row.lock.to_owned());
-    }
-    if script {
+        lock = row.lock.to_owned();
+    } else if script {
         // app.ts takes no HTTP source beside a package, so its lockfile needs no transport.
         features.push_str(r#"", "script"#);
         if api::opens_browser(plan) {
             features.push_str(r#"", "web-links"#);
         }
         return (features, "script-Provider.lock".into());
-    }
-    if api::module_commands(app, plan) {
+    } else if api::module_commands(app, plan) {
         features.push_str(r#"", "commands"#);
         lock = format!("commands-{lock}");
         if api::opens_browser(plan) {
@@ -1063,6 +1046,14 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
                 lock = format!("{name}-{lock}");
             }
         }
+    }
+    if exact_core_plan::native_tables::plan_uses_transfers(plan) {
+        features.push_str(r#"", "transfers"#);
+        lock = format!("transfers-{lock}");
+    }
+    if api::clock(app, plan) {
+        features.push_str(r#"", "wall-clock"#);
+        lock = format!("clock-{lock}");
     }
     (features, lock)
 }
@@ -1085,7 +1076,7 @@ pub(super) fn sdk_root() -> Result<PathBuf, String> {
     ))
 }
 
-fn sdk_key(sdk: &Path) -> Result<[u8; 32], String> {
+pub(super) fn sdk_key(sdk: &Path) -> Result<[u8; 32], String> {
     if sdk == contract::root::checkout() {
         return Ok(Sha256::digest(sdk.as_os_str().as_encoded_bytes()).into());
     }
@@ -1114,6 +1105,9 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     }
     if sources.stage.files.contains_key(NEARBY) {
         features.push_str(r#"", "nearby"#);
+    }
+    if sources.stage.files.contains_key(LOGIN) {
+        features.push_str(r#"", "login-item"#);
     }
     let menus = collection && api::menus(plan);
     if api::context_menus(plan) || menus {
@@ -1179,8 +1173,11 @@ pub(super) fn link(
         features.push_str(r#"", "uniform"#);
         lock = format!("uniform-{lock}");
     }
-    let script =
-        matches!(&app.payload, Some(api::Payload::Providers(data)) if data.module.is_some());
+    let script = match &app.payload {
+        Some(api::Payload::Providers(data)) => data.module.is_some(),
+        Some(api::Payload::Account(account)) => account.module.is_some(),
+        _ => false,
+    };
     let mut read = std::collections::BTreeSet::new();
     let mut bound = app.clone();
     if let Some(code) = &mut bound.app_code {
@@ -1258,170 +1255,6 @@ pub(super) fn link(
             }
             Ok(())
         },
-    )?;
-    fs::write(output.join("app.exact"), data).map_err(|e| format!("app.exact: {e}"))?;
-    Ok(read)
-}
-
-/// Compiles a single-app Linux presenter linking compiled app code beside live activities or a
-/// document store (`host.linux.store`), avoiding prebuilt binary-matrix multiplication.
-pub(super) fn link_app_code_host(
-    root: &Path,
-    app: &api::App,
-    plan: &Plan,
-    release: bool,
-    output: &Path,
-) -> Result<std::collections::BTreeSet<PathBuf>, String> {
-    let sdk = sdk_root()?;
-    let host = sdk.join("host/linux");
-    let provider = app.provider(plan);
-    let mut bound = app.clone();
-    let lib_path = output.join(api::app_code::FILE);
-    let read = crate::ops::stage::build_app_code(
-        root,
-        &root.join("target/exact-linux/app-code"),
-        exact_library_build::Host::Linux,
-        plan,
-        release,
-        &lib_path,
-    )?;
-    let http = if let Some(code) = &mut bound.app_code {
-        code.seal(&lib_path)?;
-        code.http
-    } else {
-        false
-    };
-    let push_window_parts = |f: &mut Vec<&str>| {
-        if api::iframe(plan) {
-            f.push("reader");
-        }
-        if api::opens_browser(plan) {
-            f.push("web-links");
-        }
-        if api::status_item(plan) {
-            f.push("tray");
-        }
-        if bound.surfaces.is_some() {
-            f.push("surfaces");
-        }
-        if api::videos::used(plan) {
-            f.push("videos");
-        }
-        if api::clock(&bound, plan) {
-            f.push("wall-clock");
-        }
-        if !bound.streams.is_empty() {
-            f.push(if api::sockets(&bound.streams) {
-                "socket-streams"
-            } else {
-                "event-streams"
-            });
-        }
-    };
-    let (mut features, entry_call) = match provider.base() {
-        api::Provider::AppCode => {
-            let mut f = vec!["desktop-app-code"];
-            push_window_parts(&mut f);
-            (
-                f,
-                "exact_linux::desktop::app_code::run::<false>()".to_owned(),
-            )
-        }
-        api::Provider::AppCodeHttp => {
-            let mut f = vec!["desktop-app-code-http"];
-            push_window_parts(&mut f);
-            (
-                f,
-                "exact_linux::desktop::app_code::run::<true>()".to_owned(),
-            )
-        }
-        api::Provider::ScriptAppCode => {
-            let mut f = vec!["desktop-script-app-code"];
-            push_window_parts(&mut f);
-            (
-                f,
-                "exact_linux::desktop::app_code::run_script::<false, ()>()".to_owned(),
-            )
-        }
-        api::Provider::ScriptAppCodeHttp => {
-            let mut f = vec!["desktop-script-app-code-http"];
-            push_window_parts(&mut f);
-            (
-                f,
-                "exact_linux::desktop::app_code::run_script::<true, std::sync::Arc<exact_linux::app_files::AppFiles>>()"
-                    .to_owned(),
-            )
-        }
-        api::Provider::Activities => {
-            let f = match http {
-                true => vec!["activities", "app-code-http"],
-                false => vec!["activities", "app-code"],
-            };
-            (
-                f,
-                format!("exact_linux::desktop::activity::installed_app_code::<{http}>()"),
-            )
-        }
-        api::Provider::Documents => {
-            let motion = matches!(provider, api::Provider::MotionWindow(_));
-            let has_script = matches!(
-                &bound.payload,
-                Some(api::Payload::Documents(_, module)) if !module.is_empty()
-            );
-            let mut f = vec!["documents-host"];
-            match (has_script, http) {
-                (true, true) => f.extend(["script", "app-code-direct", "app-code-http"]),
-                (true, false) => f.extend(["script", "app-code-direct"]),
-                (false, true) => f.push("app-code-http"),
-                (false, false) => f.push("app-code"),
-            }
-            push_window_parts(&mut f);
-            (
-                f,
-                format!("exact_linux::desktop::documents::run_app_code::<{motion}, {http}>()"),
-            )
-        }
-        other => return Err(format!("unexpected app-code linked Linux host {other:?}")),
-    };
-    features.sort_unstable();
-    features.dedup();
-    let feature_list = features
-        .iter()
-        .map(|f| format!("{f:?}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let manifest = format!(
-        "[workspace]\nresolver = \"2\"\n\n\
-         [package]\nname = \"exact-linux-provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n\
-         [dependencies]\nexact-linux = {{ path = {}, features = [{feature_list}] }}\n\n\
-         [profile.dev]\ndebug = 0\npanic = \"unwind\"\nincremental = false\n\n\
-         [profile.release]\nopt-level = 2\npanic = \"unwind\"\nstrip = true\n",
-        quoted(&host)?
-    );
-    let mut stage = Stage::default();
-    stage.files.insert(
-        "src/main.rs".into(),
-        format!("exact_linux::desktop_main!({entry_call});\n").into_bytes(),
-    );
-    let lock_path = sdk.join("Cargo.lock");
-    let lock =
-        fs::read(&lock_path).map_err(|e| format!("Linux SDK {}: {e}", lock_path.display()))?;
-    let version = sdk_key(&sdk)?;
-    let data = api::encode(&bound, plan)?;
-    let sdk_build = Sdk {
-        host: "Linux",
-        root: &sdk,
-        lock: &lock,
-        manifest: &manifest,
-        builds: &root.join("target/exact-linux/modules/v1"),
-        key: version,
-    };
-    sdk_build.build(
-        &stage,
-        "cargo".as_ref(),
-        release,
-        ("exact-linux-provider", &output.join("app")),
-        |_, _, _| Ok(()),
     )?;
     fs::write(output.join("app.exact"), data).map_err(|e| format!("app.exact: {e}"))?;
     Ok(read)

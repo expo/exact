@@ -360,7 +360,9 @@ let exactApp = exactExport(
     let bg_out = run_background_task(
         entry2.open().unwrap(),
         |replies| compose_apple_services(NoNetwork(replies.clone()), replies, None, None),
+        None,
         "bgWake",
+        &[],
         Duration::from_secs(3),
         None,
     )

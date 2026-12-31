@@ -20,6 +20,7 @@ internal enum ServiceSlot {
   case fileOpenPicked(Waiter<ServiceDataReply>)
   case fileWatchStart(Waiter<ServiceDataReply>)
   case bg(Waiter<Value>)
+  case platformMain(Waiter<Void>)
 
   func fail(_ error: any Error) {
     switch self {
@@ -27,6 +28,7 @@ internal enum ServiceSlot {
     case .secret(let w), .file(let w), .fileOpenPicked(let w), .fileWatchStart(let w):
       w.resolve(.failure(error))
     case .bg(let w): w.resolve(.failure(error))
+    case .platformMain(let w): w.resolve(.failure(error))
     }
   }
 }
@@ -374,6 +376,25 @@ extension Runtime {
     return try await waiter.wait()
   }
 
+  func platformMain(_ closure: PendingMainClosure) async throws {
+    let call = CurrentContext.callID
+    nextRequest += 1
+    let number = nextRequest
+    let waiter = Waiter<Void>()
+    serviceReplies[number] = (call: call, slot: .platformMain(waiter))
+    work.pushBack(
+      WorkItem(
+        call: call,
+        request: number,
+        payload: .platformMain(closure),
+        body: nil,
+        timeout: nil,
+        viewIndex: nil
+      )
+    )
+    try await waiter.wait()
+  }
+
   func hearService(kindCode: Int32, fields: [Value], views: UnsafeBufferPointer<exact_view>) -> Bool
   {
     switch kindCode {
@@ -619,6 +640,33 @@ extension Runtime {
         }
       }
       return true
+
+    case Int32(EXACT_PLATFORM_MAIN_RESULT):
+      guard fields.count == 5,
+        let req = fields[1].whole,
+        let ok = fields[2].bool,
+        let code = fields[3].text,
+        let msg = fields[4].text
+      else { return false }
+      if let entry = serviceReplies.removeValue(forKey: req) {
+        switch entry.slot {
+        case .platformMain(let waiter):
+          if ok {
+            waiter.resolve(.success(()))
+          } else {
+            waiter.resolve(.failure(ExactError.code(code, msg)))
+          }
+        default:
+          entry.slot.fail(ExactError.code("E_PROTOCOL", "mismatched service reply"))
+        }
+      }
+      return true
+
+    case Int32(EXACT_PACKAGE_RESULT), Int32(EXACT_PACKAGE_EVENT):
+      return fields.count == 7
+
+    case Int32(EXACT_STREAM_DEMAND):
+      return fields.count == 3
 
     default:
       return false

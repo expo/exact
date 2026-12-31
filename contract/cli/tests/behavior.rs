@@ -288,16 +288,12 @@ component App:
       button "Clear" press=clear
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["ios", "macos", "web", "linux"] {
+    for host in ["ios", "macos", "web", "linux", "windows"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    for (host, why) in [
-        ("android", "launcher counts the notifications"),
-        ("windows", "windows"),
-    ] {
-        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
-        assert!(errors[0].message.contains(why), "{host}: {errors:?}");
-    }
+    let errors = contract::check_plan_target(&plan, "android", Some(&map), path).unwrap_err();
+    let why = "launcher counts the notifications";
+    assert!(errors[0].message.contains(why), "{errors:?}");
     let refused = |source: &str| {
         let compiled = contract::compile_path_source_mapped(path, source);
         compiled.err().expect("a refusal").message
@@ -321,7 +317,7 @@ fn notification_reads_and_requests_require_a_provider_on_the_target() {
     send answer = requestNotificationPermission()
   view:
     button current.state press=ask"#,
-            &["ios", "macos", "android", "web"][..],
+            &["ios", "macos", "android", "linux", "web", "windows"][..],
         ),
         (
             "pushSubscription, PushSubscription",
@@ -435,7 +431,7 @@ fn the_scene_runner_needs_a_presenter_for_computed_outlines() {
 }
 
 #[test]
-fn apple_share_checks_each_literal_against_the_manifest_read_grants() {
+fn a_native_share_checks_each_literal_against_the_manifest_read_grants() {
     let dir = Folder::new();
     let entry = dir.join("app.contract");
     let source = r##"type Page = { canShareFiles: bool }
@@ -462,7 +458,7 @@ component App:
         contract::check_plan_target(&plan, host, Some(&map), &entry)
     };
     let read = "fs.read app:/data";
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android"] {
         check(source, read, host).unwrap();
         check(&direct, read, host).unwrap();
         for other in [
@@ -486,7 +482,6 @@ component App:
             assert!(errors[0].message.contains("fs.read"));
         }
     }
-    assert_eq!(check(&direct, read, "android").unwrap_err().len(), 2);
     let preview = r#"type Page = { canShareFiles: bool, platform: string }
 component App:
   resource page = exactPage() as shape Page
@@ -530,11 +525,7 @@ fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
     session.set_contract_overlay(path, source);
     let paths = ["\"app:/data/", "\"app:/cache/", "`app:/data/"];
     for host in ["ios", "macos", "android"] {
-        let words = if host == "android" {
-            ["cannot share files yet", "canShareFiles", "`text=`"]
-        } else {
-            ["fs.read app:/data", "app.json", "`text=`"]
-        };
+        let words = ["fs.read app:/data", "app.json", "`text=`"];
         let errors = session
             .check_target(path, Some(host), &mut Default::default())
             .err()

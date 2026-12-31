@@ -6,13 +6,13 @@ use std::{collections::BTreeMap, rc::Rc};
 
 const LIMIT: u8 = 64;
 
-// A nested choice can double the text at each join. Charge intermediate
-// expressions so a probe can stop before printing the next copy.
-const BUDGET: usize = 16 << 20;
+// Charge each copy before a nested choice can double the text again.
+pub(super) const BUDGET: usize = 16 << 20;
 const EXHAUSTED: &str = "expression probe exceeded its work budget";
 
 impl Scope {
     pub(super) fn probe(mut self) -> Self {
+        self.inline = None;
         self.alternatives = true;
         self.budget.get_or_insert_default();
         if self.finite_items || self.proof_kind.is_some() {

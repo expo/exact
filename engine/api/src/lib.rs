@@ -191,7 +191,8 @@ pub enum Event {
     DismissModal {
         modal_root_visit: u64,
     },
-    /// Scroll the addressed container; `position` is filled in the turn record.
+    /// Scroll the addressed container. A host that reports its own scrolling sets `position`; a
+    /// command leaves it out. The turn record holds the position that the scroll reached.
     Scroll {
         node: Node,
         motion: ScrollMotion,
@@ -260,7 +261,10 @@ pub enum Event {
     },
     /// The motion of `motion("id", then=action)` with this ticket ended while the host showed
     /// `revision`. Another motion or a removal can stop it before it has finished.
-    #[cfg(feature = "motion-results")]
+    #[cfg(any(
+        feature = "motion-results",
+        not(any(exact_core_no_std, exact_core_product))
+    ))]
     MotionEnd {
         revision: u64,
         ticket: u32,

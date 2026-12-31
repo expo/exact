@@ -42,6 +42,7 @@ internal struct WorkItem {
     case record([Value])
     case answerTable(SlabBox)
     case answerHandle(UInt64, Kept?, ExactHoldBox?)
+    case platformMain(PendingMainClosure)
   }
 
   let call: UInt64
@@ -943,6 +944,20 @@ internal final class OpenSession {
         count += 1
         emittedWork += 1
       // Any `Kept` or `ExactHoldBox` attached to this item drops as `item` leaves scope.
+
+      case .platformMain(let closure):
+        guard let req = item.request else { continue }
+        let place = views.count
+        views.append(.body(closure.takeBytes()))
+        let fields: [Value] = [
+          .number(Double(EXACT_PLATFORM_MAIN)),
+          .number(Double(item.call)),
+          .number(Double(req)),
+          .number(Double(place)),
+        ]
+        _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
+        count += 1
+        emittedWork += 1
 
       case .record(var fields):
         if let viewIdx = item.viewIndex {

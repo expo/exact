@@ -114,44 +114,40 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
         }
     }
     let mut each = source.to_owned();
-    let mut emit = "return emit(v,id+':'+ordinal);";
     if primitive {
         each.patch("JSON.stringify(key(v))", "key(v)")?;
     }
+    let prefix = !flat && plan.facts.each_prefix.get();
+    let args = if indexed {
+        ",site,i"
+    } else {
+        pick(flat, ",site")
+    };
     if flat {
         each.patch("rows,key,emit)", "rows,key,emit,site)")?;
-        let named = if indexed {
+        if indexed {
             each.patch("flatMap(v=>", "flatMap((v,i)=>")?;
-            each.patch("key(v)", "key(v,site,i)")?;
-            "return emit(v,id+':'+ordinal,site,i);"
-        } else {
-            each.patch("key(v)", "key(v,site)")?;
-            "return emit(v,id+':'+ordinal,site);"
-        };
-        each.patch(emit, named)?;
-        emit = named;
-    } else if plan.facts.each_prefix.get() {
+        }
+        each.patch("key(v)", &format!("key(v{args})"))?;
+    } else if prefix {
         each.patch("function each(rows", "function each(p,rows")?;
-        let prefixed = "return emit(v,p+id+':'+ordinal);";
-        each.patch(emit, prefixed)?;
-        emit = prefixed;
     }
-    if scoped && crate::projection::props::idref::shared_suffix(plan) {
-        // The suffix belongs to the current row. A handler can keep its own copy of the keys.
-        each.before(
-            "function each(",
-            "const $ids=[],$rowId=keys=>keys.suffix??=encodeURIComponent(JSON.stringify(keys));",
-        )?;
-        each.patch(
-            emit,
-            &format!("const outer=$ids.suffix;$ids.suffix=null;$ids.push(id+':'+ordinal);try{{{emit}}}finally{{$ids.pop();$ids.suffix=outer;}}"),
-        )?;
-    } else if scoped {
-        each.before("function each(", "const $ids=[];")?;
-        each.patch(
-            emit,
-            &format!("$ids.push(id+':'+ordinal);try{{{emit}}}finally{{$ids.pop();}}"),
-        )?;
+    if flat || prefix || scoped {
+        let row = if scoped { "k" } else { "id+':'+ordinal" };
+        let mut emit = format!("return emit(v,{}{row}{args});", pick(prefix, "p+"));
+        if scoped {
+            // The stack holds the local key. Only the emitted row takes the parent prefix.
+            let suffix = crate::projection::props::idref::shared_suffix(plan);
+            let encode = pick(
+                suffix,
+                ",$rowId=keys=>keys.suffix??=encodeURIComponent(JSON.stringify(keys))",
+            );
+            let save = pick(suffix, "const outer=$ids.suffix;$ids.suffix=null;");
+            let restore = pick(suffix, "$ids.suffix=outer;");
+            each.before("function each(", &format!("const $ids=[]{encode};"))?;
+            emit = format!("{save}const k=id+':'+ordinal;$ids.push(k);try{{{emit}}}finally{{$ids.pop();{restore}}}");
+        }
+        each.patch("return emit(v,id+':'+ordinal);", &emit)?;
     }
     if plan.facts.development && super::sources::platforms(plan) {
         each = crate::turn_work::rows(&each)?;
@@ -859,11 +855,7 @@ pub(super) fn emit(
             let body = numeric(census, &inner)?;
             plan.facts.fixed_text_range.set(true);
             helpers.set(helpers.get().with_mapped_range());
-            let mut setup = String::new();
-            // The first taken read fills its local for this mapping only.
-            for read in reads.borrow().iter() {
-                setup.push_str(&format!("let $d{read};"));
-            }
+            let setup = crate::expr::range_locals(&reads);
             let mapped = if setup.is_empty() && !inner.fixed_fields {
                 let render = census.view_functions.declare("v", &body);
                 format!("$range({count},{render})")

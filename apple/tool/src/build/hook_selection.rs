@@ -276,6 +276,8 @@ impl SwiftHooks {
         config.header_default = self.header_default;
         config.bar_priority = self.bar_priority;
         config.bar_groups = self.bar_groups;
+        config.uikit.bar_customization =
+            chrome && (reloadable || exact_core_plan::customizable_bar(plan));
         config.bar_placement = self.bar_placement;
         config.bar_axis = self.bar_axis;
         config.back_display = self.back_display;
@@ -298,6 +300,7 @@ impl SwiftHooks {
         let rows = menus && contexts && (reloadable || selection::row_menus(plan));
         sources.swift(rows, "swift/RowPreview");
         swift_sources! { out;
+            config.uikit.bar_customization => [include_str!("../../../bar-customization/Customization.swift")];
             self.accessibility_actions && chrome => [include_str!("../../../accessibility/BarActions.swift")];
             rows && !self.appearance => ["extension SessionView { func independentPaint(_ id: UInt32) -> CALayer? { nil } }\n"];
         }
@@ -323,6 +326,8 @@ impl SwiftHooks {
             chrome && !menus => ["@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n@MainActor @inline(__always) func barMenuFlag(_ host: SessionView, _ id: UInt32) -> UInt32 { 0 }\n"];
             menus => ["@MainActor @inline(__always) func menuHitHook(_ view: UIView, _ hit: UIView?) -> UIView? { menuHit(view, hit) }\n"];
             menus && self.scroll_touch => ["extension ControlMenuButton: SceneTapTarget {}\n"];
+            // `ButtonMenu.swift` names UIKit's button also where every button is a box.
+            menus && !self.button => ["final class SceneButton: UIButton { weak var host: SessionView? }\n"];
             menus => [include_str!("../../../scene/MenuLabels.swift")];
             menus && self.images => [include_str!("../../../scene/MenuImage.swift"), include_str!("../../../swift/MenuSymbol.swift")];
             menus && !self.images => ["@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool) -> (key: String?, image: UIImage?, alternative: String) { (nil, nil, \"\") }\n@inline(__always) func preferMenuImage(_ item: UIMenuElement) {}\n"];
@@ -359,6 +364,7 @@ impl SwiftHooks {
         sources.swift(focus, "accessibility/AccessFocus");
         sources.group("", &selection::element_access(plan, reloadable));
         if self.accessibility_acceptance {
+            sources.swift(true, "accessibility/FlatAccessibility");
             sources.group(
                 "tool/tests/accessibility",
                 &["Checks", "Reading", "Reference", "RotorChecks", "Tree"],
@@ -499,6 +505,7 @@ impl SwiftHooks {
                 | "radio-size"
                 | "system-actions"
                 | "list-menu"
+                | "scroll-status"
                 | "page-turn"
                 | "page-turn-manual"
                 | "page-turn-delay"

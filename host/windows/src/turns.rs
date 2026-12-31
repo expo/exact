@@ -276,9 +276,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     #[cfg(all(feature = "motion", feature = "pointers"))]
     let press = press || matches!(input, Input::MouseDown(..));
     #[cfg(feature = "motion")]
-    if let Some(seen) = seen(press, view.as_deref_mut()) {
-        host.swap_presented(seen);
-    }
+    swap_seen(host, view.as_deref_mut(), press);
     match input {
         Input::Size(w, h) | Input::Resize((w, h), _) if w == 0 || h == 0 => (),
         Input::Size(w, h) | Input::Resize((w, h), _) => {
@@ -417,9 +415,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::Expose | Input::Tick => (),
     }
     #[cfg(feature = "motion")]
-    if let Some(seen) = seen(press, view.as_deref_mut()) {
-        host.swap_presented(seen);
-    }
+    swap_seen(host, view.as_deref_mut(), press);
     #[cfg(any(feature = "before-unload", feature = "resident"))]
     if host.take_close() {
         return Ok(false);
@@ -483,6 +479,9 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     let still = true;
     #[cfg(feature = "motion")]
     let (mut timed, mut finished) = (true, false);
+    // An action can cut the text that reports to it and show it again without end. The window
+    // still has to hear its next input.
+    let mut reports = 0..8;
     loop {
         host.leave_closed();
         #[cfg(feature = "forms")]
@@ -494,6 +493,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         #[cfg(feature = "motion")]
         if let Some(v) = view.as_deref_mut() {
             if let Some(motion) = &mut v.motion {
+                #[cfg(all(windows, feature = "uniform"))]
+                if let Some(uniform) = v.labels.as_mut().and_then(|labels| labels.uniform.as_mut())
+                {
+                    motion.turn(uniform.stated(host));
+                }
                 // A page that draws for longer than a frame must still hear its input.
                 let timed = std::mem::take(&mut timed);
                 due |= motion.follow(host, Grid::new(host.size(), dest).scale(), timed)?;
@@ -510,6 +514,9 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 let uniform = labels.uniform.as_ref();
                 due = uniform.is_some_and(|uniform| uniform.turns(host));
             }
+            continue;
+        }
+        if !host.stale() && !due && reports.next().is_some() && host.report_cuts()? {
             continue;
         }
         if !host.stale() && !due {
@@ -577,7 +584,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             effect
         };
-        let plain = effects.is_none();
+        #[cfg(feature = "motion")]
+        let player = motion.as_ref().map(|m| &m.motion);
+        #[cfg(not(feature = "motion"))]
+        let player = None;
+        let plain = effects.is_none() && player.is_none();
         #[cfg(feature = "scales")]
         let plain = plain && !scales;
         #[cfg(feature = "dialog-blur")]
@@ -612,18 +623,18 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 labels.ground.begin(spare);
                 #[cfg(feature = "forms")]
                 forms.paint_fields(host, &mut labels.fields);
-                let mut painted = host.stage_native_layers::<HARDWARE>(
+                let mut painted = host.stage_presented_layers::<HARDWARE>(
                     pixels,
                     labels,
                     Some(&mut commands),
                     &effect,
+                    player,
                 );
                 labels.ground.end(&mut painted.frame);
                 #[cfg(all(windows, feature = "uniform"))]
                 if let Some(uniform) = &mut labels.uniform {
                     let changes = crate::uniform::Changes {
                         effect: (!plain).then_some(&effect),
-                        #[cfg(feature = "motion")]
                         rests: motion.as_ref().is_none_or(|motion| motion.rests()),
                     };
                     uniform.show(host, host.palette(), &mut painted.frame, dest, &changes)?;
@@ -638,7 +649,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 )
             }
             _ if !plain => (
-                host.stage_native_layers::<HARDWARE>(
+                host.stage_presented_layers::<HARDWARE>(
                     pixels,
                     &mut Bitmap {
                         grid: Grid::ONE,
@@ -647,6 +658,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                     },
                     batch.is_some().then_some(&mut commands),
                     effect,
+                    player,
                 ),
                 TextLayer::default(),
             ),
@@ -711,6 +723,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         painted.frame = frame;
         #[cfg(feature = "motion")]
         let (mut glided, mut replaced) = (false, false);
+        #[cfg(feature = "motion")]
+        let mut poses = view
+            .as_ref()
+            .and_then(|v| v.motion.as_ref()?.target_poses());
+        #[cfg(feature = "motion")]
+        let changed_pose = poses.as_mut().is_some_and(|p| host.swap_target_poses(p));
         if let Some(v) = view.as_mut() {
             let revision = host.snapshot().header.revision;
             // Focus ink alone must not cancel a button-up already in the queue.
@@ -734,8 +752,9 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 // The person sees where the motion is, and presses it there.
                 #[cfg(feature = "motion")]
                 {
-                    glided =
-                        moved && v.motion.is_some() && glides(v, revision, old, &painted, receives);
+                    glided = (moved || changed_pose)
+                        && v.motion.is_some()
+                        && glides(v, revision, old, &painted, receives);
                 }
                 #[cfg(feature = "motion")]
                 let moved = moved && !glided;
@@ -810,7 +829,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                     if replaced {
                         motion.forget();
                     } else if let Some(old) = old.filter(|_| glided) {
-                        motion.keep(last, old);
+                        motion.keep(last, old, poses);
                     }
                 }
             }
@@ -841,10 +860,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     Ok(true)
 }
 
-/// The frame that a person saw when they pressed, if its targets have moved since.
 #[cfg(feature = "motion")]
-fn seen(press: bool, view: Option<&mut Viewport>) -> Option<&mut display::Painted> {
-    view.filter(|_| press)?.motion.as_mut()?.seen()
+fn swap_seen<C: Sources>(host: &mut Host<C>, view: Option<&mut Viewport>, press: bool) {
+    if let Some(player) = view.filter(|_| press).and_then(|v| v.motion.as_mut()) {
+        player.swap_seen(host);
+    }
 }
 
 /// Whether only motion moved the targets from one frame to the next.
@@ -884,4 +904,24 @@ fn bitmap_blur_uses_the_grid_of_the_frame() {
     bitmap(Grid::ONE).blur_backdrop(&mut page, 8.);
     assert_ne!(page.pixel(26, 8), Some(0xff000000));
     assert_eq!(scaled.pixels, page.pixels);
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn with_locks(held: Held, caps: u8, num: u8) -> Held {
+    let toggle = |state: u8, flag| if state & 1 != 0 { flag } else { 0 };
+    let locks = toggle(caps, exact_core_plan::CAPS_LOCK) | toggle(num, exact_core_plan::NUM_LOCK);
+    Held { locks, ..held }
+}
+
+#[test]
+fn a_lock_uses_the_toggle_bit_even_while_the_key_is_down() {
+    let shift = Held {
+        shift: true,
+        ..Held::NONE
+    };
+    let down = 0x80;
+    let locks = with_locks(shift, down | 1, down);
+    assert!(locks.shift);
+    assert_eq!(locks.locks, exact_core_plan::CAPS_LOCK);
+    assert_eq!(with_locks(shift, 0, 1).locks, exact_core_plan::NUM_LOCK);
 }

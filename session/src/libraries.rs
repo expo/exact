@@ -1,24 +1,52 @@
 //! Runs compiled app code (`app.rs`, `app.c`, `app.swift`) in hostless `exact test` and `exact`
-//! sessions through `exact_library_session::{Libraries, network::Network}` with an asynchronous
-//! [`AsyncHttpClient`] backed by the test's world (LLP 1279.000 D6). Optionally runs `app.ts`
-//! beside it, including direct functions (`exact:app` and `exact:table`).
+//! sessions through `exact_library_session::{Libraries, network::Network, sockets::SocketsBackend}`
+//! backed by the test's world (LLP 1279.000 D6, step 5b). Optionally runs `app.ts` beside it,
+//! including direct functions (`exact:app` and `exact:table`).
 
 use crate::carried::{Hostless, Issued, ModuleNotice};
+use crate::libraries_net::{
+    HopKey, HttpInbox, PendingHop, TestClient, TestTransferBackend, TestWsHub,
+};
 use crate::libraries_services::TestServices;
 use crate::scripts::{Door, Script, Scripts};
 use crate::state::{Seen, State};
 use crate::test_faults::Faults;
+use contract_syntax::StreamEvent;
 use exact_engine_api::{Call as EngineCall, CapabilityInfo, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_library_build::{build_host_libraries, Host, Language};
 use exact_library_session::abi;
 use exact_library_session::network::{MakeClient, Network};
-use exact_library_session::{load_dynamic_entry_named, DynamicEntry, Libraries};
-use exact_service_http::{AsyncHttpClient, HopReply, HopRequest, HopTimeout, OnHopDone};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use exact_library_session::sockets::SocketCloses;
+use exact_library_session::{
+    load_dynamic_entry_named, DynamicEntry, Libraries, StreamNotice, StreamSampleData,
+};
+use exact_service_http::{HopError, HopEvent, HopTimeout, NetErrorKind};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub(crate) enum StreamAction {
+    Opened {
+        lossless: bool,
+    },
+    Value {
+        sequence: u64,
+        bytes: Vec<u8>,
+    },
+    Table {
+        sequence: u64,
+        table: exact_engine_api::SharedBytes,
+    },
+    RawBytes {
+        sequence: u64,
+        bytes: exact_engine_api::SharedBytes,
+    },
+    Ended,
+    Failed(exact_engine_api::CallFailure),
+}
 
 /// Built host libraries shared across tests in one `SuiteBuild`.
 #[derive(Clone)]
@@ -73,96 +101,6 @@ pub(crate) fn build_library(
     })
 }
 
-struct PendingHop {
-    owner: usize,
-    hop_id: u64,
-    req: HopRequest,
-}
-
-/// Shared between every per-opening [`TestClient`] and the session thread (P12: per session).
-#[derive(Default)]
-struct ClientInbox {
-    /// Hops started by `Network` that the session thread has not yet handed to `Door::request`.
-    incoming: VecDeque<PendingHop>,
-    /// Live completion callbacks indexed by `hop_id`, removed on cancel or completion.
-    live: BTreeMap<u64, OnHopDone>,
-}
-
-/// Asynchronous test HTTP client: `start` parks the hop with its `done` callback and wakes the
-/// session; `cancel` drops it. No thread waits on any request.
-struct TestClient {
-    owner: usize,
-    inbox: Arc<Mutex<ClientInbox>>,
-    owned: Mutex<BTreeSet<u64>>,
-    wake: Arc<dyn Fn() + Send + Sync>,
-}
-
-impl AsyncHttpClient for TestClient {
-    fn start(&self, id: u64, req: HopRequest, done: OnHopDone) {
-        {
-            let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
-            inbox.live.insert(id, done);
-            inbox.incoming.push_back(PendingHop {
-                owner: self.owner,
-                hop_id: id,
-                req,
-            });
-        }
-        self.owned
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id);
-        (self.wake)();
-    }
-
-    fn cancel(&self, id: u64) {
-        let removed = {
-            let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
-            inbox.live.remove(&id)
-        };
-        self.owned
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id);
-        if removed.is_some() {
-            drop(removed);
-            (self.wake)();
-        }
-    }
-}
-
-impl Drop for TestClient {
-    fn drop(&mut self) {
-        let ids = std::mem::take(&mut *self.owned.lock().unwrap_or_else(|e| e.into_inner()));
-        if ids.is_empty() {
-            return;
-        }
-        let dropped: Vec<_> = {
-            let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
-            ids.into_iter()
-                .filter_map(|id| inbox.live.remove(&id))
-                .collect()
-        };
-        drop(dropped);
-    }
-}
-
-fn reply_to_hop(reply: Reply) -> Result<HopReply, String> {
-    match reply {
-        Reply::Response {
-            status,
-            headers,
-            body,
-        } => Ok(HopReply {
-            status,
-            headers,
-            body,
-        }),
-        Reply::Failed { message, .. } => Err(message),
-        _ => unreachable!("an HTTP request gets a response or a failure"),
-    }
-}
-
 /// Synthetic capability for session-owned (`EXACT_SESSION`) requests, which belong to no call.
 /// Engine tickets start at 1, so ticket 0 never collides with an engine capability.
 fn session_capability() -> CapabilityInfo {
@@ -182,23 +120,38 @@ struct LibraryCall {
 }
 
 struct HeldFetch {
-    hop_id: u64,
+    hop_key: HopKey,
     /// `None` for session-owned work (`EXACT_SESSION`); `Some(ticket)` for a call's request.
     ticket: Option<Ticket>,
     /// Test-clock deadline in milliseconds when `HopTimeout::LimitMs` was requested.
     deadline: Option<f64>,
+    /// Streamed chunks armed by `answer fetch ... parts [...]`, if any.
+    parts: Option<Vec<(u32, StreamEvent)>>,
 }
+
+/// How long an open stream sends nothing before a test no longer waits for it. A feed stays open
+/// for as long as its screen, so waiting for its end would never settle; a value that a thread
+/// sends later still lands, and one that follows a timer or a reply lands with it.
+const QUIET_STREAM: Duration = Duration::from_millis(100);
+/// The same before a stream's first value, for which its resource shows that it is pending.
+const QUIET_BEFORE_FIRST: Duration = Duration::from_secs(2);
 
 /// Hostless session carrier for compiled app code (alone or beside `app.ts`).
 pub(crate) struct HostlessLibraries {
     held_fetches: BTreeMap<u64, HeldFetch>,
-    inbox: Arc<Mutex<ClientInbox>>,
+    /// When each open stream may stop holding up a test.
+    stream_quiet: BTreeMap<Ticket, Instant>,
+    /// When [`run`] last read `stream_quiet`.
+    quiet_read: Instant,
+    inbox: Arc<Mutex<HttpInbox>>,
+    ws_hub: Arc<Mutex<TestWsHub>>,
     services: Arc<TestServices>,
     libraries: Libraries<LibraryCall>,
     scripts: Option<Scripts>,
     next_request: u64,
     epoch: u64,
     account_epoch: u64,
+    now_ms: f64,
     cancelled: Vec<u64>,
     hear: ModuleNotice,
 }
@@ -214,7 +167,8 @@ impl HostlessLibraries {
         hear: ModuleNotice,
         tell: Sender<crate::Msg>,
     ) -> Result<Self, String> {
-        let inbox: Arc<Mutex<ClientInbox>> = Arc::default();
+        let inbox: Arc<Mutex<HttpInbox>> = Arc::default();
+        let ws_hub: Arc<Mutex<TestWsHub>> = Arc::default();
         let wake_tell = tell;
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             let _ = wake_tell.send(crate::Msg::Carried);
@@ -225,6 +179,7 @@ impl HostlessLibraries {
 
         let services = Arc::new(TestServices::new(
             &built.app_root,
+            plan,
             built.entries.clone(),
             built.grants.clone(),
             faults.cloned(),
@@ -232,32 +187,51 @@ impl HostlessLibraries {
         )?);
 
         let expected = built.sources.join("\n");
+        let make_client_for = |owner: usize| -> Arc<MakeClient> {
+            let inbox = inbox.clone();
+            let wake = wake.clone();
+            Arc::new(move || {
+                let client_id = inbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .alloc_client_id();
+                Ok(Arc::new(TestClient {
+                    owner,
+                    client_id,
+                    inbox: inbox.clone(),
+                    owned: Mutex::default(),
+                    wake: wake.clone(),
+                }))
+            })
+        };
+        let transfers =
+            TestTransferBackend::open(services.transfer_store_dir(), make_client_for(0));
+        let file_root = Some(services.private_root());
         let services_c = services.clone();
+        let ws_hub_c = ws_hub.clone();
         let mut next_owner = 0usize;
         libraries.install_loaded_all(&built.entries, &built.grants, &expected, |grants| {
             let owner = next_owner;
             next_owner += 1;
-            let make_client: Arc<MakeClient> = {
-                let inbox = inbox.clone();
-                let wake = wake.clone();
-                Arc::new(move || {
-                    Ok(Arc::new(TestClient {
-                        owner,
-                        inbox: inbox.clone(),
-                        owned: Mutex::default(),
-                        wake: wake.clone(),
-                    }))
-                })
-            };
-            let (make_net, closes) = Network::new(grants, make_client)?;
+            let (make_net, closes) = Network::new_with_options(
+                grants,
+                make_client_for(owner),
+                file_root.clone(),
+                Some(transfers.clone()),
+            )?;
             let services = services_c.clone();
+            let ws_hub = ws_hub_c.clone();
+            let ws_closes_slot: Arc<Mutex<Option<SocketCloses>>> = Arc::default();
+            let ws_closes_keep = ws_closes_slot.clone();
             let make = move |replies: exact_library_session::Replies| {
                 let net = make_net(replies.clone());
-                services
-                    .wrap(owner, net, replies)
-                    .expect("valid test service grants")
+                let (bundle, ws_closes) = services
+                    .wrap(owner, net, replies, ws_hub)
+                    .expect("valid test service grants");
+                *ws_closes_keep.lock().unwrap_or_else(|e| e.into_inner()) = Some(ws_closes);
+                bundle
             };
-            Ok((make, closes))
+            Ok((make, (closes, ws_closes_slot)))
         })?;
         libraries.set_plan(plan);
 
@@ -272,7 +246,10 @@ impl HostlessLibraries {
 
         Ok(Self {
             held_fetches: BTreeMap::new(),
+            stream_quiet: BTreeMap::new(),
+            quiet_read: Instant::now(),
             inbox,
+            ws_hub,
             services,
             libraries,
             scripts,
@@ -280,6 +257,7 @@ impl HostlessLibraries {
             next_request: 1u64 << 32,
             epoch: 0,
             account_epoch: 0,
+            now_ms: 0.0,
             cancelled: Vec::new(),
             hear,
         })
@@ -318,14 +296,6 @@ impl HostlessLibraries {
         }
     }
 
-    fn take_done(&self, hop_id: u64) -> Option<OnHopDone> {
-        self.inbox
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .live
-            .remove(&hop_id)
-    }
-
     fn pop_incoming(&self) -> Option<PendingHop> {
         self.inbox
             .lock()
@@ -334,23 +304,64 @@ impl HostlessLibraries {
             .pop_front()
     }
 
-    fn is_hop_live(&self, hop_id: u64) -> bool {
+    fn is_hop_live(&self, hop_key: HopKey) -> bool {
         self.inbox
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .live
-            .contains_key(&hop_id)
+            .is_live(hop_key)
+    }
+
+    fn deliver_http(
+        &self,
+        hop_key: HopKey,
+        reply: Reply,
+        parts: Option<Vec<(u32, StreamEvent)>>,
+        now_ms: f64,
+    ) {
+        let events = self
+            .inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .deliver_reply(hop_key, reply, parts, now_ms);
+        for (cb, ev) in events {
+            cb(ev);
+        }
+    }
+
+    fn advance_streams(&self, now_ms: f64) -> bool {
+        let events = self
+            .inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pump_streams(now_ms);
+        let moved = !events.is_empty();
+        for (cb, ev) in events {
+            cb(ev);
+        }
+        moved
+    }
+
+    fn advance_sockets(&self, now_ms: f64, faults: Option<&Faults>) -> bool {
+        let events = self
+            .ws_hub
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .advance(now_ms, faults);
+        let moved = !events.is_empty();
+        for (cb, ev) in events {
+            cb(ev);
+        }
+        moved
     }
 
     fn reset(&mut self, why: &str) {
         self.held_fetches.clear();
         self.services.clear_timers();
-        let dropped = {
-            let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
-            inbox.incoming.clear();
-            std::mem::take(&mut inbox.live)
-        };
-        drop(dropped);
+        self.inbox.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.ws_hub
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.libraries.reset(why);
     }
 
@@ -359,22 +370,18 @@ impl HostlessLibraries {
         {
             let inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
             self.held_fetches.retain(|_, held| {
-                let alive = keep(held.ticket) && inbox.live.contains_key(&held.hop_id);
+                let alive = keep(held.ticket) && inbox.is_live(held.hop_key);
                 if !alive {
-                    stale.push(held.hop_id);
+                    stale.push(held.hop_key);
                 }
                 alive
             });
         }
         if !stale.is_empty() {
-            let dropped: Vec<_> = {
-                let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
-                stale
-                    .into_iter()
-                    .filter_map(|hop_id| inbox.live.remove(&hop_id))
-                    .collect()
-            };
-            drop(dropped);
+            let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+            for hop_key in stale {
+                let _ = inbox.take_live(hop_key);
+            }
         }
     }
 
@@ -387,8 +394,16 @@ impl HostlessLibraries {
         let mut moved = false;
         for id in expired {
             if let Some(held) = self.held_fetches.remove(&id) {
-                if let Some(done) = self.take_done(held.hop_id) {
-                    done(Err("The request timed out.".into()));
+                let cb = self
+                    .inbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take_live(held.hop_key);
+                if let Some(on_event) = cb {
+                    on_event(HopEvent::Failed(HopError::new(
+                        NetErrorKind::Timeout,
+                        "The request timed out.",
+                    )));
                     moved = true;
                 }
             }
@@ -398,20 +413,34 @@ impl HostlessLibraries {
 
     fn drain_requests(&mut self, door: &mut dyn Door, faults: Option<&Faults>) -> bool {
         let mut moved = false;
-        while let Some(PendingHop { owner, hop_id, req }) = self.pop_incoming() {
-            if !self.is_hop_live(hop_id) {
+        while let Some(PendingHop {
+            owner,
+            hop_key,
+            req,
+            body_bytes,
+        }) = self.pop_incoming()
+        {
+            if !self.is_hop_live(hop_key) {
                 continue;
             }
             let (ticket, capability, target) = if req.tag == abi::SESSION {
                 (None, session_capability(), String::new())
             } else {
                 let Some(call) = self.libraries.cap_for_call(owner, req.tag).cloned() else {
-                    drop(self.take_done(hop_id));
+                    let _ = self
+                        .inbox
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take_live(hop_key);
                     continue;
                 };
                 let ticket = call.issued.capability.ticket;
                 if !door.live(ticket) {
-                    drop(self.take_done(hop_id));
+                    let _ = self
+                        .inbox
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take_live(hop_key);
                     continue;
                 }
                 (Some(ticket), call.issued.capability, call.issued.target)
@@ -426,26 +455,26 @@ impl HostlessLibraries {
                 method: req.method.as_str().into(),
                 url: req.url,
                 headers: req.headers,
-                body: req.body,
+                body: body_bytes,
                 forced: false,
                 cacheable: false,
             };
+            let parts = faults.and_then(|f| f.lock().fetch_parts(&work));
             self.next_request += 1;
             let id = self.next_request;
             moved = true;
             match door.request(work, id, faults) {
                 Some(reply) => {
-                    if let Some(done) = self.take_done(hop_id) {
-                        done(reply_to_hop(reply));
-                    }
+                    self.deliver_http(hop_key, reply, parts, door.now_ms());
                 }
                 None => {
                     self.held_fetches.insert(
                         id,
                         HeldFetch {
-                            hop_id,
+                            hop_key,
                             ticket,
                             deadline,
+                            parts,
                         },
                     );
                 }
@@ -488,6 +517,30 @@ impl HostlessLibraries {
                 parked.insert(call.issued.capability.ticket);
             }
         }
+        for (owner, call_id) in self
+            .inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .parked_call_ids(self.now_ms)
+        {
+            if let Some(call) = self.libraries.cap_for_call(owner, call_id) {
+                parked.insert(call.issued.capability.ticket);
+            }
+        }
+        if self
+            .ws_hub
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .has_clock_waiter(self.now_ms)
+        {
+            for (owner, call_id) in self.libraries.iter_active_call_ids() {
+                if let Some(call) = self.libraries.cap_for_call(owner, call_id) {
+                    parked.insert(call.issued.capability.ticket);
+                }
+            }
+        }
+        let quiet = (self.stream_quiet.iter()).filter(|(_, at)| **at <= self.quiet_read);
+        parked.extend(quiet.map(|(ticket, _)| *ticket));
         parked
     }
 
@@ -497,23 +550,48 @@ impl HostlessLibraries {
             .values()
             .filter_map(|held| held.deadline)
             .reduce(f64::min);
+        let stream = self
+            .inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .next_deadline_ms();
+        let ws = self
+            .ws_hub
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .next_deadline_ms();
         let svc = self.services.next_deadline_ms();
-        fetch.into_iter().chain(svc).reduce(f64::min)
+        [fetch, stream, ws, svc]
+            .into_iter()
+            .flatten()
+            .reduce(f64::min)
     }
 
-    /// Whether any compiled turn, incoming hop, or unparked call is still actively running.
-    /// Keeps `before data`, `release fetch`, `spawn` continuations, and step settlement
-    /// deterministic without polling sleeps.
+    /// When the next open stream stops holding up a test.
+    pub fn next_quiet(&self) -> Option<Instant> {
+        let times = self.stream_quiet.values().copied();
+        times.filter(|at| *at > self.quiet_read).min()
+    }
+
+    /// Whether any compiled turn, incoming hop/socket work, or unparked call is still actively
+    /// running.
     pub fn busy(&self) -> bool {
         if self.libraries.is_busy() {
             return true;
         }
-        if !self
+        if self
             .inbox
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .incoming
-            .is_empty()
+            .has_pending(self.now_ms)
+        {
+            return true;
+        }
+        if self
+            .ws_hub
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .has_pending(self.now_ms)
         {
             return true;
         }
@@ -523,8 +601,9 @@ impl HostlessLibraries {
     }
 }
 
-/// Drive compiled libraries (and optional coexisting `app.ts`), routing their HTTP requests
-/// through the test world and closing libraries on reload, navigation reset, or account change.
+/// Drive compiled libraries (and optional coexisting `app.ts`), routing their HTTP & WebSocket
+/// requests through the test world and closing libraries on reload, navigation reset, or account
+/// change.
 pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     state: &mut State<E>,
     carried: &mut Option<Hostless>,
@@ -548,13 +627,58 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
             host.reset("the account changed");
         }
 
+        host.now_ms = state.now_ms();
         host.libraries
             .retain(|call| !restarted && state.live(call.issued.capability.ticket));
+        host.stream_quiet
+            .retain(|ticket, _| !restarted && state.live(*ticket));
         host.retain_fetches(|ticket| !restarted && ticket.is_none_or(|t| state.live(t)));
-        moved |= host.services.advance(state.now_ms());
-        moved |= host.expire_timeouts(state.now_ms());
+        moved |= host.services.advance(host.now_ms);
+        moved |= host.expire_timeouts(host.now_ms);
+        moved |= host.advance_streams(host.now_ms);
+        moved |= host.advance_sockets(host.now_ms, faults);
         moved |= host.drain_requests(state, faults);
         moved |= host.drain_answers(faults);
+        host.libraries.drain_streams(true, |notice| {
+            let (ticket, action) = match notice {
+                StreamNotice::Opened { cap, lossless } => (
+                    cap.issued.capability.ticket,
+                    StreamAction::Opened { lossless },
+                ),
+                StreamNotice::Sample {
+                    cap,
+                    sequence,
+                    sample,
+                } => {
+                    let act = match sample {
+                        StreamSampleData::Bytes(bytes) => StreamAction::Value { sequence, bytes },
+                        StreamSampleData::Table(table) => StreamAction::Table { sequence, table },
+                        StreamSampleData::RawBytes(bytes) => {
+                            StreamAction::RawBytes { sequence, bytes }
+                        }
+                    };
+                    (cap.issued.capability.ticket, act)
+                }
+                StreamNotice::Ended { cap } => (cap.issued.capability.ticket, StreamAction::Ended),
+                StreamNotice::Failed { cap, failure } => {
+                    (cap.issued.capability.ticket, StreamAction::Failed(failure))
+                }
+            };
+            let quiet = match &action {
+                StreamAction::Opened { .. } => Some(QUIET_BEFORE_FIRST),
+                StreamAction::Ended | StreamAction::Failed(_) => None,
+                _ => Some(QUIET_STREAM),
+            };
+            match quiet {
+                Some(quiet) => host.stream_quiet.insert(ticket, Instant::now() + quiet),
+                None => host.stream_quiet.remove(&ticket),
+            };
+            moved |= state.apply_compiled_stream(ticket, action);
+        });
+        let refreshes = host.libraries.take_refreshes();
+        if !refreshes.is_empty() {
+            moved |= state.refresh_compiled_sources(&refreshes);
+        }
 
         if let Some(scripts) = &mut host.scripts {
             scripts.end(|ticket| !restarted && state.live(ticket));
@@ -569,9 +693,7 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         match ready.request {
             Some(id) if host.held_fetches.contains_key(&id) => {
                 if let Some(held) = host.held_fetches.remove(&id) {
-                    if let Some(done) = host.take_done(held.hop_id) {
-                        done(reply_to_hop(ready.reply));
-                    }
+                    host.deliver_http(held.hop_key, ready.reply, held.parts, host.now_ms);
                 }
             }
             Some(id) if host.scripts.is_some() => {
@@ -584,6 +706,7 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         }
     }
 
+    host.quiet_read = Instant::now();
     let mut calls = host.parked_calls();
     let mut requests: BTreeSet<u64> = host.held_fetches.keys().copied().collect();
     let mut timer = host.next_deadline();

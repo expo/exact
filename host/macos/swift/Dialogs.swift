@@ -367,7 +367,7 @@ final class MacDialogHost {
     pendingClose = pendingClose.filter { isOpenDialog($0.key) }
     var presented = stack.map(\.node)
     if let hint = host.interest.shown { presented.removeAll { $0 == hint } }
-    if !publishAppDialogStack(session, presented, host.snapshot) {
+    if !publishAppDialogStack(host, session, presented) {
       // Retry with the current stack if input filled the worker queue.
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1)) { [weak self] in
         self?.reportPresentedStack()
@@ -579,6 +579,7 @@ final class MacDialogHost {
       presentation.suppression.mount(alert, dialogId, snapshot)
       presentation.icon.sync(alert, dialogId, snapshot, host)
       mountPrompt(alert, opening, host)
+      applyAlertQuitPolicy(alert, snapshot, dialogId)
       presentation.alert = alert
       _ = MacPresentedKeys(host, alert.window)
       transitions.enqueue(on: window) { [weak self, weak window] done in

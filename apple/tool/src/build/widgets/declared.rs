@@ -51,6 +51,8 @@ pub(super) enum RefreshLink {
     External,
     /// Link the app's compiled library directly into the extension.
     Library { http: bool },
+    /// Link both compiled app code and `app.ts` refreshes; caller dispatches by widget kind.
+    Mixed { http: bool },
 }
 
 /// Widget kinds in `entries` whose `refresh` source is exported by compiled app code.
@@ -331,6 +333,17 @@ fn module(
     if !activities.is_empty() && !presses {
         bundle += "func activityButtons(_: [WidgetItem], _: String, _: String) -> some View { EmptyView() }\n";
     }
+    let progress = entries
+        .values()
+        .any(|entry| exact_core_link::plan_uses_android_progress(&entry.plan));
+    if !progress {
+        bundle += r#"struct WidgetProgress: Sendable {
+  var accent: WidgetColour? { nil }
+  init(_ session: UnsafeMutableRawPointer, _ node: UInt32, _ value: UInt32) {}
+  func draw(_ item: WidgetItem) -> EmptyView { EmptyView() }
+}
+"#;
+    }
     fs::write(work.join("Declared.swift"), bundle)?;
 
     let mut args = strings(&["--sdk", sdk_name]);
@@ -338,7 +351,7 @@ fn module(
     args.push("-I".into());
     args.push(work.display().to_string());
     let bridge = match refresh {
-        RefreshLink::Library { http } => {
+        RefreshLink::Library { http } | RefreshLink::Mixed { http } => {
             let mut declarations = fs::read_to_string(root().join("apple/include/Session.h"))?;
             declarations.push_str(app_code::WIDGET_LIBRARY_HEADER);
             if http {
@@ -358,8 +371,14 @@ fn module(
         args.push(file.display().to_string());
     }
     let mut optional = Vec::new();
-    if let RefreshLink::Library { http } = refresh {
+    if progress {
+        optional.push("widget/WidgetProgress");
+    }
+    if let RefreshLink::Library { http } | RefreshLink::Mixed { http } = refresh {
         optional.push("widget/WidgetLibraryRefresh");
+        if matches!(refresh, RefreshLink::Mixed { .. }) {
+            args.extend(strings(&["-D", "EXACT_WIDGET_MIXED_REFRESH"]));
+        }
         if http {
             args.extend(strings(&["-D", "EXACT_WIDGET_LIBRARY_HTTP"]));
             optional.push("native-views/LibraryHttp");

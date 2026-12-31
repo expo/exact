@@ -205,6 +205,33 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
+The app loads its own files from the folder of `index.js`: the pictures, videos,
+sounds and icons of `assets/`, its app code, and its modules with their
+WebAssembly, workers and
+[picture decoders](../modules/AUTHORING.md#decode-pictures-on-the-web). That can be
+another folder than the page's, such as one for each version, or another origin:
+
+```html
+<main id="shop"></main>
+<script type="module">
+  import { mount } from "https://cdn.example/shop/v2/index.js";
+  mount(document.getElementById("shop"));
+</script>
+```
+
+In this example, `image "assets/hero.png"` loads from
+`https://cdn.example/shop/v2/assets/`. An address that the app writes in full, such
+as `https://photos.example/hero.png`, stays as it is, and a path such as
+`/photos/hero.png` starts at the root of the page's origin. Copy the whole output
+folder, and keep `index.js` in it. If a bundler puts `index.js` into a script in
+another folder, copy the other files there. The build refuses an app that declares
+fonts of its own. A game in `worlds` loads from the root of the page's origin, or
+from below its [`url_prefix`](AUTHORING.md).
+
+Another origin has to send `Access-Control-Allow-Origin` with these files. A
+module that starts a worker with `new Worker` needs one that the page's own origin
+serves, because browsers refuse a worker script from another origin.
+
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to
 handle the link yourself.
@@ -260,6 +287,14 @@ Largest page: index.html, 718.3 kB, 125.1 kB compressed
 The compressed size is that of Brotli at quality 5, as a server sends it that
 compresses each reply. With `--json`, the numbers are bytes in
 `result.largest_page`. Files that the page loads are not in them.
+
+### Preview the release build
+
+`exact dev web --release` serves the pages of a release build and reloads them
+after each save. Use it to watch which files a route loads. If a route in
+[`web_routes.separate`](../contract/reference/APP-JSON.md#routes-that-load-separately)
+does not load separately, the browser shows the reason. Tests and `exact open`
+need the ordinary development pages, and offline storage stays off.
 
 ### Preview through a reverse proxy
 
@@ -380,7 +415,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
 | `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. An image in a named control needs none, unless it has a `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`) of its own. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
 | `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog, a margin or size on one of its rows, or a message after the button disables that fallback. |
-| `web.app-code` | Fix `app.rs` as the message says. It must compile and answer exactly the sources that the Contract asks for. |
+| `web.app-code` | Fix the app's compiled code file as the message says. Keep only one: `app.rs`, `app.c` or `app.kt`. The web refuses `app.swift`. The file must compile when the Contract uses one of its sources. Export each app source that the Contract uses from this file or from `app.ts`, not from both. |
 | `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
 | `web.environment`: inputs | Supply an existing readable app, manifest and source inputs. |
 | `web.environment`: output | Move or delete the existing output, or choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
@@ -673,11 +708,12 @@ routes nav:
 `newNote` could never open, so `exact check` refuses it. Keep the same route
 for links you have already published.
 
-You can include static pages if no two patterns with captures overlap. For
-example, `/shop/bookmarks` before `/shop/:category` can coexist with
-`/guide/:slug` and its list of pages.
+A route with `pages=` claims only the URLs its list produces. For example,
+`/en/docs/:slug` with `pages=["auctions", "payments-fees"]` builds two pages
+even when `/studio/:id` and `/:username/art` both match `/studio/art`.
+If another pattern matches a listed URL, put the page list before that pattern.
 
-For two patterns with captures to share URLs, omit static pages and use only
+For two open patterns with captures to share URLs, use only
 ASCII letters, digits and `-._~` in every literal segment in the table. The path
 parameters of both patterns must have type `string`. Find
 the first position where one pattern has a literal and the other has a capture.

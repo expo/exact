@@ -36,12 +36,16 @@ mod calls;
 pub use calls::Calls;
 #[cfg(feature = "toggles")]
 pub mod choosing;
+#[cfg(feature = "text-cuts")]
+mod cuts;
 #[cfg(feature = "dialogs")]
 mod dialogs;
 #[cfg(feature = "native-fields")]
 mod fields;
 mod focus;
 pub(crate) use focus::displayed;
+#[cfg(all(feature = "status-item", feature = "kept-window"))]
+pub(crate) use focus::opens_picker;
 mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
@@ -64,6 +68,7 @@ mod mount;
 mod mouse;
 #[cfg(feature = "pages")]
 pub mod pages;
+mod pictures;
 #[cfg(feature = "pointing")]
 pub mod pointing;
 pub mod reveal;
@@ -101,28 +106,13 @@ pub use window::turn;
 #[cfg(any(feature = "desktop", feature = "frames"))]
 pub(crate) use window::WindowFacts;
 
+#[cfg(feature = "slider")]
+pub use calls::SliderValue;
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
+#[cfg(feature = "slider")]
+pub use pointer::SliderValue;
 pub use pointer::TOUCH_SLOP;
-
-/// Committed form state and the increments used by the keyboard.
-#[cfg(feature = "slider")]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SliderValue {
-    pub value: f64,
-    pub min: f64,
-    pub max: f64,
-    pub small_change: f64,
-    pub large_change: f64,
-}
-
-#[cfg(feature = "slider")]
-impl SliderValue {
-    /// Core snaps accepted values to the step.
-    pub fn accepts(self, value: f64) -> bool {
-        value.is_finite() && (self.min..=self.max).contains(&value)
-    }
-}
 
 /// What a press asks another application to open.
 #[cfg(feature = "web-links")]
@@ -285,7 +275,9 @@ pub struct Host<
     pub(crate) delivery: Option<mount::Request>,
     windowed: bool,
     #[cfg(feature = "contrast")]
-    contrast: Option<crate::paint::Contrast>,
+    desktop: stage::WindowColours,
+    #[cfg(not(feature = "contrast"))]
+    design: Option<Box<[u32; 2]>>,
     #[cfg(feature = "clear-ground")]
     clear: bool,
     /// A select whose list should open.
@@ -337,8 +329,11 @@ pub struct Host<
     pub(crate) media: Option<Box<Media>>,
     #[cfg(feature = "artwork")]
     pub(crate) artwork: Option<Box<artwork::Artwork>>,
+    /// What the texts were told, in an app with a `truncationchange` action.
+    #[cfg(feature = "text-cuts")]
+    cuts: Option<Box<exact_core_engine::Cuts>>,
     /// The revision applied and not yet presented.
-    unshown: Option<u64>,
+    unshown: Option<std::num::NonZeroU64>,
     awaiting_display: bool,
     /// The texts of `postMessage` from the turns up to the applied revision.
     #[cfg(feature = "surfaces")]
@@ -753,6 +748,8 @@ impl<
                 }
             }
             let called = !calls.is_empty();
+            #[cfg(feature = "data-actor")]
+            let called = self.run_actor(&mut calls, streams && turn == 0) || called;
             // No display of this host has a motion sensor.
             #[cfg(feature = "motion-answer")]
             let called = {
@@ -831,6 +828,8 @@ impl<
                             self.engine.deliver(&capability, Reply::CalledTable(table));
                         }
                     }
+                    #[cfg(feature = "app-code")]
+                    Mail::Compiled(mail) => self.deliver_compiled(mail),
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
                     #[cfg(all(feature = "services", feature = "script-worker"))]
@@ -1029,7 +1028,8 @@ impl<
             } else {
                 self.companion.revision = revision.header.revision;
             }
-            self.unshown = Some(revision.header.revision);
+            // Snapshot::apply accepts only a revision above the previous one, initially zero.
+            self.unshown = std::num::NonZeroU64::new(revision.header.revision);
             #[cfg(feature = "custom-sidebar")]
             if self.sync_custom_sidebar()? {
                 self.engine
@@ -1139,11 +1139,11 @@ impl<
         self.asked.len()
     }
 
-    fn acknowledgement(&self, revision: u64) -> Acknowledgement {
+    fn acknowledgement(&self, revision: impl Into<u64>) -> Acknowledgement {
         Acknowledgement {
             session: self.snapshot.header.session,
             generation: self.snapshot.header.generation,
-            revision,
+            revision: revision.into(),
         }
     }
 
@@ -1169,7 +1169,7 @@ impl<
             return Ok(self.after());
         }
         if let Some(name) = key.name() {
-            if self.heard(name, Held::default(), repeat, false)? {
+            if self.heard(name, Held::default(), repeat, false, 0)? {
                 return Ok(self.after());
             }
         }
@@ -1198,40 +1198,6 @@ impl<
         Ok(self.after())
     }
 
-    /// A shortcut takes priority over keydown unless the focused field is typing.
-    fn heard(&mut self, name: &str, held: Held, repeat: bool, typed: bool) -> Result<bool, String> {
-        if let Some(button) = self.answers(name, held, typed) {
-            if !repeat && self.enabled(button) {
-                self.press(button)?;
-            }
-            return Ok(true);
-        }
-        self.dispatch_key(self.live_focus(), name, held, repeat, 0)
-    }
-
-    /// GTK supplies its own focus and runs the default only if the action allows it.
-    pub(crate) fn dispatch_key(
-        &mut self,
-        focus: Option<u32>,
-        name: &str,
-        held: Held,
-        repeat: bool,
-        locks: u8,
-    ) -> Result<bool, String> {
-        self.prevented = false;
-        let top = self.companion.open_modals.last();
-        let dialog = top.and_then(|id| self.companion.dialog(id));
-        self.engine.dispatch_display_key(
-            focus,
-            dialog,
-            name,
-            Some((held.modifiers(), repeat)),
-            locks,
-        )?;
-        self.settle()?;
-        Ok(self.prevented || self.closed)
-    }
-
     fn after(&self) -> After {
         match self.closed {
             true => After::Close,
@@ -1242,6 +1208,16 @@ impl<
     /// Whether another page or tab hides what starts at this node.
     pub fn hides(&self, node: u32) -> bool {
         self.navigation.hidden.contains(&node)
+    }
+
+    /// The tops of what the page itself does not show: dialogs, popovers, other pages and tabs, buttons that
+    /// the system shows, and the sidebar.
+    pub fn apart(&self) -> Vec<u32> {
+        #[cfg(feature = "custom-sidebar")]
+        let sidebar = self.sidebar.as_ref().and(self.companion.custom_sidebar());
+        #[cfg(not(feature = "custom-sidebar"))]
+        let sidebar = None;
+        apart(&self.companion, &self.navigation, sidebar)
     }
 
     pub(crate) fn inert(&self, node: u32) -> bool {
@@ -1307,102 +1283,6 @@ impl<
             }
         }
         Ok(())
-    }
-
-    /// Use `pictures` as the app's pictures: each image the scene holds shows the picture
-    /// given for its source. An app that draws (a graph, a camera's frame) wakes the loop
-    /// when it has a new picture, and the session asks for it as it settles.
-    pub fn pictures_with(&mut self, pictures: Pictures) {
-        self.sampling = crate::frame::Sampling::Nearest;
-        self.pictures = Some(pictures);
-        self.refresh();
-    }
-
-    /// Keep the still decoder and its sampling mode when a window also plays video.
-    #[cfg(feature = "desktop-video")]
-    pub fn video_pictures_with(
-        &mut self,
-        is_video: impl Fn(&str) -> bool + 'static,
-        mut frames: Pictures,
-    ) {
-        if let Some(mut stills) = self.pictures.take() {
-            self.pictures = Some(Box::new(move |key| {
-                if is_video(key) {
-                    frames(key)
-                } else {
-                    stills(key)
-                }
-            }));
-            self.refresh();
-        } else {
-            self.pictures_with(frames);
-        }
-    }
-
-    /// The video moved to a native surface, or the decoder was replaced.
-    #[cfg(feature = "desktop-video")]
-    pub fn forget_picture(&mut self, source: &str) {
-        self.stale |= self.given.remove(source).is_some();
-    }
-
-    /// Ask the app for the picture of each image source the scene holds, and forget the
-    /// pictures of sources it no longer holds.
-    fn refresh(&mut self) {
-        #[cfg(feature = "artwork")]
-        self.expect_pictures();
-        let Some(pictures) = self.pictures.as_mut() else {
-            return;
-        };
-        let nodes = self.companion.nodes.values();
-        let mut held: Vec<&str> = nodes.filter_map(|m| m.image_source.as_deref()).collect();
-        #[cfg(feature = "app-surfaces")]
-        let canvas = |source: &str| source.starts_with("\0canvas/");
-        #[cfg(not(feature = "app-surfaces"))]
-        let canvas = |_: &str| false;
-        held.sort_unstable();
-        held.dedup();
-        let before = self.given.len();
-        self.given
-            .retain(|source, _| canvas(source) || held.binary_search(&source.as_str()).is_ok());
-        self.stale |= self.given.len() != before;
-        #[cfg(feature = "artwork")]
-        let artwork = self.artwork.as_deref();
-        #[cfg(feature = "artwork")]
-        if let Some(all) = artwork {
-            let left = self.given.len() != before;
-            all.artist.borrow_mut().keeps(&held, left);
-        }
-        #[cfg(feature = "web-reads")]
-        held.retain(|&source| {
-            #[cfg(feature = "artwork")]
-            if artwork.is_some_and(|all| {
-                all.near.contains_key(source) || all.artist.borrow().wants(source)
-            }) {
-                return true;
-            }
-            #[cfg(feature = "desktop-video")]
-            if self
-                .companion
-                .audio
-                .values()
-                .any(|track| track.source == source)
-            {
-                return true;
-            }
-            !self.stills || !self.given.contains_key(source)
-        });
-        // Those in the view first.
-        #[cfg(feature = "artwork")]
-        if let Some(all) = artwork.filter(|all| !all.near.is_empty()) {
-            held.sort_by_key(|&source| all.near.get(source) != Some(&true));
-        }
-        for source in held {
-            if let Some(picture) = pictures(source) {
-                // One without pixels is far from the view.
-                self.stale |= !picture.pixels.is_empty();
-                self.given.insert(source.to_string(), picture);
-            }
-        }
     }
 
     /// Use `keyboard` as the system's keyboard: Ok on a field asks it for the field's text.
@@ -1476,6 +1356,19 @@ impl<
         self.engine.armed_deadline().map(|arm| arm.time.at_ms)
     }
 
+    /// Whether any compiled `latest-value` stream has a buffered sample waiting for the next frame.
+    #[cfg(feature = "app-code")]
+    pub fn has_pending_latest_streams(&self) -> bool {
+        self.calls.has_pending_latest_streams()
+    }
+
+    /// Flushes coalesced `latest-value` compiled stream samples on a display frame (LLP 1279 step 5c).
+    #[cfg(feature = "app-code")]
+    pub fn flush_latest_streams(&mut self) -> Result<(), String> {
+        self.calls.poll_frame();
+        self.settle()
+    }
+
     /// The lent clock reads `now_ms`: run the timer that is due, if one is.
     pub fn wake(&mut self, now_ms: f64) -> Result<(), String> {
         if let Some(arm) = self
@@ -1488,6 +1381,22 @@ impl<
         }
         Ok(())
     }
+}
+
+/// See [`Host::apart`].
+fn apart(
+    companion: &TerminalCompanion,
+    navigation: &crate::navigation::Navigation,
+    sidebar: Option<u32>,
+) -> Vec<u32> {
+    let nodes = companion.nodes.iter().filter(|(&node, meta)| {
+        // The button of a menu has the facts of a popover too, and belongs to the page.
+        meta.popover.is_some() && companion.menu_root(node)
+            || meta.semantic_tag.as_deref() == Some("dialog")
+            || navigation.hidden.contains(&node)
+            || sidebar == Some(node)
+    });
+    nodes.map(|(&node, _)| node).collect()
 }
 
 pub(crate) fn viewport(size: (u32, u32)) -> Viewport {

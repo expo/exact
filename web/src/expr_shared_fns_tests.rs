@@ -4,7 +4,32 @@ use contract_difftest::gen::{case, Size};
 use serde_json::json;
 use std::{cell::Cell, collections::BTreeMap};
 
+// Count copies even when the caller discards the text and uses only its length.
+pub(super) struct Definition(String);
+
+impl From<String> for Definition {
+    fn from(text: String) -> Self {
+        Self(text)
+    }
+}
+
+impl std::ops::Deref for Definition {
+    type Target = String;
+
+    fn deref(&self) -> &String {
+        &self.0
+    }
+}
+
+impl Clone for Definition {
+    fn clone(&self) -> Self {
+        COPIES.set(COPIES.get() + 1);
+        Self(self.0.clone())
+    }
+}
+
 thread_local! {
+    static COPIES: Cell<usize> = const { Cell::new(0) };
     /// Whether this test's builds print every call in place.
     pub(super) static IN_PLACE: Cell<bool> = const { Cell::new(false) };
 }
@@ -409,7 +434,9 @@ component App:
 "#;
     let count = |html: &str| printed(html, "more than ten items");
     assert_eq!(count(&in_place(source).unwrap()), 3);
+    COPIES.set(0);
     let html = build(source).unwrap();
+    assert_eq!(COPIES.get(), 0, "shared definitions copied");
     assert_eq!(count(&html), 1);
     assert_eq!(shared(&html).len(), 1);
 }
@@ -1416,4 +1443,58 @@ component App:
     assert_eq!(printed(&html, "PathParameter:"), 1);
     assert_eq!(printed(&html, "routeNext(\"push\","), 1);
     assert!(html.len() < in_place(&source).unwrap().len());
+}
+
+#[test]
+fn a_label_of_the_given_stack_is_shared() {
+    let source = r#"routes nav:
+  home "/"
+    item "/item"
+  notfound render=build
+fn label(history: Router, name: string) -> string =
+  let active = top(history)
+  let parent = stack(history).at(-2) ?? active
+  `${name}: ${parent.name} / ${active.name} (${stack(history).length})`
+
+component App:
+  state saved = nav
+  action open:
+    nav = push(nav, "/item")
+  view:
+    column:
+      button "Open" press=open
+      text label(nav, "Now") testId="now"
+      text label(saved, "Start") testId="start"
+      text label(nav, "End") testId="end"
+"#;
+    let html = build(source).unwrap();
+    assert_eq!(shared(&html).len(), 1);
+    let plain = in_place(source).unwrap();
+    assert!(html.len() < plain.len());
+    let ids = ["now", "start", "end"].map(str::to_owned);
+    let [shared, plain] = pages(&[html, plain], &ids).try_into().unwrap();
+    assert_eq!(shared, plain);
+    assert_eq!(shared["now"], "Now: home / home (1)", "{shared:?}");
+}
+
+#[test]
+fn shared_strings_in_view_and_action_are_counted_together() {
+    use super::fns::{definitions, intern_const_table};
+
+    let compiled = contract::compile("component App\n  view\n    text \"x\"\n").unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let once = intern_const_table(&plan, r#""a long string only used once in an action""#);
+    let both = intern_const_table(
+        &plan,
+        r#""a long string shared by the action and the view that pays for a binding""#,
+    );
+    let mut script =
+        format!("const view=()=>render({both});function action(){{write({once},{both},{both})}}");
+    let defs = definitions(&plan, &mut script, |_| {});
+    assert!(
+        defs.starts_with("const $k0=\"a long string shared"),
+        "{defs}"
+    );
+    assert!(!defs.contains("only used once"), "{defs}");
+    assert!(script.contains("only used once"));
 }

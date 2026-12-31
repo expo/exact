@@ -15,14 +15,21 @@ fn accessibility_actions() -> bool {
     opens_any_plan() || env::var_os("CARGO_CFG_EXACT_ACCESSIBILITY_ACTIONS").is_some()
 }
 
+fn writing_suggestions() -> bool {
+    env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+        || env::var_os("CARGO_CFG_EXACT_WRITING_SUGGESTIONS").is_some()
+}
+
 fn properties(confirm_leave: bool) -> impl Iterator<Item = PropId> {
     let interest = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_INTEREST").is_some();
     let window = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_WINDOW_REQUESTS").is_some();
     let invokers = opens_invokers() || env::var_os("CARGO_CFG_EXACT_INVOKERS").is_some();
+    let writing = writing_suggestions();
     PropId::ALL
         .into_iter()
+        .filter(move |&id| writing || id != PropId::WritingTools)
         .filter(move |&id| confirm_leave || id != PropId::ConfirmLeave)
         .filter(|&id| {
             id != PropId::ListRotor
@@ -246,14 +253,13 @@ macro_rules! admission {
                 || env::var_os("CARGO_CFG_EXACT_FIELD_LENGTH").is_some();
             let accessory = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                 || env::var_os("CARGO_CFG_EXACT_KEYBOARD_ACCESSORY").is_some();
-            let writing = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
-                || env::var_os("CARGO_CFG_EXACT_WRITING_SUGGESTIONS").is_some();
+            let writing = writing_suggestions();
             let readers = |out: &mut String| {
                 $($(if match PropId::$reader {
                     PropId::Maxlength => field_length,
                     PropId::KeyboardContext => env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none() || env::var_os("CARGO_CFG_EXACT_KEYBOARD_CONTEXT").is_some(),
                     PropId::KeyboardAccessory => accessory,
-                    PropId::WritingSuggestions => writing,
+                    PropId::WritingSuggestions | PropId::WritingTools => writing,
                     _ => true,
                 } {
                     writeln!(out, "{} => {},", PropId::$reader as u16, $bit).unwrap();
@@ -347,6 +353,7 @@ fn update_kinds() {
 }
 
 fn main() {
+    product::marked("exact_font_leading", product::code_links::FONT_LEADING);
     product::marked("exact_action_calls", product::code_links::ACTION_CALLS);
     product::marked("exact_swipe_groups", product::code_links::SWIPE_GROUPS);
     product::marked("exact_layout_reads", product::code_links::LAYOUT_READS);
@@ -377,6 +384,10 @@ fn main() {
     product::marked(
         "exact_visibility_motion",
         product::code_links::VISIBILITY_MOTION,
+    );
+    product::marked(
+        "exact_visibility_keyframes",
+        product::code_links::VISIBILITY_KEYFRAMES,
     );
     product::marked("exact_live_time", product::code_links::LIVE_TIME);
     product::marked("exact_transitions", product::code_links::TRANSITIONS);
@@ -483,6 +494,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_page_scroll)");
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_before_unload)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_meter)");
     println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");

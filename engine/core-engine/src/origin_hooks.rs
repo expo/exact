@@ -166,6 +166,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // Only equally uncovered matches compete on row scope. An unscoped action
         // still reads the last mounted match, even if another one is uncovered.
         let shared = targets.is_some_and(|map| map.values().all(|target| target.unique));
+        #[cfg(exact_engine_development)]
+        let authored = self.authored_test();
         let session = self.session.as_mut().expect("open session");
         let view = &mut self.view;
         // A hostless session can run actions without ever taking a revision.
@@ -259,8 +261,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let measured = view.measured.as_ref();
                 let insets = measured.and_then(|m| m.insets.get(&slot));
                 let insets = insets.filter(|(generation, _)| *generation == node.generation);
-                let insets = insets.map_or([0.; 4], |(_, edges)| *edges);
-                if let Some(numbers) = Self::scroll_metrics(session, slot, travel, insets) {
+                let insets = insets.map(|(_, edges)| *edges);
+                #[cfg(exact_engine_development)]
+                let insets = if authored
+                    && insets.is_none()
+                    && session.observed_window_position(slot).is_none()
+                {
+                    Some([0., 0., Self::authored_bottom_inset(session, slot), 0.])
+                } else {
+                    insets
+                };
+                if let Some(numbers) =
+                    Self::scroll_metrics(session, slot, travel, insets.unwrap_or_default())
+                {
                     geometry.scrollers.insert(id.clone(), numbers);
                 }
             }
@@ -337,17 +350,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !exact_core_plan::EVENT_FACTS {
             return record;
         }
-        let [left, top] = Self::padding_edge(view, session, node);
-        let point = at.map(|[x, y]| [x + left, y + top]);
-        match Self::event_target(view, session, node, point) {
-            Some(inner) => {
-                exact_core_plan::with_facts(record, session.press_facts(inner, Some(flags)))
-            }
-            None => record,
-        }
+        let inner = || {
+            let [left, top] = Self::padding_edge(view, session, node);
+            let point = at.map(|[x, y]| [x + left, y + top]);
+            Self::event_target::<false>(view, session, node, point)
+        };
+        exact_core_plan::with_facts(record, session.press_facts(inner, Some(flags)))
     }
 
-    pub(super) fn event_target(
+    pub(super) fn event_target<const CANVAS_POINTER: bool>(
         view: &PublicationState<SELECT>,
         session: &Session<DATA, SELECT>,
         node: u32,
@@ -362,7 +373,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let style = slot(child).and_then(|slot| reader.extended(slot));
             style.and_then(|style| style.interactive) != Some(false)
         };
-        let inner = border.map_or(node, |point| scene.innermost(node, point, travel, hears));
+        let inner = border.map_or(node, |point| {
+            scene.hit_box::<CANVAS_POINTER>(
+                node,
+                point,
+                travel,
+                hears,
+                #[cfg(not(any(exact_native, exact_core_product)))]
+                |child| {
+                    if !point_reads::DRAWS_POSES || !view.moves {
+                        return None;
+                    }
+                    let row = reader.get(slot(child.node)?)?;
+                    terminal_motion::pose(session, view, child, &row)
+                },
+            )
+        });
         slot(inner).or_else(|| slot(node))
     }
 
@@ -888,6 +914,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn live_time(&self, node: u32) -> Option<(f64, &'static str)> {
         let slot = self.view.numbers.id(node)?;
         self.session.as_ref()?.live_time(slot)
+    }
+
+    /// The endpoints in Unix milliseconds and direction of a published interval progress control.
+    pub fn live_progress(&self, node: u32) -> Option<(f64, f64, bool)> {
+        let slot = self.view.numbers.id(node)?;
+        self.session.as_ref()?.live_progress(slot)
     }
 
     /// Pair a revision with the mounted nodes whose test identifiers the host needs

@@ -9,12 +9,16 @@
 use exact_library_session::{
     abi,
     background::{run_background_task, BackgroundCancel},
-    services::{BackgroundBackend, LifeBackend, ServiceBundle},
-    Answer, BgReply, BgRequest, Library, LifeEvent, Replies, ServiceError, ServiceReply, Services,
-    Token,
+    services::{BackgroundBackend, LifeBackend, PlatformMainBackend, ServiceBundle},
+    Answer, BgReply, BgRequest, Library, LifeEvent, MainClosure, Replies, ServiceError,
+    ServiceReply, Services, Token,
 };
 use exact_plan::Value;
-use std::sync::{Arc, Mutex};
+use std::collections::BTreeMap;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::time::Duration;
 
 /// Thread-safe handle returned to Kotlin (`LibraryServicesHost`) for delivering OS lifecycle
@@ -198,10 +202,95 @@ impl BackgroundBackend for AndroidBackgroundBackend {
     fn close_opening(&mut self, _: u64) {}
 }
 
-/// Per-session Android Step 5a service configuration (P12).
+/// Hook installed by `app_library_services.rs` to post compiled closures onto Android's main
+/// `Looper` with live `(Application, Activity?, JavaVM, ClassLoader)` handles (LLP 1279 5c).
+pub type AndroidPlatformMainHook =
+    Arc<dyn Fn(MainClosure, Box<dyn FnOnce(Result<(), ServiceError>) + Send>) + Send + Sync>;
+
+/// Android `exact_app::platform::main_thread` backend forwarding closures asynchronously to
+/// Android's main `Handler` without blocking the library's turn thread.
+pub struct AndroidPlatformMainBackend {
+    hook: Option<AndroidPlatformMainHook>,
+    live: Arc<Mutex<BTreeMap<(u64, u64), Arc<AtomicBool>>>>,
+}
+
+impl AndroidPlatformMainBackend {
+    pub fn new(hook: Option<AndroidPlatformMainHook>) -> Self {
+        Self {
+            hook,
+            live: Arc::default(),
+        }
+    }
+}
+
+impl PlatformMainBackend for AndroidPlatformMainBackend {
+    fn run_main(&mut self, token: Token, closure: MainClosure, replies: &Replies) {
+        let Some(hook) = &self.hook else {
+            drop(closure);
+            replies.give_service(
+                token,
+                ServiceReply::PlatformMain(Err(ServiceError::new(
+                    "E_UNAVAILABLE",
+                    "Android main looper is unavailable without a host",
+                ))),
+            );
+            return;
+        };
+        let key = (token.opening(), token.request_id());
+        let cancel = closure.cancel_handle();
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, cancel);
+        let live = self.live.clone();
+        let replies = replies.clone();
+        hook(
+            closure,
+            Box::new(move |res| {
+                live.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                replies.give_service(token, ServiceReply::PlatformMain(res));
+            }),
+        );
+    }
+
+    fn stop(&mut self, token: Token) {
+        let key = (token.opening(), token.request_id());
+        if let Some(cancel) = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&key)
+        {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+
+    fn close_opening(&mut self, opening: u64) {
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|&(op, _), cancel| {
+                if op == opening {
+                    cancel.store(true, Ordering::Release);
+                    false
+                } else {
+                    true
+                }
+            });
+    }
+}
+
+pub use exact_library_session::services::{
+    CompiledCallReply, CompiledPackageMailbox, CompiledPackageRequest, CompiledSubEvent,
+    MailboxPackageBackend,
+};
+
+/// Per-session Android Step 5a/5c service configuration (P12).
 #[derive(Clone, Default)]
 pub struct AndroidServiceConfig {
     pub background: Option<AndroidBackgroundHooks>,
+    pub platform_main: Option<AndroidPlatformMainHook>,
+    pub packages: Option<(CompiledPackageMailbox, Arc<dyn Fn() + Send + Sync>)>,
     #[cfg(all(exact_app_library, exact_app_library_secrets))]
     pub secrets: Option<Arc<dyn exact_service_secrets::native::NativeSecretStore>>,
     #[cfg(all(exact_app_library, exact_app_library_secrets))]
@@ -233,17 +322,23 @@ pub fn compose_android_services<H: Services>(
     bundle
 }
 
-/// Validated Android Step 5a service inputs ready to attach without failing inside a carrier start.
+/// Validated Android Step 5a/5c service inputs ready to attach without failing inside a carrier start.
 #[cfg(any(
     test,
     exact_app_timers,
     exact_app_life,
     exact_app_library_secrets,
     exact_app_files,
-    exact_app_background
+    exact_app_background,
+    exact_app_packages,
+    exact_app_platform,
+    exact_app_streams,
+    exact_app_refresh
 ))]
 pub struct PreparedAndroidServices {
     background: Option<(String, AndroidBackgroundHooks)>,
+    platform_main: Option<AndroidPlatformMainHook>,
+    packages: Option<(CompiledPackageMailbox, Arc<dyn Fn() + Send + Sync>)>,
     #[cfg(all(exact_app_library, exact_app_library_secrets))]
     granted_secrets: Option<Arc<exact_service_secrets::native::GrantedSecrets>>,
     #[cfg(all(exact_app_library, exact_app_files))]
@@ -260,7 +355,11 @@ pub struct PreparedAndroidServices {
     exact_app_life,
     exact_app_library_secrets,
     exact_app_files,
-    exact_app_background
+    exact_app_background,
+    exact_app_packages,
+    exact_app_platform,
+    exact_app_streams,
+    exact_app_refresh
 ))]
 impl PreparedAndroidServices {
     pub fn new(grants: &str, config: &AndroidServiceConfig) -> Result<Self, String> {
@@ -294,6 +393,8 @@ impl PreparedAndroidServices {
         let _ = grants;
         Ok(Self {
             background,
+            platform_main: config.platform_main.clone(),
+            packages: config.packages.clone(),
             #[cfg(all(exact_app_library, exact_app_library_secrets))]
             granted_secrets,
             #[cfg(all(exact_app_library, exact_app_files))]
@@ -314,6 +415,18 @@ impl PreparedAndroidServices {
                 .as_ref()
                 .map(|(g, h)| (g.as_str(), h.clone())),
         );
+        #[cfg(any(test, all(exact_app_library, exact_app_platform)))]
+        {
+            bundle = bundle.with_platform_main(AndroidPlatformMainBackend::new(self.platform_main));
+        }
+        #[cfg(not(any(test, all(exact_app_library, exact_app_platform))))]
+        let _ = self.platform_main;
+        #[cfg(any(test, all(exact_app_library, exact_app_packages)))]
+        if let Some((mailbox, wake)) = self.packages {
+            bundle = bundle.with_packages(MailboxPackageBackend::new(mailbox, wake));
+        }
+        #[cfg(not(any(test, all(exact_app_library, exact_app_packages))))]
+        let _ = self.packages;
         #[cfg(all(exact_app_library, exact_app_library_secrets))]
         if let Some(granted) = self.granted_secrets {
             bundle = bundle.with_secrets(
@@ -340,14 +453,18 @@ impl PreparedAndroidServices {
     }
 }
 
-/// Composes `http` with every Android Step 5a service enabled by this build's P9 cfgs.
+/// Composes `http` with every Android Step 5a/5c service enabled by this build's P9 cfgs.
 #[cfg(any(
     test,
     exact_app_timers,
     exact_app_life,
     exact_app_library_secrets,
     exact_app_files,
-    exact_app_background
+    exact_app_background,
+    exact_app_packages,
+    exact_app_platform,
+    exact_app_streams,
+    exact_app_refresh
 ))]
 pub fn compose_android_services_full<H: Services>(
     http: H,
@@ -359,17 +476,24 @@ pub fn compose_android_services_full<H: Services>(
 }
 
 /// Opens a compiled library headlessly for a JobScheduler wake (no Activity, no JS engine), calls
-/// `source`, honors cancellation on `JobService.onStopJob`, and closes cleanly.
+/// `source` with optional `plan` and `args`, honors cancellation on `JobService.onStopJob`, and
+/// closes cleanly.
 pub fn run_android_background_task<S: Services + 'static>(
     library: Library,
     services: impl FnOnce(Replies) -> S,
+    plan: Option<&exact_plan::Plan>,
     source: &str,
+    args: &[u8],
     timeout: Duration,
     cancel: Option<BackgroundCancel>,
 ) -> Answer {
-    run_background_task(library, services, source, timeout, cancel)
+    run_background_task(library, services, plan, source, args, timeout, cancel)
 }
 
 #[cfg(test)]
 #[path = "library_services_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "library_services_step5c_tests.rs"]
+mod step5c_tests;

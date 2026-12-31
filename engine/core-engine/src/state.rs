@@ -591,6 +591,7 @@ pub struct ShownLayer {
 
 /// What a host reports for actions to measure, made by its first report.
 #[cfg(any(
+    exact_visible_visits,
     exact_scroll_metrics,
     exact_point_reads,
     not(exact_core_product),
@@ -598,6 +599,8 @@ pub struct ShownLayer {
 ))]
 #[derive(Default)]
 pub(super) struct Measured {
+    #[cfg(exact_visible_visits)]
+    pub(super) presented: Option<presented::Presented>,
     /// How far the host's own bars reach over each scroller: top, right, bottom, left.
     #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
     pub(super) insets: BTreeMap<SlotId, (u32, [f32; 4])>,
@@ -612,6 +615,8 @@ pub(super) struct Measured {
     /// The dialogs, popovers and menus that the host shows, from the back.
     #[cfg(any(exact_point_reads, not(exact_core_product)))]
     pub(super) layers: Vec<ShownLayer>,
+    #[cfg(feature = "painted-motion")]
+    pub(super) target_poses: Option<Box<BTreeMap<(u32, u32), [f64; 6]>>>,
     /// The last element that heard a press, and what was under it, for an app that reads the target.
     #[cfg(feature = "contact-input")]
     pub(super) pressed: Option<(u32, Option<SlotId>)>,
@@ -637,6 +642,7 @@ pub(super) struct PublicationState<const SELECT: u32> {
     #[cfg(not(exact_core_no_std))]
     pub(super) frame_epoch: Option<(u64, Option<SlotId>, bool)>,
     #[cfg(any(
+        exact_visible_visits,
         exact_scroll_metrics,
         exact_point_reads,
         not(exact_core_product),
@@ -706,13 +712,23 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             last: None,
             #[cfg(not(exact_core_no_std))]
             frame_epoch: None,
-            #[cfg(any(
-                exact_scroll_metrics,
-                exact_point_reads,
-                not(exact_core_product),
-                all(exact_range_frames, not(exact_core_no_std))
+            #[cfg(all(
+                not(exact_visible_visits),
+                any(
+                    exact_scroll_metrics,
+                    exact_point_reads,
+                    not(exact_core_product),
+                    all(exact_range_frames, not(exact_core_no_std))
+                )
             ))]
             measured: None,
+            #[cfg(exact_visible_visits)]
+            measured: exact_core_plan::host_facts::reads_visible_visits(_plan).then(|| {
+                Box::new(Measured {
+                    presented: Some(Default::default()),
+                    ..Default::default()
+                })
+            }),
             entries: Default::default(),
             covered: Default::default(),
             #[cfg(exact_native)]

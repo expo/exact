@@ -2,8 +2,8 @@
 //! apps) into one browser ES module (LLP 1279 D1, D2, D4).
 
 use super::{
-    direct_pool_js, direct_runtime_js, hash12, stage_kotlin_browser_assets, verify_esm,
-    CompiledCode, Language, CARRIER_JS, CLOSE, SERVICES_JS, WITH,
+    add_carrier_assets, direct_pool_js, direct_runtime_js, hash12, stage_kotlin_browser_assets,
+    verify_esm, CompiledCode, Language, CLOSE, HOST, WITH,
 };
 use crate::app_data::esm::AppModule;
 use crate::resource::quote;
@@ -19,14 +19,9 @@ pub(crate) fn build_direct_module(
     uses_table: bool,
     wasm_by_lang: &[(Language, &CompiledCode)],
 ) -> Result<(String, BTreeMap<String, Vec<u8>>, Vec<String>), String> {
-    let services_hash = hash12(SERVICES_JS);
-    let services_file = format!("exact-services.{services_hash}.mjs");
-    let services_path = format!("assets/{services_file}");
-    let carrier_src = CARRIER_JS.replace("'./services.mjs'", &quote(&format!("./{services_file}")));
-    let carrier_bytes = carrier_src.into_bytes();
-    let carrier_hash = hash12(&carrier_bytes);
-    let carrier_file = format!("exact-library.{carrier_hash}.mjs");
-    let carrier_path = format!("assets/{carrier_file}");
+    let mut assets = BTreeMap::new();
+    let mut extra_modules = Vec::new();
+    let carrier_file = add_carrier_assets(&mut assets, &mut extra_modules);
 
     let runtime_js = direct_runtime_js(&carrier_file);
     let runtime_hash = hash12(runtime_js.as_bytes());
@@ -54,8 +49,6 @@ pub(crate) fn build_direct_module(
         }
     }
 
-    let mut assets = BTreeMap::new();
-    let mut extra_modules = Vec::new();
     let mut wasm_paths = Vec::with_capacity(used_langs.len());
     let mut lang_to_idx: BTreeMap<Language, usize> = BTreeMap::new();
     let mut mod_entries: Vec<(String, Option<(String, String)>)> =
@@ -280,8 +273,6 @@ pub(crate) fn build_direct_module(
     if let Some((pool_path, pool_bytes)) = pool_asset {
         assets.insert(pool_path, pool_bytes);
     }
-    assets.insert(services_path, SERVICES_JS.to_vec());
-    assets.insert(carrier_path, carrier_bytes);
     Ok((direct_file, assets, wasm_paths))
 }
 
@@ -317,7 +308,10 @@ pub(crate) fn combine_all_modules(
         return Ok(compiled.into_iter().next().unwrap().0);
     }
 
+    let typescript = ts.is_some();
     let ts_local_imports = ts.as_ref().is_some_and(|(m, _)| m.local_imports);
+    let ts_client = ts.as_ref().and_then(|(m, _)| m.client.clone());
+    let has_client = ts_client.is_some();
     let mut js = String::new();
     let mut exports = BTreeSet::new();
     let mut extra_modules = Vec::new();
@@ -349,6 +343,7 @@ pub(crate) fn combine_all_modules(
         .unwrap();
         let mut bindings = Vec::new();
         let mut close_calls = Vec::new();
+        let mut host_calls = Vec::new();
         let mut with_wrap = String::from("f()");
         for (mi, (rel, srcs)) in compiled_rels.iter().enumerate() {
             let mut imports = Vec::new();
@@ -359,6 +354,7 @@ pub(crate) fn combine_all_modules(
             }
             imports.push(format!("{} as $c{mi}", quote(CLOSE)));
             imports.push(format!("{} as $w{mi}", quote(WITH)));
+            imports.push(format!("{} as $h{mi}", quote(HOST)));
             writeln!(
                 js,
                 "import {{{}}} from {};",
@@ -367,23 +363,32 @@ pub(crate) fn combine_all_modules(
             )
             .unwrap();
             close_calls.push(format!("$c{mi}()"));
-            with_wrap = format!("$w{mi}(s,()=>({with_wrap}))");
+            host_calls.push(format!("$h{mi}(h)"));
+            with_wrap = format!("$w{mi}(s,()=>({with_wrap}),ns)");
         }
         writeln!(
             js,
-            "function $allClose(){{{};}}\nfunction $allWith(s,f){{return {with_wrap};}}",
-            close_calls.join(";")
+            "function $allClose(){{{};}}\nfunction $allHost(h){{{};}}\nfunction $allWith(s,f,ns){{return {with_wrap};}}",
+            close_calls.join(";"),
+            host_calls.join(";")
         )
         .unwrap();
         bindings.push(format!("[{}]:$allWith", quote(WITH)));
+        bindings.push(format!("[{}]:$allHost", quote(HOST)));
         writeln!(
             js,
             "export function bind(c){{return Object.assign($b(c),{{{}}});}}",
             bindings.join(",")
         )
         .unwrap();
-        writeln!(js, "export {{$allClose as {}}};", quote(CLOSE)).unwrap();
-    } else if account {
+        writeln!(
+            js,
+            "export {{$allClose as {},$allHost as {}}};",
+            quote(CLOSE),
+            quote(HOST)
+        )
+        .unwrap();
+    } else if account || has_client {
         if let Some((ts_mod, _)) = &ts {
             let ts_rel = ts_mod
                 .asset_path
@@ -405,23 +410,34 @@ pub(crate) fn combine_all_modules(
             objects.push("await $t.create(c)".to_owned());
         }
         let mut close_calls = Vec::new();
+        let mut host_calls = Vec::new();
+        let mut top_close_calls = Vec::new();
         let mut with_wrap = String::from("f()");
         for mi in 0..compiled_rels.len() {
             writeln!(init, "const $o{mi}=$r{mi}.create();").unwrap();
             objects.push(format!("$o{mi}"));
             close_calls.push(format!("$o{mi}[{}]?.()", quote(CLOSE)));
-            with_wrap = format!("$o{mi}[{}](s,()=>({with_wrap}))", quote(WITH));
+            host_calls.push(format!("$o{mi}[{}]?.(h)", quote(HOST)));
+            top_close_calls.push(format!("$r{mi}[{}]?.()", quote(CLOSE)));
+            with_wrap = format!("$o{mi}[{}](s,()=>({with_wrap}),ns)", quote(WITH));
         }
         writeln!(
             js,
-            "export async function create(c){{{init}return Object.assign({},{{\
+            "function $allClose(){{{};}}\n\
+             export async function create(c){{{init}return Object.assign({},{{\
                 [{}]:()=>{{{};}},\
-                [{}]:(s,f)=>{with_wrap}\
-            }});}}",
+                [{}]:(h)=>{{{};}},\
+                [{}]:(s,f,ns)=>{with_wrap}\
+            }});}}\n\
+            export {{$allClose as {}}};",
+            top_close_calls.join(";"),
             objects.join(","),
             quote(CLOSE),
             close_calls.join(";"),
+            quote(HOST),
+            host_calls.join(";"),
             quote(WITH),
+            quote(CLOSE),
         )
         .unwrap();
     } else {
@@ -449,6 +465,7 @@ pub(crate) fn combine_all_modules(
             let mut list: Vec<String> = srcs.iter().map(|s| quote(s)).collect();
             list.push(quote(CLOSE));
             list.push(quote(WITH));
+            list.push(quote(HOST));
             writeln!(
                 js,
                 "export {{{}}} from {};",
@@ -458,6 +475,7 @@ pub(crate) fn combine_all_modules(
             .unwrap();
         } else {
             let mut close_calls = Vec::new();
+            let mut host_calls = Vec::new();
             let mut with_wrap = String::from("f()");
             for (mi, (rel, srcs)) in compiled_rels.iter().enumerate() {
                 if !srcs.is_empty() {
@@ -466,21 +484,25 @@ pub(crate) fn combine_all_modules(
                 }
                 writeln!(
                     js,
-                    "import {{{} as $c{mi},{} as $w{mi}}} from {};",
+                    "import {{{} as $c{mi},{} as $w{mi},{} as $h{mi}}} from {};",
                     quote(CLOSE),
                     quote(WITH),
+                    quote(HOST),
                     quote(&format!("./{rel}"))
                 )
                 .unwrap();
                 close_calls.push(format!("$c{mi}()"));
-                with_wrap = format!("$w{mi}(s,()=>({with_wrap}))");
+                host_calls.push(format!("$h{mi}(h)"));
+                with_wrap = format!("$w{mi}(s,()=>({with_wrap}),ns)");
             }
             writeln!(
                 js,
-                "function $allClose(){{{};}}\nfunction $allWith(s,f){{return {with_wrap};}}\n\
-                 export {{$allClose as {},$allWith as {}}};",
+                "function $allClose(){{{};}}\nfunction $allHost(h){{{};}}\nfunction $allWith(s,f,ns){{return {with_wrap};}}\n\
+                 export {{$allClose as {},$allHost as {},$allWith as {}}};",
                 close_calls.join(";"),
+                host_calls.join(";"),
                 quote(CLOSE),
+                quote(HOST),
                 quote(WITH)
             )
             .unwrap();
@@ -491,7 +513,9 @@ pub(crate) fn combine_all_modules(
     let hash = hash12(js.as_bytes());
     let asset_path = format!("assets/app.{hash}.mjs");
 
+    let mut iterator_sources = BTreeSet::new();
     let mut merge = |m: AppModule| {
+        iterator_sources.extend(m.iterator_sources);
         exports.extend(m.exports);
         for w in m.wasm_paths {
             if !wasm_paths.contains(&w) {
@@ -522,7 +546,10 @@ pub(crate) fn combine_all_modules(
         asset_path,
         exports,
         assets,
+        typescript,
         local_imports: ts_local_imports,
+        iterator_sources,
+        client: ts_client,
         wasm_paths,
         extra_modules,
         fetch_origins,

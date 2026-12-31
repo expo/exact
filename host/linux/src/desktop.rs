@@ -1,14 +1,21 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
 #[cfg(feature = "account")]
 pub mod account;
-#[cfg(feature = "desktop-app-code")]
+#[cfg(any(
+    feature = "desktop-app-code",
+    all(feature = "queries", feature = "app-code")
+))]
 pub mod app_code;
 mod details;
 mod disclosure;
 #[cfg(feature = "documents-host")]
 pub mod documents;
-#[cfg(any(feature = "script", all(feature = "providers", feature = "origin")))]
-mod script;
+#[cfg(any(
+    feature = "script",
+    all(feature = "providers", feature = "origin"),
+    all(feature = "app-code", feature = "origin")
+))]
+pub mod script;
 #[cfg(feature = "documents")]
 pub use documents::run as run_documents;
 #[cfg(feature = "script")]
@@ -198,16 +205,6 @@ struct WindowState {
 }
 
 impl WindowState {
-    fn set_background(&self, pixels: Vec<u8>, size: (u32, u32)) -> Result<(), String> {
-        #[cfg(feature = "world-trial")]
-        if let Some(output) = &self.game_output {
-            return output.paint(&self.ground, pixels, size);
-        }
-        let node = Ground::background(pixels, size);
-        self.ground.imp().node.replace(Some(node));
-        Ok(())
-    }
-
     fn present(&mut self, mut frame: Frame) -> Result<(), String> {
         self.mounts.finish_edit();
         #[cfg(feature = "origin")]
@@ -223,7 +220,7 @@ impl WindowState {
         let turned = self.url != frame.url;
         if turned {
             // Another page starts at its top.
-            self.groups.groups.places.take();
+            self.groups.groups.places.turn();
             self.body.vadjustment().set_value(0.);
             self.body.hadjustment().set_value(0.);
             self.url = frame.url;
@@ -263,7 +260,7 @@ impl WindowState {
         if modal_changed && frame.dialog.is_some() {
             let mut shown = self.widgets.values();
             let row = shown.find_map(|n| n.scroll.as_ref()?.focused_row());
-            self.groups.groups.cover(&self.window, &self.widgets, row);
+            self.groups.groups.cover(&self.window, row);
             // Entries and scrollable editors give focus to an inner widget.
             self.return_to = gtk4::prelude::GtkWindowExt::focus(&self.window)
                 .filter(|widget| widget.is_ancestor(&self.body))
@@ -356,8 +353,7 @@ impl WindowState {
             .unwrap_or_default();
         let held_groups = &self.groups.groups;
         held_groups.hold(&controls, frame.dialog.is_some());
-        let roots = self.roots(frame.dialog.is_some());
-        let left = held_groups.hold_places(&self.window, focused, &old, &controls, &roots);
+        let left = held_groups.hold_places(&self.window, focused, &controls);
         let left = left.filter(|place| !turned || !place.vacant());
         let had = gtk4::prelude::GtkWindowExt::focus(&self.window);
         let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
@@ -511,12 +507,19 @@ impl WindowState {
             if native.mount(&c) {
                 covered.insert(target);
             }
-            if ordering && c.enabled && !c.hidden && !c.meta.negative_tab_index() {
-                let widget = native.widget.clone();
-                let holds = native.holds();
-                spots.insert(target.node, reorder::Spot { widget, holds });
-            }
-            if let Some(part) = parts.remove(&target.node) {
+            let part = parts.remove(&target.node);
+            let grip = matches!(part, Some(exact_core_engine::ReorderPart::Handle { .. }));
+            let spot = places::Spot {
+                at: groups::node(target),
+                span: Default::default(),
+                widget: native.widget.clone(),
+                // `aria-hidden` hides a control from screen readers only.
+                stops: c.enabled && !c.meta.negative_tab_index(),
+                // The button of a grip and the rows that a list paints have no place of their own.
+                holds: !grip && native.holds() && !native.paints_rows(),
+            };
+            spots.insert(target.node, spot);
+            if let Some(part) = part {
                 mounts.push(reorder::Mount {
                     target,
                     widget: native.widget.clone(),
@@ -610,26 +613,6 @@ impl WindowState {
                 }
             }
         }
-        #[cfg(feature = "uniform")]
-        {
-            let shown = self.widgets.iter();
-            let ports = shown.filter_map(|(t, n)| Some((t.node, &n.scroll.as_ref()?.window)));
-            let modal = frame.dialog.as_ref().map(|modal| modal.target.node);
-            let around = |node: u32| match modal == Some(node) {
-                true => Some(self.card.popup().clone()),
-                false => {
-                    let mut shown = self.widgets.iter();
-                    let (_, native) = shown.find(|(target, _)| target.node == node)?;
-                    native.widget.clone().downcast().ok()
-                }
-            };
-            let widget = |node: u32| {
-                let mut shown = self.widgets.iter();
-                let (_, native) = shown.find(|(target, _)| target.node == node)?;
-                Some(native.widget.clone())
-            };
-            self.stages.present(frame.sheets, widget, around, ports);
-        }
         details::relate(&mut self.details, frame.details, &self.widgets);
         self.actions.show(frame.actions, &self.widgets);
         let folded = frame.folded;
@@ -672,7 +655,12 @@ impl WindowState {
             disclosure::reselect(selected);
         }
         self.mounts.retire(&old, &self.widgets);
-        self.groups.show(&self.window, groups, &self.widgets);
+        self.groups.groups.show(groups, &self.widgets);
+        let order = frame.order.iter().filter_map(|&(id, span)| {
+            let spot = spots.get(&id)?.clone();
+            Some(places::Spot { span, ..spot })
+        });
+        self.groups.groups.places.arrange(order.collect());
         if let Some(motion) = &self.motion {
             motion.lift(frame.lifted, &self.widgets);
             motion.commit(frame.receipt.revision);
@@ -680,6 +668,12 @@ impl WindowState {
         // The window can place a control before the box that hides it, so ask now.
         let autofocus = autofocus.into_iter().find(|w| !native::concealed(w));
         self.spare = recycle(old, self.widgets.len());
+        #[cfg(feature = "uniform")]
+        {
+            let dialog = frame.dialog.as_ref().map(|modal| modal.target.node);
+            let over = (dialog, &*self.card);
+            self.stages.present(frame.sheets, over, &self.widgets);
+        }
         self.sources.retire();
         for header in headers {
             if let Some(parent) = header.parent() {
@@ -744,7 +738,8 @@ impl WindowState {
         }
         let closed = modal_changed && frame.dialog.is_none();
         self.groups
-            .settle_places(&self.window, &self.widgets, &roots, left, closed);
+            .groups
+            .settle_places(&self.window, left, closed, recover);
         #[cfg(feature = "reader")]
         for (node, ask) in frame.asks {
             let mut shown = self.widgets.iter_mut();
@@ -782,9 +777,7 @@ impl WindowState {
             &self.input,
         ));
         if let Some(update) = &self.reorder {
-            let order = frame.order.into_iter();
-            let order = order.filter_map(|id| Some((id.into(), spots.get(&id)?.clone())));
-            update(mounts, order.collect(), frame.receipt);
+            update(mounts, frame.receipt);
         }
         self.ground.set_size_request(extent.0, extent.1);
         #[cfg(feature = "custom-sidebar")]
@@ -1058,21 +1051,7 @@ async fn session(
         request();
         glib::Propagation::Stop
     });
-    let context = window.pango_context();
-    let [row, edges] = text::theme_row(options.skip_theme_row);
-    let font = text::Font {
-        row,
-        edges,
-        #[cfg(feature = "commands")]
-        slider: options
-            .slider
-            .then(forms::slider_height)
-            .unwrap_or_default(),
-        #[cfg(not(feature = "commands"))]
-        slider: 0.,
-        round: context.is_round_glyph_positions(),
-        theme: Some(context.font_description().unwrap_or_default()),
-    };
+    let font = window_font(&window, &options);
     #[cfg(feature = "activities")]
     let companion = options
         .activities
@@ -1108,6 +1087,8 @@ async fn session(
         commands: commands.is_some(),
         #[cfg(feature = "commands")]
         port,
+        #[cfg(feature = "app-code")]
+        platform_main: Some(gtk_platform_main(&window)),
         input: input.clone(),
         events,
         frames: send.clone(),
@@ -1128,7 +1109,13 @@ async fn session(
     {
         mounts.pages = options.pages;
     }
-    let groups = groups::Keys::default();
+    let groups = groups::Keys::attach(&window, &root);
+    let motion = options.motion.map(|install| {
+        let ends = options.motion_ends.then(|| input.clone());
+        install(&window, groups.groups.clone(), ends)
+    });
+    #[cfg(feature = "uniform")]
+    let player = motion.as_ref().map(|motion| motion.plays());
     let mut state = WindowState {
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected,
@@ -1143,20 +1130,17 @@ async fn session(
         #[cfg(feature = "commands")]
         commands,
         gesture: options.gesture,
-        motion: options.motion.map(|install| {
-            let ends = options.motion_ends.then(|| input.clone());
-            install(&window, ends)
-        }),
+        motion,
         reorder: options
             .reorder
-            .then(|| reorder::install(&root, groups.groups.clone(), input.clone())),
+            .then(|| reorder::install(&root, input.clone())),
         receipt: Rc::default(),
         url: String::new(),
         name,
         window: window.clone(),
         ground,
         #[cfg(feature = "uniform")]
-        stages: uniform::Stages::new(stage),
+        stages: uniform::Stages::new(stage, player),
         #[cfg(feature = "world-trial")]
         game_output,
         fixed,
@@ -1230,7 +1214,21 @@ async fn session(
     }
     #[cfg(feature = "uniform")]
     state.stages.prefer_vulkan();
-    window.present();
+    #[cfg(feature = "tray")]
+    let hidden = state.tray.as_ref().is_some_and(|tray| {
+        tray.open_hidden(|width, height| {
+            #[cfg(feature = "custom-sidebar")]
+            if state.sidebar.is_some() {
+                sidebar::foretell(&state.input);
+            }
+            let _ = state.input.send(Action::Size(width, height));
+        })
+    });
+    #[cfg(not(feature = "tray"))]
+    let hidden = false;
+    if !hidden {
+        window.present();
+    }
     let receipt_tx = state.input.clone();
     #[cfg(feature = "signed-live")]
     let clock_display = display.clone();
@@ -1345,6 +1343,11 @@ async fn session(
             }
             options.before_unload.set(false);
             window.close();
+            continue;
+        }
+        #[cfg(feature = "app-code")]
+        if matches!(&event, Either::Right((Some(Ok(frame)), _)) if frame.stream_frame) {
+            worker::schedule_stream_frame(&window, &state.input);
             continue;
         }
         #[cfg(feature = "commands")]

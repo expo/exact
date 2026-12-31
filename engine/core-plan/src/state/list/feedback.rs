@@ -781,8 +781,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !remeasure
             && list.port == Some((height, row_width(&port), self.core.body_font()))
             && self.spacing_stands(list, &index, id, &port)
-            // New rows can replace a tall header without changing the outer size.
-            && (!list.sections.grouped() || list.sections_measured())
+            // New rows can replace a tall header without changing the outer size, and a shorter
+            // loop can replace a taller one and leave no row where the reader is.
+            && (!list.sections.grouped() || list.sections_measured() && list.sections_stand())
         {
             return None;
         }
@@ -839,6 +840,25 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let index = l.index.borrow();
         let offset = (l.offset + index.leading()).max(0.0);
         Some((offset, physical_max(&index, &self.list_port(id)?)))
+    }
+
+    /// The host can repeat its clip while a scroll handler's edits await
+    /// acknowledgement. Those edits belong to a different revision.
+    pub fn list_report_maximum(&self, id: SlotId, revision: u64, limit: f64) -> f64 {
+        self.list(id)
+            .and_then(|list| list.jump_range.as_deref())
+            .filter(|range| range.revision == revision && range.limit == limit)
+            .map_or(limit, |range| range.end)
+    }
+
+    pub fn remember_list_jump(&mut self, id: SlotId, revision: u64, limit: f64, end: f64) {
+        if let Some((list, _)) = self.window_mut(id) {
+            list.jump_range = Some(Rc::new(JumpRange {
+                revision,
+                limit,
+                end,
+            }));
+        }
     }
 
     /// A native inset can move the clip past the last full window of rows.
@@ -913,6 +933,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let armed = IndexTurn::arm(old);
         let mut next = old.clone();
+        // The port has already exchanged axes. Fit whole layout units in its content box.
+        if let Some(count) = next.options.fit_count() {
+            let room = height - leading - trailing - (count - 1.) * gap;
+            next.options.estimate = f64::from(((room * 64. / count) as i32).max(1)) / 64.;
+        }
+        let refit = next.options.estimate != old.options.estimate;
         #[cfg(not(exact_core_product))]
         {
             next.keep_initial_page = self.hostless_lists();
@@ -1022,7 +1048,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             } else if resized && !anchor.follows_end {
                 next.remember_rows(&index, offset - previous_leading);
             }
+            // A gap belongs to the preceding index entry, but the reader sees
+            // the following card. Preserve its distance from the clip edge.
+            let mut align = None;
+            if old.options.fit_count().is_some()
+                && (refit || index.gap() != gap)
+                && old.port.is_some()
+                && !anchor.follows_end
+            {
+                let at = offset - previous_leading;
+                if let Some(row) = index.row_at(at.max(0.))? {
+                    let within = at - index.prefix(row).unwrap();
+                    if within >= old.options.estimate && row + 1 < index.len() {
+                        let distance = index.prefix(row + 1).unwrap() - at;
+                        align = Some((row + 1, distance.min(gap)));
+                    } else if within >= next.options.estimate {
+                        // The old inset would hide the entire card after a shrink.
+                        align = Some((row, 0.));
+                    }
+                }
+            }
             index.set_padding(leading, trailing);
+            // A new estimate replaces only unmeasured widths. Expire the old
+            // wrappers first and skip their frames until layout applies the new width.
+            if refit {
+                next.invalidate(&mut index)?;
+            }
             index.set_spacing(gap, next.options.estimate)?;
             // After a width change mounted rows still have the old width. After a font
             // or content height change, and before the first report, they already have
@@ -1034,10 +1085,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .and_then(|_| next.read_section(&index, offset - previous_leading));
             let new_height = old.options.percentage_height
                 && (padding_changed || old.port.is_some_and(|s| s.0 != height));
-            if new_width || new_body || new_height {
+            if !refit && (new_width || new_body || new_height) {
                 next.invalidate(&mut index)?
             }
-            for m in old.mounted.iter().filter(|_| !new_width) {
+            for m in old.mounted.iter().filter(|_| !new_width && !refit) {
                 if let Child::Row(i) = m.child {
                     let slot = m.slot.expect("placed wrapper");
                     let size = self.core.reader_frame(slot).expect("live wrapper")[edge];
@@ -1071,7 +1122,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             next.placement.move_section(inside);
             let at = offset - previous_leading;
             let mut restored = next.restore_edit(&index, at, height, &anchor, Some)?;
-            if inside != 0. && next.placement.shown.is_none() {
+            if let Some((row, distance)) = align {
+                let start = (index.prefix(row).unwrap() - distance)
+                    .clamp(-leading, index.max_offset(height));
+                restored = placement::Restored::moved(start, start - at);
+                // A later measurement must not restore the old inset.
+                next.placement.shown = None;
+            } else if inside != 0. && next.placement.shown.is_none() {
                 let shift = restored.shift + inside;
                 let offset = (at + shift).clamp(-leading, index.max_offset(height));
                 restored = placement::Restored::moved(offset, shift);

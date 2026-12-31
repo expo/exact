@@ -45,7 +45,10 @@ pub use display::app_code::ScriptWithAppCode;
 pub use display::app_code::{self, AppCode};
 #[cfg(feature = "script-http")]
 pub use display::{app_files::AppFiles, worker::Requests};
-use exact_core_plan::{app_source_names, vocab::NodeType, Admitted, IntoPlan, Links, StyleColumn};
+use exact_core_plan::{
+    app_source_names, native_tables::NativeTables, vocab::NodeType, Admitted, IntoPlan, Links,
+    StyleColumn,
+};
 #[cfg(all(windows, feature = "screen-capture"))]
 pub use exact_pkg_screen_capture as screen_capture;
 use exact_plan::Plan;
@@ -98,8 +101,12 @@ mod playlist;
 pub use playlist::PlaylistNames;
 #[cfg(feature = "dialog-blur")]
 mod backdrop;
+#[cfg(any(feature = "taskbar-badge", feature = "reminders"))]
+pub mod badge;
 #[cfg(feature = "canvas-capture")]
 mod canvas_capture;
+#[cfg(any(test, all(windows, feature = "taskbar-badge")))]
+mod overlay;
 #[cfg(feature = "reminders")]
 pub mod reminders;
 #[cfg(feature = "modules")]
@@ -108,6 +115,10 @@ pub mod shape;
 mod surfaces;
 #[cfg(feature = "canvas-capture")]
 pub use canvas_capture::CanvasRead;
+#[cfg(all(feature = "appearance", any(windows, test)))]
+mod colours;
+#[cfg(all(feature = "system-theme", any(windows, test)))]
+mod newest;
 mod turns;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
@@ -312,7 +323,7 @@ const fn forms<C: Sources>() -> bool {
 const fn cursor_columns(base: Links) -> exact_core_plan::ColumnLink {
     exact_core_plan::ColumnLink {
         windows_cursor: true,
-        ..*base.columns.unwrap()
+        ..base.columns.unwrap().with_visibility()
     }
 }
 
@@ -326,14 +337,19 @@ const LINKS: Links = Links {
     ..exact_core_link::dynamic(StyleColumn::Neutral)
 };
 
+const fn window_tables<C: Sources>(tables: NativeTables) -> NativeTables {
+    tables
+        .with_windows_display(forms::<C>())
+        .with_uniform_renderer(cfg!(feature = "uniform"))
+}
+
 #[cfg(any(
     feature = "range-text",
     all(feature = "text-export", not(feature = "outside")),
     feature = "before-unload"
 ))]
-const fn display_tables<C: Sources>() -> exact_core_plan::native_tables::NativeTables {
-    let tables =
-        exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(forms::<C>());
+const fn display_tables<C: Sources>() -> NativeTables {
+    let tables = window_tables::<C>(NativeTables::DYNAMIC);
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
     #[cfg(feature = "range-text")]
@@ -342,14 +358,10 @@ const fn display_tables<C: Sources>() -> exact_core_plan::native_tables::NativeT
 }
 
 #[cfg(feature = "player")]
-use exact_core_plan::native_tables::NativeTables;
-
-#[cfg(feature = "player")]
 const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
     #[cfg(feature = "before-unload")]
     let tables = tables.with_before_unload();
-    let tables = tables
-        .with_windows_display(forms::<C>())
+    let tables = window_tables::<C>(tables)
         .with_pointer_events()
         .with_media_time(C::MEDIA_TIME)
         .with_media_seek(C::MEDIA_SEEK)
@@ -441,13 +453,43 @@ mod stream;
 #[cfg(all(windows, feature = "player"))]
 pub use stream::LocalTrack;
 
-/// A window grants either immutable snapshots or selected local handles.
+/// The player can open only the snapshots, handles or network addresses the window grants.
 #[cfg(feature = "player")]
 #[derive(Clone)]
 pub enum MediaFiles {
     Snapshots(AudioFiles),
+    #[cfg(feature = "video-feed")]
+    Online(
+        AudioFiles,
+        Arc<dyn Fn(&str) -> bool + Send + Sync + std::panic::RefUnwindSafe>,
+    ),
     #[cfg(windows)]
     Selected(Arc<HashMap<String, LocalTrack>>),
+}
+
+#[cfg(feature = "player")]
+impl MediaFiles {
+    /// Whether the player supplies the pictures of `key`.
+    #[cfg(feature = "video-feed")]
+    pub fn movie(&self, key: &str) -> bool {
+        key.starts_with("\0video/")
+    }
+
+    #[cfg(not(feature = "video-feed"))]
+    pub fn movie(&self, key: &str) -> bool {
+        let mime = match self {
+            Self::Snapshots(files) => files.get(key).map(|file| file.mime),
+            #[cfg(windows)]
+            Self::Selected(files) => files.get(key).map(|file| file.mime),
+        };
+        mime == Some("video/mp4")
+    }
+
+    /// Whether the window may open `source` as a network address.
+    #[cfg(feature = "video-feed")]
+    pub fn remote(&self, source: &str) -> bool {
+        matches!(self, Self::Online(_, permit) if permit(source))
+    }
 }
 
 #[cfg(any(feature = "loopback", feature = "global-shortcuts"))]
@@ -539,7 +581,7 @@ impl Program {
             || !C::NAMES.is_empty()
             || !offline;
         let mut links = Links {
-            native: Some(&const { LINKS.native.unwrap().with_windows_display(forms::<C>()) }),
+            native: Some(&const { window_tables::<C>(*LINKS.native.unwrap()) }),
             ..LINKS
         };
         if needs_wake {
@@ -547,9 +589,7 @@ impl Program {
             let window = {
                 const DESKTOP: Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
                 Links {
-                    native: Some(
-                        &const { DESKTOP.native.unwrap().with_windows_display(forms::<C>()) },
-                    ),
+                    native: Some(&const { window_tables::<C>(*DESKTOP.native.unwrap()) }),
                     #[cfg(feature = "pointers")]
                     columns: Some(&const { cursor_columns(DESKTOP) }),
                     ..DESKTOP
@@ -586,6 +626,10 @@ impl Program {
         };
         #[cfg(not(feature = "copy-text"))]
         let writer = false;
+        #[cfg(feature = "motion")]
+        {
+            links.styles = exact_linux_api::desktop_links().styles;
+        }
         let links = links.with_clipboard_writer(writer);
         #[cfg(feature = "surfaces")]
         let links = links.with_surface_errors(!plan.surfaces.is_empty());
@@ -721,7 +765,7 @@ impl Program {
                 }
                 #[cfg(feature = "player")]
                 Some(Video) if video && !exact_core_plan::native_tables::is_audio(&plan, &node) => {
-                    video = false;
+                    video = C::DATA && cfg!(feature = "video-feed");
                 }
                 #[cfg(feature = "fields")]
                 Some(TextInput) if C::INPUTS != 0 => (),
@@ -776,6 +820,8 @@ impl Program {
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
             #[cfg(feature = "forms")]
             ("setSelectionRange", 3 | 4) | ("setRangeText", 2 | 4 | 5) if C::FORMS => false,
+            #[cfg(all(feature = "forms", feature = "field-markdown"))]
+            ("format", 2 | 3) if C::FORMS => false,
             (name, 1) if writer && exact_core_plan::clipboard_command(&plan, name) => false,
             #[cfg(feature = "outside")]
             ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
@@ -793,6 +839,8 @@ impl Program {
             ("showPicker", 1) => false,
             #[cfg(feature = "canvas-capture")]
             ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
+            // With no player every change already takes effect at once.
+            ("motion", 1) => false,
             #[cfg(feature = "motion")]
             (name, 1) if name.starts_with(exact_plan::MOTION_THEN) => false,
             // It does nothing in an app without an `iframe`.
@@ -920,7 +968,7 @@ pub struct Targets {
     #[cfg(all(windows, feature = "player"))]
     playback: Option<Arc<std::sync::Mutex<win32::playback::Status>>>,
     #[cfg(all(windows, feature = "system-theme"))]
-    dark: Arc<std::sync::atomic::AtomicBool>,
+    dark: Arc<newest::Newest<bool>>,
     #[cfg(all(windows, feature = "appearance"))]
     look: Arc<win32::appearance::Look>,
     #[cfg(windows)]
@@ -1086,14 +1134,28 @@ impl Display {
 }
 
 impl<C: Sources> Display<C> {
+    /// The videos that have a player.
+    #[cfg(feature = "video-feed")]
+    pub fn active_videos(&self) -> Vec<u32> {
+        self.host
+            .presented()
+            .map_or_else(Vec::new, |frame| frame.active_videos(self.host.companion()))
+    }
+
+    /// How the layout maps to the pixels of the last frame.
+    #[cfg(feature = "player")]
+    pub fn grid(&self) -> display::frame::Grid {
+        display::frame::Grid::new(self.host.size(), self.view.shown)
+    }
+
     /// How many pixels of the last frame the box of `node` covers.
     #[cfg(feature = "player")]
     pub fn box_size(&self, node: u32) -> (u32, u32) {
-        let shown = self.view.shown;
-        let Some(item) = self.host.snapshot().item(node).filter(|_| shown.0 != 0) else {
+        let shown = self.view.shown.0 != 0;
+        let Some(item) = self.host.snapshot().item(node).filter(|_| shown) else {
             return (0, 0);
         };
-        let (x, y) = display::frame::Grid::new(self.host.size(), shown).scale();
+        let (x, y) = self.grid().scale();
         let pixels = |length: f32, scale: f32| (length * scale).round() as u32;
         (pixels(item.node.width, x), pixels(item.node.height, y))
     }
@@ -1137,7 +1199,7 @@ impl<C: Sources> Display<C> {
         #[cfg(all(windows, feature = "forms"))]
         let labels = labels.map(|labels| labels.with_fonts(calls.fonts().cloned()));
         // A standalone display has no window thread to watch the settings.
-        #[cfg(all(windows, feature = "dialog-blur", not(feature = "uniform")))]
+        #[cfg(all(windows, feature = "dialog-blur"))]
         if !targets.look.blur.active() && exact_core_plan::backdrops::has_blur(program.app.plan()) {
             targets.look.blur.update(win32::appearance::read_effects());
         }
@@ -1152,7 +1214,7 @@ impl<C: Sources> Display<C> {
         #[cfg(all(windows, feature = "uniform"))]
         let prepare = {
             let fonts = calls.fonts().cloned();
-            move |engine: &mut _| uniform::measure(engine, fonts)
+            move |engine: &mut _| uniform::prepare(engine, fonts)
         };
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
@@ -1294,6 +1356,13 @@ impl<C: Sources> Display<C> {
             spare: Vec::new(),
             batch: Vec::new(),
         })
+    }
+
+    /// Tell the page whether its window has the keyboard. The next frame reports what a field
+    /// gains or loses with it.
+    #[cfg(feature = "forms")]
+    pub fn follow_keyboard(&mut self, here: bool) {
+        self.view.forms.away = !here;
     }
 
     /// The editor that the shown frame needs, and the fields that keep a draft.

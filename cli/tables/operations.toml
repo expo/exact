@@ -126,7 +126,8 @@ verbs = 58 # Export Swift inputs to a native host (LLP 1172.025 A4).
 # +186 covers the commands that read and act in the app `dev ios` opened (LLP 1172.025 A2a).
 # +63 lists the remaining installable providers and host coverage on `module`.
 # +706 covers Swift source selection and its SDK input (LLP 1172.025 A4).
-help_bytes = 52841
+# +33 covers `--release` on `dev` (LLP 1177.022.000 D6).
+help_bytes = 52874
 
 [[flag]]
 name = "json"
@@ -2346,6 +2347,7 @@ flags = [
   { name = "once", help = "Build only." },
   { name = "agent-input", help = "Allow Apple input." },
   { name = "lan", help = "Share web on trusted LAN." },
+  { name = "release", help = "Serve the web release build." },
 ]
 args = [
   { name = "variant", type = "string", required = false, omit_if_absent = true, help = "One of `variants`." },
@@ -2954,20 +2956,21 @@ output = '''
 verb = "module"
 summary = "Manage modules."
 description = """
-`new NAME` adds modules/NAME and edits app.json.
-`test NAME` runs Swift tests in modules/NAME/tests on Mac.
+`new NAME` adds modules/NAME to app.json.
+`test NAME` runs modules/NAME/tests on Mac.
 `install NAME`
 Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
-iOS alarms, face-tracking, scenes, watch-pulse
+iOS alarms, scenes, watch-pulse
 watchOS watch-workout
-iOS/Android gallery
+iOS/Android face-tracking, gallery
 Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, shortcut-holds, system-audio
-Mac/Windows desktop-window, global-pointer, login-item, window-capture
-Apple/Android documents, speech, storage
-Apple/Android/web audio, camera, kv-storage, microphone, midi, speech-synthesis
+Mac desktop-accessibility, process-speech, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, window-capture
+Desktop login-item
+Apple/Android documents, storage
+Apple/Android/web audio, camera, kv-storage, microphone, midi, speech, speech-synthesis
 Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants."""
 handler = "crate::ops::module::run"

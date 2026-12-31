@@ -71,7 +71,10 @@ pub(crate) fn desktop_media(plan: &Plan, n: &NodesRow, tables: &NativeTables) ->
                     Some(SemanticTag | Src | Paused | Id | TestId) => true,
                     Some(Volume | Muted) => tables.media_volume,
                     Some(PlaybackRate) => tables.media_rate,
-                    Some(StartTime | EndTime | Loop | Autoplay | CurrentTime | Controls) => {
+                    Some(
+                        StartTime | EndTime | Loop | Autoplay | CurrentTime | Controls
+                        | Playsinline | Poster | VideoStart,
+                    ) => {
                         tables.video_parts
                             && !is_audio(plan, n)
                             && !requests_playback_controls(plan, &b)
@@ -145,6 +148,10 @@ pub fn video_repair(key: &str) -> Option<alloc::string::String> {
         return Some(alloc::format!("macOS has no automatic entry from inline video. Remove `{name}` and use the player's button or `requestPictureInPicture`."));
     }
     Some(alloc::format!("Remove `{name}` from the video."))
+}
+
+pub fn video_cuts(plan: &Plan) -> bool {
+    crate::binds_property(plan, PropId::VideoCuts)
 }
 
 pub fn video_start(plan: &Plan) -> bool {

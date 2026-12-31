@@ -86,14 +86,11 @@ pub(crate) fn collection_product(
         dir,
         exact_apple_tool::build::app_code::Host::Macos,
     )?;
-    if let Some((lang, _)) = langs.first() {
-        return Err(format!(
-            "Use {} in a standalone app without collections.",
-            lang.file_name()
-        ));
-    }
     let collection = &compiled.plan;
     let plan = collection.plan();
+    reject_if!(exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
+        || exact_core_plan::calls_command(plan, "cancelClose") =>
+        "Remove beforeunload and cancelClose() from the macOS collection. They require one standalone window.");
     let Some(account) = account_origin::select(dir, collection)? else {
         let name = &collection.declaration().name;
         let windows = exact_core_plan::native_tables::plan_uses_window_links(plan)
@@ -122,10 +119,14 @@ pub(crate) fn collection_product(
     reject_if!(selected.multi_window && selected.window_name =>
         "The windows of the macOS account collection `{name}` have no name to read. Remove `exactPage().name`.");
     let actor = !manifest.data_actor().is_empty();
-    reject_if!(actor && selected.multi_window =>
-        "An account dataActor requires a single window. Remove dataActor or the links and actions that open other windows.");
-    reject_if!(!actor && (dir.join("app.ts").exists() || selected.archive_plan.ibex_carrier) =>
-        "Declare dataActor in app.json for a single-window macOS account development build or remove app.ts and its calls.");
+    let has_non_code_source = if !langs.is_empty() {
+        let own = exact_apple_tool::build::app_code::sources(dir)?;
+        exact_core_plan::app_source_names(plan).any(|source| !own.iter().any(|name| name == source))
+    } else {
+        selected.archive_plan.ibex_carrier
+    };
+    reject_if!(!actor && (dir.join("app.ts").exists() || has_non_code_source) =>
+        "Declare dataActor in app.json for a macOS account development build or remove app.ts and its calls.");
     reject_if!(contract::delivery_file(dir).exists()
         || config.store
         || draws_with_gpu(&manifest, plan) =>
@@ -157,7 +158,7 @@ pub(crate) fn collection_product(
         (selected.webview, "embedded pages"),
         (selected.video, "video"),
         (selected.audio, "audio"),
-        (selected.menus, "menus"),
+        (selected.menus, "menus and keyboard shortcuts"),
         (
             selected.reads_window_geometry(plan) || selected.reads_window_preferences(),
             "viewport reads other than size, orientation and Liquid Glass availability",
@@ -323,23 +324,34 @@ pub(super) fn plan_refusals(
                 r.sites.insert(AdmissionSite::Node(id));
             }
         };
-        if node.bindings.iter().any(|b| {
-            plan.binding(b)
-                .is_style(exact_schema::StyleId::ContentTransition)
-        }) && (node.node_type != NodeType::Text as u8
-            || !leaf(id)
-            || !exact_apple_stamp::classify::numeric_label(&mounts, &node)
-            || exact_core_plan::selectable_text::<{ u32::MAX }>(
-                plan,
-                id,
-                exact_core_plan::AdmissionHost::AppKit,
-            ))
-        {
-            refuse(
-                "style.content_transition".into(),
-                "AppKit rolls digits on a single text element.".into(),
-                exact_apple_stamp::classify::NUMERIC_HINT,
-            );
+        let active_style = |style| {
+            node.bindings.iter().any(|id| {
+                let binding = plan.binding(id);
+                binding.is_style(style) && binding.direct_text(plan) != Some("none")
+            })
+        };
+        if active_style(exact_schema::StyleId::ContentTransition) {
+            if active_style(exact_schema::StyleId::TextShadow) {
+                refuse(
+                    "style.content_transition".into(),
+                    "AppKit cannot cast a text shadow from rolling digits.".into(),
+                    "Remove `-exact-content-transition` to keep the shadow or remove `text-shadow` to roll the digits.",
+                );
+            } else if node.node_type != NodeType::Text as u8
+                || !leaf(id)
+                || !exact_apple_stamp::classify::numeric_label(&mounts, &node)
+                || exact_core_plan::selectable_text::<{ u32::MAX }>(
+                    plan,
+                    id,
+                    exact_core_plan::AdmissionHost::AppKit,
+                )
+            {
+                refuse(
+                    "style.content_transition".into(),
+                    "AppKit rolls digits on a single text element.".into(),
+                    exact_apple_stamp::classify::NUMERIC_HINT,
+                );
+            }
         }
         if is_origin
             && exact_core_plan::literal_text(plan, &node, PropId::NativeViewModuleName).is_some_and(
@@ -530,12 +542,28 @@ pub(super) fn plan_refusals(
         }
     }
     if exact_core_plan::uses_show_picker(plan)
-        && (is_origin || !exact_core_plan::file_picker_targets(plan, inactive_site))
+        && (is_origin
+            || !exact_core_plan::picker_targets(plan, exact_core_plan::file_input, inactive_site))
     {
         out.push(keyed(
             "command.showPicker",
             "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",
         ));
+    }
+    if exact_core_plan::opens_find(plan) {
+        if is_origin {
+            out.push(keyed(
+                "command.openFind",
+                "Build a standalone Mac app for `openFind`, or use ⌘F in the focused editor.",
+            ));
+        } else if !crate::reader::selected(plan)
+            && !exact_core_plan::native_tables::editor_find(plan)
+        {
+            out.push(keyed(
+                "command.openFind",
+                "Give the requested id to an `iframe` or a `textarea -exact-find=true`, or remove `openFind`.",
+            ));
+        }
     }
     if is_origin {
         if exact_apple_stamp::classify::unlinked_inspector_width(plan).is_some() {
@@ -555,6 +583,12 @@ pub(super) fn plan_refusals(
                 out.push(keyed(key, format_refusal_guidance(key).1.unwrap()));
             }
         }
+    }
+    if is_origin && exact_core_plan::host_facts::reads_visible_visits(plan) {
+        out.push(keyed(
+            "resource.exactSurface",
+            "To measure panes with `exact.navigation`, build a standalone Mac app without a collection.",
+        ));
     }
     if is_origin && exact_core_plan::confirms_leave(plan) {
         out.push(keyed(
@@ -616,6 +650,12 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
+        if exact_core_plan::native_tables::video_cuts(plan) {
+            out.push(keyed(
+                "video.-exact-video-cuts",
+                "Remove `-exact-video-cuts` or build a standalone Mac app.",
+            ));
+        }
         if exact_core_plan::native_tables::video_start(plan) {
             out.push(keyed(
                 "video.-exact-video-start",
@@ -912,6 +952,25 @@ fn macos_checker<'a>(
                 r#"With host.macos.window.trafficLights set to false, add app-region="drag" to a box in every window view so the window can move."#.into(),
             ));
         }
+        let guarded =
+            exact_core_plan::native_tables::root_before_unload(plan).map_err(|reason| {
+                vec![keyed(
+                    "handlers.event.beforeunload",
+                    format!("macOS {reason}. Put beforeunload on the outer column, row or box."),
+                )]
+            })?;
+        if guarded
+            && (is_origin
+                || account
+                || config.workspace.is_some()
+                || select_for_plan(plan, config, release).multi_window
+                || exact_core_link::plan_restarts_session(plan))
+        {
+            return Err(vec![keyed("handlers.event.beforeunload", "macOS needs one standalone window for beforeunload. Remove the handler from a workspace, collection, account or app that opens windows or restarts its session.")]);
+        }
+        if !guarded && exact_core_plan::calls_command(plan, "cancelClose") {
+            return Err(vec![keyed("command.cancelClose", "macOS needs beforeunload on a permanent root view to use cancelClose(). Add the listener or remove cancelClose().")]);
+        }
         config.workspace_columns(plan).map_err(|r| vec![r])?;
         config
             .admit_document(plan, !is_origin)
@@ -992,6 +1051,11 @@ pub fn refusal_guidance<'a>(
     key: &str,
     sites: impl IntoIterator<Item = &'a AdmissionSite>,
 ) -> Option<String> {
+    if matches!(key, "value.style.text_shadow" | "value.style.shadow_clip") {
+        return Some(
+            "Apply `text-shadow` to a standalone text label with visible overflow.".into(),
+        );
+    }
     if key == "value.style.animation_timeline" {
         return Some("On macOS, use `view()` or `view(x)` to follow the element. For insets, name a `view-timeline`. To follow a scroller or horizontal swipe, use the name from `scroll-timeline` or `-exact-drag-timeline`.".into());
     }

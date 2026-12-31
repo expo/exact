@@ -67,6 +67,12 @@ impl SourceMap {
         errors.extend(crate::pictures::refusals(full, target, Some(map)));
         errors.extend(crate::surface_colors::refusals(full, target, Some(map)));
         if selected {
+            errors.extend(crate::module_targets::visible_visits_refusal(
+                plan,
+                target,
+                Some(self),
+            ));
+            check_tilts(plan, target, Some(self), &mut errors);
             check_window_placement(plan, target, Some(self), &mut errors);
             check_sidebar(plan, target, Some(self), &mut errors);
             check_templates(plan, target, Some(self), &mut errors);
@@ -204,7 +210,7 @@ impl SourceMap {
                 .and_then(|span| system_spacing_error(target, span)),
         );
         let apple = matches!(target, "ios" | "macos");
-        let reads = (apple || target == "windows")
+        let reads = (apple || matches!(target, "windows" | "android"))
             .then(|| map.share_reads(full, target))
             .unwrap_or_default();
         // An Apple collection app has no file reader: its host's own refusal says so.
@@ -232,7 +238,7 @@ impl SourceMap {
         }
         if !apple {
             for (&call, &span) in &sites.share_previews {
-                if !skips_share(full, call, target, target == "web") {
+                if !skips_share(full, call, target, target == "web" || !reads.is_empty()) {
                     errors.push(refusal(
                         "share-preview-target",
                         span,
@@ -255,7 +261,7 @@ impl SourceMap {
                 if skips_share(full, call, target, !reads.is_empty()) {
                     continue;
                 }
-                if !apple || map.collection_source().is_some() {
+                if collection {
                     unavailable.extend(paths.iter().map(|(span, _)| *span));
                 } else {
                     for (span, path) in paths {
@@ -266,12 +272,11 @@ impl SourceMap {
                 }
             }
             for span in unavailable {
-                let target = if apple { "a collection app" } else { target };
                 errors.push(refusal(
                     "share-file-target",
                     span,
                     format!(
-                        "`{target}` cannot share files yet. Share them only where the `canShareFiles` \
+                        "`{target}` cannot share files yet in an app with a collection. Share them only where the `canShareFiles` \
                          field of `exactPage()` is true. It is false here, even with `fs.read`. \
                          Share text with `text=` or a picture with `files=[\"#id\"]`."
                     ),

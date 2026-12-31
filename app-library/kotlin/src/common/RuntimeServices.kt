@@ -44,6 +44,12 @@ internal sealed class ServiceSlot(val callId: Long) {
             waiter.resolve(Result.failure(error))
         }
     }
+
+    class PlatformMain(callId: Long, val waiter: Waiter<Unit>) : ServiceSlot(callId) {
+        override fun fail(error: Throwable) {
+            waiter.resolve(Result.failure(error))
+        }
+    }
 }
 
 private class LifeSubState {
@@ -73,6 +79,9 @@ internal class ServiceRuntime(private val rt: Runtime) {
 
     private val watchers = LinkedHashMap<Long, WatchState>()
     private val serviceReplies = LinkedHashMap<Long, ServiceSlot>()
+    private val mainClosuresLock = PlatformLock()
+    private var nextMainClosure: Long = 0L
+    private val mainClosures = LinkedHashMap<Long, (Int, Any?, Any?, Any?) -> Unit>()
 
     fun updateClock(ws: Long, wn: Long, ms: Long, mn: Long, entropy: LongArray) {
         hasClock = true
@@ -374,6 +383,47 @@ internal class ServiceRuntime(private val rt: Runtime) {
         return rt.awaitWaiter(callId, waiter)
     }
 
+    suspend fun platformMain(
+        callId: Long,
+        invoke: (Int, Any?, Any?, Any?) -> Unit,
+    ) {
+        rt.ensureTurnThread()
+        rt.checkNotCancelled(callId)
+        val rootId = rt.rootCallIdOf(callId)
+        val number = rt.allocRequestId()
+        val waiter = Waiter<Unit>()
+        val closureId = mainClosuresLock.withLock {
+            val id = ++nextMainClosure
+            mainClosures[id] = invoke
+            id
+        }
+        serviceReplies[number] = ServiceSlot.PlatformMain(rootId, waiter)
+        val idBytes = ByteArray(8)
+        for (i in 0 until 8) idBytes[i] = ((closureId ushr (i * 8)) and 0xffL).toByte()
+        rt.enqueueWork(
+            WorkItem(
+                call = rootId,
+                request = number,
+                fields = mutableListOf(
+                    Value.Number(Abi.WORK_PLATFORM_MAIN.toDouble()),
+                    Value.Number(rootId.toDouble()),
+                    Value.Number(number.toDouble()),
+                    Value.Number(0.0),
+                ),
+                body = idBytes,
+                mainClosureId = closureId,
+            )
+        )
+        rt.awaitWaiter(callId, waiter)
+    }
+
+    fun takeMainClosure(closureId: Long): ((Int, Any?, Any?, Any?) -> Unit)? =
+        mainClosuresLock.withLock { mainClosures.remove(closureId) }
+
+    fun removeMainClosure(closureId: Long) {
+        mainClosuresLock.withLock { mainClosures.remove(closureId) }
+    }
+
     fun flushDeferredCleanups() {
         if (!rt.shared.hasDeferredCleanups()) return
         for (subId in rt.shared.drainUnsubscribedLifeSubs()) {
@@ -447,6 +497,7 @@ internal class ServiceRuntime(private val rt: Runtime) {
             slot.fail(cancelErr)
         }
         serviceReplies.clear()
+        mainClosuresLock.withLock { mainClosures.clear() }
     }
 
     fun hear(kind: Int, fields: List<Value>, views: List<IncomingView>): Boolean = when (kind) {
@@ -650,6 +701,26 @@ internal class ServiceRuntime(private val rt: Runtime) {
             }
             true
         }
+        Abi.EVENT_PLATFORM_MAIN_RESULT -> {
+            if (fields.size != 5) return false
+            val req = fields[1].whole ?: return false
+            val ok = fields[2].bool ?: return false
+            val code = fields[3].text ?: return false
+            val msg = fields[4].text ?: return false
+            val slot = serviceReplies.remove(req)
+            if (slot != null) {
+                if (slot is ServiceSlot.PlatformMain) {
+                    val res = if (ok) Result.success(Unit)
+                    else Result.failure(ExactError(code, msg))
+                    slot.waiter.resolve(res)
+                } else {
+                    slot.fail(ExactError("E_PROTOCOL", "mismatched service reply"))
+                }
+            }
+            true
+        }
+        Abi.EVENT_PACKAGE_RESULT, Abi.EVENT_PACKAGE_EVENT -> fields.size == 7
+        Abi.EVENT_STREAM_DEMAND -> fields.size == 3
         else -> false
     }
 

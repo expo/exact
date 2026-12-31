@@ -25,6 +25,23 @@ internal object Abi {
     const val EVENT_FILE_RESULT = 25
     const val EVENT_FILE_CHANGED = 26
     const val EVENT_BG_RESULT = 27
+    const val EVENT_PACKAGE_RESULT = 60
+    const val EVENT_PACKAGE_EVENT = 61
+    const val EVENT_PLATFORM_MAIN_RESULT = 62
+    const val EVENT_STREAM_DEMAND = 63
+    const val EVENT_HTTP_HEAD = 30
+    const val EVENT_HTTP_CHUNK = 31
+    const val EVENT_HTTP_BODY_WANT = 32
+    const val EVENT_HTTP_FAILED = 33
+    const val EVENT_HTTP_FILE_DONE = 34
+    const val EVENT_TRANSFER_RESULT = 35
+    const val EVENT_TRANSFER_EVENT = 36
+    const val EVENT_HTTP_PROGRESS = 37
+    const val EVENT_WS_OPENED = 40
+    const val EVENT_WS_MESSAGE = 41
+    const val EVENT_WS_SENT = 42
+    const val EVENT_WS_CLOSED = 43
+    const val EVENT_WS_FAILED = 44
 
     const val WORK_ANSWER = 1
     const val WORK_FAIL = 2
@@ -42,6 +59,25 @@ internal object Abi {
     const val WORK_SECRET = 24
     const val WORK_FILE = 25
     const val WORK_BG = 27
+    const val WORK_PACKAGE_CALL = 60
+    const val WORK_PACKAGE_SUBSCRIBE = 61
+    const val WORK_PACKAGE_UNSUBSCRIBE = 62
+    const val WORK_PLATFORM_MAIN = 63
+    const val WORK_STREAM_OPEN = 64
+    const val WORK_STREAM_EMIT = 65
+    const val WORK_STREAM_EMIT_VIEW = 66
+    const val WORK_STREAM_EMIT_HANDLE = 67
+    const val WORK_STREAM_END = 68
+    const val WORK_REFRESH = 69
+    const val WORK_HTTP_OPEN = 30
+    const val WORK_HTTP_READ = 31
+    const val WORK_HTTP_BODY_CHUNK = 32
+    const val WORK_HTTP_CANCEL = 33
+    const val WORK_TRANSFER = 34
+    const val WORK_WS_CONNECT = 40
+    const val WORK_WS_SEND = 41
+    const val WORK_WS_READ = 42
+    const val WORK_WS_CLOSE = 43
 
     const val TAG_NUMBER = 0
     const val TAG_BOOL = 1
@@ -101,4 +137,56 @@ internal object Abi {
     const val BG_REGISTER = 2
     const val BG_REQUEST = 3
     const val BG_UNREGISTER = 4
+
+    const val PKG_EVENT_ITEM = 1
+    const val PKG_EVENT_END = 2
+    const val PKG_EVENT_ERROR = 3
+
+    const val PLATFORM_HOSTLESS = 0
+    const val PLATFORM_IOS = 1
+    const val PLATFORM_MACOS = 2
+    const val PLATFORM_ANDROID = 3
+    const val PLATFORM_WINDOWS = 4
+    const val PLATFORM_LINUX = 5
+    const val PLATFORM_WEB = 6
+    const val PLATFORM_WATCHOS = 7
+
+    const val STREAM_LATEST = 1
+    const val STREAM_EVERY = 2
+
+    const val HTTP_BODY_NONE = 0
+    const val HTTP_BODY_BYTES = 1
+    const val HTTP_BODY_STREAM = 2
+    const val HTTP_BODY_FILE = 3
+
+    const val HTTP_RESPONSE_STREAM = 0
+    const val HTTP_RESPONSE_FILE = 1
+
+    const val TRANSFER_START_DOWNLOAD = 1
+    const val TRANSFER_START_UPLOAD = 2
+    const val TRANSFER_LIST = 3
+    const val TRANSFER_CANCEL = 4
+    const val TRANSFER_STATUS = 5
+    const val TRANSFER_FORGET = 6
+
+    const val NET_ERR_OTHER = 0
+    const val NET_ERR_TIMEOUT = 1
+    const val NET_ERR_NO_CONNECTION = 2
+    const val NET_ERR_NAME_NOT_FOUND = 3
+    const val NET_ERR_TLS = 4
+    const val NET_ERR_REFUSED_BY_GRANT = 5
+    const val NET_ERR_CANCELLED = 6
+    const val NET_ERR_HTTP_STATUS = 7
+    const val NET_ERR_INVALID_INPUT = 8
+    const val NET_ERR_PROTOCOL = 9
+
+    const val TRANSFER_EVENT_PROGRESS = 1
+    const val TRANSFER_EVENT_COMPLETED = 2
+    const val TRANSFER_EVENT_FAILED = 3
+    const val TRANSFER_EVENT_CANCELLED = 4
+
+    const val WS_TEXT = 1
+    const val WS_BINARY = 2
+    const val WS_PING = 3
+    const val WS_PONG = 4
 }

@@ -582,10 +582,8 @@ pub enum Demand {
     Retry,
     MoreOrRetry,
     Refresh,
-    /// Forget the answers of a keyed resource and ask for every member again.
+    /// Forget every answer, show the first value and ask again. The answers can be the last person's.
     Restart,
-    /// Close the resource and show its first value, whatever its gate says.
-    Close,
 }
 
 impl Demand {
@@ -793,15 +791,7 @@ impl Scratch {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
-        let mut eval = Evaluation::default();
-        eval.fuel.sizes = core::mem::take(&mut self.sizes);
-        let result = execute(&mut Frame::new(steps, plan, scope, self, &mut eval));
-        self.stack.clear();
-        self.locals.clear();
-        if result.is_ok() {
-            self.sizes = eval.fuel.sizes;
-        }
-        result
+        self.evaluate::<false>(steps, plan, scope)
     }
 
     /// A computed region subject, normalized before retention (LLP 1190 C10).
@@ -811,8 +801,29 @@ impl Scratch {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
-        let result = self.run(steps, plan, scope)?;
-        Ok(normalize(result, self.sizes.clean()))
+        self.evaluate::<true>(steps, plan, scope)
+    }
+
+    fn evaluate<const RETAIN: bool>(
+        &mut self,
+        steps: &[Step],
+        plan: &Plan,
+        scope: &mut dyn Scope,
+    ) -> Result<Value, Trap> {
+        let mut eval = Evaluation::default();
+        eval.fuel.sizes = core::mem::take(&mut self.sizes);
+        let result = execute(&mut Frame::new(steps, plan, scope, self, &mut eval));
+        self.stack.clear();
+        self.locals.clear();
+        let mut value = result?;
+        let sizes = eval.fuel.sizes;
+        if RETAIN {
+            value = normalize(value, sizes.clean());
+        }
+        if !sizes.provisional {
+            self.sizes = sizes;
+        }
+        Ok(value)
     }
 }
 
@@ -1440,34 +1451,34 @@ pub fn one_nan(value: Value) -> Value {
 }
 
 fn normalize(value: Value, clean: Option<&exact_plan::Items>) -> Value {
-    fn other(value: &Value, clean: Option<&exact_plan::Items>) -> bool {
+    // Keep the scalar cases in the collection loop. Only containers recurse.
+    #[inline(always)]
+    fn changed(value: &Value, clean: Option<&exact_plan::Items>) -> Option<Value> {
         match value {
-            Value::Number(n) => n.is_nan() && n.to_bits() != ONE_NAN,
-            Value::List(items) | Value::Record(items) => {
-                !clean.is_some_and(|known| exact_plan::Items::ptr_eq(known, items))
-                    && items.iter().any(|v| other(v, clean))
+            Value::Number(n) if n.is_nan() && n.to_bits() != ONE_NAN => {
+                Some(Value::Number(f64::from_bits(ONE_NAN)))
             }
-            Value::Option(Some(inner)) => other(inner, clean),
-            _ => false,
+            Value::List(items) => update(items, clean).map(Value::list),
+            Value::Record(items) => update(items, clean).map(Value::record),
+            Value::Option(Some(inner)) => in_option(inner, clean),
+            _ => None,
         }
     }
-    /// `value`, which holds another NaN, with each made the one NaN.
-    fn held(value: &Value) -> Value {
-        let beside = |item: &Value| match other(item, None) {
-            true => held(item),
-            false => item.clone(),
-        };
-        match value {
-            Value::Number(n) => Value::Number(f64::from_bits(held_bits(*n))),
-            Value::List(items) => Value::list(items.iter().map(beside).collect()),
-            Value::Record(items) => Value::record(items.iter().map(beside).collect()),
-            Value::Option(Some(inner)) => Value::some(held(inner)),
-            other => other.clone(),
+    fn in_option(v: &Value, clean: Option<&exact_plan::Items>) -> Option<Value> {
+        changed(v, clean).map(Value::some)
+    }
+    fn update(items: &exact_plan::Items, clean: Option<&exact_plan::Items>) -> Option<Vec<Value>> {
+        if clean.is_some_and(|known| exact_plan::Items::ptr_eq(known, items)) {
+            return None;
         }
+        let mut rest = items.iter();
+        let first = rest.find_map(|item| changed(item, clean))?;
+        // No allocation until the first replacement. Keep the clean prefix intact.
+        let mut out = Vec::with_capacity(items.len());
+        out.extend_from_slice(&items[..items.len() - rest.len() - 1]);
+        out.push(first);
+        out.extend(rest.map(|item| changed(item, clean).unwrap_or_else(|| item.clone())));
+        Some(out)
     }
-    if other(&value, clean) {
-        held(&value)
-    } else {
-        value
-    }
+    changed(&value, clean).unwrap_or(value)
 }
