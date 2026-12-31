@@ -138,13 +138,18 @@ impl Services for BakeServices {
             ServiceOp::Transfer { .. } => Some("HTTP".into()),
             ServiceOp::WsConnect { req, .. } => Some(format!("WebSocket {}", req.url)),
             ServiceOp::WsSend { .. } => Some("WebSocket".into()),
+            ServiceOp::PackageCall { .. } | ServiceOp::PackageSubscribe { .. } => {
+                Some("device package".into())
+            }
+            ServiceOp::PlatformMain { .. } => Some("platform main thread".into()),
             ServiceOp::TimerClear { .. }
             | ServiceOp::LifeEndTask { .. }
             | ServiceOp::HttpRead { .. }
             | ServiceOp::HttpBodyChunk { .. }
             | ServiceOp::HttpCancel { .. }
             | ServiceOp::WsRead { .. }
-            | ServiceOp::WsClose { .. } => None,
+            | ServiceOp::WsClose { .. }
+            | ServiceOp::PackageUnsubscribe { .. } => None,
         };
         if let Some(what) = what {
             let mut slot = self.sent.lock().unwrap_or_else(|e| e.into_inner());

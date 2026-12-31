@@ -167,7 +167,7 @@ class MacGrowingBase: NSTextView {
       (area.textContainerInset, area.textContainer!.lineFragmentPadding) = (.zero, 0)
       (area.isVerticallyResizable, area.drawsBackground) = (false, false)
       let middle = box([font, NSFont(name: "AppleColorEmoji", size: size)!])
-      let extra = kind == "growing" ? middle.above + middle.below - line : 0
+      let extra = kind != "reader" ? middle.above + middle.below - line : 0
       area.frame.size.height += extra
       let text = kind == "reader" ? "H\nH\nH" : "H\n🧩H\nH"
       if kind == "reader" {
@@ -181,7 +181,16 @@ class MacGrowingBase: NSTextView {
         if room > 0 {
           (style.line_height_set, style.line_height) = (1, -Float(bitPattern: UInt32(room * 64)))
         }
+        if kind == "growing" { area.growingHeight = area.frame.height }
         area.applyGrowingEditor(style, grows: kind == "growing")
+        if kind == "fixed" {
+          let manager = area.textLayoutManager!
+          area.minSize.height = 0
+          manager.ensureLayout(for: manager.documentRange)
+          precondition(
+            manager.usageBoundsForTextContainer.height == 3 * line, "fixed editor raised at zero")
+          area.minSize.height = area.frame.height
+        }
       }
       let layout = area.textLayoutManager!
       layout.ensureLayout(for: layout.documentRange)
@@ -209,10 +218,48 @@ class MacGrowingBase: NSTextView {
               && $0.maxY >= expected[$1]
           },
         "\(kind) editor of \(size) selects \(selected)")
-      if kind == "growing" && room == 0 {
+      if kind == "fixed" {
+        area.minSize.height = line + 16
+        area.textContainerInset.height = 8
+        layout.ensureLayout(for: layout.documentRange)
+        precondition(
+          layout.usageBoundsForTextContainer.height == 3 * line,
+          "fixed editor ignored padding")
+        let content = layout.textContentManager as! NSTextContentStorage
+        let paragraph = content.delegate?.textContentStorage?(
+          content, textParagraphWith: NSRange(location: 2, length: 4))
+        precondition(paragraph == nil, "fixed editor copied an unchanged paragraph")
+        area.growingHeight = area.frame.height
+        layout.ensureLayout(for: layout.documentRange)
+        precondition(
+          layout.usageBoundsForTextContainer.height == 3 * line + extra,
+          "growing mode kept fixed limit")
+        area.growingHeight = nil
+        layout.ensureLayout(for: layout.documentRange)
+        precondition(
+          layout.usageBoundsForTextContainer.height == 3 * line, "fixed mode ignored padding")
+        area.textContainerInset = .zero
+        for height in [line, area.frame.height] {
+          area.minSize.height = height
+          layout.ensureLayout(for: layout.documentRange)
+          let expected = 3 * line + (height == line ? 0 : extra)
+          precondition(
+            layout.usageBoundsForTextContainer.height == expected,
+            "fixed editor of \(size) ignored a resize to \(height)")
+        }
+        var style = ExactSceneTextStyle()
+        style.line_height_set = 1
+        for height in [Float(line), -Float(bitPattern: 4 * 64)] {
+          style.line_height = height
+          area.applyGrowingEditor(style, grows: false)
+          let content = layout.textContentManager as! NSTextContentStorage
+          precondition(content.delegate == nil, "fixed editor overrode authored height")
+        }
+      }
+      if kind != "reader" && room == 0 {
         area.frame.size.width = size * 2.2
         area.string = "HH H🧩 HH"
-        area.applyGrowingEditor(ExactSceneTextStyle())
+        area.applyGrowingEditor(ExactSceneTextStyle(), grows: kind == "growing")
         layout.ensureLayout(for: layout.documentRange)
         let wrapped = inkEdges(area)
         precondition(

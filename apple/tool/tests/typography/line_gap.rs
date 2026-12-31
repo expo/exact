@@ -304,6 +304,36 @@ fn every_line_has_the_height_that_its_fonts_give() {
 
     for (at, find, replace, expected) in [
         (
+            LABELS,
+            "box.above + box.below <= available",
+            "true",
+            "FAIL: fixed text area ignored padding",
+        ),
+        (
+            EDITOR,
+            " - textContainerInset.top - textContainerInset.bottom",
+            "",
+            "FAIL: fixed text area ignored padding",
+        ),
+        (
+            EDITOR,
+            "(hints?.markdown ?? 0)",
+            "hints?.markdown",
+            "FAIL: fixed text area missing hints",
+        ),
+        (
+            EDITOR,
+            "hints?.content_sizing == 1 && lineRoom",
+            "lineRoom",
+            "FAIL: fixed text area overrode authored height",
+        ),
+        (
+            EDITOR,
+            "- adjustedContentInset.top - adjustedContentInset.bottom)",
+            ")",
+            "FAIL: fixed text area ignored scroll insets",
+        ),
+        (
             EDITOR,
             "editorFallback(",
             "ignoreFallback(",

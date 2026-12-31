@@ -444,6 +444,7 @@ impl Host {
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
         self.hooks.select_event_fields(plan, false);
         self.hooks.box_transforms = exact_core_link::plan_uses_box_lists(plan);
+        self.hooks.box_tilts = exact_core_link::plan_uses_box_tilts(plan);
         self.hooks.list_transitions =
             self.hooks.box_transforms && exact_core_plan::presentation::uses_list_transition(plan);
         let mut sources = Vec::new();
@@ -625,6 +626,7 @@ impl Host {
         let vertical = selection::vertical_text(plan);
         if hooks.box_transforms {
             files.group("transform", &["BoxList", "ListHit"]);
+            files.swift(hooks.box_tilts, "tilt/BoxTilt");
             files.swift(hooks.list_transitions, "transform/ListTransition");
         }
         let display_corner = exact_core_plan::uses_display_corner(plan);

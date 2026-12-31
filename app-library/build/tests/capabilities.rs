@@ -55,19 +55,10 @@ fn generated_abi_files_and_matrix_are_current() {
         "app-library/abi/include/exact_library.h",
     );
 
-    let carrier_path = root.join("app-library/web/carrier.mjs");
-    let carrier_cur = fs::read_to_string(&carrier_path).unwrap();
-    let carrier_expected = capabilities::replace_generated_block(
-        &carrier_cur,
-        "// BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15)",
-        "// END GENERATED",
-        &capabilities::render_js_constants(),
-    )
-    .expect("carrier.mjs generated block markers");
     check_or_bless(
-        &carrier_path,
-        &carrier_expected,
-        "app-library/web/carrier.mjs",
+        &root.join("app-library/web/abi.mjs"),
+        &capabilities::render_js_abi(),
+        "app-library/web/abi.mjs",
     );
 
     check_or_bless(

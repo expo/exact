@@ -62,11 +62,20 @@ pub(super) struct Shown {
     hidden: Vec<Widget>,
     /// The member that had the focus last. A group behind a dialog keeps it.
     last: Option<Node>,
+    /// A dialog covers the group.
+    behind: bool,
 }
 
 impl Shown {
     fn position(&self, at: Node) -> Option<usize> {
         self.group.stops.iter().position(|&t| node(t) == at)
+    }
+
+    /// The neighbour of the member at `at` that takes its place, of those that `stays` names.
+    fn nearest(&self, at: Node, stays: impl Fn(&Node) -> bool) -> Option<Node> {
+        let order = recovery_order(&self.group.cells, self.position(at)?).into_iter();
+        let mut order = order.map(|i| node(self.group.stops[i]));
+        order.find(stays)
     }
 
     /// Where Tab enters the group.
@@ -89,6 +98,9 @@ pub(super) struct Groups {
     pub(super) places: places::Places,
     #[cfg(test)]
     pub scans: Cell<usize>,
+    /// Searches for the last member of a group that shows again.
+    #[cfg(test)]
+    pub returns: Cell<usize>,
 }
 
 impl Groups {
@@ -112,11 +124,7 @@ impl Groups {
             let Some(last) = group.last.filter(|last| !live.contains(last)) else {
                 continue;
             };
-            let next = group.position(last).and_then(|at| {
-                let order = recovery_order(&group.group.cells, at).into_iter();
-                let mut order = order.map(|i| node(group.group.stops[i]));
-                order.find(|at| live.contains(at))
-            });
+            let next = group.nearest(last, |at| live.contains(at));
             let mut owners = controls.iter().filter(|c| c.target == group.owner);
             if next.is_some() || !dialog || owners.any(|c| c.modal) {
                 group.last = next;
@@ -159,7 +167,8 @@ impl Groups {
             let before = old.iter().position(|g| node(g.owner) == node(owner));
             let before = before.map(|at| old.swap_remove(at));
             let last = before.as_ref().and_then(|g| g.last);
-            let next = Shown {
+            let behind = !native.widget.is_sensitive();
+            let mut next = Shown {
                 owner,
                 keys,
                 rtl,
@@ -167,14 +176,27 @@ impl Groups {
                 hidden: group.hidden.iter().map(widget).collect(),
                 group,
                 last,
+                behind,
             };
+            // Its `visibility` can have hidden the last member behind a dialog.
+            let returns = before.as_ref().filter(|g| g.behind && !behind);
+            if let (Some(before), Some(at)) = (returns, last) {
+                #[cfg(test)]
+                self.returns.set(self.returns.get() + 1);
+                if next.position(at).is_none() {
+                    next.last = before
+                        .nearest(at, |at| next.position(*at).is_some())
+                        .or(last);
+                }
+            }
             // A group behind a dialog has no stops. The last ones tell the neighbour of a member
             // that goes.
-            shown.push(match before.filter(|_| !native.widget.is_sensitive()) {
+            shown.push(match before.filter(|_| behind) {
                 Some(before) => Shown {
                     owner,
                     keys,
                     rtl,
+                    behind,
                     ..before
                 },
                 None => next,

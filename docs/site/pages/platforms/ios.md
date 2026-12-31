@@ -314,6 +314,8 @@ If `apple.environment` reports a missing catalogue or a stale stamp, rerun the p
 
 For a large app, measure a fresh launch of the standalone build up to the first screen you can use. Record the time to open a second tab separately. Exact checks computed styles even in a closed tab. When the same property uses the same compiled expression many times, Exact can reuse the check during launch. Each view still reads the current value when it appears.
 
+When you build an iOS release with a Core host compiled for your app, Exact optimizes the plan reader for speed at 65,536 binding rows or more. Rebuild the app to pick up this change. Sending a new plan to an installed host leaves its reader unchanged.
+
 In this example, measure launch up to the “Details” button, then tap it to mount the two bars. You can keep both widths bound to the same state.
 
 ```contract

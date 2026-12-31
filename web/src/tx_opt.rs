@@ -18,13 +18,34 @@ pub(crate) fn release_single_session(
         crate::list_hint::literal_range_count(plan, r.subject) >= Some(48)
     };
     let large = || plan.nodes.len() >= 48 || plan.regions.iter().any(large_range);
-    !options.development
-        && options.fragment.is_none()
+    options.fragment.is_none()
+        && whole_release(plan, options.development, census)
+        && (tx_split || large() || shared_columns(plan, census))
+}
+
+fn whole_release(plan: &Plan, development: bool, census: &crate::census::Census) -> bool {
+    !development
         && census.embed.is_none()
         && !census.edit_only
         && !census.split_regions
         && !crate::window_mode::repaints(plan)
-        && (tx_split || large() || shared_columns(plan, census))
+}
+
+/// Without a length in the source, a list whose rows hold state can be long. An edit in
+/// one of its rows must cost the same however many there are, on a small page too.
+pub(crate) fn open_row_edits(
+    plan: &Plan,
+    development: bool,
+    census: &crate::census::Census,
+) -> bool {
+    use crate::list_hint::{literal_list_count, literal_range_count};
+    census.fragment.is_none()
+        && whole_release(plan, development, census)
+        && crate::bindings::stateful_lists(plan).any(|id| {
+            let subject = plan.region(id).subject;
+            literal_range_count(plan, subject).is_none()
+                && literal_list_count(plan, subject).is_none()
+        })
 }
 
 // Copies of one shared column add data, so crossing the size threshold

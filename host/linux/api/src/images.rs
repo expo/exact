@@ -273,6 +273,9 @@ fn charge(remaining: &mut usize, name: &str, len: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// An app's data, and whether the uniform renderer draws its pictures.
+type Of<'a> = (Option<&'a Payload>, bool);
+
 impl Images {
     fn checked(&mut self, path: &str, fit: Option<(u32, u32)>) -> Option<Checked> {
         if let Some((w, h)) = fit {
@@ -397,7 +400,7 @@ impl Images {
 
     fn required(
         plan: &Plan,
-        payload: Option<&Payload>,
+        (payload, uniform): Of,
         mut first: Option<&mut FirstFrame>,
     ) -> Result<Self, String> {
         let mut images = Self::default();
@@ -415,6 +418,11 @@ impl Images {
             images.pasted = pastes.then(Default::default);
         }
         let inline = exact_core_plan::run_images(plan);
+        // GTK's theme shows some symbols, but not in a line of text and not with the uniform renderer.
+        let drawn_here = |value: &str| match value.strip_prefix("symbol:") {
+            Some(name) => uniform && exact_schema::symbol_path(name).is_some(),
+            None => false,
+        };
         for (index, node) in plan.nodes.iter().enumerate() {
             for item in node.bindings.iter().map(|id| plan.binding(id)) {
                 let stand_in = stand_in(&item);
@@ -435,7 +443,7 @@ impl Images {
                         continue;
                     }
                     // Inline images have no icon widget. Both presenters draw their vector path.
-                    images.require(path, true, inline.contains(&index))?;
+                    images.require(path, true, inline.contains(&index) || drawn_here(path))?;
                     if let Some(slots) = first.as_deref_mut() {
                         if !stand_in && node.arm.is_none() && images.files.contains_key(path) {
                             slots.entry(path.into()).or_default();
@@ -465,7 +473,7 @@ impl Images {
                 for value in packaged_sources(plan, domain) {
                     drawn(&value)?;
                     if !(saves && own_file(&value) || stand_in && value.is_empty()) {
-                        images.require(&value, false, false)?;
+                        images.require(&value, false, drawn_here(&value))?;
                     }
                 }
             }
@@ -473,10 +481,10 @@ impl Images {
         Ok(images)
     }
 
-    fn require(&mut self, value: &str, direct: bool, inline: bool) -> Result<(), String> {
+    fn require(&mut self, value: &str, direct: bool, drawn: bool) -> Result<(), String> {
         let allowed =
             !direct && read_url(value) && origin(value).is_some_and(|o| self.origins.contains(o));
-        if !inline && symbol(value).is_some() || allowed {
+        if !drawn && symbol(value).is_some() || allowed {
             return Ok(());
         }
         let local = if let Some(name) = value.strip_prefix("symbol:") {
@@ -504,8 +512,8 @@ impl Images {
         Ok(())
     }
 
-    fn baked(plan: &Plan, payload: Option<&Payload>) -> Result<Self, String> {
-        let mut images = Self::required(plan, payload, None)?;
+    fn baked(plan: &Plan, of: Of) -> Result<Self, String> {
+        let mut images = Self::required(plan, of, None)?;
         let mut remaining = 16 * MIB;
         for (key, data) in &mut images.files {
             if let Some(name) = key.strip_prefix("symbol:") {
@@ -520,30 +528,26 @@ impl Images {
 
     /// Embedded trials supply a plan without a project directory.
     pub fn symbols(plan: &Plan) -> Result<Self, String> {
-        let mut images = Self::baked(plan, None)?;
+        let mut images = Self::baked(plan, (None, false))?;
         if images.remote() || images.files.keys().any(|key| !key.starts_with("symbol:")) {
             return Err("the world HUD requires self-contained symbols".into());
         }
-        images.check(plan, None)?;
+        images.check(plan, (None, false))?;
         Ok(images)
     }
 
     /// A source drawing trial reads the same files as the packager.
     pub fn bundled(root: &Path, plan: &Plan) -> Result<Self, String> {
-        let mut images = Self::collect(root, plan, None)?;
+        let mut images = Self::collect(root, plan, (None, false))?;
         if images.remote() {
             return Err("Use only bundled images in a Linux drawing.".into());
         }
-        images.check(plan, None)?;
+        images.check(plan, (None, false))?;
         Ok(images)
     }
 
-    pub(super) fn collect(
-        root: &Path,
-        plan: &Plan,
-        payload: Option<&Payload>,
-    ) -> Result<Self, String> {
-        let mut images = Self::baked(plan, payload)?;
+    pub(super) fn collect(root: &Path, plan: &Plan, of: Of) -> Result<Self, String> {
+        let mut images = Self::baked(plan, of)?;
         #[cfg(feature = "photos")]
         {
             images.photos = photos::Photos::collect(root, plan)?;
@@ -598,8 +602,8 @@ impl Images {
         Ok(images)
     }
 
-    pub(super) fn check(&mut self, plan: &Plan, payload: Option<&Payload>) -> Result<(), String> {
-        let required = Self::required(plan, payload, self.first.as_deref_mut())?;
+    pub(super) fn check(&mut self, plan: &Plan, of: Of) -> Result<(), String> {
+        let required = Self::required(plan, of, self.first.as_deref_mut())?;
         let same_keys = self.files.keys().eq(required.files.keys());
         if !same_keys || self.urls != required.urls || self.origins != required.origins {
             return Err("image catalogue does not match the Linux plan".into());

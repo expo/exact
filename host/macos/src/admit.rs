@@ -126,7 +126,7 @@ pub(crate) fn collection_product(
         selected.archive_plan.ibex_carrier
     };
     reject_if!(!actor && (dir.join("app.ts").exists() || has_non_code_source) =>
-        "Declare dataActor in app.json for a macOS account development build or remove app.ts and its calls.");
+        "Declare dataActor in app.json for a macOS account build or remove app.ts and its calls.");
     reject_if!(contract::delivery_file(dir).exists()
         || config.store
         || draws_with_gpu(&manifest, plan) =>

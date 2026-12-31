@@ -135,6 +135,7 @@ impl SwiftHooks {
             ];
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
+                swift(self.shortcut_only, include_str!("../../../keyboard/ShortcutOnly.swift"), ""),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
                 swift(self.find_button, include_str!("../../../keyboard/FindButton.swift"), ""),
                 swift(self.undo_button, include_str!("../../../keyboard/UndoButton.swift"), ""),
@@ -149,7 +150,12 @@ impl SwiftHooks {
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
                 " }\nprivate func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
-                swift(self.selection_actions, "scene.isMenuOnly(id)", "false"),
+                match (self.shortcut_only, self.selection_actions) {
+                    (true, true) => "scene.isShortcutOnly(id) || scene.isMenuOnly(id)",
+                    (true, false) => "scene.isShortcutOnly(id)",
+                    (false, true) => "scene.isMenuOnly(id)",
+                    (false, false) => "false",
+                },
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
                 swift(covered, " ?? soleSession?.modals.presentedWindow", ""),
                 " } }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
@@ -449,7 +455,8 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.checks_script() =>
                 [include_str!("../../../delivery/swift/ScriptCheck.swift")];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];
-            self.delivery == DeliveryHooks::Origin => [ORIGIN_DELIVERY_HOOKS];
+            self.delivery == DeliveryHooks::Origin && !self.account_windows => [ORIGIN_DELIVERY_HOOKS];
+            self.delivery == DeliveryHooks::Origin && self.account_windows => [SCENE_DELIVERY_HOOKS];
             matches!(self.delivery, DeliveryHooks::Account { .. }) => [account_delivery_hooks()];
             self.delivery != DeliveryHooks::None && self.vectors => [PLAN_FILE_HOOKS];
         }
@@ -475,6 +482,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let library_transfers = library_http && self.app_services.transfers;
         let library_sockets = self.app_services.sockets && self.app_code;
         let library_services = self.app_code && self.app_services.any();
+        let library_streams = self.app_code && self.app_services.streams;
         out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
         out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
         out.when(
@@ -492,6 +500,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         out.when(
             worker && !library_services,
             crate::build::LIBRARY_SERVICES_STUB,
+        );
+        out.when(
+            worker && !library_streams,
+            crate::build::LIBRARY_STREAMS_STUB,
         );
         out.when(
             library_services && self.background_tasks.is_empty(),

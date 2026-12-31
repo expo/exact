@@ -62,10 +62,7 @@ impl Linked {
         describe_with_app_code(root, plan, dev, Some(Payload::Providers(self)), app_code)
     }
 
-    pub fn envelope(&self) -> Result<Option<exact_plan::collection::CollectionPlan>, String> {
-        self.envelope_for(false)
-    }
-
+    /// The collection before the app is described. [`origin::collection`] reads a described app.
     pub fn envelope_for(
         &self,
         has_app_code: bool,
@@ -451,11 +448,7 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
         module: (!code.is_empty()).then(|| code.to_vec()),
         collection: (collection == 1).then(|| bytes.to_vec()),
     };
-    #[cfg(feature = "app-code")]
-    let has_app_code = header.app.app_code.is_some();
-    #[cfg(not(feature = "app-code"))]
-    let has_app_code = false;
-    let plan = match linked.envelope_for(has_app_code)? {
+    let plan = match linked.envelope_for(header.app.has_app_code())? {
         Some(envelope) => envelope.into_plan(),
         None => Plan::decode(bytes).map_err(|e| format!("{e:?}"))?,
     };

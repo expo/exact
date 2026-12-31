@@ -26,9 +26,13 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
     if !selected.uniform {
         swift.push_str(
             r#"@MainActor @inline(__always) func macDrawsTextAlone(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) -> Bool { false }
+@MainActor @inline(__always) func addMacParagraphs(_ host: SessionView, _ scene: Snapshot, _ changed: inout Set<UInt32>) {}
 @MainActor @inline(__always) func mountedMacView(_ host: SessionView, _ id: UInt32) -> NSView? { host.views[id] }
 @inline(__always) func mountedMacText(_ host: SessionView, _ id: UInt32, in clip: NSView, _ port: CGRect) -> NSView? { nil }
 @inline(__always) func mountMacTexts(_ host: SessionView, under event: NSEvent) {}
+@inline(__always) func mountMacLinks(_ host: SessionView, at point: NSPoint, in window: NSWindow?) -> Bool { false }
+@inline(__always) func mountMacStops(_ host: SessionView) {}
+@inline(__always) func macDrawsBoxAlone(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) -> Bool { false }
 @inline(__always) func hearMacReader(_ host: SessionView?) {}
 "#,
         );
@@ -37,8 +41,13 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
         @MainActor "giveMacUniform(_ host: SessionView, _ source: String, _ image: CGImage)" =>
             "UniformPages.of(host)?.give(source, image)";
     }
+    hooks! { swift, selected.uniform && selected.worker_engine;
+        @MainActor "shareUniform(_ view: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer)" =>
+            "exact_worker_set_ahead(session, exact_uniform_share(view), seesUniform, exact_uniform_release)";
+    }
     hooks! { swift, selected.uniform && selected.archive_plan.images;
         @MainActor "offerMacPicture(_ view: NSView, _ host: SessionView)" => "(view as? SceneImageView)?.givePicture(to: host)";
+        @MainActor "offerMacPictures(_ host: SessionView)" => "SceneImageView.givePictures(to: host)";
     }
     if selected.uniform && selected.archive_plan.image_fade {
         swift.push_str(

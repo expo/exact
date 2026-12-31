@@ -443,6 +443,12 @@ fn basis_only(word: &str) -> bool {
 }
 
 pub fn expand_static(name: &str, value: &str) -> Result<Declarations, String> {
+    if name == "anchor-name" || value.starts_with("anchor-size(") {
+        return Ok(vec![(
+            name.into(),
+            crate::anchors::declaration(name, value)?,
+        )]);
+    }
     // CSS Text 3 §5.5 gives both spellings one place in the cascade.
     if name == "word-wrap" {
         return expand("overflow-wrap", value);
@@ -578,6 +584,7 @@ pub fn expand(name: &str, value: &str) -> Result<Declarations, String> {
         "font" => out = font_parts(value).ok_or_else(bad)?,
         "columns" => {
             let (width, count) = match seq.as_slice() {
+                [count] if column_count(count) => ("auto", *count),
                 [a, b] if column_width(a) && column_count(b) => (*a, *b),
                 [a, b] if column_count(a) && column_width(b) => (*b, *a),
                 _ => return Err(bad()),
@@ -871,8 +878,9 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
             true
         }
         "margin-trim" => margin_trim(value).is_ok(),
-        "column-width" => column_width(value),
+        "column-width" => value == "auto" || column_width(value),
         "column-count" => column_count(value),
+        "break-after" => value == "column",
         "contain" => matches!(value, "none" | "size" | "strict"),
         "content-visibility" => value == "hidden",
         "contain-intrinsic-width" | "contain-intrinsic-height" => {

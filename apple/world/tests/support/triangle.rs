@@ -2,6 +2,13 @@ use exact_game_glb::{convert, Budget};
 
 // A second instance exceeds the reservation of one triangle.
 pub fn bundle(twice: bool) -> Vec<u8> {
+    convert(&glb(twice), "triangle.glb", 60, &Budget::default())
+        .unwrap()
+        .bundle()
+        .unwrap()
+}
+
+pub fn glb(twice: bool) -> Vec<u8> {
     const RED_PNG: &[u8] = &[
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2,
         0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 0,
@@ -38,8 +45,5 @@ pub fn bundle(twice: bool) -> Vec<u8> {
     bytes.extend(corners.into_iter().chain(uv).flat_map(f32::to_le_bytes));
     bytes.extend(RED_PNG);
     bytes.resize(header[2] as usize, 0);
-    convert(&bytes, "triangle.glb", 60, &Budget::default())
-        .unwrap()
-        .bundle()
-        .unwrap()
+    bytes
 }

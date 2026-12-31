@@ -422,7 +422,7 @@ selection_flags! {
         show_picker: true from exact_core_plan::uses_show_picker(plan),
         file_picker: true from selection::native(plan, "File"),
         file_folders: true from exact_core_plan::folder_input(plan),
-        file_photos: true from exact_core_plan::photo_inputs(plan),
+        file_photos: true from exact_core_plan::photo_inputs(plan, false),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
         file_error: true [hint] from exact_core_plan::file_inputs(plan)
@@ -873,6 +873,8 @@ selection_flags! {
         worlds: false,
         surfaces: false,
         surface_colours: false from plan.has_surface_colors(),
+        surface_platform: false derived(base.surface_colours
+            && (!release || exact_apple_tool::build::surface_platform(plan, "macos"))),
         surface_editor: false from exact_apple_tool::build::surface_editor(plan),
         shaders: false from exact_apple_tool::build::has_shader(plan),
         surface_events: false [shown] from exact_apple_tool::build::hears_surfaces(plan),

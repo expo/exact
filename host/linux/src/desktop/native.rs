@@ -144,7 +144,7 @@ impl DialogSlot {
     pub(super) fn display(&self, page: &ScrolledWindow, visible: bool) -> Option<&DialogWidgets> {
         let dialog = if visible {
             self.widgets.get_or_init(|| {
-                let popup = Fixed::new();
+                let popup = container();
                 let content = dialog_content(&popup);
                 let card = gtk4::Frame::builder()
                     .accessible_role(Ar::Dialog)
@@ -386,17 +386,18 @@ impl ObjectSubclass for GroupData {
 impl ObjectImpl for GroupData {}
 impl FixedImpl for GroupData {}
 // SAFETY: A group has no class structure of its own, so its subclass inherits only that of `Fixed`.
-unsafe impl IsSubclassable<fading::FadingData> for Group {}
-// SAFETY: As above.
-unsafe impl IsSubclassable<lined::RowData> for Group {}
-// SAFETY: As above.
-unsafe impl IsSubclassable<lined::FadingRowData> for Group {}
+unsafe impl<T: FixedImpl> IsSubclassable<T> for Group {}
 impl WidgetImpl for GroupData {
     #[cfg(feature = "glass-trial")]
     fn snapshot(&self, frame: &gtk4::Snapshot) {
         if self.hollow.get() || glass::snapshot(&self.obj(), frame).is_none() {
             self.parent_snapshot(frame);
         }
+    }
+
+    #[cfg(feature = "uniform")]
+    fn snapshot(&self, frame: &gtk4::Snapshot) {
+        uniform::paint_others(&*self.obj(), frame);
     }
 
     fn contains(&self, x: f64, y: f64) -> bool {
@@ -409,6 +410,14 @@ impl WidgetImpl for GroupData {
             && boxed(y, high)
             && self.parent_contains(x, y)
     }
+}
+
+/// A container for the controls of a page, a dialog or a button.
+pub(super) fn container() -> Fixed {
+    #[cfg(feature = "uniform")]
+    return glib::Object::new::<uniform::Board>().upcast();
+    #[cfg(not(feature = "uniform"))]
+    Fixed::new()
 }
 
 fn gesture_data(c: &Control) -> Option<&String> {
@@ -572,8 +581,8 @@ mod fading;
 mod fields;
 mod hints;
 mod hollow;
-#[cfg_attr(not(feature = "commands"), path = "native/no_ink.rs")]
-mod ink;
+#[cfg_attr(not(feature = "field-decorations"), path = "native/no_ink.rs")]
+pub(super) mod ink;
 mod lined;
 mod pressable;
 #[cfg(feature = "commands")]
@@ -581,6 +590,7 @@ pub(super) mod ranges;
 mod roles;
 mod rows;
 mod sets;
+mod spin;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
@@ -679,6 +689,7 @@ impl Native {
             && (self.parent == c.parent || self.holds_text())
             && (c.fades && c.port.is_none()) == fading::fades(&self.widget)
             && lined::fits(&self.widget, c.row.is_some())
+            && spin::fits(&self.widget, c)
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
             && (c.kind != Kind::Progress
                 || self.widget.is::<ProgressBar>() == (c.state & state::VALUED != 0))
@@ -851,9 +862,11 @@ impl Native {
                 spinner.start();
                 spinner.upcast()
             }
-            _ if c.group && !matches!(c.kind, Kind::Pressable | Kind::Button) => {
-                revealed.unwrap_or_else(|| mounts.group(c))
-            }
+            _ if c.group && !matches!(c.kind, Kind::Pressable | Kind::Button) => revealed
+                .unwrap_or_else(|| match spin::facts(c) {
+                    Some(_) => spin::new(c, &tx),
+                    None => mounts.group(c),
+                }),
             _ if c.symbol.is_some() && !matches!(c.kind, Kind::Pressable | Kind::Button) => {
                 gtk4::Image::from_icon_name(c.symbol.unwrap()).upcast()
             }
@@ -867,7 +880,7 @@ impl Native {
                     Button::builder().has_frame(c.kind == Kind::Button).build()
                 };
                 if c.group {
-                    let child = Fixed::new();
+                    let child = container();
                     child.set_can_target(false);
                     button.set_child(Some(&child));
                     content = Some(child);
@@ -1033,7 +1046,8 @@ impl Native {
     pub fn apply(&mut self, c: &Control, ack: u64, sources: &mut raster::Sources) {
         let w = &self.widget;
         if let Some(row) = c.row {
-            lined::set(w, row.line);
+            // The uniform renderer draws the lines of the rows.
+            lined::set(w, row.line.filter(|_| !cfg!(feature = "uniform")));
         }
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));

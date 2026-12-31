@@ -931,6 +931,29 @@ The [Android adapter check](../android/tests/models.rs) encodes frames without o
 cargo test --manifest-path game/Cargo.toml -p exact-game-android --test models
 ```
 
+**A Java worker with an embedded Android world.** For a custom host with one game, enable the `models` feature on `exact-game-android`. In the game's `impl Library`, set `const PLACES: Option<exact_game_android::Places> = Some(places);`. Compile [WorldModels.java](../../android/shell/models/dev/exact/shell/WorldModels.java) with the shell. Keep its class name and native methods when shrinking the app.
+
+After `onReady`, run this on a worker with the mounted `ExactWorldSurface` and the bytes from `Converted::bundle()`. Use one worker per place to keep requests in order.
+
+```java
+import dev.exact.shell.ExactWorldSurface;
+import dev.exact.shell.WorldModels;
+
+class Preview {
+    static boolean show(ExactWorldSurface surface, byte[] bundle) {
+        return WorldModels.send(surface, "stage", bundle);
+    }
+}
+```
+
+Pass `null` to clear the place. The call waits for the frame that encodes the change and returns `true` for a load or `false` for a clear. It throws `IllegalStateException` if the world closes or refuses the operation. Bound the download before reading it into memory. The bridge copies at most 96 MiB from Java. A hidden world may wait for its next visible frame. Contract buttons on Android still need a host adapter.
+
+With a JDK installed, check the Java calls and the preview's frame replies from the repository root.
+
+```sh
+cargo test --manifest-path game/Cargo.toml -p exact-android-shell -p exact-game-android --features models --test models
+```
+
 **A Rust app that mounts an Apple world.** Enable the `models` feature of `exact-apple-world`. In the world constructor, call `sides.install_models(&mut world, uploads)?;` before `RenderedWorld::from_hosted(world, sides, kept, at)`. This uses the Apple mount’s own wake. Once the mounted `WorldSession` is ready, give its `models()` handle to a worker. A world without places returns `None`, as does a session before it is ready or after it ends. A hidden preview waits for visibility. If the display goes silent during an upload, the mount requests another frame while a reply is pending.
 
 For example, to preview a converted Fox file on the worker, open it with `let file = std::fs::File::open("fox.model")?;` and call `let shown = models.read_model("stage", file, 96 << 20)?;`. This example allows 96 MiB for the file. The reader stops one byte past the limit and leaves the place alone if the file is too large. The renderer checks the model against its own reservation. A damaged bundle returns `E0533` through `shown.recv()`, and one that needs more room returns `E0532`.
@@ -939,11 +962,15 @@ For example, to preview a converted Fox file on the worker, open it with `let fi
 
 Call `exact_world_model_finish(request, true, context, answer)` on the worker to submit the file or report the size error. It waits for the result and calls `answer` once. To unload, begin a fresh request and finish with `false`. To discard a download before submission, stop reading and call `exact_world_model_cancel(request)` instead of finishing. Both operations consume the request.
 
-**A Swift host with a canvas handle.** Compile [WorldModels.swift](../../apple/world/swift/WorldModels.swift) with the models header in your bridging header. On the main actor, keep one instance for the lifetime of each canvas. Give it an HTTPS URL for the file returned by `Converted::bundle()`. For example, after the canvas is ready, load a preview and clear it after the first frame that shows it.
+**A Swift host with a canvas handle.** Compile [WorldModels.swift](../../apple/world/swift/WorldModels.swift) with the models header in your bridging header. On the main actor, keep one instance for the lifetime of each canvas. With `models`, serve the file returned by `Converted::bundle()`.
+
+For a 60 Hz game, enable the `glb` feature of `exact-apple-world` to accept both bundles and self-contained GLBs. The C worker recognizes the `glTF` header and converts the file with `Budget::default()`, including embedded PNG, JPEG and KTX2 pictures. The default picture limit is 1,024 pixels per side. For another tick rate or budget, convert the file yourself and send the bundle. Animated uploads such as Fox need a place set up with `Solids::animated_models`.
+
+Once the canvas is ready, load a textured triangle and clear it after the first frame that shows it.
 
 ```swift
 let models = WorldModels()
-let url = URL(string: "https://example.org/triangle.model")!
+let url = URL(string: "https://example.org/triangle.glb")!
 models.send(canvas, place: "stage", url: url) { shown, error in
   if let error { print(error) }
   if shown {
@@ -954,7 +981,7 @@ models.send(canvas, place: "stage", url: url) { shown, error in
 }
 ```
 
-Call `models.close()` before releasing the canvas. Closing or replacing a request cancels its download and answers with an error. A load already drawing can finish before its replacement. You can have requests for two places at once. Each download has 30 seconds and 96 MiB. Serve the bundle directly with HTTP status 200. The host declines redirects. This interface is for Swift hosts. Apple Contract apps still cannot send `loadModel` or `unloadModel`.
+Call `models.close()` before releasing the canvas. Closing or replacing a request cancels its download and answers with an error. A load already drawing can finish before its replacement. You can have requests for two places at once. Each download has 30 seconds and 96 MiB. Serve the file directly with HTTP status 200. The host declines redirects. This interface is for Swift hosts. Apple Contract apps still cannot send `loadModel` or `unloadModel`.
 
 The [preview game](../fixtures/model-preview/src/hosted.rs) exports `exact_game_model_preview::apple_world` for an Apple world table. It reserves the same `stage` as the web preview. The example draws static models. For a skinned model such as Fox, use an animated producer and reserve space for its joints.
 
