@@ -6,22 +6,29 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Only retained rows can repeat the comparison of a fresh surface record or reply. A row
 /// that reads two fields of one keeps the whole value with its lists among its inputs. The
 /// few visits of a router repeat too little to pay for the table, and a row that draws the
-/// list walks it anyway. A page that hints where two lists differ already compares them fast.
+/// list walks it anyway. A reply shares only where it can come again. It keeps the lists that
+/// did not change, so a hint where two lists differ makes its comparisons short enough. A
+/// surface record decodes every list afresh, and a hint does not shorten an equal one.
 pub(crate) fn compares_lists(plan: &Plan) -> bool {
-    if super::hints_differences(plan) {
-        return false;
-    }
     let drawn: BTreeSet<_> = plan
         .regions
         .iter()
         .filter(|row| row.kind == RegionKind::Each)
         .map(|row| (row.subject.offset, row.subject.len))
         .collect();
+    let hinted = super::hints_differences(plan);
+    let shares = |id: usize| {
+        if plan.str(plan.resources[id].source) == exact_plan_analysis::surface_record::SOURCE {
+            return true;
+        }
+        !hinted && crate::number_rows::repeats(plan, |reply, _| reply.0 as usize == id)
+    };
     plan.regions.iter().enumerate().any(|(id, row)| {
         let id = RegionsId(id as u32);
         if row.kind != RegionKind::Each
             || crate::route_scroll::visits(plan, id).is_some()
             || crate::route_scroll::router_tabs(plan, id)
+            || plan.presenting_stack(id).is_some()
             || !crate::regions::included(plan, row.parent, row.arm)
         {
             return false;
@@ -53,7 +60,7 @@ pub(crate) fn compares_lists(plan: &Plan) -> bool {
         fields.into_iter().any(|(id, field)| {
             let reply = plan.resources[id].ty;
             let field = field.and_then(|field| plan.field_type(reply, field));
-            holds_list(plan, field.unwrap_or(reply))
+            holds_list(plan, field.unwrap_or(reply)) && shares(id)
         })
     })
 }

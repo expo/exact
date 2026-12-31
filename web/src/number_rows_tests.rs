@@ -234,12 +234,22 @@ component App:
     let key = plain.replace("key=x", "key=(x + hud.scores.length)");
     let inside = lists.replace("hud.coins", "sum(hud.scores)");
     let both = lists.replace("hud.coins", "hud.coins + sum(hud.scores)");
+    // A hint where the replies differ does not shorten the walk of an equal list of the surface.
+    let hinted = both
+        .replace(
+            "component App:\n",
+            "type Screen = { width: number }\nsource costs() -> number[]:\n  url \"https://shop.example/costs\"\ncomponent App:\n  resource screen = exactViewport() as shape Screen\n  resource prices = costs() as shape number[]\n",
+        )
+        .replace("    n = n + 1", "    n = n + 1\n    refresh prices")
+        .replace("      button", "      text `${screen.width}`\n      button")
+        + "      for i in range(9) key=i:\n        text match prices.at(i) { case some(p) => `${p}`, case none => \"-\" }\n";
     for (page, reads) in [
         (source, false),
         (&reader, false),
         // The one number that a row reads is compared alone.
         (&lists, false),
         (&both, true),
+        (&hinted, true),
         (&plain, false),
         (&outside, false),
         (&subject, false),
@@ -282,6 +292,8 @@ component App:
         html.contains("function equalLists(")
     };
     assert!(shares(source));
+    // A reply that cannot come again is compared with nothing that it repeats.
+    assert!(!shares(&source.replace("refresh shelf", "picked = \"\"")));
     // One field is compared alone, unless it is a list. So is each item.
     let one = source.replace(" ${shelf.unit}", "");
     assert!(!shares(&one));
@@ -330,6 +342,54 @@ component App:
             text shelf.unit
 {page}"
     )));
+}
+
+#[test]
+fn the_visit_that_presents_a_page_does_not_share_its_comparison() {
+    let source = r#"routes nav:
+  edit "/" Editor:
+    meaning "/meaning" Meaning
+type Shelf = { currency: string, unit: string, saved: string[] }
+source load() -> Shelf:
+  url "https://shop.example/shelf"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Editor:
+  state draft = "First"
+  action change(value: string):
+    draft = value
+  action show:
+    nav = push(nav, path("meaning"))
+  provide:
+    draft
+    change
+  view:
+    button draft press=show
+component Meaning:
+  inject:
+    draft: string
+    change: action(string)
+  resource shelf = load() as shape Shelf else empty()
+  action again:
+    refresh shelf
+  view:
+    column:
+      input value=draft input=change aria-label="Meaning"
+      button "Again" press=again
+      text shelf.currency
+      text shelf.unit
+"#;
+    let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"}}"#;
+    let (dir, result) = crate::tests::build_app(manifest, source, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let scripts: Vec<_> = std::fs::read_dir(dir.path().join("out/regions"))
+        .unwrap()
+        .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+        .collect();
+    assert!(scripts.iter().any(|script| script.contains("currency")));
+    assert!(!scripts.iter().any(|script| script.contains("equalLists")));
 }
 
 #[test]
