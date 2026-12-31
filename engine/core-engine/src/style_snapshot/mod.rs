@@ -1162,7 +1162,9 @@ impl RequestPlan {
     }
 
     pub fn engine(&self, host: HostInputs) -> Result<CoreEngine, String> {
-        CoreEngine::with_admission(|| Ok(self.graph.clone()), 1, host)
+        let mut engine = CoreEngine::with_admission(|| Ok(self.graph.clone()), 1, host)?;
+        engine.document = Some(Box::default());
+        Ok(engine)
     }
 
     /// An unhandled upstream failure yields no document. The caller names the resources whose

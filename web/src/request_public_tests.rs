@@ -311,7 +311,7 @@ fn a_page_without_a_host_for_its_source_leaves_the_read_to_the_browser() {
 }
 
 #[test]
-fn a_guard_that_reads_a_public_source_keeps_the_published_page() {
+fn a_guard_waits_for_the_answer_of_the_host() {
     let guarded = edit(&[
         (
             "render=request\n",
@@ -324,10 +324,49 @@ fn a_guard_that_reads_a_public_source_keeps_the_published_page() {
     ]);
     let app = format!("{APP}export async function access(): Promise<boolean> {{ return true; }}\n");
     let server = prepared(&guarded, &app, &["lookup", "access"]).unwrap();
-    let page = render_public(&server, "/details/7", LIMITS, no_get, |_| {
+    for allowed in [true, false] {
+        let asked = Mutex::new(Vec::new());
+        let page = ask(&server, LIMITS, |ask| {
+            asked.lock().unwrap().push(ask.source.to_owned());
+            Ok(match ask.source {
+                "access" => json!(allowed),
+                _ => json!({"title": "Lamp"}),
+            })
+        });
+        let asked = asked.into_inner().unwrap();
+        if allowed {
+            assert_eq!((page.status, &page.refusal), (200, &None));
+            assert!(page.html.contains(">Lamp</h1>"), "{page:?}");
+            assert_eq!(asked, ["access", "lookup"]);
+        } else {
+            assert_eq!((page.status, page.location.as_deref()), (302, Some("/")));
+            assert_eq!(asked, ["access"], "the item stays unread");
+        }
+    }
+    // Without an answer of the host the browser asks its guard.
+    assert!(render_interactive(&server, "/details/7", LIMITS, no_get).is_none());
+    let unnamed = prepared(&guarded, &app, &["lookup"]).unwrap();
+    let page = render_public(&unnamed, "/details/7", LIMITS, no_get, |_| {
         panic!("the browser asks its guard")
     });
     assert!(page.is_none());
+}
+
+/// The document holds the first page, and the browser asks `app.ts` for the next one.
+#[test]
+fn a_host_answers_the_first_page_of_a_list() {
+    let (paged, app) = paged();
+    let server = prepared(&paged, &app, &["lookup"]).unwrap();
+    let page = ask(&server, LIMITS, |ask| {
+        assert_eq!(ask.args, [json!("7")]);
+        Ok(json!({"title": "Lamp", "next": "two"}))
+    });
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    assert!(page.html.contains(">Lamp</h1>"), "{page:?}");
+    assert!(page.left_out.is_empty());
+    let body = json!({"title": "Lamp", "next": "two"}).to_string();
+    let sent = json!({"0": {"[\"7\"]": {"status": 200, "body": body}}});
+    assert_eq!(data(&page.html), sent);
 }
 
 #[test]
@@ -338,9 +377,6 @@ fn preparation_refuses_a_name_that_a_host_cannot_answer() {
         ("component App:", "source lookup(id: string) -> Detail:\n  url \"https://shop.example/api/{id}\"\ncomponent App:"),
     ]);
     assert!(refusal(&http, "lookup").contains("only a function of app.ts"));
-    let (paged, app) = paged();
-    let error = prepared(&paged, &app, &["lookup"]).err().unwrap();
-    assert!(error.contains("the pages of lookup()"), "{error}");
     let live = live();
     let error = prepared_with(SHARED, &live, &[("app.ts", APP)], &["lookup"])
         .err()

@@ -125,6 +125,17 @@ fn told() -> String {
     replace(FIXTURE, &[(left, why), ("      if open:\n", head)])
 }
 
+/// The stock is asked with a number that is not finite.
+fn numbered() -> String {
+    replace(
+        FIXTURE,
+        &[
+            ("source stock(id: string)", "source stock(id: number)"),
+            ("stock(route.params.id)", "stock(0 / 0)"),
+        ],
+    )
+}
+
 /// The browser stores the answer for its next visit.
 fn kept() -> String {
     let item = "as shape Product else empty()";
@@ -318,6 +329,7 @@ fn publish_request_adoption() {
         ("shared", mutation(FIXTURE)),
         ("split", split()),
         ("told", told()),
+        ("numbered", numbered()),
         ("kept", kept()),
         ("paged", paged()),
         ("live", live()),
@@ -415,8 +427,9 @@ fn publish_request_adoption() {
 }
 
 /// An app whose reads of `app.ts` the host answers (LLP 1153.004 §9). `keyed` also reads one
-/// answer for each item of a list, with a record among the arguments. The browser asks for the pages
-/// of `paged` and the values of `stream` and `shared`, which no host can answer.
+/// answer for each item of a list, with a record among the arguments. A guard of `guarded` waits for
+/// the host. The browser asks for the later pages of `pages`, for `paged`, which the host does not
+/// name, and for the values of `stream` and `shared`, which no host can answer.
 #[test]
 fn publish_public_sources() {
     let temp = tempfile::tempdir().unwrap();
@@ -446,11 +459,31 @@ fn publish_public_sources() {
                 "lookup(cursor ?? route.params.id)\n    pages cursor: string\n    next page => page.next\n    limit 3\n    when open\n    as shape Detail",
             ),
             ("text item.title", "text item.map(page => page.title).join(\" \")"),
+            ("  action again", "  action further:\n    more item\n  action again"),
+            (
+                "        SaveButton()",
+                "        button press=further testId=\"more\":\n          text hasMore(item) ? \"More\" : \"End\"\n        SaveButton()",
+            ),
+        ],
+    );
+    let guarded = replace(
+        source,
+        &[
+            (
+                "render=request\n",
+                "render=request:\n      when allowed else redirect list\n",
+            ),
+            (
+                "  resource item",
+                "  resource allowed = access() as shape bool else empty()\n  resource item",
+            ),
         ],
     );
     let live = replace(source, &[("render=build", "render=client")]);
     let app = include_str!("request-public/app.ts");
     let pages = "export async function lookup(id: string) { return {title: `Browser ${id}`, next: null}; }\n";
+    let access =
+        format!("{app}export async function access(): Promise<boolean> {{ return true; }}\n");
     let stream = "import {titles} from \"local/link\";\nexport async function* lookup(id: string) { for await (const title of titles()) yield {title: `${title} ${id}`}; }\n";
     let manifest = include_str!("request-public/app.json");
     let linked = manifest.replacen('{', r#"{"packages":["local/link"],"#, 1);
@@ -464,6 +497,14 @@ fn publish_public_sources() {
         ("public-keyed", &keyed, app, manifest, &["lookup", "price"]),
         ("public-part", &keyed, app, manifest, &["lookup"]),
         ("public-paged", &paged, pages, manifest, &[]),
+        ("public-pages", &paged, pages, manifest, &["lookup"]),
+        (
+            "public-guarded",
+            &guarded,
+            &access,
+            manifest,
+            &["lookup", "access"],
+        ),
         ("public-stream", &live, stream, &linked, &[]),
         ("public-shared", &live, app, &shared, &[]),
     ] {
@@ -505,9 +546,11 @@ fn publish_public_sources() {
                         request::CallFailureKind::Unavailable,
                         "not in the map",
                     )),
-                    (_, "lookup") => {
-                        Ok(json!({"title": format!("Host {}", ask.args[0].as_str().unwrap())}))
-                    }
+                    (_, "access") => Ok(json!(true)),
+                    (_, "lookup") => Ok(json!({
+                        "title": format!("Host {}", ask.args[0].as_str().unwrap()),
+                        "next": "two",
+                    })),
                     _ => Ok(json!(
                         ask.args[0].as_str().unwrap().parse::<f64>().unwrap() * 100.0
                     )),

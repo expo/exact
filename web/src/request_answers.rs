@@ -84,7 +84,20 @@ pub(crate) fn reader(plan: &Plan, js: &str, asked: bool) -> String {
     } else {
         ([""; 2], "", "")
     };
+    // A page of an app read has no request either.
+    let mut rows_with_pages = (plan.resource_pages.iter()).map(|page| plan.resource(page.resource));
+    let pages = rows_with_pages.any(|row| {
+        app_read(plan, row) && crate::app_data::client::answers_once(plan, plan.str(row.source))
+    });
     crate::events::compact_script(include_str!("request-answers.js"))
+        .replace(
+            "/*address*/entry.request.url",
+            choose(
+                pages,
+                "entry.request.url??JSON.stringify(entry.request.pageArgs)",
+                "entry.request.url",
+            ),
+        )
         .replace("/*rows*/row", &rows.join("row"))
         .replace("/*each*/", each)
         .replace("/*app*/", read)

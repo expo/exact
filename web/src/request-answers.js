@@ -13,7 +13,7 @@ for(let left=+sent.exactWaves;;left--){
 /*feeds*/
 if(!left)break;
 for(const /*rows*/row of resources/*each*/){
-const entry=row.active/*app*/,id=row.family??entry?.resource,reply=entry&&answers[id]?.[entry.request.url];
+const entry=row.active/*app*/,id=row.family??entry?.resource,reply=entry&&answers[id]?.[/*address*/entry.request.url];
 if(!reply)continue;
 const answer=decodeReply(entry,reply);
 /*failure*/

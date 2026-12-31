@@ -55,7 +55,7 @@ impl Recipe {
         census: &Census,
         shared: &route_documents::Shared,
         files: &BTreeMap<String, Vec<u8>>,
-        public: BTreeSet<String>,
+        public: &BTreeSet<String>,
     ) -> Self {
         let digest = crate::web_keep::plan_digest12(plan);
         let check = request_answers::check(&digest);
@@ -72,9 +72,9 @@ impl Recipe {
             turn_candidate: shared.turn_candidate,
             title: shared.title.into(),
             failure_reads: request_answers::failure_reads(plan),
-            browser_asks: [BTreeSet::new(), public].map(|public| {
+            browser_asks: [&BTreeSet::new(), public].map(|public| {
                 let rows = plan.resources.iter();
-                rows.filter(|row| needs_browser(plan, row, &public))
+                rows.filter(|row| needs_browser(plan, row, public))
                     .map(|row| plan.str(row.name).to_owned())
                     .collect()
             }),
@@ -312,7 +312,8 @@ impl Answers {
         let Some(index) = rows.position(|r| plan.str(r.name) == request.target()) else {
             return;
         };
-        if let Some(failure) = &engine.reply_failure {
+        let reads = engine.document.as_ref();
+        if let Some(failure) = reads.and_then(|reads| reads.failure.as_ref()) {
             if sent.get("body").is_some() {
                 sent = json!({"kind": "Decode"});
             }
