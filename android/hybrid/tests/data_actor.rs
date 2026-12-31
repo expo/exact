@@ -217,6 +217,22 @@ export function change() {
 
 #[test]
 fn cancelling_a_reader_releases_a_waiting_write() {
+    for (opened, button) in [(false, "hide"), (true, "hide"), (true, "later")] {
+        check_close(opened, button, false);
+    }
+}
+
+#[test]
+fn actor_reply_closes_reader_before_follow_up() {
+    check_close(true, "later", true);
+}
+
+#[test]
+fn synchronous_reply_closes_reader_before_next_call_in_batch() {
+    check_close(true, "together", false);
+}
+
+fn check_close(opened: bool, button: &str, retained: bool) {
     let plan = contract::compile(
         r#"
 component App:
@@ -226,6 +242,12 @@ component App:
   mutation closed as shape string then afterClose
   action later:
     send closed = closePanel()
+  mutation immediate as shape string then conceal
+  action together:
+    send immediate = closePanel()
+    send saved = status()
+  action conceal(result: string):
+    showing = false
   action afterClose(result: string):
     hide()
   action hide:
@@ -236,6 +258,7 @@ component App:
       text (saved ?? "waiting")
       text line
       button("Hide", press=hide, testId="hide")
+      button("Together", press=together, testId="together")
       button("Later", press=later, testId="later")
 "#,
     )
@@ -256,20 +279,26 @@ export function notes() {
 }
 export function status() { return "closed " + closed; }
 "#;
-    for (opened, button) in [(false, "hide"), (true, "hide"), (true, "later")] {
-        let (mut session, mut mirror, rx) = open(&plan, source, &["notes", "status"]);
-        let receive = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        receive();
-        if opened {
-            session.wake_data_actor(1);
-            receive();
-        }
-        press(&mut session, &mut mirror, button, 2);
-        receive();
-        session.wake_data_actor(4);
-        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-        assert_eq!(mirror.texts_under(mirror.roots[0])[0], "closed 1");
+    let mut names = vec!["notes", "status"];
+    if retained {
+        names.push("closePanel");
     }
+    let (mut session, mut mirror, rx) = open(&plan, source, &names);
+    let receive = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    receive();
+    if opened {
+        session.wake_data_actor(1);
+        receive();
+    }
+    press(&mut session, &mut mirror, button, 2);
+    receive();
+    if retained {
+        session.wake_data_actor(3);
+        receive();
+    }
+    session.wake_data_actor(4);
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(mirror.texts_under(mirror.roots[0])[0], "closed 1");
 }
 
 #[test]

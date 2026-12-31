@@ -272,10 +272,7 @@ impl Session {
             }
             #[cfg(feature = "data-actor")]
             if let Some(actor) = &mut self.data_actor {
-                progressed |= actor.reset(&mut self.engine);
-                if progressed {
-                    actor.cancel_revoked(&self.engine);
-                }
+                progressed |= actor.reconcile(&mut self.engine);
             }
             if !progressed {
                 break;

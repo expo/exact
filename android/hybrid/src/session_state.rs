@@ -155,6 +155,8 @@ pub struct BootInputs<'a> {
     pub kept: Option<&'a [u8]>,
     pub ibc: Option<Vec<u8>>,
     #[cfg(all(exact_local_calls, feature = "data-actor"))]
+    /// Retained sources and a wake callback. A wake can race session teardown.
+    /// Post through a weak owner and ignore the wake if the session has ended.
     pub data_actor: Option<(Vec<String>, std::sync::Arc<dyn Fn() + Send + Sync>)>,
     /// The rows of `event_streams`, as `Manifest::android_streams` gives them.
     #[cfg(exact_event_streams)]

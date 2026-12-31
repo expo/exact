@@ -81,7 +81,7 @@ impl Actor {
         app: &IbexAppCarrier,
         call: Call<Capability>,
     ) -> bool {
-        let reset = self.reset(engine);
+        let progressed = self.reconcile(engine);
         if self.worker.is_none() {
             match Worker::open(engine.navigation_epoch(), app, self.wake.clone()) {
                 Ok(worker) => self.worker = Some(worker),
@@ -106,7 +106,7 @@ impl Actor {
                 sequence: 0,
             },
         );
-        reset
+        progressed
     }
 
     fn close(&mut self, engine: &mut CoreEngine) {
@@ -118,7 +118,7 @@ impl Actor {
     }
 
     // Disconnect the old queue before retrying. A queued value cannot enter the new session.
-    pub fn reset(&mut self, engine: &mut CoreEngine) -> bool {
+    fn reset(&mut self, engine: &mut CoreEngine) -> bool {
         let Some(worker) = self
             .worker
             .as_mut()
@@ -142,26 +142,34 @@ impl Actor {
         true
     }
 
-    pub fn cancel_revoked(&mut self, engine: &CoreEngine) {
+    // A reply can revoke a reader and release another call in the same turn.
+    pub fn reconcile(&mut self, engine: &mut CoreEngine) -> bool {
+        if self.reset(engine) {
+            return true;
+        }
         let Some(worker) = &mut self.worker else {
-            return;
+            return false;
         };
+        let mut disconnected = false;
         worker.pending.retain(|_, p| {
             if engine.accepts_reply(&p.cap) {
                 return true;
             }
             if let Some(reader) = p.reader.take() {
-                let _ = worker.jobs.send(Job::Pull(reader, true));
+                disconnected |= worker.jobs.send(Job::Pull(reader, true)).is_err();
             }
             false
         });
+        if disconnected {
+            self.close(engine);
+        }
+        disconnected
     }
 
     pub fn drain(&mut self, engine: &mut CoreEngine) {
-        if self.reset(engine) {
+        if self.reconcile(engine) {
             return;
         }
-        self.cancel_revoked(engine);
         let Some(worker) = &mut self.worker else {
             return;
         };
@@ -188,8 +196,11 @@ impl Actor {
                     let Some(p) = worker.pending.get_mut(&id) else {
                         // Only an unseen open still needs cancellation. For a queued
                         // value the owner already cancelled the known reader above.
-                        if matches!(read, ActorRead::Open) {
-                            let _ = worker.jobs.send(Job::Pull(ticket, true));
+                        if matches!(read, ActorRead::Open)
+                            && worker.jobs.send(Job::Pull(ticket, true)).is_err()
+                        {
+                            self.close(engine);
+                            return;
                         }
                         continue;
                     };
@@ -222,8 +233,11 @@ impl Actor {
                     if cancel {
                         worker.pending.remove(&id);
                     }
-                    if worker.epoch == engine.navigation_epoch() {
-                        let _ = worker.jobs.send(Job::Pull(ticket, cancel));
+                    if worker.epoch == engine.navigation_epoch()
+                        && worker.jobs.send(Job::Pull(ticket, cancel)).is_err()
+                    {
+                        self.close(engine);
+                        return;
                     }
                 }
             }
@@ -240,6 +254,15 @@ impl Session {
     pub fn wake_data_actor(&mut self, now_ms: u64) {
         self.pump_loader(now_ms);
     }
+}
+
+fn retire(vm: &mut IbexActorRuntime) {
+    vm.retire();
+    vm.take_replies();
+    vm.take_reads();
+    vm.take_diagnostics();
+    vm.take_requests();
+    vm.take_sockets();
 }
 
 impl Worker {
@@ -287,9 +310,7 @@ impl Worker {
                     let mut batch = Vec::new();
                     match job {
                         Some(Job::Reset(next, events)) => {
-                            vm.retire();
-                            vm.take_replies();
-                            vm.take_reads();
+                            retire(&mut vm);
                             calls.clear();
                             epoch = next;
                             tx = events;
@@ -367,7 +388,17 @@ impl Worker {
 #[cfg(test)]
 #[test]
 fn rejected_value_cancels_once_and_reset_forgets_a_closed_worker() {
-    use exact_engine_api::{SafeAreaInsets, Viewport};
+    intercept(false);
+}
+
+#[cfg(test)]
+#[test]
+fn failed_pull_closes_the_worker() {
+    intercept(true);
+}
+
+#[cfg(test)]
+fn reader_fixture() -> (exact_plan::Plan, Vec<u8>) {
     let plan = contract::compile(
         r#"
 component App:
@@ -379,9 +410,23 @@ component App:
     .unwrap();
     let code = exact_js_ibex_compile::compile_module(
         "app.ts",
-        "export function notes() { return { next() { return {value:'row'}; } }; }",
+        r#"
+export function notes() {
+  return {
+    next() { return {value: "row"}; },
+    return() { throw Error("cleanup"); }
+  };
+}
+"#,
     )
     .unwrap();
+    (plan, code.bytes)
+}
+
+#[cfg(test)]
+fn intercept(disconnect: bool) {
+    use exact_engine_api::{SafeAreaInsets, Viewport};
+    let (plan, code) = reader_fixture();
     let mut session = Session::boot_with_inputs(
         &plan.encode(),
         1,
@@ -393,7 +438,7 @@ component App:
         SafeAreaInsets::default(),
         crate::FixedMeasure,
         crate::BootInputs {
-            ibc: Some(code.bytes),
+            ibc: Some(code),
             data_actor: Some((vec!["notes".into()], Arc::new(|| {}))),
             ..Default::default()
         },
@@ -412,6 +457,12 @@ component App:
     worker.events = events;
     tx.send(vec![Event::Read(id, ticket.clone(), ActorRead::Open)])
         .unwrap();
+    if disconnect {
+        drop(pulls);
+        actor.drain(&mut session.engine);
+        assert!(actor.worker.is_none());
+        return;
+    }
     actor.drain(&mut session.engine);
     assert!(matches!(pulls.try_recv(), Ok(Job::Pull(_, false))));
     tx.send(vec![Event::Read(id, ticket, ActorRead::Value(vec![]))])
@@ -425,4 +476,23 @@ component App:
     actor.worker.as_mut().unwrap().epoch ^= 1;
     assert!(actor.reset(&mut session.engine));
     assert!(actor.worker.is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn reset_drains_reader_cleanup_faults() {
+    let (plan, code) = reader_fixture();
+    let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default()).unwrap();
+    let mut vm =
+        IbexActorRuntime::new(EngineConfig::default(), 1, ExecutionMode::StatefulActor, [])
+            .unwrap();
+    let args = exact_plan::Value::list(vec![]).to_bytes();
+    vm.start_local_call(&vm.instance(), &app, "notes", &args)
+        .unwrap();
+    assert!(matches!(vm.take_reads().as_slice(), [(_, ActorRead::Open)]));
+    assert!(vm.take_diagnostics().is_empty());
+    retire(&mut vm);
+    assert!(vm.take_requests().is_empty());
+    assert!(vm.take_sockets().is_empty());
+    assert!(vm.take_diagnostics().is_empty());
 }
