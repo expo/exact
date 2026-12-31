@@ -435,27 +435,64 @@ pub(super) fn search_field(rows: &str, field: u64, key: &str) -> Entry {
 }
 
 // Only skip later rows for comparisons that cannot refuse or run another callback.
-pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> Option<usize> {
-    let mut ops = ops.iter();
-    while let Some(op) = ops.next() {
-        if op.pc == end {
-            let (call, lookup) = if op.op == Opcode::Number && op.number == 0.0 {
-                (ops.next()?, Stdlib::At)
-            } else {
-                (op, Stdlib::First)
-            };
-            return (call.op == Opcode::Call && call.args[0] == lookup as u64).then_some(call.pc);
-        }
+fn short_filter(plan: &Plan, ops: &[Instruction]) -> bool {
+    for op in ops {
         use Opcode::*;
         match op.op {
             LoadLocal | LoadParam | LoadSlot | LoadItem | LoadIndex | LoadBound | Field
             | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not | BindLocal | DropLocal
             | JumpIfFalse | Jump => (),
             LoadDerive if !crate::derive::read_may_refuse(plan, op.args[0] as u32) => (),
-            _ => return Option::None,
+            _ => return false,
         }
     }
-    None
+    true
+}
+
+pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> Option<usize> {
+    let at = ops.partition_point(|op| op.pc < end);
+    let op = ops.get(at).filter(|op| op.pc == end)?;
+    let (call, lookup) = if op.op == Opcode::Number && op.number == 0.0 {
+        (ops.get(at + 1)?, Stdlib::At)
+    } else {
+        (op, Stdlib::First)
+    };
+    (call.op == Opcode::Call && call.args[0] == lookup as u64 && short_filter(plan, &ops[..at]))
+        .then_some(call.pc)
+}
+
+/// Stop at the first match beyond a literal limit. The counter belongs to this scan.
+pub(super) fn filtered_count(
+    plan: &Plan,
+    ops: &[Instruction],
+    predicate: std::ops::Range<usize>,
+    call: &str,
+    item: usize,
+    body: &str,
+) -> Option<Entry> {
+    let list = call.strip_suffix(".filter(")?;
+    let [length, limit, test, ..] = &ops[predicate.end..] else {
+        return None;
+    };
+    if length.op != Opcode::Call
+        || length.args[0] != Stdlib::Length as u64
+        || limit.op != Opcode::Number
+        || !(limit.number > 0.0 && limit.number.is_finite())
+        || test.op != Opcode::Gt
+        || !short_filter(plan, &ops[predicate])
+    {
+        return None;
+    }
+    let limit = exact_plan::bytecode::js_number_expr(limit.number);
+    let js = format!(
+        "{list}.some(($hits=>(a{item},a{})=>({body})&&++$hits>{limit})(0))",
+        item + 1
+    );
+    Some(Entry {
+        bool_val: true,
+        scalar_text: true,
+        ..entry(js, true)
+    })
 }
 
 // A nested find or some starts with the same list on every outer row.
