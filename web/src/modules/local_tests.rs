@@ -1137,3 +1137,49 @@ fn a_provider_without_module_addresses_publishes_none_of_modules_web() {
     let (_, script) = provider(&out);
     assert!(!script.contains("exact-app-modules") && !script.contains("moduleURL"));
 }
+
+#[test]
+fn editing_the_app_module_keeps_the_client_shell_script() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(
+        r#"routes nav:
+  home "/"
+    item "/items/:id"
+component App:
+  resource title = loadTitle() as shape string
+  view:
+    column:
+      text top(nav).url
+      text title
+"#,
+    );
+    request.development = false;
+    fs::write(
+        request.app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},"modules":["app-sources"],"web_routes":{"client_shell":true}}"#,
+    )
+    .unwrap();
+    let dir = request.app.join("modules/web");
+    fs::create_dir_all(&dir).unwrap();
+    let versions = ["One", "Two"].map(|value| {
+        let entry =
+            format!("export function implementation(){{return {{loadTitle:()=>'{value}'}}}}");
+        fs::write(dir.join("index.mjs"), entry).unwrap();
+        let site = crate::prepare(&request).unwrap();
+        let path = |prefix: &str| {
+            site.files
+                .keys()
+                .find(|p| p.starts_with(prefix))
+                .unwrap()
+                .clone()
+        };
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        let script = path("assets/session.");
+        let module = path("exact-app-modules/");
+        assert!(html.contains(&script));
+        assert!(html.contains(&format!(r#" data-exact-module="/{module}""#)));
+        (script, module)
+    });
+    let [(before, old), (after, new)] = versions;
+    assert_ne!(old, new);
+    assert_eq!(before, after);
+}
