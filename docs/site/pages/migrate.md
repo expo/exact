@@ -47,7 +47,7 @@ pads.contract: `exact check` refuses its sounds on Linux, Windows. To ship there
   - The rest of an app can also rule sounds out. On iOS and macOS, omit collections, `surfaces` and `worlds`. On iOS, omit Canvas drawers too.
   - `exact dev ios` plays sounds. If the app uses a Swift or Rust provider, including one from a standard package, run it with a CLI [built from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout).
   - To [build an iOS app with sounds](platforms/ios.md#build-the-app), use that CLI on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device app separately. Leave out `--host-pack` and `--profile app-drop`. Both options and the installed toolchain require a prebuilt host that lacks the sound player.
-  - For Android, build from a source checkout on a Mac or Linux computer.
+  - For Android, build from a source checkout on macOS or Linux, or on Windows for a plain Contract development APK.
 
 ## Check Siri and Shortcuts metadata on iOS
 

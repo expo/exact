@@ -135,6 +135,39 @@ fn writingsuggestions_on_the_web_apple_hosts_and_windows() {
 }
 
 #[test]
+fn writing_tools_belong_to_apple_editors() {
+    let app = br#"component App:
+  view:
+    column:
+      input aria-label="Title" -exact-writing-tools=false
+      textarea aria-label="Body" writingsuggestions=false -exact-writing-tools=true
+"#;
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", app),
+                (
+                    "app.json",
+                    include_bytes!("../../../../apps/hello/app.json"),
+                ),
+            ],
+        );
+        let apple = matches!(host, "ios" | "macos");
+        assert_eq!(report.exit_code, i32::from(!apple), "{host} {report:?}");
+        if !apple {
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|f| f.message.contains("Remove `-exact-writing-tools`")),
+                "{host} {report:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn markdown_commands_need_a_host_with_an_editor() {
     let source = br#"component App:
   state body = "top\n\nbottom"

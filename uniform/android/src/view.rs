@@ -1,6 +1,7 @@
 //! One view: the scene it is given, and what is drawn of it.
 use crate::{
     bitmap::Bitmap,
+    colours,
     fields::Fields,
     letters::{Drawn, Font},
     pace::Due,
@@ -139,6 +140,8 @@ pub struct View {
     scene: Snapshot,
     /// What a thread has read of this scene for the page, if no box in it moves.
     first: Option<Read>,
+    /// The host's palette, if the app has a colour of it.
+    palette: Option<colours::Words>,
     vectors: Vectors,
     pictures: Pictures,
     texts: Texts,
@@ -193,6 +196,7 @@ impl View {
         Ok(Self {
             scene: Snapshot::default(),
             first: None,
+            palette: None,
             vectors: Vectors::default(),
             pictures: Pictures::default(),
             texts: Texts::default(),
@@ -358,6 +362,12 @@ impl View {
             self.first = None;
             self.changed();
         }
+    }
+
+    /// Gives the palette that the platform's colours are from.
+    pub fn colours(&mut self, palette: Option<colours::Words>) {
+        self.palette = palette;
+        self.again();
     }
 
     /// Gives the app's vector drawings, as the build encodes them for Android.
@@ -1008,8 +1018,9 @@ impl View {
             }
         }
         let (page, refused) = {
-            // The host does not give the platform's colours.
-            let (of, all) = in_scene(&self.scene, |_| None);
+            let palette = self.palette.as_ref();
+            let platform = |node, role| colours::of(&self.scene, palette, node, role);
+            let (of, all) = in_scene(&self.scene, platform);
             let manner = Manner {
                 scheme: look.scheme,
                 scale: look.scale,

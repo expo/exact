@@ -190,7 +190,9 @@ impl ViewFunctions {
         }
         let names = action_names(plan, scope, action);
         let required: Vec<_> = names.iter().map(String::as_str).collect();
-        let (params, args, body) = crate::chunk_api::action_call(&body, &required, large)?;
+        let share = shares_literals(plan);
+        let (params, args, body) =
+            crate::chunk_api::action_call(&body, &required, large, share.then_some(self))?;
         Ok(format!("{}({args});", self.declare(&params, &body)))
     }
 
@@ -255,6 +257,11 @@ impl ViewFunctions {
     pub fn take(&mut self) -> String {
         std::mem::take(self).bodies.concat()
     }
+}
+
+/// Whether a release page can keep repeated literals beside its view functions.
+pub(crate) fn shares_literals(plan: &Plan) -> bool {
+    plan.facts.release_single_session && !plan.facts.tx_split
 }
 
 /// The lexical inputs an action would lose if moved out of the view.

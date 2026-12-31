@@ -113,12 +113,17 @@ impl Window {
         self.display.host.field_text(self.node(name)).to_owned()
     }
 
-    fn click(&mut self, name: &str) {
+    fn down(&mut self, name: &str) -> (i32, i32) {
         let node = self.node(name);
         let shown = self.display.host.presented().unwrap();
         let r = shown.controls.iter().find(|c| c.node == node).unwrap().rect;
         self.send(Input::Down(r.x + 4, r.y + 4));
-        self.send(Input::Up(r.x + 4, r.y + 4));
+        (r.x + 4, r.y + 4)
+    }
+
+    fn click(&mut self, name: &str) {
+        let (x, y) = self.down(name);
+        self.send(Input::Up(x, y));
     }
 }
 
@@ -1125,5 +1130,90 @@ fn a_textarea_changes_its_face_without_an_edit() {
             heavy.then_some(700)
         );
         w.click("toggle");
+    }
+}
+
+#[test]
+fn markdown_toolbar_keeps_the_draft() {
+    let mut window = Window::open(
+        r#"component App:
+  state body = "Hello **world**"
+  action bold:
+    format("editor", "bold")
+  view:
+    column:
+      button "Bold" press=bold retainFocus=true testId="bold"
+      textarea id="editor" aria-label="Message" bind=body markup="markdown" testId="editor" width=200 height=60
+"#,
+    );
+    window.click("editor");
+    let active = window.active();
+    assert!(active.face.markdown);
+    let (x, y) = window.down("bold");
+    assert_eq!(window.active().face.field, active.face.field);
+    window.send(Input::Up(x, y));
+    assert_eq!(window.active().face.field, active.face.field);
+    assert_eq!(
+        window.display.field_commands(),
+        [EditorCommand::Format(Box::new([
+            "bold".into(),
+            String::new()
+        ]))]
+    );
+}
+
+#[path = "../../../../markdown/tests/commands/cases.rs"]
+mod cases;
+
+#[test]
+fn markdown_commands_use_the_same_source_ranges_as_linux() {
+    fn read(marked: &str) -> (String, std::ops::Range<usize>) {
+        let (prefix, rest) = marked.split_once('|').unwrap();
+        let start = prefix.encode_utf16().count();
+        let end = start
+            + rest
+                .split_once('|')
+                .map_or(0, |(s, _)| s.encode_utf16().count());
+        (marked.replace('|', ""), start..end)
+    }
+    let field = exact_windows_editor::Field {
+        session: 1,
+        generation: 1,
+        node: 1,
+    };
+    for &[before, name, value, after] in cases::CASES {
+        let (source, selection) = read(before);
+        let mut doc = Document::new(field, 1, &source).unwrap().with_markdown();
+        #[cfg(windows)]
+        {
+            use exact_windows_editor::tsf::Store;
+            let store = Store::multiline(
+                Default::default(),
+                Document::new(field, 1, &source).unwrap().with_markdown(),
+            );
+            store.enable_history();
+            store.select_span(selection.clone()).unwrap();
+            let state = || (store.value().unwrap(), store.selection());
+            let changed = before != after;
+            assert_eq!(store.toolbar(name, value).unwrap(), changed);
+            assert_eq!(state(), read(after));
+            assert_eq!(store.undo().unwrap(), changed);
+            assert_eq!(state(), read(before));
+            assert!(!store.undo().unwrap());
+            assert_eq!(store.redo().unwrap(), changed);
+            assert_eq!(state(), read(after));
+        }
+        doc.select(selection).unwrap();
+        if let Some(edit) = doc.toolbar(name, value) {
+            doc.replace(edit.at, &edit.text).unwrap().unwrap();
+            doc.select(edit.selection).unwrap();
+        }
+        let mut units = vec![0; doc.units()];
+        doc.read(0..doc.units(), &mut units).unwrap();
+        assert_eq!(
+            (String::from_utf16(&units).unwrap(), doc.selection()),
+            read(after),
+            "{name} on {before}"
+        );
     }
 }

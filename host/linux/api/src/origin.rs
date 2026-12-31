@@ -2,13 +2,15 @@
 use super::*;
 use exact_plan::collection::{Admission, CollectionPlan, ORIGIN};
 
-/// Whether the window needs the desktop's clock. The same sample supplies the language of `t`.
+/// Timed resource presenters also supply translations.
 pub fn needs_clock(plan: &Plan) -> bool {
-    plan.locale.is_some()
-        || plan
-            .resources
-            .iter()
-            .any(|r| plan.str(r.source) == "exactTime")
+    plan.locale.is_some() || reads_time(plan)
+}
+
+pub(super) fn reads_time(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|r| plan.str(r.source) == "exactTime")
         || has_datetime(plan)
 }
 
