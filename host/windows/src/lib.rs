@@ -1193,7 +1193,7 @@ impl<C: Sources> Display<C> {
         #[cfg(all(windows, feature = "forms"))]
         let labels = labels.map(|labels| labels.with_fonts(calls.fonts().cloned()));
         // A standalone display has no window thread to watch the settings.
-        #[cfg(all(windows, feature = "dialog-blur", not(feature = "uniform")))]
+        #[cfg(all(windows, feature = "dialog-blur"))]
         if !targets.look.blur.active() && exact_core_plan::backdrops::has_blur(program.app.plan()) {
             targets.look.blur.update(win32::appearance::read_effects());
         }

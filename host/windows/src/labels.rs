@@ -1124,9 +1124,14 @@ fn heading(view: &View<'_>, id: u32, text: &str) -> (Runs, Style) {
 impl Native for Labels {
     #[cfg(feature = "dialog-blur")]
     fn blur_backdrop(&mut self, frame: &mut Frame, radius: f32) {
-        if !self.composes() {
-            crate::backdrop::blur(frame, radius, self.grid, self.blur);
+        #[cfg(all(windows, feature = "uniform"))]
+        if let Some(uniform) = &mut self.uniform {
+            if self.blur {
+                uniform.blur(frame, radius * self.grid.scale().1);
+            }
+            return;
         }
+        crate::backdrop::blur(frame, radius, self.grid, self.blur);
     }
 
     #[cfg(feature = "titlebar")]

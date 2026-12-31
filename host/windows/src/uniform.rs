@@ -176,6 +176,11 @@ impl Uniform {
         self.sheets.lift(frame, boxes);
     }
 
+    /// All that was drawn so far shows blurred by so many device pixels.
+    pub fn blur(&mut self, frame: &mut Frame, by: f32) {
+        self.sheets.blur(frame, by);
+    }
+
     /// Find the links in a text that the renderer draws. Says whether this is one.
     pub fn text(&mut self, view: &View<'_>, label: Label<'_>) -> bool {
         let item = view.snapshot.item(label.id);
@@ -346,6 +351,10 @@ impl Uniform {
                 }
             };
             uniform::Storey {
+                blur: (sheet.blur > 0.).then_some(uniform::Blur {
+                    by: sheet.blur,
+                    with: crate::backdrop::soften,
+                }),
                 parts: parts(false),
                 raised: match sheet.raised.is_empty() {
                     true => vec![],

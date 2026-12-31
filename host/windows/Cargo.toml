@@ -125,6 +125,7 @@ socket-streams = ["event-streams", "display/socket-streams"]
 # the switches of the scene that it reads.
 uniform = [
     "artwork",
+    "dialog-blur",
     "forms",
     "display/drawn-elsewhere",
     "dep:exact-core-engine",
