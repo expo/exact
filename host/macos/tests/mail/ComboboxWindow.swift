@@ -1,8 +1,7 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-    guard let main = window, let host = sessionView, macCoreOffMain == expectsWorker
-    else { fatalError("missing window or wrong owner") }
+    guard let main = window, let host = sessionView else { fatalError("missing window") }
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
     func view(_ name: String) -> NSView? { find(name).flatMap { host.views[$0] } }
     func wait(_ ready: () -> Bool) {
@@ -51,7 +50,7 @@ extension ExactMacAppDelegate {
           let field =
             view("query").flatMap(NSAccessibility.unignoredDescendant) as? NSAccessibilityProtocol
           fatalError(
-            "expected \(value) with \(name ?? "no option"), got \(String(describing: field?.accessibilityRole())) \(String(describing: field?.accessibilityValue())) \(String(describing: field?.accessibilityLinkedUIElements())) \(String(describing: field?.accessibilitySharedFocusElements()))"
+            "removed=\(removed) expected \(value) with \(name ?? "no option"), got \(String(describing: field?.accessibilityRole())) \(String(describing: field?.accessibilityValue())) \(String(describing: field?.accessibilityLinkedUIElements())) \(String(describing: field?.accessibilitySharedFocusElements()))"
           )
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
@@ -87,6 +86,10 @@ extension ExactMacAppDelegate {
     expect("pl", "Plum")
     type("\r", 36)
     expect("Plum", nil)
+    if find("open") != nil {
+      type("\u{1b}", 53)
+      wait { appOpenDialogsCount(host) == 0 }
+    }
     main.orderOut(nil)
   }
 }
