@@ -262,6 +262,46 @@ The poster shows until the clip plays or moves, and stays if the clip cannot pla
 
 For an address on another server, the window shows the poster, runs the action of `error`, and prints the address. If your clips are on a server of their own, such as a CDN, the app also has to read something there with a `resource`. A `source` that nothing reads does not count. The rule covers the address in the data. A redirect or a playlist can lead to other servers.
 
+## Open a panel from a button
+
+A popover without `role="menu"` is a panel. It can hold fields, lists, pictures and buttons. Here **Choose** opens one beside the whole start date row:
+
+```contract
+component App:
+  state date = "none"
+  state note = ""
+  action pick(day: string):
+    date = day
+  view:
+    column padding=16 gap=12 align-items="flex-start":
+      row anchor-name="--field" gap=8 align-items="center":
+        text `Start date: ${date}`
+        button "Choose" popovertarget="calendar" testId="choose"
+      column id="calendar" popover="auto" role="dialog" aria-label="Pick a date" position-anchor="--field" width=240 gap=8 padding=12:
+        input bind=note autofocus=true aria-label="Note" placeholder="Note"
+        scroll height=120:
+          column gap=4:
+            for day in ["1 October", "2 October", "3 October", "4 October"] key=day:
+              button day press=pick(day) popovertarget="calendar" popovertargetaction="hide" flex-shrink=0 testId=day
+        button "Done" popovertarget="calendar" popovertargetaction="hide"
+```
+
+The panel stands below the box that `position-anchor` names, or below the button if you leave that out. Set `position-area`, such as `"right span-bottom"`, for another side. A panel without room on its side flips to the opposite one. It follows its anchor as the page scrolls, and closes once the anchor is out of view.
+
+| `popover` | What closes the panel |
+| --- | --- |
+| `auto` | Escape, a press outside, a button that names it, or another `auto` panel |
+| `manual` | A button that names it |
+
+A panel, a menu or a [context menu](../interactions.md#a-menu-on-selectable-text) can open from inside a panel, and Escape closes the last one that opened. Tab goes from the button into the panel, and then on through the page. A field with `autofocus=true` takes the focus as the panel opens. If the focus is in the panel when it closes, it returns to the button. A panel in a `dialog` closes with the dialog.
+
+Without a background of its own, the panel has the light or dark one of the desktop. Give it a `role` such as `"dialog"` and an `aria-label` for screen readers.
+
+- Give the panel an `id`, and write `popover` and `role` as literals.
+- Open and close it with buttons. `showPopover()`, `hidePopover()`, `togglePopover()` and `popovertargetaction="show"` do not work on Linux.
+- An app with live activities, server regions or a game has no panels. Neither has one with [signed updates](#signed-updates), unless it also has [compiled app code](../rust.md) such as `app.rs`.
+- An app with [live Rust queries](../rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
+
 ## Put an icon in the panel
 
 Write `-exact-menu="status"` on a button to show it as an icon in the desktop's panel instead of in the page:

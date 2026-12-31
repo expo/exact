@@ -474,6 +474,8 @@ The system's colour stays in these cases:
 - **Clock and battery, before iOS 26:** when the app's content area reaches the top of the window, as with `viewport-fit="cover"` on the root element.
 - **Clock and battery, on iOS 26:** when the content area reaches the top of the window and the screen's bar is `opaque`.
 
+On Android, the system navigation buttons can have a different colour from the status icons. For a dark game, put `-exact-navigation-bar-style="light-content"` on the full-screen element. Use `"dark-content"` over a light surface or `"auto"` to follow the element’s colour scheme. You can bind the value to state. If you omit it, the buttons follow the system theme. Set `status-bar-style` separately for the clock and battery.
+
 On macOS, `navigationBar="clear"` removes the separator and keeps the native toolbar transparent as you scroll. Give the route’s outer element a solid `background-color`, such as `light-dark(#fff2d0,#221f18)`, to extend the colour behind the window buttons. A sheet or a second window keeps its own appearance. Back restores the previous page’s toolbar. On macOS, `opaque` behaves like `auto`.
 
 Android and the web show your `header` as with `auto` for both values. Linux draws it without its background for `clear`.

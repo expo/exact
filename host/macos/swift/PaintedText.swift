@@ -26,7 +26,7 @@ struct MacWrittenWords {
     drawn.enumerateAttributes(in: all) { _, run, _ in
       let step = hasStandIns(drawn, run) ? 1 : run.length
       for at in stride(from: run.location, to: NSMaxRange(run), by: step) {
-        let words = atomSource(drawn, NSRange(location: at, length: step))
+        let words = pageLabel(drawn, NSRange(location: at, length: step))
         let before = places[at]
         places += (1...step).map { step == 1 ? before + words.utf16.count : before + $0 }
         text += words
@@ -92,8 +92,11 @@ extension SceneTextView {
   var styledSelectionWords: NSAttributedString {
     guard let text = drawnText, text.length > 0 else { return NSAttributedString() }
     guard selectionWords != text.string else { return NSAttributedString(attributedString: text) }
-    return NSAttributedString(
-      string: selectionWords, attributes: text.attributes(at: 0, effectiveRange: nil))
+    var attributes = text.attributes(at: 0, effectiveRange: nil)
+    attributes[.attachment] = nil
+    let labels = NSMutableAttributedString(string: selectionWords, attributes: attributes)
+    markPagePills(text, labels, written.written)
+    return labels
   }
 
   /// The place in the words nearest to a point.
@@ -378,7 +381,9 @@ extension SceneTextView {
 
 // `ShownWords` replaces these in a build with signs that hold room or with pills.
 @inline(__always) private func hasStandIns<T>(_: T, _: NSRange) -> Bool { false }
-@inline(__always) private func atomSource<T: NSAttributedString>(_ text: T, _ range: NSRange)
+@inline(__always) private func markPagePills<T>(_: T, _: NSMutableAttributedString, _: (Int) -> Int)
+{}
+@inline(__always) private func pageLabel<T: NSAttributedString>(_ text: T, _ range: NSRange)
   -> String
 { (text.string as NSString).substring(with: range) }
 

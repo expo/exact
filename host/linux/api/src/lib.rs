@@ -17,6 +17,8 @@ mod heif;
 pub mod hints;
 mod images;
 mod local;
+mod panels;
+pub use panels::panels;
 mod metadata;
 mod motion;
 pub use motion::unplayed;
@@ -239,11 +241,11 @@ pub use window::{
 use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
-    clock, context_menus, context_part, field_groups, keeps_pictures, menus, module_commands,
-    reads_formats, sidebar, unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT,
-    CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR,
-    OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR, PICTURES, PICTURES_REPAIR, READER, READER_REPAIR,
-    SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
+    clock, context_menus, context_part, context_presenter, field_groups, keeps_pictures, menus,
+    module_commands, reads_formats, sidebar, unsupported, DataWindow, MotionWindow, CLOCK,
+    CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR,
+    HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR, PICTURES,
+    PICTURES_REPAIR, READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -556,7 +558,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if context_menus(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
-    if cfg!(not(feature = "context-menus")) && context_menus(p) && presenter.queries() {
+    if panels(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
+        return Err(panels::REFUSAL.into());
+    }
+    if cfg!(not(feature = "context-menus")) && context_presenter(p) && presenter.queries() {
         return Err(CONTEXT_REPAIR.into());
     }
     if status_item(p) {
@@ -738,7 +743,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             && text(PropId::Id).is_some_and(|id| hints.contains(id))
             && (literal(PropId::Popover, "hint")
                 || (literal(PropId::Popover, "manual")
-                    && literal(PropId::AccessibilityRole, "tooltip")));
+                    && text(PropId::AccessibilityRole)
+                        .is_some_and(|role| exact_core_plan::has_role_token(role, "tooltip"))));
         let root = !hint && prop_value(PropId::Popover).is_some();
         let target = prop_value(PropId::Popovertarget).is_some();
         let action = prop_value(PropId::Popovertargetaction).is_some();
@@ -788,8 +794,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if hint && named {
             return Err("A Linux hint opens at its element. Remove position-anchor".into());
         }
-        if hint {
-            // The popover around a hint draws the platform's surface.
+        if hint || root {
+            // The window draws the platform's surface of a hint or a panel.
             let surface = |k: &exact_plan::BindingsId| {
                 let b = p.binding(*k);
                 b.kind == BindingKind::Prop && b.id == PropId::DefaultSurface as u16
@@ -801,11 +807,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 return Err("Use buttons without popover menus in a Linux collection.".into());
             }
             if presenter == Provider::Regions
-                || (root
-                    && (!matches!(kind, NodeType::View | NodeType::ScrollView)
-                        || !literal(PropId::Popover, "auto")
-                        || !literal(PropId::AccessibilityRole, "menu")
-                        || prop_value(PropId::Id).is_none()))
+                || root && !panels::opens(p, &n, kind)
                 || !root && !target
                 || (area.is_some() && !(root && placed))
                 || (target
@@ -815,10 +817,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 || (action && (!target || !literal(PropId::Popovertargetaction, "hide")))
                 || (popup && (!target || !literal(PropId::AccessibilityHasPopup, "menu")))
             {
-                return Err(
-                    "Linux needs automatic menus with a button target and toggle or hide action"
-                        .into(),
-                );
+                return Err(panels::REPAIR.into());
             }
         }
         let has = |prop| {

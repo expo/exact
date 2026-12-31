@@ -125,9 +125,10 @@ pub(super) fn resolve_for_host(
         })
     };
     if authored && !sources.is_empty() {
-        let declarations = map
+        let mut declarations = map
             .publication_declarations_excluding(plan, true, false, &own)?
             .ok_or("missing TypeScript declarations for app.ts")?;
+        map.declare_stream_reads(plan, &mut declarations.text);
         let expected =
             remaining_sources(declarations.widget_sources.as_ref().unwrap_or(plan), &own);
         let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());

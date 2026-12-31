@@ -281,6 +281,32 @@ fn only_a_live_resident_with_a_grant_can_copy_text() {
     Resident::preflight("copy", app.path()).unwrap();
 }
 
+#[test]
+fn a_field_with_atom_faces_needs_its_own_ios_host() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.pills","name":"Pills"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"atom mention prefix="@"
+component App:
+  view:
+    textarea value="hi @ada there" atoms="mention" atomFaces=[] aria-label="To"
+"#,
+    )
+    .unwrap();
+    let error = Resident::preflight("pills", dir).unwrap_err().to_string();
+    assert!(error.contains("atomFaces"), "{error}");
+    if links_whole_apps() {
+        let host = Resident::preflight_interactive("pills", dir).unwrap().host;
+        assert!(matches!(host, InteractiveHost::Standalone(_)), "{host:?}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn ios_preview_refuses_a_standalone_style_before_linking() {
@@ -810,4 +836,33 @@ preview "Long title"(now=1799999999999, width=320, height=400, scheme="dark", te
             "width": 320.0, "height": 400.0, "scheme": "dark", "text-scale": 1.5, "reduced-motion": true
         })
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn only_a_script_that_reads_the_stream_needs_its_own_module_host() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let module = dir.join("modules/link");
+    fs::create_dir_all(module.join("rust")).unwrap();
+    fs::write(module.join("rust/lib.rs"), "").unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  stream frames: bytes lossless(2)\n  async size() -> number\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.link","name":"Link"},"packages":["local/link"]}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("app.contract"), "component App:\n  resource bytes = count() as shape number else empty()\n  view:\n    text bytes\n").unwrap();
+    for (script, reads) in [
+        ("import { size } from 'local/link'; export async function count() { return await size(); }", false),
+        ("import { frames } from 'local/link'; export async function* count() { for await (const f of frames()) yield f.length; }", true),
+    ] {
+        fs::write(dir.join("app.ts"), script).unwrap();
+        let plan = simulator_plan(dir, None).unwrap();
+        assert_eq!(plan.module_link, !reads, "{:?}", plan.native_reasons);
+    }
 }

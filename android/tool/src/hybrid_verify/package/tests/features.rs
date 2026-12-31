@@ -362,16 +362,26 @@ fn a_status_bar_style_and_a_shadow_select_the_parts_that_build_sh_selects() {
         include_str!("../../../../../hybrid/build.sh"),
         include_str!("../../../../../hybrid/host-sources.sh")
     );
+    assert!(script.contains(r#""$has_status_bar:--cfg exact_android_bar_styles""#));
+    let windows = include_str!("../../../../../hybrid/compile/windows.rs");
+    assert!(windows.contains(r#"(features.status_bar, "--cfg=exact_android_bar_styles")"#));
     let status = r#" status-bar-style="light-content""#;
     let shadow = r##" box-shadow="0 2px 4px #000000""##;
     for (styles, bar, shade) in [
         (String::new(), false, false),
         (status.into(), true, false),
+        (
+            r#" -exact-navigation-bar-style="light-content""#.into(),
+            true,
+            false,
+        ),
         (shadow.into(), false, true),
         (format!("{status}{shadow}"), true, true),
     ] {
         let body = format!("column{styles}:\n      text \"Hello\"");
-        let features = Features::for_plan(&hello_plan(dir.path(), &body));
+        let plan = hello_plan(dir.path(), &body);
+        check_resource_plan(None, &plan).unwrap();
+        let features = Features::for_plan(&plan);
         let sources = features.kotlin_sources(&root, dir.path()).unwrap();
         for (selected, variable, feature, folder, name) in [
             (bar, "has_status_bar", "status-bar", "window", "StatusBar"),

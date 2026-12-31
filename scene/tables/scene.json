@@ -4799,7 +4799,7 @@
           "u32",
           [
             0,
-            3
+            15
           ]
         ],
         [
@@ -4833,7 +4833,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "style": "0 absent, 1 auto, 2 light content, 3 dark content (LLP 1105).",
+        "style": "Bits 0–1 choose status icons and bits 2–3 choose Android navigation icons. Each pair is 0 absent, 1 auto, 2 light content or 3 dark content (LLP 1105).",
         "visibility": "0 absent, 1 visible, 2 hidden. Resolve independently of style.",
         "deferred_edges": "0 absent, otherwise one plus the UIRectEdge mask. 1 explicitly leaves every edge to the system."
       }
@@ -6502,8 +6502,8 @@
   "access_sets_version_bit": 4194304,
   "markdown_labels_version_bit": 1048576,
   "box_paint_version_bit": 8388608,
-  "native_version": 358,
-  "admission_version": 359,
+  "native_version": 362,
+  "admission_version": 363,
   "field_traits": {
     "content": [
       [
@@ -7329,8 +7329,8 @@
   },
   "vector_version": 356,
   "typography_vector_version": 357,
-  "native_vector_version": 360,
-  "admission_vector_version": 361,
+  "native_vector_version": 364,
+  "admission_vector_version": 365,
   "vector_kinds": [
     {
       "name": "Svg",

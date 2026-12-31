@@ -871,7 +871,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     seeks: std::mem::take(&mut seeks),
                     #[cfg(feature = "surfaces")]
                     drawn: Vec::new(),
-                    order: places::reading(scene),
+                    order: places::reading(scene, &layers::panels(&surface)),
                     parts,
                     folded: disclosure::folded(scene),
                     lost,

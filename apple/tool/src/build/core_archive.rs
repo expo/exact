@@ -91,6 +91,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             "app-module-views",
         ),
         (actor, "data-actor"),
+        (plan.script_streams, "script-streams"),
         (plan.ibex_carrier && !actor, "ibex-carrier"),
         (plan.clipboard_writer, "clipboard-writer"),
         // The writer has the sanitizer too.
@@ -211,7 +212,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.canvas_capture, "exact_canvas_capture"),
         (
             // A stream of compiled app code stays open as an iterator of `app.ts` does.
-            !plan.data_actor.is_empty() || plan.app_services.streams,
+            !plan.data_actor.is_empty() || plan.app_services.streams || plan.script_streams,
             "exact_data_actor",
         ),
         (!plan.event_streams.is_empty(), "exact_event_streams"),
@@ -816,6 +817,7 @@ pub struct CoreArchivePlan {
     /// The rows of `event_streams`, from `Manifest::native_streams`.
     pub event_streams: String,
     pub app_modules: bool,
+    pub script_streams: bool,
     pub module_emissions: bool,
     pub mac_view_commands: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
