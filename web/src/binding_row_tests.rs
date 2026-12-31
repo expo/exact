@@ -126,3 +126,290 @@ component App:
         );
     }
 }
+
+#[test]
+fn adding_a_track_to_a_selection_keeps_the_other_rows() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"type Track = { id: number }
+component App:
+  state picked = range(31)
+  action add(id: number):
+    picked = picked.concat([id])
+  view:
+    column:
+      for track in [Track(id=32), Track(id=1), Track(id=31)] key=track.id:
+        let missing = !picked.includes(track.id)
+        button press=add(track.id) aria-pressed=!missing:
+          text (missing ? "Add" : "Added")
+      text `Total ${picked.length}`
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const tracks = buttons(root);
+const before = tracks.map(n => n._row);
+assert.ok(before.every(Boolean));
+tracks[2].onclick(ev());
+assert.deepEqual(walk(root), ['Add', 'Added', 'Added', 'Total 32']);
+assert.deepEqual(tracks.map((n,i) => n._row === before[i]), [true,true,false]);
+const atLimit = tracks.map(n => n._row);
+tracks[0].onclick(ev());
+assert.deepEqual(walk(root), ['Added', 'Added', 'Added', 'Total 33']);
+assert.ok(tracks.every((n,i) => n._row !== atLimit[i]));
+"#,
+    );
+}
+
+#[test]
+fn membership_reads_a_local_or_derived_selection_once() {
+    let compiled = contract::compile(
+        r#"component App:
+  state size = 2
+  derive selected = range(size)
+  action more:
+    size = size + 1
+  view:
+    column:
+      button "More" press=more
+      for n in [1, 2] key=n:
+        Queue(start=n, selected=selected)
+
+component Queue(start: number, selected: number[]):
+  state picked = [start]
+  action add(id: number):
+    picked = picked.concat([id])
+  view:
+    column:
+      for track in [1, 2, 3] key=track:
+        let local = picked.includes(track)
+        let shared = selected.includes(track)
+        button press=add(track):
+          text `${local} ${shared}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let arm = plan.regions[1].arms.iter().next().unwrap();
+    let mut scope = Scope::at_arm(&plan, arm);
+    scope.flat = true;
+    scope.instances = true;
+    let (codes, _) = codes(&plan, None, Some(arm));
+    let deps = inputs(&plan, codes, &scope).unwrap();
+    assert_eq!(deps.len(), 2, "{deps:?}");
+    let inputs = deps.join(",");
+    crate::tests::run_js(&format!(
+        r#"import assert from 'node:assert/strict';
+let local = 0, shared = 0;
+const k = '', v1 = 2;
+const routeLocal = () => (local++, {{value:[1]}});
+const d0 = () => (shared++, [2]);
+assert.deepEqual([{inputs}].sort(), [false, true]);
+assert.deepEqual([local, shared], [1, 1]);
+"#
+    ));
+}
+
+#[test]
+fn labels_of_one_nested_record_share_their_row() {
+    let page = crate::expr_tests::build(
+        r#"type Settings = { mode: string, stamp: number }
+type Panel = { settings: Settings, caption: string }
+component App:
+  state panel = Panel(settings=Settings(mode="list", stamp=1), caption="One")
+  action rename:
+    panel = panel with { caption: panel.caption + "!" }
+  view:
+    column:
+      button "Rename" press=rename
+      text panel.caption
+      column:
+        for n in range(48) key=n:
+          row:
+            text `Mode ${panel.settings.mode} ${n}`
+            text `Stamp ${panel.settings.stamp} ${n}`
+"#,
+    )
+    .unwrap();
+    // One entry for each row reads the nested record. Its labels need no entries of their own.
+    assert_eq!(page.matches("k,[s0?.[0],v]").count(), 1);
+    assert!(!page.contains("k,[s0,v]"));
+}
+
+#[test]
+fn a_list_can_compare_the_fields_it_reads_from_a_checked_record() {
+    let compiled = contract::compile(
+        r#"type Report = { title: string, rows: number[], stamp: number, promo: bool }
+component App:
+  state stamp = 0
+  derive report = Report(title="Sale", rows=[1, 2], stamp=stamp + 1, promo=false)
+  derive title = report.title
+  derive products = report.rows
+  derive all = report
+  derive newest = report.stamp
+  action tick:
+    stamp = stamp + 1
+  view:
+    column:
+      for n in products key=n:
+        button title press=tick
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |ids: &[usize]| {
+        let codes = ids.iter().map(|&i| plan.derives[i].body).collect();
+        inputs(&plan, codes, &Scope::default()).unwrap()
+    };
+    assert_eq!(read(&[1]), ["d0('')?.[0]"]);
+    assert_eq!(read(&[1, 2, 1]), ["(v=>[v?.[0],v?.[1]])(d0(''))"]);
+    assert_eq!(read(&[4, 2, 1]), ["(v=>[v?.[0],v?.[1],v?.[2]])(d0(''))"]);
+    assert_eq!(read(&[1, 2, 3]), ["d0('')"]);
+    assert_eq!(read(&[3, 2, 1]), ["d0('')"]);
+    for kind in [Version::Text, Version::Visit { text: false }] {
+        let codes = vec![plan.derives[1].body, plan.derives[2].body];
+        let inputs = version_inputs(&plan, codes, &Scope::default(), kind, false).unwrap();
+        assert_eq!(inputs.values, ["d0('')"]);
+    }
+}
+
+#[test]
+fn a_checked_record_can_change_without_changing_a_label() {
+    let compiled = contract::compile(
+        r#"type Product = { status: string, revision: number, extra: bool }
+type Screen = { pointer: string }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state n = 0
+  derive product = Product(status=screen.pointer, revision=n+1, extra=true)
+  derive touch = product.status == "coarse"
+  derive mouse = product.status != "coarse"
+  derive fine = product.status == "fine"
+  derive revision = product.revision
+  derive status = product.status
+  derive all = product
+  action update:
+    n = n+1
+  view:
+    column:
+      button "Update" press=update
+      text `${touch} ${mouse} ${fine} ${revision}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope::default();
+    let read = |ids: &[usize], kind| {
+        let codes = ids.iter().map(|&i| plan.derives[i].body).collect();
+        let inputs = version_inputs(&plan, codes, &scope, kind, false).unwrap();
+        inputs.values
+    };
+    for kind in [Version::Full, Version::Text] {
+        assert_eq!(read(&[1, 2], kind), [r#"d0('')?.[0]==="coarse""#]);
+        for ids in [[1, 4], [4, 1], [1, 6], [6, 1]] {
+            assert_eq!(read(&ids, kind), ["d0('')"]);
+        }
+    }
+    for ids in [[1, 3], [3, 1], [1, 5], [5, 1]] {
+        assert_eq!(read(&ids, Version::Full), ["d0('')?.[0]"]);
+    }
+    assert_eq!(read(&[4, 5], Version::Full), ["d0('')"]);
+    assert_eq!(read(&[1], Version::Visit { text: false }), ["d0('')?.[0]"]);
+    assert_eq!(read(&[1], Version::Visit { text: true }), ["d0('')"]);
+    assert_eq!(read(&[1], Version::Resource), ["d0('')", "d0('')?.[0]"]);
+}
+
+#[test]
+fn a_nested_read_keeps_the_common_path_of_every_use() {
+    let raw = contract::compile(
+        r#"type Palette = { label: string, colors: string[] }
+type Panel = { count: number, palette: Palette }
+component App:
+  state panel = Panel(count=1, palette=Palette(label="Cool", colors=["Blue"]))
+  derive next = Panel(count=panel.count + 1, palette=panel.palette)
+  action clear:
+    panel = Panel(count=2, palette=Palette(label="Warm", colors=[]))
+  view:
+    column:
+      text `${panel.count} ${next.count}`
+      button "Clear" press=clear
+      column:
+        text panel.palette.label
+        text next.palette.label
+        column:
+          text panel.palette.colors.join(",")
+          text next.palette.colors.join(",")
+          for color in panel.palette.colors key=color:
+            text color
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let scope = Scope::default();
+    let deps = |parent| inputs(&plan, codes(&plan, parent, None).0, &scope).unwrap();
+    let list = plan.regions[0].parent.unwrap();
+    assert_eq!(deps(Some(list)), ["d0('')?.[1]?.[1]", "s0?.[1]?.[1]"]);
+    let view = deps(plan.node(list).parent);
+    assert_eq!(view, ["d0('')?.[1]", "s0?.[1]"]);
+    assert_eq!(deps(None), ["d0('')", "s0"]);
+    let members = version_inputs(
+        &plan,
+        vec![plan.regions[0].subject],
+        &scope,
+        Version::Membership(&view),
+        false,
+    )
+    .unwrap();
+    assert_eq!(members.values, ["s0?.[1]"]);
+}
+
+#[test]
+fn position_selection_follows_the_index_after_a_move() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"component App:
+  state tracks = ["A", "B", "C"]
+  state picked = 0
+  state enabled = true
+  action toggle():
+    enabled = !enabled
+  action play(i: number):
+    picked = i
+  action move():
+    tracks = ["C", "A", "B"]
+  view:
+    column:
+      button "Move" press=move
+      button "Toggle" press=toggle
+      for track, i in tracks key=track:
+        let active = enabled && picked == i
+        let idle = enabled ? i != picked : true
+        button press=play(i) aria-pressed=active:
+          text (idle ? track : `Playing ${track}`)
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [move,toggle,a,b,c] = buttons(root);
+const before = c._row;
+b.onclick(ev());
+assert.deepEqual(walk(root), ['Move','Toggle','A','Playing B','C']);
+assert.ok(before && c._row === before);
+toggle.onclick(ev());
+assert.deepEqual(walk(root), ['Move','Toggle','A','B','C']);
+assert.equal(b.getAttribute('aria-pressed'), 'false');
+toggle.onclick(ev());
+assert.deepEqual(walk(root), ['Move','Toggle','A','Playing B','C']);
+move.onclick(ev());
+assert.deepEqual(walk(root), ['Move','Toggle','C','Playing A','B']);
+c.onclick(ev());
+assert.deepEqual(walk(root), ['Move','Toggle','Playing C','A','B']);
+"#,
+    );
+}

@@ -8,19 +8,22 @@ use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Part, Read};
 use exact_scene::{
-    Effect, KeyframeAnim, PressFeedback, Revision, Snapshot, Transform, exgl, motion::press_flag,
+    Effect, KeyframeAnim, ParagraphLinks, PressFeedback, Revision, Site, Snapshot, Transform, exgl,
+    motion::press_flag,
 };
 use exact_uniform::{
-    Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, Scheme, State, Texts,
-    Tiles, Vectors, Workers, hovered, lower_rest,
+    Colours, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, RowLine,
+    Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered, in_scene, link_bytes, lower_rest,
+    mark_links,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
 use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::CALayer;
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     thread::JoinHandle,
 };
 
@@ -47,7 +50,8 @@ pub const PAGE: u32 = 0;
 
 /// A part of the scene in a layer of its own. The parts share the scene, the GPU and the pictures.
 struct Surface {
-    read: Option<Read>,
+    /// What the part draws, with the links in their colour for the scheme.
+    read: Option<(Read, Scheme)>,
     tiles: Tiles,
     layers: Layers,
     /// Where the corner of the part's top is in its layer, in points. None is where the scene has it.
@@ -94,6 +98,7 @@ pub enum Again {
 pub struct View {
     gpu: Gpu,
     scene: Snapshot,
+    system: System,
     vectors: Vectors,
     pictures: Pictures,
     texts: Texts,
@@ -107,6 +112,8 @@ pub struct View {
     scrollers: HashMap<u32, Scroller>,
     /// What states change in the scene, and the elements that are in them.
     looks: Vec<Look>,
+    /// Those between the rows of its grouped lists.
+    lines: Vec<RowLine>,
     states: Vec<(State, u32)>,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
@@ -139,18 +146,58 @@ impl Surface {
     }
 }
 
-/// The light and the dark form of a colour of the system's, which are those that the engine gives a box.
-fn role(role: u32) -> Option<[u32; 2]> {
-    let nth = usize::try_from(role).ok()?.checked_sub(1)?;
-    let role = exact_schema::COLOR_ROLES.get(nth)?;
-    Some([role.light, role.dark])
+/// Gives a colour of the system's, by its number in the scene, for a page that is dark or not.
+pub type SystemColour = extern "C" fn(u32, bool) -> u32;
+
+/// The system's colours, which are UIKit's if the host does not give them.
+#[derive(Default)]
+struct System {
+    ask: Option<SystemColour>,
+    /// Both forms of those that the page has asked for.
+    known: RefCell<HashMap<u32, [u32; 2]>>,
+}
+
+impl System {
+    fn colour(&self, role: u32) -> Option<[u32; 2]> {
+        let nth = usize::try_from(role).ok()?.checked_sub(1)?;
+        let own = exact_schema::COLOR_ROLES.get(nth)?;
+        let Some(ask) = self.ask else {
+            return Some([own.light, own.dark]);
+        };
+        let mut known = self.known.borrow_mut();
+        let both = known.entry(role);
+        Some(*both.or_insert_with(|| [false, true].map(|dark| ask(role, dark))))
+    }
+}
+
+fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
+    let bits = |node| {
+        scene
+            .row::<Site>(node)
+            .map_or(0, |(row, _)| row.grouped_edges)
+    };
+    // Few scenes have a row in a grouped list.
+    let mut sites = scene.rows::<Site>().values();
+    if !sites.any(|(row, _)| row.grouped_edges & 1 != 0) {
+        return vec![];
+    }
+    let mut roles = exact_schema::COLOR_ROLES.iter();
+    let separator = roles.position(|role| role.name == "separator");
+    let colours = match cfg!(target_os = "macos") {
+        // AppKit's drawing has these in a card.
+        true => Some([0x0000000c, 0xffffff0c]),
+        false => separator.and_then(|at| system.colour(at as u32 + 1)),
+    };
+    colours.map_or(vec![], |colours| RowLine::of_scene(scene, colours, bits))
 }
 
 /// What states change in a scene, in the order of the nodes. The host says of each node with a press of
 /// its own whether that shows, also where another control is pressed.
-fn looks(scene: &Snapshot) -> Vec<Look> {
-    // The scene has no colours for a role of the system's.
-    let mut looks = hovered(scene, |_| None);
+fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
+    let (of, all) = in_scene(scene, |role| system.colour(role));
+    let colours = Colours { of: &of, all };
+    let ground = |node, own| colours.pair(node, Use::Ground, 0, own).unwrap_or(own);
+    let mut looks = hovered(scene, colours);
     #[cfg(exact_focus_look)]
     for (row, _) in scene.rows::<exact_scene::FocusFeedback>().values() {
         use exact_scene::motion::hover_flag;
@@ -163,7 +210,10 @@ fn looks(scene: &Snapshot) -> Vec<Look> {
             })
         };
         if row.flags & hover_flag::HAS_BG != 0 {
-            add(Other::Background([row.bg_light, row.bg_dark]));
+            add(Other::Background(ground(
+                row.node,
+                [row.bg_light, row.bg_dark],
+            )));
         }
         if row.flags & hover_flag::HAS_OPACITY != 0 {
             add(Other::Opacity(row.opacity));
@@ -179,7 +229,10 @@ fn looks(scene: &Snapshot) -> Vec<Look> {
             });
         };
         if row.flags & press_flag::HAS_BG != 0 {
-            add(Other::Background([row.bg_light, row.bg_dark]));
+            add(Other::Background(ground(
+                row.node,
+                [row.bg_light, row.bg_dark],
+            )));
         }
         if row.flags & press_flag::HAS_OPACITY != 0 {
             let rest = scene.row::<Effect>(row.node);
@@ -237,6 +290,7 @@ impl View {
         Ok(Self {
             gpu,
             scene: Snapshot::default(),
+            system: System::default(),
             vectors: Vectors::default(),
             pictures: Pictures::default(),
             texts: Texts::default(),
@@ -247,6 +301,7 @@ impl View {
             closing: vec![],
             scrollers: HashMap::new(),
             looks: vec![],
+            lines: vec![],
             states: vec![],
             said: HashSet::new(),
             moved: false,
@@ -310,7 +365,8 @@ impl View {
                 eprintln!("The uniform renderer cannot read the scene: {why}");
             }
         })?;
-        self.looks = looks(&self.scene);
+        self.looks = looks(&self.scene, &self.system);
+        self.lines = lines(&self.scene, &self.system);
         // The host says nothing more of an element that is gone, and another can get its number.
         let (mut states, mut elements) = (std::mem::take(&mut self.states), elements.into_iter());
         states.retain(|it| elements.next() == Some(self.element(it.1)));
@@ -396,6 +452,16 @@ impl View {
         for surface in self.surfaces.values_mut() {
             surface.lowered = None;
         }
+    }
+
+    /// Asks `ask` for the system's colours, also for those that the page has already.
+    pub fn colours(&mut self, ask: SystemColour) {
+        self.system = System {
+            ask: Some(ask),
+            known: RefCell::default(),
+        };
+        self.looks = looks(&self.scene, &self.system);
+        self.again();
     }
 
     /// Gives the app's drawings, as the build encodes them.
@@ -535,7 +601,9 @@ impl View {
         let Some(mut surface) = self.surfaces.remove(&top) else {
             return Again::No;
         };
-        if surface.changed {
+        let links = !self.scene.rows::<ParagraphLinks>().is_empty();
+        let turned = |(_, was): &(_, Scheme)| links && *was != scheme;
+        if surface.changed || surface.read.as_ref().is_some_and(turned) {
             let apart: Vec<u32> = self.surfaces.keys().copied().collect();
             let mut varied: Vec<_> = self.looks.iter().filter_map(Look::fades).collect();
             varied.dedup();
@@ -546,7 +614,12 @@ impl View {
                 ..Part::default()
             };
             match self.texts.read(&self.scene, part) {
-                Ok(read) => surface.read = Some(read),
+                Ok(mut read) => {
+                    if links {
+                        self.mark(&mut read, scheme);
+                    }
+                    surface.read = Some((read, scheme));
+                }
                 Err(why) => self.say(why),
             }
             (surface.changed, surface.lowered) = (false, None);
@@ -560,7 +633,8 @@ impl View {
             || surface.tiles.lacks(size, [0; 2], &self.pictures, scrolled)
         {
             let read = surface.read.as_ref();
-            if let Some((page, refused)) = read.map(|read| self.page(read, shift, scheme, scale)) {
+            let page = read.map(|(read, _)| self.page(read, shift, scheme, scale));
+            if let Some((page, refused)) = page {
                 surface.apart = page.apart.iter().map(|part| part.node).collect();
                 let shown = surface.tiles.show(&page.while_in(&self.states));
                 refused.into_iter().for_each(|why| self.say(why));
@@ -627,6 +701,17 @@ impl View {
         }
     }
 
+    /// Gives the links of the texts their look.
+    fn mark(&self, read: &mut Read, scheme: Scheme) {
+        for drawing in &mut read.display {
+            let links = self.scene.row::<ParagraphLinks>(drawing.node);
+            if let (Some((_, links)), Some(text)) = (links, &mut drawing.glyphs) {
+                let bytes = link_bytes(&text.source_text, links);
+                mark_links(Arc::make_mut(text), &bytes, scheme == Scheme::Dark);
+            }
+        }
+    }
+
     /// The page without what this renderer does not draw, and why.
     fn page(&self, read: &Read, by: [f32; 2], scheme: Scheme, scale: f32) -> (Page, Vec<String>) {
         let (pictures, vectors) = (&self.pictures, &self.vectors);
@@ -642,6 +727,7 @@ impl View {
                 height + top + bottom,
             );
         }
+        let (of, all) = in_scene(&self.scene, |role| self.system.colour(role));
         lower_rest(
             &read.display,
             &clippers,
@@ -652,7 +738,8 @@ impl View {
                 scale,
                 by,
                 looks: &self.looks,
-                role: &role,
+                lines: &self.lines,
+                colours: Colours { of: &of, all },
             },
         )
     }
@@ -710,7 +797,7 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
         other,
     };
     assert_eq!(
-        looks(&scene),
+        looks(&scene, &System::default()),
         [
             #[cfg(exact_hover_look)]
             expected(State::Over, Other::Opacity(0.25)),
@@ -803,6 +890,70 @@ fn a_page_that_rests_lends_its_pictures_to_the_system() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert!(view.gpu.lent.is_empty());
+}
+
+#[cfg(all(test, exact_native, exact_tier2_text))]
+#[test]
+fn a_link_in_a_text_has_its_colour_for_the_scheme() {
+    use exact_scene::{GlyphLines, Item, Kind, Node, Producer, Side, Tables};
+    let glyph = |source_start| exgl::ExglGlyph {
+        source_start,
+        source_end: source_start + 1,
+        ..Default::default()
+    };
+    let run = exgl::ExglRun {
+        glyphs: (0..3).map(glyph).collect(),
+        ..Default::default()
+    };
+    let line = exgl::ExglLine {
+        runs: vec![run],
+        ..Default::default()
+    };
+    let text = exgl::ExglDocument {
+        version: exgl::MAX_VERSION,
+        source_text: "see".into(),
+        lines: vec![line],
+        ..Default::default()
+    };
+    let node = Node {
+        node: 1,
+        generation: 1,
+        kind: Kind::Text as u32,
+        width: 100.,
+        height: 20.,
+        ..Default::default()
+    };
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    scene.items.push(Item {
+        node,
+        children: vec![],
+    });
+    let lines = exgl::encode_base64(&exgl::encode_v3(&text));
+    let row = GlyphLines {
+        node: 1,
+        ..Default::default()
+    };
+    GlyphLines::of_mut(&mut scene.sides).insert(1, (row, lines));
+    let links = "1:2:https://example.org/\n".into();
+    ParagraphLinks::of_mut(&mut scene.sides).insert(1, (ParagraphLinks::new(1), links));
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    for (scheme, ink) in [(Scheme::Light, 0x0000_eeff), (Scheme::Dark, 0x9e9e_ffff)] {
+        let (size, space) = (
+            Size {
+                width: 100,
+                height: 20,
+            },
+            crate::display::srgb(),
+        );
+        view.refresh(PAGE, size, 1., scheme, None, &space);
+        let (read, _) = view.surfaces[&PAGE].read.as_ref().unwrap();
+        let runs = &read.display[0].glyphs.as_ref().unwrap().lines[0].runs;
+        let shown = runs.iter().map(|run| (run.glyphs.len(), run.color_rgba));
+        assert_eq!(shown.collect::<Vec<_>>(), [(1, 0), (2, ink)]);
+    }
 }
 
 #[test]

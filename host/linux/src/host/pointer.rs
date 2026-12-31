@@ -69,6 +69,8 @@ impl Held {
 mod slider;
 #[cfg(feature = "slider")]
 pub(super) use slider::Slider;
+#[cfg(feature = "slider")]
+pub use slider::SliderValue;
 
 /// How far a finger may drift from where it came down and still tap, in pixels: Android's
 /// touch slop (`ViewConfiguration.getScaledTouchSlop`, 8 dp).

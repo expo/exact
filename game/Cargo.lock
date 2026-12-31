@@ -1034,7 +1034,15 @@ dependencies = [
  "exact-game-clips",
  "exact-game-clips-indexed",
  "exact-game-core",
+ "exact-game-glb-web",
  "zune-jpeg",
+]
+
+[[package]]
+name = "exact-game-glb-web"
+version = "0.1.0"
+dependencies = [
+ "exact-game-glb",
 ]
 
 [[package]]

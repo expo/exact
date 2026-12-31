@@ -483,6 +483,9 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     let still = true;
     #[cfg(feature = "motion")]
     let (mut timed, mut finished) = (true, false);
+    // An action can cut the text that reports to it and show it again without end. The window
+    // still has to hear its next input.
+    let mut reports = 0..8;
     loop {
         host.leave_closed();
         #[cfg(feature = "forms")]
@@ -494,6 +497,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         #[cfg(feature = "motion")]
         if let Some(v) = view.as_deref_mut() {
             if let Some(motion) = &mut v.motion {
+                #[cfg(all(windows, feature = "uniform"))]
+                if let Some(uniform) = v.labels.as_mut().and_then(|labels| labels.uniform.as_mut())
+                {
+                    motion.turn(uniform.stated(host));
+                }
                 // A page that draws for longer than a frame must still hear its input.
                 let timed = std::mem::take(&mut timed);
                 due |= motion.follow(host, Grid::new(host.size(), dest).scale(), timed)?;
@@ -510,6 +518,9 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 let uniform = labels.uniform.as_ref();
                 due = uniform.is_some_and(|uniform| uniform.turns(host));
             }
+            continue;
+        }
+        if !host.stale() && !due && reports.next().is_some() && host.report_cuts()? {
             continue;
         }
         if !host.stale() && !due {
