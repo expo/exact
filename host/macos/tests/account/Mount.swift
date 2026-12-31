@@ -49,6 +49,17 @@ extension NSWindow {
   precondition((items[1] as? NSTrackingSeparatorToolbarItem)?.splitView === split)
 }
 
+func exact_account_view_refresh_wall_clock(_ raw: UnsafeMutableRawPointer, _ changed: Bool) -> Int32
+{
+  precondition(changed)
+  precondition(Int(bitPattern: raw) == 2)
+  return 1
+}
+
+extension SessionView {
+  func sessionError() -> String { "clock refused" }
+}
+
 // Drive the real window swap with two different engine handles. Keep the old view alive
 // through the second mount so relying on deinit to retire its editor fails this check.
 @main @MainActor
@@ -78,6 +89,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     }
     let first = window.sessionView!
     precondition(initial.retired && first.mount == 1 && first.window === window)
+    installAppClock(first, first.session!)
+    NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
     host.onMount(UnsafeMutableRawPointer(bitPattern: 2))
     let second = window.sessionView!
     guard first.retired else { exit(2) }
@@ -86,6 +99,24 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     precondition(second.originStartupStorage === host && window.initialFirstResponder === second)
     host.onUpdate()
     precondition(second.updates == 1 && first.updates == 0)
+    installAppClock(second, second.session!)
+    let center = NotificationCenter.default
+    for (source, name) in [
+      (center, Notification.Name.NSSystemClockDidChange),
+      (center, .NSCalendarDayChanged), (center, .NSSystemTimeZoneDidChange),
+      (center, NSLocale.currentLocaleDidChangeNotification),
+      (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
+    ] {
+      let before = second.updates
+      source.post(name: name, object: nil)
+      var drained = false
+      DispatchQueue.main.async { drained = true }
+      while !drained { RunLoop.main.run(mode: .default, before: .distantFuture) }
+      guard second.updates == before + 1 else {
+        print("\(name.rawValue) delivered \(second.updates - before) updates")
+        exit(3)
+      }
+    }
     var results: [Int32] = []
     let authorize = {
       host.onAuthorize("https://example.org", "app:/oauth") { status, _ in

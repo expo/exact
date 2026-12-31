@@ -1016,6 +1016,7 @@ pub(crate) fn script(
         let held = plan.facts.leaving.get();
         crate::leaving::wire(&mut dom, &row_hooks, lists, compares, held)?;
     }
+    crate::leaving::preserve_moves(cap_plan, &mut dom);
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }
