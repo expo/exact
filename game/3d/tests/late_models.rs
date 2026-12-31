@@ -766,13 +766,27 @@ fn animated_models_replace_one_another() {
     let uploads = [arm(LEFT), smiling(LEFT), painted(LEFT, 0)];
     let mut run = Run::late(plan);
     run.load(RIGHT, &held);
+    let clips = |run: &Run| {
+        let Models::Moving(state) = &run.models else {
+            unreachable!()
+        };
+        state.clips(Model::named(LEFT))
+    };
+    assert_eq!(clips(&run), None);
     let unattached = run.last();
     let order = [0, 1, 2, 1, 0];
     let shown = order.map(|i| {
         run.load(LEFT, &uploads[i]);
+        let expected = uploads[i]
+            .clips
+            .iter()
+            .map(|clip| (clip.name().to_owned(), clip.length()))
+            .collect();
+        assert_eq!(clips(&run), Some(expected));
         run.last()
     });
     run.unload(LEFT);
+    assert_eq!(clips(&run), None);
     let pictures = run.pictures();
     let expected = uploads.map(|model| made(plan, &[model, held.clone()]));
     assert!(expected[0] != expected[1] && expected[1] != expected[2]);
