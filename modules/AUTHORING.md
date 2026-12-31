@@ -3773,7 +3773,8 @@ On Windows and Linux, a Rust provider can set `IMAGE_DECODER` in
 and return `None` for a format you do not read. The
 [Windows photo viewer](https://exact.expo.dev/docs/platforms/windows#use-a-rust-crate)
 shows how to return upright sRGB pixels for an `image` from a URL,
-the app's package, a file input or the provider's own folder.
+the app's package, a file input, a declared `source` or the provider's own folder.
+On the web, [one line in `web/` uses the same decoder](#use-the-rust-decoder-on-the-web).
 
 On the web, [a script in `web/` imports it](#run-a-provider-in-rust-on-the-web).
 
@@ -4181,8 +4182,10 @@ export function implementation() {
 A module can read a picture format that the browser cannot, such as HEIC outside
 Safari. Export `decode` from `web/image-decoder.mjs`, `.js` or `.ts`, beside the
 module's `web/index`. An `image` then shows such a picture from the network, from
-`assets/` or from a file that the person chose. It keeps its `alt`, `object-fit`,
-`placeholder`, `load` and `error`.
+`assets/`, from a file that the person chose or from a
+[`source` that answers `Image`](https://exact.expo.dev/docs/learn/contract-for-humans/resources-and-mutations#show-a-picture-that-needs-a-header).
+It keeps its `alt`, `object-fit`, `placeholder`, `load` and `error`. If the module
+already has a decoder in Rust, [use that one](#use-the-rust-decoder-on-the-web).
 
 Here is a small format to try. The file has the text `DOT`, then the red, green
 and blue of one colour. Put this in `modules/dots/web/image-decoder.mjs`:
@@ -4237,6 +4240,14 @@ component App:
   picture stays until the new one is ready, or if that one fails. The app gets one
   `load`. A decoder can ignore the box and always return the whole picture, but
   each pixel takes four bytes of memory, so a photo of 12 megapixels takes 48 MB.
+- **Pictures that come back.** The page keeps up to 32 MiB of pictures that no
+  image shows any more, or the newest one alone if it is larger. An image that
+  returns to such an address needs no second decode.
+- **Declared sources.** `decode` first gets a box of 1 by 1, because the resource
+  needs only the `width` and `height` of the original, and then the box of the
+  image. If the first answer has all the pixels, the image uses it. If `decode`
+  throws, the resource fails with the code `error` and your message, and the
+  console names the address of the picture without its query.
 - **Embedded apps.** An app built with [`--embed`](../web/REFERENCE.md) loads the
   decoder from beside its `index.js`, also on a page in another folder or on
   another origin. That origin has to send `Access-Control-Allow-Origin` with the
@@ -4255,15 +4266,42 @@ component App:
   `import address from "./codec.wasm"` and
   `fetch(new URL(address, import.meta.url))`. Start and await the load inside
   `decode` so a failure reaches `error`. The file cannot use top-level `await`
-  or import `exact:rust` or `exact:modules`. If your server sends a
+  or import `exact:modules`. If your server sends a
   `Content-Security-Policy` header on the worker script, allow
   `'wasm-unsafe-eval'` in that script's `script-src`. The page does not need
   that permission for the decoder.
 
-The decoder does not read a background picture, a `placeholder`, a marker of a map
-or a [`source` that answers `Image`](https://exact.expo.dev/docs/learn/contract-for-humans/resources-and-mutations#show-a-picture-that-needs-a-header).
+The decoder does not read a background picture, a `placeholder` or a marker of a map.
+
+#### Use the Rust decoder on the web
+
 Linux and Windows call [`IMAGE_DECODER`](https://exact.expo.dev/docs/platforms/linux#show-a-picture-that-a-module-saved)
-of the module's Rust provider instead.
+of the module's Rust provider. To use it on the web too, make this line the whole
+`web/image-decoder.mjs`:
+
+```js
+export { decode } from "exact:rust";
+```
+
+If a `#[cfg]` stands above the constant in `rust/lib.rs`, add the web to it:
+
+```rust
+#[cfg(any(target_os = "linux", target_os = "windows", target_family = "wasm"))]
+```
+
+The build compiles the decoder to a WebAssembly file of its own, which the page loads
+for the first picture that needs it. The other functions of the provider do not run
+there. They can use `context.data_dir()`, and the module's `web/index` can be a
+script without Rust.
+
+- The rules above hold: the box, the limits and `Some(Err(reason))` as the error.
+  `None` leaves the picture to the next module.
+- Each picture gets fresh memory of at most 256 MiB, so a panic fails that picture
+  alone. The console gets the text of the panic.
+- A crate must not import JavaScript, read a clock or start a thread. The build
+  names the import of one that does.
+- A module with a `stream` cannot use this import. Put the decoder into a module of
+  its own.
 
 ### Answer while other calls run
 

@@ -650,7 +650,11 @@ pub(crate) fn script(
         if transport.pictures {
             let forget = pick(transport.decodes, "r._pictures?.forget(src);");
             let pictures = include_str!("pictures.js").replace("/*decoder*/", forget);
-            template.before("function release(){", &pictures)?;
+            let ended = pick(
+                census.embed.is_some(),
+                "routeEmbedAc.signal.addEventListener('abort',()=>pictures.forEach(src=>URL.revokeObjectURL(src)),{once:true});",
+            );
+            template.before("function release(){", &(pictures + ended))?;
             template.after("function release(){", "dropPictures();")?;
         }
         let mut runtime = transaction_with_requests(
