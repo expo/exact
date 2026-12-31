@@ -528,7 +528,7 @@ extension MacSingleLine {
     composition.focus(self, activeEditor)
     paintMacLine(self)
     selectionWatch.focus(host, nodeId, self, activeEditor)
-    watchMacChoices(self)
+    watchChoices()
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
 
@@ -562,7 +562,7 @@ extension MacSingleLine {
   }
 
   func lineChanged() {
-    watchMacChoices(self)
+    watchChoices()
     fitTallGlyphs()
     guard !isComposing else { return }
     cutCommittedLine(self)
@@ -571,6 +571,7 @@ extension MacSingleLine {
     publishDraftChange()
   }
 
+  func watchChoices() { watchMacChoices(self) }
   func stopChoices() { stopMacChoices(self) }
 
   func lineEnded() {

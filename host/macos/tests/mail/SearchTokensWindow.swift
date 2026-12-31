@@ -137,6 +137,7 @@ extension ExactMacAppDelegate {
       editor.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
       expect(decks, labels.count - 1)
       if toolbar {
+        editor.undoManager!.removeAllActions()
         let list = MacSuggestions.attached(to: field)!
         list.refresh()
         precondition(list.rows.map(\.value) == ["tag"], "missing filter suggestion")
