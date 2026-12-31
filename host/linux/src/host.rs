@@ -36,6 +36,8 @@ mod calls;
 pub use calls::Calls;
 #[cfg(feature = "toggles")]
 pub mod choosing;
+#[cfg(feature = "text-cuts")]
+mod cuts;
 #[cfg(feature = "dialogs")]
 mod dialogs;
 #[cfg(feature = "native-fields")]
@@ -337,6 +339,9 @@ pub struct Host<
     pub(crate) media: Option<Box<Media>>,
     #[cfg(feature = "artwork")]
     pub(crate) artwork: Option<Box<artwork::Artwork>>,
+    /// What the texts were told, in an app with a `truncationchange` action.
+    #[cfg(feature = "text-cuts")]
+    cuts: Option<Box<exact_core_engine::Cuts>>,
     /// The revision applied and not yet presented.
     unshown: Option<u64>,
     awaiting_display: bool,

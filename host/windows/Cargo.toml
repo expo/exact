@@ -389,7 +389,7 @@ sha2 = { version = "0.10", optional = true }
 exact-fs = { path = "../../fs", optional = true }
 exact-grants = { path = "../../grants", optional = true }
 getrandom = { version = "0.4", optional = true }
-display = { package = "exact-linux", path = "../linux" }
+display = { package = "exact-linux", path = "../linux", features = ["text-cuts"] }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
 exact-schema = { path = "../../kernel/schema", optional = true }

@@ -186,6 +186,8 @@ web-links = ["exact-core-engine/web-links", "exact-linux-api?/web-links"]
 kept-window = ["exact-core-engine/kept-window"]
 # `requestFullscreen()` and `exitFullscreen()` for a window that can fill its display.
 full-screen = ["exact-core-engine/full-screen"]
+# `truncationchange` in a window that paints itself.
+text-cuts = ["exact-core-engine/text-cuts"]
 # `pointerdown`, `pointermove` and `pointerup` in a window that paints itself (LLP 1271.005 D12).
 windows-cursor = ["pointer-events", "exact-core-engine/windows-cursor"]
 pointer-events = ["pointing", "slider", "exact-core-engine/pointer-events"]
