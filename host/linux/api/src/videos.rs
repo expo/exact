@@ -40,6 +40,7 @@ pub fn remote(plan: &Plan) -> bool {
 }
 
 /// Whether a command moves a video.
+#[cfg(any(feature = "activities", feature = "signed-live"))]
 pub(super) fn moves(name: &str, args: u64) -> bool {
     (name, args) == ("fastSeek", 2)
 }
