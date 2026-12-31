@@ -122,7 +122,7 @@ impl Spot {
 fn bar_preference(a: &Attr) -> bool {
     matches!(a.name.as_str(), AXIS | PRIORITY)
         || a.name == "toolbarPlacement"
-            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow" | "menu" | "title"))
+            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow" | "editor" | "browser" | "center" | "menu" | "title"))
 }
 
 const PRIORITY: &str = "-exact-visibility-priority";
@@ -131,7 +131,7 @@ const AXIS: &str = "-exact-bar-axis";
 #[derive(Clone, Copy, PartialEq)]
 enum Items {
     None,
-    Header,
+    Header { center: bool },
     Bottom,
 }
 
@@ -160,13 +160,42 @@ impl Check<'_> {
         else {
             return Items::None;
         };
+        let header = self.routed
+            && tag == "header"
+            && bar(node, attrs, children, route, self.styles).is_ok();
+        let center = matches!(
+            literal(attrs, "toolbarPlacement"),
+            Some("editor" | "browser")
+        );
+        let in_header = matches!(parent, Items::Header { .. });
         for attr in attrs.iter().filter(|a| bar_preference(a)) {
             let name = &attr.name;
             let placement = name == "toolbarPlacement";
+            if placement && center {
+                if !header {
+                    self.out.push(LowerError {
+                        id: "lower-route-bar",
+                        message: r#"Use toolbarPlacement="editor" or toolbarPlacement="browser" on the route's first native header. Remove it elsewhere."#.into(),
+                        span: attr.span,
+                    });
+                }
+                continue;
+            }
+            if placement
+                && literal(attrs, name) == Some("center")
+                && parent != (Items::Header { center: true })
+            {
+                self.out.push(LowerError {
+                    id: "lower-route-bar",
+                    message: r#"Put the button directly in the route's first native header with toolbarPlacement="editor" or toolbarPlacement="browser", or remove toolbarPlacement="center"."#.into(),
+                    span: attr.span,
+                });
+                continue;
+            }
             if placement && literal(attrs, "toolbarPlacement") == Some("menu") {
                 let styled = super::styled_attrs(tag, attrs, self.styles);
                 let attrs = styled.as_deref().unwrap_or(attrs);
-                if parent != Items::Header || tag != "row"
+                if !in_header || tag != "row"
                     || literal(attrs, "role") != Some("group")
                     || !literal(attrs, "aria-label").is_some_and(|s| !s.trim().is_empty())
                     || ["display","flex-direction"].iter().any(|name| computed(attrs,name))
@@ -186,7 +215,7 @@ impl Check<'_> {
                 continue;
             }
             if placement && literal(attrs, name) == Some("title") {
-                if parent != Items::Header {
+                if !in_header {
                     self.out.push(LowerError {
                         id: "lower-route-bar",
                         message: r#"Use toolbarPlacement="title" as the only heading in the route's first native header, or put the input in the page without toolbarPlacement."#.into(),
@@ -196,20 +225,19 @@ impl Check<'_> {
                 continue;
             }
             if parent == Items::None
-                || placement && parent != Items::Header
+                || placement && !in_header
                 || !header_bar::action(node, self.styles)
             {
                 self.out.push(LowerError {
                     id: "lower-route-bar",
                     message: if placement {
-                        "Use `toolbarPlacement` for pinned or overflow actions only in the route's first native header. Elsewhere use a button that opens a menu.".into()
+                        "Use `toolbarPlacement` for centered, pinned or overflow actions only in the route's first native header. Elsewhere use a button that opens a menu.".into()
                     } else { format!("Use `{name}` on an action in the route's first native header or directly in its last `role=\"toolbar\"` row with `toolbarPlacement=\"bottom\"`. Remove it elsewhere.") },
                     span: attr.span,
                 });
             }
         }
-        if self.routed && tag == "header" && bar(node, attrs, children, route, self.styles).is_ok()
-        {
+        if header {
             if header_bar::title_conflict(node, self.styles) {
                 self.out.push(LowerError {
                     id: "lower-route-bar",
@@ -217,7 +245,7 @@ impl Check<'_> {
                     span: node.span(),
                 });
             }
-            return Items::Header;
+            return Items::Header { center };
         }
         if self.routed
             && literal(attrs, "role") == Some("toolbar")
@@ -228,8 +256,8 @@ impl Check<'_> {
         {
             return Items::Bottom;
         }
-        if parent == Items::Header && header_bar::group(node, self.styles) {
-            return Items::Header;
+        if in_header && header_bar::group(node, self.styles) {
+            return Items::Header { center: false };
         }
         Items::None
     }

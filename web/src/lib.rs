@@ -427,7 +427,7 @@ fn prepare_inner(
         grouped::PointerChecks::default()
     };
     let mut pointer_local_insets = projection::styles::reads_local_inset(&census.pointer.css);
-    resource::sources::omit_unread_viewport(&mut compiled);
+    resource::sources::omit_unread_viewport(&mut compiled, &mut expansions);
     census.row_markup = None;
     let readers_plan = plan::Plan::new(&compiled);
     // A later action can select an inset expression absent from the opening markup.

@@ -262,11 +262,21 @@ fn the_drawing_is_where_the_host_says() {
     fs::write(tone.join("module.contract"), TONE[0]).unwrap();
     fs::write(tone.join("android/Tone.kt"), TONE[1]).unwrap();
     let shared = root.join("apple/tool/tests/uniform/app.contract");
-    // The page that opens is the last of the file. It has a web page and a native view too, beneath the canvas.
-    let page = fs::read_to_string(shared).unwrap() + BENEATH;
+    let page = fs::read_to_string(shared).unwrap();
+    // The page that opens has a web page and a native view too, beneath the canvas.
+    let back = "      button \"Back\" id=\"back\" press=goBack testId=\"back\"\n";
+    assert_eq!(page.matches(back).count(), 1);
+    let page = page.replace(back, &format!("{back}{BENEATH}"));
     let blue = "          text \"Blue\"\n";
     assert_eq!(page.matches(blue).count(), 1);
     let page = page.replace(blue, &format!("{blue}{FIELD}"));
+    // Android's host takes no filter.
+    let filters = ["drop-shadow(-52px 0 0 #ff8000)", "blur(1px)"];
+    let page = filters.into_iter().fold(page, |page, filter| {
+        let filter = format!(" filter=\"{filter}\"");
+        assert!(page.contains(&filter));
+        page.replace(&filter, "")
+    });
     // One text is in a font of the app.
     let font = root.join("uniform/text/fonts/InterVariable.ttf");
     fs::copy(font, app.join("assets/fonts/Own.ttf")).unwrap();
@@ -280,7 +290,7 @@ fn the_drawing_is_where_the_host_says() {
     );
     fs::write(app.join("app.contract"), page).unwrap();
     let manifest = format!(
-        r#"{{"name":"Uniform","app":{{"name":"Uniform","id":"{PKG}"}},"renderer":"uniform","packages":["local/tone"]}}"#
+        r#"{{"name":"Uniform","app":{{"name":"Uniform","id":"{PKG}"}},"renderer":"uniform","data":["markdown-links"],"packages":["local/tone"]}}"#
     );
     fs::write(app.join("app.json"), manifest).unwrap();
     let opened = open(serial, &app);

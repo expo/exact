@@ -41,11 +41,12 @@ pub struct Patch {
     pub pixels: Vec<u32>,
 }
 
-/// Pages, and what the host draws over them. The patches of one stay until others replace them, or the
-/// window has another size.
+/// Pages, what the host draws over them, and the pages over that. The patches of one stay until others replace
+/// them, or the window has another size.
 pub struct Storey<P> {
     pub parts: Vec<Part<P>>,
     pub over: Vec<Patch>,
+    pub raised: Vec<Part<P>>,
 }
 
 /// One frame of the host.
@@ -157,8 +158,10 @@ impl<P: Encoded> View<P> {
     pub fn update(&mut self, update: Update<P>) -> Result<(), String> {
         let mut levels = vec![];
         for (storey, paper) in update.storeys.iter().zip(0..) {
-            levels.extend(storey.parts.iter().map(|part| Level::Page(part.name)));
+            let page = |part: &Part<P>| Level::Page(part.name);
+            levels.extend(storey.parts.iter().map(page));
             levels.push(Level::Paper(paper));
+            levels.extend(storey.raised.iter().map(page));
         }
         levels.extend(
             update
@@ -188,7 +191,16 @@ impl<P: Encoded> View<P> {
             None => live.turn(states, played),
         };
         for (storey, paper) in update.storeys.into_iter().zip(0..) {
-            for part in storey.parts {
+            let under = storey.parts.into_iter().map(Some);
+            let raised = storey.raised.into_iter().map(Some);
+            for part in under.chain([None]).chain(raised) {
+                let Some(part) = part else {
+                    let patches = storey.over.iter();
+                    let patches = patches.map(|patch| (patch.edges, &patch.pixels[..]));
+                    self.host.write(paper, update.size, patches)?;
+                    self.stages.push(stage(Level::Paper(paper)));
+                    continue;
+                };
                 let mut stage = stage(Level::Page(part.name));
                 (stage.corner, stage.ground) = (part.corner, part.ground);
                 stage.scale = update.scale;
@@ -196,10 +208,6 @@ impl<P: Encoded> View<P> {
                 stage.show(page, &mut self.host)?;
                 self.stages.push(stage);
             }
-            let patches = storey.over.iter();
-            let patches = patches.map(|patch| (patch.edges, &patch.pixels[..]));
-            self.host.write(paper, update.size, patches)?;
-            self.stages.push(stage(Level::Paper(paper)));
         }
         for turned in update.turned {
             let level = Level::Turned(turned.node);
@@ -233,6 +241,58 @@ impl<P: Encoded> View<P> {
     /// Draws what changed, if the window takes a frame. Whether to call it again soon though no frame of the
     /// host comes. Fails when the GPU draws no more: another view can then take the place of this one.
     pub fn refresh(&mut self) -> Result<bool, String> {
+        self.receive();
+        // A window can be too small for a pixel.
+        self.changed &= self.has_pixels();
+        if self.changed && self.host.is_ready(0)? {
+            let scrolled = |node: u32| self.scrolled.get(&node).copied().unwrap_or_default();
+            let (of, stages, turned) =
+                ((self.size, self.scale), &mut self.stages, &mut self.turned);
+            let lacks = self.host.show(of, stages, turned, &scrolled)?;
+            self.ask(lacks);
+            self.changed = false;
+        }
+        Ok(self.waits() || self.changed)
+    }
+
+    /// The pixels that the window shows, each `[r, g, b, a]`, without its child windows, and how many a row has.
+    /// None while it waits for one of its pictures.
+    pub fn picture(&mut self) -> Result<Option<(u32, Vec<u8>)>, String> {
+        self.receive();
+        if !self.has_pixels() {
+            return Ok(Some((0, vec![])));
+        }
+        let scrolled = |node: u32| self.scrolled.get(&node).copied().unwrap_or_default();
+        let (of, stages, turned) = ((self.size, self.scale), &mut self.stages, &mut self.turned);
+        let (pixels, lacks) = self.host.picture(of, stages, turned, &scrolled)?;
+        self.ask(lacks);
+        Ok((!self.waits()).then_some((self.size.width, pixels)))
+    }
+
+    fn has_pixels(&self) -> bool {
+        self.size.width != 0 && self.size.height != 0 && !self.stages.is_empty()
+    }
+
+    /// Whether pictures that it shows are being decoded.
+    fn waits(&self) -> bool {
+        let mut all = self.stages.iter().chain(&self.turned);
+        all.any(|stage| !stage.asked.is_empty())
+    }
+
+    /// Has the pictures decoded that a frame lacks.
+    fn ask(&mut self, lacks: Vec<(Level, Vec<RasterKey>)>) {
+        for (level, wanted) in lacks {
+            let mut all = self.stages.iter_mut().chain(&mut self.turned);
+            let there = wanted.iter().filter(|key| self.workers.has(key));
+            if let Some(stage) = all.find(|stage| stage.level == level) {
+                stage.asked.extend(there);
+            }
+            self.workers.ask(wanted);
+        }
+    }
+
+    /// Takes the pictures that are decoded.
+    fn receive(&mut self) {
         let (host, stages, turned) = (&mut self.host, &mut self.stages, &mut self.turned);
         self.workers.give(GIVEN, |key, pixels| {
             let all = stages.iter_mut().chain(turned.iter_mut());
@@ -244,26 +304,6 @@ impl<P: Encoded> View<P> {
                 }
             }
         });
-        // A window can be too small for a pixel.
-        self.changed &= self.size.width != 0 && self.size.height != 0 && !stages.is_empty();
-        if self.changed && host.is_ready(0)? {
-            let scrolled = |node: u32| self.scrolled.get(&node).copied().unwrap_or_default();
-            let of = (self.size, self.scale);
-            for (level, wanted) in host.show(of, stages, turned, &scrolled)? {
-                let mut all = stages.iter_mut().chain(turned.iter_mut());
-                let there = wanted.iter().filter(|key| self.workers.has(key));
-                if let Some(stage) = all.find(|stage| stage.level == level) {
-                    stage.asked.extend(there);
-                }
-                self.workers.ask(wanted);
-            }
-            self.changed = false;
-        }
-        let waits = stages
-            .iter()
-            .chain(turned.iter())
-            .any(|stage| !stage.asked.is_empty());
-        Ok(waits || self.changed)
     }
 
     /// Waits at most `ms` until the window takes another frame, or for the next refresh if it does already.

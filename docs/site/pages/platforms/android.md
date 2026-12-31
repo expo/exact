@@ -245,6 +245,8 @@ A native view, such as a module's widget or a map, erases text, images and borde
 
 An APK holds bundled videos of up to 10 MiB each and 32 MiB together. `exact check android` names one that exceeds this. The limits do not apply to files that `assets` in `app.json` lists. Play a longer video from a web address. A bundled sound for `audio` can be any size.
 
+A video plays on under an opaque box, so you can show the box until `playing`. A paused video under the box has no player: it sends `durationchange` when the box goes or the video plays.
+
 `exact check android` refuses these, which other platforms accept:
 
 - A `transition` that animates `opacity` on a box with a `gesture`. Put the `opacity` and its `transition` on a `view` around that box or inside it. The box itself can animate `translate`, `scale` and, where the rotation rules below allow it, `rotate`.

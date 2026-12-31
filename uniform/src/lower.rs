@@ -42,7 +42,7 @@ pub struct Shape {
 }
 
 /// One fill: `outer` less `hole`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Quad {
     pub outer: Shape,
     /// The padding box when the fill is a border. Empty for a background.
@@ -106,6 +106,16 @@ pub enum Item {
     Border(u32),
     /// The shadow of a text or of what is in a box, which can be several masks.
     Shade(u32),
+}
+
+impl Item {
+    #[inline]
+    pub(crate) fn letter(&self) -> Option<&Glyph> {
+        match self {
+            Self::Glyph(glyph) => Some(glyph),
+            _ => None,
+        }
+    }
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
@@ -895,7 +905,6 @@ fn draw(
         heading: _,
         colour,
         roles: _,
-        inks: own,
         figure,
         drawn_by_role,
         unread,
@@ -994,7 +1003,7 @@ fn draw(
             false => Ok(()),
         };
     };
-    let colour = colour.map_or(INK, |colour| [colour.light, colour.dark]);
+    let colour = colour.unwrap_or(INK);
     let corner = [rectangle.0, rectangle.1];
     let inks = |letters: Range<usize>| {
         for look in looks() {
@@ -1004,6 +1013,7 @@ fn draw(
             }
         }
     };
+    let own = decor.as_deref().map_or(&[][..], |decor| &decor.inks);
     // A link has a number that the scene does not.
     let own = |run: &ExglRun| {
         let at = run.glyphs.first().map_or(0, |glyph| glyph.source_start);
@@ -1118,9 +1128,6 @@ fn images(
     scheme: Scheme,
     scale: f32,
 ) -> Result<Vec<Image>, &'static str> {
-    if picture.extend != 0 {
-        return Err("a picture that extends beyond its box");
-    }
     let fit = match picture.fit {
         0 | 1 => Fit::Fill,
         2 => Fit::Contain,

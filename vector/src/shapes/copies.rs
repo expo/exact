@@ -30,8 +30,31 @@ pub(super) fn templates(record: &Record, parts: &[Part]) -> BTreeMap<u32, Templa
 
 pub(super) struct Copies {
     pub record: Record,
+    pub clips: Clips,
+    pub gradients: Vec<Gradient>,
     pub from: Vec<Option<usize>>,
     pub path_lengths: BTreeMap<u16, f32>,
+}
+
+impl Copies {
+    /// Adds a node, and what the drawing has for it.
+    fn push(&mut self, drawing: &Drawing, i: u16, parent: Option<u16>, paint: impl Fn(Paint) -> Paint) {
+        let at = self.record.nodes.len() as u16;
+        let mut node = Node { parent, ..drawing.record.nodes[usize::from(i)].clone() };
+        if let Some(shape) = &mut node.shape {
+            (shape.fill, shape.stroke) = (paint(shape.fill), paint(shape.stroke));
+        }
+        self.record.nodes.push(node);
+        self.path_lengths.extend(drawing.path_lengths.get(&i).map(|&units| (at, units)));
+        self.clips.extend(drawing.clips.get(&i).map(|clip| (at, clip.clone())));
+        if let Ok(place) = drawing.gradients.binary_search_by_key(&i, |gradient| gradient.node) {
+            let mut gradient = Gradient { node: at, ..drawing.gradients[place].clone() };
+            for stop in &mut gradient.stops {
+                stop.paint = paint(stop.paint);
+            }
+            self.gradients.push(gradient);
+        }
+    }
 }
 
 /// Where the nodes and the rows of an element begin.
@@ -56,6 +79,8 @@ pub(super) fn of(drawing: &Drawing, elements: &[Element<'_>]) -> Copies {
     }
     let mut out = Copies {
         record: Record { nodes: Vec::new(), rows: Vec::new(), ..source.clone() },
+        clips: Clips::new(),
+        gradients: Vec::new(),
         from: Vec::new(),
         path_lengths: BTreeMap::new(),
     };
@@ -77,8 +102,7 @@ pub(super) fn of(drawing: &Drawing, elements: &[Element<'_>]) -> Copies {
         let at = out.record.nodes.len() as u16;
         nodes.insert(i, at);
         let paint = |paint| moved(paint, |row| rows.get(&row).copied().unwrap_or(row));
-        out.record.nodes.push(repainted(node, node.parent.map(|p| nodes[&p]), paint));
-        out.path_lengths.extend(drawing.path_lengths.get(&i).map(|&units| (at, units)));
+        out.push(drawing, i, node.parent.map(|p| nodes[&p]), paint);
         for &e in groups.get(&i).into_iter().flatten() {
             let element = &elements[e];
             let template = &drawing.templates[&element.site];
@@ -110,10 +134,7 @@ pub(super) fn of(drawing: &Drawing, elements: &[Element<'_>]) -> Copies {
             };
             for i in template.node..template.node + template.nodes {
                 let parent = if i == template.node { parent } else { base };
-                let node = repainted(&source.nodes[usize::from(i)], Some(parent), paint);
-                out.record.nodes.push(node);
-                let units = drawing.path_lengths.get(&i);
-                out.path_lengths.extend(units.map(|&units| (i - template.node + base, units)));
+                out.push(drawing, i, Some(parent), paint);
             }
         }
     }
@@ -128,12 +149,4 @@ fn moved(paint: Paint, place: impl Fn(u16) -> u16) -> Paint {
         Paint::Row(row) => Paint::Row(place(row)),
         paint => paint,
     }
-}
-
-fn repainted(node: &Node, parent: Option<u16>, paint: impl Fn(Paint) -> Paint) -> Node {
-    let mut node = Node { parent, ..node.clone() };
-    if let Some(shape) = &mut node.shape {
-        (shape.fill, shape.stroke) = (paint(shape.fill), paint(shape.stroke));
-    }
-    node
 }
