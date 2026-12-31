@@ -71,29 +71,37 @@ import UIKit
       row.isAccessibilityElement, !row.accessibilityTraits.contains(.notEnabled),
       primary.splitViewController?.isCollapsed != true,
       primary.splitViewController?.isShowing(.primary) != false,
-      !sequence(first: row, next: \.superview).contains(where: {
-        $0.isHidden || $0.accessibilityElementsHidden || $0.alpha <= 0.01
-      }),
-      let elements = detail.topViewController?.viewIfLoaded?.accessibilityElements,
-      let control = firstControl(elements)
+      let window = row.window, visible(row, in: window),
+      let page = detail.topViewController?.viewIfLoaded, visible(page, in: window)
     else { return nil }
+    let elements = page.accessibilityElements ?? (page as? UITableView)?.visibleCells ?? []
+    guard let control = firstControl(elements, in: window) else { return nil }
     return (row, control)
   }
 
-  private func firstControl(_ elements: [Any]) -> NSObject? {
+  private func visible(_ view: UIView, in window: UIWindow) -> Bool {
+    view.window === window
+      && !sequence(first: view, next: \.superview).contains {
+        $0.isHidden || $0.accessibilityElementsHidden || $0.alpha <= 0.01
+      }
+  }
+
+  private func firstControl(_ elements: [Any], in window: UIWindow) -> NSObject? {
     for case let element as NSObject in elements {
       let traits = element.accessibilityTraits
       if element.accessibilityElementsHidden || traits.contains(.notEnabled) { continue }
-      if let view = element as? UIView, view.isHidden || view.alpha <= 0.01 { continue }
+      if let view = element as? UIView, !visible(view, in: window) { continue }
       if element.isAccessibilityElement {
         if let control = element as? UIControl {
           if control.isEnabled { return control }
-        } else if element is UITextView
-          || !traits.intersection([.button, .link, .adjustable]).isEmpty
-        {
+        } else if let area = element as? UITextView {
+          if area.isEditable && area.isUserInteractionEnabled { return area }
+        } else if !traits.intersection([.button, .link, .adjustable]).isEmpty {
           return element
         }
-      } else if let children = element.accessibilityElements, let found = firstControl(children) {
+      } else if let children = element.accessibilityElements,
+        let found = firstControl(children, in: window)
+      {
         return found
       }
     }
