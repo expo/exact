@@ -241,6 +241,8 @@ enum Request {
     Timer,
     #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
     Sockets(sockets::Transport),
+    #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
+    Resolved(u64, Result<sockets::Destination, String>),
     #[cfg(feature = "data-actor")]
     Socket(u64, exact_js_ibex::actor::sockets::SocketEvent),
     #[cfg(feature = "data-actor")]
@@ -422,6 +424,11 @@ impl Worker {
                         #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
                         Request::Sockets(transport) => {
                             jobs.actor.sockets.transport = Some(transport);
+                            continue;
+                        }
+                        #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
+                        Request::Resolved(id, destination) => {
+                            jobs.actor.resolved(id, destination);
                             continue;
                         }
                         #[cfg(feature = "data-actor")]

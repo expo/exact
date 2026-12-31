@@ -217,9 +217,9 @@ pub mod appkit {
     }
 }
 
-#[cfg(not(feature = "captured-archive"))]
+#[cfg(all(exact_core_product, not(feature = "captured-archive")))]
 type Tier2Session = crate::Session;
-#[cfg(feature = "captured-archive")]
+#[cfg(any(not(exact_core_product), feature = "captured-archive"))]
 type Tier2Session = crate::captured_session::Session<crate::CoreEngine>;
 
 unsafe fn session_state<'a>(raw: *mut c_void) -> Option<&'a Tier2HostState> {
@@ -272,6 +272,17 @@ pub unsafe extern "C" fn exact_session_tier2_invalidate_env(raw: *mut c_void) ->
         session.engine.set_layout_env_revision(next);
     }
     next
+}
+
+/// Take the fonts of an edited plan, which numbers its stacks anew.
+///
+/// # Safety
+/// `raw` must be a live exclusive session handle accessed on the main thread.
+pub unsafe fn replace_stacks(raw: *mut c_void, plan: &exact_plan::Plan) {
+    if let Some(state) = session_state(raw) {
+        register_plan_stacks(&mut state.shaper.borrow_mut(), plan);
+        exact_session_tier2_invalidate_env(raw);
+    }
 }
 
 #[cfg(feature = "tier2-stress-lab")]

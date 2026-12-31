@@ -319,6 +319,9 @@ pub(crate) fn check_target(
     sources: Option<&Sources>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
+    if let Some(error) = visible_visits_refusal(plan, target, None) {
+        return Err(vec![error]);
+    }
     if let Some(error) = detent_change_refusal(plan, target, None) {
         return Err(vec![error]);
     }

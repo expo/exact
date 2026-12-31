@@ -169,6 +169,34 @@ describe(engine, () => {
     await page.mouse.up();
   };
 
+  test('pressable spans keep the line breaks of a long annotated phrase', async () => {
+    const source = readFileSync(join(root, 'modules/reading-text/web/index.mjs'), 'base64');
+    const [plain, shown, hidden] = await page.evaluate(async source => {
+      const {roster} = await import('data:text/javascript;base64,' + source);
+      const element = document.createElement('div');
+      element.style.cssText = 'width:180px;font-size:20px';
+      document.body.replaceChildren(element);
+      const base = '明日は東京に行きます';
+      const run = {id: 'trip', base, reading: 'あした', spans: []};
+      const props = {revealed: ['trip'], runs: [
+        {id: 'before', base: '朝', spans: []}, run, {id: 'after', base: '次', spans: []},
+      ]};
+      const view = new roster['reading-text'].view({element, props});
+      const layout = () => {
+        const tail = element.querySelector('p').lastElementChild;
+        return [tail.offsetLeft, tail.offsetTop, element.offsetHeight];
+      };
+      const plain = layout();
+      run.spans = [{id: 'first', start: 0, end: 1}, {id: 'last', start: base.length - 1, end: base.length}];
+      view.setProps(props);
+      const shown = layout();
+      view.setProps({...props, hiddenSpans: ['last']});
+      return [plain, shown, layout()];
+    }, source);
+    expect(shown).toEqual(plain);
+    expect(hidden).toEqual(plain);
+  });
+
   test('a blank keeps its place under shared ruby and exposes only its placeholder', async () => {
     const source = readFileSync(join(root, 'modules/reading-text/web/index.mjs'), 'base64');
     await page.evaluate(async source => {
@@ -216,7 +244,12 @@ describe(engine, () => {
         expect(spoken).toContain(placeholder || '□');
       }
       if (ids.includes('first')) {
-        await part('空欄').first().tap();
+        const blank = part('空欄').first();
+        expect(await blank.evaluate(node => [node, node.lastElementChild].map(part => {
+          const style = getComputedStyle(part);
+          return style.webkitUserSelect ?? style.userSelect;
+        }))).toEqual(['none', 'text']);
+        await blank.tap();
         expect(await page.evaluate(() => window.picked)).toBe('first');
       }
       await page.locator('p').evaluate(node => getSelection().selectAllChildren(node));

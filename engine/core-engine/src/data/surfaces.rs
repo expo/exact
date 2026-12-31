@@ -447,6 +447,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return Verdict::AppRefused;
             }
         }
+        #[cfg(exact_visible_visits)]
+        if name == exact_core_plan::host_facts::NAVIGATION_SURFACE && self.plan.router.is_some() {
+            return Verdict::Accepted;
+        }
         if !exact_core_plan::host_facts::plan_reads_surface(self.plan.as_ref(), name) {
             return Verdict::Accepted;
         }

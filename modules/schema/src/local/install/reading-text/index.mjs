@@ -63,7 +63,7 @@ class ReadingText {
       const edges = new Set([sentence.length]);
       for (const { index } of graphemes.segment(sentence)) edges.add(index);
       let offset = 0;
-      const nodes = runs.map(run => {
+      const nodes = runs.flatMap(run => {
         const spans = ordered(run, offset, edges);
         offset += run.base.length;
         return this.run(run, spans, readings, bases, singleLine);
@@ -102,17 +102,20 @@ class ReadingText {
   }
 
   mask(part, placeholder) {
-    // Keep the same shaping boundaries through a reveal. The label must stay out
-    // of the line or ruby can wrap between two characters of the same base.
     if (!part.firstElementChild) {
       const measure = this.document.createElement('span');
       measure.append(part.firstChild);
       const label = this.document.createElement('span');
-      label.style.cssText = 'position:absolute;pointer-events:none;font-size:0;opacity:0';
+      // A label inside ruby would share the space between base characters.
+      // Elsewhere an absolute box can suppress a break between adjacent words.
+      label.style.cssText = 'pointer-events:none;font-size:0;opacity:0;-webkit-user-select:text;user-select:text';
+      if (part.closest('ruby')) label.style.position = 'absolute';
       part.append(measure, label);
     }
     const [measure, label] = part.children;
     if (label.textContent === placeholder) return;
+    // Only the label can be selected. A tap on the blank still activates the span.
+    part.style.webkitUserSelect = part.style.userSelect = placeholder ? 'none' : '';
     measure.style.cssText = placeholder ? 'visibility:hidden;-webkit-user-select:none;user-select:none' : '';
     if (placeholder) measure.setAttribute('aria-hidden', 'true');
     else measure.removeAttribute('aria-hidden');
@@ -139,8 +142,12 @@ class ReadingText {
     rt.style.cssText = '-webkit-user-select:none;user-select:none';
     node.append(text, rt);
     readings.push([id, rt]);
-    if (!singleLine) return node;
-    // An atomic inline box lets ellipsis discard a base and its reading together.
+    if (!singleLine) {
+      // A positioned label at the end can suppress the break after ruby.
+      // Leave the base inline so a long phrase can still wrap.
+      return at === base.length && at > 0 ? [node, this.document.createElement('wbr')] : node;
+    }
+    // Ellipsis discards the base and its reading together.
     const unit = this.document.createElement('span');
     unit.style.display = 'inline-block';
     unit.append(node);

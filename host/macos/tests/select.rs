@@ -402,10 +402,7 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
         r#"{"app":{"name":"Report","id":"org.example.report"},"renderer":"uniform"}"#,
     )
     .unwrap();
-    assert!(admit_plan(&report, app.path(), false)
-        .unwrap_err()
-        .iter()
-        .any(|error| error.message.contains("template") && error.message.contains("AppKit")));
+    admit_plan(&report, app.path(), false).unwrap();
     let chosen = contract::compile(include_str!("mail/share.contract")).unwrap();
     let policies = exact_core_plan::presentation::resolve_for(
         &chosen,
