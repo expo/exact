@@ -800,6 +800,10 @@
   {
    "property": "accessibilityDropPoints",
    "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "videoCuts",
+   "reason": "Remove `-exact-video-cuts` or build a standalone iOS or macOS app."
   }
  ],
  "View": {

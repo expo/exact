@@ -591,9 +591,17 @@ pub(crate) fn selection_expression(
     selections.transactional = projected.facts.transactional;
     selections.reached = projected.facts.reached;
     let mut js = format!("JSON.stringify({{{}}})", rows.join(","));
-    crate::derive::flush_pending_in_js(page, &derives, &js)?;
-    // Every derive that the record calls is defined by now, and one with a list needs the counter.
-    if crate::expr::Helper::ListSteps.needed(page) {
+    let calls = crate::derive::flush_pending_in_js(page, &derives, &js)?;
+    // Only calls into the page can charge the inspector for list steps.
+    // Workers do not inherit the helper flags of the outlet or other arms.
+    let counts_steps = if crate::component_factories::may_split_view(page) {
+        calls
+            .into_iter()
+            .any(|id| crate::derive::list_steps(page, page.derives[id as usize].body))
+    } else {
+        crate::expr::Helper::ListSteps.needed(page)
+    };
+    if counts_steps {
         helpers.set(helpers.get().with_uncounted_steps());
         js = format!("$uncounted(()=>{js})");
     }

@@ -801,17 +801,28 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
-On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. The search hint below stays at 16px while the entered text follows the reader’s body size. Use a relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` to let the hint scale too.
+On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. Use `font-size=16` to keep the hint at 16px while the entered text follows the reader’s body size. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
+
+Use a length token with one value across app modes and platforms. A choice on the field can mix a number and a token, as in `font-size=(small ? 14 : "regular")`. If a shared style sets the hint size, `class=(small ? Compact : none)` restores the editor’s size when `small` is false. This button changes only the hint.
 
 ```contract
+theme:
+  compact="14px"
+  regular="16px"
+
 component App:
   state query = ""
+  state small = false
   action change(value: string):
     query = value
+  action toggle:
+    small = !small
   view:
-    input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
-      ::placeholder:
-        font-size=16
+    column:
+      input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+        ::placeholder:
+          font-size=(small ? "compact" : "regular")
+      button "Toggle hint size" press=toggle
 ```
 
 | Part | Web | iOS | macOS | Android | Linux |

@@ -61,6 +61,75 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    pub(super) fn check_video_cuts(
+        &self,
+        tag: &str,
+        positional: &[Expr],
+        expanded: &[Attr],
+    ) -> Result<(), LowerError> {
+        let Some(a) = expanded.iter().find(|a| a.name == "-exact-video-cuts") else {
+            return Ok(());
+        };
+        if tag != "video" || !matches!(self.cx.shortcut_platform, None | Some("ios" | "macos")) {
+            return err(
+                "lower-attr-tag",
+                "Remove `-exact-video-cuts` or use it on a video in a standalone iOS or macOS app.",
+                a.span,
+            );
+        }
+        let named = expanded
+            .iter()
+            .filter(|a| a.name == "src")
+            .map(|a| &a.value);
+        for source in positional.iter().chain(named) {
+            if matches!(source, Expr::Str(src, _) if src.contains("://")) {
+                return err(
+                    "lower-attr-value",
+                    "Use a local video file with `-exact-video-cuts`.",
+                    source.span(),
+                );
+            }
+        }
+        for other in expanded {
+            if matches!(
+                other.name.as_str(),
+                "startTime" | "endTime" | "metadata" | "-exact-video-start"
+            ) || (matches!(other.name.as_str(), "controls" | "loop")
+                && !matches!(other.value, Expr::Bool(false, _)))
+            {
+                return err(
+                    "lower-attr-value",
+                    format!(
+                        "Remove `{}` to play a list with `-exact-video-cuts`.",
+                        other.name
+                    ),
+                    other.span,
+                );
+            }
+        }
+        if let Expr::Str(list, _) = &a.value {
+            let mut last = 0.0;
+            if !list.split(',').all(|pair| {
+                let Some((a, b)) = pair.split_once(':') else {
+                    return false;
+                };
+                let (Ok(start), Ok(end)) = (a.parse::<f64>(), b.parse::<f64>()) else {
+                    return false;
+                };
+                let valid = start >= last && end.is_finite() && end > start;
+                last = end;
+                valid
+            }) {
+                return err(
+                    "lower-attr-value",
+                    r#"Write `-exact-video-cuts="1:5,7:10"` with increasing, non-overlapping parts in seconds."#,
+                    a.span,
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn check_inline_content<'a>(
         &self,
         tag: &str,

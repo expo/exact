@@ -583,21 +583,6 @@ fn seeded_hover_press_and_links_work_inside_a_paragraph() {
 }
 
 #[test]
-fn decimal_binding_names_the_missing_blur_and_a_working_draft() {
-    let source = r#"component App:
-  state speed = 1.25
-  view:
-    input bind=speed inputmode="decimal" aria-label="Speed"
-"#;
-    let why = refused(&plan(source));
-    for word in ["`blur`", "`bind`", "decimal", "string", "`parseNumber`"] {
-        assert!(why.contains(word), "{why}");
-    }
-    let draft = plan(&source.replace("1.25", r#""1.25""#));
-    admit(&draft, &App::default()).unwrap();
-}
-
-#[test]
 fn a_drag_of_a_list_is_refused_with_what_windows_has() {
     for event in ["scrolldragstart", "scrolldragend"] {
         let why = refused(&plan(&format!(

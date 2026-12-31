@@ -1487,6 +1487,17 @@ On iOS, Android, macOS, Linux and in [trusted browser sources](../../@main/web/D
 
 The build uses the first value it finds in the process environment, `.env.local` or `.env` beside `app.json`. A missing value is `undefined`. The value ships in the bundle, so keep secrets out of it. Each declared name must be read in TypeScript or used as a [Contract API base](contract.md).
 
+A setting can also belong to a file that only the iPhone app carries. Every host counts the reads in `app.ts`, in [`share.ts`](../../@main/contract/reference/APP-JSON.md#handling-text-inside-the-ios-share-sheet) and in [`watchos.ts`](../../@main/contract/reference/APP-JSON.md#an-apple-watch-app). For example, with `"env": ["API_BASE", "SHARE_LABEL"]`, read `API_BASE` in `app.ts` and `SHARE_LABEL` in `share.ts`:
+
+```ts
+export function submitShared({ score }: { score: string }) {
+  const label = import.meta.env.SHARE_LABEL ?? "Saved";
+  return { outcome: "done", message: `${label}: ${score}` } as const;
+}
+```
+
+The web build accepts both names, although it does not carry `share.ts`. A name that none of these files and no API base reads is refused with `Remove unused SHARE_LABEL from app.json env`.
+
 ## Choose where logic goes
 
 - A short calculation over state: a `derive` in Contract.
