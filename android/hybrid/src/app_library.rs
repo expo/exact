@@ -3,13 +3,10 @@
 //! Android's per-opening pooled HTTP client ([`crate::library_http`]) when the app holds a
 //! `net.fetch` grant.
 
-#[cfg(exact_rust_sources)]
-compile_error!("exact_app_library and exact_rust_sources cannot both be enabled");
-
 use crate::Session;
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, Engine};
-#[cfg(not(exact_local_calls))]
+#[cfg(not(any(exact_local_calls, exact_rust_sources)))]
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
 #[cfg(exact_app_http)]
 use exact_library_session::network::MakeClient;
@@ -118,7 +115,7 @@ impl AppLibraryState {
     }
 }
 
-#[cfg(not(exact_local_calls))]
+#[cfg(not(any(exact_local_calls, exact_rust_sources)))]
 fn unavailable_reply() -> Reply {
     Reply::Called(Err(CallFailure::new(
         CallFailureKind::Unavailable,
@@ -377,13 +374,19 @@ impl Session {
             let Some(call) = self.route_app_library(call, activation) else {
                 continue;
             };
-            #[cfg(exact_local_calls)]
+            #[cfg(exact_rust_sources)]
+            {
+                self.source_calls.pending.push(call);
+                progressed = true;
+                continue;
+            }
+            #[cfg(all(exact_local_calls, not(exact_rust_sources)))]
             {
                 if self.answer_by_script(call, activation) {
                     progressed = true;
                 }
             }
-            #[cfg(not(exact_local_calls))]
+            #[cfg(not(any(exact_local_calls, exact_rust_sources)))]
             {
                 let reply = self.answer_non_library_call(&call);
                 if !self.engine.sync_auth_fence() {
@@ -394,10 +397,14 @@ impl Session {
         }
         if progressed {
             self.pump_loader(now_ms);
+            #[cfg(exact_rust_sources)]
+            if !self.source_calls.pending.is_empty() {
+                self.dispatch_sources(now_ms);
+            }
         }
     }
 
-    #[cfg(not(exact_local_calls))]
+    #[cfg(not(any(exact_local_calls, exact_rust_sources)))]
     fn answer_non_library_call(&mut self, call: &Call<Capability>) -> Reply {
         #[cfg(feature = "ibex-carrier")]
         if let Some(carrier) = self.ibex.as_mut() {
@@ -431,12 +438,24 @@ impl Session {
                 let Some(call) = self.route_app_library(call, 0) else {
                     continue;
                 };
-                let reply = self.answer_non_library_call(&call);
-                if !self.engine.sync_auth_fence() {
-                    let _ = self.engine.deliver(&call.capability, reply);
-                } else {
-                    self.sync_app_libraries_account(true);
+                #[cfg(exact_rust_sources)]
+                {
+                    self.source_calls.pending.push(call);
+                    continue;
                 }
+                #[cfg(not(exact_rust_sources))]
+                {
+                    let reply = self.answer_non_library_call(&call);
+                    if !self.engine.sync_auth_fence() {
+                        let _ = self.engine.deliver(&call.capability, reply);
+                    } else {
+                        self.sync_app_libraries_account(true);
+                    }
+                    progressed = true;
+                }
+            }
+            #[cfg(exact_rust_sources)]
+            if !self.source_calls.pending.is_empty() && self.dispatch_sources(now_ms) {
                 progressed = true;
             }
             if !progressed {

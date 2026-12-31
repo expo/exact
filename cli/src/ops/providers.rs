@@ -147,7 +147,7 @@ pub fn package() -> Result<Package, String> {{
         Ok(())
     }
 
-    fn place(
+    pub fn place(
         &mut self,
         schema: &ModuleSchema,
         mut files: Vec<(&str, Vec<u8>)>,

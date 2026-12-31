@@ -130,7 +130,7 @@ impl WatchApp {
             }
         };
         self.missing = None;
-        let plan = watch::plan(app, &entry)?;
+        let plan = watch::plan(app, &entry, true)?;
         let given = watch::given(phone)?;
         let binary = carried
             .as_ref()
@@ -151,7 +151,12 @@ impl WatchApp {
         } else {
             Vec::new()
         };
-        let mut digest = None;
+        let mut digest = plan.script.as_ref().map(|script| {
+            let mut hash = Sha256::new();
+            hash.update([u8::from(script.worker)]);
+            hash.update(&script.bytes);
+            hash
+        });
         for file in binary
             .iter()
             .chain(plan.provider_inputs())

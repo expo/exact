@@ -142,6 +142,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
+        P::PreventsAppTermination => NotYet("Remove `-exact-prevents-app-termination` outside macOS."),
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
         P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
         P::ConfirmLeave => NotYet("Replace `-exact-confirm-leave` with a pending move in root state and apply it on Discard."),
@@ -428,10 +429,18 @@ pub(crate) fn scroll_offsets(plan: &Plan) -> String {
     crate::page_scroll::select(plan, "page", source)
 }
 
-pub(crate) fn offsets(plan: &Plan) -> bool {
+fn bound_offset(binding: &exact_plan::BindingsRow) -> bool {
     use crate::grouped::is_prop;
-    plan.view_bindings()
-        .any(|b| is_prop(&b, PropId::ScrollTop) || is_prop(&b, PropId::ScrollLeft))
+    is_prop(binding, PropId::ScrollTop) || is_prop(binding, PropId::ScrollLeft)
+}
+
+pub(crate) fn offsets(plan: &Plan) -> bool {
+    plan.view_bindings().any(|b| bound_offset(&b))
+}
+
+/// Whether this box has a bound offset.
+pub(crate) fn moves(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    crate::plan::bindings(plan, node).any(|b| bound_offset(&b))
 }
 
 fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRow) -> bool {

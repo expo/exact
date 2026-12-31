@@ -15,6 +15,8 @@ extern crate self as exact_apple_account_origin;
 
 #[cfg(feature = "app-sources")]
 mod app;
+#[cfg(exact_app_library)]
+mod app_code;
 mod carrier;
 #[cfg(target_vendor = "apple")]
 mod ffi;

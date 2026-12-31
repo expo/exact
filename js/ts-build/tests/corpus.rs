@@ -648,7 +648,9 @@ export async function session() {
 }"#;
     let error = compile(stream, &[]).unwrap_err();
     assert!(
-        error.contains("exact:fetch") && error.contains("dataActor"),
+        ["exact:fetch", "dataActor", "Linux", "Apple"]
+            .iter()
+            .all(|part| error.contains(part)),
         "{error}"
     );
     let bytes = compile(stream, &actor).unwrap();
@@ -866,6 +868,27 @@ export async function load(): Promise<number> {
     std::fs::write(&entry, actor).unwrap();
     let error = exact_js_ts_build::native_product(&req, &Default::default(), true).unwrap_err();
     assert!(error.message.contains("host cannot load `exact:secrets`"));
+    for dev in [false, true] {
+        let built = |reserved: serde_json::Value| {
+            driver_output(serde_json::json!({
+                "app_dir": req.app_dir, "contract_dts": req.contract_dts,
+                "sources": req.expected_sources, "dev": dev, "skip_typecheck": false,
+                "actor": true, "actor_native": true, "reserved": reserved
+            }))
+        };
+        let refused = built(serde_json::Value::Null).unwrap_err().to_string();
+        assert!(
+            refused.contains("host cannot load `exact:secrets`"),
+            "{refused}"
+        );
+        let names = serde_json::json!({ "auth": "signin", "headers": ["session"] });
+        let [.., bytes] = built(names).unwrap();
+        let hex = |text: &str| text.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+        let bytes = bytes.unwrap();
+        assert!(bytes.starts_with(&hex("XAC1")));
+        assert!(bytes.contains(&hex("secret.keep totp.entries user-presence")));
+        assert!(!bytes.contains(&hex("secret.keep signin")));
+    }
     let plain = "export async function load() { return 1 }";
     let compile = |source: &str| {
         std::fs::write(&entry, source).unwrap();

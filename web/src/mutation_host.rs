@@ -166,7 +166,7 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     runtime.push_str(&style_js);
     let module = &plan.facts.app_module;
     runtime.push_if(
-        census.session_selection && !module.asset_path.is_empty() && !module.has_owned_sources(),
+        census.session_selection && module.has_standalone_asset(),
         "  async waitForAppModule(){await $appModP;},\n",
     );
     runtime.push_str(if census.session_selection {

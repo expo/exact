@@ -425,7 +425,7 @@ impl Package<'_> {
                 cc.arg(if release { "-O2" } else { "-O0" });
             } else {
                 cc.args(if release {
-                    &["-O2"][..]
+                    &["-O2", "-g1"][..]
                 } else {
                     &["-O0", "-g1"][..]
                 });

@@ -269,6 +269,12 @@ fn render(
     let window = &config.window;
     flag(&mut xml, "keepRunning", window.keep_running, "    ");
     flag(&mut xml, "compactToolbar", window.compact_toolbar, "    ");
+    flag(
+        &mut xml,
+        "autoHideToolbar",
+        window.auto_hide_toolbar,
+        "    ",
+    );
     flag(&mut xml, "hiddenTitle", window.hidden_title, "    ");
     if !window.traffic_lights {
         xml.push_str("    <key>trafficLights</key><false/>\n");

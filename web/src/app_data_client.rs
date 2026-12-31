@@ -37,7 +37,14 @@ impl Client {
             ("auth", "Account apps end their sources with the login"),
             ("rust", "Implement its sources in app.ts"),
         ] {
-            if !manifest[key].is_null() && (key == "auth" || !manifest[key]["module"].is_null()) {
+            let blocked = match key {
+                "auth" => !manifest[key].is_null(),
+                _ => {
+                    !manifest[key]["module"].is_null()
+                        && !exact_library_build::drawing_only_module(app)
+                }
+            };
+            if blocked {
                 return Err(refused(format!(
                     "remove it for the web, or remove {key}. {instead}"
                 )));
