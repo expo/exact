@@ -289,7 +289,7 @@ A pair gives the smallest and largest sizes that fit. Here Save uses small. If t
 - **The web, Android and Linux** accept the attribute without effect on native controls.
 - **Windows** refuses the attribute. Leave it out there.
 
-Wheel pickers and date pickers ignore inherited sizes. Buttons drawn by the uniform renderer take a single literal size directly on the button. They ignore inherited sizes and ranges.
+Wheel pickers and date pickers ignore inherited sizes. A button that the uniform renderer draws takes every size, also `extra-large`, on iOS, macOS, Android and Linux.
 
 Use a literal or choose between literals. On iOS, macOS, Android and Linux, `exact check` refuses a size from an editable text field. On every host it refuses the attribute directly on a `textarea`, a colour input, a date input or a button drawn as a plain box (`lower-button-style-attr`).
 
