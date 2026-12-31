@@ -2072,7 +2072,26 @@ The visit goes on while the page is covered. Its state, scroll position and the 
 
 `firstDayOfWeek` is the day that starts the person’s week, from 1 for Monday to 7 for Sunday, as in Temporal’s `dayOfWeek`. On iOS, macOS and Windows it follows the region and the person’s own choice in system settings. Android, Linux and the web follow `formatLocale` (7 in `en-US` and 1 in `de-DE`), and a browser that does not report week data gives 7. On Android 14 and later, `formatLocale` includes the person’s own choice.
 
-`formatLocale` is the locale for dates and numbers, such as `en-US`. On iOS, macOS, Android and Linux it includes `hc-h23` or `hc-h12` when the person chose 24- or 12-hour time and the locale has the other: `en-US-u-hc-h23` on a phone in the United States that is set to 24-hour time. On Linux the locale is that of `LC_TIME`, and the choice is GNOME’s time format setting. Windows and the web do not tell this choice. A macOS app with an account [collection](data.md) tells it only when the app has [translated text](#translated-text).
+On iOS and macOS, an open account [collection](data.md) follows midnight, clock corrections, time zone changes and regional settings. The locale and first weekday change together. On iOS the scene also checks the settings when it becomes active.
+
+To keep a date selected as the week moves, store the date and derive the start of the week. January 5, 1970 was a Monday. Count days from that Monday and wrap the distance back to the first weekday into the range 0 to 6.
+
+```contract
+component App:
+  state selected = "2027-01-03"
+  resource time = exactTime()
+  derive days = calendarDiff("1970-01-05", selected, "days") ?? 0
+  derive back = ((days + 1 - time.firstDayOfWeek) % 7 + 7) % 7
+  derive start = calendarAdd(selected, -back, "days") ?? selected
+  view:
+    column:
+      text start testId="week"
+      text selected testId="selected"
+```
+
+With Sunday first, the week starts on January 3, 2027. Switching to Germany or choosing Monday in the US moves the start to December 28, 2026. Both cases leave January 3 selected.
+
+`formatLocale` is the locale for dates and numbers, such as `en-US`. On iOS, macOS, Android and Linux it includes `hc-h23` or `hc-h12` when the person chose 24- or 12-hour time and the locale has the other: `en-US-u-hc-h23` on a phone in the United States that is set to 24-hour time. On Linux the locale is that of `LC_TIME`, and the choice is GNOME’s time format setting. Windows and the web do not tell this choice.
 
 `direction` is `"rtl"` while the app shows a [strings table](#translated-text) of a language that reads right to left, and `"ltr"` otherwise. Rows and text alignment mirror without it. Read it for what the layout cannot turn, such as an arrow: `text (time.direction == "rtl" ? "←" : "→")`.
 

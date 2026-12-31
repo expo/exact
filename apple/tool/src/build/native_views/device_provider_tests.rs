@@ -305,7 +305,7 @@ fn camera_prompt_guide() -> crate::Result<()> {
   for sentence in ["Read this aloud.", "Try the next sentence."] {
     try! feed.setProps(["front": "false", "sentence": sentence])
   }
-  print((feed.view as! Surface).model.sentence)
+  print((feed.view.subviews[0] as! Surface).model.sentence)
 }
 #endif
 "#,
@@ -969,15 +969,8 @@ extension CaptionLabel {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-#[ignore = "compiles the installed camera state with a stand-in lens"]
-fn camera_review_keeps_the_shot_until_retake() {
-    run_provider(
-        include_str!("../../../tests/CameraPreview.swift"),
-        &fs::read_to_string(root().join("modules/schema/src/local/install/camera/Preview.swift"))
-            .unwrap(),
-    );
-}
+#[path = "camera_tests.rs"]
+mod camera;
 
 #[cfg(target_os = "macos")]
 #[test]
