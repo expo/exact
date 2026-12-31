@@ -97,6 +97,26 @@ fn an_undone_turn_leaves_the_rest_waiting() {
     assert_fresh(page(), &edits);
 }
 
+/// A resize leaves the record of a long scroller waiting. A text edit beside it asks the scroller
+/// again, which does not go on from the rows of its older record.
+#[test]
+fn a_scroller_whose_record_waits_does_not_go_on_from_its_rows() {
+    let words = |n| text(style(Display::Block), n);
+    let mut scrolls = style(Display::Block);
+    scrolls.size = [LengthValue::Percent(0.5), px(70.)];
+    scrolls.overflow = [Overflow::Auto; 2];
+    let rows = (0..ROWS).map(|_| block(vec![words(2)])).collect();
+    let list = node(column(), vec![node(scrolls, rows)]);
+    let page = block(vec![
+        block(vec![block(vec![words(2)])]),
+        list,
+        block(vec![words(4)]),
+    ]);
+    let last = 1 + 3 + 2 + 2 * ROWS + 1;
+    let edits = [Edit::Style(0, style(Display::Flex)), Edit::Text(last, 30)];
+    assert_fresh(page, &edits);
+}
+
 /// However often a page is resized, the records of the last time wait, and beside them those that
 /// an edit left before.
 #[test]

@@ -242,8 +242,9 @@ rotation of 90° gives `"portrait-primary"` and 270° gives `"portrait-secondary
 On Linux, these fields need presenters with the
 [`orientation` feature](../docs/site/pages/platforms/linux.md#install-the-tools).
 Standalone iOS and macOS apps can read both fields, including apps with a
-local or account collection. In an embedded UIKit view, the app must
-[forward window scene changes](../llp/1172.008.002-reusing-the-native-host.rfc.md#when-the-app-owns-the-uikit-session).
+local or account collection. In an embedded UIKit view, the app must call
+`view.scheduleViewportUpdate()` from its scene delegate's
+`windowScene(_:didUpdateEffectiveGeometry:)`, also when the size of the view stays the same.
 Linux embedded frames, live activities and apps with `host.linux.drawing` refuse these fields. There,
 compare `width` and `height` to tell whether the window is wide.
 
