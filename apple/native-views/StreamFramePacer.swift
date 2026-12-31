@@ -83,6 +83,12 @@ final class ExactStreamFramePacer: NSObject {
   private func armDisplayLink() {
     #if os(iOS)
       let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+      // An iPhone presents above 60 Hz only for a link that asks for it.
+      if let screen = (presenter as? UIView)?.window?.screen {
+        let rate = Float(screen.maximumFramesPerSecond)
+        link.preferredFrameRateRange = CAFrameRateRange(
+          minimum: min(60, rate), maximum: rate, preferred: rate)
+      }
       link.add(to: .main, forMode: .common)
       displayLink = link
     #elseif os(macOS)
