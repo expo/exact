@@ -262,7 +262,7 @@ export { count, plain, __exactLocalPump };"#;
 #[derive(Default)]
 struct Kept(Mutex<BTreeMap<String, String>>);
 
-impl exact_js_ibex::capsec_secrets::SecretStore for Kept {
+impl exact_service_secrets::SecretStore for Kept {
     fn read(&self, name: &str) -> Result<Option<String>, String> {
         Ok(self.0.lock().unwrap().get(name).cloned())
     }
