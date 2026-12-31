@@ -300,9 +300,18 @@ pub struct BuiltBundle {
 }
 
 impl BuiltBundle {
+    /// An empty slice means the import survived bundling without a native grant.
+    pub fn fetch_grants(&self) -> Option<&[String]> {
+        self.fetch.as_deref()
+    }
+
     pub fn needs_host_capabilities(&self) -> bool {
+        self.fetch.is_some() || self.needs_capabilities_beyond_fetch()
+    }
+
+    pub fn needs_capabilities_beyond_fetch(&self) -> bool {
         self.grants != GrantedCapabilities::default()
-            || self.fetch.is_some()
+            || self.sockets.is_some()
             || self.secrets.is_some()
             || self.direct_app
             || self.direct_table

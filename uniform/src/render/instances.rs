@@ -3,7 +3,7 @@ use super::{
     CHUNK, Chunk, Cover, DRAWN, Drawn, Mark, NO_MASK, PICTURE, PLACES, STRIDE, Shows, clipping,
 };
 use crate::{
-    Corners, Glyph, Group, Image, Item, Page, Quad, Shade, Shape,
+    Corners, Glyph, Group, Image, Item, Lettered, Page, Quad, QuickMap, Shade, Shape,
     atlas::{Atlas, Held, MaskKey, Place},
     border::Part,
     lower::UNCLIPPED,
@@ -11,6 +11,7 @@ use crate::{
     quick::Quick,
 };
 use exact_uniform_text::Mask;
+use std::ops::Range;
 
 /// The box around both.
 fn around(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
@@ -85,11 +86,64 @@ pub(super) struct Instances<'a> {
     open: Vec<(usize, u32, Option<[f32; 4]>)>,
     /// How many of [`Page::apart`] are before the next item.
     over: usize,
+    pub(super) kept: KeptTexts,
+}
+
+/// The instances of the texts that a page has as [`Letters`], by the number of those.
+#[derive(Default)]
+pub(super) struct KeptTexts {
+    texts: QuickMap<u64, KeptText>,
+    /// How many pages were made of them.
+    pages: u32,
+}
+
+/// The instances of one text.
+struct KeptText {
+    data: Vec<u8>,
+    marks: Vec<Mark>,
+    parts: Vec<KeptPart>,
+    /// The text's group and those around it as they were.
+    around: Vec<Around>,
+    /// The last page that had them.
+    page: u32,
+}
+
+/// Consecutive instances of a text that one chunk can hold.
+struct KeptPart {
+    instances: Range<usize>,
+    /// How many groups around the text's own the one is that cuts these.
+    out: usize,
+    /// Where that was among the slots.
+    slot: u32,
+    needs: Needs,
+    bounds: [f32; 4],
+    /// The texture of the atlas that has the letters. None for a line.
+    texture: Option<usize>,
+}
+
+/// What says of a group which of the things in it that cuts.
+#[derive(PartialEq)]
+struct Around(bool, [f32; 4], Corners);
+
+impl KeptTexts {
+    /// Forgets the texts that this page does not have.
+    fn end(&mut self) {
+        let page = self.pages;
+        self.texts.retain(|_, text| text.page == page);
+    }
+}
+
+/// A group and those around it, the page's own last.
+fn outward(groups: &[Group], group: usize) -> impl Iterator<Item = usize> {
+    std::iter::successors(Some(group), |group| {
+        (*group != 0).then(|| groups[*group].within)
+    })
 }
 
 impl<'a> Instances<'a> {
-    fn new(page: &'a Page, mut data: Vec<u8>) -> Self {
-        let count = page.items.len() + page.fades.len();
+    fn new(page: &'a Page, mut data: Vec<u8>, kept: KeptTexts) -> Self {
+        let letters = page.texts.iter().map(|text| text.letters.items.len());
+        let count = page.items.len() + page.fades.len() + letters.sum::<usize>();
         // With room for new masks, which the frame has behind them.
         let holds = count * STRIDE as usize * 5 / 4;
         data.clear();
@@ -108,17 +162,21 @@ impl<'a> Instances<'a> {
             fades: vec![],
             open: vec![],
             over: 0,
+            kept,
         }
     }
 
-    /// None when `atlas` is full. `masks` gets those that are new there. `data` is the memory to make them in.
+    /// None when `atlas` is full, and then `kept` is lost, whose places were in that one. `masks` gets those
+    /// that are new there. `data` is the memory to make them in.
     pub(super) fn of(
         page: &'a Page,
         atlas: &mut Atlas,
         masks: &mut Vec<(Place, Mask)>,
         data: Vec<u8>,
+        mut kept: KeptTexts,
     ) -> Option<Self> {
-        let mut made = Self::new(page, data);
+        kept.pages = kept.pages.wrapping_add(1);
+        let mut made = Self::new(page, data, kept);
         let mut fades = page.fades.iter().enumerate().peekable();
         let mut apart = page.apart.iter().peekable();
         let mut nth = 0;
@@ -135,6 +193,14 @@ impl<'a> Instances<'a> {
                     .map_or(page.items.len(), |(_, fade)| fade.items.start);
                 let end = apart.peek().map_or(end, |part| part.over.min(end));
                 nth += made.letters(first, &page.items[nth..end], atlas, masks)?;
+                continue;
+            }
+            if let Item::Letters(index) = item {
+                made.text(&page.texts[*index as usize], atlas, masks)?;
+                nth += 1;
+                while made.ends(nth) {
+                    made.close();
+                }
                 continue;
             }
             let held = match (MaskKey::of(page, item), item) {
@@ -155,6 +221,7 @@ impl<'a> Instances<'a> {
                 made.close();
             }
         }
+        made.kept.end();
         Some(made)
     }
 
@@ -287,6 +354,86 @@ impl<'a> Instances<'a> {
         Some(items.len())
     }
 
+    /// Adds a text, as it was on the last page if nothing around it has changed. None when `atlas` is full.
+    fn text(
+        &mut self,
+        text: &Lettered,
+        atlas: &mut Atlas,
+        masks: &mut Vec<(Place, Mask)>,
+    ) -> Option<()> {
+        if !self.open.is_empty() {
+            let group = text.group;
+            for item in &text.letters.items {
+                match item {
+                    Item::Glyph(it) => {
+                        let held = atlas.letter(&it.key, masks)?;
+                        self.item(&Item::Glyph(Glyph { group, ..*it }), Some(held));
+                    }
+                    Item::Outlined(it) => {
+                        let held = atlas.hold(MaskKey::Outline(it.outline.clone()), masks)?;
+                        if let Some(place) = held.place {
+                            let quad = masked(it.origin, group, it.colour, place);
+                            self.add(quad, place.word(), held.name, Shows::Atlas(place.texture));
+                        }
+                    }
+                    Item::Quad(nth) => {
+                        let quad = text.letters.quads[*nth as usize];
+                        self.quad(Quad { group, ..quad });
+                    }
+                    _ => {}
+                }
+            }
+            return Some(());
+        }
+        let page = self.kept.pages;
+        let groups = &self.page.groups;
+        let around = outward(groups, text.group as usize);
+        let around =
+            around.map(|at| Around(groups[at].scrolls, groups[at].clip, groups[at].corners));
+        let around: Vec<_> = around.collect();
+        let known = self.kept.texts.remove(&text.letters.number);
+        let mut known = match known.filter(|known| known.around == around) {
+            Some(known) => known,
+            None => KeptText::of(text, groups, around, atlas, masks)?,
+        };
+        known.page = page;
+        for part in &mut known.parts {
+            let group = outward(groups, text.group as usize)
+                .nth(part.out)
+                .expect("as many groups as before");
+            let slot = self.slot(group);
+            let bytes =
+                part.instances.start * STRIDE as usize..part.instances.end * STRIDE as usize;
+            if slot != part.slot {
+                part.slot = slot;
+                for instance in known.data[bytes.clone()].chunks_exact_mut(STRIDE as usize) {
+                    instance[STRIDE as usize - 4..].copy_from_slice(&slot.to_le_bytes());
+                }
+            }
+            let at = self.next();
+            self.data.extend_from_slice(&known.data[bytes]);
+            self.marks
+                .extend_from_slice(&known.marks[part.instances.clone()]);
+            self.chunk(Chunk {
+                needs: part.needs,
+                around: (part.texture.is_none() && part.instances.len() == 1).then_some(Shape {
+                    edges: part.bounds,
+                    ..Shape::default()
+                }),
+                instances: at..self.next(),
+                opaque: false,
+                group,
+                mover: group,
+                bounds: part.bounds,
+                shows: part.texture.map_or(Shows::None, Shows::Atlas),
+                fade: None,
+                over: self.over,
+            });
+        }
+        self.kept.texts.insert(text.letters.number, known);
+        Some(())
+    }
+
     /// Where a group is in the last room.
     fn slot(&mut self, group: usize) -> u32 {
         self.slot[group].unwrap_or_else(|| self.place(group))
@@ -299,7 +446,7 @@ impl<'a> Instances<'a> {
             (last.group, last.fade, last.over) == (next.group, next.fade, next.over)
                 && last.needs == next.needs
                 && next.needs != Needs::Edges
-                && last.instances.len() < CHUNK as usize
+                && last.instances.len() + next.instances.len() <= CHUNK as usize
                 && last.shows == next.shows
                 && matches!(next.shows, Shows::None | Shows::Atlas(_))
         };
@@ -347,22 +494,22 @@ impl<'a> Instances<'a> {
         let mask = place.map_or(NO_MASK, Place::word);
         let place = || place.expect("it has a mask");
         let quad = match item {
-            // Clear until a state gives it a colour.
-            Item::Quad(index) => {
-                let quad = self.page.quads[*index as usize];
-                if quad.colour[3] == 0 {
-                    return;
-                }
-                return self.add(quad, NO_MASK, name, Shows::None);
-            }
+            Item::Quad(index) => return self.quad(self.page.quads[*index as usize]),
             Item::Image(index) => return self.image(&self.page.images[*index as usize]),
             Item::Glyph(it) => masked(it.origin, it.group, it.colour, place()),
             Item::Outlined(it) => masked(it.origin, it.group, it.colour, place()),
             Item::Gradient(index) => self.page.gradients[*index as usize].quad(),
             Item::Shadow(index) => self.page.shadows[*index as usize].quad(),
-            Item::Border(_) | Item::Shade(_) => return,
+            Item::Border(_) | Item::Shade(_) | Item::Letters(_) => return,
         };
         self.add(quad, mask, name, Shows::Atlas(place().texture));
+    }
+
+    fn quad(&mut self, quad: Quad) {
+        // Clear until a state gives it a colour.
+        if quad.colour[3] > 0 {
+            self.add(quad, NO_MASK, 0, Shows::None);
+        }
     }
 
     /// An instance for each of its masks and pictures. None when `atlas` is full.
@@ -455,6 +602,83 @@ impl<'a> Instances<'a> {
             fade,
             over: self.over,
         });
+    }
+}
+
+/// A line has no mask.
+const LINE: Held = Held {
+    place: None,
+    name: 0,
+};
+
+impl KeptText {
+    /// None when `atlas` is full.
+    fn of(
+        text: &Lettered,
+        groups: &[Group],
+        around: Vec<Around>,
+        atlas: &mut Atlas,
+        masks: &mut Vec<(Place, Mask)>,
+    ) -> Option<Self> {
+        let items = &text.letters.items;
+        let mut out = Self {
+            data: Vec::with_capacity(items.len() * STRIDE as usize),
+            marks: Vec::with_capacity(items.len()),
+            parts: vec![],
+            around,
+            page: 0,
+        };
+        for item in items {
+            let (held, origin, colour) = match item {
+                Item::Glyph(it) => (atlas.letter(&it.key, masks)?, it.origin, it.colour),
+                Item::Outlined(it) => {
+                    let key = MaskKey::Outline(it.outline.clone());
+                    (atlas.hold(key, masks)?, it.origin, it.colour)
+                }
+                _ => (LINE, [0; 2], [0; 4]),
+            };
+            let (quad, mask, texture) = match (item, held.place) {
+                (Item::Quad(nth), _) => (text.letters.quads[*nth as usize], NO_MASK, None),
+                (_, Some(place)) => {
+                    let quad = masked(origin, 0, colour, place);
+                    (quad, place.word(), Some(place.texture))
+                }
+                _ => continue,
+            };
+            if texture.is_none() && quad.colour[3] == 0 {
+                continue;
+            }
+            let name = held.name;
+            let edges = quad.outer.edges;
+            let group = clipping(groups, text.group as usize, edges);
+            let steps = outward(groups, text.group as usize).take_while(|at| *at != group);
+            let next = KeptPart {
+                instances: out.marks.len()..out.marks.len() + 1,
+                out: steps.count(),
+                slot: 0,
+                needs: Needs::of(&quad, mask),
+                bounds: edges,
+                texture,
+            };
+            out.data.extend_from_slice(&quad.bytes(mask));
+            out.marks.push(Mark {
+                edges,
+                hash: plain(name, edges, quad.colour),
+            });
+            match out.parts.last_mut() {
+                Some(last)
+                    if (last.out, last.texture, last.needs)
+                        == (next.out, next.texture, next.needs)
+                        && next.needs != Needs::Edges
+                        && last.instances.len() < CHUNK as usize =>
+                {
+                    last.instances.end += 1;
+                    last.bounds = self::around(last.bounds, edges);
+                }
+                _ => out.parts.push(next),
+            }
+        }
+        Some(out)
     }
 }
 

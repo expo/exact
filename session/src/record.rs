@@ -295,6 +295,13 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             },
             Cause::Event(Event::Field { .. }) => return other("field"),
             Cause::Event(Event::Shown { .. }) => return other("shown"),
+            Cause::Event(Event::MotionEnd { finished, .. }) => {
+                return other(if *finished {
+                    "motion finished"
+                } else {
+                    "motion cancelled"
+                })
+            }
             Cause::Event(Event::Observed { .. }) => return other("observed"),
             #[cfg(exact_native)]
             Cause::Event(Event::Native { .. }) => return other("native"),
