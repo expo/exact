@@ -1017,6 +1017,8 @@ impl LayoutJob {
             if let Some(_grid) = next.filter(|&up| self.tree.style(up).has_fixed_columns()) {
                 #[cfg(debug_assertions)]
                 self.assert_as_wide(_grid);
+                // Where the item answers otherwise, the boxes around the grid are asked.
+                self.state.txn.by_answers = true;
                 return true;
             }
             walked += 1;
