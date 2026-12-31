@@ -13,8 +13,7 @@ pub(crate) type CalleeMap = std::rc::Rc<std::cell::RefCell<CalleeCapture>>;
 
 #[path = "derive_effects.rs"]
 mod analysis;
-use analysis::takes_item;
-pub(crate) use analysis::{effects, Effects};
+pub(crate) use analysis::{effects, takes_item, Effects};
 
 #[path = "derive_scalar.rs"]
 mod scalar;
@@ -809,10 +808,9 @@ pub(crate) fn read(plan: &Plan, mut id: u32, scope: &Scope, field: bool) -> Resu
         }
         if takes_item(plan, d) {
             owner.item(plan, 0).ok_or("derive item")?
-        } else if offset == 0 {
-            "items".into()
         } else {
-            format!("items.slice({offset})")
+            let slice = optional(offset != 0, || format!(".slice({offset})"));
+            format!("items{slice}")
         }
     } else {
         owner.values(plan).join(",")

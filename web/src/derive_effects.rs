@@ -138,7 +138,7 @@ fn direct(plan: &Plan, ops: &[Instruction]) -> Effects {
 
 // Lists and records can serve all the children of one row. For a scalar
 // called in its own row, passing items[0] at each call can cost more bytes.
-pub(super) fn takes_item(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
+pub(crate) fn takes_item(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
     use exact_plan::TypeKind::{List, Record};
     let e = effects(plan, d.body);
     plan.facts.release_single_session

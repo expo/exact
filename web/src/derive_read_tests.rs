@@ -1168,9 +1168,12 @@ component App:
             .replace("SELECT", test)
             .replace("OTHERWISE", otherwise);
         let compiled = contract::compile(&source).unwrap();
-        let plan = Plan::new(&compiled);
-        let keys = inputs(&plan, plan.derives[1].body, &Scope::default()).unwrap();
-        assert_eq!(keys, expected);
+        for development in [false, true] {
+            let mut plan = Plan::new(&compiled);
+            plan.facts.development = development;
+            let keys = inputs(&plan, plan.derives[1].body, &Scope::default()).unwrap();
+            assert_eq!(keys, expected);
+        }
     }
 }
 
