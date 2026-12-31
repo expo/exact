@@ -51,7 +51,7 @@ impl Frame {
     pub(crate) fn ink(&self) -> Option<Rect> {
         let width = self.width.max(1) as usize;
         let rows = || self.pixels.chunks(width);
-        let shows = |row: &[u32]| row.iter().any(|&word| word != 0);
+        let shows = |row: &[u32]| row[0] != 0 || row.iter().fold(0, |bits, word| bits | word) != 0;
         let top = rows().position(shows)?;
         let bottom = rows().rposition(shows)? + 1;
         let (mut left, mut right) = (width, 0);
