@@ -285,7 +285,8 @@ pub unsafe extern "C" fn exact_uniform_state(
     let state = match state {
         0 => State::Over,
         1 => State::Keyed,
-        _ => State::Held,
+        2 => State::Held,
+        _ => State::Off,
     };
     unsafe { held(view) }.state(state, node, on, moves)
 }

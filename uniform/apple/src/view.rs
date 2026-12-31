@@ -10,8 +10,8 @@ use exact_gpu_metal::MetalDevice;
 use exact_motion::{Easing, TimingFunction, Transition, TransitionProperty, native};
 use exact_painted::{Part, Read};
 use exact_scene::{
-    ClipRect, Effect, Gesture, KeyframeAnim, Material, ParagraphLinks, PressFeedback, Revision,
-    ScrollExtent, Site, Snapshot, Transform, exgl, flag, motion::press_flag,
+    ClipRect, Effect, Gesture, KeyframeAnim, Material, MenuCommand, ParagraphLinks, PressFeedback,
+    Revision, ScrollExtent, Site, Snapshot, Transform, exgl, flag, motion::press_flag,
 };
 use exact_uniform::{
     Colours, Face, Layer, Letter, LetterKey, Lettering, Look, Manner, Other, Page, Pictures,
@@ -351,6 +351,7 @@ fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
     let (of, all) = system.of(scene, false);
     let colours = Colours { of: &of, all };
     let ground = |node, own| colours.pair(node, Use::Ground, 0, own).unwrap_or(own);
+    let rest = |node| scene.row::<Effect>(node).map_or(1., |it| it.0.opacity);
     let mut looks = hovered(scene, colours);
     #[cfg(exact_focus_look)]
     for (row, _) in scene.rows::<exact_scene::FocusFeedback>().values() {
@@ -389,10 +390,20 @@ fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
             )));
         }
         if row.flags & press_flag::HAS_OPACITY != 0 {
-            let rest = scene.row::<Effect>(row.node);
-            let rest = rest.map_or(1., |(row, _)| row.opacity);
             let whole = row.flags & press_flag::OPACITY_ABSOLUTE != 0;
-            add(Other::Opacity(row.opacity * if whole { 1. } else { rest }));
+            let rest = if whole { 1. } else { rest(row.node) };
+            add(Other::Opacity(row.opacity * rest));
+        }
+    }
+    for (row, place) in scene.rows::<MenuCommand>().values() {
+        // A button that the app has disabled looks so already.
+        let flags = scene.item(row.node).map_or(0, |item| item.node.flags);
+        if flags & flag::DISABLED == 0 && place.starts_with("24:capture-text-from-camera") {
+            let off = Other::Opacity(0.4 * rest(row.node));
+            looks.push(Look {
+                state: State::Off,
+                ..Look::played(row.node, off)
+            });
         }
     }
     looks.sort_by_key(|look| look.node);

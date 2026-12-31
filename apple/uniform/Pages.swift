@@ -496,6 +496,7 @@ enum UniformState: UInt32 {
   case over = 0
   case keyed = 1
   case held = 2
+  case off = 3
 }
 
 /// How the view that holds a drawing shows it. `ground` is the colour behind it, or 0 where that is
