@@ -143,6 +143,7 @@ component App:
         }
     });
     images.folder = Some(Box::new(api::providers::Saved {
+        reads: None,
         root: None,
         decoders: [("still".into(), decoder)].into(),
     }));

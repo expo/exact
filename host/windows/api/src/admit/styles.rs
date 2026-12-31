@@ -1,4 +1,4 @@
-use super::{family::draws_family, Report, OVERFLOW};
+use super::{family::draws_family, literal, Report, OVERFLOW};
 use exact_core_plan::{
     binding_closed_values, literal_value, named_animations, node_bindings,
     presentation::transition_text, result_literals, AdmissionSite, BindingKey,
@@ -6,7 +6,7 @@ use exact_core_plan::{
 use exact_kernel_style::Color;
 use exact_motion::{Property, Transitions};
 use exact_plan::{BindingsRow, NodesRow, Plan, Value};
-use exact_schema::{NodeType, StyleId};
+use exact_schema::{NodeType, PropId, StyleId};
 
 /// Layout, which the shared engine computes, and boxes, on any element.
 pub(super) const ANY: &[StyleId] = {
@@ -164,10 +164,13 @@ pub(super) const ONLY: &[(&[NodeType], &[StyleId])] = {
     ]
 };
 
+const LINE: &[&str] = &["solid", "none"];
+/// The lines of a border that the uniform renderer draws.
+const PATTERNS: &[&str] = &["solid", "dashed", "dotted", "none"];
+
 /// Styles of which only these values are drawn.
 pub(super) const VALUES: &[(StyleId, &[&str])] = {
     use StyleId::*;
-    const LINE: &[&str] = &["solid", "none"];
     &[
         (BorderStyleTop, LINE),
         (BorderStyleRight, LINE),
@@ -199,6 +202,19 @@ pub(super) const UNFRAMED: &[StyleId] = {
 };
 
 impl Report<'_> {
+    /// Whether the host paints the box of this element itself in an app with the uniform renderer.
+    fn host_paints(&self, on: NodeType, site: AdmissionSite) -> bool {
+        let button = |id| {
+            let node = self.plan.node(id);
+            literal(self.plan, &node, PropId::Type) == Some("button")
+        };
+        match (on, site) {
+            (NodeType::TextInput, _) => true,
+            (NodeType::Control, AdmissionSite::NodeBinding(id, _)) => !button(id),
+            _ => false,
+        }
+    }
+
     /// Read each list of transitions or animations that a declaration can give.
     fn lists(
         &mut self,
@@ -264,8 +280,14 @@ impl Report<'_> {
                 let message = format!("Windows does not draw `{name}` on this element.");
                 return self.refuse(message, Some(site));
             }
-            // The uniform renderer draws each state (LLP 1172.023.007 D20).
+            // A state and an effect that the uniform renderer draws (LLP 1172.023.007 D10, D20).
             None if self.uniform && PRESSED.contains(&style) => (),
+            None if self.uniform && EFFECTS.contains(&style) => {
+                if self.host_paints(on, site) {
+                    let message = format!("Windows does not draw `{name}` on this control. Put it on a box around the control.");
+                    return self.refuse(message, Some(site));
+                }
+            }
             None if !ANY.contains(&style) => {
                 if matches!(
                     style,
@@ -391,9 +413,12 @@ impl Report<'_> {
             }
             return;
         }
-        let Some((_, allowed)) = VALUES.iter().find(|(id, _)| *id == style) else {
+        let Some((_, mut allowed)) = VALUES.iter().find(|(id, _)| *id == style) else {
             return;
         };
+        if allowed == LINE && self.uniform && !self.host_paints(on, site) {
+            allowed = PATTERNS;
+        }
         let values = exact_core_plan::literal_values(self.plan, b);
         // The compiler names a grouped list's look, and the theme draws it.
         let grouped = ["-exact-grouped-card-", "-exact-grouped-edge-"];
@@ -434,6 +459,14 @@ const PRESSED: &[StyleId] = &[
     StyleId::PressOpacity,
     StyleId::PressOpacityTo,
     StyleId::PressScale,
+];
+
+/// What the uniform renderer draws of a box and what is in it, beside its colours.
+const EFFECTS: &[StyleId] = &[
+    StyleId::BackgroundImage,
+    StyleId::BoxShadow,
+    StyleId::Filter,
+    StyleId::TextShadow,
 ];
 
 /// Why a window would not play a transition.

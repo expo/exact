@@ -109,7 +109,11 @@ impl Painter {
     pub fn read(
         &mut self,
         (scene, companion): (&exact_scene::Snapshot, &TerminalCompanion),
-        (controls, reorder, dialog): (&[Control], &HashMap<u32, ReorderPart>, Option<u32>),
+        (controls, reorder, dialog): (
+            &[Control],
+            &HashMap<u32, ReorderPart>,
+            Option<&worker::Modal>,
+        ),
         rows: &[ImageNodeRow],
         cache: &raster::Cache,
         (palette, bits): (crate::paint::Palette, Option<impl Fn(u32) -> u32>),
@@ -159,6 +163,7 @@ impl Painter {
             .iter()
             .filter(|c| pops(&c.meta))
             .map(|c| c.target.node);
+        let dialog = dialog.map(|modal| modal.target.node);
         let over: Vec<u32> = dialog.into_iter().chain(popovers).collect();
         let mut looks = looks(scene, (companion, controls), (palette, colours));
         let eased = eased::eased(scene, controls, &mut looks);
