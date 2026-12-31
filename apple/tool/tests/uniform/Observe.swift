@@ -107,7 +107,7 @@ final class UniformTests: XCTestCase {
   /// The system continues a box or a picture into the safe area with a reflection of this renderer's drawing.
   func continues() throws {
     let sea = app.images["Sea"].frame
-    let below = [CGPoint(x: 40, y: sea.maxY + 20), CGPoint(x: sea.midX, y: sea.maxY + 20)]
+    let below = [CGPoint(x: 60, y: sea.maxY + 20), CGPoint(x: sea.midX, y: sea.maxY + 20)]
     XCTAssertGreaterThan(app.frame.maxY, below[0].y)
     let screen = XCUIScreen.main.screenshot().image
     XCTAssertEqual(try below.map { try colour(at: $0, of: screen) }, ["800080", "0000ff"])
@@ -180,6 +180,10 @@ final class UniformTests: XCTestCase {
     XCTAssertTrue(app.navigationBars.staticTexts["Title"].waitForExistence(timeout: 10))
     try expect("Under", "ff0000", "under a navigation bar")
     try expect("Orange", "ffa500", "beside the pages")
+    let corner = CGPoint(x: 1, y: app.staticTexts["Purple"].frame.minY + 59)
+    XCTAssertEqual(
+      try colour(at: corner, of: XCUIScreen.main.screenshot().image), "ffffff",
+      "past the round corner of a page")
     try spins()
     try groups()
     app.buttons["untitle"].tap()

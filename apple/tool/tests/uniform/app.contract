@@ -20,7 +20,7 @@ component App:
         outlet
         row height=40 margin-top=640 background-color="#ffa500":
           text "Orange"
-      row position="absolute" left=0 right=0 bottom="env(safe-area-inset-bottom)" height=60 background-color="#800080" -exact-safe-area-extend="bottom" testId="bar":
+      row position="absolute" left=40 right=0 bottom="env(safe-area-inset-bottom)" height=60 background-color="#800080" -exact-safe-area-extend="bottom" testId="bar":
         text "Purple"
       image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mP4z/AfiBggFAA31gf5htMR8gAAAABJRU5ErkJggg==" alt="Sea" position="absolute" right=0 bottom="env(safe-area-inset-bottom)" width=60 height=60 -exact-tint-color="#0000ff" -exact-safe-area-extend="bottom"
 
@@ -119,7 +119,7 @@ component Titled(visitId: string):
   inject:
     goBack: action()
   view:
-    column navigationKey=visitId position="absolute" inset=0 background-color="#ffffff":
+    column navigationKey=visitId position="absolute" inset=0 border-radius=40 background-color="#e0ffe0":
       header:
         h1 "Title"
       row background-color="#ff0000":
