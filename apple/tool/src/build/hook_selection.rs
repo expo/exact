@@ -132,6 +132,7 @@ impl SwiftHooks {
         self.route_split = !plan.route_splits.is_empty();
         self.modal_sheets = navigation && reloadable || sheets;
         self.page_grounds = navigation && (reloadable || selection::page_fills(plan));
+        self.inspector_widths = selection::inspector_widths(plan);
         self.route_splits = window_hooks::route_split_specs(plan);
         self.route_detents = window_hooks::route_detent_specs(plan);
         if sheets && !reloadable {
