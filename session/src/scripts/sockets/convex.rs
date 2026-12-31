@@ -199,7 +199,10 @@ impl Deployment {
         let c: Change = serde_json::from_str(json).map_err(|e| e.to_string())?;
         match (c.mutation, c.expire, c.drop_before, c.drop_after) {
             (Some(name), None, None, None) => {
-                self.write(&name, c.args.unwrap_or_default(), c.identity)??;
+                self.write(&name, c.args.unwrap_or_default(), c.identity)?
+                    .map_err(|_| {
+                        format!("Another client cannot run {name:?}, which is declared with error")
+                    })?;
                 self.broadcast()
             }
             _ if c.args.is_some() || c.identity.is_some() => {
@@ -301,6 +304,15 @@ impl Deployment {
                 }
                 client.query_set = new_version;
             }
+            // The client sends a write under way at expiry again after it renews the token.
+            Frame::Mutation { .. }
+                if client
+                    .token
+                    .as_ref()
+                    .is_some_and(|t| !self.data.tokens.contains_key(t)) =>
+            {
+                return Ok(())
+            }
             Frame::Mutation { request_id, call } => return self.mutation(id, request_id, call),
             Frame::Event => return Ok(()),
         }
@@ -312,22 +324,26 @@ impl Deployment {
         let name = &call.udf_path;
         let key = (client.session.clone().ok_or("Missing session")?, request);
         let mut drop_after = false;
-        if let Some(cut) = self.cut.as_mut().filter(|cut| &cut.name == name) {
-            if let Some((expected, original)) = &cut.retry {
-                if expected == &key {
+        if let Some(cut) = &mut self.cut {
+            match &cut.retry {
+                Some((expected, original)) if expected == &key => {
                     if original != &call {
-                        return Err("The retried Convex mutation changed its arguments".into());
+                        return Err(
+                            "The retried Convex mutation changed its name or arguments".into()
+                        );
                     }
                     self.cut = None;
                 }
-            } else {
-                cut.retry = Some((key.clone(), call.clone()));
-                if !cut.after {
-                    self.close(id);
-                    self.out.push((id, None));
-                    return Ok(());
+                None if &cut.name == name => {
+                    cut.retry = Some((key.clone(), call.clone()));
+                    if !cut.after {
+                        self.close(id);
+                        self.out.push((id, None));
+                        return Ok(());
+                    }
+                    drop_after = true;
                 }
-                drop_after = true;
+                _ => {}
             }
         }
         if let Some((original, reply)) = self.receipts.get(&key) {
@@ -482,4 +498,68 @@ fn a_dropped_request_needs_the_original_session_number_and_arguments() {
     server.send(3, &add(0, "Milk")).unwrap();
     assert!(server.unmet().is_none());
     assert_eq!(server.data.tables["todos"].len(), 3);
+}
+
+#[cfg(test)]
+fn connected(fixture: Value, tokens: &[&str]) -> Deployment {
+    let mut server = Deployment::new(&fixture.to_string(), Span::point(1, 1)).unwrap();
+    for (id, token) in (1..).zip(tokens) {
+        server.open(id);
+        for frame in [
+            json!({"type":"Connect","sessionId":id.to_string()}),
+            json!({"type":"Authenticate","baseVersion":0,"tokenType":"User","value":token}),
+        ] {
+            server.send(id, &frame.to_string()).unwrap();
+        }
+    }
+    server.out.clear();
+    server
+}
+
+#[test]
+fn a_retry_under_another_name_is_refused() {
+    let mut server = connected(
+        json!({"tokens":{"t":"one"}, "dropBefore":"add",
+            "mutations":{"add":{"insert":"rows"},"other":{"insert":"rows"}}}),
+        &["t", "t"],
+    );
+    let write = |name| json!({"type":"Mutation","requestId":0,"udfPath":name,"args":[{}]});
+    server.send(1, &write("add").to_string()).unwrap();
+    server.open(3);
+    server
+        .send(3, r#"{"type":"Connect","sessionId":"1"}"#)
+        .unwrap();
+    let why = server.send(3, &write("other").to_string()).unwrap_err();
+    assert!(why.contains("name or arguments"), "{why}");
+    assert!(server.data.tables.is_empty());
+}
+
+#[test]
+fn a_write_under_way_when_its_token_expires_waits_for_the_next_sign_in() {
+    let mut server = connected(
+        json!({"tokens":{"old":"one","new":"one"},"mutations":{"add":{"insert":"rows"}}}),
+        &["old", "old"],
+    );
+    server
+        .change(r#"{"expire":"old"}"#, Span::point(2, 1))
+        .unwrap();
+    let write = r#"{"type":"Mutation","requestId":0,"udfPath":"add","args":[{}]}"#;
+    server.send(2, write).unwrap();
+    assert!(server.data.tables.is_empty());
+    let renew = json!({"type":"Authenticate","baseVersion":1,"tokenType":"User","value":"new"});
+    server.send(2, &renew.to_string()).unwrap();
+    server.send(2, write).unwrap();
+    assert_eq!(server.data.tables["rows"][0]["owner"], "one");
+}
+
+#[test]
+fn another_client_cannot_run_a_refused_mutation() {
+    let mut server = connected(
+        json!({"mutations":{"add":{"error":"Row limit reached"}}}),
+        &[],
+    );
+    let why = server
+        .change(r#"{"mutation":"add"}"#, Span::point(2, 1))
+        .unwrap_err();
+    assert!(why.contains("declared with error"), "{why}");
 }
