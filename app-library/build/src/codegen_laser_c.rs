@@ -278,6 +278,9 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
         DirectReturnIr::Bool => 1,
         DirectReturnIr::Record { layout, .. } => layout.size,
         DirectReturnIr::Table { .. } => 8,
+        DirectReturnIr::Unit | DirectReturnIr::String => {
+            unreachable!("direct unit/string return not yet enabled for Laser S")
+        }
     };
     let _ = writeln!(
         out,

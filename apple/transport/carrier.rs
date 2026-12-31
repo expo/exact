@@ -364,3 +364,22 @@ mod registry {
     }
     apple_links!(request_exports);
 }
+
+#[test]
+fn failure_codes_keep_their_meanings() {
+    for (code, expected) in [
+        (0, FailureKind::Network),
+        (1, FailureKind::Refused),
+        (2, FailureKind::Timeout),
+        (3, FailureKind::Decode),
+        (4, FailureKind::Unsent),
+    ] {
+        // SAFETY: the box is made by the first call and taken once.
+        let reply =
+            unsafe { Box::from_raw(exact_carrier_failure(c"x".as_ptr(), code).cast::<Reply>()) };
+        assert!(
+            matches!(*reply, Reply::Failed { kind, .. } if kind == expected),
+            "{code}"
+        );
+    }
+}

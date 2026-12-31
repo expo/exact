@@ -259,3 +259,100 @@ fn a_window_that_a_call_leaves_without_an_end_stays_with_its_call() {
         assert!(feed_copied(&source, true).is_some(), "{source}");
     }
 }
+
+#[test]
+fn local_commands_share_one_action_for_all_calls() {
+    let calls: String = (0..12)
+        .map(|i| format!("      Item(id=\"a{i}\")\n"))
+        .collect();
+    let page = format!(
+        r#"component App:
+  view:
+    column:
+{calls}
+component Item(id: string):
+  action go:
+    copyText(id)
+  view:
+    button id press=go appearance="none"
+"#
+    );
+    for command in [
+        "showPopover(id)",
+        r#"showPopover(id, source="trigger")"#,
+        "hidePopover(id)",
+        "scrollIntoView(id)",
+        r#"scrollIntoView(id, block="end", behavior="instant")"#,
+        "preventDefault()",
+        "stopPropagation()",
+        "copyText(id)",
+    ] {
+        let source = page.replace("copyText(id)", command);
+        let (plan, _) = lower_with_options(
+            &source,
+            None,
+            crate::ComponentTier::Frames,
+            crate::LowerOptions {
+                web_target: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(plan.component_defs.len(), 1, "{command}");
+        assert_eq!(plan.component_uses.len(), 12, "{command}");
+        assert_eq!(plan.actions.len(), 1, "{command}");
+    }
+    let completion = page.replace("copyText(id)", "scrollIntoView(id, then=done)").replace(
+        "  action go:",
+        "  state result = \"\"\n  action done(outcome: string):\n    result = outcome\n  action go:",
+    );
+    let (plan, _) = lower_with_census(&completion, None, crate::ComponentTier::Frames, false);
+    assert!(plan.component_uses.is_empty());
+    assert_eq!(plan.reveal_actions().len(), 12);
+}
+
+#[test]
+fn a_literal_status_shares_outside_a_header() {
+    let page = r#"component App:
+  view:
+    column:
+      header:
+        Readout(label="Top")
+      Readout(label="One")
+      Readout(label="Two")
+component Readout(label: string):
+  view:
+    text label role="status"
+"#;
+    let row = page.replace(
+        "text label role=\"status\"",
+        "row role=\"status\":\n      text label",
+    );
+    for source in [page, &row] {
+        let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+        assert_eq!(plan.component_uses.len(), 2, "{source}");
+    }
+    let group = page.replace("status", "group");
+    let (plan, _) = lower_with_census(&group, None, crate::ComponentTier::Frames, false);
+    assert!(plan.component_defs.is_empty());
+}
+
+#[test]
+fn a_status_inside_one_shared_parent_needs_no_second_frame() {
+    let source = r#"component App:
+  view:
+    column:
+      Panel(label="One")
+      Panel(label="Two")
+component Panel(label: string):
+  view:
+    column:
+      Readout(label=label)
+component Readout(label: string):
+  view:
+    row role="status":
+      text label
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.component_uses.len(), 2);
+}

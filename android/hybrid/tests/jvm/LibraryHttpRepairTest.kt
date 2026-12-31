@@ -230,6 +230,7 @@ object LibraryHttpRepairTest {
             "item23_foreground_upload_and_download_progress" to ::testItem23ForegroundProgress,
             "audit_foreground_404_save_to_file_preserves_dest" to ::testAuditForeground404File,
             "audit_http_worker_interrupt_not_poisoned" to ::testAuditWorkerInterruptNotPoisoned,
+            "audit_sibling_close_preserves_active_transfer_manager" to ::testAuditSiblingClosePreservesActiveManager,
         )
         val failures = ArrayList<String>()
         val selected = if (args.isEmpty()) checks else args.map { arg -> checks.single { it.first == arg } }
@@ -1266,5 +1267,94 @@ object LibraryHttpRepairTest {
             check(!acceptor.isAlive && released.await(15, TimeUnit.SECONDS)) { "HTTP workers did not stop" }
         }
         check(results.isEmpty()) { "unexpected reply ${results.peek()}" }
+    }
+
+    private fun testAuditSiblingClosePreservesActiveManager() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "exact-and-sib-${System.nanoTime()}").apply { mkdirs() }
+        val server = ServerSocket(0, 4, loopback)
+        val port = server.localPort
+        val srvThread = thread(isDaemon = true) {
+            runCatching {
+                server.soTimeout = 5000
+                server.accept().use { s ->
+                    readReq(BufferedInputStream(s.getInputStream()))
+                    val body = "sibling-safe-body"
+                    s.getOutputStream().write(
+                        "HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray(),
+                    )
+                    s.getOutputStream().flush()
+                }
+            }
+        }
+        val fgEvents = LinkedBlockingQueue<String>()
+        val fg = LibraryTransferManager(dir, null, 701L, { _, b -> fgEvents.offer(String(b, StandardCharsets.UTF_8)) }, {})
+        val bg = LibraryTransferManager(dir, null, 702L, { _, _ -> }, {})
+        try {
+            // Closing a short-lived sibling session (e.g. LibraryBackgroundService wake) must not
+            // evict the live foreground LibraryTransferManager from activeManagers.
+            bg.close()
+            val storePath = File(dir, "exact-bg-transfers.json").absolutePath
+            val dest = File(dir, "out.bin")
+            val started = fg.start(encodeTransferSpec("sib-1", "download", "GET", "http://127.0.0.1:$port/f", dest.absolutePath))
+            check(started.isNotEmpty() && started[0] == 1.toByte()) { "fg.start failed" }
+            // Drain the direct run started by fg.start, then also simulate a JobService executing
+            // on the same storeDir via a headless manager (mgrCtx = 0) when fg is still live.
+            var gotDirect = false
+            val dl = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (System.nanoTime() < dl) {
+                val ev = fgEvents.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                if (ev.contains("\"kind\":\"completed\"") && ev.contains("\"id\":\"sib-1\"")) {
+                    gotDirect = true
+                    break
+                }
+            }
+            check(gotDirect) { "fg missed direct completion event" }
+            val active = LibraryTransferManager.firstActiveManager(storePath)
+            check(active === fg) { "closing sibling manager evicted active foreground manager for $storePath" }
+            // Verify headless JobService execution also fans out completion to live managers.
+            val headless = LibraryTransferManager(dir, null, 0L)
+            try {
+                val dest2 = File(dir, "out2.bin")
+                val server2 = ServerSocket(0, 4, loopback)
+                val p2 = server2.localPort
+                val t2 = thread(isDaemon = true) {
+                    runCatching {
+                        server2.soTimeout = 5000
+                        server2.accept().use { s ->
+                            readReq(BufferedInputStream(s.getInputStream()))
+                            val body = "headless-fanout"
+                            s.getOutputStream().write(
+                                "HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray(),
+                            )
+                            s.getOutputStream().flush()
+                        }
+                    }
+                }
+                try {
+                    val s2 = headless.start(encodeTransferSpec("sib-2", "download", "GET", "http://127.0.0.1:$p2/f", dest2.absolutePath))
+                    check(s2.isNotEmpty() && s2[0] == 1.toByte()) { "headless.start failed" }
+                    var gotFanout = false
+                    val dl2 = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (System.nanoTime() < dl2) {
+                        val ev = fgEvents.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                        if (ev.contains("\"kind\":\"completed\"") && ev.contains("\"id\":\"sib-2\"")) {
+                            gotFanout = true
+                            break
+                        }
+                    }
+                    check(gotFanout) { "fg missed completion fanned out from headless manager" }
+                } finally {
+                    server2.close()
+                    t2.join(2000)
+                }
+            } finally {
+                headless.close()
+            }
+        } finally {
+            fg.close()
+            server.close()
+            srvThread.join(2000)
+            dir.deleteRecursively()
+        }
     }
 }

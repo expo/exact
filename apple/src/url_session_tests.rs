@@ -366,6 +366,16 @@ fn one_post_uses_the_next_address(sender: &Sender<()>) {
             std::io::ErrorKind::WouldBlock
         );
     }
+    // The server takes the request and closes without an answer.
+    let listener = second.try_clone().unwrap();
+    let server = std::thread::spawn(move || drop(read_head(&mut accept(&listener))));
+    assert!(matches!(post(), Err(CarrierError::Transport(_))));
+    server.join().unwrap();
+    second.set_nonblocking(true).unwrap();
+    assert_eq!(
+        second.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
     drop(second);
     assert!(
         matches!(post(), Err(CarrierError::Transport(why)) if why.starts_with("Connection refused"))

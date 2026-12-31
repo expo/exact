@@ -21,10 +21,10 @@ use exact_js_api::RuntimeFault;
 use exact_service_authority::CapSecSession;
 use exact_service_secrets::{ExactSecretCarrier, SecretCall, SecretFailure, SecretStore};
 use ibex_value::Value as JsValue;
+use ibex_vm::promise::{alloc_promise, settle_promise, PROMISE_FULFILLED, PROMISE_REJECTED};
 use ibex_vm::Vm;
-use ibex_vm::promise::{PROMISE_FULFILLED, PROMISE_REJECTED, alloc_promise, settle_promise};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 /// Mints the `exact:secrets` namespace for a package.
 pub(crate) type Mint = Arc<dyn Fn(&mut Vm, &str) -> Result<JsValue, JsValue> + Send + Sync>;

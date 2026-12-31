@@ -315,7 +315,7 @@
   },
   {
    "property": "canStartPictureInPictureAutomaticallyFromInline",
-   "reason": "platform video player hints have no HTML attribute equivalent on the web"
+   "reason": "the media controller synchronizes live playback properties"
   },
   {
    "property": "entersFullScreenWhenPlaybackBegins",

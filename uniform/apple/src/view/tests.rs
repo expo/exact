@@ -381,3 +381,62 @@ fn a_view_opens_after_the_gpu_was_readied_and_without_that() {
         assert!(PREPARES.lock().unwrap().is_none());
     }
 }
+
+#[test]
+fn a_box_with_only_an_exit_is_drawn_in_its_part_alone() {
+    use exact_painted::APART;
+    use exact_scene::{Item, Node, Paint, Producer, Side, Tables, motion};
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    for node in [1, 2] {
+        let children = (node == 1).then_some(2).into_iter().collect();
+        let node = Node {
+            node,
+            generation: 1,
+            width: 20.,
+            height: 20.,
+            ..Default::default()
+        };
+        scene.items.push(Item { node, children });
+    }
+    let paint = Paint {
+        node: 2,
+        background_light: 0xff00_00ff,
+        ..Default::default()
+    };
+    Paint::of_mut(&mut scene.sides).insert(2, (paint, String::new()));
+    let exit = motion::WireAnim {
+        name: "leave".into(),
+        duration_ms: 200.,
+        delay_ms: 0.,
+        iterations: 1.,
+        infinite: false,
+        paused: false,
+        direction: 0,
+        fill_mode: 1,
+        easing: motion::WireEasing::Linear,
+        stops: vec![],
+    };
+    let row = KeyframeAnim::new(2, motion::anim_flag::HAS_EXIT, 0);
+    let wire = motion::encode_base64_wire(&[], &[exit]).unwrap();
+    KeyframeAnim::of_mut(&mut scene.sides).insert(2, (row, wire));
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    assert_eq!(view.apart(), [2]);
+    view.part(2, Some([CALayer::new(), CALayer::new()]), true);
+    let mut shown = |top| {
+        let (size, space) = (
+            Size {
+                width: 20,
+                height: 20,
+            },
+            crate::display::srgb(),
+        );
+        view.refresh(top, size, 1., Scheme::Light, None, &space);
+        let (read, _) = view.surfaces[&top].read.as_ref().unwrap();
+        let own = read.display.iter().filter(|drawing| drawing.node == 2);
+        own.map(|drawing| drawing.unread).collect::<Vec<_>>()
+    };
+    assert_eq!([shown(PAGE), shown(2)], [vec![Some(APART)], vec![None]]);
+}

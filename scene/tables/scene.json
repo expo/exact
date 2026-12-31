@@ -5810,6 +5810,17 @@
         ["node", "u32"],
         ["name", "str", "The host class colour or named asset for the dialog's backdrop. Dialog carries the fallback pair."]
       ]
+    },
+    {
+      "name": "ComboReference",
+      "rows": "combo_references",
+      "feature": "mac_combobox",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["names", "str", "The id of a listbox or option. On a combobox field, the controlled ids and active option id separated by a NUL."]
+      ]
     }
   ],
   "uikit_styles": {

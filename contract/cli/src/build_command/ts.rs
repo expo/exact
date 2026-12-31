@@ -182,6 +182,7 @@ pub(super) fn build(
     let direct = direct_hex.is_some();
     let mut request = json!({
         "stateless_native": stateless_native,
+        "system_locale": matches!(options.target, Some("ios" | "macos")).then_some(true),
         "actor": actor,
         "actor_native": actor_native,
         "app_dir": parent(module),

@@ -1,0 +1,48 @@
+type Order = {
+  price: number,
+  quantity: number,
+  active: bool,
+  name: string,
+}
+
+type DirectSummary = {
+  amount: number,
+  count: number,
+}
+
+type Price = {
+  amount: number,
+  currency: string,
+}
+
+type ProbeLine = {
+  id: string,
+  line: string,
+}
+
+component App:
+  state streamIds: string[] = ["a", "bb"]
+  resource directCheck = checkDirect(50) as shape string else empty()
+  resource auto = runAuto(directCheck) as shape ProbeLine[] else empty()
+  resource livePrice = streamPrice() as shape Price
+  resource liveTicks = streamTicks() as shape number
+  resource liveRows = streamRows() as shape Order[] else empty()
+  resource liveBytes = streamBytes() as shape string else empty()
+  resource liveCounts = streamCount(id) for id in streamIds as shape number
+  resource liveSilent = streamSilent() as shape number
+  resource streamsCheck = checkStreams(`${livePrice.amount}:${livePrice.currency}|${liveTicks}|${liveRows.length}|${liveBytes}|${liveCounts.join(",")}|${failed(liveSilent)}`) as shape string else empty()
+  resource refreshVal = readRefresh() as shape string else empty()
+  resource done = reportAllDone(auto.length, streamsCheck, refreshVal) as shape string else empty()
+  mutation bgRefreshOut as shape string
+  mutation bgProcessOut as shape string
+  action runBgRefresh:
+    send bgRefreshOut = bgRefresh()
+  action runBgProcess:
+    send bgProcessOut = bgProcess()
+  view:
+    scroll width="100%" height="100%":
+      column gap=8 padding=16:
+        text "Exact Swift App Code Phone Check"
+        text done
+        for row in auto key=row.id:
+          text row.line

@@ -30,6 +30,20 @@ Both apps use Rust data sources. The ambient TypeScript checker, package-specifi
 integration suites, editor grammar checks and host drives return with their
 feature inputs. Self-contained compiler and design-tool tests remain runnable.
 
+## Finding what multiplies in a compile
+
+`EXACT_FRAMING_CENSUS=1` prints on standard error which components share a compiled body, once the
+plan exists. When a compile runs out of time or memory before that, use `progress`:
+
+```sh
+EXACT_FRAMING_CENSUS=progress contract check app.contract --json 2> progress.txt
+```
+
+Each `EXACT_FRAMING_PROGRESS` line is written as the work happens. The last `phase` names what was
+running. The last line with `components` and `fills` names the components with the most instances and
+the lines whose content was copied most often. All of these counts are provisional. The census
+follows if the compile finishes.
+
 ## Measuring compile work
 
 On macOS, run the cost check from the repository root.
