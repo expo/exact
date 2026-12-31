@@ -32,7 +32,7 @@ async function $sourceResult(i, seq, value, settle){
   if(!iterator&&!(value instanceof ReadableStream))return settle(true,value);
   /*}else{*/if (!(value instanceof ReadableStream)) return settle(true,value);/*}client*//*}script*/
   if (hidden || resources[i]?.seq!==seq) return value.cancel().catch(()=>{});
-  let reader;
+  let reader/*iterator{*/, cancel=false/*}else{*//*}iterator*/;
   try {
     reader=/*script{*/value/*}else{*//*client{*/iterator?value.getReader(i):/*}else{*//*}client*/value.getReader()/*}script*/;
     $readers.set(i,{seq,reader});/*client{*/
@@ -47,7 +47,7 @@ async function $sourceResult(i, seq, value, settle){
       settle(true,value);/*iterator{*/
       if($readers.get(i)?.reader!==reader)break;
       if(iterator&&resources[i]?.failed){
-        reader.cancel().catch(()=>{});
+        cancel=true;
         break;
       }/*}else{*//*}iterator*//*script{*/
       // An always-ready generator must let the browser paint and handle input.
@@ -57,12 +57,15 @@ async function $sourceResult(i, seq, value, settle){
   } catch (e) {
     /*iterator{*/if(iterator){
       if($readers.get(i)?.reader!==reader)return;
-      reader.cancel().catch(()=>{});
+      cancel=true;
     }
     /*}else{*//*}iterator*/settle(false,e);
   } finally {
     /*script{*//*}else{*/reader?.releaseLock();/*}script*/
-    if ($readers.get(i)?.reader===reader) $readers.delete(i);/*script{*/
-    $retireScopes();/*}else{*//*}script*/
+    if ($readers.get(i)?.reader===reader) {
+      $readers.delete(i);/*script{*/
+      $retireScopes();/*}else{*//*}script*//*iterator{*/
+      if(cancel)reader.cancel().catch(()=>{});/*}else{*//*}iterator*/
+    }
   }
 }

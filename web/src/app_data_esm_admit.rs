@@ -3,25 +3,45 @@ use oxc_ast::ast;
 use std::collections::BTreeSet;
 
 pub(super) fn iterator_sources(
-    parsed: &oxc_parser::ParserReturn<'_>,
     semantic: &oxc_semantic::Semantic<'_>,
     sources: &[String],
 ) -> BTreeSet<String> {
-    let mut candidates: BTreeSet<_> = sources.iter().cloned().collect();
-    for export in &parsed.module_record.local_export_entries {
-        let (Some(name), Some(local)) = (export.export_name.span(), export.local_name.name())
-        else {
-            continue;
-        };
-        if answers_once(semantic, local.as_str()) {
-            candidates.remove(name.source_text(semantic.source_text()));
+    let mut aliases = std::collections::BTreeMap::new();
+    for stmt in &semantic.nodes().program().body {
+        if let ast::Statement::ExportNamedDeclaration(decl) = stmt {
+            for spec in &decl.specifiers {
+                if !decl.export_kind.is_type() && !spec.export_kind.is_type() {
+                    aliases.insert(spec.exported.name().as_str(), spec.local.name());
+                }
+            }
         }
     }
-    candidates
+    sources
+        .iter()
+        .filter(|name| {
+            let local = aliases
+                .get(name.as_str())
+                .map_or(name.as_str(), |id| id.as_str());
+            !answers_once(semantic, local)
+        })
+        .cloned()
+        .collect()
 }
 
-/// A checked async function without `*` returns a promise of one answer.
-/// Ordinary functions can return a custom iterator or forward a generator.
+/// An ordinary function can forward an iterator unless its result rules that out.
+fn single_result(is_async: bool, result: Option<&ast::TSTypeAnnotation<'_>>) -> bool {
+    use ast::TSType;
+    is_async
+        || result.is_some_and(|annotation| {
+            matches!(
+                annotation.type_annotation,
+                TSType::TSNumberKeyword(_)
+                    | TSType::TSBooleanKeyword(_)
+                    | TSType::TSStringKeyword(_)
+            )
+        })
+}
+
 fn answers_once(semantic: &oxc_semantic::Semantic<'_>, local: &str) -> bool {
     use oxc_ast::AstKind;
     let scopes = semantic.scoping();
@@ -32,11 +52,15 @@ fn answers_once(semantic: &oxc_semantic::Semantic<'_>, local: &str) -> bool {
         return false;
     }
     match semantic.nodes().kind(scopes.symbol_declaration(symbol)) {
-        AstKind::Function(f) => f.r#async && !f.generator,
+        AstKind::Function(f) => !f.generator && single_result(f.r#async, f.return_type.as_deref()),
         AstKind::VariableDeclarator(var) => {
             match var.init.as_ref().map(ast::Expression::get_inner_expression) {
-                Some(ast::Expression::ArrowFunctionExpression(f)) => f.r#async,
-                Some(ast::Expression::FunctionExpression(f)) => f.r#async && !f.generator,
+                Some(ast::Expression::ArrowFunctionExpression(f)) => {
+                    single_result(f.r#async, f.return_type.as_deref())
+                }
+                Some(ast::Expression::FunctionExpression(f)) => {
+                    !f.generator && single_result(f.r#async, f.return_type.as_deref())
+                }
                 _ => false,
             }
         }

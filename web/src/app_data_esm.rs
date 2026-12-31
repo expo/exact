@@ -5,7 +5,7 @@ use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote};
 use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
-use exact_plan::{ResourcesRow, TypeKind, TypesId};
+use exact_plan::{ResourcesId, ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
 use sha2::{Digest, Sha256};
@@ -100,10 +100,11 @@ pub(crate) fn script_streams(plan: &Plan) -> bool {
     let names = &module.iterator_sources;
     module.local_imports
         && !names.is_empty()
-        && plan
-            .resources
-            .iter()
-            .any(|row| names.contains(plan.str(row.source)))
+        && plan.resources.iter().enumerate().any(|(i, row)| {
+            row.each.is_empty()
+                && plan.pagination(ResourcesId(i as u32)).is_none()
+                && names.contains(plan.str(row.source))
+        })
 }
 
 /// True when this plan needs the ESM dispatcher.
@@ -246,7 +247,7 @@ pub(crate) fn prepare_with_direct(
             .build(&parsed.program)
             .semantic;
         if modules.is_empty() && map.imports_module_stream() {
-            iterator_sources = admit::iterator_sources(&parsed, &semantic, required_exports);
+            iterator_sources = admit::iterator_sources(&semantic, required_exports);
         }
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
