@@ -43,7 +43,7 @@ struct Own {
     size: [u32; 2],
     moved: &'static [[i32; 2]],
 }
-const OWN: [Own; 19] = [
+const OWN: [Own; 20] = [
     Own {
         name: "text",
         page: "text",
@@ -89,6 +89,12 @@ const OWN: [Own; 19] = [
         name: "sides",
         page: "sides",
         size: [200, 150],
+        moved: &[],
+    },
+    Own {
+        name: "dashes",
+        page: "dashes",
+        size: [200, 192],
         moved: &[],
     },
     fade("fade", &[]),

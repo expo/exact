@@ -72,6 +72,12 @@ impl Line {
         }
     }
 
+    /// The same, wound around so many times.
+    pub fn times(self, turns: i32) -> Self {
+        let winding = self.winding * turns;
+        Self { winding, ..self }
+    }
+
     #[inline]
     fn x(&self, y: f64) -> f64 {
         let part = (y - self.from[1]) / (self.to[1] - self.from[1]);
