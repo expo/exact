@@ -49,6 +49,7 @@ routes nav:
   stocktake "/docs/examples/stocktake" render=build
   sentry "/docs/examples/sentry" render=build
   sentryDiagnostics "/docs/examples/sentry/diagnostics" render=build
+  softwear "/docs/examples/softwear" render=build
   shop "/docs/examples/shop" render=build
   sdui "/docs/examples/sdui" render=build
   terminalHarness "/docs/examples/terminal-harness" render=build

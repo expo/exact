@@ -984,28 +984,6 @@ pub unsafe extern "C" fn exact_http_sender_install(
     worker.requests.send(Request::Configure(sender)).is_ok()
 }
 
-/// Installs per-session Apple Step 5a services (timers, app life, Keychain/Enclave LAContext,
-/// folders/picker/leases, and background scheduling) for compiled app code (LLP 1279 step 5).
-/// Returns an opaque thread-safe `LifePusher` pointer released with `exact_library_life_free`.
-///
-/// # Safety
-/// The owner exclusively borrows a live worker before installing libraries. `host` is a retained
-/// Swift `ExactLibraryServicesHost` pointer released once via `hooks.release_host`.
-#[cfg(all(
-    exact_app_library,
-    any(
-        exact_app_timers,
-        exact_app_life,
-        exact_app_library_secrets,
-        exact_app_files,
-        exact_app_background,
-        exact_app_packages,
-        exact_app_platform,
-        exact_app_streams,
-        exact_app_refresh
-    )
-))]
-
 /// Let the sender that is installed next send app files.
 ///
 /// # Safety

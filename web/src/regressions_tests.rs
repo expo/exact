@@ -156,8 +156,13 @@ component App:
     other["share_target"] =
         json!({"action": "/", "params": {"text": "t"}, "claim": "acknowledged"});
     refused(&other, "share_target.claim");
-    other["share_target"] = json!({"action": "/", "params": {"text": "t"}, "handle": "read"});
-    refused(&other, "share_target.handle");
+    let mut handled = manifest.clone();
+    handled["share_target"]["handle"] = "read".into();
+    let site = publish(&handled).unwrap();
+    assert!(site.warnings[0].message.contains("share_target.handle"));
+    assert!(linked_manifest(&site)["share_target"]
+        .get("handle")
+        .is_none());
     manifest["share_target"]["action"] = "/share/".into();
     refused(&manifest, "share_target.action");
     manifest["share_target"]["action"] = r"/share\..\share".into();
