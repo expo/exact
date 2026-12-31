@@ -64,7 +64,10 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 102);
+    assert_eq!(kinds.len(), 103);
+    let capture = admit(E::Pointerdowncapture).unwrap();
+    assert_eq!(capture.dom, "pointerdown");
+    assert_eq!(capture.attachment, Attachment::DownCapture);
     assert!(admit(E::ExactDetentChange).is_err());
     assert!(admit(E::Accessibilityfocuschange).is_err());
     assert_eq!(
@@ -630,6 +633,26 @@ fn runner_state(r: &core_engine::TestRunner<Held>) -> String {
 
 const EVENT_SOURCE: &str = include_str!("../../apps/web-fixture/events/app.contract");
 
+const CAPTURE_ONLY: &str = r#"component App:
+  state name = ""
+  action heard(e: PointerEvent):
+    name = e.target
+  view:
+    column pointerdowncapture=heard:
+      text name
+"#;
+
+#[test]
+fn capture_and_hold_ship_independently() {
+    let source = CAPTURE_ONLY;
+    let capture = published_html(source);
+    let down = published_html(&source.replace("pointerdowncapture", "pointerdown"));
+    assert!(capture.contains("DownCapture"));
+    assert!(!capture.contains("attachPointer"));
+    assert!(down.contains("attachPointer"));
+    assert!(!down.contains("DownCapture"));
+}
+
 #[test]
 fn pointer_scroll_lock_reads_the_browser_modifier() {
     let plan = contract::compile(
@@ -759,6 +782,7 @@ fn cases() -> serde_json::Value {
     for source in [
         include_str!("fixtures/gestures-extra.contract"),
         include_str!("fixtures/pointer-rows.contract"),
+        CAPTURE_ONLY,
         include_str!("fixtures/selection-popover.contract"),
         include_str!("fixtures/atom-press.contract"),
         include_str!("fixtures/snap-change.contract"),

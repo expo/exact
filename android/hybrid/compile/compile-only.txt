@@ -169,6 +169,7 @@ UniformStubKt.class
 VectorLoopsStubKt.class
 VerticalInputStubKt.class
 VideoAlphaStubKt.class
+VideoCutsStubKt.class
 VideoPartStubKt.class
 VideoPictureStubKt.class
 VideoPosterStubKt.class

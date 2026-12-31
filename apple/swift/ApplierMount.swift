@@ -115,6 +115,7 @@ extension SessionView {
     }
     if n.kind != SceneKind.field.rawValue { applyControlHint(view, n, s) }
     presentAccess(view, id, inert: inert)
+    applySidebarSelection(self, view)
     if isSystemPicker(self, view) {
       view.isAccessibilityElement = true
       view.accessibilityTraits.insert(.button)
@@ -591,6 +592,7 @@ private func scrollBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func stripBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func arrangedParent(_: some UIView, _: UInt32) -> UIView? { nil }
 @inline(__always) private func skipSidebarMount(_: some UIView, _: UInt32) -> Bool { false }
+@inline(__always) private func applySidebarSelection(_: some UIView, _: UIView) {}
 @inline(__always) private func sidebarParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func applyViewMargins(_: some UIView, _: UIView, _: UInt32) {}
 private func hideWithoutBox(_: some UIView, _: UIView, _: UInt32) {}

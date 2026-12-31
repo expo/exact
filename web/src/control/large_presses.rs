@@ -150,6 +150,7 @@ fn later(event: EventKind) -> bool {
             | Heightrelease
             | Reorderdrop
             | Hover
+            | Pointerdowncapture
             | Pointerdown
             | Pointermove
             | Pointerup

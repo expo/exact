@@ -69,6 +69,7 @@ type HapticsFn = Box<dyn FnMut(&mut Session) -> Vec<WorldHaptic>>;
 type HapticSink = Box<dyn FnMut(&[WorldHaptic])>;
 #[derive(Default)]
 struct Hooks {
+    pressure_scale: Option<Box<dyn FnMut(Level, Level) -> RenderScale>>,
     shake: Option<Shake>,
     models: Option<Box<dyn models::ModelFrames>>,
 }
@@ -308,6 +309,17 @@ impl HostedWorld {
             self.render_scale = scale;
             self.owed = true;
         }
+    }
+
+    /// Chooses the internal scale on each pressure notice from memory and thermal
+    /// levels, in that order. Defaults to [`RenderScale::from_thermal`].
+    /// The frame rate cap still applies and the pressure hook sees the chosen scale.
+    pub fn with_pressure_scale(
+        mut self,
+        choose: impl FnMut(Level, Level) -> RenderScale + 'static,
+    ) -> Self {
+        self.hooks.get_or_insert_default().pressure_scale = Some(Box::new(choose));
+        self
     }
 
     /// Installs an opt-in pressure observer called on [`World::pressure`] after
@@ -1112,7 +1124,14 @@ impl World<DeviceEvent> for HostedWorld {
             thermal,
             NonZeroU32::new(HOSTED_RATE_CEILING_HZ).unwrap(),
         );
-        let scale = RenderScale::from_thermal(thermal);
+        let scale = match self
+            .hooks
+            .as_mut()
+            .and_then(|hooks| hooks.pressure_scale.as_mut())
+        {
+            Some(choose) => choose(memory, thermal),
+            None => RenderScale::from_thermal(thermal),
+        };
         self.set_render_scale(scale);
         if let Some(hook) = self.pressure_hook.as_mut() {
             hook(memory, thermal, scale);
