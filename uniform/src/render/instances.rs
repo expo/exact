@@ -3,6 +3,7 @@ use super::{CHUNK, Chunk, Cover, DRAWN, Drawn, Mark, NO_MASK, PICTURE, STRIDE, S
 use crate::{
     Corners, Group, Item, Page, Quad, Shape,
     atlas::{Atlas, Held, MaskKey, Place},
+    border::Part,
     lower::UNCLIPPED,
     parts::Needs,
     quick::Quick,
@@ -82,9 +83,13 @@ impl<'a> Instances<'a> {
             while let Some((fade, _)) = fades.next_if(|(_, fade)| fade.items.start <= nth) {
                 made.open(fade);
             }
-            let held = match MaskKey::of(page, item) {
-                Some(key) => Some(atlas.hold(key, masks)?),
-                None => None,
+            let held = match (MaskKey::of(page, item), item) {
+                (Some(key), _) => Some(atlas.hold(key, masks)?),
+                (None, Item::Border(index)) => {
+                    made.border(*index, atlas, masks)?;
+                    None
+                }
+                _ => None,
             };
             made.item(item, held);
             while made.ends(nth + 1) {
@@ -135,6 +140,29 @@ impl<'a> Instances<'a> {
         self.add(quad, DRAWN, name, Shows::Fade(nth));
     }
 
+    /// None when `atlas` is full.
+    fn border(
+        &mut self,
+        index: u32,
+        atlas: &mut Atlas,
+        masks: &mut Vec<(Place, Mask)>,
+    ) -> Option<()> {
+        let border = &self.page.borders[index as usize];
+        for part in border.parts() {
+            match part {
+                Part::Box(quad) => self.add(quad, NO_MASK, 0, Shows::None),
+                Part::Mask(origin, colour, covering) => {
+                    let Held { place, name } = atlas.hold(MaskKey::Border(covering), masks)?;
+                    if let Some(place) = place {
+                        let quad = masked(origin, border.group, colour, place);
+                        self.add(quad, place.word(), name, Shows::Atlas);
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
     /// `held` is the mask of an item that has one.
     fn item(&mut self, item: &Item, held: Option<Held>) {
         let (place, name) = match held {
@@ -142,7 +170,7 @@ impl<'a> Instances<'a> {
             Some(Held { place, name }) => (place, name),
             None => (None, 0),
         };
-        let mask = place.map_or(NO_MASK, |place| place.at[0] | place.at[1] << 16);
+        let mask = place.map_or(NO_MASK, Place::word);
         let place = || place.expect("it has a mask");
         let quad = match item {
             // Clear until a state gives it a colour.
@@ -172,6 +200,7 @@ impl<'a> Instances<'a> {
             Item::Outlined(it) => masked(it.origin, it.group, it.colour, place()),
             Item::Gradient(index) => self.page.gradients[*index as usize].quad(),
             Item::Shadow(index) => self.page.shadows[*index as usize].quad(),
+            Item::Border(_) => return,
         };
         self.add(quad, mask, name, Shows::Atlas);
     }

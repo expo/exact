@@ -279,6 +279,19 @@ component App:
         .unwrap();
         super::super::compile(root, false)
     };
+    fs::write(
+        root.join("app.contract"),
+        format!("{page}      image \"assets/badge.png\" alt=\"Badge\"\n"),
+    )
+    .unwrap();
+    let package = super::super::compile(root, false).unwrap();
+    let (_, plan, _) = exact_windows_api::decode(&package.bytes, package.runner).unwrap();
+    fs::write(&file, b"custom").unwrap();
+    let errors = exact_windows_api::Art::collect_with(root, &plan, |_, _| true)
+        .err()
+        .expect("writeImage needs a built-in format even for a displayed picture");
+    assert!(errors.iter().any(|e| e.message.contains("writeImage")));
+    fs::copy(root.join("assets/other.png"), &file).unwrap();
     let unrelated = compile("assets/example.png").err();
     let mut bytes = Vec::new();
     png::Encoder::new(&mut bytes, 2500, 2000)
@@ -1099,6 +1112,40 @@ fn seeded_only_a_program_that_runs_typescript_needs_clang() {
     assert!(super::needs_clang(Runner::Sockets, true));
     assert!(!super::needs_clang(Runner::Sockets, false));
     assert!(!super::needs_clang(Runner::Standard, false));
+}
+
+#[test]
+fn a_packaged_picture_requires_a_decoder_in_the_built_library() {
+    let root = tempfile::tempdir().unwrap();
+    let name = "assets/photo.jxl";
+    fs::create_dir(root.path().join("assets")).unwrap();
+    fs::write(root.path().join(name), b"custom").unwrap();
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    image "assets/photo.jxl" alt="Photo"
+"#,
+    )
+    .unwrap();
+    let mut stage = super::Stage::default();
+    let collect = |stage: &mut super::Stage| super::super::artwork(root.path(), &plan, Some(stage));
+    assert!(collect(&mut stage).is_err());
+    stage.provider_images = true;
+    assert_eq!(collect(&mut stage).unwrap().pictures[name], b"custom");
+    let source = contract::root::checkout();
+    let build = |decoder| {
+        super::program(
+            (&stage, false, false),
+            &source,
+            super::api::Runner::Standard,
+            "meter",
+            &[("meter.dll".into(), [0; 32], decoder)],
+            None,
+        )
+    };
+    let error = build(None).err().unwrap();
+    assert!(error.contains(name) && error.contains("IMAGE_DECODER"));
+    assert!(build(Some("meter")).is_ok());
 }
 
 #[test]

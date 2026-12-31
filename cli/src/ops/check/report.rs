@@ -574,6 +574,13 @@ pub(super) fn check_report(
                         if watch.as_ref().is_some_and(|w| w.uses_purpose(&key)) {
                             continue;
                         }
+                        if key == "NSFaceIDUsageDescription"
+                            && map.admitted_manifest().is_some_and(|(m, _)| {
+                                exact_library_build::services_need(app_dir, &m.json).secrets
+                            })
+                        {
+                            continue;
+                        }
                         let field = format!("apple.permissions.{key}");
                         let message = format!(
                             "No selected iOS or watchOS provider copies {field:?} from app.json to Info.plist. Check the supported grants in modules/AUTHORING.md or remove the unused entry."
@@ -995,10 +1002,20 @@ pub(super) fn check_report(
     {
         let app_dir = path.parent().unwrap_or(&request.cwd);
         if path.file_name().and_then(|s| s.to_str()) == Some("app.contract") {
-            // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
-            let release = request.flags.get("release") == Some(&true);
-            if let Err(message) = check_rust_app_code(app_dir, None, None, release) {
+            let manifest_json = contract::Manifest::read(app_dir)
+                .ok()
+                .map(|m| m.json)
+                .unwrap_or(serde_json::Value::Null);
+            if let Err(message) =
+                exact_library_build::check_service_grants(app_dir, &manifest_json, None)
+            {
                 findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+            } else {
+                // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
+                let release = request.flags.get("release") == Some(&true);
+                if let Err(message) = check_rust_app_code(app_dir, None, None, release) {
+                    findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+                }
             }
         }
     }

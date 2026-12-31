@@ -2685,7 +2685,8 @@
       "values": [
         "auto",
         "flat",
-        "gradient"
+        "gradient",
+        "preferred"
       ],
       "default": "auto"
     },

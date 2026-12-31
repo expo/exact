@@ -723,6 +723,7 @@ than the beta still needs that reason answered.
   `currentTime`. The same waiver covers `seeked` and a resolution limit
   based on the displayed picture for HLS video in standalone iOS and macOS apps.
   The owner waiver of 2026-12-23 covers `-exact-video-start="best"` for HLS recordings in those apps, on Android and on Linux.
+  In Linux apps it also covers a start by recent throughput and the limit of the rendition to the box.
   It also covers `poster`, `playbackRate` and addresses from data for a `video` in Linux apps.
   The owner released automatic picture in picture for inline video in standalone iOS apps and on Android under the same waiver.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**

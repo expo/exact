@@ -114,13 +114,53 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 
     #[cfg(all(exact_native, exact_list_selection))]
-    pub(crate) fn selection_row(&self, core: &exact_core::CoreSession, id: SlotId) -> bool {
+    pub(crate) fn row_list(&self, core: &exact_core::CoreSession, id: SlotId) -> Option<u32> {
         core.layout_output(id)
             .and_then(|row| row.parent)
             .filter(|&wrapper| core.declaration(wrapper) == Some(exact_core_plan::lists::VIEW))
             .and_then(|wrapper| core.layout_output(wrapper)?.parent)
             .and_then(|list| self.site(core, list).map(|(_, site)| site.declaration))
-            .is_some_and(|declaration| self.list_selection(declaration).is_some())
+    }
+
+    #[cfg(exact_native)]
+    pub(super) fn publish_href(
+        &self,
+        core: &exact_core::CoreSession,
+        id: SlotId,
+        sides: &mut exact_scene::Sides,
+        node: u32,
+        href: String,
+        springload: bool,
+    ) -> Result<(), String> {
+        let _ = (core, id);
+        let external = !href.starts_with('/') || href.starts_with("//");
+        if external && !exact_core_plan::valid_href_scheme(&href) {
+            return Err(format!(
+                "href `{href}` needs an absolute app path or URL; write a path starting / or include the URL scheme"
+            ));
+        }
+        let springload = !external && springload;
+        let link = exact_scene::Href::new(node, external.into(), springload.into());
+        // UIKit follows an href before delivering the press with its modifiers.
+        #[cfg(all(target_os = "ios", exact_list_selection, exact_list_primary))]
+        let primary = self
+            .row_list(core, id)
+            .is_some_and(|id| self.primary_list(id));
+        #[cfg(not(all(target_os = "ios", exact_list_selection, exact_list_primary)))]
+        let primary = false;
+        if !primary {
+            insert(sides, link, href);
+        }
+        Ok(())
+    }
+
+    #[cfg(all(exact_native, exact_list_selection, exact_list_primary))]
+    pub(super) fn primary_list(&self, declaration: u32) -> bool {
+        self.plan
+            .node(exact_plan::NodesId(declaration))
+            .handlers
+            .iter()
+            .any(|h| self.plan.is_list_press(self.plan.handler(h)))
     }
 
     /// A pressed look owned by its own box follows the controls inside it.

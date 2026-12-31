@@ -770,6 +770,21 @@ fn seeded_an_app_name_is_always_a_safe_file_name() {
 }
 
 #[test]
+fn split_width_belongs_to_the_keyed_pane_of_a_split_route() {
+    let source = include_str!("../../../linux/tests/split-live.contract");
+    assert_eq!(refused(&plan(source)), "");
+    let fixed = source.replace("navigationSplit=pane", "navigationSplit=280");
+    assert_eq!(refused(&plan(&fixed)), "");
+    let single = fixed.replace(" split width=320 minWidth=600", "");
+    assert!(refused(&plan(&single)).contains("Without a split route"));
+    let misplaced = fixed.replace(
+        "main navigationKey",
+        "main navigationSplit=280 navigationKey",
+    );
+    assert!(refused(&plan(&misplaced)).contains("keyed pane"));
+}
+
+#[test]
 fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
     let using = |call: &str| {
         refused(&plan(&format!(
@@ -783,6 +798,7 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         admit(&plan(&page), &App::default()).unwrap()
     };
     for call in [
+        "haptic(\"success\")",
         "focus(\"a\")",
         "scrollBy(0, 40)",
         "scrollBy(\"a\", 0, 40)",
