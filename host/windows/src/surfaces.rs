@@ -552,17 +552,10 @@ fn flags(held: crate::Held) -> u8 {
     held.shift as u8 | (held.control as u8) << 1 | (held.alt as u8) << 2 | (held.meta as u8) << 3
 }
 
-/// The flags of [`Input::Pointing`]. Windows
-/// [signs](https://learn.microsoft.com/windows/win32/tablet/system-events-and-mouse-messages) the
-/// mouse messages that it makes from a pen or a finger in their extra information.
+/// The flags of [`Input::Pointing`].
 #[cfg(any(windows, test))]
 pub(super) fn pointing(extra: u32, held: crate::Held) -> u8 {
-    let kind = match (extra & 0xffff_ff00 == 0xff51_5700, extra & 0x80 != 0) {
-        (false, _) => 0,
-        (true, true) => 1,
-        (true, false) => 2,
-    };
-    flags(held) | kind << 4
+    flags(held) | (crate::turns::pointer(extra) as u8) << 4
 }
 
 #[cfg(all(test, feature = "outside"))]

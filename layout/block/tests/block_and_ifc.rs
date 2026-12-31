@@ -432,7 +432,7 @@ fn inline_pieces_commit_together_and_reflow_in_line_order() {
 
     let initial = run(&mut job, root, 200, 1);
     let mut scene = SceneModel::default();
-    apply_receipt(&mut scene, &initial.receipt).unwrap();
+    apply_receipt(&mut scene, job.arena(), &initial.receipt).unwrap();
     assert_eq!(scene, fresh_walk(job.arena(), initial.root));
     assert!(scene.records.contains_key(&(span, 0)));
 
@@ -487,7 +487,7 @@ fn inline_pieces_commit_together_and_reflow_in_line_order() {
         WriteDisposition::Applied
     );
     let reflowed = run(&mut job, root, 40, 1);
-    apply_receipt(&mut scene, &reflowed.receipt).unwrap();
+    apply_receipt(&mut scene, job.arena(), &reflowed.receipt).unwrap();
     assert_eq!(scene, fresh_walk(job.arena(), reflowed.root));
     let pieces = (0..3).map(|i| scene.records[&(span, i)].placement);
     let tops: Vec<_> = pieces
@@ -500,7 +500,7 @@ fn inline_pieces_commit_together_and_reflow_in_line_order() {
     assert!(!scene.records.contains_key(&(span, 3)));
 
     let wider = run(&mut job, root, 200, 1);
-    apply_receipt(&mut scene, &wider.receipt).unwrap();
+    apply_receipt(&mut scene, job.arena(), &wider.receipt).unwrap();
     assert_eq!(scene, fresh_walk(job.arena(), wider.root));
     assert!(!scene.records.contains_key(&(span, 1)));
 }

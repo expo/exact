@@ -375,6 +375,7 @@ wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
 desktop = ["full-screen", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
+# The store of `pictureCache`, for a window with requests (LLP 1162.003 D3).
 picture-cache = ["web-reads", "exact-linux-api/picture-cache", "dep:ring"]
 # The read carrier without a desktop presenter (LLP 1197 D1).
 web-reads = ["http-tls", "dep:exact-linux-api", "dep:url"]
@@ -707,13 +708,6 @@ name = "exact-linux-sends"
 path = "src/sends_main.rs"
 required-features = ["sends"]
 test = false
-
-[[bin]]
-name = "exact-linux-picture-cache"
-path = "src/picture_cache_main.rs"
-required-features = ["reads", "picture-cache"]
-test = false
-bench = false
 
 [[bin]]
 name = "exact-linux-reads"

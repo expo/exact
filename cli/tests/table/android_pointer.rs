@@ -104,3 +104,42 @@ fn gesture_handlers_need_a_recognizer_on_the_same_element() {
         assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
     }
 }
+
+#[test]
+fn a_shared_row_with_a_menu_at_the_pointer_checks_for_every_host() {
+    let source = r#"component App
+  state seen = ""
+  action open(id: string, e: PointerEvent)
+    seen = `${id} ${e.clientX},${e.clientY} ${e.button} ${e.pointerType} ${e.target} ${e.movementX}`
+  action choose(e: MouseEvent)
+    if e.isTrusted
+      seen = "chosen"
+  view
+    column
+      row id="row" height=40 contextmenu=open("first")
+        text "First"
+      button "Choose" press=choose
+      dialog id="prompt" role="alertdialog" aria-label="Prompt"
+        button "Confirm" press=choose commandfor="prompt" command="close"
+      button "Ask" commandfor="prompt" command="show-modal"
+      text seen
+"#;
+    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", source.as_bytes()),
+                (
+                    "app.json",
+                    br#"{"app":{"id":"org.example.rows","name":"Rows"}}"#,
+                ),
+            ],
+        );
+        assert_eq!(
+            out.verdict,
+            super::Verdict::Pass,
+            "{host} {:?}",
+            out.findings
+        );
+    }
+}

@@ -60,7 +60,7 @@ pub enum FieldAction {
     Hover(Option<[f32; 4]>, Option<Box<Crossing>>),
     /// A secondary click or a menu key on a shown element of any kind.
     #[cfg(feature = "context-input")]
-    ContextMenu,
+    ContextMenu(Box<MenuRequest>),
     /// An element entered or left its viewport. `ratio` is the part of it that shows.
     #[cfg(feature = "intersect-input")]
     Intersect {
@@ -157,6 +157,18 @@ pub struct Contact {
     /// The point of the border box over the event's target. Without one, the target is the
     /// element that holds the pointer.
     pub aim: Option<[f32; 2]>,
+}
+
+/// How a person asks for a context menu.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MenuRequest {
+    /// The point that was asked at. A key asks at the middle of the focused element.
+    pub at: MouseRelease,
+    pub pointer: PointerType,
+    /// The buttons that are down, as DOM's `buttons` has them.
+    pub buttons: u8,
+    /// The focused element, for a key.
+    pub focus: Option<Node>,
 }
 
 /// The mouse as it comes over an element or leaves it.

@@ -5821,6 +5821,30 @@
         ["node", "u32"],
         ["names", "str", "The id of a listbox or option. On a combobox field, the controlled ids and active option id separated by a NUL."]
       ]
+    },
+    {
+      "name": "PlatformInk",
+      "rows": "platform_inks",
+      "feature": "platform_paint",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["name", "str", "The host class colour or named asset. TextColour carries the fallback pair."]
+      ]
+    },
+    {
+      "name": "PlatformBackground",
+      "rows": "platform_backgrounds",
+      "feature": "platform_paint",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["name", "str", "The host class colour or named asset. Paint carries the fallback pair."]
+      ]
     }
   ],
   "uikit_styles": {

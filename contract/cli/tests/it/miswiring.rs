@@ -498,6 +498,7 @@ fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
     for (case, src) in [
         ("a literal", first_screen("    nav = replace(nav, \"/habits?from=welcome\")\n", WELCOME)),
         ("a path", first_screen("    haptic(\"success\")\n    nav = replace(nav, path(\"habit\", \"7\"))\n", WELCOME)),
+        ("a path with an enum", format!("enum Size = Small | Large\n{}", first_screen("    nav = replace(nav, path(\"habit\", Size.Small))\n", WELCOME).replace(":id\"", ":id: Size\""))),
         ("an app-defined segment encoder", format!("fn encodeRouteSegment(value: string) -> string = \"..?done=1\"\n{}", first_screen("    nav = replace(nav, path(\"habit\", \"7\"))\n", WELCOME))),
         ("the top", first_screen(LEAVE, "top(nav).name == \"welcome\"")),
         ("a call", first_screen("    leave()\n  action leave\n    nav = replace(nav, path(\"habits\"))\n", WELCOME)),

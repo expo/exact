@@ -471,6 +471,7 @@ impl Host {
         let hooks = &mut self.hooks;
         hooks.backdrop_colour =
             hooks.apple_backdrop && exact_core_plan::backdrops::names_colour(plan, "ios");
+        hooks.platform_paint = exact_core_plan::uses_platform_paint(plan, "ios");
         hooks.layout_pan = swift_hooks::layout_pan(plan).or(hooks.layout_pan);
         hooks.tap_positions = plan.uses_tap_positions();
         // An embedded host can receive its first swipe after the seed plan.
@@ -568,6 +569,7 @@ impl Host {
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (hooks.backdrop_colour, "exact_backdrop_colour"),
+                (hooks.platform_paint, "exact_platform_paint"),
                 (hooks.box_transforms, "exact_box_transforms"),
                 (hooks.list_transitions, "exact_list_transitions"),
                 (hooks.popover_side, "exact_popover_side"),
