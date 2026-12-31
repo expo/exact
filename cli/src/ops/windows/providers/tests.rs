@@ -1277,3 +1277,35 @@ component App:
     assert!(package.modules.is_none());
     assert!(package.app.providers.is_none());
 }
+
+#[test]
+fn only_the_installed_app_can_read_the_desktop() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    for (name, text) in exact_module_schema::local::install::files("screen-capture").unwrap() {
+        let file = root.join("modules/screen-capture").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+    fs::write(
+        root.join("app.contract"),
+        r#"use Snapshot, captureScreens from "local/screen-capture"
+
+component App:
+  mutation taken as shape Snapshot
+  action take:
+    send taken = captureScreens()
+  view:
+    button "Capture" press=take
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("app.json"),r#"{"app":{"id":"dev.exact.shot","name":"Shot"},"packages":["local/screen-capture"],"grants":["device.screen-capture"]}"#).unwrap();
+    for testing in [false, true] {
+        let package = super::super::compile_for(root, false, testing).unwrap();
+        let (stage, _) = package.modules.unwrap();
+        let source = String::from_utf8_lossy(&stage.files["src/provider0/implementation.rs"]);
+        assert_eq!(source.contains("BitBlt"), !testing);
+        assert_eq!(source.contains("display.png"), testing);
+    }
+}

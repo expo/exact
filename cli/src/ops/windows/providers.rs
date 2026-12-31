@@ -177,6 +177,20 @@ pub(super) fn stage(
         for (id, digest) in &release.implementations {
             let schema = local::load(root, id, Target::Windows)?;
             let host = "exact_windows_app::modules";
+            if testing && schema.package_id == "local/screen-capture" {
+                stage.place(
+                    &schema,
+                    vec![
+                        ("mod.rs", PACKAGE.as_bytes().to_vec()),
+                        ("api.rs", codegen::generate_windows(&schema)?.into_bytes()),
+                        (
+                            "implementation.rs",
+                            include_bytes!("display_fixture.rs").to_vec(),
+                        ),
+                    ],
+                )?;
+                continue;
+            }
             if stage.load(&schema, Target::Windows, digest, host)? {
                 continue;
             }
