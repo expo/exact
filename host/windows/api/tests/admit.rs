@@ -18,6 +18,8 @@ mod menus;
 mod motion;
 #[path = "admit/panes.rs"]
 mod panes;
+#[path = "admit/share.rs"]
+mod share;
 
 fn plan(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"))

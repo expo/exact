@@ -595,7 +595,7 @@ The field accepts the selected locale’s digits and decimal separator, ASCII di
 
 On blur or submit, the field shows ASCII digits with the locale’s decimal separator (a comma for French and a point for English). It omits grouping and trailing fractional zeros and shows `-0` as `0`. If the number would print with an exponent, the field keeps the digits of the last valid edit instead. As with `formatNumber`, `{}` in `strings/fr.json` supplies French formats.
 
-For your own `blur` or `submit` action, use an explicit `value` and `input` handler. Inside a `for` loop use those attributes with a separate string draft per row. Windows cannot report `blur`, so it refuses numeric `bind`. There, bind a string and call `parseNumber` when the user presses an Apply button.
+For your own `blur` or `submit` action, use an explicit `value` and `input` handler. Inside a `for` loop use those attributes with a separate string draft per row.
 
 ### Read an amount of money
 

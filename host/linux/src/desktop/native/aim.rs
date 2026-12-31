@@ -51,7 +51,7 @@ pub(in crate::desktop) fn focuses(
 
 pub(in crate::desktop) enum Request {
     Focus(Widget),
-    ScrollBy(ScrolledWindow, scroll::Swipes, [f32; 2]),
+    ScrollBy(ScrolledWindow, Rc<scroll::Snap>, [f32; 2]),
     Align(Widget, Align),
     ScrollWithin(ScrolledWindow, RowAim),
     #[cfg(feature = "commands")]
@@ -83,8 +83,8 @@ pub(in crate::desktop) fn mount(
             Some(match action {
                 Aimed::ScrollBy(delta) => {
                     let scroll = native.scroll.as_ref()?;
-                    let (port, swipes) = (scroll.window.clone(), scroll.swipes.clone());
-                    Request::ScrollBy(port, swipes, delta.map(f32::from_bits))
+                    let (port, snap) = (scroll.window.clone(), scroll.snap.clone());
+                    Request::ScrollBy(port, snap, delta.map(f32::from_bits))
                 }
                 Aimed::ScrollWithin(aim) => {
                     let port = native.scroll.as_ref()?.window.clone();
@@ -130,7 +130,7 @@ pub(in crate::desktop) fn run(batch: Vec<Request>) {
         match request {
             Request::Focus(widget) => scroll::reveal(&widget, true),
             Request::Align(widget, how) => scroll::align(&widget, how),
-            Request::ScrollBy(port, swipes, delta) => scroll::scroll_by(&port, &swipes, delta),
+            Request::ScrollBy(port, snap, delta) => scroll::scroll_by(&port, &snap, delta),
             Request::ScrollWithin(port, aim) => scroll::scroll_within(&port, aim),
             #[cfg(feature = "commands")]
             Request::Open(_, Some(field)) => field.open(),

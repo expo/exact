@@ -320,7 +320,8 @@ enum {
     EXACT_NET_ERR_CANCELLED = 6, /* cancelled by the author, call drop, or library close */
     EXACT_NET_ERR_HTTP_STATUS = 7, /* HTTP status refusal (e.g. WebSocket handshake 401/503 or non-2xx background transfer) */
     EXACT_NET_ERR_INVALID_INPUT = 8, /* malformed URL, forbidden header, invalid close code/reason, or invalid file range */
-    EXACT_NET_ERR_PROTOCOL = 9 /* malformed HTTP/WebSocket framing, invalid UTF-8 from peer, or redirect/size limit */
+    EXACT_NET_ERR_PROTOCOL = 9, /* malformed HTTP/WebSocket framing, invalid UTF-8 from peer, or redirect/size limit */
+    EXACT_NET_ERR_UNSENT = 10 /* proof that no server has the request, or that the only one refused it with 401 */
 };
 
 enum {

@@ -733,6 +733,15 @@ impl PlanBuilder {
         self.plan.send_keys.push(SendKeysRow { mutation, ty });
     }
 
+    /// The list of this field, or this source's whole answer, leaves out the items that do not
+    /// match (LLP 1016.005). [`Self::finish`] puts the rows in order.
+    #[cfg(exact_skipped_lists)]
+    pub fn skip_invalid(&mut self, field: Option<FieldsId>, source: Option<SourcesId>) {
+        self.plan
+            .skipped_lists
+            .push(SkippedListsRow { field, source });
+    }
+
     /// `mutation … queue` (LLP 1092 D1), whose sends wait their turn, or
     /// `mutation … parallel` (LLP 1161.000 D1), whose sends run together.
     pub fn set_mutation_mode(&mut self, mutation: MutationsId, mode: MutationMode) {
@@ -1329,6 +1338,14 @@ impl PlanBuilder {
                 ValueAt::Slice(i) => self.plan.theme_slices[i].value = id,
             }
         }
+        #[cfg(exact_skipped_lists)]
+        self.plan.skipped_lists.sort_by_key(|row| {
+            (
+                row.field.is_none(),
+                row.field.map(|f| f.0),
+                row.source.map(|s| s.0),
+            )
+        });
         self.plan.validate()?;
         Ok(self.plan)
     }

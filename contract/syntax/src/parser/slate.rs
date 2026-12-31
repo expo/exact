@@ -144,6 +144,7 @@ impl Parser<'_> {
                             field: String::new(),
                         },
                     )?;
+                    p.skip_invalid(&ty)?;
                     if p.eat_punct("=") {
                         p.field_default(&ty)?;
                     }
@@ -159,6 +160,10 @@ impl Parser<'_> {
                 shape: shape_name.clone(),
                 field: fname.clone(),
             })?;
+            if let Some(at) = self.skip_invalid(&ty)? {
+                let of = (shape_name.clone(), fname.clone());
+                self.names.vnext_mut().skipped_fields.insert(of, at);
+            }
             if self.eat_punct("=") {
                 let def = self.field_default(&ty)?;
                 self.names

@@ -389,6 +389,7 @@ impl<D: DataSource> Runner<D> {
                 Outcome::Failed { kind, message } => EngineReply::Failed {
                     kind: match kind {
                         FailureKind::Network => exact_engine_api::FailureKind::Network,
+                        FailureKind::Unsent => exact_engine_api::FailureKind::Unsent,
                         FailureKind::Timeout => exact_engine_api::FailureKind::Timeout,
                         FailureKind::Refused => exact_engine_api::FailureKind::Refused,
                         _ => exact_engine_api::FailureKind::Status,

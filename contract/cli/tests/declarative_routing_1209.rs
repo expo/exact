@@ -912,6 +912,54 @@ fn a_replacement_gets_fresh_bindings_and_its_own_navigation_key() {
 }
 
 #[test]
+fn every_route_of_one_screen_gets_its_chrome_and_scroller() {
+    use crate::vnext::{boot, EmptySource};
+    use exact_kernel_style::PropId;
+    let source = r#"
+routes nav:
+  home "/" Home
+  en "/en" Terms scroll="body"
+  ja "/ja" Terms scroll="body"
+  es "/es" Terms scroll="other"
+component App:
+  action openEn:
+    nav = push(nav, path("en"))
+  action openJa:
+    nav = push(nav, path("ja"))
+  action openEs:
+    nav = push(nav, path("es"))
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Terms(entry: Entry):
+  chrome:
+    bar = "none"
+  view:
+    column testId=`page-${entry.name}`:
+      scroll id="body" max-height=200:
+        text "Terms"
+      scroll id="other" max-height=200:
+        text "More"
+"#;
+    let (_, mut r) = boot(source, EmptySource);
+    for (open, name, scroll) in [
+        ("openEn", "en", "body"),
+        ("openJa", "ja", "body"),
+        ("openEs", "es", "other"),
+    ] {
+        r.act(open, vec![]).unwrap();
+        let pages = r.kernel().find_by_test_id(&format!("page-{name}"));
+        assert_eq!(pages.len(), 1, "{name}");
+        let page = r.kernel().node_by_key(pages[0]).unwrap();
+        assert_eq!(page.props.str(PropId::NavigationBar), Some("none"));
+        assert_eq!(page.props.str(PropId::NavigationScroll), Some(scroll));
+    }
+}
+
+#[test]
 fn each_visit_asks_only_for_its_own_resource() {
     use crate::vnext::{boot, EmptySource};
     let api = r#"api store:

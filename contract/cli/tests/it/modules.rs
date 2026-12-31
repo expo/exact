@@ -848,6 +848,55 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
     }
 }
 
+/// Linux refuses `dataActor` beside the collection of an account, so the remedy does not name it.
+#[test]
+fn linux_suggests_a_client_for_a_secret_only_where_it_can_keep_one() {
+    let account = include_str!("../../../tests/fixtures/account/app.contract");
+    let device = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  resource answer = probe() as shape string else empty()
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for note in notes:
+        row height=48:
+          text answer
+"#;
+    for (contract, manifest, suggests) in [
+        (
+            account,
+            include_str!("../../../tests/fixtures/account/app.json"),
+            false,
+        ),
+        (
+            device,
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#,
+            true,
+        ),
+    ] {
+        let app = crate::diagnostics::App::new();
+        let path = app.write("app.contract", contract);
+        app.write("app.json", manifest);
+        app.write(
+            "app.ts",
+            r#"import { read } from "exact:secrets";
+export const grants = "secret.keep totp.entries";
+export async function probe() { return await read("totp.entries") ?? ""; }"#,
+        );
+        let errors = contract::CompileSession::default()
+            .check_target(&path, Some("linux"), &mut Default::default())
+            .err()
+            .unwrap();
+        let message = &errors[0].message;
+        assert!(
+            message.contains("exact:secrets") && message.contains("Remove"),
+            "{message}"
+        );
+        assert_eq!(message.contains("dataActor"), suggests, "{message}");
+    }
+}
+
 #[test]
 fn macos_refuses_a_presence_policy_until_the_keychain_applies_one() {
     refuses_presence_policy("macos", "user-presence");

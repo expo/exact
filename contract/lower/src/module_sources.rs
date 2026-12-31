@@ -111,6 +111,7 @@ impl Lowerer<'_> {
             }
             let ty = self.ty_id(ty)?;
             let id = self.b.source(name, &ids, ty);
+            self.mark_skipped_answer(name, id);
             if let Some(f) = fetches.get(name) {
                 if let Some(secret) = &f.secret {
                     self.source_secrets.insert(name.clone(), secret.clone());

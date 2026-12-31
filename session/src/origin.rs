@@ -915,10 +915,10 @@ impl<D: Door> Engine for Collected<D> {
 impl<D: Door> Carries for Collected<D> {
     fn test_stream(
         &mut self,
-        _cap: &Self::Capability,
-        _event: &exact_core_engine::StreamTurn,
+        cap: &Self::Capability,
+        event: &exact_core_engine::StreamTurn,
     ) -> Verdict {
-        Verdict::AppRefused
+        self.dispatch(|engine| engine.stream_turn(cap, event))
     }
 
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {

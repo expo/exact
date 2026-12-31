@@ -1170,6 +1170,39 @@ fn embedded_keyboard_context_links_the_reader_and_override() {
 }
 
 #[test]
+fn only_an_embedded_app_with_a_glass_union_links_its_reader() {
+    let source = include_str!("../../tests/scene_admission/glass-union.contract");
+    let plain = include_str!("../../tests/scene_admission/glass-pair.contract");
+    for (source, selected) in [(source, true), (plain, false)] {
+        let plan = contract::compile(source).unwrap();
+        let app = host_without("").emit(&plan).unwrap();
+        let files = app.required_sources;
+        let reader = app.header.contains("exact_snapshot_glass_union");
+        let view = files.iter().any(|p| p.ends_with("glass/GlassUnions.swift"));
+        assert_eq!(app.required_cfgs.contains(&"exact_glass_unions"), selected);
+        assert_eq!(reader, selected);
+        assert_eq!(view, selected);
+        for call in [
+            "func glassUnionName(",
+            "settleGlassUnions(host, ",
+            "closeGlassUnions(host)",
+        ] {
+            assert_eq!(app.swift.contains(call), selected, "{call}");
+        }
+        if selected {
+            for call in [
+                "closeMaterialHost(host)",
+                "closeBoxShadowHost(host)",
+                "closeTransformHost(host)",
+                "applyTransformDeltaHook(host, revision)",
+            ] {
+                assert!(app.swift.contains(call), "{call}");
+            }
+        }
+    }
+}
+
+#[test]
 fn embedded_list_rotors_link_both_sides_of_the_reader() {
     let plan =
         contract::compile(include_str!("../../../../apps/apple-list/a-rotor.contract")).unwrap();

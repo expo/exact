@@ -670,6 +670,8 @@ component App
         search,
         false,
         true,
+        #[cfg(all(exact_native, any(exact_hint_size, not(target_os = "android"))))]
+        || None,
         #[cfg(all(exact_native, exact_android_slider))]
         Default::default,
         #[cfg(exact_dynamic_colours)]
@@ -689,6 +691,8 @@ component App
         search,
         false,
         false,
+        #[cfg(all(exact_native, any(exact_hint_size, not(target_os = "android"))))]
+        || None,
         #[cfg(all(exact_native, exact_android_slider))]
         Default::default,
         #[cfg(exact_dynamic_colours)]
@@ -1429,4 +1433,66 @@ fn a_field_without_a_size_follows_the_text_size_of_the_phone() {
     };
     assert!(session.resize(larger, SafeAreaInsets::default(), 1));
     assert_eq!(sizes(&mut session), [28., 28., 28., 20.]);
+}
+
+#[cfg(all(exact_native, any(exact_hint_size, not(target_os = "android"))))]
+#[test]
+fn hint_size_leaves_the_editor_and_its_frame_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let source = r#"component App:
+  state query = ""
+  action change(value: string):
+    query = value
+  view:
+    column:
+      input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body" testId="search":
+        ::placeholder:
+          font-size=SIZE
+      input value=query input=change placeholder="Search" aria-label="Default" font="-exact-body" testId="plain"
+"#;
+    let insets = SafeAreaInsets::default();
+    for size in [12, 28] {
+        fs::write(&path, source.replace("SIZE", &size.to_string())).unwrap();
+        let built =
+            contract::compile_path_for_build(&path, Default::default(), Some("android")).unwrap();
+        let (plan, _) = built.compiled.0.unwrap();
+        assert!(exact_core_plan::native_tables::hint_size(&plan));
+        let mut session =
+            Session::boot(&plan.encode(), 1, viewport(), insets, FixedMeasure).unwrap();
+        let mut scene = Mirror::default();
+        let mut now = 0;
+        for font in [16., 22.] {
+            now += 1;
+            session.resize(Viewport { font, ..viewport() }, insets, now);
+            for value in ["", "x", ""] {
+                while let Some(delta) = session.take_and_acknowledge_delta() {
+                    scene.apply(&delta);
+                }
+                let id = scene.by_test_id("search").unwrap();
+                if scene.nodes[&id].text != value {
+                    now += 1;
+                    assert!(session.text(
+                        scene.revision,
+                        id,
+                        scene.nodes[&id].generation,
+                        value.into(),
+                        now
+                    ));
+                    while let Some(delta) = session.take_and_acknowledge_delta() {
+                        scene.apply(&delta);
+                    }
+                }
+                let field = &scene.nodes[&id];
+                let plain = &scene.nodes[&scene.by_test_id("plain").unwrap()];
+                assert_eq!(field.text, value);
+                assert_eq!(field.hint_size, size);
+                assert_eq!(plain.hint_size, 0);
+                assert_eq!(field.font_size, plain.font_size);
+                #[cfg(exact_android_canvas)]
+                assert_eq!(field.font_size, font);
+                assert_eq!(field.frame[2..], plain.frame[2..]);
+            }
+        }
+    }
 }
