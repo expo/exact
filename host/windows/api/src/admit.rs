@@ -359,6 +359,7 @@ const STANDARD: &[&str] = &[
     "inputmode on a surface",
     "scrollMetrics",
     "setMode",
+    "hover records",
     "transitions",
     "keyframes",
     "headers on a page GET",
@@ -1426,6 +1427,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         DESKTOP.native.unwrap().with_windows_display(true);
     let links = exact_core_plan::Links {
         native: Some(&const { NATIVE }),
+        columns: Some(
+            &const {
+                exact_core_plan::ColumnLink {
+                    windows_cursor: true,
+                    ..*DESKTOP.columns.unwrap()
+                }
+            },
+        ),
         ..DESKTOP
     }
     .with_windows_events()
@@ -1479,10 +1488,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
 }
 
 #[test]
-fn runners_that_refuse_set_mode_have_a_different_protocol() {
-    let mut earlier = STANDARD.to_vec();
-    earlier.retain(|&rule| rule != "setMode");
-    for runner in [Runner::Plain, Runner::Standard] {
-        assert_ne!(digest(runner), runner_digest(runner, &earlier));
+fn runners_that_lack_a_rule_have_a_different_protocol() {
+    for rule in ["setMode", "hover records"] {
+        let mut earlier = STANDARD.to_vec();
+        earlier.retain(|&entry| entry != rule);
+        for runner in [Runner::Plain, Runner::Standard] {
+            assert_ne!(digest(runner), runner_digest(runner, &earlier), "{rule}");
+        }
     }
 }

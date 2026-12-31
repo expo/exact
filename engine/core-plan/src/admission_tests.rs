@@ -1261,9 +1261,34 @@ fn windows_hover_records() {
         let plan = contract::compile(&format!(
             "component App:\n  state on = false\n  action over(inside: bool, e: {record}):\n    on = inside\n  view:\n    box width=50 height=50 hover=over\n"
         )).unwrap();
-        let admission = links
+        let missing = links
             .admit_on(AdmissionHost::Portable, &plan, |_, _| {})
-            .unwrap();
-        assert_eq!(admission.missing, Default::default(), "{record}");
+            .unwrap()
+            .missing;
+        assert_eq!(
+            missing.contains_key("handlers.hover-pointer"),
+            record == "PointerEvent"
+        );
+        if record == "HoverEvent" {
+            assert!(missing.is_empty());
+        }
+        #[cfg(feature = "windows-cursor")]
+        {
+            let window = Links {
+                columns: Some(
+                    &const {
+                        ColumnLink {
+                            windows_cursor: true,
+                            ..COLUMNS
+                        }
+                    },
+                ),
+                ..links
+            };
+            let admission = window
+                .admit_on(AdmissionHost::Portable, &plan, |_, _| {})
+                .unwrap();
+            assert_eq!(admission.missing, Default::default(), "{record}");
+        }
     }
 }

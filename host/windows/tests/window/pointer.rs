@@ -609,3 +609,65 @@ fn hover_keeps_only_boxes_that_can_cover_the_word() {
     assert_eq!(app.host.text("log").as_deref(), Some("start"));
     assert_eq!(count, 2);
 }
+
+#[test]
+fn hover_overlay_keeps_the_click_below_it() {
+    let source = r#"component App:
+  state log = ""
+  action click:
+    log = "clicked"
+  action over(inside: bool, e: PointerEvent):
+    log = e.pointerType
+  view:
+    column position="relative":
+      button "Go" width=100 height=60 press=click
+      box position="absolute" inset=0 hover=over
+      text log testId="log"
+"#;
+    let app = Display::boot(contract::compile(source).unwrap(), (320, 240), 96);
+    #[cfg(not(feature = "pointers"))]
+    {
+        assert!(app
+            .err()
+            .is_some_and(|e| e.contains("hover-pointer") || e.contains("PointerEvent")));
+    }
+    #[cfg(feature = "pointers")]
+    {
+        let mut app = app.unwrap();
+        let show = |f: Frame, _| Ok(f);
+        app.dispatch(Expose, show).unwrap();
+        app.dispatch(Move(8, 8), show).unwrap();
+        assert_eq!(app.host.text("log").as_deref(), Some("mouse"));
+        app.dispatch(Down(8, 8), show).unwrap();
+        app.dispatch(Up(8, 8), show).unwrap();
+        assert_eq!(app.host.text("log").as_deref(), Some("clicked"));
+    }
+}
+
+#[cfg(feature = "pointers")]
+#[test]
+fn moving_hover_overlay_keeps_a_queued_release() {
+    let source = r#"component App:
+  state log = ""
+  state size = 80
+  action click:
+    log = "clicked"
+  action over(inside: bool, e: PointerEvent):
+    size = 60
+    log = e.pointerType
+  view:
+    column:
+      button "Go" width=100 height=60 press=click
+      box width=size height=40 hover=over
+      text log testId="log"
+"#;
+    let mut app = Display::boot(contract::compile(source).unwrap(), (320, 240), 96).unwrap();
+    let show = |f: Frame, _| Ok(f);
+    app.dispatch(Expose, show).unwrap();
+    let release = app.targets().capture(Up(8, 8));
+    app.dispatch(Down(8, 8), show).unwrap();
+    app.dispatch(Move(8, 70), show).unwrap();
+    assert_eq!(app.host.text("log").as_deref(), Some("mouse"));
+    app.deliver(release, show).unwrap();
+    assert_eq!(app.host.text("log").as_deref(), Some("clicked"));
+}

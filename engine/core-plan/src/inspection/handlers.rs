@@ -17,6 +17,8 @@ pub(super) struct Handlers<'a> {
     pub(super) surfaces: bool,
     pub(super) no_images: bool,
     pub(super) windows_hover: bool,
+    #[cfg(feature = "windows-cursor")]
+    pub(super) windows_pointer: bool,
     pub(super) has_submit: bool,
     pub(super) has_error: bool,
     pub(super) has_drag_start: bool,
@@ -62,6 +64,8 @@ impl Handlers<'_> {
             surfaces,
             no_images,
             windows_hover,
+            #[cfg(feature = "windows-cursor")]
+            windows_pointer,
             has_submit,
             has_error,
             has_drag_start,
@@ -104,8 +108,9 @@ impl Handlers<'_> {
                 {
                     Some("handlers.contextmenu-conditional")
                 }
-                E::Hover if windows_hover => None,
                 E::Hover if p.hover_pointer(p.handler(id)) => match host {
+                    #[cfg(feature = "windows-cursor")]
+                    AdmissionHost::Portable if windows_hover && windows_pointer => None,
                     UIKit | AppKit | AdmissionHost::Gtk => None,
                     AndroidCanvas
                         if matches!(name, Some("TextInput" | "NativeView" | "WebView"))
@@ -116,6 +121,7 @@ impl Handlers<'_> {
                     AndroidCanvas => None,
                     _ => Some("handlers.hover-pointer"),
                 },
+                E::Hover if windows_hover => None,
                 E::Hover
                     if !matches!(host, UIKit | AppKit | AdmissionHost::Gtk)
                         && p.takes_record(core::iter::once(p.handler(id)), 1, |_| true) =>
