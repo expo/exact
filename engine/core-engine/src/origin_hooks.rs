@@ -883,8 +883,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(())
     }
 
-    /// Visit each live node's `(slot, host_id, test_id)` when the session or epoch moved past
-    /// `since`, returning the new `(session_id, epoch)`.
+    /// Visit each live node's `(slot, host_id, test_id)` when the session is another than in `since`
+    /// or one of these changed after it, returning the new `since`.
     pub fn test_identifiers(
         &self,
         since: Option<(u64, u64)>,
@@ -892,15 +892,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Option<(u64, u64)> {
         let session = self.session.as_ref()?;
         let reader = session.reader();
-        let state = (self.view.scene.session(), reader.epoch());
+        let state = (self.view.scene.session(), reader.names());
         if since == Some(state) {
             return None;
         }
-        session.for_each_test_identifier(|id, name| {
-            if let Some(number) = reader.number(id) {
-                f(id.slot, number, name);
-            }
-        });
+        reader.for_each_tested(|id, number, name| f(id.slot, number, name));
         Some(state)
     }
 

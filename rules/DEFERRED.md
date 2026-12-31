@@ -291,9 +291,10 @@ than the beta still needs that reason answered.
   The same waiver opens the actor to the web, in development and release
   builds, with the same limits. The owner waiver of 2026-12-23 releases it on
   Linux too, in development and release builds, with secrets in the desktop
-  keyring. The owner also released computed package
-  keys in confined actors on iOS, macOS and Linux and in `exact test` under the
-  waiver of 2026-12-23 (LLP 1192.001 D2). Android remains closed.
+  keyring. The owner also released computed keys in app and package code
+  and deferred browser reads in confined native builds under the waiver
+  of 2026-12-23 (LLP 1192 D3). This includes confined actors on iOS, macOS and Linux and in `exact test` (LLP 1192.001 D2).
+  Android actors remain closed.
   Under that waiver the owner also released streaming source results.
   Actor resources can return async iterators on the web, on Linux, in standalone iOS
   development apps, standalone macOS apps and `exact test` (LLP 1209.001 D1).

@@ -104,7 +104,7 @@ fn name(path: &str, title: &str) -> Result<String, String> {
     }
 }
 
-fn invalid_name(name: &str) -> bool {
+pub(crate) fn invalid_name(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()
@@ -134,15 +134,27 @@ pub(crate) fn copy(
     into: &Path,
 ) -> Result<std::path::PathBuf, String> {
     let target = into.join(name(path, title)?);
+    snapshot((folder, grants), path, &target, LIMIT)?;
+    Ok(target)
+}
+
+pub(crate) const LIMIT: u64 = 16 << 20;
+
+/// Copy the content that a granted file has now, and return its length.
+pub(crate) fn snapshot(
+    (folder, grants): (&Path, &str),
+    path: &str,
+    target: &Path,
+    limit: u64,
+) -> Result<u64, String> {
     let file = exact_fs::open_granted_file(folder, grants, path).map_err(|e| e.to_string())?;
-    let capture = || -> std::io::Result<()> {
-        const LIMIT: u64 = 16 << 20;
+    let capture = || -> std::io::Result<u64> {
         let before = file.metadata()?;
-        if before.len() > LIMIT {
-            return Err(std::io::Error::other("file exceeds 16 MiB"));
+        if before.len() > limit {
+            return Err(std::io::Error::other("the files exceed 16 MiB"));
         }
-        let mut out = std::fs::File::create_new(&target)?;
-        let bytes = std::io::copy(&mut (&file).take(LIMIT + 1), &mut out)?;
+        let mut out = std::fs::File::create_new(target)?;
+        let bytes = std::io::copy(&mut (&file).take(limit + 1), &mut out)?;
         out.flush()?;
         let after = file.metadata()?;
         if bytes != before.len()
@@ -151,10 +163,9 @@ pub(crate) fn copy(
         {
             return Err(std::io::Error::other("file changed during the copy"));
         }
-        Ok(())
+        Ok(bytes)
     };
-    capture().map_err(|e| e.to_string())?;
-    Ok(target)
+    capture().map_err(|e| e.to_string())
 }
 
 #[test]
