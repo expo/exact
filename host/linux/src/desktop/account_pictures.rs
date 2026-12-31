@@ -20,8 +20,9 @@ pub(super) fn fetches(app: &api::App, plan: &exact_plan::Plan) -> bool {
 
 /// The answer goes through the door, which drops it for a login that has ended and refreshes
 /// the token once after a 401.
-struct Asked {
+pub(super) struct Asked {
     work: DoorWork,
+    limit: Option<u32>,
     send: Option<Sender<Answer>>,
     input: Sender<Action>,
 }
@@ -32,11 +33,9 @@ impl Asked {
     }
 
     fn tell(&mut self, answer: Answer) {
-        if self
-            .send
-            .take()
-            .is_some_and(|send| send.send(answer).is_ok())
-        {
+        let send = self.send.take();
+        // A picture that has left the page need not wake the window.
+        if send.is_some_and(|send| !self.closed() && send.send(answer).is_ok()) {
             let _ = self.input.send(Action::Wake);
         }
     }
@@ -51,6 +50,9 @@ impl Wanted for Asked {
     }
     fn missed(mut self: Box<Self>) {
         self.tell(Answer::Unkept(self.work.clone()));
+    }
+    fn limit(&self) -> Option<u32> {
+        self.limit
     }
 }
 
@@ -76,9 +78,11 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         self.fetch(work)
     }
 
-    fn asked(&self, work: &DoorWork) -> Asked {
+    pub(super) fn asked(&self, work: &DoorWork) -> Asked {
+        let engine = self.door.engine_ref().map(|engine| engine.engine());
         Asked {
             work: work.clone(),
+            limit: engine.and_then(|engine| engine.request_limit(work.engine_capability()?)),
             send: Some(self.send.clone()),
             input: self.input.clone(),
         }

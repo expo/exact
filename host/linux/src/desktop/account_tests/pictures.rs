@@ -184,6 +184,103 @@ fn an_expired_token_and_no_server_leave_the_kept_pictures() {
     ended().unwrap();
 }
 
+#[test]
+fn a_page_that_ends_lets_go_of_its_pictures() {
+    let public = crate::reads::pictures::tests::serve();
+    let source = source().replace("http://127.0.0.1:1/", &format!("{public}/"));
+    let settings = manifest(serde_json::json!({ "sources": ["thumb"] }));
+    let fixture = fixture::notebook_with(&source, &settings, &[]).unwrap();
+    let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
+    let (app, _) = described(&fixture).unwrap();
+    let answers = Answers {
+        images: app.images.clone(),
+        pictures: Some(Box::new(reads::Reads::open)),
+        ..Default::default()
+    };
+    let authorize: Authorize = Arc::new(|step, _| north(step));
+    let (input, mut pages, ended) = answering(&fixture, &store, authorize, false, |_| {}, answers);
+    let send = |action| input.send(action).unwrap();
+    let press = |frame: Frame, name: &str| {
+        send(Action::Presented(frame.receipt.id));
+        send(Action::Press(target(&frame, name).unwrap()));
+    };
+    let outside = page(&mut pages);
+    press(outside, "Sign in");
+    let shown = wait_for(&input, &mut pages, |f| ready(f) == READY);
+    let photos = shown.controls.iter().filter_map(|c| c.photo.as_ref());
+    let pixels: Vec<_> = photos.filter_map(raster::Photo::pixels).collect();
+    assert_eq!(pixels.len(), READY);
+    press(shown, "Sign out");
+    wait_for(&input, &mut pages, |f| matches!(f.screen, Screen::Waiting));
+    let held = pixels.iter().filter(|p| p.upgrade().is_some()).count();
+    assert_eq!(held, 0, "pictures of the account that left");
+    send(Action::End);
+    ended().unwrap();
+}
+
+#[test]
+fn a_picture_has_the_time_of_its_source_and_answers_only_while_it_is_wanted() {
+    use crate::reads::pictures::Wanted;
+    let source = source()
+        .replacen("collection notes", "  timeout 700\n\ncollection notes", 1)
+        .replacen("page = \"b\"", "page = page + \"b\"", 1);
+    let settings = manifest(serde_json::json!({ "sources": ["thumb"] }));
+    let fixture = fixture::notebook_with(&source, &settings, &[]).unwrap();
+    let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
+    let authorize: Authorize = Arc::new(|step, _| north(step));
+    let (input, mut pages, ended) = window_of(&fixture, &store, authorize, false, |_| {});
+    let outside = page(&mut pages);
+    input.send(Action::Presented(outside.receipt.id)).unwrap();
+    let sign_in = target(&outside, "Sign in").unwrap();
+    input.send(Action::Press(sign_in)).unwrap();
+    wait_for(&input, &mut pages, |f| target(f, "Profile north").is_some());
+    input.send(Action::End).unwrap();
+    ended().unwrap();
+
+    let (mut channels, _pages) = origin::tests::channels(
+        Default::default(),
+        #[cfg(feature = "commands")]
+        true,
+    );
+    let mut session = start(
+        fixture.config,
+        &store,
+        Arc::new(|_, _| panic!("the account is signed in")),
+        crate::desktop::screen::tests::facts::font(),
+        &mut channels,
+        (540, 480),
+        false,
+        Answers::default(),
+    )
+    .unwrap();
+    while session.born.is_none() {
+        let wait = Duration::from_secs(8);
+        channels.events.recv_timeout(wait).unwrap();
+        session.settle().unwrap();
+    }
+    let turn = |session: &mut Session<'_, _>| {
+        let engine = session.door.engine().unwrap();
+        engine.engine_mut().act_by_name("turn", &[]).unwrap();
+        while engine.run() != exact_engine_api::Verdict::Idle {}
+        let asked = session.door.take_outbound().requests.into_iter();
+        let asked = asked.filter(|work| work.picture().is_some());
+        let asked: Vec<_> = asked.map(|work| Box::new(session.asked(&work))).collect();
+        assert_eq!(asked.len(), SHOWN);
+        asked
+    };
+    let answers = |session: &Session<'_, _>| {
+        let answers = session.answers.try_iter();
+        answers.filter(|a| matches!(a, Answer::Picture(..))).count()
+    };
+    let gone = turn(&mut session);
+    assert_eq!(gone[0].limit(), Some(700));
+    let wanted = turn(&mut session);
+    drop(gone);
+    assert_eq!(answers(&session), 0, "of pictures that left the page");
+    drop(wanted);
+    assert_eq!(answers(&session), SHOWN);
+}
+
 /// The size of a picture needs its file, also when no `image` shows it.
 #[test]
 fn an_account_window_reads_the_size_of_a_picture_it_does_not_show() {

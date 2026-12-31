@@ -20,6 +20,8 @@ pub(crate) struct Cache {
     pub account: String,
     sources: Vec<String>,
     current: Mutex<Option<String>>,
+    /// How often the account of this window has changed.
+    changes: Arc<AtomicU64>,
     store: Store,
 }
 
@@ -42,6 +44,8 @@ struct Files {
 pub(super) struct Entry {
     files: Weak<Mutex<Files>>,
     generation: u64,
+    /// The count of the window that asks, and its value then.
+    changes: (Arc<AtomicU64>, u64),
     name: String,
     refresh: bool,
 }
@@ -77,6 +81,7 @@ impl Cache {
             account: policy.account,
             sources: policy.sources,
             current: Mutex::default(),
+            changes: Arc::default(),
             store,
         };
         match lock.try_lock() {
@@ -123,29 +128,36 @@ impl Cache {
             account: self.account.clone(),
             sources: self.sources.clone(),
             current: Mutex::default(),
+            changes: Arc::default(),
             store: self.store.clone(),
         }
     }
 
-    // Observe sign-out even on a page with no pictures. It invalidates outstanding writes of
-    // every window under the same lock that publishes a file, including a reply for a later login.
+    // Observe sign-out even on a page with no pictures. Under the same lock that publishes a file,
+    // a change invalidates outstanding writes of this window, and a sign-out those of every window,
+    // including a reply for a later login.
     pub(crate) fn observe(&self, account: &str) -> Result<(), String> {
         let mut current = self.current.lock().unwrap();
         if current.as_deref() == Some(account) {
             return Ok(());
         }
-        if account.is_empty() {
-            let cleared = match &self.store {
-                Store::Ours(files, generation) => {
-                    let mut files = files.lock().unwrap();
+        let leaves = account.is_empty();
+        let cleared = match &self.store {
+            Store::Ours(files, generation) => {
+                let mut files = files.lock().unwrap();
+                self.changes.fetch_add(1, SeqCst);
+                if leaves {
                     generation.fetch_add(1, SeqCst);
                     files.trim(0, 0)
+                } else {
+                    Ok(())
                 }
-                // The other copy can close first. It asks again for what it no longer finds.
-                Store::Theirs(root) => clear(root),
-            };
-            cleared.map_err(|e| format!("Cannot clear pictureCache: {e}"))?;
-        }
+            }
+            // The other copy can close first. It asks again for what it no longer finds.
+            Store::Theirs(root) if leaves => clear(root),
+            Store::Theirs(_) => Ok(()),
+        };
+        cleared.map_err(|e| format!("Cannot clear pictureCache: {e}"))?;
         *current = Some(account.to_owned());
         Ok(())
     }
@@ -173,6 +185,7 @@ impl Cache {
             files: Arc::downgrade(files),
             // Another window can have signed out since this one last changed its account.
             generation: generation.load(SeqCst),
+            changes: (self.changes.clone(), self.changes.load(SeqCst)),
             name,
             refresh,
         })
@@ -246,10 +259,16 @@ impl Files {
 }
 
 impl Entry {
+    /// Whether the account that asked is still signed in to its window.
+    fn current(&self, files: &Files) -> bool {
+        let (changes, then) = &self.changes;
+        files.generation.load(SeqCst) == self.generation && changes.load(SeqCst) == *then
+    }
+
     pub(super) fn load(&self) -> Option<Vec<u8>> {
         let files = self.files.upgrade()?;
         let mut files = files.lock().unwrap();
-        if files.generation.load(SeqCst) != self.generation {
+        if !self.current(&files) {
             return None;
         }
         let path = files.root.join(&self.name);
@@ -276,7 +295,7 @@ impl Entry {
             return;
         };
         let mut files = files.lock().unwrap();
-        if files.generation.load(SeqCst) == self.generation {
+        if self.current(&files) {
             let path = files.root.join(&self.name);
             if let Err(e) = files.write(path, bytes) {
                 eprintln!("Cannot save picture: {e}");

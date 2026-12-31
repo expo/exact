@@ -46,9 +46,13 @@ component App:
 "#;
 
 fn webp() -> Vec<u8> {
-    let mut file = Vec::new();
+    wide(3)
+}
+
+fn wide(width: u32) -> Vec<u8> {
+    let (mut file, pixels) = (Vec::new(), vec![208; width as usize * 8]);
     image::codecs::webp::WebPEncoder::new_lossless(&mut file)
-        .encode(&[208; 24], 3, 2, image::ExtendedColorType::Rgba8)
+        .encode(&pixels, width, 2, image::ExtendedColorType::Rgba8)
         .unwrap();
     file
 }
@@ -424,6 +428,101 @@ fn windows_share_the_store_and_each_signs_out_for_itself() {
     expect(&mut later, 10, "the first page went at the sign-out");
     later.press("turn");
     expect(&mut later, 0, "the other window saved the second page");
+}
+
+/// Each bearer has an own picture, as wide as its name is long. Those of `ana` wait for a word.
+#[cfg(feature = "picture-cache")]
+fn held_back() -> (String, Receiver<String>, mpsc::Sender<()>) {
+    let (record, requests) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let released = std::sync::Arc::new(std::sync::Mutex::new(released));
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut peer in server.incoming().map_while(Result::ok) {
+            let (record, released) = (record.clone(), released.clone());
+            std::thread::spawn(move || {
+                let lines = BufReader::new(&peer).lines().map_while(Result::ok);
+                let head: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+                let bearer = head.iter().find_map(|line| line.split_once("Bearer "));
+                let bearer = bearer.unwrap().1.to_owned();
+                record.send(bearer.clone()).unwrap();
+                if bearer == "ana" {
+                    let _ = released.lock().unwrap().recv();
+                }
+                let file = wide(bearer.len() as u32);
+                let length = file.len();
+                let _ = write!(
+                    peer,
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n"
+                );
+                let _ = peer.write_all(&file);
+            });
+        }
+    });
+    (origin, requests, release)
+}
+
+/// `kept` goes on after the change, so its answer reaches a window of another account.
+#[cfg(feature = "picture-cache")]
+#[test]
+fn a_change_of_account_saves_nothing_that_the_last_one_asked_for() {
+    let source = r#"source thumb(id: string, token: string) -> Image:
+  url "ORIGIN/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state userId = "USER"
+  state token = "ana"
+  resource kept = thumb("kept", "ana")
+  resource own = thumb("own", token)
+  action swap:
+    userId = "two"
+    token = "robin"
+  view:
+    column:
+      text `${kept.width}` testId="there"
+      text `${own.width}` testId="own"
+      button "Swap" press=swap testId="swap"
+"#;
+    let (origin, requests, release) = held_back();
+    let root = tempfile::tempdir().unwrap();
+    let files = || {
+        let files = std::fs::read_dir(root.path().join("pictures")).unwrap();
+        files
+            .filter(|f| f.as_ref().unwrap().file_name() != "lock")
+            .count()
+    };
+    let policy = exact_linux_api::PictureCache {
+        account: "userId".into(),
+        sources: vec!["thumb".into()],
+    };
+    let app = Reads::cached(root.path().join("pictures"), policy).unwrap();
+    let open = |source: &str, user: &str| {
+        let source = source.replace("ORIGIN", &origin).replace("USER", user);
+        Window::reading(contract::compile(&source).unwrap(), app.window())
+    };
+    let shows = |id: &'static str, width: &'static str| {
+        move |host: &Host<(), Reads>| host.text(id).as_deref() == Some(width)
+    };
+    let mut window = open(source, "one");
+    // The other window asks for one picture, so that a worker is free for `two`.
+    let single = source.replace("  resource own = thumb(\"own\", token)\n", "");
+    let single = single.replace("      text `${own.width}` testId=\"own\"\n", "");
+    let mut other = open(&single, "three");
+    for _ in 0..3 {
+        assert_eq!(requests.recv_timeout(WAIT).unwrap(), "ana");
+    }
+    window.press("swap");
+    window.until("the picture of `two`", shows("own", "5"));
+    assert_eq!(files(), 1);
+    for _ in 0..3 {
+        release.send(()).unwrap();
+    }
+    window.until("the answer to `one`", shows("there", "3"));
+    other.until("the picture of `three`", shows("there", "3"));
+    assert_eq!(window.0.text("own").as_deref(), Some("5"));
+    assert_eq!(files(), 2, "the pictures of `two` and of the other window");
 }
 
 #[cfg(feature = "picture-cache")]
