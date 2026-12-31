@@ -164,18 +164,24 @@ fn inputs(
             add(b"absent");
             continue;
         };
-        if meta.is_dir() {
+        let directory = meta.is_dir();
+        let changed = watch::changed(&meta);
+        let (size, modified, (device, file)) = watch::stamp(path, meta, true);
+        add(&device.to_le_bytes());
+        add(&file.to_le_bytes());
+        if directory {
             // A build cache beside the sources changes the time of a directory.
             add(b"directory");
             continue;
         }
-        let modified = meta.modified().ok()?;
-        if before.is_some_and(|before| modified >= before) {
-            return None;
+        add(&size.to_le_bytes());
+        for time in std::iter::once(modified?).chain(changed) {
+            if before.is_some_and(|before| time >= before) {
+                return None;
+            }
+            let since = time.duration_since(UNIX_EPOCH).ok()?;
+            add(&since.as_nanos().to_le_bytes());
         }
-        let since = modified.duration_since(UNIX_EPOCH).ok()?;
-        add(&meta.len().to_le_bytes());
-        add(&since.as_nanos().to_le_bytes());
         // Settings are declared in app.json and named in Contract.
         if path.ends_with("app.json") || path.extension().is_some_and(|e| e == "contract") {
             let text = fs::read_to_string(path).ok()?;

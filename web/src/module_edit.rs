@@ -4,7 +4,9 @@
 //! is as it was, the last build's documents differ from the new ones only in that address, in the
 //! addresses of the scripts that hold it and in the digest of the inputs.
 
-use crate::{app_data::esm::AppModule, modules::Modules, ColdEntries, Prepared};
+use crate::{
+    app_data::esm::AppModule, chunk_api, modules::Modules, plan::Plan, ColdEntries, Prepared,
+};
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
@@ -14,6 +16,7 @@ type Files = BTreeMap<String, Vec<u8>>;
 
 /// The files of `app.ts` in a publication.
 pub(crate) struct Module {
+    entry: String,
     files: Files,
     /// What the documents can know of the module, without its address.
     facts: String,
@@ -21,29 +24,34 @@ pub(crate) struct Module {
 
 impl Module {
     /// Read the module before its files join the others.
-    pub(crate) fn read(app: &AppModule, modules: &Modules, assets: &Files) -> Self {
+    pub(crate) fn read(app: &AppModule, modules: &Modules, assets: &Files) -> Option<Self> {
         let mut app = app.clone();
+        let mut modules = modules.clone();
         let mut files = std::mem::take(&mut app.assets);
-        if modules.bundled_app_ts {
-            let bundled = |(name, _): &(&String, &Vec<u8>)| name.starts_with("exact-app-modules/");
+        // Only the entry may move in the document. Keep all other addresses in the facts,
+        // including the separate TypeScript module of a combined entry.
+        let entry = if modules.bundled_app_ts {
+            let entry = std::mem::take(modules.loaders.get_mut("app")?);
+            let (directory, _) = entry.rsplit_once('/')?;
+            let prefix = format!("{directory}/");
             files.extend(
                 assets
                     .iter()
-                    .filter(bundled)
-                    .map(|(name, bytes)| (name.clone(), bytes.clone())),
+                    .filter(|(path, _)| path.starts_with(&prefix))
+                    .map(|(path, bytes)| (path.clone(), bytes.clone())),
             );
-        }
-        let mut facts = format!("{modules:?}{app:?}");
-        for name in files.keys() {
-            if let Some(digest) = address(name) {
-                facts = facts.replace(digest, "#");
-            }
-        }
-        Self { files, facts }
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.files.is_empty()
+            entry
+        } else if app.typescript {
+            std::mem::take(&mut app.asset_path)
+        } else {
+            return None;
+        };
+        let facts = format!("{modules:?}{app:?}");
+        files.contains_key(&entry).then_some(Self {
+            entry,
+            files,
+            facts,
+        })
     }
 
     /// The module with a digest of the site's other inputs: `others`, the plan, how its documents
@@ -54,18 +62,25 @@ impl Module {
         plan: &[u8],
         entries: ColdEntries,
         (assets, inputs): (&crate::assets::Cache, &Files),
-    ) -> Edit {
+    ) -> Option<Edit> {
         let mut digest = Sha256::new();
         let others = others.flat_map(|(name, bytes)| [name.as_bytes(), bytes]);
+        // A page can quote the module's URL as text. Only projection can tell those
+        // occurrences from the imports.
+        let entry = memchr::memmem::Finder::new(self.entry.as_bytes());
         for part in others.chain([plan, self.facts.as_bytes(), &[entries as u8]]) {
+            if entry.find(part).is_some() {
+                return None;
+            }
             digest.update((part.len() as u64).to_le_bytes());
             digest.update(part);
         }
         crate::assets::fingerprint(&mut digest, assets, inputs);
-        Edit {
+        Some(Edit {
             environment: digest.finalize().into(),
+            entry: self.entry,
             module: self.files,
-        }
+        })
     }
 }
 
@@ -73,17 +88,8 @@ impl Module {
 pub(crate) struct Edit {
     /// A digest of every input of the site but the contents of its module.
     environment: [u8; 32],
+    entry: String,
     module: Files,
-}
-
-/// The part of a published name that its contents decide.
-fn address(name: &str) -> Option<&str> {
-    let digest = |part: &&str| part.len() == 12 && part.bytes().all(|b| b.is_ascii_hexdigit());
-    name.split(['/', '.']).find(digest)
-}
-
-fn unaddressed(name: &str) -> String {
-    address(name).map_or_else(|| name.to_owned(), |digest| name.replace(digest, "#"))
 }
 
 /// The last site of a development session.
@@ -96,11 +102,19 @@ pub(crate) struct Cache {
 
 impl Cache {
     pub(crate) fn keep(&mut self, edit: Edit, site: &Prepared) {
-        self.last = Some((edit, copied(site)));
+        self.last =
+            (site.regions.is_none() && site.route_loading.is_none()).then(|| (edit, copied(site)));
     }
 
     /// The site of a build that differs from the last only in its module.
-    pub(crate) fn reuse(&mut self, edit: &Edit, inputs_sha256: &str) -> Option<Prepared> {
+    pub(crate) fn reuse(
+        &mut self,
+        edit: &Edit,
+        inputs_sha256: &str,
+        plan: &Plan,
+        manifest: &serde_json::Value,
+        head: &chunk_api::HeadSources,
+    ) -> Option<Prepared> {
         let (last, site) = self.last.as_ref()?;
         if last.environment != edit.environment || last.module.len() != edit.module.len() {
             return None;
@@ -109,29 +123,49 @@ impl Cache {
         for name in last.module.keys() {
             site.files.remove(name);
         }
-        let mut renamed = Names::new();
-        for (old, new) in last.module.keys().zip(edit.module.keys()) {
-            if let (Some(old), Some(new)) = (address(old), address(new)) {
-                let known = renamed.insert(old.to_owned(), new.to_owned());
-                if known.is_some_and(|known| known != new) {
-                    return None;
-                }
-            }
-            // The bundler names a lazy chunk by its contents. Only the module loads it, unless a
-            // document names it, which a full build then writes.
-            if unaddressed(old) != unaddressed(new) {
-                let chunk = old.rsplit('/').next()?.as_bytes();
-                let named = |bytes: &Vec<u8>| memchr::memmem::find(bytes, chunk).is_some();
-                if site.files.values().any(named) {
+        // The bundler may rename and reorder lazy chunks. Replace them as a set. If a
+        // document also names a disappearing chunk, only projection can update that link.
+        for name in last.module.keys() {
+            if name != &last.entry && !edit.module.contains_key(name) {
+                let chunk = name.rsplit('/').next()?.as_bytes();
+                if site
+                    .files
+                    .values()
+                    .any(|bytes| memchr::memmem::find(bytes, chunk).is_some())
+                {
                     return None;
                 }
             }
         }
-        renamed.insert(site.inputs_sha256, inputs_sha256.to_owned());
+        let mut renamed = Names::from([
+            (last.entry.clone(), edit.entry.clone()),
+            (site.inputs_sha256, inputs_sha256.to_owned()),
+        ]);
         renamed.retain(|old, new| old != new);
         site.files = readdressed(site.files, &renamed);
         site.files.extend(edit.module.clone());
         site.inputs_sha256 = inputs_sha256.to_owned();
+        // Read the inline scripts, including import maps, from the updated documents.
+        let docs =
+            |rows: &serde_json::Value| Some(rows.as_object()?.keys().cloned().collect::<Vec<_>>());
+        let map = chunk_api::ImportMap::default();
+        if let Some(rows) = &mut site.head_policies {
+            *rows = chunk_api::policies(
+                &docs(rows)?,
+                &site.files,
+                &map,
+                false,
+                plan.facts.links_wasm(),
+                plan.facts.modules.workers,
+                head,
+            )
+            .ok()?;
+        }
+        if let Some((rows, worker, _)) = &mut site.reader_policies {
+            (*rows, *worker) =
+                chunk_api::reader_policies(&docs(rows)?, &site.files, &map, plan, manifest, head)
+                    .ok()?;
+        }
         #[cfg(test)]
         {
             self.reused += 1;
@@ -140,10 +174,11 @@ impl Cache {
     }
 }
 
-/// What a later build can take from `site`. The development server applies no policy, and the
-/// caller knows the build's own plan and assets.
+/// The caller supplies the new build's plan, assets and lowering witness.
 fn copied(site: &Prepared) -> Prepared {
     Prepared {
+        head_policies: site.head_policies.clone(),
+        reader_policies: site.reader_policies.clone(),
         permissions_policy: site.permissions_policy.clone(),
         local_workers: site.local_workers,
         statuses: site.statuses.clone(),
@@ -176,7 +211,9 @@ fn readdressed(mut files: Files, names: &Names) -> Files {
             next.insert(STANDARD.encode(old), STANDARD.encode(new));
             let [old, new] = [old, new].map(|d| (URL_SAFE_NO_PAD.encode(d), format!("{d:x}")));
             next.insert(old.0, new.0);
-            next.insert(old.1[..12].to_owned(), new.1[..12].to_owned());
+            if name.contains(&old.1[..12]) {
+                next.insert(name.clone(), name.replace(&old.1[..12], &new.1[..12]));
+            }
         }
         if next == renamed {
             break changed;

@@ -704,9 +704,10 @@ fn prepare_inner(
     census.worlds = plan.facts.worlds.clone();
     // The pages' policy then lets the canvases' worker start.
     plan.facts.modules.workers.own |= plan.facts.worlds.has_workers();
-    let module = (census.dev_site.is_some())
-        .then(|| module_edit::Module::read(&app_module, &plan.facts.modules, &assets))
-        .filter(|module| !module.is_empty());
+    let module = census
+        .dev_site
+        .as_ref()
+        .and_then(|_| module_edit::Module::read(&app_module, &plan.facts.modules, &assets));
     app_module.attach(&mut plan, &mut assets);
     let motion_warning = motion::check(&plan, map, app, census);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
@@ -790,13 +791,13 @@ fn prepare_inner(
             && type_warning.is_none()
             && census.refusals.is_empty()
     });
-    let edit = module.map(|module| {
+    let edit = module.and_then(|module| {
         let others = (inputs.iter()).filter(|(name, _)| !module_inputs.contains(*name));
         let assets = (&collected.fingerprints, &inputs);
         module.edit(others, &encoded_plan, cold_entries, assets)
     });
     if let (Some(edit), Some(cache)) = (&edit, &mut census.dev_site) {
-        if let Some(site) = cache.reuse(edit, &hash) {
+        if let Some(site) = cache.reuse(edit, &hash, &plan, manifest, &collected.head_sources) {
             let witness = witness::build_witness_for_files(&compiled, &site.files, &hash);
             return Ok(Prepared {
                 plan: encoded_plan,

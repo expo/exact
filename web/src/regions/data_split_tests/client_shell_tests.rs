@@ -139,7 +139,7 @@ fn a_client_shell_splits_the_views_of_derived_and_joined_tests() {
         app
     };
     let shown: String = (1..8)
-        .map(|i| format!("  derive shown{i} = page == \"page{i}\" && count < 9\n"))
+        .map(|i| format!("  derive shown{i} = page == \"page{i}\" && wide\n"))
         .collect();
     let page = "  derive entry = top(nav)\n  derive page = entry.name\n";
     for (lines, test) in [
@@ -149,10 +149,7 @@ fn a_client_shell_splits_the_views_of_derived_and_joined_tests() {
         ("", "open && top(nav).name == \"page#\""),
         ("", "open ? false : top(nav).name.endsWith(\"e#\")"),
         (
-            &format!(
-                "  derive page = top(nav).name\n  derive wide = !open\n{}",
-                shown.replace("count < 9", "wide")
-            ),
+            &format!("  derive page = top(nav).name\n  derive wide = !open\n{shown}"),
             "shown#",
         ),
     ] {

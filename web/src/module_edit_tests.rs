@@ -69,7 +69,7 @@ impl App {
         fs::write(self.temp.path().join("app").join(name), text).unwrap();
     }
 
-    fn built(&mut self, session: Option<&mut DevSession>) -> Files {
+    fn built(&mut self, session: Option<&mut DevSession>) -> (Files, serde_json::Value) {
         self.builds += 1;
         let out = self.temp.path().join(format!("site-{}", self.builds));
         let options = Build {
@@ -83,16 +83,17 @@ impl App {
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         let mut files = Files::new();
         read(&out, "", &mut files);
-        files
+        (files, result.result)
     }
 
     /// Build in the session, which must publish what a build without one does, and tell whether
     /// it reused the last site.
     fn build(&mut self) -> (Files, bool) {
         let before = self.session.sites_reused();
-        let files = self.built(None);
+        let (files, result) = self.built(None);
         let reused = self.session.sites_reused() > before;
-        let whole = self.built(Some(&mut DevSession::default()));
+        let (whole, expected) = self.built(Some(&mut DevSession::default()));
+        assert_eq!(result, expected);
         let names = |files: &Files| files.keys().cloned().collect::<Vec<_>>();
         assert_eq!(names(&files), names(&whole));
         for (name, bytes) in &files {
@@ -171,5 +172,72 @@ fn any_other_change_builds_the_whole_site() {
     let evaluates =
         "export async function greet(name: string) { return String(eval('1')) + name }\n";
     app.write("app.ts", evaluates);
+    assert!(!app.build().1);
+}
+
+#[test]
+fn an_edit_preserves_text_that_matches_a_module_digest() {
+    let mut app = App::new(MANIFEST, PAGE, &greet("Hello"));
+    let (files, _) = app.built(None);
+    let name = files
+        .keys()
+        .find(|name| name.starts_with("assets/app."))
+        .unwrap();
+    let digest = name.split('.').nth(1).unwrap();
+    for literal in [digest, name.as_str()] {
+        app.write("app.contract", &PAGE.replace("Waiting", literal));
+        app.write("app.ts", &greet("Hello"));
+        app.built(None);
+        app.write("app.ts", &greet("Welcome"));
+        assert_eq!(app.build().1, literal == digest);
+    }
+}
+
+#[test]
+fn an_edit_updates_the_page_policy() {
+    let manifest = r#"{"app":{"id":"org.exact.fixture.edit","name":"Edit"},"host":{"web":{"csp":{"connect-src":["https://api.example"]}}}}"#;
+    let mut app = App::new(manifest, PAGE, &greet("Hello"));
+    let (_, result) = app.built(None);
+    assert!(result["head_policies"]["index.html"].is_string());
+    app.write("app.ts", &greet("Welcome"));
+    assert!(app.build().1);
+}
+
+#[test]
+fn an_edit_updates_the_reader_policy() {
+    let manifest =
+        r#"{"app":{"id":"org.exact.fixture.edit","name":"Edit"},"web_live_markdown":true}"#;
+    let mut app = App::new(
+        manifest,
+        &PAGE.replace("text hello", "text hello markup=\"markdown\""),
+        &greet("Hello"),
+    );
+    let (_, result) = app.built(None);
+    assert!(result["reader_policies"]["index.html"].is_string());
+    app.write("app.ts", &greet("Welcome"));
+    assert!(app.build().1);
+}
+
+#[test]
+fn the_combined_entry_and_its_typescript_module_keep_their_roles() {
+    let contract = PAGE
+        .replace(
+            "  view:",
+            "  resource greeting = greeting() as shape string\n  view:",
+        )
+        .replace("text hello", "text hello\n      text greeting");
+    let mut app = App::new(MANIFEST, &contract, &greet("Hello"));
+    app.write(
+        "app.rs",
+        r#"use exact_app::Error;
+#[derive(Default)]
+struct Simple;
+exact_app::export!(Simple: greeting);
+impl Simple {
+    async fn greeting(&self) -> Result<String, Error> { Ok("from Rust".into()) }
+}"#,
+    );
+    app.built(None);
+    app.write("app.ts", &greet("Welcome"));
     assert!(!app.build().1);
 }

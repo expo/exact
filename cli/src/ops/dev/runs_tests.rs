@@ -141,3 +141,20 @@ fn a_source_saved_during_the_build_keeps_no_site() {
     assert!(key(at + step).is_some());
     assert!(key(at).is_none());
 }
+
+#[test]
+fn a_restart_rejects_a_replacement_with_the_same_size_and_time() {
+    let app = app();
+    let mut server = start(app.path(), false);
+    let built = server.refresh();
+    assert!(built.passed, "{}", built.summary);
+    end(app.path(), server);
+    let path = app.path().join("app.contract");
+    let staged = app.path().join("next");
+    fs::write(&staged, PAGE.replace("Milk", "Eggs")).unwrap();
+    super::super::dev_tests::replace_preserving_time(&staged, &path);
+    let mut server = start(app.path(), false);
+    assert_eq!(home(&server).0, 503);
+    assert!(server.refresh().passed);
+    assert!(home(&server).1.contains("Eggs"));
+}

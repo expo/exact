@@ -248,6 +248,7 @@ fn every_file_of_a_linked_module_is_watched() {
     watch.rebuild(false, |_| builds += 1);
     assert_eq!(builds, 0);
     fs::write(module.join("web/helper.mjs"), "").unwrap();
+    assert!(files(&root.join("app")).contains(&root.join("app/modules/meter/web/helper.mjs")));
     watch.rebuild(false, |_| builds += 1);
     assert_eq!(builds, 1);
 }

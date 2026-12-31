@@ -628,9 +628,12 @@ console. An `async` operation of a `local/*` module needs none.
 
 Direct comparisons such as `if top(nav).name == "item":` let the build
 identify a route's view without rendering it. In a client shell a condition
-can also read the name through a `derive`, or test the state beside it, as in
-`page == "item" && open`. The view is separate if the condition fails on every
-other route, whatever the state. With a document per route, a condition that
+can also read the name through a `derive` and combine it with a boolean,
+equality, prefix or suffix test, as in `page == "item" && open`. The build
+can separate the view when the condition fails on every other route,
+whatever the state. An ordered comparison such as `count < 9`, an option
+test or a resource read can keep the view in the shared script.
+With a document per route, a condition that
 also tests the state can leave the view in the shared script. An app with
 fewer than eight routes splits only if it sends data or a request reads the
 route. A guard is asked before its page's view loads, so the browser requests
