@@ -17,6 +17,12 @@ fn rename_inline_title_is_an_ios_header_field() {
             "{host}: {errors:?}"
         );
     }
+    let conditional = source.replace(
+        "              input",
+        "              if saving != \"\":\n                h2 alpine\n              else:\n                input",
+    );
+    std::fs::write(&path, conditional).unwrap();
+    check("ios").unwrap();
     let tabs = source.replace(
         "              input",
         "              row role=\"tablist\":\n                button \"All\" role=\"tab\"\n              input",
@@ -31,7 +37,7 @@ fn rename_inline_title_is_an_ios_header_field() {
             "input type=\"text\"",
             "h2 \"Other\"\n              input type=\"text\"",
         ),
-        source.replace("header:", "column:"),
+        source.replace(r#"header toolbarPlacement="editor":"#, "column:"),
     ] {
         let tablist = invalid.contains(r#"role="tablist""#);
         std::fs::write(&path, invalid).unwrap();
@@ -41,6 +47,97 @@ fn rename_inline_title_is_an_ios_header_field() {
                 .iter()
                 .any(|e| e.message.contains(r#"toolbarPlacement="title""#)
                     && (!tablist || e.message.contains(r#"role="tablist""#))),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn title_menu_needs_an_ios_action_and_a_native_title() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  action duplicate:
+    count = count + 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Deck"
+            button "Duplicate" toolbarPlacement="title-menu" press=duplicate
+"#;
+    let path = app("", "", source);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    let (plan, map) = contract::compile_path_source_mapped(&path, source).unwrap();
+    check("ios").unwrap();
+    for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
+        let errors = check(host).err().expect("unsupported title menu");
+        let built = contract::check_plan_target(&plan, host, Some(&map), &path).unwrap_err();
+        let saved = contract::check_plan_target(&plan, host, None, &path).unwrap_err();
+        assert_eq!(built[0].span.line, 13);
+        assert_eq!(saved[0].message, built[0].message);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("title-menu") && e.message.contains("popovertarget")),
+            "{host}: {errors:?}"
+        );
+    }
+    std::fs::write(&path, source.replace("h2", "h1")).unwrap();
+    let errors = check("ios").err().expect("expanded titles have no menu");
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("title-menu") && e.message.contains("h2")));
+    let choice =
+        "if count == 0:\n              h2 \"Deck\"\n            else:\n              h2 \"Copy\"";
+    for title in [
+        choice,
+        "let name = \"Deck\"\n            h2 name",
+        "with style(color=\"#6E6A63\"):\n              h2 \"Deck\"",
+        "match stack(nav).at(count):\n              case some(entry):\n                h2 entry.name\n              case none:\n                h2 \"Deck\"",
+    ] {
+        std::fs::write(&path, source.replace("h2 \"Deck\"", title)).unwrap();
+        check("ios").unwrap();
+    }
+    for style in ["editor", "browser"] {
+        let styled = source
+            .replace("header:", &format!(r#"header toolbarPlacement="{style}":"#))
+            .replace("h2", "h1")
+            .replace(
+                "button",
+                "button \"Bold\" toolbarPlacement=\"center\" press=duplicate\n            button",
+            );
+        std::fs::write(&path, styled).unwrap();
+        check("ios").unwrap();
+    }
+    for invalid in [
+        source.replace("h2 \"Deck\"", &choice.replace("h2 \"Copy\"", "h1 \"Copy\"")),
+        source.replace(
+            "h2 \"Deck\"",
+            "text \"Deck\" role=\"heading\" aria-level=(count + 1)",
+        ),
+        source.replace("header:", "column:"),
+        source.replace("header:", "text \"Before\"\n          header:"),
+        source.replace("h2 \"Deck\"", ""),
+        source.replace("h2 \"Deck\"", "h2 \"Deck\" display=\"none\""),
+        source.replace(
+            "h2 \"Deck\"",
+            "row role=\"tablist\"\n            h2 \"Deck\"",
+        ),
+        source.replace("h2 \"Deck\"", "h2 \"Deck\" text-align=\"start\""),
+        source.replace("press=duplicate", ""),
+        source.replace(
+            "button \"Duplicate\"",
+            "row:\n              button \"Duplicate\"",
+        ),
+        source.replace("\"title-menu\"", "(count == 0 ? \"title-menu\" : \"\")"),
+    ] {
+        std::fs::write(&path, &invalid).unwrap();
+        let errors = check("ios").err().unwrap_or_else(|| panic!("{invalid}"));
+        assert!(
+            errors.iter().any(|e| e.message.contains("title-menu")),
             "{errors:?}"
         );
     }

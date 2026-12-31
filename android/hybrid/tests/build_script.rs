@@ -159,6 +159,10 @@ installed=1 has_background_playback=0 strip_bin=
 packed() {{ sound_session=$1; . "$2"; sound_library; ls "$stage/lib/arm64-v8a"; }}
 test -z "$(packed 0 "$1")"
 test "$(packed ambient "$1")" = libexact_sound.so
+grep -q 'FAST_SOUND = false' "$stage/SoundSession.kt"
+test "$(packed playback+fast "$1")" = libexact_sound.so
+grep -q 'FAST_SOUND = true' "$stage/SoundSession.kt"
+grep -q 'SOUND_SESSION = "playback"' "$stage/SoundSession.kt"
 cmp "$stage/lib/arm64-v8a/libexact_sound.so" "$stage/unstripped/libexact_sound.so"
 "#
     );

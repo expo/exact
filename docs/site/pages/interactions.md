@@ -1392,6 +1392,31 @@ component Days:
 
 `mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. With `mandatory` on iOS, macOS and Android, a quick flick or trackpad swipe moves on to the next element even when it is short, and a strong one can pass several. A finger that stops before it lifts leaves the scroller at the nearest element. On the web, iOS, Android and macOS, a scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`.
 
+For a long pager, track the target during a drag and change the visible content on `scrollend`. Keep the page width and the divisor in `position` equal. Here each page keeps its snap target. The selected day and its two neighbors show content, and nearby pages show a placeholder.
+
+```contract
+component Days:
+  state target = 0
+  state shown = 0
+  action position(x: number, y: number):
+    target = round(x / 240)
+  action commit:
+    shown = target
+  view:
+    column:
+      text `Page ${shown}`
+      scroll display="flex" flex-direction="row" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" width=240 height=120 scroll=position scrollend=commit:
+        for i in range(91) key=i:
+          column width=240 flex-shrink=0 scroll-snap-align="start":
+            if i >= shown - 1 && i <= shown + 1:
+              text `Day ${i}`
+            else:
+              if i >= shown - 6 && i <= shown + 6:
+                text "Loading"
+              else:
+                box height=20
+```
+
 On the web, iOS, macOS and Android, set `scroll-snap-stop="always"` on each card to advance one card per flick. On macOS, the trackpad can carry the rail past a card during momentum. When momentum ends, the rail settles on the first marked card it crossed. Other hosts refuse the attribute at `exact check`.
 
 On iOS, VoiceOver can announce the month a calendar scrolls to in place of the page number. Put `role="status" aria-live="off"` on the snap target in a `scroll` or `list`. Give it an `aria-label` such as `"March 2027"`, or let a `text` target supply its own words. UIKit asks for the status at the new position, even when a flick skips several months. With `aria-live="off"`, updating the month sends no separate live announcement. Leave off the status to keep the system announcement.

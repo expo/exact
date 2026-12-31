@@ -75,3 +75,44 @@ fn an_element_without_a_look_of_its_own_has_a_transition_too() {
     let opacities: Vec<_> = shown.iter().map(|(_, opacity, _)| *opacity).collect();
     assert_eq!(opacities, [Some(1.), Some(1.), Some(0.5)]);
 }
+
+#[test]
+fn a_state_after_a_jump_on_the_same_revision_still_animates() {
+    let plan = contract::compile(
+        r#"component App:
+  state on = false
+  action jump:
+    motion(transition="none")
+    on = true
+  view:
+    column:
+      button "Jump" press=jump testId="jump"
+      box testId="card" width=40 height=20 opacity=(on ? 1 : 0) transition="opacity 1s linear"
+"#,
+    )
+    .unwrap();
+    let mut motion = Motion::of(&plan, |_| Ok(())).unwrap().unwrap();
+    let mut host: Host = Host::boot_product(
+        plan,
+        "/",
+        (),
+        (),
+        (200, 100),
+        exact_linux_api::desktop_links(),
+    )
+    .unwrap();
+    host.frame().unwrap();
+    let card = host.find("card").unwrap();
+    motion.follow(&host, (1., 1.)).unwrap();
+    host.press(host.find("jump").unwrap()).unwrap();
+    motion.follow(&host, (1., 1.)).unwrap();
+    assert_eq!(motion.effect(card).opacity, Some(1.));
+    let revision = host.companion().revision;
+    host.frame().unwrap();
+    assert_eq!(host.companion().revision, revision);
+    motion.stated.entry(card).or_default().opacity = Some(0.);
+    motion.follow(&host, (1., 1.)).unwrap();
+    motion.advance(500.).unwrap();
+    motion.follow(&host, (1., 1.)).unwrap();
+    assert_eq!(motion.effect(card).opacity, Some(0.5));
+}

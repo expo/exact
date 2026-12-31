@@ -60,6 +60,8 @@ fn a_drawing_names_the_effect_it_cannot_hold() {
     assert_eq!(unread(moved), ["a transform"]);
     let still = "column width=20 height=20 transition=\"translate 1s\"";
     assert_eq!(unread(still), [""; 0]);
+    let curved = "column width=20 height=20 border-radius=8 corner-shape=\"squircle\"";
+    assert_eq!(unread(curved), [""; 0]);
 }
 
 /// The lines of a Markdown text say how each run looks.
@@ -281,6 +283,49 @@ fn each_part_of_a_page_is_read_apart_from_the_others() {
     assert_eq!(faces(&part), ["In"]);
     let text = part.display.iter().find(|it| of(it)).unwrap();
     assert!(text.faded.is_none() && text.within.is_none());
+}
+
+/// UIKit's view of a navigation covers the whole outlet, also where the pages have no box.
+#[test]
+fn a_page_can_be_under_the_rest_of_its_outlet() {
+    let page = support::source(
+        r#"routes nav:
+  tab home "/" Home
+  tab more "/more" Home
+
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      text "Behind" position="absolute" z-index=-1
+      column position="relative":
+        outlet
+        text "Beside"
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" press=pick("home"):
+          text "Tabs"
+
+component Home:
+  view:
+    text "Page"
+"#,
+    );
+    let s = page.snapshot();
+    let mut entries = s.rows::<exact_scene::Entry>().values();
+    let apart = [entries.next().unwrap().0.node];
+    let faces = |pages_under| {
+        let part = Part {
+            apart: &apart,
+            pages_under,
+            ..Part::default()
+        };
+        let read = read_part(s, part).unwrap();
+        let face = |d: &Drawing| d.unread.or(d.text.as_deref()).map(str::to_owned);
+        read.display.iter().filter_map(face).collect::<Vec<_>>()
+    };
+    assert_eq!(faces(false), ["Behind", "Tabs", "Beside", APART]);
+    assert_eq!(faces(true), ["Behind", APART, "Beside", "Tabs"]);
 }
 
 /// The page around a turned box shows it, so it clips and fades it, and the box's own page does neither.

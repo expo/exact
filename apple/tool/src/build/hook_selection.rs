@@ -364,6 +364,7 @@ impl SwiftHooks {
         sources.swift(focus, "accessibility/AccessFocus");
         sources.group("", &selection::element_access(plan, reloadable));
         if self.accessibility_acceptance {
+            sources.swift(true, "accessibility/FlatAccessibility");
             sources.group(
                 "tool/tests/accessibility",
                 &["Checks", "Reading", "Reference", "RotorChecks", "Tree"],

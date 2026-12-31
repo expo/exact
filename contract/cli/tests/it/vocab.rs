@@ -1092,7 +1092,7 @@ fn placeholder_answers_with_its_block() {
     for name in ["::placeholder", "placeholder-color"] {
         let out = stdout(&vocab(&[name]));
         assert!(out.contains("::placeholder (a concept)"), "{name}: {out}");
-        assert!(out.contains("admits `color` alone"), "{name}: {out}");
+        assert!(out.contains("font-size=16"), "{name}: {out}");
         assert!(!out.contains("native module"), "{name}: {out}");
     }
     let all: Value = serde_json::from_str(&stdout(&vocab(&["--json"]))).unwrap();

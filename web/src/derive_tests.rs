@@ -854,6 +854,11 @@ component App:
         let matchCode = p.code == (p.hidden ? p.label : "") ? "yes" : "no"
         let packed = p.count * 3
         let remainder = packed - 2
+        let stock = `${p.count}`
+        if available:
+          for n, i in range(2) key=n:
+            let nested = `${stock}-${i}`
+            text nested
         text remainder.toString()
         text caption
         text matchCode
@@ -874,6 +879,8 @@ component App:
         for i in 0..17 {
             define(&plan, i).unwrap();
         }
+        let nested = Scope::at_arm(&plan, plan.derives[18].owner);
+        let stock = call(&plan, 17, &nested).unwrap();
         let script = format!(
             r#"{}{}
 const $work={{derives:{{}}}};
@@ -908,6 +915,9 @@ let failure;
 try {{ total(Number.MAX_VALUE); }} catch (e) {{ failure=e; }}
 if(!failure?.message.includes("NonFiniteValue")||total(1)!==1) process.exit(15);
 if(deriveCache.size!==earlier+3*{extra}+1) process.exit(16);
+const prior=deriveCache.size;
+function stock(count){{const k='p',items=[1,1,...item(count,false)];return {stock};}}
+if(stock(4)!=='4'||stock(31)!=='31'||deriveCache.size!==prior+{extra}) process.exit(18);
 "#,
             prelude(&plan),
             runtime(false, false, false),
@@ -1244,6 +1254,7 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
             id,
             DeriveEntry::Structured(std::sync::Arc::new(StructuredDerive {
                 params: "items".into(),
+                guard: "".into(),
                 owned: true,
                 direct: false,
                 unsettled: false,
