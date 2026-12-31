@@ -257,10 +257,10 @@ impl<T: LayoutTree> Asking<'_, T> {
         } else {
             let save_root_cold = budget.is_none()
                 && work.stack.is_empty()
-                && self.registry.is_default()
+                && self.registry.is_default(self.state)
                 && !work.record_observations
                 && Work::pool_slot(q.solver).is_some();
-            if self.registry.is_default() {
+            if self.registry.is_default(self.state) {
                 if let Some(budget) = budget.filter(|b| {
                     b.remaining > 0
                         && (!work.record_observations
@@ -298,6 +298,8 @@ impl<T: LayoutTree> Asking<'_, T> {
             };
             if save_root_cold {
                 work.root_cold = Some(q.kind.clone());
+            } else {
+                self.state.any_general = true;
             }
             framed
         };
@@ -575,7 +577,8 @@ impl<T: LayoutTree> Asking<'_, T> {
                         self.finish_frame(work, answer);
                         false
                     }
-                    FrameStep::Refuse(_) | FrameStep::Shape(_) => true,
+                    FrameStep::Shape(inputs) => !self.state.shape_sync(work, inputs),
+                    FrameStep::Refuse(_) => true,
                 },
             };
             if refused {
