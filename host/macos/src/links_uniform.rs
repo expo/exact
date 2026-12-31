@@ -18,8 +18,8 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
         @MainActor "turnMacUniform(_ host: SessionView, held node: UInt32, _ on: Bool, _ scales: Bool)" =>
             "UniformPages.of(host)?.state(.held, node, on, scales: scales)";
         @MainActor "closeMacUniform(_ host: SessionView)" => "UniformPages.close(host)";
-        @MainActor "stillMacUniform(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)]" =>
-            ["{ uniformStill(host, view) }"], "[]";
+        @MainActor "stillMacUniform(_ host: SessionView, _ view: NSView) -> () -> Void" =>
+            ["{ uniformStill(host, view) }"], "{}";
     }
     if !selected.uniform {
         swift.push_str(

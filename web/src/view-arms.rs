@@ -28,6 +28,25 @@ pub(super) fn initializers(
             .iter()
             .any(|df| df.slots.len > 0 && plan.component_def(df.def).arm == owner)
     {
+        // Mark a wide row once. These defaults are constant, so a field
+        // first read after the mount has the same value as at the mount.
+        if locals.len() >= 32
+            && plan.repeated(Some(owner))
+            && plan.direct_local_defaults()
+            && plan.router.is_none()
+            && plan.component_def_timers.is_empty()
+            && plan.conditional_mutations().is_empty()
+            && !plan
+                .slots
+                .iter()
+                .enumerate()
+                .any(|(id, slot)| slot.owner.is_some() && plan.delayed_slot(id))
+        {
+            let first = locals[0].0;
+            let mut rows = plan.facts.local_rows.borrow_mut();
+            rows.extend(locals.iter().map(|&(i, _)| (i, first)));
+            return vec![format!("routeLocal({first},k)")];
+        }
         for &(i, id) in locals {
             let slot = &plan.slots[id as usize];
             let mutation = plan.conditional_mutations().get(&id);
@@ -140,35 +159,40 @@ fn group_depth(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<u64> {
         return (!used(scope.frame_region(depth)?, field)).then_some(depth);
     }
 
-    // A separate loop can still capture large lists in its parent. Project
-    // only if the row reads none of them, regardless of field order.
-    let mut depth = 0;
-    while plan.region(scope.frame_region(depth)?).kind == RegionKind::When {
-        depth += 1;
-    }
-    let group = scope.frame_region(depth)?;
-    let parent = plan.region(group);
-    if parent.kind != RegionKind::Each {
-        return None;
-    }
-    let load = crate::plan::direct(plan, parent.subject)?;
-    let id = load.args[0] as usize;
-    let ty = match load.op {
-        Opcode::LoadDerive => plan.derives[id].ty,
-        Opcode::LoadSlot => plan.slots[id].ty,
-        _ => return None,
-    };
-    let item = plan.type_(plan.type_(ty).elem?);
-    let mut has_list = false;
-    for (i, field) in item.fields.iter().enumerate() {
-        if plan.type_(plan.field(field).ty).kind == TypeKind::List {
-            if used(group, Some(i as u64)) {
-                return None;
+    // An intervening loop can read the group's list in its own heading
+    // without any of its child rows needing that list.
+    for depth in 0.. {
+        let group = scope.frame_region(depth)?;
+        let parent = plan.region(group);
+        match parent.kind {
+            RegionKind::When => continue,
+            RegionKind::Each => {}
+            _ => return None,
+        }
+        let Some(load) = crate::plan::direct(plan, parent.subject) else {
+            continue;
+        };
+        let id = load.args[0] as usize;
+        let ty = match load.op {
+            Opcode::LoadDerive => plan.derives[id].ty,
+            Opcode::LoadSlot => plan.slots[id].ty,
+            _ => continue,
+        };
+        let item = plan.type_(plan.type_(ty).elem?);
+        let mut has_list = false;
+        for (i, field) in item.fields.iter().enumerate() {
+            if plan.type_(plan.field(field).ty).kind == TypeKind::List {
+                if used(group, Some(i as u64)) {
+                    return None;
+                }
+                has_list = true;
             }
-            has_list = true;
+        }
+        if has_list {
+            return Some(depth);
         }
     }
-    has_list.then_some(depth)
+    None
 }
 
 // A key and body reading only a group label need not compare the entire
@@ -776,7 +800,10 @@ fn enter_arm(
     }
     let mut inner = scope.clone().in_arm(plan, arm);
     if scope.flat && !plan.facts.development && scope.uses_route_frames(plan) {
-        inner.enclosing_list = region.inputs.as_ref().map(|inputs| inputs.list.clone());
+        // A condition adds no row, so its children still see the enclosing list.
+        if plan.regions[region.id].kind != RegionKind::When {
+            inner.enclosing_list = region.inputs.as_ref().map(|inputs| inputs.list.clone());
+        }
         // The list has already compared these inputs. Rows add their
         // own item, except when they omit part of the outer frame.
         let row = RegionsId(region.id as u32);

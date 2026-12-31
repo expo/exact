@@ -4,6 +4,9 @@
 //! `blocking` + `files::watch`, real SAF `ACTION_OPEN_DOCUMENT` sheet, and headless `JobService`
 //! background wake via `adb shell cmd jobscheduler run -f` (`LLP 1279 step 5`).
 
+#[path = "../../../tools/browser/cargo.rs"]
+mod cargo;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -92,11 +95,19 @@ impl OwnedEmulator {
             "Android emulator binary missing at {}",
             emu_bin.display()
         );
-        let sys_rel = "system-images/android-36.1/google_apis_playstore/arm64-v8a/";
+        let (target, tag, display, play_store) = if sdk
+            .join("system-images/android-36.1/google_apis_playstore/arm64-v8a")
+            .is_dir()
+        {
+            ("android-36.1", "google_apis_playstore", "Google Play", true)
+        } else {
+            ("android-36", "google_apis", "Google APIs", false)
+        };
+        let sys_rel = format!("system-images/{target}/{tag}/arm64-v8a/");
         assert!(
-            sdk.join(sys_rel).is_dir(),
-            "Android 36.1 arm64 system image missing at {}",
-            sdk.join(sys_rel).display()
+            sdk.join(&sys_rel).is_dir(),
+            "install the Android 36.1 Google Play arm64 image or the Android 36 Google APIs arm64 image at {}",
+            sdk.join(&sys_rel).display()
         );
 
         let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
@@ -108,14 +119,14 @@ impl OwnedEmulator {
         fs::create_dir_all(&avd_dir).expect("create temp AVD dir");
 
         let ini_body = format!(
-            "avd.ini.encoding=UTF-8\npath={}\npath.rel=avd/{name}.avd\ntarget=android-36.1\n",
+            "avd.ini.encoding=UTF-8\npath={}\npath.rel=avd/{name}.avd\ntarget={target}\n",
             avd_dir.display()
         );
         fs::write(&avd_ini, ini_body).expect("write AVD .ini");
 
         let config_body = format!(
             "AvdId={name}\n\
-             PlayStore.enabled=true\n\
+             PlayStore.enabled={play_store}\n\
              abi.type=arm64-v8a\n\
              avd.ini.displayname={name}\n\
              avd.ini.encoding=UTF-8\n\
@@ -150,9 +161,9 @@ impl OwnedEmulator {
              skin.dynamic=yes\n\
              skin.name=1080x2400\n\
              skin.path=1080x2400\n\
-             tag.display=Google Play\n\
-             tag.id=google_apis_playstore\n\
-             target=android-36.1\n\
+             tag.display={display}\n\
+             tag.id={tag}\n\
+             target={target}\n\
              vm.heapSize=336\n"
         );
         fs::write(avd_dir.join("config.ini"), config_body).expect("write AVD config.ini");
@@ -191,7 +202,7 @@ impl OwnedEmulator {
             avd_dir,
             child: Some(child),
         };
-        owned.wait_boot(Duration::from_secs(240));
+        owned.wait_boot(Duration::from_secs(480));
         owned
     }
 
@@ -412,8 +423,7 @@ fn tap(serial: &str, x: i32, y: i32) {
 }
 
 fn tap_button(serial: &str, id: &str, label_substr: &str) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let mut swiped = false;
+    let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         let nodes = dump_tree(serial);
         let found = find_by_id(&nodes, id).or_else(|| {
@@ -426,23 +436,24 @@ fn tap_button(serial: &str, id: &str, label_substr: &str) {
             tap(serial, x, y);
             return;
         }
-        if !swiped {
-            let _ = adb(
-                serial,
-                &[
-                    "shell", "input", "swipe", "540", "1700", "540", "700", "250",
-                ],
-            );
-            swiped = true;
-        } else {
-            let _ = adb(
-                serial,
-                &[
-                    "shell", "input", "swipe", "540", "700", "540", "1700", "250",
-                ],
-            );
-            swiped = false;
+        if nodes.is_empty() || dismiss_system_anr(serial, &nodes) {
+            continue;
         }
+        // Both direct wake buttons follow all the numbered probes. Until one is
+        // visible, another dump of the same screen is no reason to reverse direction.
+        let at_end = ["bg-refresh", "bg-process"]
+            .iter()
+            .any(|id| find_by_id(&nodes, id).is_some_and(|node| node.has_area()));
+        let (from, to) = if at_end {
+            ("700", "1700")
+        } else {
+            ("1700", "700")
+        };
+        let (ok, _, err) = adb(
+            serial,
+            &["shell", "input", "swipe", "540", from, "540", to, "250"],
+        );
+        assert!(ok, "scroll to {id}: {err}");
         thread::sleep(Duration::from_millis(300));
     }
     let last = dump_tree(serial);
@@ -541,13 +552,17 @@ fn ensure_apk(root: &Path) -> PathBuf {
         }
     }
     let apk = root.join("target/phone-check/android/app.apk");
-    if apk.is_file() {
-        return apk;
-    }
     let out_dir = apk.parent().unwrap();
     fs::create_dir_all(out_dir).expect("create target/phone-check/android");
     let exact = std::env::var_os("EXACT_BIN")
-        .expect("EXACT_BIN names the exact command, or EXACT_PHONE_CHECK_APK the APK it built");
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            cargo::tool(
+                root,
+                "exact",
+                &["--locked", "-p", "exact-cli", "--bin", "exact"],
+            )
+        });
     let status = Command::new(&exact)
         .current_dir(root.join("app-library/phone-check"))
         .args(["build", "android", "--release", "--out"])
@@ -620,12 +635,6 @@ fn phone_check_runs_every_service_on_android_emulator() {
 
     let mut results = Vec::new();
 
-    // Probe 1: Timers & Random
-    tap_button(serial, "timers", "1. Timers");
-    let timers = wait_status(serial, "TIMERS OK", Duration::from_secs(20));
-    eprintln!("ANDROID timers: TIMERS OK | {timers}");
-    results.push(format!("timers: TIMERS OK | {timers}"));
-
     // Probe 2: App Life & Finish Task (Android 12+ refusal + real background/foreground cycle)
     tap_button(serial, "life", "2. App Life");
     let life1 = wait_status(serial, "LIFE OK", Duration::from_secs(20));
@@ -633,11 +642,37 @@ fn phone_check_runs_every_service_on_android_emulator() {
         life1.contains("E_UNSUPPORTED") || life1.contains("refused"),
         "expected Android 12+ begin_background_task refusal: {life1}"
     );
-    let _ = adb(serial, &["shell", "input", "keyevent", "KEYCODE_HOME"]);
-    thread::sleep(Duration::from_millis(1000));
+
+    // Change the displayed result so the second life check cannot read the first one.
+    // Probe 1: Timers & Random
+    tap_button(serial, "timers", "1. Timers");
+    let timers = wait_status(serial, "TIMERS OK", Duration::from_secs(20));
+    eprintln!("ANDROID timers: TIMERS OK | {timers}");
+    results.push(format!("timers: TIMERS OK | {timers}"));
+
+    let (ok, _, err) = adb(serial, &["logcat", "-b", "events", "-c"]);
+    assert!(ok, "clear activity events: {err}");
+    let (ok, _, err) = adb(serial, &["shell", "input", "keyevent", "KEYCODE_HOME"]);
+    assert!(ok, "press Home: {err}");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (ok, events, err) = adb(
+            serial,
+            &["logcat", "-b", "events", "-d", "-s", "wm_on_stop_called"],
+        );
+        assert!(ok, "read activity stops: {err}");
+        if events.contains("exact.android.ExactActivity") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "ExactActivity did not stop: {events}"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
     // Resume the existing backgrounded ExactActivity (same as tapping its launcher icon) so
     // onStop -> Background and onStart -> Foreground arrive on the same session.
-    let _ = adb(
+    let (ok, out, err) = adb(
         serial,
         &[
             "shell",
@@ -653,7 +688,7 @@ fn phone_check_runs_every_service_on_android_emulator() {
             ACTIVITY,
         ],
     );
-    thread::sleep(Duration::from_millis(600));
+    assert!(ok, "resume ExactActivity: {out}\n{err}");
     tap_button(serial, "life", "2. App Life");
     let life2 = wait_status(serial, "LIFE OK", Duration::from_secs(20));
     let seen = life2.split("seen=[").nth(1).unwrap_or("");
@@ -803,7 +838,11 @@ fn phone_check_runs_every_service_on_android_emulator() {
     // Probe 7: Background Tasks -> JobScheduler registration -> `cmd jobscheduler run -f` -> BG WOKE OK
     // Note: the 1ms one-shot request may already wake and complete before probe 7 returns, so
     // accept either BG REGISTERED OK or BG WOKE OK initially, then force the periodic jobId too.
-    tap_button(serial, "background", "7. Background");
+    tap_button(
+        serial,
+        "background",
+        "7. Register & Inspect Background Tasks",
+    );
     let (bg_status, bg_reg) = wait_any_status(
         serial,
         &["BG REGISTERED OK", "BG WOKE OK"],
@@ -851,7 +890,11 @@ fn phone_check_runs_every_service_on_android_emulator() {
         "LibraryBackgroundService did not log `{expected_done}`"
     );
 
-    tap_button(serial, "background", "7. Background");
+    tap_button(
+        serial,
+        "background",
+        "7. Register & Inspect Background Tasks",
+    );
     let bg_woke = wait_status(serial, "BG WOKE OK", Duration::from_secs(20));
     assert!(
         bg_woke.contains("refresh@"),

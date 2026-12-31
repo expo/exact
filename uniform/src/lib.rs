@@ -34,6 +34,7 @@ mod shadow;
 mod texts;
 mod tiles;
 mod vector;
+mod wash;
 mod whole;
 mod workers;
 
@@ -67,6 +68,7 @@ pub use shadow::{Blurred, Shadow};
 pub use texts::Texts;
 pub use tiles::{Layer, LayerKey, Memory, Place, Plan, Port, Shows, Tile, Tiles};
 pub use vector::Vectors;
+pub use wash::Wash;
 pub use whole::{Spans, Whole};
 pub use workers::{Encoded, Source, Workers};
 
