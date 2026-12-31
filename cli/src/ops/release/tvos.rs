@@ -13,7 +13,15 @@ pub(super) fn build(request: &Request) -> Outcome {
     }
     let entry = request.cwd.join("app.contract");
     let plan = match contract::compile_path_ported_for_target(&entry, "tvos") {
-        Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+        Ok(contract::PortCompiled::Ordinary(plan, map)) => {
+            // Check the same arms as check_target, then package the smaller plan.
+            if let Some((full, _)) = map.unpruned() {
+                if let Err(reason) = tvos::admit(&request.cwd, full) {
+                    return reason.outcome_of(request.argv.clone());
+                }
+            }
+            plan
+        }
         Ok(contract::PortCompiled::Collection(_)) => {
             return source_finding("tvos", tvos::COLLECTION.into())
         }

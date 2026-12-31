@@ -128,7 +128,6 @@ fn game<'a>(app: &Path, plan: &'a Plan) -> std::result::Result<Game<'a>, String>
         .in_column(column)
         .admit_update::<true, { u32::MAX }>(exact_core_plan::AdmissionHost::Portable, plan)
         .map_err(|why| format!("Remove the unsupported feature from the tvOS HUD. {why}"))?;
-    super::world::linked(&root(), app, &worlds).map_err(|error| error.to_string())?;
     Ok(Game {
         name,
         manifest,
@@ -181,7 +180,9 @@ fn session() -> Result<(PathBuf, PathBuf)> {
 }
 
 pub fn build(app: &Path, out: &Path, plan: &Plan) -> Result<PathBuf> {
-    if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+    if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some()
+        || !contract::root::checkout().join("apple/tvos").is_dir()
+    {
         return Err(Failure::environment(
             "Build tvOS games with exact from a source checkout.",
         ));
@@ -227,6 +228,12 @@ pub fn build(app: &Path, out: &Path, plan: &Plan) -> Result<PathBuf> {
     let mut info =
         plist::Value::from_file(root().join("apple/tvos/Info.plist")).map_err(|e| e.to_string())?;
     let keys = info.as_dictionary_mut().ok_or("Invalid tvOS Info.plist")?;
+    if let Some(version) = manifest.version() {
+        keys.insert("CFBundleShortVersionString".into(), version.into());
+    }
+    if let Some(number) = manifest.build_number("tvos") {
+        keys.insert("CFBundleVersion".into(), number.into());
+    }
     keys.insert("CFBundleIdentifier".into(), manifest.id.into());
     keys.insert("CFBundleName".into(), manifest.name.into());
     info.to_file_xml(bundle.join("Info.plist"))
@@ -272,7 +279,7 @@ pub fn build(app: &Path, out: &Path, plan: &Plan) -> Result<PathBuf> {
         args.push(path.display().to_string());
     }
     args.extend(["-o".into(), bundle.join("Score").display().to_string()]);
-    run("xcrun", &args)?;
+    crate::run_swift(&args, out)?;
     run(
         "codesign",
         &[

@@ -1186,6 +1186,23 @@ fn tvos_checks_the_game_before_packaging() {
     for (bad, reason) in [
         (hud.replace("arena", "other"), "other"),
         (
+            r#"component Game:
+  view:
+    canvas surface=arena() width="100%" height="100%":
+      Card(big=false)
+      Card(big=false)
+component Card(big: bool):
+  view:
+    column:
+      if big:
+        text "Large" role="heading"
+      else:
+        text "Small"
+"#
+            .into(),
+            "role",
+        ),
+        (
             format!("{} filter=\"brightness(2)\"\n", hud.trim_end()),
             "filter",
         ),
@@ -1236,6 +1253,32 @@ component Game:
 }
 
 #[test]
+fn tvos_check_needs_no_game_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.exact.game","name":"Game"},"worlds":{"arena":"chronobounce"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"component Game:
+  view:
+    canvas surface=arena() width="100%" height="100%"
+"#,
+    )
+    .unwrap();
+    let check = std::process::Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app)
+        .env("EXACT_TOOLCHAIN_ROOT", app)
+        .args(["check", "tvos"])
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
+}
+
+#[test]
 fn tvos_refuses_unsupported_options_before_reading_the_app() {
     for option in ["--strict", "--out Game.ipa"] {
         let command = format!("exact build tvos --sdk simulator {option}");
@@ -1252,7 +1295,7 @@ fn tvos_packages_the_generated_manifest_with_encoded_flags() {
     std::fs::write(app.join(".shells/app-source.sha256"), "none").unwrap();
     std::fs::write(
         app.join(".shells/app.json"),
-        r#"{"app":{"id":"org.exact.game","name":"Game"},"worlds":{"arena":"chronobounce"}}"#,
+        r#"{"app":{"id":"org.exact.game","name":"Game","version":"2.3","buildNumber":"42"},"worlds":{"arena":"chronobounce"}}"#,
     )
     .unwrap();
     std::fs::write(
@@ -1275,5 +1318,18 @@ fn tvos_packages_the_generated_manifest_with_encoded_flags() {
     assert_eq!(missing.status.code(), Some(3), "{missing:?}");
     let packaged = build.env_remove("EXACT_APPLE_TOOLS").output().unwrap();
     assert!(packaged.status.success(), "{packaged:?}");
-    assert!(app.join(".exact/build/tvos/Game.app/Score").is_file());
+    let bundle = app.join(".exact/build/tvos/Game.app");
+    assert!(bundle.join("Score").is_file());
+    let info = std::fs::read_to_string(bundle.join("Info.plist")).unwrap();
+    for (key, value) in [
+        ("CFBundleShortVersionString", "2.3"),
+        ("CFBundleVersion", "42"),
+    ] {
+        assert!(
+            info.split_whitespace()
+                .collect::<String>()
+                .contains(&format!("<key>{key}</key><string>{value}</string>")),
+            "{info}"
+        );
+    }
 }
