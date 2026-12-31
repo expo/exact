@@ -190,7 +190,11 @@ component App:
     video "https://example.com/clip/master.m3u8" -exact-video-start="best" autoplay=true muted=true loop=true width=640 height=360 object-fit="contain"
 ```
 
-After the start, the player measures the connection and can switch to any rendition. If the data runs out, the picture stops until more has come, and `playing` runs again. A repeat or a new part of a web video loads that part first, so the picture can rest for a moment there and `playing` runs each time.
+After the start, the player measures the connection and can switch to another rendition. With or without the attribute, it goes no higher than the smallest rendition that fills the box in screen pixels, because a larger one looks no sharper there. With `object-fit="none"` there is no limit, because each rendition shows at its own size. The limit follows the box, so it rises when the video grows with a window that fills the screen.
+
+The next video with `-exact-video-start="best"` in the same window starts at the largest rendition that both fits its box and needs at most 80% of the best rate of the last four segments, if they came in the last 30 seconds. After a transfer at 2 Mbit/s, a playlist with 360p at 0.9 Mbit/s and 1080p at 6 Mbit/s starts at 360p, also in a large box. The player uses `AVERAGE-BANDWIDTH` if the playlist has it, and `BANDWIDTH` otherwise. It measures a segment when another one follows, so a stream of a single segment tells the next video nothing.
+
+If the data runs out, the picture stops until more has come, and `playing` runs again. A repeat or a new part of a web video loads that part first, so the picture can rest for a moment there and `playing` runs each time.
 
 The `.deb` of such an app also installs `gstreamer1.0-plugins-bad`, which reads the segments of most streams. To run the app in another way, install that package too.
 
@@ -220,7 +224,7 @@ component App:
       list virtualized=true height=600 estimated-item-height=240:
         for clip in clips key=clip.id:
           column height=240:
-            video clip.url poster=clip.cover paused=(current != clip.id) playbackRate=speed ended=stop width=320 height=180 object-fit="cover"
+            video clip.url poster=clip.cover -exact-video-start="best" paused=(current != clip.id) playbackRate=speed ended=stop width=320 height=180 object-fit="cover"
             button clip.title press=play(clip.id)
 ```
 

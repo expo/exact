@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     Manner, Pictures, Scheme, Vectors, lower_rest,
-    tests::{boxed, faded, run, written},
+    tests::{boxed, faded, pictures, run, written},
 };
 use exact_layout::FontStyle;
 use exact_painted::Drawing;
@@ -61,6 +61,28 @@ const BLUE: u32 = 0x0000ffff;
 const GREY: u32 = 0x808080ff;
 
 #[test]
+fn a_state_gives_a_picture_another_tint_and_no_other_colour() {
+    let (drawing, photo) = pictures::tinted([BLUE, CLEAR]);
+    let known = pictures::having(&photo);
+    let looks = [
+        look(7, State::Over, 7, Other::Ink([RED, CLEAR])),
+        look(7, State::Held, 7, Other::Tint([GREY, CLEAR])),
+    ];
+    let manner = Manner {
+        scheme: Scheme::Light,
+        scale: 1.,
+        by: [0.; 2],
+        looks: &looks,
+    };
+    let (page, _) = lower_rest(&[drawing], &[], &known, &Vectors::default(), manner);
+    let tint = |state| {
+        let page = page.clone().while_in(&[(state, 7)]);
+        u32::from_be_bytes(page.images[0].tint.unwrap())
+    };
+    assert_eq!([State::Over, State::Held].map(tint), [BLUE, GREY]);
+}
+
+#[test]
 fn a_page_in_a_state_is_the_page_with_what_that_state_says() {
     let looks = [
         look(7, State::Over, 7, Other::Background([RED, CLEAR])),
@@ -95,14 +117,20 @@ fn a_new_page_is_shown_in_the_states_that_its_elements_are_in() {
     assert!(live.turn(&over).is_some());
 }
 
-/// CSS changes one side's colour, and a page has one colour for all of a border.
 #[test]
-fn a_look_of_some_sides_leaves_the_border() {
-    let border = |sides| [look(7, State::Over, 7, Other::Border(sides, [RED, CLEAR]))];
-    let changes = |sides| page(&[boxed(paint(GREY, GREY))], &border(sides)).changes;
-    assert_eq!(changes(0b0001), []);
-    // Its other sides are not there.
-    assert_eq!(changes(0b0101).len(), 1);
+fn a_look_of_some_sides_changes_those() {
+    let to = |sides| [look(7, State::Over, 7, Other::Border(sides, [RED, CLEAR]))];
+    let over = |sides| {
+        let page = page(&[boxed(paint(CLEAR, GREY))], &to(sides));
+        let over = page.while_in(&[(State::Over, 7)]);
+        over.borders[0].colours.map(u32::from_be_bytes)
+    };
+    assert_eq!(over(0b0001), [RED, CLEAR, GREY, CLEAR]);
+    // What a side of no width has shows nowhere.
+    assert_eq!(over(0b1100), [GREY, CLEAR, RED, RED]);
+    // With all that are there it is one box still.
+    let all = page(&[boxed(paint(CLEAR, GREY))], &to(0b0101));
+    assert_eq!(colours(&all.while_in(&[(State::Over, 7)])), [RED]);
 }
 
 #[test]

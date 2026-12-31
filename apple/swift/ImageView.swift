@@ -39,10 +39,11 @@ final class SceneImageView: UIImageView {
   #if UNIFORM
     /// The renderer resamples the whole picture, whatever its fit is.
     private static let wholeFit: UInt32 = 4
-    /// What the renderer draws in place of this view, by the name that the scene gives it.
+    /// What the renderer draws in place of this view, by the name that the scene gives it. A template
+    /// without a tint has the colour that UIKit gives it.
     var uniformPicture: (source: String, image: CGImage)? {
-      guard kind != 2, authoredTint == nil, let image = displayedImage,
-        image.renderingMode != .alwaysTemplate, let pixels = image.cgImage
+      guard kind != 2, let image = displayedImage,
+        image.renderingMode != .alwaysTemplate || authoredTint != nil, let pixels = image.cgImage
       else { return nil }
       return (source, pixels)
     }

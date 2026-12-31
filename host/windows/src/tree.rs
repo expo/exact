@@ -106,6 +106,8 @@ pub struct Tree {
     index: HashMap<u32, u32>,
     /// Only elements with more than one painted rectangle need a finer hit test.
     fragments: HashMap<u32, Vec<Rect>>,
+    /// The buttons that `aria-actions` names, by the node of the element that names them.
+    actions: HashMap<u32, Vec<Id>>,
 }
 
 impl Tree {
@@ -121,6 +123,17 @@ impl Tree {
     pub fn roots(&self) -> impl DoubleEndedIterator<Item = u32> + '_ {
         let all = 0..self.items.len() as u32;
         all.filter(|&i| self.items[i as usize].parent.is_none())
+    }
+
+    /// Whether an element offers buttons.
+    pub fn has_actions(&self) -> bool {
+        !self.actions.is_empty()
+    }
+
+    /// The buttons whose presses this element offers now.
+    pub fn actions(&self, id: Id) -> impl Iterator<Item = &Element> {
+        let named = self.at(id).and_then(|e| self.actions.get(&e.id.node));
+        named.into_iter().flatten().filter_map(|&id| self.at(id))
     }
 
     /// The deepest element at a point of the window.
@@ -189,6 +202,8 @@ pub(super) struct Request {
 #[derive(Default)]
 struct Shown {
     tree: Arc<Tree>,
+    /// Whether an element of the app has `aria-actions`, once a tree is built.
+    acts: Option<bool>,
     #[cfg(windows)]
     window: usize,
 }
@@ -259,7 +274,9 @@ impl Viewport {
             #[cfg(not(feature = "forms"))]
             None::<String>.filter(|_: &String| node == 0)
         };
-        let tree = build(host, &written, grid, places);
+        let acts = || host.has_access_actions();
+        let acts = *slot.lock().unwrap().acts.get_or_insert_with(acts);
+        let tree = build(host, &written, grid, places, acts);
         let mut shown = slot.lock().unwrap();
         if *shown.tree == tree {
             return;
@@ -370,6 +387,7 @@ fn build<C: Sources>(
     written: &impl Fn(u32) -> Option<String>,
     grid: Grid,
     painted: &[Control],
+    acts: bool,
 ) -> Tree {
     let mut tree = Tree::default();
     for (name, opening) in host.dialog_openings() {
@@ -538,6 +556,22 @@ fn build<C: Sources>(
                 .rev()
                 .map(|&child| (child, inside, part)),
         );
+    }
+    let named = match acts {
+        true => host.access_actions(tree.items.iter().map(|e| e.id.node)),
+        false => Vec::new(),
+    };
+    for (node, buttons) in named {
+        let shown = buttons
+            .iter()
+            .filter_map(|button| Some(&tree.items[*tree.index.get(button)? as usize]));
+        let offered: Vec<_> = shown
+            .filter(|e| e.enabled && !e.name.trim().is_empty())
+            .map(|e| e.id)
+            .collect();
+        if !offered.is_empty() {
+            tree.actions.insert(node, offered);
+        }
     }
     tree
 }

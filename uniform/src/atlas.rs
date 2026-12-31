@@ -1,4 +1,4 @@
-use crate::{Blurred, Item, Outline, QuickMap, Ramp, quick::Quick};
+use crate::{Blurred, Item, Outline, QuickMap, Ramp, border::Covering, quick::Quick};
 use exact_uniform_text::{GlyphKey, Mask, rasterize};
 use std::{cell::RefCell, collections::VecDeque, sync::Arc};
 
@@ -53,6 +53,7 @@ pub(crate) enum MaskKey {
     Outline(Arc<Outline>),
     Ramp(Arc<Ramp>),
     Blurred(Blurred),
+    Border(Arc<Covering>),
 }
 
 impl MaskKey {
@@ -62,7 +63,8 @@ impl MaskKey {
             Item::Outlined(outlined) => Some(Self::Outline(outlined.outline.clone())),
             Item::Gradient(index) => Some(Self::Ramp(page.gradients[*index as usize].ramp.clone())),
             Item::Shadow(index) => Some(Self::Blurred(page.shadows[*index as usize].mask)),
-            Item::Quad(_) | Item::Image(_) => None,
+            // A border has any number.
+            Item::Quad(_) | Item::Image(_) | Item::Border(_) => None,
         }
     }
 
@@ -72,6 +74,7 @@ impl MaskKey {
             Self::Outline(outline) => outline.rasterize(),
             Self::Ramp(ramp) => Some(ramp.mask()),
             Self::Blurred(blurred) => Some(blurred.mask()),
+            Self::Border(covering) => covering.mask(),
         }
     }
 }
@@ -82,6 +85,13 @@ pub(crate) struct Place {
     pub at: [u32; 2],
     pub from: [i32; 2],
     pub size: [u32; 2],
+}
+
+impl Place {
+    /// As the shader takes it.
+    pub fn word(self) -> u32 {
+        self.at[0] | self.at[1] << 16
+    }
 }
 
 /// A mask that was drawn.

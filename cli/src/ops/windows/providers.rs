@@ -721,6 +721,11 @@ fn program_for(
         }
     }
     let decoders: Vec<_> = libraries.iter().filter_map(|(_, _, slug)| *slug).collect();
+    if let Some(name) = &stage.decoder_for {
+        if decoders.is_empty() {
+            return Err(format!("Windows needs a decoder for `{name}`. Set IMAGE_DECODER in a Rust provider or package a PNG, JPEG or WebP."));
+        }
+    }
     if stage.provider_images && !decoders.is_empty() {
         feature.push_str(r#", "provider-images""#);
         extra_args.push_str(&format!(", &{decoders:?}"));

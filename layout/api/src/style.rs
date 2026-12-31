@@ -1231,7 +1231,9 @@ fn blank_text(text: &[u8], newline: bool) -> bool {
 
 struct TreeNode {
     parent: Option<NodeKey>,
-    children: Vec<NodeKey>,
+    // Only the live suffix can be visited. Keys before it may have been recycled.
+    child_keys: Vec<NodeKey>,
+    first_child: u32,
     ordinal: order::Ordinal,
     /// Shared by every node handed the same style: the rows of a list hold one.
     style: alloc::rc::Rc<BoxStyle>,
@@ -1258,6 +1260,10 @@ struct TreeNode {
     unread: core::cell::Cell<u64>,
 }
 impl TreeNode {
+    fn children(&self) -> &[NodeKey] {
+        &self.child_keys[self.first_child as usize..]
+    }
+
     fn text(&self) -> &str {
         self.text.as_deref().map_or("", |text| text.bytes.as_str())
     }
@@ -1350,7 +1356,7 @@ impl SimpleTree {
         self.detach_parent(k, None);
         let mut pending = vec![k];
         while let Some(key) = pending.pop() {
-            pending.extend(self.retire_node_slot(key).children);
+            pending.extend_from_slice(self.retire_node_slot(key).children());
         }
         self.bump_natural_gen();
     }
