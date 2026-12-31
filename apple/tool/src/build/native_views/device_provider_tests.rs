@@ -211,6 +211,7 @@ class UISceneSession {{
 }}
 class SceneDelegate {{}}
 func appSceneDelegate(_ type: AnyClass) -> AnyClass {{ type }}
+@MainActor func prepareRenderer(_: UIApplication) {{}}
 {hooks}
 @MainActor class AppDelegate {{
 {method}
