@@ -35,7 +35,7 @@ fn account_controls_post_to_the_mounted_view() {
 #[test]
 #[ignore = "links the AppKit account archive and its Swift controls"]
 fn macos_account_controls_link() {
-    let app = account_app("controls");
+    let app = with_login_setting(account_app("controls"));
     build_app(
         app.path(),
         &crate::MacosBuildOptions {
@@ -45,6 +45,61 @@ fn macos_account_controls_link() {
         },
     )
     .unwrap();
+}
+
+/// The app with a switch above its sign-in that opens it at login.
+fn with_login_setting(app: tempfile::TempDir) -> tempfile::TempDir {
+    let manifest = app.path().join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["packages"] = serde_json::json!(["@exact/login-item"]);
+    fs::write(manifest, json.to_string()).unwrap();
+    let path = app.path().join("app.contract");
+    let mut source = fs::read_to_string(&path).unwrap();
+    let import = "use loginItem, setLoginItem, LoginItem from \"@exact/login-item\"\n";
+    let setting = r#"  resource opens = loginItem() as shape LoginItem
+  mutation opening as shape LoginItem
+  action toggle:
+    send opening = setLoginItem(enabled=!opens.enabled)
+"#;
+    let button =
+        "      button \"Open at login\" aria-checked=opens.enabled press=toggle testId=\"toggle\"\n";
+    for (at, added) in [
+        ("type Note", import),
+        ("  action ", setting),
+        ("      if account.state", button),
+    ] {
+        let place = source.find(at).unwrap();
+        source.insert_str(place, added);
+    }
+    fs::write(path, source).unwrap();
+    app
+}
+
+#[test]
+fn a_collection_links_the_login_setting() {
+    let notes = tempfile::tempdir().unwrap();
+    let from = root().join("modules/packages/login-item/tests/notes");
+    for name in ["app.contract", "app.json"] {
+        fs::copy(from.join(name), notes.path().join(name)).unwrap();
+    }
+    let account = with_login_setting(account_app("controls"));
+    for app in [&notes, &account] {
+        let presented = compile_presented_app(app.path(), None, false).unwrap();
+        let mut config = MacosAppConfig::load(app.path()).unwrap();
+        let selected = presented.select(&mut config, false);
+        assert!(selected.origin && selected.archive_plan.app_modules);
+        let (header, swift) = emit_links(&selected);
+        for op in ["take", "live", "issuer", "publish", "reply"] {
+            assert!(
+                header.contains(&format!("exact_origin_modules_{op}(")),
+                "{op}"
+            );
+            let alias = format!("let exact_app_modules_{op} = exact_origin_modules_{op}\n");
+            assert_eq!(swift.matches(&alias).count(), 1, "{op}");
+        }
+        assert!(!header.contains("exact_app_modules_"));
+    }
 }
 
 #[test]

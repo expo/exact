@@ -3,6 +3,7 @@ use super::*;
 mod modules;
 use modules::check_app_modules;
 
+mod login_item;
 mod probe;
 
 pub(super) enum WindowMode {

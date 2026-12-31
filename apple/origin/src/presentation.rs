@@ -438,6 +438,7 @@ mod modules {
         name.map_or(ptr::null(), str::as_ptr)
     });
 
+    #[cfg(not(exact_host_appkit))]
     entry!(exact_origin_modules_retire(s, ticket: u64) -> bool {
         s.module_turn(|calls, engine| calls.retire(engine, ticket)).0
     });

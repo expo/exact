@@ -705,6 +705,11 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         self.cancelled
     }
 
+    #[cfg(feature = "account-modules")]
+    pub(crate) fn window_of(&self, mount: u64) -> u64 {
+        W::showing(&self.shown, mount)
+    }
+
     /// The engine shown as `mount`, when it still is: a view of an earlier mount is refused,
     /// so what it posts never reaches another login's engine.
     pub fn engine_for(&mut self, mount: u64) -> Result<&mut AccountEngine, String> {

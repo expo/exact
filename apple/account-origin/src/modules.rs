@@ -1,15 +1,21 @@
-//! Only a mounted login can start a provider. Keep the door's ticket through
-//! every sample so that a stream cannot follow a login change.
+//! Only a mounted login can start a provider, except one that answers for the device. Keep the
+//! door's ticket through every sample so that a stream cannot follow a login change.
 use crate::{AccountOrigin, Shows};
 use exact_apple_session::app_modules::{decode_value, provider_reply, wire, Notice};
 use exact_auth_door::{AccountDoor, AccountEngine, DoorCapability, Phase, Unheld};
-use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Verdict};
+use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Ticket, Verdict};
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
 use std::collections::BTreeMap;
 
+/// Its answers belong to the device, so the page of a signed-out person has them too.
+const DEVICE: &str = "local/@exact/login-item";
+
 struct Request {
     cap: DoorCapability,
+    device: bool,
+    /// A press made this call.
+    gesture: bool,
     shape: exact_js_value::Shape,
     sequence: u64,
     stream: bool,
@@ -20,24 +26,37 @@ struct Request {
 pub(crate) struct Providers {
     next: u64,
     live: BTreeMap<u64, Request>,
-    ready: Vec<u64>,
+    /// The requests to start or cancel, each with the window that asked.
+    ready: Vec<(u64, u64)>,
+    /// The door's generation at the last collection or press.
+    generation: u64,
+    /// For each window, the ticket after the last one that a press made.
+    pressed: BTreeMap<u64, Ticket>,
 }
 
 impl Providers {
+    /// The tickets of two logins count alike, so nothing of the last one may stay.
+    fn follow(&mut self, generation: u64) {
+        if self.generation != generation {
+            self.generation = generation;
+            self.live.clear();
+            self.ready.clear();
+            self.pressed.clear();
+        }
+    }
+
     pub(crate) fn collect<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows>(
         &mut self,
         door: &mut AccountDoor<B, D, W>,
         calls: &mut Vec<Call<DoorCapability>>,
     ) {
+        self.follow(door.generation());
         self.live.retain(|id, request| {
-            if door.generation() != request.cap.generation() {
-                return false;
+            let admitted = door.module_admitted(&request.cap);
+            if !admitted {
+                self.ready.push((W::window(&W::asked(&request.cap)), *id));
             }
-            if !door.module_admitted(&request.cap) {
-                self.ready.push(*id);
-                return false;
-            }
-            true
+            admitted
         });
         calls.retain(|call| {
             let admitted = door.module_admitted(&call.capability);
@@ -45,12 +64,20 @@ impl Providers {
             let Some(row) = plan.module_named(&call.source) else {
                 return true;
             };
-            if !plan.str(row.package).starts_with("local/") {
+            let package = plan.str(row.package);
+            if !package.starts_with("local/") {
                 return true;
             }
-            if door.phase() != Phase::Inside || !admitted {
+            let device = package == DEVICE;
+            if !admitted || !device && door.phase() != Phase::Inside {
                 return false;
             }
+            let (window, ticket) = (
+                W::window(&W::asked(&call.capability)),
+                AccountEngine::info(call.capability.engine()).ticket,
+            );
+            let gesture = (self.pressed.get(&window)).is_some_and(|end| ticket < *end)
+                && (plan.mutations.iter()).any(|m| plan.str(m.name) == call.target);
             let (args, shape) = match wire(plan, row, &call.args) {
                 Ok(pair) => pair,
                 Err(why) => {
@@ -66,6 +93,8 @@ impl Providers {
                 self.next,
                 Request {
                     cap: call.capability.clone(),
+                    device,
+                    gesture,
                     shape,
                     sequence: 0,
                     stream: row.live,
@@ -75,7 +104,7 @@ impl Providers {
                     )),
                 },
             );
-            self.ready.push(self.next);
+            self.ready.push((window, self.next));
             false
         });
     }
@@ -90,7 +119,9 @@ pub(crate) enum Operation<'a> {
 
 pub(crate) trait Modules {
     fn registration(&mut self) -> Result<String, Unheld>;
-    fn take(&mut self) -> Vec<Notice>;
+    /// What the window that shows `mount` starts and cancels. `activated` allows the calls that
+    /// a press has just made there.
+    fn take(&mut self, mount: u64, activated: bool) -> Vec<Notice>;
     fn issuer(&mut self, id: u64) -> Option<&str>;
     fn perform(&mut self, id: u64, op: Operation) -> bool;
 }
@@ -102,14 +133,27 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
         self.door.as_mut().ok_or(Unheld::Moved)?.call_registration()
     }
 
-    fn take(&mut self) -> Vec<Notice> {
+    fn take(&mut self, mount: u64, activated: bool) -> Vec<Notice> {
+        let window = self.window_of(mount);
+        if activated {
+            // The door takes these calls at its next pump, or once the store is free.
+            let next = self
+                .engine_for(mount)
+                .map(|engine| engine.engine().next_ticket());
+            if let (Ok(next), Some(door)) = (next, &self.door) {
+                self.providers.follow(door.generation());
+                self.providers.pressed.insert(window, next);
+            }
+        }
         if self.door.as_ref().is_some_and(|door| door.contended()) {
             return Vec::new();
         }
-        self.providers
-            .ready
-            .drain(..)
-            .map(|id| {
+        let ready = std::mem::take(&mut self.providers.ready);
+        let (own, others) = ready.into_iter().partition(|(asked, _)| *asked == window);
+        self.providers.ready = others;
+        let own: Vec<_> = own;
+        own.into_iter()
+            .map(|(_, id)| {
                 let Some(request) = self.providers.live.get(&id) else {
                     return Notice::Cancel(id);
                 };
@@ -118,7 +162,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                     id,
                     stamp: AccountEngine::info(request.cap.engine()),
                     stream: request.stream,
-                    gesture: false,
+                    gesture: request.gesture,
                     origin: None,
                     target: target.clone(),
                     args: args.clone(),
@@ -146,12 +190,13 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                 if request.stream && request.start.is_none() {
                     return door.module_admitted(&request.cap);
                 }
-                if !door.contended() && door.accepts_module(&request.cap) {
+                if !door.contended() && door.accepts_module(&request.cap, request.device) {
                     request.start = None;
                     return true;
                 }
                 if door.contended() && request.start.is_some() {
-                    self.providers.ready.push(id);
+                    let window = W::window(&W::asked(&request.cap));
+                    self.providers.ready.push((window, id));
                 }
                 self.wake();
                 return false;

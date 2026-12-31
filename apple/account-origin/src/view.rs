@@ -263,9 +263,12 @@ pub(crate) mod modules {
         v.output.as_ptr()
     });
 
-    entry!(exact_origin_modules_take(v, owner: *mut c_void, _activated: bool, receive: Receive, cancel: Cancel) -> () {
+    entry!(exact_origin_modules_take(v, owner: *mut c_void, activated: bool, receive: Receive, cancel: Cancel) -> () {
+        // UIKit shows the answer of a press beside its element, which the door does not keep.
+        let activated = activated && cfg!(exact_host_appkit);
+        let mount = v.mount;
         if let Some(m) = v.modules() {
-            for notice in m.take() {
+            for notice in m.take(mount, activated) {
                 notice.send(owner, receive, cancel);
             }
         }
