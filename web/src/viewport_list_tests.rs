@@ -400,9 +400,13 @@ if(removed.length!==2||removed[0]!==stale||removed[1]!==duplicate)throw Error('w
 
 #[test]
 fn navigation_lists_compare_a_shared_version_only_at_the_outer_list() {
-    for (key, extra) in [
-        ("t.name", false),
-        (r#"(shown ? t.name : "alternate")"#, true),
+    for (key, label, extra) in [
+        ("t.name", r#""Cities""#, false),
+        (
+            r#"(shown ? t.name : "alternate")"#,
+            "`Cities at ${screen.width}`",
+            true,
+        ),
     ] {
         let source = r#"type Screen = { width: number }
 type Group = { rows: number[] }
@@ -434,8 +438,15 @@ component App:
           for i in group.rows key=i:
             button press=toggle:
               text `${i} of ${screen.width}`
+      column:
+        for j in range(2) key=j:
+          column:
+            text LABEL
+            for i in range(64) key=i:
+              button `City ${i}` press=toggle
 "#
         .replace("KEY", key)
+        .replace("LABEL", label)
         .replace("INDEX", if extra { "(shown ? i : i + 1)" } else { "i" });
         let (_dir, mut request) = crate::regressions_tests::fixture(&source);
         request.development = false;
@@ -454,6 +465,8 @@ component App:
         assert_eq!(scripts.contains("kept('n7',"), extra);
         // A group can change size while a surviving button keeps the same inputs.
         assert!(scripts.contains("kept('n11',"));
+        assert!(scripts.contains("viewport-list:6"));
+        assert_eq!(scripts.contains("viewportList(6,"), extra);
     }
 }
 

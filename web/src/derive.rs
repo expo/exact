@@ -1,6 +1,5 @@
 //! The declared dependency graph is emitted data, not discovered by executing a derive.
 use crate::control_emission::{optional, select};
-use crate::events::Template;
 use crate::visit_writes::finite_writes;
 use crate::{expr::Scope, plan::Plan, resource::slots};
 use exact_plan::bytecode::{
@@ -16,7 +15,7 @@ pub(crate) type CalleeMap = std::rc::Rc<std::cell::RefCell<CalleeCapture>>;
 #[path = "derive_scalar.rs"]
 mod scalar;
 pub(crate) use scalar::pending_group;
-use scalar::{item_or_derive, row_field, state_test, status_test};
+use scalar::state_test;
 
 #[path = "derive_emit.rs"]
 mod emit;
@@ -24,6 +23,9 @@ pub(crate) use emit::{
     derive_id, emit_definitions, emit_reachable_definitions_checked, DeriveEntry,
 };
 use emit::{instantiate_callees, CalleeCapture, StructuredDerive, CALLEE_MARK};
+#[path = "derive_direct.rs"]
+mod direct;
+use direct::{item_or_derive, row_field, row_scalar, status_test};
 
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
@@ -219,7 +221,7 @@ struct InputBody {
 
 struct Projection {
     suffix: String,
-    row_depth: Option<u64>,
+    row_index: Option<(u64, i32)>,
 }
 
 impl InputBody {
@@ -348,8 +350,8 @@ pub(crate) fn binding_inputs(
             };
             value.push_str(&projection.suffix);
             // Resolve the declaring row here. Two readers can reach it at different depths.
-            if let Some(depth) = projection.row_depth.filter(|_| rows) {
-                value.push_str(&format!("?.[{}]", index(depth)?));
+            if let Some((depth, offset)) = projection.row_index.filter(|_| rows) {
+                value.push_str(&row_lookup(&index(depth)?, offset));
             }
             inputs.insert(value);
         }
@@ -512,6 +514,34 @@ fn none_test(ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>) -
             .is_some()
 }
 
+/// After a row index, accept at() with an optional fixed distance from that row.
+pub(crate) fn row_offset(ops: &mut impl Iterator<Item = Instruction>) -> Option<i32> {
+    let mut call = ops.next()?;
+    let mut offset = 0;
+    if call.op == Opcode::Number {
+        let n = call.number as i32;
+        if call.number != f64::from(n) {
+            return None;
+        }
+        offset = match ops.next()?.op {
+            Opcode::Add => n,
+            Opcode::Sub => n.checked_neg()?,
+            _ => return None,
+        };
+        call = ops.next()?;
+    }
+    (call.op == Opcode::Call && call.args[0] == Stdlib::At as u64).then_some(offset)
+}
+
+// A negative position counts from the end, as it does in the expression.
+pub(crate) fn row_lookup(index: &str, offset: i32) -> String {
+    if offset == 0 {
+        format!("?.[{index}]")
+    } else {
+        format!("?.at({index}{offset:+})")
+    }
+}
+
 // A direct projection carries exactly the value read. A row index is a nonnegative
 // integer. A root slot can hold a negative or fractional index, so use the
 // same lookup as the expression. The slot remains an input in its own right.
@@ -535,7 +565,7 @@ fn projected(
     }
     let mut view = Projection {
         suffix: value,
-        row_depth: None,
+        row_index: None,
     };
     // Equality and inequality with "" observe the same two states. A separate
     // read of the text still contributes its full value.
@@ -569,7 +599,12 @@ fn projected(
         if i.op == Opcode::Number && reads.next_if(|op| op.op == Opcode::Neg).is_some() {
             i.number = -i.number;
         }
-        if !reads.next().is_some_and(|op| calls(&op, Stdlib::At)) {
+        if i.op == Opcode::LoadIndex {
+            view.row_index = row_offset(&mut reads).map(|offset| (i.args[0], offset));
+            if view.row_index.is_none() {
+                return view;
+            }
+        } else if !reads.next().is_some_and(|op| calls(&op, Stdlib::At)) {
             return view;
         }
         match i.op {
@@ -583,10 +618,7 @@ fn projected(
                 };
                 &format!("?.at(s{index})")
             }
-            Opcode::LoadIndex => {
-                view.row_depth = Some(i.args[0]);
-                ""
-            }
+            Opcode::LoadIndex => "",
             _ => return view,
         }
     };
@@ -670,9 +702,28 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     let frames = d.owner.is_some() && needs_frames(plan, d.body);
     let local = d.owner.is_some() && (frames || effects(plan, d.body).instance);
     let mut key = if local { "k" } else { "''" };
+    if frames && owner.shift() != 0 && plan.facts.flat_view.get() {
+        owner.record_inherited_rows(plan, d.body);
+    }
     let args = if !frames {
         String::new()
     } else if crate::routes::joined(plan) {
+        // A label or a flag is one array read away. Reading it here also avoids
+        // copying the outer rows into a separate argument.
+        if !plan.facts.development
+            && !plan.facts.test_hooks
+            && !scope.fixed_fields
+            && scope.uses_route_frames(plan)
+            && matches!(plan.type_(d.ty).kind, TypeKind::Bool | TypeKind::String)
+        {
+            if let Some([load, field]) = crate::plan::pair(plan, d.body) {
+                if load.op == Opcode::LoadItem && field.op == Opcode::Field {
+                    owner.record_inherited_rows(plan, d.body);
+                    let row = owner.item(plan, load.args[0]).ok_or("derive item")?;
+                    return Ok(format!("{row}[{}]", field.args[0]));
+                }
+            }
+        }
         let offset = owner.frame_offset(plan, 0);
         // After dropping one row, all its siblings read the same inputs.
         // Use the enclosing key so removal retires the right cache entry.
@@ -694,9 +745,6 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
                 plan.facts.parent_keys.borrow_mut().insert(row);
                 key = "items.parent??k";
             }
-        }
-        if owner.shift() != 0 && plan.facts.flat_view.get() {
-            owner.record_inherited_rows(plan, d.body);
         }
         let slice = optional(offset != 0, || format!(".slice({offset})"));
         format!("items{slice}")
@@ -794,54 +842,6 @@ pub(crate) fn row_predicate(plan: &Plan, id: usize, remaining: &mut usize) -> bo
         && plan.type_(child.ty).kind == TypeKind::Bool
         && !effects(plan, child.body).instance
         && row_scalar(plan, child.body, remaining)
-}
-
-// A short scalar expression can cost less than comparing its enclosing list.
-// An ordering can read two long strings unless one operand is numeric.
-fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
-    use Opcode::*;
-    let mut numeric = false;
-    let mut empty_rhs = false;
-    let mut jump_end = 0;
-    instructions(plan.code(body)).all(|i| {
-        if *remaining == 0 {
-            return false;
-        }
-        *remaining -= 1;
-        let i = i.unwrap();
-        let cheap = match i.op {
-            LoadSlot | LoadItem | LoadIndex | Field | Bool | Number | Str | Not | BindLocal
-            | LoadLocal | DropLocal | Jump | JumpIfFalse | Return => true,
-            // A plain resource holds its value. Reading pages can assemble a list.
-            LoadResource => {
-                let id = exact_plan::ResourcesId(i.args[0] as u32);
-                plan.pagination(id).is_none()
-                    && plan.resource(id).each.is_empty()
-                    && !effects(plan, body).instance
-            }
-            Neg | Add | Sub | Mul => !effects(plan, body).instance,
-            Eq | Ne => numeric || empty_rhs && !effects(plan, body).instance,
-            Lt | Gt | Le | Ge => numeric,
-            LoadDerive => {
-                let child = &plan.derives[i.args[0] as usize];
-                child.owner.is_some()
-                    && (plan.type_(child.ty).kind == TypeKind::Bool
-                        || plan.type_(child.ty).kind == TypeKind::Number
-                            && !effects(plan, child.body).instance)
-                    && row_scalar(plan, child.body, remaining)
-            }
-            _ => false,
-        };
-        // A jump to the comparison can bypass the empty literal.
-        if matches!(i.op, Jump | JumpIfFalse) {
-            jump_end = jump_end.max(i.args[0] as usize);
-        }
-        empty_rhs = i.op == Str
-            && jump_end <= i.pc
-            && plan.str(exact_plan::StrId(i.args[0] as u32)).is_empty();
-        numeric = matches!(i.op, Number | LoadIndex);
-        cheap
-    })
 }
 
 // A body needs only the names of its callees. Queue them in read order so
@@ -1031,7 +1031,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             entry.insert(DeriveEntry::Structured(std::sync::Arc::new(
                 StructuredDerive {
                     params: params.into_boxed_str(),
-                    joined_frames: joined && frames && !direct,
                     owned: d.owner.is_some(),
                     direct,
                     unsettled: d.unsettled,
@@ -1051,7 +1050,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             let mut body = instantiate_callees(&body_template, &cap.callees, &cap.route_slots);
             let deps = instantiate_callees(&deps_template, &cap.callees, &cap.route_slots);
             let mut definition = format!("function d{id}(k{comma}{params}){{");
-            definition.push_if(joined && frames && !direct, "const v=items[0];");
             if direct {
                 definition.push_str(&format!("const $input={body};"));
                 body = "$input".into();
