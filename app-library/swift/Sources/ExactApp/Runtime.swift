@@ -3,16 +3,6 @@
 
 import CExactLibrary
 
-#if canImport(Darwin)
-  import Darwin
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Android)
-  import Android
-#elseif canImport(Musl)
-  import Musl
-#endif
-
 /// Maximum job waves per `exact_turn`, bounding a task that yields forever while letting normal
 /// calls with multiple structured hops settle in one turn.
 private let maxWavesPerTurn = 16
@@ -296,7 +286,7 @@ internal final class Runtime: @unchecked Sendable {
       if threads[index].isFinished {
         let tracked = threads.remove(at: index)
         if let handle = tracked.handle {
-          pthread_join(handle, nil)
+          exactJoinThread(handle)
         }
       } else {
         index += 1
@@ -309,7 +299,7 @@ internal final class Runtime: @unchecked Sendable {
     threads.removeAll()
     for tracked in all {
       if let handle = tracked.handle {
-        pthread_join(handle, nil)
+        exactJoinThread(handle)
       }
     }
     if let pool = blockingPool {

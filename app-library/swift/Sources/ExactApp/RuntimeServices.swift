@@ -3,16 +3,6 @@
 
 import CExactLibrary
 
-#if canImport(Darwin)
-  import Darwin
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Android)
-  import Android
-#elseif canImport(Musl)
-  import Musl
-#endif
-
 internal enum ServiceSlot {
   case lifeTask(Waiter<LifeTaskInfo>)
   case secret(Waiter<ServiceDataReply>)
@@ -550,15 +540,7 @@ extension Runtime {
                   let fdNum = inner?.number, fdNum >= 0
                 {
                   let fd = Int32(fdNum)
-                  #if canImport(Darwin)
-                    _ = Darwin.close(fd)
-                  #elseif canImport(Glibc)
-                    _ = Glibc.close(fd)
-                  #elseif canImport(Android)
-                    _ = Android.close(fd)
-                  #elseif canImport(Musl)
-                    _ = Musl.close(fd)
-                  #endif
+                  exactCloseFd(fd)
                 }
               }
             }

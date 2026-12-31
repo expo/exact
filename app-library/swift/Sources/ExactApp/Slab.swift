@@ -16,7 +16,11 @@ public let exactErrUTF8: Int32 = -4
 @usableFromInline internal let slabFlagASCIIOnly: UInt32 = 1 << 0
 @usableFromInline internal let slabFlagStrOffsUTF16: UInt32 = 1 << 1
 @usableFromInline internal let slabFlagHasNullMask: UInt32 = 1 << 2
-@usableFromInline internal let slabMaxBytes: Int = 0xFFFF_FFF8
+#if _pointerBitWidth(_64)
+  @usableFromInline internal let slabMaxBytes: Int = 0xFFFF_FFF8
+#else
+  @usableFromInline internal let slabMaxBytes: Int = 0x7FFF_FFF8
+#endif
 
 /// Validated IBSL v1 header section bounds.
 public struct SlabHeader: Equatable, Sendable {

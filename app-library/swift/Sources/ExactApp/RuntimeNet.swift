@@ -4,16 +4,6 @@
 
 import CExactLibrary
 
-#if canImport(Darwin)
-  import Darwin
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Android)
-  import Android
-#elseif canImport(Musl)
-  import Musl
-#endif
-
 private let maxUploadChunkBytes = 256 * 1024
 private let wsMaxInFlightFrames = 64
 private let wsMaxInFlightBytes = 256 * 1024
@@ -39,40 +29,31 @@ internal final class UploadChannelState: @unchecked Sendable {
   var eofSent = false
   var failed: HTTP.Error?
 
-  private var mutex = pthread_mutex_t()
+  private let mutex = ExactMutex()
   private var shared: SharedState?
   private var isClosed = false
 
   /// `shared` is nil when no library runs on this thread; the request then brings its own.
   init(shared: SharedState?) {
     self.shared = shared
-    pthread_mutex_init(&mutex, nil)
-  }
-
-  deinit {
-    pthread_mutex_destroy(&mutex)
   }
 
   var closed: Bool {
-    pthread_mutex_lock(&mutex)
-    defer { pthread_mutex_unlock(&mutex) }
-    return isClosed
+    mutex.withLock { isClosed }
   }
 
   /// Closes the body, and returns the library that has to hear of it.
   @discardableResult
   func markClosed() -> SharedState? {
-    pthread_mutex_lock(&mutex)
-    defer { pthread_mutex_unlock(&mutex) }
-    isClosed = true
-    return shared
+    mutex.withLock {
+      isClosed = true
+      return shared
+    }
   }
 
   func attach(to request: UInt64, of shared: SharedState) {
     requestId = request
-    pthread_mutex_lock(&mutex)
-    self.shared = shared
-    pthread_mutex_unlock(&mutex)
+    mutex.withLock { self.shared = shared }
   }
 
   func closeOffThread() {
