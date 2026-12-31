@@ -44,7 +44,26 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("android/Audio.kt".into(), include_str!("install/audio/Audio.kt").into()),
             ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
         ],
-        "face-tracking" => apple!("face-tracking", "ios"),
+        "face-tracking" => {
+            let mut files = apple!("face-tracking", "ios");
+            macro_rules! adapter {
+                ($path:literal) => {
+                    (concat!("android/", $path).into(), include_str!(concat!("../../../examples/face-tracking/", $path)).into())
+                };
+            }
+            files.extend([
+                ("android/Provider.kt".into(), include_str!("install/face-tracking/Provider.kt").into()),
+                ("android/AndroidManifest.xml".into(), include_str!("install/camera/AndroidManifest.xml").into()),
+                adapter!("AvatarFrames.kt"),
+                adapter!("AvatarVideo.kt"),
+                adapter!("SDK/build.gradle"),
+                adapter!("SDK/settings.gradle"),
+                adapter!("SDK/gradle.lockfile"),
+                adapter!("SDK/gradle/verification-metadata.xml"),
+                adapter!("SDK/src/main/resources/META-INF/proguard/face.pro"),
+            ]);
+            files
+        }
         "fit-actions" => apple!("fit-actions"),
         "gallery" => vec![
             ("module.contract".into(), include_str!("install/gallery/module.contract").into()),
