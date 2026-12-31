@@ -1057,10 +1057,7 @@ extension SurfaceView {
       }
     }
   }
-  // A Mac has no motion sensor. The answer lands in the session, and the next take shows it.
-  var answered = false
-  while exact_session_answer_motion(s, true, false) { answered = true }
-  if answered { DispatchQueue.main.async { [weak host] in host?.take() } }
+  host.answerMotion()
 }"#];
         @MainActor "closeMacWorldViews(_ host: SessionView)" => [r#"{
   for v in host.views.values {

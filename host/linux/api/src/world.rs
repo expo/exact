@@ -258,6 +258,13 @@ impl Descriptor {
             let (action, bound, uses) = entry;
             let argument =
                 |id: ArgsId| kind == TypeKind::Number || self.sends(p, p.arg(id).expr, &uses);
+            // `then` supplies the answer to a request for motion, which is always this one here.
+            if bound == 0
+                && !self.accepts("unavailable")
+                && p.mutations.iter().any(|m| m.then == Some(action))
+            {
+                return false;
+            }
             // Another event would supply its own value, such as the text of a field.
             for handler in p.handlers.iter().filter(|h| h.action == action) {
                 if handler.event != exact_plan::EventKind::Press

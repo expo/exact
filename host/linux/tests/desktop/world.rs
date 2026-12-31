@@ -161,11 +161,17 @@ fn a_game_cannot_silently_drop_keys_on_the_hud() {
     }
 }
 
-/// ChronoBounce with a button that runs `send` and shows its answer.
 fn asking(send: &str) -> (std::path::PathBuf, Plan) {
+    asking_then(send, "")
+}
+
+/// ChronoBounce with a button that runs `send` and shows its answer. `clause` belongs to
+/// the mutation.
+fn asking_then(send: &str, clause: &str) -> (std::path::PathBuf, Plan) {
     let (root, _) = app("chronobounce");
     let page = std::fs::read_to_string(root.join("app.contract")).unwrap();
-    let ask = format!("  mutation answer as shape string\n  action ask:\n    {send}\n  view:\n");
+    let ask =
+        format!("  mutation answer as shape string\n{clause}  action ask:\n    {send}\n  view:\n");
     let row = "      row position=\"absolute\" bottom=12";
     assert!(page.contains(row));
     let button = r#"      button press=ask testId="ask":
@@ -195,4 +201,16 @@ fn a_game_cannot_send_another_mutation() {
     let (root, plan) = asking(r#"send answer = exactSurface("world")"#);
     let why = describe(&root, &plan, false).unwrap_err();
     assert!(why.contains("can send only requestPermission"), "{why}");
+}
+
+#[test]
+fn a_game_cannot_be_sent_the_answer_about_the_sensor() {
+    let ask = r#"send answer = requestPermission("accelerometer", "world")
+  action told(answered: string):
+    postMessage(PAYLOAD, "world")"#;
+    for (payload, admitted) in [("answered", false), ("\"fire\"", true)] {
+        let (root, plan) = asking_then(&ask.replace("PAYLOAD", payload), "    then told\n");
+        let told = describe(&root, &plan, false);
+        assert_eq!(told.is_ok(), admitted, "{payload}: {:?}", told.err());
+    }
 }

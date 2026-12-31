@@ -12,7 +12,10 @@ struct Heard {
   var accent: UInt64 = 0
   var shaderArgs = [UInt8]()
   var posts: [(String, String)] = []
-  var asks = 0
+  /// The canvas of each open motion request, and what each was answered.
+  var asks: [UInt32] = []
+  var answers: [Bool?] = []
+  var loading: OpaquePointer?
   var sent: [OpaquePointer: [String]] = [:]
   var args: [OpaquePointer: String] = [:]
 }
@@ -87,11 +90,21 @@ func exact_session_take_surface_message(
   return true
 }
 
+func exact_session_motion_target(
+  _ session: OpaquePointer, _ node: UnsafeMutablePointer<UInt32>
+) -> Bool {
+  guard let first = heard.asks.first else { return false }
+  node.pointee = first
+  return true
+}
+func exact_world_gamepad_ready(_ handle: OpaquePointer, _ enabled: UnsafeMutablePointer<Bool>)
+  -> Bool
+{ handle != heard.loading }
 func exact_session_answer_motion(_ session: OpaquePointer, _ ready: Bool, _ available: Bool)
   -> Bool
 {
-  guard heard.asks > 0, !available else { return false }
-  heard.asks -= 1
+  heard.asks.removeFirst()
+  heard.answers.append(ready ? available : nil)
   return true
 }
 

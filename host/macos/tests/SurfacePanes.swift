@@ -243,7 +243,9 @@ final class SessionView: NSView {
   heard.sent[second.handle!] = ["title"]
   second.drainWorldOutputs()
   heard.posts = [("terminal", "newest")]
-  heard.asks = 2
+  // The first game is ready, the third still loads and the last has no view.
+  heard.asks = [1, 3, 9]
+  heard.loading = log.handle
   drainMacWorldCommands(host)
   let limit = Date(timeIntervalSinceNow: 1)
   while host.takes == 0, limit.timeIntervalSinceNow > 0 {
@@ -261,7 +263,7 @@ final class SessionView: NSView {
     && [first, second, log].map(\.keys) == [1, 0, 0]
     && [second, log, fourth, sixth].allSatisfy { $0.handle != nil && $0.failure == nil }
     && fifth.handle == nil
-    && heard.asks == 0 && host.takes == 1
+    && heard.answers == [false, nil, nil] && host.takes == 1
     && host.events == [
       "2 message title",
       "5 imageerror At most 4 app surfaces can be mounted at a time. "

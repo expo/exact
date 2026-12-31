@@ -740,11 +740,16 @@ impl<
                     });
                 }
             }
-            let mut called = !calls.is_empty();
+            let called = !calls.is_empty();
             // No display of this host has a motion sensor.
-            while self.engine.answer_motion(Some(false)) {
-                called = true;
-            }
+            #[cfg(feature = "motion-answer")]
+            let called = {
+                let asked = self.engine.motion_target().is_some();
+                while self.engine.motion_target().is_some() {
+                    self.engine.answer_motion(Some(false));
+                }
+                asked || called
+            };
             #[cfg(feature = "event-streams")]
             let called = self.run_streams() || called;
             #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]

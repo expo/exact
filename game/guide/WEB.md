@@ -260,7 +260,8 @@ platform. Their hosts refuse the `Shake` binding itself:
 [add it only for the targets that take it](../GUIDE.md#4-input). On Linux, a
 game fills the window, so put the buttons inside its canvas. Windows does not
 show games. In an app for Windows as well, put the canvas and its buttons under
-one `if page.platform != "windows":`, where `page` is `exactPage()`.
+one `if page.platform != "windows":`, where `page` is `exactPage()`. A Linux
+game cannot use that guard.
 
 The mutation fails if the game is not ready or its canvas leaves before the
 answer.
