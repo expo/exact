@@ -91,6 +91,17 @@ impl Scope {
     pub(crate) fn shift(&self) -> u32 {
         self.shift
     }
+    /// A condition adds lexical depth without adding a value to the row's array.
+    pub(crate) fn shifted_item(&self) -> Option<exact_plan::RegionsId> {
+        let mut items = self.frames[self.visible_frames().len()..]
+            .iter()
+            .filter(|frame| frame.0.is_some());
+        let region = items.next()?.3?;
+        items
+            .next()
+            .is_none()
+            .then_some(exact_plan::RegionsId(region))
+    }
     /// Joined routes store the innermost frame first. Every arm counts toward
     /// lexical depth, but only an arm that binds a value has a place in `items`.
     /// If any row reads its index, the slot after each value holds it.

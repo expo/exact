@@ -314,11 +314,7 @@ pub(super) fn window(
         Some(code) => !code.script_sources.is_empty(),
         None => root.join("app.ts").exists(),
     };
-    let services = api::providers::WindowServices::select(
-        api::providers::reminders(plan),
-        collection.is_some(),
-        script,
-    );
+    let services = api::providers::WindowServices::select(plan, collection.is_some(), script);
     let uses = services.uses;
     if root.join("app.ibc").exists()
         || exact_static_web::rust_snapshot::package(root)
@@ -972,6 +968,27 @@ fn seeded_an_app_links_the_player_beside_its_modules_only_for_a_video() {
 }
 
 #[test]
+fn a_window_with_reminders_links_the_browser_for_an_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("app.json"), r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
+    for (action, features, lock) in [
+        ("", r#"desktop", "notifications"#, "Provider.lock"),
+        (
+            "\n    openURL(\"https://help.example/\")",
+            r#"desktop", "commands", "notifications", "web-links"#,
+            "commands-Provider.lock",
+        ),
+    ] {
+        let source = format!("use cancelLocal from \"@exact/notifications\"\ncomponent Notes:\n  action clear:\n    cancelLocal(id=\"one\"){action}\n  view:\n    button \"Clear\" press=clear\n");
+        fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = super::compile(root, false, None).unwrap();
+        let linked = services(&app, &plan, false);
+        assert_eq!(linked, (features.to_owned(), lock.to_owned()));
+    }
+}
+
+#[test]
 fn an_app_links_the_search_for_nearby_services() {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/local-network/tests");
@@ -1013,6 +1030,9 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
     if let Some(row) = api::providers::WindowServices::for_app(app, plan) {
         for name in row.features {
             features.push_str(&format!(r#"", "{name}"#));
+        }
+        if api::module_commands(app, plan) && api::opens_browser(plan) {
+            features.push_str(r#"", "web-links"#);
         }
         return (features, row.lock.to_owned());
     }

@@ -31,8 +31,10 @@ tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
 # The uniform renderer draws the page, so layout measures its font (LLP 1172.023.007 D4).
 uniform = ["tier2-text", "dep:exact-uniform-text"]
 ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api", "dep:exact-js-ibex"]
+data-actor = ["ibex-carrier", "app-modules", "dep:sha2"]
 
 [dependencies]
+sha2 = { version = "0.10", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 exact-uniform-text = { path = "../../uniform/text", optional = true }
 exact-text-android = { path = "../../text/android", optional = true }

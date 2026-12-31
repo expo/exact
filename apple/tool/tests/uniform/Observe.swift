@@ -90,6 +90,7 @@ final class UniformTests: XCTestCase {
     XCTAssertTrue(app.buttons["open"].waitForExistence(timeout: 10))
     app.buttons["open"].tap()
     try expect("Grey", "808080", "on a pushed page")
+    try expect("Tinted", "008000", "in a picture")
     try expect("Purple", "800080", "over a pushed page")
     app.buttons["back"].tap()
     try expect("Green", "00ff00", "after going back")

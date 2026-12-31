@@ -451,6 +451,15 @@ impl Decoder {
         self
     }
 
+    /// A drawing keeps its general decoder but has only the app's native controls.
+    pub const fn with_kinds_from(self, _product: Self) -> Self {
+        Self {
+            #[cfg(exact_update_kinds)]
+            kinds: _product.kinds,
+            ..self
+        }
+    }
+
     #[inline]
     pub const fn with_field_defaults(self) -> Self {
         #[cfg(exact_field_defaults)]
