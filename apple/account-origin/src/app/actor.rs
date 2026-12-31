@@ -4,17 +4,44 @@ use super::*;
 use exact_js_api::ExecutionMode;
 use exact_js_ibex::actor::ActorRead;
 use exact_js_ibex::{IbexActorRuntime, JsHttpTransport};
-use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+use exact_service_http::{
+    CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
+};
 use std::io::{Cursor, Read};
 use std::net::{IpAddr, ToSocketAddrs};
 
-struct Transport(Option<(Weak<Inbox>, DoorCapability, Weak<()>)>);
+#[derive(Default)]
+struct Transport {
+    caller: Option<(Weak<Inbox>, DoorCapability)>,
+    actor: Weak<()>,
+    reader: Option<Weak<()>>,
+    calls: Weak<HttpCalls<()>>,
+}
+
+struct Body {
+    _relay: PendingHop<()>,
+    parts: mpsc::Receiver<Vec<u8>>,
+    chunk: Cursor<Vec<u8>>,
+}
+
+impl Read for Body {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        if self.chunk.position() == self.chunk.get_ref().len() as u64 {
+            let next = self
+                .parts
+                .recv()
+                .map_err(|_| std::io::Error::other("HTTP response interrupted"))?;
+            self.chunk = Cursor::new(next);
+        }
+        self.chunk.read(bytes)
+    }
+}
 
 impl JsHttpTransport for Transport {}
 
 impl HttpTransport for Transport {
     fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
-        if self.0.is_none() {
+        if self.caller.is_none() {
             return Err("Use fetch in a source listed in dataActor.sources".into());
         }
         (host.trim_matches(['[', ']']), 0)
@@ -30,12 +57,18 @@ impl HttpTransport for Transport {
         reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
     ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
         let stopped = || CarrierError::Transport("Account request cancelled".into());
-        let (inbox, capability, owner) = self.0.as_ref().ok_or_else(stopped)?;
+        let (inbox, capability) = self.caller.as_ref().ok_or_else(stopped)?;
+        let owner = if req.streaming {
+            self.reader.as_ref().unwrap_or(&self.actor)
+        } else {
+            &self.actor
+        };
         if owner.strong_count() == 0 {
             return Err(stopped());
         }
         let queue = inbox.upgrade().ok_or_else(stopped)?;
         let (send, receive) = mpsc::channel();
+        let (stream, reader) = req.streaming.then(mpsc::channel).unzip();
         queue.owe();
         queue.push(Completion::Fetch(
             capability.clone(),
@@ -43,6 +76,7 @@ impl HttpTransport for Transport {
             exact_auth_door::ActorFetch {
                 peer: std::net::SocketAddr::new(ip, req.origin.port),
                 answer: send,
+                stream,
                 owner: owner.clone(),
             },
         ));
@@ -59,10 +93,23 @@ impl HttpTransport for Transport {
                         .map(|(k, v)| k.len() + v.len())
                         .sum::<usize>(),
                 )?;
+                let body: Box<dyn Read> = match reader {
+                    Some(reader) if status != 401 => {
+                        let (parts, relay) = reader.recv().map_err(|_| stopped())?;
+                        let hop = HttpCalls::start(&self.calls, || relay, |_| {})
+                            .map_err(CarrierError::Transport)?;
+                        Box::new(Body {
+                            _relay: hop,
+                            parts,
+                            chunk: Cursor::default(),
+                        })
+                    }
+                    _ => Box::new(Cursor::new(body)),
+                };
                 Ok(HttpResponse {
                     status,
                     headers,
-                    body: Box::new(Cursor::new(body)),
+                    body,
                 })
             }
             Ok(Reply::Failed { message, .. }) => Err(CarrierError::Transport(message)),
@@ -72,7 +119,7 @@ impl HttpTransport for Transport {
 }
 
 pub(super) fn install(carrier: IbexAppCarrier) -> Result<IbexAppCarrier, String> {
-    carrier.with_http_transport(Arc::new(Transport(None)))
+    carrier.with_http_transport(Arc::new(Transport::default()))
 }
 
 #[derive(Default)]
@@ -148,8 +195,8 @@ impl Actor {
         let instance = vm.instance();
         match vm.start_local_call(&instance, carrier, &call.source, &call.args) {
             Ok(ticket) => {
-                self.pending.push((ticket, job));
-                self.drain(instance, worker);
+                self.pending.push((ticket.clone(), job));
+                self.drain(instance, worker, Some(ticket));
             }
             Err(error) => {
                 if vm.instance() != instance {
@@ -189,10 +236,15 @@ impl Actor {
             }
             _ => return,
         }
-        self.drain(instance, worker);
+        self.drain(instance, worker, None);
     }
 
-    fn drain(&mut self, instance: ActorInstance, worker: &Weak<mpsc::Sender<Work>>) {
+    fn drain(
+        &mut self,
+        instance: ActorInstance,
+        worker: &Weak<mpsc::Sender<Work>>,
+        starting: Option<ActorTicket>,
+    ) {
         let vm = self.vm.as_mut().unwrap();
         if vm.instance() != instance {
             self.owner = Arc::default();
@@ -208,25 +260,44 @@ impl Actor {
         for (_, error) in vm.take_diagnostics() {
             eprintln!("dataActor: {error}");
         }
+        let reads = vm.take_reads();
+        // Before headers there is no JS reader to cancel. Tie a stream started
+        // while opening an iterator to that resource. Shared promises and timers
+        // outside that call still belong to the actor.
+        let opening = starting.filter(|id| {
+            reads
+                .iter()
+                .any(|(ticket, read)| ticket == id && matches!(read, ActorRead::Open))
+        });
         while let Some(fetch) = vm.take_fetch() {
-            // A timer or a shared promise can issue a request after its caller has returned.
-            let (inbox, cap) = self.caller.clone().unwrap();
-            let transport = Transport(Some((inbox, cap, Arc::downgrade(&self.owner))));
+            let reader = opening.as_ref().and_then(|id| {
+                let (_, job) = self.pending.iter_mut().find(|(ticket, _)| ticket == id)?;
+                Some(Arc::downgrade(job.reader.get_or_insert_with(Arc::default)))
+            });
+            let owner = Arc::new(HttpCalls::default());
+            owner.issue(0, ());
+            let transport = Transport {
+                caller: self.caller.clone(),
+                actor: Arc::downgrade(&self.owner),
+                reader,
+                calls: Arc::downgrade(&owner),
+            };
             let sender = worker.clone();
             let issued = instance.clone();
             if std::thread::Builder::new()
                 .spawn(move || {
-                    let reply = fetch.send(Arc::new(transport));
-                    if let Some(sender) = sender.upgrade() {
-                        let _ = sender.send(Work::Fetched(reply, issued));
-                    }
+                    fetch.dispatch(Arc::new(transport), owner, |reply| {
+                        if let Some(sender) = sender.upgrade() {
+                            let _ = sender.send(Work::Fetched(reply, issued.clone()));
+                        }
+                    });
                 })
                 .is_err()
             {
                 return self.reset();
             }
         }
-        for (ticket, read) in vm.take_reads() {
+        for (ticket, read) in reads {
             use exact_auth_door::ActorRead as Step;
             let Some(i) = self.pending.iter().position(|(id, _)| *id == ticket) else {
                 continue;

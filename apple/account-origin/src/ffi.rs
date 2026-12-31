@@ -111,16 +111,22 @@ impl Carrier for Host {
 
     fn send(&self, request: Request, done: SendDone) {
         #[cfg(feature = "account-actor")]
-        let (request, done, proxy) = match crate::route::pin(request, done) {
+        let (request, done, proxy, relay) = match crate::route::pin(request, done) {
             Some(hop) => hop,
             None => return,
         };
         let done = CarrierRequest(
             request.picture,
             Pending {
-                done,
+                done: Some(done),
                 #[cfg(feature = "account-actor")]
                 proxy,
+                #[cfg(feature = "account-actor")]
+                relay,
+                #[cfg(feature = "account-actor")]
+                stream: request
+                    .stream
+                    .map(|channel| Stream::new(channel, &request.headers)),
             },
         );
         let done = Box::into_raw(Box::new(done)).cast();
@@ -378,8 +384,17 @@ pub unsafe extern "C" fn exact_account_origin_authorized(
     );
 }
 
+#[cfg(feature = "account-actor")]
+mod reader;
+#[cfg(feature = "account-actor")]
+use reader::Stream;
+
 struct Pending {
-    done: SendDone,
+    done: Option<SendDone>,
+    #[cfg(feature = "account-actor")]
+    relay: Option<std::os::unix::net::UnixStream>,
+    #[cfg(feature = "account-actor")]
+    stream: Option<Stream>,
     #[cfg(feature = "account-actor")]
     proxy: u16,
 }
@@ -407,7 +422,14 @@ pub unsafe extern "C" fn exact_account_origin_answered(
     body: *const u8,
     len: usize,
 ) {
-    let done = Box::from_raw(done.cast::<CarrierRequest<Pending>>()).1.done;
+    let pending = Box::from_raw(done.cast::<CarrierRequest<Pending>>()).1;
+    let Some(done) = pending.done else {
+        #[cfg(feature = "account-actor")]
+        if status >= 0 {
+            pending.stream.unwrap().finish();
+        }
+        return;
+    };
     let body = bytes(body, len).to_vec();
     let headers = decode_headers(bytes(headers, headers_len));
     done(match (u16::try_from(status), headers) {

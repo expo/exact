@@ -260,7 +260,8 @@ than the beta still needs that reason answered.
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it.
   In single-window iOS and macOS account development apps, the owner
-  released shared in-memory state, grant-scoped `exact:http` fetch, timers,
+  released shared in-memory state, grant-scoped requests with `exact:http`
+  and incremental reads with `exact:fetch`, timers,
   WebSockets and async iterators under the same waiver. The account host
   retires the actor on a change of login and keeps it across a token refresh.
   The Apple worker retains its realm from first use until navigation

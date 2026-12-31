@@ -697,3 +697,77 @@ fn issuer_fragments_are_local_on_direct_and_redirected_hops() {
         assert_eq!(host.engine().resource("visits"), Some(&Value::Number(200.)));
     }
 }
+
+#[test]
+fn account_reader_updates_before_eof_and_stops_with_its_resource_or_login() {
+    for target in ["ios", "macos"] {
+        let (_world, mut host) = client(
+            target,
+            r#"
+import { fetch } from "exact:fetch"
+export const grants = "net.fetch http://127.0.0.1:PORT"
+export function change(): number { return 0 }
+export function visit(draft: string) {
+  return draft === "follow" ? follow() : 0
+}
+function follow(): AsyncIterator<number> {
+  const pending = fetch("http://127.0.0.1:PORT/chat", {}).then(reply => reply.body.getReader())
+  let count = 0
+  return {
+    async next() {
+      const part = await (await pending).read()
+      if (part.done) return { done: true as const, value: undefined }
+      count += part.value.length
+      return { done: false as const, value: count }
+    },
+    async return() {
+      await (await pending).cancel()
+      return { done: true as const, value: undefined }
+    }
+  }
+}
+"#,
+        );
+        host.sign_in(ACCOUNTS[0]);
+        for leave in [true, false] {
+            let (request, done) = hold(&mut host, "follow");
+            assert!(request.headers.iter().any(|(k, _)| k == "Authorization"));
+            let (parts, body) = std::sync::mpsc::sync_channel(4);
+            let (closed, stopped) = std::sync::mpsc::channel::<()>();
+            request
+                .stream
+                .unwrap()
+                .send((body, Box::new(closed)))
+                .unwrap();
+            done(response(vec![], vec![]));
+            for n in 1..=3 {
+                parts.send(vec![b'x']).unwrap();
+                wait_value(&mut host, n as f64);
+            }
+            if leave {
+                post(host.engine(), "draft", Some("left"));
+            } else {
+                post(host.engine(), "sign-out", None);
+            }
+            host.settle();
+            assert!(matches!(
+                stopped.recv_timeout(Duration::from_secs(10)),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            ));
+            // A pending read may still take the last bytes buffered by the delegate.
+            let _ = parts.send(b"late".to_vec());
+            drop(parts);
+            host.settle();
+            assert_eq!(host.engine().resource("visits"), Some(&Value::Number(0.)));
+        }
+        host.sign_in(ACCOUNTS[1]);
+        hold_requests(&mut host, "follow", 1);
+        let id = host.carrier.held_ids()[0];
+        post(host.engine(), "draft", Some("left"));
+        pump_until(&mut host, "cancel before headers", |host| {
+            host.carrier.cancels().contains(&id)
+        });
+        host.carrier.release();
+        host.settle();
+    }
+}

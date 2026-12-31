@@ -532,12 +532,16 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             let picture = work.picture().cloned();
             #[cfg(feature = "account-actor")]
             let peer = work.actor_address();
+            #[cfg(feature = "account-actor")]
+            let stream = work.actor_stream();
             let sent = door.dispatch(&work, move |out| {
                 owed.owe();
                 let request = crate::Request {
                     picture,
                     #[cfg(feature = "account-actor")]
                     peer,
+                    #[cfg(feature = "account-actor")]
+                    stream,
                     id,
                     method: out.method.into(),
                     url: out.url.into(),

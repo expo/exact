@@ -536,7 +536,7 @@ Sources in the same actor can await one shared request. If several requests get 
 
 To [follow a conversation](typescript.md#share-typescript-state-across-calls), return an async iterator from a resource source in `dataActor.sources`. The actor can wait for a timer or a WebSocket message between values. Grant the socket origin with `net.websocket` in `app.ts`. The host adds the bearer at the issuer origin and disconnects if a message echoes the token. Sign-out and account switches stop the timers, close the sockets and discard late messages. A token refresh keeps the subscriptions.
 
-Use `exact:http` for complete HTTP responses. Account actors cannot read HTTP responses incrementally with `exact:fetch`, call `local/storage` or import `exact:secrets`. If a call exceeds its time or memory limit, the host cancels the actor’s pending requests, including writes from other sources. The next call starts with fresh module state.
+Use `exact:http` for complete HTTP responses and [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives) for a chat reply that grows as it arrives. Account actors cannot call `local/storage` or import `exact:secrets`. If a call exceeds its time or memory limit, the host cancels the actor’s pending requests, including writes from other sources. The next call starts with fresh module state.
 
 Use `exact test --target ios` or `exact test --target macos` for a collection app with `dataActor`. Without a target, `exact test` refuses this combination.
 

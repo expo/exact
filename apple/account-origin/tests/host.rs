@@ -930,6 +930,12 @@ fn actor_https_connects_to_the_admitted_peer_with_the_original_name() {
 import Foundation
 @_cdecl("exact_account_origin_proxy")
 func proxy(_ done: UnsafeRawPointer?) -> UInt16 { UInt16(CommandLine.arguments[2])! }
+@_cdecl("exact_account_origin_streaming")
+func streaming(_ done: UnsafeRawPointer?) -> Bool { false }
+@_cdecl("exact_account_origin_part")
+func part(_ done: UnsafeMutableRawPointer?, _ status: UInt16, _ bytes: UnsafePointer<UInt8>?, _ count: Int) -> Bool {
+  fatalError("A buffered request must not open a reader")
+}
 
 let host = AccountOriginHost(entries: entries, planPath: { "/plan" }, environment: [:],
   protectedData: Notification.Name("protected"), becameActive: Notification.Name("active"))
@@ -961,12 +967,13 @@ heard!.release!(heard!.context)
         id: 1,
         picture: None,
         peer: Some(peer),
+        stream: None,
         method: "GET".into(),
         url: "https://account.invalid/api/me".into(),
         headers: vec![],
         body: vec![],
     };
-    let (request, done, port) = route::pin(request, Box::new(|_| {})).unwrap();
+    let (request, done, port, _relay) = route::pin(request, Box::new(|_| {})).unwrap();
     assert_ne!(port, 0);
     let hello = std::thread::spawn(move || {
         let (mut socket, _) = target.accept().unwrap();
