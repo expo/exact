@@ -3,8 +3,6 @@
 //! (LLP 1279 step 5d).
 #![cfg(target_os = "linux")]
 
-#[path = "desktop_services/dbus_ffi.rs"]
-mod dbus_ffi;
 #[path = "desktop_services/dbus_mock.rs"]
 mod dbus_mock;
 
@@ -23,7 +21,7 @@ use exact_linux::{
 };
 use exact_plan::{Plan, Value};
 use std::{
-    ffi::{c_char, c_int, c_void, CString},
+    ffi::{c_int, c_void},
     fs,
     path::{Path, PathBuf},
     ptr,
@@ -167,8 +165,6 @@ unsafe extern "C" {
     ) -> c_int;
     fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
     fn close(fd: c_int) -> c_int;
-    fn dlopen(file: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
 }
 
 fn bench_linux_timers() {
@@ -258,102 +254,38 @@ fn bench_linux_timers() {
 }
 
 fn bench_linux_life(bus_addr: &str, life_built: &BuiltSuiteApp) {
-    let glib = unsafe { dlopen(c"libglib-2.0.so.0".as_ptr(), 2) };
-    let gobj = unsafe { dlopen(c"libgobject-2.0.so.0".as_ptr(), 2) };
-    let gio = unsafe { dlopen(c"libgio-2.0.so.0".as_ptr(), 2) };
-    unsafe fn load<T: Copy>(lib: *mut c_void, name: &std::ffi::CStr) -> T {
-        let p = dlsym(lib, name.as_ptr());
-        assert!(!p.is_null());
-        std::mem::transmute_copy(&p)
-    }
-    type ConnNewFn = unsafe extern "C" fn(
-        *const c_char,
-        u32,
-        *mut c_void,
-        *mut c_void,
-        *mut *mut c_void,
-    ) -> *mut c_void;
-    type CallFdFn = unsafe extern "C" fn(
-        *mut c_void,
-        *const c_char,
-        *const c_char,
-        *const c_char,
-        *const c_char,
-        *mut c_void,
-        *const c_void,
-        u32,
-        c_int,
-        *mut c_void,
-        *mut *mut c_void,
-        *mut c_void,
-        *mut *mut c_void,
-    ) -> *mut c_void;
-    type VarStrFn = unsafe extern "C" fn(*const c_char) -> *mut c_void;
-    type VarTupFn = unsafe extern "C" fn(*const *mut c_void, usize) -> *mut c_void;
-    type VarChildFn = unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void;
-    type VarHandleFn = unsafe extern "C" fn(*mut c_void) -> i32;
-    type UnrefFn = unsafe extern "C" fn(*mut c_void);
-    type FdGetFn = unsafe extern "C" fn(*mut c_void, c_int, *mut *mut c_void) -> c_int;
-    type CloseConnFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> c_int;
-
-    let conn_new: ConnNewFn = unsafe { load(gio, c"g_dbus_connection_new_for_address_sync") };
-    let call_fd: CallFdFn = unsafe { load(gio, c"g_dbus_connection_call_with_unix_fd_list_sync") };
-    let var_str: VarStrFn = unsafe { load(glib, c"g_variant_new_string") };
-    let var_tup: VarTupFn = unsafe { load(glib, c"g_variant_new_tuple") };
-    let var_child: VarChildFn = unsafe { load(glib, c"g_variant_get_child_value") };
-    let var_handle: VarHandleFn = unsafe { load(glib, c"g_variant_get_handle") };
-    let var_unref: UnrefFn = unsafe { load(glib, c"g_variant_unref") };
-    let obj_unref: UnrefFn = unsafe { load(gobj, c"g_object_unref") };
-    let fd_get: FdGetFn = unsafe { load(gio, c"g_unix_fd_list_get") };
-    let close_conn: CloseConnFn = unsafe { load(gio, c"g_dbus_connection_close_sync") };
-
-    let c_addr = CString::new(bus_addr).unwrap();
+    use gio::{
+        glib::{prelude::*, variant::Handle},
+        prelude::*,
+    };
     let mut direct_us = Vec::with_capacity(20);
     for _ in 0..20 {
         let t0 = Instant::now();
-        unsafe {
-            let conn = conn_new(
-                c_addr.as_ptr(),
-                1 | 8,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
-            assert!(!conn.is_null());
-            let parts = [
-                var_str(c"sleep".as_ptr()),
-                var_str(c"bench".as_ptr()),
-                var_str(c"bench".as_ptr()),
-                var_str(c"delay".as_ptr()),
-            ];
-            let params = var_tup(parts.as_ptr(), 4);
-            let mut out_fds = ptr::null_mut();
-            let rep = call_fd(
-                conn,
-                c"org.freedesktop.login1".as_ptr(),
-                c"/org/freedesktop/login1".as_ptr(),
-                c"org.freedesktop.login1.Manager".as_ptr(),
-                c"Inhibit".as_ptr(),
-                params,
-                ptr::null(),
-                0,
+        let conn = gio::DBusConnection::for_address_sync(
+            bus_addr,
+            gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+                | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+            None,
+            gio::Cancellable::NONE,
+        )
+        .unwrap();
+        let (rep, fds) = conn
+            .call_with_unix_fd_list_sync(
+                Some("org.freedesktop.login1"),
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+                "Inhibit",
+                Some(&("sleep", "bench", "bench", "delay").to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
                 2_000,
-                ptr::null_mut(),
-                &mut out_fds,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
-            assert!(!rep.is_null());
-            let hv = var_child(rep, 0);
-            let idx = var_handle(hv);
-            var_unref(hv);
-            var_unref(rep);
-            let fd = fd_get(out_fds, idx, ptr::null_mut());
-            obj_unref(out_fds);
-            close(fd);
-            let _ = close_conn(conn, ptr::null_mut(), ptr::null_mut());
-            obj_unref(conn);
-        }
+                gio::UnixFDList::NONE,
+                gio::Cancellable::NONE,
+            )
+            .unwrap();
+        let (Handle(idx),) = rep.get::<(Handle,)>().unwrap();
+        drop(fds.unwrap().get(idx).unwrap());
+        let _ = conn.close_sync(gio::Cancellable::NONE);
         direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
     }
 
@@ -374,6 +306,11 @@ fn bench_linux_life(bus_addr: &str, life_built: &BuiltSuiteApp) {
 }
 
 fn bench_linux_secrets() {
+    use gio::prelude::*;
+    use libsecret::{
+        prelude::*, Collection, CollectionFlags, Item, ItemCreateFlags, Schema,
+        SchemaAttributeType, SchemaFlags, Service, ServiceFlags, Value as SecValue,
+    };
     let store = linux_secrets::LinuxSecretServiceStore::new("dev.exact.bench.sec".into(), false);
     let opts = SecretOptions::default();
     let payload = vec![b'S'; 1024];
@@ -381,120 +318,49 @@ fn bench_linux_secrets() {
     let _ = store.read("bench", &opts).unwrap();
     store.delete("bench", &opts).unwrap();
 
-    let glib = unsafe { dlopen(c"libglib-2.0.so.0".as_ptr(), 2) };
-    let gobj = unsafe { dlopen(c"libgobject-2.0.so.0".as_ptr(), 2) };
-    let sec = unsafe { dlopen(c"libsecret-1.so.0".as_ptr(), 2) };
-    unsafe fn load<T: Copy>(lib: *mut c_void, name: &std::ffi::CStr) -> T {
-        let p = dlsym(lib, name.as_ptr());
-        assert!(!p.is_null());
-        std::mem::transmute_copy(&p)
-    }
-    type GetSvcFn = unsafe extern "C" fn(u32, *mut c_void, *mut *mut c_void) -> *mut c_void;
-    type ColAliasFn = unsafe extern "C" fn(
-        *mut c_void,
-        *const c_char,
-        u32,
-        *mut c_void,
-        *mut *mut c_void,
-    ) -> *mut c_void;
-    type SchemaNewFn = unsafe extern "C" fn(*const c_char, u32, ...) -> *mut c_void;
-    type ValNewFn = unsafe extern "C" fn(*const c_char, isize, *const c_char) -> *mut c_void;
-    type CreateFn = unsafe extern "C" fn(
-        *mut c_void,
-        *mut c_void,
-        *mut c_void,
-        *const c_char,
-        *mut c_void,
-        u32,
-        *mut c_void,
-        *mut *mut c_void,
-    ) -> *mut c_void;
-    type LoadFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> c_int;
-    type DelFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> c_int;
-    type HtNewFn = unsafe extern "C" fn(*const c_void, *const c_void) -> *mut c_void;
-    type HtInsFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_int;
-    type UnrefFn = unsafe extern "C" fn(*mut c_void);
-
-    let g_str_hash = unsafe { dlsym(glib, c"g_str_hash".as_ptr()) };
-    let g_str_equal = unsafe { dlsym(glib, c"g_str_equal".as_ptr()) };
-    let ht_new: HtNewFn = unsafe { load(glib, c"g_hash_table_new") };
-    let ht_ins: HtInsFn = unsafe { load(glib, c"g_hash_table_insert") };
-    let ht_unref: UnrefFn = unsafe { load(glib, c"g_hash_table_unref") };
-    let obj_unref: UnrefFn = unsafe { load(gobj, c"g_object_unref") };
-    let get_svc: GetSvcFn = unsafe { load(sec, c"secret_service_get_sync") };
-    let col_alias: ColAliasFn = unsafe { load(sec, c"secret_collection_for_alias_sync") };
-    let schema_new: SchemaNewFn = unsafe { load(sec, c"secret_schema_new") };
-    let schema_unref: UnrefFn = unsafe { load(sec, c"secret_schema_unref") };
-    let val_new: ValNewFn = unsafe { load(sec, c"secret_value_new") };
-    let val_unref: UnrefFn = unsafe { load(sec, c"secret_value_unref") };
-    let create: CreateFn = unsafe { load(sec, c"secret_item_create_sync") };
-    let load_sec: LoadFn = unsafe { load(sec, c"secret_item_load_secret_sync") };
-    let del_item: DelFn = unsafe { load(sec, c"secret_item_delete_sync") };
-
-    let svc = unsafe { get_svc(1 << 1, ptr::null_mut(), ptr::null_mut()) };
-    let col = unsafe {
-        col_alias(
-            svc,
-            c"default".as_ptr(),
-            0,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-    };
-    let schema = unsafe {
-        schema_new(
-            c"org.exact3.AppSecret".as_ptr(),
-            0,
-            c"application".as_ptr(),
-            0u32,
-            c"name".as_ptr(),
-            0u32,
-            ptr::null::<c_char>(),
-        )
-    };
+    let svc = Service::open_sync(
+        Service::static_type(),
+        None,
+        ServiceFlags::OPEN_SESSION,
+        gio::Cancellable::NONE,
+    )
+    .unwrap();
+    let col = Collection::for_alias_sync(
+        Some(&svc),
+        "default",
+        CollectionFlags::NONE,
+        gio::Cancellable::NONE,
+    )
+    .unwrap()
+    .unwrap();
+    let schema = Schema::new(
+        "org.exact3.AppSecret",
+        SchemaFlags::NONE,
+        std::collections::HashMap::from(
+            ["application", "name"].map(|k| (k, SchemaAttributeType::String)),
+        ),
+    );
+    let payload_str = std::str::from_utf8(&payload).unwrap();
     let mut direct_us = Vec::with_capacity(20);
     for _ in 0..20 {
         let t0 = Instant::now();
-        unsafe {
-            let ht = ht_new(g_str_hash, g_str_equal);
-            ht_ins(
-                ht,
-                c"application".as_ptr().cast_mut().cast(),
-                c"dev.exact.bench.direct".as_ptr().cast_mut().cast(),
-            );
-            ht_ins(
-                ht,
-                c"name".as_ptr().cast_mut().cast(),
-                c"bench".as_ptr().cast_mut().cast(),
-            );
-            let sv = val_new(
-                payload.as_ptr().cast(),
-                payload.len() as isize,
-                c"application/octet-stream".as_ptr(),
-            );
-            let item = create(
-                col,
-                schema,
-                ht,
-                c"bench".as_ptr(),
-                sv,
-                1 << 1,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
-            assert!(!item.is_null());
-            assert_ne!(load_sec(item, ptr::null_mut(), ptr::null_mut()), 0);
-            assert_ne!(del_item(item, ptr::null_mut(), ptr::null_mut()), 0);
-            obj_unref(item);
-            val_unref(sv);
-            ht_unref(ht);
-        }
+        let sv = SecValue::new(payload_str, "application/octet-stream");
+        let item = Item::create_sync(
+            &col,
+            Some(&schema),
+            std::collections::HashMap::from([
+                ("application", "dev.exact.bench.direct"),
+                ("name", "bench"),
+            ]),
+            "bench",
+            &sv,
+            ItemCreateFlags::REPLACE,
+            gio::Cancellable::NONE,
+        )
+        .unwrap();
+        item.load_secret_sync(gio::Cancellable::NONE).unwrap();
+        item.delete_sync(gio::Cancellable::NONE).unwrap();
         direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
-    }
-    unsafe {
-        schema_unref(schema);
-        obj_unref(col);
-        obj_unref(svc);
     }
 
     let mut exact_us = Vec::with_capacity(20);
