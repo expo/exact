@@ -492,6 +492,7 @@ pub(crate) fn project_plan<'p>(
             }
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
             crate::markup::row::finish(context.census, &mut page);
+            crate::mutation::listen_before_start(plan, &mut page);
         }
     } else if literal_mode.is_none() {
         page.activation = page

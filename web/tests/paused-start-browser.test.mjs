@@ -8,7 +8,7 @@ import {webPublisher} from './support/browser.mjs';
 
 // The document shows about two elements for each of `rows`, from a loop with one `text` in the plan.
 // The queue of early presses does not take `Fit` or the icon, whose actions read the viewport.
-const app = ({rows = 300, routes = '', state = '', view = '', root = ''} = {}) => `routes nav:
+const app = ({rows = 300, routes = '', state = '', view = '', root = '', showWidth = true} = {}) => `routes nav:
   home "/"
 ${routes}type Viewport = {width: number}
 component App:
@@ -46,12 +46,16 @@ ${state}  state log = ""
         option "None" value=""
         option "Large" value="l"
 ${view}      text log testId="log"
-      text \`\${viewport.width}\` testId="width"
+${showWidth ? '      text `${viewport.width}` testId="width"' : ''}
       for i in range(${rows}) key=i:
         row:
           text \`Line \${i}\`
 `;
-function ordered(more = '') {
+const draft = '      input aria-label="Draft" value=draft input=type';
+const size = `      select aria-label="Size" value=size change=pick:
+        option "None" value=""
+        option "Large" value="l"`;
+function ordered(fields = draft, actions = '') {
   return `routes nav:
   home "/"
 type Viewport = {width: number}
@@ -69,10 +73,10 @@ component App:
     size = value
   action fit:
     log = log + (current(viewport) ? "fit:" : "none:") + draft + " "
-  view:
+${actions}  view:
     column:
       button "Fit" press=fit
-      input aria-label="Draft" value=draft input=type${more}
+${fields}
       text log testId="log"
       text \`\${draft} \${on ? "on" : "off"} \${size}\` testId="held"
       for i in range(300) key=i:
@@ -125,6 +129,13 @@ const sources = {
     state: '  state units = "C" persist\n  action swap:\n    units = "F"\n',
     view: '      button "Swap" press=swap\n      link "Other" href="/other"\n      text units testId="units"\n      text top(nav).name testId="page"\n',
   }),
+  // Omit the separate first-paint script so the test sees only the page's listeners.
+  restored: app({
+    showWidth: false,
+    routes: '  other "/other"\n',
+    state: '  state units = "C" restore\n  action swap:\n    units = "F"\n  action out:\n    nav = reset(nav, "/")\n',
+    view: '      button "Swap" press=swap\n      button "Out" press=out\n      text units testId="units"\n      text top(nav).name testId="page"\n',
+  }),
   fenced: app({
     routes: '  closed "/closed"\n    when allowed else redirect home\n',
     state: '  state allowed = true persist\n  action out:\n    allowed = false\n    nav = reset(nav, "/")\n',
@@ -161,11 +172,13 @@ const sources = {
   }),
   // Each field only stores its value, so these pages take early edits and presses in order.
   ordered: ordered(),
-  mixed: ordered(`
+  mixed: ordered(`${draft}
       input type="checkbox" aria-label="Bold" checked=on change=turn
-      select aria-label="Size" value=size change=pick:
-        option "None" value=""
-        option "Large" value="l"`),
+${size}`),
+  discrete: ordered(size),
+  photo: ordered(`${draft}
+      image "https://pictures.test/a.png" alt="Picture" width=20 height=20 load=loaded`,
+    '  action loaded:\n    log = log + "load "\n'),
   pointer: app({
     state: '  action lifted(e: PointerEvent):\n    log = log + (e.isPrimary ? "first " : "other ")\n',
     view: '      text "Pad" testId="pad" pointerup=lifted\n',
@@ -308,6 +321,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       page.setDefaultTimeout(5000);
       page.on('pageerror', error => errors.push(error.message));
       await page.addInitScript(init);
+      if (site === 'pictured' || site === 'photo') await context.route('https://pictures.test/**', route => route.abort());
       const open = async (path = '/') => {
         await page.goto('about:blank');
         await page.goto(new URL(path, server.url).href, {waitUntil: parts ? 'commit' : 'load'});
@@ -417,11 +431,63 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     return has;
   };
 
+  // Exercise the popstate fallback even on browsers that have the Navigation API.
+  const fallback = `(${holdTasks})();Object.defineProperty(self, 'navigation', {value: undefined});`;
+  test(`${engine} the first window listener starts a paused page`, () => visit('restored', async page => {
+    expect(await started(page)).toBe(false);
+    const listeners = await page.evaluate(() => {
+      const types = ['popstate', 'storage', 'pageshow', 'hashchange', 'resize'];
+      const first = types.map(type => self.first.get(type));
+      return types.filter((_, i) => !first[i] || first[i] !== first[0]);
+    });
+    expect(listeners).toEqual([]);
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true})));
+    expect(await started(page)).toBe(true);
+  }, {init: `${fallback}
+    const add = self.addEventListener;
+    self.first = new Map();
+    self.addEventListener = (type, listener, options) => {
+      if (!first.has(type)) first.set(type, listener);
+      add(type, listener, options);
+    };`}), 60000);
+
+  test(`${engine} Back in a pause keeps the destination and the forward entry`, () => visit('routed', async page => {
+    expect(await started(page)).toBe(false);
+    const go = step => page.evaluate(step => new Promise(done => {
+      addEventListener('popstate', () => done(), {once: true});
+      history.go(step);
+    }), step);
+    await go(-1);
+    expect(await place(page)).toEqual(['/other', 'other']);
+    await go(1);
+    expect(await place(page)).toEqual(['/', 'home']);
+  }, {init: `${fallback}
+    if (location.protocol === 'http:') {
+      history.replaceState(null, '', '/other');
+      history.pushState(null, '', '/');
+    }`}), 60000);
+
   const inOtherTab = name => async (page, {context}) => {
     const other = await context.newPage();
     await other.goto(page.url());
     await button(other, name).click();
   };
+  test(`${engine} a choice after another tab resets a paused page survives reload`, () => visit('restored', async (page, tools) => {
+    expect(await started(page)).toBe(false);
+    await page.evaluate(() => {
+      self.resetSeen = new Promise(done => addEventListener('storage', e => {
+        if (e.key?.startsWith('exact:af:')) done();
+      }));
+    });
+    await inOtherTab('Out')(page, tools);
+    await page.evaluate(() => resetSeen);
+    expect(await started(page)).toBe(true);
+    await button(page, 'Swap').click();
+    expect(await text(page, 'units')).toBe('F');
+    await page.reload();
+    expect(await text(page, 'units')).toBe('F');
+  }), 60000);
+
   test(`${engine} a pause takes a state that another tab saves`,
     alike('routed', '/', inOtherTab('Swap'), page => text(page, 'units'), 'F'), 60000);
   test(`${engine} a pause takes a reset in another tab`,
@@ -436,20 +502,51 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       const key = /exact:af:[^']*/.exec(document.documentElement.innerHTML)[0], reset = {g: String(Date.now()), n: 'other tab', u: '/'};
       const channel = new BroadcastChannel(key), newValue = JSON.stringify(reset);
       for (const way of order) {
-        if (way === 'channel') channel.postMessage(reset);
-        else {
+        if (way === 'channel') {
+          // In this window the channel created last hears the message after the page does.
+          const last = new BroadcastChannel(key);
+          const received = new Promise(done => { last.onmessage = done; });
+          channel.postMessage(reset);
+          await received;
+          last.close();
+        } else {
           localStorage.setItem(key, newValue);
           dispatchEvent(new StorageEvent('storage', {key, newValue, storageArea: localStorage}));
         }
-        // A message arrives in a later task.
-        await new Promise(done => setTimeout(done, 50));
       }
       channel.close();
     }, order), async page => [...await place(page), await page.evaluate(() => left)], ['/', 'home', 1], {init: countLeft}), 60000);
 
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  test(`${engine} an image and the edit that ends a pause each run once`, () => visit('photo', async page => {
+    let release;
+    const ready = new Promise(done => { release = done; });
+    await page.route('https://pictures.test/**', async route => {
+      await ready;
+      await route.fulfill({contentType: 'image/png', body: png});
+    });
+    await page.reload({waitUntil: 'domcontentloaded'});
+    await resume(page);
+    release();
+    await page.waitForFunction(() => document.body._log?.some(([n]) => n.localName === 'img'));
+    expect(await started(page)).toBe(false);
+    const field = page.getByLabel('Draft');
+    await count(field);
+    await fill(field, 'Ada');
+    expect(await page.evaluate(() => '_ed' in document.body)).toBe(false);
+    await resume(page);
+    expect([await log(page), await text(page, 'held'), await page.evaluate(() => heard)]).toEqual(['load ', 'Ada off ', ['_input', 'change']]);
+  }), 60000);
+
+  test(`${engine} a discrete edit releases its event after startup`, () => visit('discrete', async page => {
+    expect(await started(page)).toBe(false);
+    await fill(page.getByLabel('Size'), 'l');
+    expect(await text(page, 'held')).toBe(' off l');
+    expect(await page.evaluate(() => '_ed' in document.body)).toBe(false);
+  }), 60000);
+
   test(`${engine} an image that settles in a pause tells its action once`, () => visit('pictured', async (page, {context}) => {
     const address = page.url();
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
     for (let before = 0; before < 3; before++) {
       let settle;
       const settled = new Promise(done => { settle = done; });
@@ -471,14 +568,13 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     }
   }), 60000);
 
-  test(`${engine} a pause takes the width of the first turn when it ends`, () => visit('large', async page => {
+  test(`${engine} a resize ends a pause with the new width and leaves the page visible`, () => visit('large', async page => {
+    expect(await started(page)).toBe(false);
     await page.setViewportSize({width: 500, height: 700});
-    await page.waitForFunction(() => innerWidth === 500);
-    for (let pause = 0; pause < 2; pause++) {
-      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-      expect(await page.evaluate(() => getComputedStyle(document.body).visibility)).toBe('visible');
-      await resume(page);
-    }
+    await page.waitForFunction(() => innerWidth === 500 && document.querySelector('button').onclick);
+    expect(await page.evaluate(() => getComputedStyle(document.body).visibility)).toBe('visible');
+    await resume(page);
+    expect(await waiting(page)).toBe(0);
     expect(await text(page, 'width')).toBe('500');
   }), 60000);
 

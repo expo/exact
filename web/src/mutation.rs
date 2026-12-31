@@ -1268,6 +1268,7 @@ mod stages;
 mod tail;
 #[path = "mutation_turn.rs"]
 mod turn;
+pub(crate) use boot::listen_before_start;
 pub(crate) use gates::{
     can_cycle_gates, guard_gates, guarded, keyed_gate, order_route_gates, repeat_page_gates,
     resource_gate, unread_router,

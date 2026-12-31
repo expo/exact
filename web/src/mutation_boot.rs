@@ -12,7 +12,7 @@ pub(super) struct Boot {
 /// The events that end a pause, besides those that the app's actions hear. An element's `focus`
 /// comes before its `focusin`. Firefox also sends `focus` to the document and the window as a page
 /// loads, which ends no pause. The address and the saved states can change from outside the page.
-const ENDS: [&str; 15] = [
+const ENDS: [&str; 18] = [
     "pointerdown",
     "mousedown",
     "touchstart",
@@ -28,20 +28,44 @@ const ENDS: [&str; 15] = [
     "popstate",
     "hashchange",
     "storage",
+    "resize",
+    "pageshow",
+    "pagehide",
 ];
 
-/// The end of a start that pauses in the document's own script, before it draws the view (`draw`)
-/// and again before its first turn. A page starts at once behind the first-paint guard, when the
-/// address, the history or a saved state asks for something else than the document shows, when a
-/// guard refuses it, or when a person has used it.
-///
-/// A pause stops no event. Capture on the window starts the page before the event reaches the
-/// document. A browser fill can send input and change with no key or press. As in a lazy script,
-/// `r._ed` keeps adoption from delivering that edit, and the start leaves the control the value
-/// that the event reports. The recorder of early choices hears an edit before the start does. A page
-/// pauses only while that log is empty, so the start clears it and the event delivers the edit.
+/// Install these first, including before the control and router listeners. At the window itself,
+/// capture alone need not put a listener first. Only a pause gives `bootStart` a body.
+pub(crate) fn listen_before_start(plan: &Plan, page: &mut Page) {
+    if !page.boot.paused {
+        return;
+    }
+    let mut ends = ENDS.map(|event| format!("'{event}'")).to_vec();
+    for event in crate::events::heard(plan) {
+        if !ENDS.contains(&event) {
+            ends.push(format!("'{event}'"));
+        }
+    }
+    let routed = page.boot.session_len != 0;
+    let listeners = format!(
+        concat!(
+            "let bootStart{travel};const bootEars=new AbortController(),bootEvent=e=>bootStart?.(e);",
+            "{{const options={{capture:true,signal:bootEars.signal}};",
+            "for(const type of [{ends}])addEventListener(type,bootEvent,options);{moves}}}",
+        ),
+        travel = pick(routed, ",bootTravel"),
+        ends = crate::resource::comma(ends),
+        // A script's `pushState` sends nothing to the window.
+        moves = pick(routed, "globalThis.navigation?.addEventListener('navigate',bootEvent,options);"),
+    );
+    page.shift_activation_view(listeners.len());
+    std::sync::Arc::make_mut(&mut page.activation)
+        .insert_str(crate::expr::SCRIPT_START.len(), &listeners);
+}
+
+/// A normal pageshow belongs to loading the document. Only a return from the history cache
+/// ends a pause. Let the first event reach the live page with the value the browser gave it.
+/// The early recorder may already have logged that edit alongside an image or another choice.
 fn paused(
-    plan: &Plan,
     (guards, routed): (bool, bool),
     hovers: bool,
     controls: &crate::control::Hooks,
@@ -56,41 +80,31 @@ fn paused(
     } else {
         ("try{", format!("}}finally{{{clear}{forget}}}"))
     };
-    let mut ends = ENDS.map(|event| format!("'{event}'")).to_vec();
-    for event in crate::events::heard(plan) {
-        if !ENDS.contains(&event) {
-            ends.push(format!("'{event}'"));
-        }
-    }
     format!(
         concat!(
             "if(coldMatch&&!document.hidden&&!document.querySelector('style[data-exact-viewport-pending]'){allowed}",
             "&&!r._log?.length&&!r._picks?.size&&!r.querySelector(':focus'){still}{clean}){{",
-            "r._viewportReveal?.();{late}let rows;const ears=new AbortController(),signal=ears.signal,",
-            "later=run=>globalThis.scheduler?.postTask?scheduler.postTask(run,{{priority:'background'}}):setTimeout(run),",
-            "start=e=>{{const n=e?.target;if(signal.aborted||e?.type==='focus'&&!n.localName)return;ears.abort();const value=n?.value,checked=n?.checked,edit=/^(input|change)$/.test(e?.type);",
-            "{mark}{open}activate(rows??({draw}));{close}",
-            "if((edit||e?.type==='click')&&n.checked!==checked)n.checked=checked;",
+            "r._viewportReveal?.();{late}let rows;const ",
+            "later=run=>globalThis.scheduler?.postTask?scheduler.postTask(run,{{priority:'background'}}):setTimeout(run);",
+            "bootStart=e=>{{const n=e?.target,t=e?.type;",
+            "if(t==='focus'&&!n.localName||t==='pageshow'&&!e.persisted)return;",
+            "bootStart=null;bootEars.abort();if(t==='pagehide'&&!e.persisted)return;",
+            "const value=n?.value,checked=n?.checked,edit=t==='input'||t==='change';",
+            "{remove}{mark}{travel}{open}activate(rows??({draw}));{close}",
+            "if((edit||t==='click')&&n.checked!==checked)n.checked=checked;",
             "if(edit&&n.value!==value)n.value=value;}};",
-            "{resets}for(const type of [{ends}])",
-            "addEventListener(type,start,{{capture:true,signal}});",
-            "addEventListener('pagehide',e=>e.persisted?start(e):ears.abort(),{{signal}});{moves}",
-            "later(()=>{{if(signal.aborted)return;rows={draw};later(start);}});",
-            "}}else activate({draw});",
+            "later(()=>{{if(!bootStart)return;rows={draw};later(bootEvent);}});",
+            "}}else{{bootEars.abort();activate({draw});}}",
         ),
         allowed = pick(guards, "&&!r._refused"),
         late = pick(!forget.is_empty(), "r._late=1;"),
         // Even without a recorder, adoption can find a draft left by a field that lost focus.
-        clean = pick(controls.activates_early(), "&&![...r.querySelectorAll('input:not([type=checkbox],[type=range]),textarea')].some(n=>n.value!==n.defaultValue)"),
-        // A script's `pushState` sends nothing to the window.
-        moves = pick(routed, "globalThis.navigation?.addEventListener('navigate',start,{capture:true,signal});"),
-        ends = crate::resource::comma(ends),
+        clean = pick(text, "&&![...r.querySelectorAll('input:not([type=checkbox],[type=range]),textarea')].some(n=>n.value!==n.defaultValue)"),
         open = open,
         close = close,
-        mark = choose(cold.edits(), "if(edit){r._ed=e;if(r._log)r._log.length=0;}", pick(text, "if(edit)r._ed=e;")),
-        // `routeFenceSync` takes a reset in another tab. It hears the channel, which is no event of
-        // the window, and `storage` before the start, whose listener on the window is younger.
-        resets = pick(guards, "turn.start=start;"),
+        remove = pick(cold.edits(), "if(edit){const i=r._log?.findLastIndex(([x])=>x===n);if(i>=0)r._log.splice(i,1);}"),
+        mark = pick(text, "if(edit)r._ed=e;"),
+        travel = pick(routed, "bootTravel=t==='popstate';"),
         still = pick(hovers, "&&!matchMedia('(any-hover:hover)').matches"),
         draw = draw,
     )
@@ -206,7 +220,8 @@ pub(super) fn activate(
         ));
     } else {
         if !boot_validation.is_empty() {
-            let _ = write!(js, "try{{{boot_validation}}}catch(error){{verdict='CommitRefused';turn.error=error;return;}}");
+            let stop = pick(cooperative && !data_module, "bootEars.abort();");
+            let _ = write!(js, "try{{{boot_validation}}}catch(error){{{stop}verdict='CommitRefused';turn.error=error;return;}}");
         }
         // Calls share definition keys in the markup until adoption stamps instance keys. So do rows.
         // Without adoption the first turn makes a row again and moves the elements after it, and
@@ -302,11 +317,16 @@ pub(super) fn activate(
                         || plan
                             .view_nodes()
                             .any(|(site, _)| crate::projection::styles::manual_tooltip(plan, site));
+                    if routed {
+                        // At popstate the address and history entry already belong to the destination.
+                        // Leave them to the traversal that runs just after the opening turn.
+                        head.before("stamp((changed", "if(published||!bootTravel)")?;
+                    }
                     if guards {
-                        head.after("if(ng<0||(!cleared&&ng<=cur))return;", "turn.start?.();")?;
+                        // BroadcastChannel messages do not reach the window.
+                        head.after("c.onmessage=e=>{", "bootEvent(e);")?;
                     }
                     js.push_str(&paused(
-                        plan,
                         (guards, routed),
                         hovers,
                         controls,
