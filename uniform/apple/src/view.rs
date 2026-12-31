@@ -194,7 +194,7 @@ fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
 /// What states change in a scene, in the order of the nodes. The host says of each node with a press of
 /// its own whether that shows, also where another control is pressed.
 fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
-    let (of, all) = in_scene(scene, |role| system.colour(role));
+    let (of, all) = in_scene(scene, |_, role| system.colour(role));
     let colours = Colours { of: &of, all };
     let ground = |node, own| colours.pair(node, Use::Ground, 0, own).unwrap_or(own);
     let mut looks = hovered(scene, colours);
@@ -727,7 +727,7 @@ impl View {
                 height + top + bottom,
             );
         }
-        let (of, all) = in_scene(&self.scene, |role| self.system.colour(role));
+        let (of, all) = in_scene(&self.scene, |_, role| self.system.colour(role));
         lower_rest(
             &read.display,
             &clippers,

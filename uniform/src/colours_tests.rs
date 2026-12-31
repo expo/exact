@@ -284,7 +284,7 @@ fn the_nearest_scheme_in_a_scene_wins() {
     };
     let ask = |scene: &Snapshot| {
         let role = |number| (number == 6).then_some([LIME, BLUE]);
-        let (of, all) = in_scene(scene, role);
+        let (of, all) = in_scene(scene, |_, number| role(number));
         let own = [1, 2, 3, 4].map(|node| of(node, Use::Ground, 0, [GREY, RED]).unwrap());
         assert_eq!(of(1, Use::Ink, 7, [0; 2]), None);
         (all, own, of(3, Use::Ink, 6, [0; 2]).unwrap())

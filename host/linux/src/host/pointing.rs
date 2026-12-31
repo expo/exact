@@ -90,6 +90,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     /// The pointer left the window.
     pub fn pointer_exit(&mut self) -> Result<(), String> {
+        #[cfg(feature = "pointer-events")]
+        self.mouse.exit();
         self.pointing.at = None;
         self.settle_hover()
     }

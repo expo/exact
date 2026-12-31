@@ -285,7 +285,7 @@ query-needs = ["queries", "dep:exact-secrets"]
 # The same over the desktop keyring.
 query-secrets = ["query-needs", "exact-secrets/linux-service"]
 # The files of the app for the live queries.
-query-files = ["queries", "exact-engine-carrier/files"]
+query-files = ["queries", "exact-engine-carrier/files", "exact-linux-api/saved-pictures", "dep:exact-fs"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]
 query-clock = ["wall-clock", "queries", "exact-linux-api/query-clock"]
 # Transitions, animations, transforms and gestures in the window with commands of an app with live

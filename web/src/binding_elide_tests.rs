@@ -248,6 +248,8 @@ component App:
         text (available ? product.name : "Sold")
         text (available ? "" : product.price)
         text (available ? product.price : label)
+        let status = badge(product.name == label)
+        text status
 "##,
     )
     .unwrap();
@@ -261,14 +263,20 @@ component App:
             .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(elides(&scope, false), [false; 10]);
+    assert_eq!(elides(&scope, false), [false; 11]);
     plan.facts.derive_cache.set(true);
-    assert_eq!(elides(&Scope::default(), false), [false; 10]);
-    assert_eq!(elides(&scope, true), [false; 10]);
+    assert_eq!(elides(&Scope::default(), false), [false; 11]);
+    assert_eq!(elides(&scope, true), [false; 11]);
     assert_eq!(
         elides(&scope, false),
-        [true, true, true, true, false, true, true, true, true, false]
+        [true, true, true, true, false, true, true, true, true, false, false]
     );
+    let mut row = Scope::at_arm(&plan, plan.derives.last().unwrap().owner);
+    row.flat = true;
+    row.enclosing_kept = Some("[s0,s1,items]".into());
+    let code = plan.bindings.iter().last().unwrap().expr;
+    assert!(elide_value_binding(&plan, code, &row, false).unwrap());
+    assert!(!elide_value_binding(&plan, code, &row, true).unwrap());
 }
 
 #[test]

@@ -71,6 +71,7 @@ read_plan_features() {
         has_key_routes:--has-key-routes \
         has_key_shortcuts:--has-key-shortcuts \
         has_keyboard_dismissal:--has-keyboard-dismissal \
+        has_animation_start:--has-animation-start \
         has_keyframes:--has-keyframes \
         has_layout_motion:--has-layout-motion \
         has_line_room:--has-line-room \

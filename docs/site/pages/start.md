@@ -71,7 +71,7 @@ For the web, [create an app](#create-an-app) now. For other platforms, follow th
 | [Web](../../@main/web/AUTHORING.md) | Any computer | Nothing more |
 | [iOS](platforms/ios.md) | A Mac with Apple silicon | Xcode and the Rust target `aarch64-apple-ios-sim` |
 | [macOS](platforms/macos.md) | A Mac with Apple silicon | Xcode |
-| [Android](platforms/android.md) | A Mac or Linux computer | JDK 17 or later, the Android SDK and NDK, Kotlin and the Rust target `aarch64-linux-android` |
+| [Android](platforms/android.md) | macOS, Linux or Windows (plain development APKs on Windows) | JDK 17 or later, the Android SDK and NDK, Kotlin and the Rust target `aarch64-linux-android` |
 | [Linux](platforms/linux.md) | Linux x86-64 | GTK 4.14 development files, and the Linux presenters from the clone |
 | [Windows](platforms/windows.md) | Windows x64 or Arm | The Visual Studio C++ build tools, and the Windows programs from the clone |
 | [Terminal](platforms/terminal.md) | A Mac or Linux computer | `exact-tui-build` and `exact-tui-stub` from the clone |
@@ -175,7 +175,7 @@ test "Hello greets the world":
   expect text "greeting" == "Hello world"
 ```
 
-In a second terminal, run these commands in the app's directory. They need no device, simulator or platform SDK. The last two commands require macOS or Linux.
+In a second terminal, run these commands in the app's directory. They need no device, simulator or platform SDK. Only `exact verify` requires macOS or Linux.
 
 ```sh
 exact check
@@ -203,7 +203,7 @@ In `app.contract`, change `Hello world` to `Hello Exact`. Check the new greeting
 | Web | `exact --static-web build . --out dist` | A static site in `dist`, ready to [serve and deploy](../../@main/web/AUTHORING.md#serve-and-deploy) |
 | iOS | `exact build ios --sdk simulator --host-pack ../ios-host-simulator` | An app bundle in `.exact/build/ios/simulator/`, after you [build the iOS host](platforms/ios.md#build-the-app) |
 | macOS | `exact build macos` | An app bundle in `.exact/build/macos/` |
-| Android | `exact build android`, with `--profile app-drop` for an APK to share | `.exact/build/android/app.apk`, to install with `adb install -r` |
+| Android | `exact build android` (add `--profile app-drop` on macOS or Linux for an APK to share) | `.exact/build/android/app.apk`, to install with `adb install -r` |
 | Linux | `exact build linux` | An executable in `target/exact-linux/build/`, and a Debian package with `--release` |
 | Windows | `exact build windows` | A folder with the app's program in `target/exact-windows/build/`, and a zip of it with `--release` |
 | Terminal | `exact tui build terminal.contract app.ts -o my-app` | One executable, after you [write the terminal view and data function](platforms/terminal.md#write-a-terminal-app) |
