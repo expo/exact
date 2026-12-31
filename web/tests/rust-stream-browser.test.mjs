@@ -108,6 +108,12 @@ test('Contract reads a stream of a module in Rust while its calls answer', async
     out.last = [await last.ended, await recent.ended, await read('total').ended];
     const other = implementation(), open = other.total({signal: signal()});
     out.fresh = (await open.next()).value;
+    // The page keeps two values for a script that reads slowly.
+    const slow = other.recent({first: 0}, {signal: signal()}), begun = slow.next();
+    for (let i = 0; i < 5; i++) await other.add({count: 1}, {signal: signal()});
+    await other.readers({}, {signal: signal()});
+    out.slow = [await begun, await slow.next(), await slow.next()].map(({value}) => value[0]);
+    await open.next();
     const waits = open.next().catch(error => error.message);
     other.destroy();
     out.destroyed = await waits;
@@ -118,7 +124,7 @@ test('Contract reads a stream of a module in Rust while its calls answer', async
     two: 2, cancelled: true, one: 1, kept: [1, 6, 6], left: 5, after: 1, ended: 'end',
     refused: 'no such row', infinite: 'invalid number in the result',
     panic: 'provider panicked', last: ['provider retired', 'provider retired', 'provider retired'],
-    fresh: 0, destroyed: 'provider retired',
+    fresh: 0, slow: [0, 3, 4], destroyed: 'provider retired',
   });
   await page.close();
 }, 120_000);
