@@ -15,6 +15,7 @@ struct Timespec {
 }
 
 extern "C" {
+    #[cfg_attr(all(test, not(target_os = "android")), link_name = "sound_test_clock")]
     fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
     fn AAudioStream_getPerformanceMode(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_getFramesPerBurst(stream: *mut AAudioStream) -> i32;
@@ -65,7 +66,8 @@ impl Output for Player {
                 .map(|(at, ms)| ms - now + (first - at) as f64 * 1000. / f64::from(sample_rate));
             let micros = delay
                 .filter(|ms| (0.0..2000.).contains(ms))
-                .map_or(-1, |ms| (ms * 1000.) as i32);
+                // Zero identifies a stream that already has low latency.
+                .map_or(-1, |ms| ((ms * 1000.) as i32).max(1));
             latency.store(micros, Ordering::Relaxed);
         }
         self.mixer.render(out, sample_rate, heard, now);

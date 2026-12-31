@@ -83,7 +83,7 @@ internal class SoundPlayer(private val context: Context) {
 
     fun pauseTrial() {
         trial?.resumed = false
-        handler.postAtFrontOfQueue { trial?.finish() }
+        handler.postAtFrontOfQueue { trial?.reset(restore = true) }
     }
 
     /** Runs on the owner. */
@@ -190,7 +190,23 @@ internal class SoundPlayer(private val context: Context) {
             }
         }
 
+        private var restorePending = false
+
+        fun reset(restore: Boolean = false) {
+            // A stop before the next poll closes the stream itself.
+            val pending = restore && (restorePending || deep != null)
+            finish(false)
+            restorePending = pending
+            count = 0
+            done = false
+        }
+
         fun sample() {
+            if (restorePending) {
+                restorePending = false
+                if (!SoundOutput.reopen(output)) end("cannot restore sound output")
+                return
+            }
             if (!resumed || done || (low != null && deep == null)) return
             val delay = SoundOutput.latency(output, deep == null)
             if (delay <= 0) {
@@ -213,6 +229,7 @@ internal class SoundPlayer(private val context: Context) {
         }
 
         fun finish(restore: Boolean = true) {
+            restorePending = false
             handler.removeCallbacks(second)
             val changed = deep != null
             deep?.release()
@@ -221,12 +238,6 @@ internal class SoundPlayer(private val context: Context) {
             low = null
             done = true
             if (restore && changed && !SoundOutput.reopen(output)) end("cannot restore sound output")
-        }
-
-        fun reset() {
-            finish(false)
-            count = 0
-            done = false
         }
     }
 
