@@ -175,7 +175,7 @@ function routePageLeave(){
 }
 /*}else{*//*}document-scroll*//*split-top{*/function routeScrollFinishList(pane){
   if(!scrollWait())return;
-  if(scrollOutside)routeScrollPreserved=pane;
+  if(scrollOutside)routeScrollPreserved=[pane];
   else /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/();
 }
 function routeScrollResize(publish){
@@ -190,14 +190,14 @@ function routeScrollers(/*split-top{*/skip/*capture-inert{*/,capture/*}else{*//*
   const pane=n=>CSS.escape(n.dataset.k),blocked='[hidden],[inert]:not([data-route-top=false]/*capture-inert{*/'+
     (capture?',[data-route-top=true] *':'')+'/*}else{*//*}capture-inert*/),[data-route-top=false]'+
     /*split-decl{*/(routeSplitPanes.length?routeSplitPanes:routeSplitShown&&routeSplitPane?[routeSplitPane]:[]).map(n=>':not([data-k='+pane(n)+'])').join('')/*}else{*/(routeSplitShown?':not([data-k='+pane(routeSplitPane)+'])':'')/*}split-decl*/+
-    (skip?.isConnected?', [data-k='+pane(skip)+']':'');
+    (skip??[]).map(n=>n.isConnected?', [data-k='+pane(n)+']':'').join('');
   /*}else{*/if(r.inert||r.hidden)return[];/*}split-top*/
   /*single-scroller{*/const n=r.querySelector(routeScrollQuery);return n?[n]:[];/*}else{*/
   /*svg-scroll{*/const nodes=/*}else{*/return /*}svg-scroll*/r.querySelectorAll(/*split-top{*/':is('+scrollers+'):not('+blocked+',:scope :is('+blocked+') *)'/*}else{*//*retained-scroll{*/':is('+scrollers+'):not([hidden],[inert],:scope :is([hidden],[inert]) *)'/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*/);
   /*svg-scroll{*/return Array.from(nodes).filter(node=>{for(;node!==r;node=node.parentElement)if(node instanceof SVGElement&&node.inert/*split-top{*/&&node.dataset.routeTop!=='false'/*}else{*//*}split-top*/)return false;return true;});/*}else{*//*}svg-scroll*/
   /*}single-scroller*/
 }
-function routeScrollRestore(restore/*scroll-task{*/,task/*}else{*//*}scroll-task*//*split-placement{*/,skip=routeScrollKeep/*}else{*//*}split-placement*/){/*startup{*/if(startupScroll!==undefined&&(!current().scroll||startupScroll))return;/*}else{*//*}startup*//*split-placement{*/routeScrollKeep=0;/*}else{*//*}split-placement*//*retained-scroll{*/const selection=routeScrollSelection;/*scroll-task{*//*}else{*/routeScrollSelection=undefined;/*}scroll-task*//*}else{*//*}retained-scroll*//*scroll-task{*/if(!task){/*}else{*//*}scroll-task*//*retained-scroll{*/routeScrollSelection=undefined;/*}else{*//*}retained-scroll*/routeScrollObserver.disconnect();if(!restore)routeScrollWaiting=null;/*native-pop{*/entry=historyEntry();/*}else{*//*}native-pop*//*scroll-task{*/}/*}else{*//*}scroll-task*/const epoch=/*scroll-task{*/task||/*}else{*//*}scroll-task*/++routeScrollEpoch,/*native-pop{*//*}else{*/key=/*scroll-task{*/task||/*}else{*//*}scroll-task*/historyEntry().key,/*}native-pop*/saved=restore&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().scroll,live=published;/*continuation{*/if(restore==='same'&&!saved){routeScrollWaiting=null;return;}/*}else{*//*}continuation*//*split-top{*//*split-placement{*/skip||=/*}else{*/const skip=/*}split-placement*/restore?(routeScrollWaiting===historyEntry().key?routeScrollPreserved:routeSplitRetained):routeSplitPane?.dataset.routeTop==='false'?routeSplitPane:undefined;/*}else{*//*}split-top*/
+function routeScrollRestore(restore/*scroll-task{*/,task/*}else{*//*}scroll-task*//*split-placement{*/,skip=routeScrollKeep/*}else{*//*}split-placement*/){/*startup{*/if(startupScroll!==undefined&&(!current().scroll||startupScroll))return;/*}else{*//*}startup*//*split-placement{*/routeScrollKeep=0;/*}else{*//*}split-placement*//*retained-scroll{*/const selection=routeScrollSelection;/*scroll-task{*//*}else{*/routeScrollSelection=undefined;/*}scroll-task*//*}else{*//*}retained-scroll*//*scroll-task{*/if(!task){/*}else{*//*}scroll-task*//*retained-scroll{*/routeScrollSelection=undefined;/*}else{*//*}retained-scroll*/routeScrollObserver.disconnect();if(!restore)routeScrollWaiting=null;/*native-pop{*/entry=historyEntry();/*}else{*//*}native-pop*//*scroll-task{*/}/*}else{*//*}scroll-task*/const epoch=/*scroll-task{*/task||/*}else{*//*}scroll-task*/++routeScrollEpoch,/*native-pop{*//*}else{*/key=/*scroll-task{*/task||/*}else{*//*}scroll-task*/historyEntry().key,/*}native-pop*/saved=restore&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().scroll,live=published;/*continuation{*/if(restore==='same'&&!saved){routeScrollWaiting=null;return;}/*}else{*//*}continuation*//*split-top{*//*split-placement{*//*}else{*/const /*}split-placement*/skip=restore?/*split-placement{*/skip||/*}else{*//*}split-placement*/(routeScrollWaiting===historyEntry().key?routeScrollPreserved:routeSplitRetained):[...r.querySelectorAll('[data-route-top=false]')/*split-placement{*/,...skip||[]/*}else{*//*}split-placement*/];/*}else{*//*}split-top*/
 /*scroll-peers{*/if(!restore||!scrollWait())movedPanes=undefined;
 /*}else{*//*}scroll-peers*//*scroll-task{*/let undo;
 function placeNow(apply){
@@ -522,7 +522,7 @@ pub(crate) fn scroll_session(
             "routeScrollRestore(/*continuation{*/sameVisit?'same':/*}else{*//*}continuation*/true);",
             if task {
                 // A first link installs the continuation before later panes can mount.
-                "if(moved/*native-pop{*/&&!target/*}else{*//*}native-pop*/&&traversing!==true){/*split-placement{*/routeScrollKeep=now.length<old.length/*tabs{*/&&!tabChanged/*}else{*//*}tabs*/&&old[0][0]===now[0][0]&&old[0][2]===now[0][2]&&/*split-decl{*/routeSplitShown/*}else{*/matchMedia(routeSplitMedia.media).matches/*}split-decl*/&&routeSplitRetained;/*}else{*//*}split-placement*/if(published&&r.isConnected/*split-placement{*/&&!routeScrollKeep/*}else{*//*split-top{*/&&!(routeSplitRetained&&now.length<old.length/*tabs{*/&&!tabChanged/*}else{*//*}tabs*/)/*}else{*//*}split-top*//*}split-placement*/){routeScrollRestore(false,true);}/*continuation{*//*}else{*/if(place)/*}continuation*/routeScrollRestore(!published&&!foreign);}"
+                "if(moved/*native-pop{*/&&!target/*}else{*//*}native-pop*/&&traversing!==true){/*split-placement{*/routeScrollKeep=now.length<old.length/*tabs{*/&&!tabChanged/*}else{*//*}tabs*/&&old[0][0]===now[0][0]&&old[0][2]===now[0][2]&&/*split-decl{*//*}else{*/matchMedia(routeSplitMedia.media).matches&&/*}split-decl*/routeSplitRetained?.[0]&&routeSplitRetained;/*}else{*//*}split-placement*/if(published&&r.isConnected/*split-placement{*/&&!routeScrollKeep/*}else{*//*split-top{*/&&!(routeSplitRetained?.[0]&&now.length<old.length/*tabs{*/&&!tabChanged/*}else{*//*}tabs*/)/*}else{*//*}split-top*//*}split-placement*/){routeScrollRestore(false,true);}/*continuation{*//*}else{*/if(place)/*}continuation*/routeScrollRestore(!published&&!foreign);}"
             } else {
                 "if(moved&&!traversing/*native-pop{*/&&!target/*}else{*//*}native-pop*//*continuation{*//*}else{*/&&place/*}continuation*/)routeScrollRestore(!published&&!foreign);"
             },
