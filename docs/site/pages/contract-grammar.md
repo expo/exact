@@ -2031,7 +2031,7 @@ Android sends them from a focused text field, or a `canvas` or `view` with `tabi
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. iOS on a [button, box, range or text](interactions.md#track-one-hold). Android: any element but a text field, an `iframe`, a native view and text inside other text. Windows: any element but a text field and text inside other text. [Linux](interactions.md#track-one-hold): as Android, and not inside a button or a link |
 | `pointercancel` | Any element | | `PointerEvent` | Web, macOS. iOS on a button, box, range or text. Android, Windows and Linux: as `pointerdown` |
-| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) or `PointerEvent` | All five, Windows. The web, iOS, macOS, Android and Linux accept `PointerEvent`. The web, iOS, macOS and Linux accept `HoverEvent`, including on text inside other text. Windows takes just the boolean and sends `hover` on text inside other text. On Android, the canvas sends `hover` only to handlers that take the pointer. A module’s native view can send the boolean alone. Android refuses the pointer on a text field, an `iframe`, a native view or a `text` inside another `text`. |
+| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) or `PointerEvent` | All six accept `PointerEvent`. The web, iOS, macOS, Linux and Windows accept `HoverEvent`, including on text inside other text. On Android, the canvas sends `hover` only to handlers that take the pointer. A module’s native view can send the boolean alone. Android refuses the pointer on a text field, an `iframe`, a native view or a `text` inside another `text`. |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. Every host except macOS needs a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web, iOS, macOS and Android need a matching `gesture`. macOS sends it from a button, a box, a text or an image. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"` on a container. |
@@ -2274,12 +2274,11 @@ component App
 
 Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. All three platforms leave the other fields empty.
 
-To choose what the links of a message do, use a `data:text/html` source with `sandbox=""` and call `preventDefault()` before any branch in the `navigate=` action. The message then stays visible on Android, iOS, macOS, Windows and Linux, and the action can open a link in the browser.
+To keep a message visible on Android, iOS, macOS, Windows and Linux, give its `iframe` a `navigate=` action. The frame blocks the load before the action runs. Use `e.destination` to decide which links to open in the browser.
 
 ```contract
 component App
   action follow(e: FrameNavigation)
-    preventDefault()
     if e.destination == "https://example.com/"
       openURL(e.destination)
   view
@@ -2290,9 +2289,9 @@ On Android, Windows and Linux, the message reports a pressed HTTP or HTTPS link 
 
 No external page loads in the frame, so there is no server redirect to report. Use `openURL` to leave the app or change `src` to show another message. On Android, a `navigate(id, url)` command fails with `NotSupportedError`.
 
-Android reads the decision before it shows the message, so it refuses a conditional veto, and a message without a veto follows its links. On Windows and Linux, a message with `navigate=` stays with or without `preventDefault()`, and its source can also be an HTML file of the app. Without `navigate=`, its links open in the browser on Linux and do nothing on Windows.
+**Android change.** A `data:text/html` document with `navigate=` now stays in place even if you omit `preventDefault()`. This also applies with `sandbox="allow-scripts"`. If you want Android to follow links as before, remove `navigate=`. If you keep a call to `preventDefault()`, put it before any branch. An HTTPS page still follows links. On Windows and Linux, a message with `navigate=` stays with or without `preventDefault()`, and its source can also be an HTML file of the app. Without `navigate=`, its links open in the browser on Linux and do nothing on Windows.
 
-On iOS, macOS, Windows and Linux, a chapter can run its own scripts and let the app open a link. Here **Turn** changes the page inside the frame. **Notes** opens the browser and leaves the chapter in place.
+On all five native hosts, a chapter can run its own scripts and let the app open a link. Here **Turn** changes the page inside the frame. **Notes** opens the browser and leaves the chapter in place.
 
 ```contract
 component App
@@ -2307,7 +2306,7 @@ A script that clicks a link by itself gets no report. It can use a person’s pr
 
 Use `sandbox="allow-scripts"` only with scripts you trust. On iOS it requires `navigate=`. On macOS, Windows and Linux you can use `message=` instead or together with `navigate=`.
 
-Android reports the links of a document with `sandbox="allow-scripts"` and follows them. `exact check android` refuses `preventDefault()` in the action of such a document, and every platform refuses it for a web page. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
+Every platform refuses `preventDefault()` in the navigation action of a web page. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 
 #### Give a tab its own storage
 
@@ -2634,7 +2633,7 @@ Three records have more fields. An app that reads none of them sends no more tha
 | `samples: PointerSample[]` | `PointerEvent` | [Points in time order](interactions.md#track-one-hold), each with `offsetX: number`, `offsetY: number` and `timeStamp: number` in milliseconds. All belong to the event's `pointerId`. | Web, iOS |
 | `movementX: number`, `movementY: number` | `PointerEvent` | The change in position in CSS pixels. On iOS each move and lift measures from the last point sent, starting at the press even without a `pointerdown` action. A press and a context menu give zero. On macOS, `pointerdown`, `contextmenu` and the first move over an element with no button down give zero on both axes. A drag starts at the press point even without a `pointerdown` action. Each later move and release measures from the last point delivered. A native slider measures from its last drag action even without a `pointermove` handler. With no button down, an element gets no `pointermove` after the pointer leaves it. On Linux, a press and the first move over an element give zero, and each later event measures from the last one. | Web, macOS, iOS, Linux |
 
-On the web, iOS, macOS, Android and Linux, write `action over(inside: bool, e: PointerEvent)` for
+On the web, iOS, macOS, Android, Linux and Windows, write `action over(inside: bool, e: PointerEvent)` for
 `hover=over` to read the pointer on entry and exit. For example, `e.shiftKey`
 tells whether Shift is down. On the web, iOS, macOS and Linux, `e.target` names
 the element entered or left or its nearest ancestor with an ID. On those
@@ -2655,6 +2654,10 @@ A finger on the screen does not hover. To identify the element, bind its name
 in the handler, as in `hover=over("pad")`. Android does not send `target`,
 contact size, movement or lock keys on a pointer event.
 For a word inside a paragraph, put the handler on the outer `text`.
+
+On Windows, `pointerType` on `hover` is `"mouse"`. Leaving the window gives
+the last position inside it. To identify the element, bind its name in
+the handler, as in `hover=over("pad")`.
 
 On Linux, `pointerType` on `hover` is always `"mouse"`. While a mouse button is
 held, `hover` waits for its release, and an element that the pointer only passed

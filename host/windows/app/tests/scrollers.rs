@@ -273,6 +273,122 @@ fn a_strip_keeps_its_place_and_its_focused_card() {
     assert_eq!(display.host.focus(), Some(node));
 }
 
+/// The mounted cards in view as their number and their distances from the edge where the strip starts.
+fn from_start(display: &Display<Standard>, leftward: bool) -> Vec<(i32, i32, i32)> {
+    let shown = display.host.presented().unwrap();
+    let nodes = &display.host.view().companion.nodes;
+    let mut mounted = 0;
+    let mut cards = Vec::new();
+    for (&node, m) in nodes {
+        let number = m.test_id.as_deref().and_then(|id| id.strip_prefix("card-"));
+        let Some(number) = number.and_then(|n| n.parse::<i32>().ok()) else {
+            continue;
+        };
+        mounted += 1;
+        if let Some(c) = shown.controls.iter().find(|c| c.node == node) {
+            let (left, right) = (c.rect.x, c.rect.x + c.rect.w);
+            if left < PORT && right > 0 {
+                let place = if leftward { PORT - right } else { left };
+                cards.push((number, place, c.rect.w));
+            }
+        }
+    }
+    assert!(mounted < 30, "{mounted} cards are mounted");
+    cards.sort_unstable();
+    cards
+}
+
+#[test]
+fn a_strip_from_the_right_mirrors_one_from_the_left() {
+    let run = |mut leftward: bool| {
+        // The start edge keeps 20 points clear and the end edge 6, and a card 5 and 3 more.
+        let (start, end) = if leftward {
+            ("right", "left")
+        } else {
+            ("left", "right")
+        };
+        let source = STRIP
+            .replace("width=390:", "width=390 direction=(leftward ? \"rtl\" : \"ltr\"):")
+            .replace(
+                "  action add:",
+                &format!(
+                    r#"  state leftward = {leftward}
+  action turn:
+    leftward = !leftward
+  action seek:
+    scrollIntoView("shelf", 700, inline="start")
+  action last:
+    scrollIntoView("shelf", 700, inline="end")
+  action center:
+    scrollIntoView("shelf", 700, inline="center")
+  action mark:
+    scrollIntoView("mark-701", inline="start")
+  action add:"#
+                ),
+            )
+            .replace(
+                "      list id",
+                r#"        button "Turn" press=turn testId="turn"
+        button "Seek" press=seek testId="seek"
+        button "Last" press=last testId="last"
+        button "Center" press=center testId="center"
+        button "Mark" press=mark testId="mark"
+      list id"#,
+            )
+            .replace(
+                "overflow-x=",
+                &format!("scroll-padding-{start}=20 scroll-padding-{end}=6 overflow-x="),
+            )
+            .replace(
+                "flex-shrink=0:\n",
+                &format!("flex-shrink=0 scroll-margin-{start}=5 scroll-margin-{end}=3:\n            view id=`mark-${{i - before}}` align-self=\"flex-start\" width=30 height=10\n"),
+            );
+        let mut display = open(&source);
+        let sign = if leftward { -1. } else { 1. };
+        let mut seen = vec![from_start(&display, leftward)];
+        for by in [60_000., -48., -48., -700., 1e6, -900.] {
+            send(&mut display, Input::Pan(200, 100, by * sign));
+            seen.push(from_start(&display, leftward));
+        }
+        assert!(seen[5].last().unwrap().0 == 999, "{:?}", seen[5]);
+        let (on, back) = match leftward {
+            true => ("ArrowLeft", "ArrowRight"),
+            false => ("ArrowRight", "ArrowLeft"),
+        };
+        let mut at = |display: &mut Display<Standard>, step: &str, leftward| {
+            match step {
+                "on" => stroke(display, on, false),
+                "back" => stroke(display, back, false),
+                step => click(display, step),
+            }
+            seen.push(from_start(display, leftward));
+            seen.last().unwrap().clone()
+        };
+        // The arrows scroll the strip until a button has the focus.
+        for step in ["on", "on", "back"] {
+            let before = from_start(&display, leftward);
+            assert_ne!(at(&mut display, step, leftward), before);
+        }
+        let place = |cards: &[(i32, i32, i32)]| cards.iter().find(|c| c.0 == 700).unwrap().1;
+        assert_eq!(place(&at(&mut display, "seek", leftward)), 20);
+        assert_eq!(place(&at(&mut display, "last", leftward)), PORT - 6 - 100);
+        at(&mut display, "center", leftward);
+        at(&mut display, "mark", leftward);
+        at(&mut display, "seek", leftward);
+        for step in ["add", "widen"] {
+            at(&mut display, step, leftward);
+        }
+        // A change of direction keeps the first visible card where it is from the start edge.
+        for _ in 0..2 {
+            let before = from_start(&display, leftward)[0];
+            leftward = !leftward;
+            assert_eq!(at(&mut display, "turn", leftward)[0], before);
+        }
+        seen
+    };
+    assert_eq!(run(true), run(false));
+}
+
 #[test]
 fn a_new_row_in_front_moves_nothing_that_is_being_read() {
     let down = "height=300 estimated-item-height=100";

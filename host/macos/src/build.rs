@@ -485,9 +485,56 @@ pub fn build_with_notary_defaults(
     )
 }
 
+/// Compare the generated parser arms with the shipped plan. An update that
+/// needs only the general length reader can use the bootstrap alone.
+fn check_update_styles(
+    installed: &std::collections::BTreeSet<String>,
+    bootstrap: &Path,
+    plan: &Plan,
+) -> Result<(), String> {
+    use exact_core_plan::AdmissionSite;
+    use sha2::{Digest, Sha256};
+
+    let (links, host) = contract::target_links("macos", plan);
+    links.admit_update::<true, { u32::MAX }>(host, plan)?;
+    let lengths = installed.contains("host.macos.v1.core.any_expression");
+    let mut required = std::collections::BTreeMap::new();
+    exact_core_link::each_appkit_style(plan, lengths, &mut |id, key| {
+        required.entry(key.to_owned()).or_insert(id);
+    })?;
+    if required.is_empty() {
+        return Ok(());
+    }
+    let own = fs::read(bootstrap.with_file_name("plan.bin")).map_err(|e| {
+        format!("Cannot check Mac styles ({e}). Supply the shipped .app or keep plan.bin beside delivery.json.")
+    })?;
+    let digest = format!("host.macos.v1.plan:{:x}", Sha256::digest(&own));
+    if !installed.contains(&digest) {
+        return Err("Use plan.bin and delivery.json from the same shipped Mac app.".into());
+    }
+    exact_core_link::each_appkit_style(
+        &crate::bundle_plan::decode(&own)?,
+        false,
+        &mut |_, key| {
+            required.remove(key);
+        },
+    )?;
+    if let Some(id) = required.values().min() {
+        let location = AdmissionSite::Binding(*id)
+            .style_location(plan)
+            .unwrap_or_else(|| format!("binding {}", id.0));
+        return Err(format!("The installed Mac app cannot read {location}. Keep the shipped value or ship a new executable."));
+    }
+    Ok(())
+}
+
 /// A push needs the release's resources, even for an app with a signed helper or App Group.
 /// Keep the unsigned bundle private and discard it after reading the update.
-pub fn update_candidate(app: &Path) -> Result<(tempfile::TempDir, PathBuf), BuildError> {
+pub fn update_candidate(
+    app: &Path,
+    bootstrap: &Path,
+    installed: &std::collections::BTreeSet<String>,
+) -> Result<(tempfile::TempDir, PathBuf), BuildError> {
     reject_if!(!cfg!(target_os = "macos") =>
         "build the update on macOS with the Xcode macOS SDK");
     let app = resolve(app)?;
@@ -500,6 +547,7 @@ pub fn update_candidate(app: &Path) -> Result<(tempfile::TempDir, PathBuf), Buil
     };
     let config = configured(&app, &options)?;
     let compiled = compile_presented_app(&app, None, true)?;
+    check_update_styles(installed, bootstrap, &compiled.plan)?;
     let mut release = ReleaseOptions {
         shares_caches: true,
         ..Default::default()
@@ -524,6 +572,7 @@ enum Product {
 }
 
 fn finish_session(selected: &mut SelectedPlan, worlds: bool, updates: bool) {
+    selected.archive_plan.mac_updates = updates;
     selected.worlds = worlds;
     selected.archive_plan.worlds = worlds;
     selected.no_std = selected.archive_plan.uses_no_std();
