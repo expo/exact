@@ -35,6 +35,7 @@ final class ImageLoader {
     var task: URLSessionDataTask?, cancelled = false, trackedPriority: ImagePriority = .visible
     var demands: [UUID: Demand] = [:], decodeJobId: UUID?
     var data: Data?, statusError: Error?, response: HTTPURLResponse?, decoding = false
+    var redirected = false
     var fromDisk = false, cancellationPosted = false
     var revalidating: ImageDiskCache.CachedEntry?
     var retryCount = 0
@@ -281,8 +282,9 @@ final class ImageLoader {
     let key = self.key(url, first)
     let statusError = flight.statusError
     let priority = first.priority
-    let store = !flight.fromDisk && !flight.noStore && statusError == nil
     let response = flight.response
+    // The first address can lead to another picture next time (LLP 1240.003 D1).
+    let store = !flight.fromDisk && !flight.noStore && !flight.redirected && statusError == nil
     let work = {
       // The uniform renderer's picture keeps its encoded bytes, so it is made of the stored ones.
       let keeps = store && first.pixels == ImagePixels.whole
@@ -313,10 +315,12 @@ final class ImageLoader {
           #endif
           if case .success(let loaded) = accepted {
             self.failureBackoff.clear(url)
+            // A redirected picture leaves the old disk entry in place.
+            if flight.redirected { self.delivered?.remove(url as NSURL) }
             // LLP 1240.003 D2: only an image that a visible view asked for counts as delivered.
             if !flight.noStore, !tickets.isEmpty || !flight.diskOnly {
               self.remember(loaded, key)
-              if statusError == nil, (self.delivered?.count ?? 0) < 1024 {
+              if !flight.redirected, statusError == nil, (self.delivered?.count ?? 0) < 1024 {
                 self.rememberDelivery(url)
               }
             }

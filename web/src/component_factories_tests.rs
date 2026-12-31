@@ -1497,3 +1497,72 @@ assert.deepEqual(feeds.map(feed => walk(feed)[0]), ['0 1', ...Array(8).fill('0 -
 "#,
     );
 }
+
+/// Each call of a shared feed opens with the rows that its own height shows.
+#[test]
+fn feeds_with_a_height_from_the_call_share_one_factory() {
+    let page = |size: &str, heights: &[&str]| {
+        let calls = heights.iter().map(|h| format!("      Feed(h={h})\n"));
+        let source = format!(
+            r#"style fill:
+  flex=1
+  min-height=0
+component App:
+  state wide = false
+  action widen:
+    wide = !wide
+  view:
+    column height=600:
+      button "Widen" press=widen
+{}component Feed(h: {}):
+  view:
+    list listStyle="none" virtualized=true {size} estimated-item-height=44:
+      for item in range(100) key=item:
+        text `row ${{item}}` height=44
+"#,
+            calls.collect::<String>(),
+            if heights[0].starts_with(['"', '(']) {
+                "string"
+            } else {
+                "number"
+            },
+        );
+        let shared = super::tests::component_page(CALLS, &source);
+        let copied = super::tests::component_page(CALLS, &apart(&source, "Feed"));
+        assert_eq!(shared.matches("..._c0(").count(), heights.len(), "{source}");
+        assert!(!copied.contains("function _c"), "{source}");
+        let rows = |page: &str| page.matches("data-window-item=").count();
+        assert_eq!(rows(&shared), rows(&copied), "{source}");
+        assert!(
+            shared.len() < copied.len(),
+            "{} {}",
+            shared.len(),
+            copied.len()
+        );
+        shared
+    };
+    page("height=h", &["88", "132", "440", "88"]);
+    page("height=\"100%\"", &["88"; 4]);
+    page("flex=1 min-height=0", &["88"; 4]);
+    page("class=fill", &["88"; 4]);
+    for size in ["height=h", "height=h max-height=\"none\""] {
+        page(size, &["\"\"", "\"unset\"", "\"88px\"", "\"\""]);
+    }
+    page(
+        "height=(h == \"88px\" ? \"90px\" : h)",
+        &["\"88px\"", "\"132px\"", "\"40vh\"", "\"88px\""],
+    );
+    let shared = page(
+        "height=h",
+        &[
+            "\"88px\"",
+            "\"25%\"",
+            "(wide ? \"132px\" : \"40vh\")",
+            "\"88px\"",
+        ],
+    );
+    // A page writes only the heights that some call can pass.
+    for css in ["height:88px", "height:25%", "height:132px", "height:40vh"] {
+        assert!(shared.contains(css), "{css}");
+    }
+}

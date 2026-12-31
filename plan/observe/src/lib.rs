@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
+mod persist;
+pub use persist::{check_persisted_change, check_persisted_pair};
 mod widgets;
 pub use widgets::{placed_answer, restore_choices, save_widget_value};
 
@@ -77,8 +79,7 @@ pub fn encode(v: &Value, out: &mut String) {
 }
 
 /// The names and types of the fields in every record that `ty` holds, as text, or `None`
-/// when it holds none. A record is kept as its fields in order, so a value is read back
-/// only under the shape it was kept under.
+/// when it holds none. The shape supplies field names for positional saved values.
 pub fn record_shape(plan: &Plan, ty: TypesId) -> Option<String> {
     fn write(plan: &Plan, ty: TypesId, out: &mut String) {
         let row = plan.type_(ty);
@@ -121,10 +122,20 @@ pub fn windows_bytes(plan: &Plan, ty: TypesId, value: &Value) -> Vec<u8> {
     writer.into_vec()
 }
 
-/// The engine checks the decoded value against the slot's current type.
+/// Read the saved binary value under the slot's current type.
 pub fn restore_windows(plan: &Plan, ty: TypesId, bytes: &[u8]) -> Option<Value> {
-    let body = bytes.strip_prefix(windows_shape(plan, ty).as_bytes())?;
-    Value::from_bytes(body).ok()
+    let value = if let Some(body) = bytes.strip_prefix(windows_shape(plan, ty).as_bytes()) {
+        Value::from_bytes(body).ok()?
+    } else {
+        let end = bytes.iter().position(|b| *b == b'\n')?;
+        let shape = persist::Shape::parse(std::str::from_utf8(&bytes[..end]).ok()?)?;
+        let value = Value::from_bytes(&bytes[end + 1..]).ok()?;
+        if !shape.holds(&value) || !shape.reads(plan, ty) {
+            return None;
+        }
+        shape.convert(plan, ty, &value)?
+    };
+    value.conforms(plan, ty).then_some(value)
 }
 
 /// What comes before a kept value that holds a record. A `]` ends it.
@@ -158,11 +169,41 @@ pub fn not_saved(name: &str) -> String {
 }
 
 fn restore_inner(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
-    let text = match shape_prefix(plan, ty) {
-        Some(prefix) => text.strip_prefix(prefix.as_bytes())?.strip_suffix(b"]")?,
-        None => text,
+    let Some(prefix) = shape_prefix(plan, ty) else {
+        return decode(plan, ty, text).filter(|value| value.conforms(plan, ty));
     };
-    decode(plan, ty, text).filter(|value| value.conforms(plan, ty))
+    if let Some(body) = text
+        .strip_prefix(prefix.as_bytes())
+        .and_then(|t| t.strip_suffix(b"]"))
+    {
+        return decode(plan, ty, body).filter(|value| value.conforms(plan, ty));
+    }
+    let mut reader = Reader {
+        b: text,
+        at: 0,
+        observed: None,
+    };
+    if !reader.eat("[") {
+        return None;
+    }
+    let shape = persist::Shape::parse(&reader.string()?)?;
+    if !reader.eat(",") {
+        return None;
+    }
+    let value = shape.decode(&mut reader)?;
+    if !reader.eat("]") {
+        return None;
+    }
+    reader.space();
+    if reader.at != text.len() {
+        return None;
+    }
+    if !shape.holds(&value) || !shape.reads(plan, ty) {
+        return None;
+    }
+    shape
+        .convert(plan, ty, &value)
+        .filter(|value| value.conforms(plan, ty))
 }
 
 /// The value in kept text: `None` when any part of it no longer fits `ty`.
@@ -234,7 +275,16 @@ pub fn snapshot_slot(plan: &Plan) -> Result<SlotsId, String> {
 /// [`save_entries`] or [`save_entries_unbounded`] wrote. Those of another version of the app can have another shape.
 pub fn restore_snapshot(plan: &Plan, text: &[u8]) -> Result<(SlotsId, Value), String> {
     let id = snapshot_slot(plan)?;
-    let value = restore_inner(plan, plan.slot(id).ty, text);
+    let ty = plan.slot(id).ty;
+    let body = match shape_prefix(plan, ty) {
+        Some(prefix) => text
+            .strip_prefix(prefix.as_bytes())
+            .and_then(|t| t.strip_suffix(b"]")),
+        None => Some(text),
+    };
+    let value = body
+        .and_then(|body| decode(plan, ty, body))
+        .filter(|v| v.conforms(plan, ty));
     Ok((id, value.ok_or("the saved props have another shape")?))
 }
 
@@ -562,3 +612,7 @@ mod tests {
         assert_eq!(a.len(), 64);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/native.rs"]
+mod persist_tests;

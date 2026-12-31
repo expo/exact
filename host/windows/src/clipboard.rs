@@ -129,6 +129,33 @@ pub fn paste(hwnd: HWND, multiline: bool) -> Result<Option<String>> {
     Ok((!text.is_empty()).then_some(text))
 }
 
+/// Everything that a field's `paste` can report, read while no other app can copy.
+#[cfg(feature = "forms")]
+pub fn copied(hwnd: HWND, html: bool) -> Result<Option<crate::field::Copied>> {
+    unsafe {
+        let _clipboard = Clipboard::open(hwnd)?;
+        if !has_text() {
+            return Ok(None);
+        }
+        let text = decode(HGLOBAL(GetClipboardData(TEXT)?.0), true, MAX_UNITS)?;
+        let html = if html { formatted() } else { None };
+        Ok(Some(crate::field::Copied { text, html }))
+    }
+}
+
+/// The clipboard must be open.
+#[cfg(feature = "forms")]
+unsafe fn formatted() -> Option<String> {
+    let format = RegisterClipboardFormatW(windows::core::w!("HTML Format"));
+    let block = HGLOBAL(GetClipboardData(format).ok()?.0);
+    let size = GlobalSize(block);
+    let fragment = locked(block, |data| {
+        let bytes = std::slice::from_raw_parts(data.cast::<u8>(), size);
+        Ok(data::html_fragment(bytes).map(str::to_owned))
+    });
+    fragment.ok().flatten()
+}
+
 #[cfg(feature = "clipboard-paste")]
 unsafe fn decode(block: HGLOBAL, multiline: bool, units: usize) -> Result<String> {
     // GlobalSize includes any padding beyond the text terminator.

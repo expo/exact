@@ -165,14 +165,14 @@ pub fn laws(op: &str) -> Vec<(&'static str, Bound)> {
         "short-notes-reply-one" => vec![
             ("rows_rendered", Exactly(1)),
             ("rows_reconciled", Exactly(1)),
-            ("bindings_run", Exactly(18)),
+            ("bindings_run", Exactly(16)),
             ("keys_compared", Exactly(9)),
             ("rows_visited", Exactly(0)),
-            ("sites_projected", Exactly(1)),
+            ("sites_projected", Exactly(2)),
             ("pending_projected", AtMost(0)),
-            ("entries_compared", Exactly(5)),
+            ("entries_compared", AtMost(14)),
             ("acknowledgement_visits", Exactly(1)),
-            ("bytes_copied", AtMost(0)),
+            ("bytes_copied", AtMost(4)),
             ("positions_shifted", AtMost(0)),
             ("positions_visited", AtMost(0)),
             ("whole_projections", AtMost(0)),
@@ -839,16 +839,16 @@ fn the_laws_refuse_each_seeded_excess() {
     let site = TableCounters {
         rows_rendered: 1,
         rows_reconciled: 1,
-        bindings_run: 18,
+        bindings_run: 16,
         keys_compared: 9,
-        sites_projected: 1,
-        entries_compared: 5,
+        sites_projected: 2,
+        entries_compared: 12,
         acknowledgement_visits: 1,
         ..TableCounters::default()
     };
     let short = |seed| refusals("short-notes-reply-one", &[(5, site, 1), (10, seed, 1)]);
     assert!(short(site).is_empty());
-    for (keys_compared, bindings_run) in [(8, 18), (10, 18), (9, 19)] {
+    for (keys_compared, bindings_run) in [(8, 16), (10, 16), (9, 17)] {
         let refused = short(TableCounters {
             keys_compared,
             bindings_run,

@@ -331,7 +331,7 @@ pub(super) fn link_and_finalize(
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.box_transforms, "a box transform list", "BoxList.swift and ListHit.swift" => ["boxListMatrix", "boxPoint"];
-        hooks.box_tilts, "a Y turn in a transform list", "BoxTilt.swift" => ["collapsedProjection"];
+        hooks.box_tilts, "a tilt in a transform list", "BoxTilt.swift" => ["collapsedProjection"];
         hooks.list_transitions, "a transition of a transform list", "ListTransition.swift" => ["transitionList", "ListPath"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
         ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];

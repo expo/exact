@@ -153,7 +153,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             generation,
             corner,
             at,
-            modifiers: keys.bits(),
+            modifiers: keys.pointer_bits(),
             drag: Drag::None,
         });
         self.point_at(
@@ -161,7 +161,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             corner,
             EventKind::Pointerdown,
             at,
-            keys.bits(),
+            keys.pointer_bits(),
             true,
             Motion::default(),
         )
@@ -179,7 +179,10 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.move_over(
             (x, y),
             exact_engine_api::Crossing {
-                at: keys.release([at.0, at.1], None, 1),
+                at: exact_engine_api::MouseRelease {
+                    modifiers: keys.pointer_bits(),
+                    ..keys.release([at.0, at.1], None, 1)
+                },
                 buttons: button.buttons(),
             },
         )?;
@@ -257,7 +260,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             corner,
             EventKind::Pointermove,
             at,
-            keys.bits(),
+            keys.pointer_bits(),
             false,
             motion,
         )
@@ -324,7 +327,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             Some(f.corner(Target::Pointer(at), target.rect))
         });
         c.corner = painted.unwrap_or(c.corner);
-        (c.at, c.modifiers) = (at, keys.bits());
+        (c.at, c.modifiers) = (at, keys.pointer_bits());
     }
 
     fn lives(&self, c: &Hold) -> bool {

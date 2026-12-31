@@ -99,6 +99,7 @@ pub struct Node {
     pub text_flags: u8,
     pub text_align: u8,
     pub font_size: f32,
+    pub hint_size: u32,
     pub letter_spacing: f32,
     pub language: String,
     /// The colours of the underline and of the line through a text.
@@ -621,6 +622,7 @@ impl Mirror {
                 node.range = None;
                 node.field_dark = false;
                 node.markdown = false;
+                node.hint_size = 0;
                 node.caret_color = None;
                 node.field_hints = match has_hints {
                     0 | 4 => None,
@@ -628,6 +630,7 @@ impl Mirror {
                         let traits = r.u32();
                         let hints = exact_android::fields::unpack_traits(traits, r.u32());
                         node.field_dark = traits & (1 << 21) != 0;
+                        node.hint_size = traits >> 25;
                         node.markdown = traits & (1 << 24) != 0;
                         node.caret_color = (traits & CARET_COLOURED_BIT != 0).then(|| r.u32());
                         Some(hints)

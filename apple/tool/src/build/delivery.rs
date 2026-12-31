@@ -539,6 +539,11 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
+    if !plan.declared_defaults().is_empty()
+        && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
+    {
+        return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
+    }
     if needs.contains(CONFIRM_LEAVE) && !listed.contains(CONFIRM_LEAVE) {
         return Err(format!(
             "The update uses `-exact-confirm-leave`. Ship a binary with the departure prompt. {COPY}"

@@ -19,6 +19,7 @@ const START: &str = "Remove `-exact-video-start` from the video. On Linux it cho
 /// What the admission calls a video that asks for the system's controls.
 pub const CONTROLS: &str = "value.prop.controls";
 pub const CONTROLS_REPAIR: &str = "Linux draws no playback controls. Remove `controls` from the video, or set it to the literal `false`, and put the actions on buttons.";
+const CUTS: &str = "Use a local video file with `-exact-video-cuts`. Linux joins the cuts of a file of the app, and not of an address or of data.";
 const EVENT: &str = "Put this handler on a `video`.";
 
 fn node(plan: &Plan, node: &NodesRow) -> bool {
@@ -143,8 +144,12 @@ fn check(plan: &Plan, window: Result<(), &str>) -> Result<(), Refusals> {
         if node(plan, &row) {
             let plays = window.and_then(|()| {
                 let sources = sources(plan, &row)?;
-                let mut bindings = row.bindings.iter().map(|id| plan.binding(id));
-                let best = bindings.any(|b| b.is_prop(PropId::VideoStart));
+                let bound = |prop| row.bindings.iter().any(|id| plan.binding(id).is_prop(prop));
+                let (best, cuts) = (bound(PropId::VideoStart), bound(PropId::VideoCuts));
+                let local = |all: &BTreeSet<String>| !all.iter().any(|source| read_url(source));
+                if cuts && !sources.as_ref().is_some_and(local) {
+                    return Err(CUTS);
+                }
                 let streams = sources.is_none_or(|all| all.iter().any(|source| stream(source)));
                 match best && !streams {
                     true => Err(START),
@@ -190,6 +195,7 @@ pub(super) fn takes(plan: &Plan, row: &NodesRow, binding: &BindingsRow) -> bool 
         EndTime,
         Playsinline,
         VideoStart,
+        VideoCuts,
         Controls,
         Poster,
         PlaybackRate,

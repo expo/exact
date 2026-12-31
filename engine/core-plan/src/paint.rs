@@ -79,7 +79,11 @@ pub struct BoxList {
 pub enum BoxMatrix {
     Affine([u32; 6]),
     /// Degrees and reciprocal camera distance, both stored as float bits.
-    Tilt(u32, u32),
+    Tilt {
+        about_x: bool,
+        degrees: u32,
+        inverse: u32,
+    },
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -95,6 +99,13 @@ pub fn rotates(b: &BindingsRow) -> bool {
 /// millisecond, and refuses a time past 2^53, where an `f64` no longer counts each one.
 pub fn session_ms(at: f64) -> Option<u32> {
     (at.abs() <= 9_007_199_254_740_992.).then(|| (at + 0.5_f64.copysign(at)) as i64 as u32)
+}
+
+/// The milliseconds from `start`, a [`session_ms`], to `now` on the session clock. Below zero
+/// before the start.
+pub fn since_start(now: f64, start: u32) -> f64 {
+    let whole = now as i64;
+    f64::from((whole as u32).wrapping_sub(start) as i32) + (now - whole as f64)
 }
 
 pub fn symbol_level(value: f32) -> u32 {
@@ -169,7 +180,7 @@ impl PaintInputs<'_> {
     pub fn matrix(&self) -> Option<[f32; 6]> {
         self.transform_list.and_then(|list| match list.matrix {
             BoxMatrix::Affine(m) => Some(m.map(f32::from_bits)),
-            BoxMatrix::Tilt(..) => None,
+            BoxMatrix::Tilt { .. } => None,
         })
     }
 

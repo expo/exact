@@ -181,27 +181,10 @@ impl Resident {
             "open ios: invalid app.id; repair ASCII labels in app.json".into());
         let entry = app.join("app.contract");
         let target = name.map_or(origin::Target::Resident, origin::Target::Preview);
-        let (plan, map) = origin::compile(&entry, target, |errors| {
-            let findings = errors
-                .into_iter()
-                .map(|error| {
-                    let mut finding = crate::failure::check_failed(
-                        format!("[{}] {}", error.id, error.message),
-                        &["exact", "check", "ios"],
-                    );
-                    let file = error.file.as_deref().unwrap_or(&entry);
-                    if let Ok(text) = fs::read_to_string(file) {
-                        finding.range = contract::edits::diagnostic_ranges(
-                            file.display().to_string(),
-                            &text,
-                        )(error.span);
-                    }
-                    finding
-                })
-                .collect();
-            Failure::Admission(findings)
-        })?;
+        let (plan, map) =
+            origin::compile(&entry, target, |errors| compile_failure(&entry, errors))?;
         let manifest = if name.is_some() {
+            actor::check_preview(app, &manifest, &plan)?;
             preview_manifest(&map)?
         } else {
             manifest
@@ -429,6 +412,27 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     let manifest = read_manifest(app)?;
     check_manifest(&manifest)?;
     Ok(manifest)
+}
+
+pub(super) fn compile_failure(entry: &Path, errors: Vec<contract::CompileError>) -> Failure {
+    let findings = errors
+        .into_iter()
+        .map(|error| {
+            let mut finding = crate::failure::check_failed(
+                format!("[{}] {}", error.id, error.message),
+                &["exact", "check", "ios"],
+            );
+            let file = error.file.as_deref().unwrap_or(entry);
+            if let Ok(text) = fs::read_to_string(file) {
+                finding.range = contract::edits::diagnostic_ranges(
+                    file.display().to_string(),
+                    &text,
+                )(error.span);
+            }
+            finding
+        })
+        .collect();
+    Failure::Admission(findings)
 }
 
 pub(super) fn preview_manifest(map: &contract::SourceMap) -> Result<contract::Manifest> {
