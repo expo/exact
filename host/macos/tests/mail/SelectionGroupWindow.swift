@@ -114,6 +114,10 @@ extension ExactMacAppDelegate {
     let runs = reader("runs")
     runs.selectAll(nil)
     check("OneTwo\n\nRead a paragraph\n\nActions")
+    let token = NSPasteboard.PasteboardType("dev.exact.atom-source")
+    precondition(
+      !runs.writablePasteboardTypes.contains(token) && board.data(forType: token) == nil,
+      "padded text offered an atom source")
     let markdown = reader("markdown")
     let link = markdown.textStorage?.attribute(.link, at: 0, effectiveRange: nil) as? URL
     precondition(link?.absoluteString == "https://example.org")

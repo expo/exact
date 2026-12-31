@@ -177,6 +177,14 @@ extension ExactMacAppDelegate {
     check(
       board.string(forType: .string) == "Ann Lee" && board.string(forType: token) == "@ann",
       "plain copy \(board.string(forType: .string) ?? "")")
+    func checkRichText(_ label: String) {
+      for type in [NSPasteboard.PasteboardType.rtf, .rtfd] {
+        guard let data = board.data(forType: type) else { continue }
+        let rich = try? NSAttributedString(data: data, options: [:], documentAttributes: nil)
+        check(rich?.string == label, "\(type.rawValue) copied \(rich?.string ?? "nothing")")
+      }
+    }
+    checkRichText("Ann Lee")
     let prior = area.string
     until("the composed value") { value() == prior }
     _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
@@ -187,6 +195,15 @@ extension ExactMacAppDelegate {
         && labels() == ["Ann Lee", "Sam Lee", "Kim"], "paste \(area.string)")
     area.undo(nil)
     check(area.string == prior && labels() == ["Sam Lee", "Kim"], "paste undo \(area.string)")
+
+    area.setSelectedRanges(
+      [at(sam), at(kim)].map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
+    board.clearContents()
+    check(area.writeSelection(to: board, types: area.writablePasteboardTypes), "no ranges")
+    check(
+      board.string(forType: .string) == "Sam LeeKim" && board.string(forType: token) == sam + kim,
+      "several pills \(board.types ?? [])")
+    checkRichText("Sam LeeKim")
 
     // The picture arrives in the pill. A new face draws again in the same field.
     func vivid() -> Bool {

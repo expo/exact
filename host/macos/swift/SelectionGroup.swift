@@ -153,24 +153,31 @@ extension Snapshot {
     }
   }
 
-  func write(to board: NSPasteboard) -> Bool {
-    guard span.length > 0 else { return false }
-    let document = parts.map(\.text).joined(separator: "\n\n") as NSString
-    return copyParagraphs(document.substring(with: span), span, to: board) {
-      parts.compactMap { part in
-        part.reader?.textStorage.map { ($0 as NSAttributedString, part.start) }
-      }
+  private func paragraphs() -> [(NSAttributedString, Int)] {
+    parts.compactMap { part in
+      part.reader?.textStorage.map { ($0 as NSAttributedString, part.start) }
     }
+  }
+
+  var types: [NSPasteboard.PasteboardType] { paragraphTypes(span, paragraphs) }
+
+  func write(to board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+    guard span.length > 0, types.contains(type) else { return false }
+    let document = parts.map(\.text).joined(separator: "\n\n") as NSString
+    let text = copiedText(document.substring(with: span), span, type, paragraphs)
+    return board.setString(text, forType: type)
   }
 }
 
 // The inline presenter supplies the original words of each attachment.
-@MainActor @inline(__always) private func copyParagraphs<T>(
-  _ text: String, _: NSRange, to board: NSPasteboard, _: () -> [T]
-) -> Bool {
-  board.clearContents()
-  return board.setString(text, forType: .string)
+@inline(__always) private func paragraphTypes<T>(_: NSRange, _: () -> [T])
+  -> [NSPasteboard.PasteboardType]
+{
+  [.string, NSPasteboard.PasteboardType("NSStringPboardType")]
 }
+@inline(__always) private func copiedText<T>(
+  _ text: String, _: NSRange, _: NSPasteboard.PasteboardType, _: () -> [T]
+) -> String { text }
 
 @MainActor private final class MacGroupReader: MacParagraph {
   weak var sessionView: SessionView?
@@ -268,12 +275,16 @@ extension Snapshot {
   }
 
   override func copy(_ sender: Any?) {
-    if active?.write(to: .general) != true { super.copy(sender) }
+    guard let active else { return super.copy(sender) }
+    _ = writeSelection(to: .general, types: active.types)
   }
 
-  override func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool
-  {
-    if let active { return active.write(to: board) }
-    return super.writeSelection(to: board, types: types)
+  override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+    active?.types ?? super.writablePasteboardTypes
+  }
+
+  override func writeSelection(to board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+    if let active { return active.write(to: board, type: type) }
+    return super.writeSelection(to: board, type: type)
   }
 }

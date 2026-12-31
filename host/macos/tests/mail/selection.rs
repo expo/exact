@@ -639,7 +639,7 @@ fn select_across_paragraphs_on_appkit() {
       column user-select="text":
         text testId="runs":
           text "One"
-          text "Two" font-weight=700
+          text "Two" font-weight=700 padding-left=4
         text "[Read a paragraph](https://example.org)" width=84 markup="markdown" data-markdown-links="true" testId="markdown"
         text "Actions" contextmenu=inspect testId="actions"
       if clicked:

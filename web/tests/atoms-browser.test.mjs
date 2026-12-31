@@ -848,6 +848,18 @@ for(const engine of ['chromium','firefox','webkit'])test('copy, cut and drag pil
     await second.press('ControlOrMeta+z');
     expect(await second.evaluate(n=>n.value)).toBe(' now');
   }
+  const dropped=await second.evaluate(n=>{
+    n.focus();n.setSelectionRange(0,0);
+    const dataTransfer=new DataTransfer();
+    let edited;
+    n.addEventListener('input',e=>edited=e.data,{once:true});
+    dataTransfer.setData('application/x-exact-atom-source','@ada \r\nthen\r[Sam](ref:1)');
+    n.dispatchEvent(new DragEvent('drop',{dataTransfer}));
+    n.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertFromDrop',cancelable:true,dataTransfer}));
+    return [edited,n.value];
+  });
+  const normalized='@ada \nthen\n[Sam](ref:1)';
+  expect(dropped).toEqual([normalized,normalized+' now']);
 },{engine}),15000);
 
 for(const engine of ['chromium','firefox','webkit'])test('a pill icon stays with its label in '+engine,()=>textPage(`

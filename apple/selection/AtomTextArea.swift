@@ -38,9 +38,12 @@ class AtomTextArea: AtomTextAreaBase {
       host.views[id] === self
     else { return }
     atoms.attach(host, self, textLayoutManager?.textContentManager as? NSTextContentStorage)
+    let hadAtoms = atoms.enabled
     atoms.read(scene, id)
-    textDragDelegate = atoms.enabled ? self : nil
-    if atoms.enabled { pasteDelegate = host }
+    if hadAtoms != atoms.enabled, let node = scene.node(id) {
+      textDragDelegate = atoms.enabled ? self : nil
+      host.syncFieldPaste(self, node.flags)
+    }
     markAtoms()
   }
 
@@ -115,6 +118,14 @@ class AtomTextArea: AtomTextAreaBase {
 
 @MainActor func acceptsAtomSource(_ input: TextInputView) -> Bool {
   (input as? AtomTextArea)?.atoms.enabled == true
+}
+
+// A drop can name a range other than the current selection.
+@MainActor func pillPasteRange(_ input: TextInputView, _ range: NSRange) -> NSRange {
+  guard let area = input as? AtomTextArea, area.atoms.enabled, area.markedTextRange == nil else {
+    return range
+  }
+  return FieldAtoms.place(range, from: range, area.textStorage)
 }
 
 extension AtomTextArea: UITextDragDelegate {

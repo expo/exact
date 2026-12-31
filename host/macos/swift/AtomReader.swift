@@ -6,13 +6,27 @@ extension MacParagraph {
     textStorage.flatMap { hasStandIns($0, NSRange(location: 0, length: $0.length)) ? $0 : nil }
   }
 
-  override func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool
-  {
-    let ranges = selectedRanges.map(\.rangeValue)
-    guard let atoms, ranges.contains(where: { hasStandIns(atoms, $0) }) else {
-      return super.writeSelection(to: board, types: types)
+  private var selectionWithStandIns: NSAttributedString? {
+    guard let textStorage,
+      selectedRanges.contains(where: { hasStandIns(textStorage, $0.rangeValue) })
+    else { return nil }
+    return textStorage
+  }
+
+  override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+    guard let text = selectionWithStandIns else { return super.writablePasteboardTypes }
+    return AtomTransfer.types(
+      selectedRanges.contains { text.containsAttachments(in: $0.rangeValue) })
+  }
+
+  override func writeSelection(to board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+    guard let text = selectionWithStandIns else {
+      return super.writeSelection(to: board, type: type)
     }
-    return AtomTransfer(atoms, ranges).write(to: board)
+    guard writablePasteboardTypes.contains(type) else { return false }
+    let words: PillWords = type == AtomTransfer.sourceType ? .source : .label
+    return board.setString(
+      selectedRanges.map { atomSource(text, $0.rangeValue, words) }.joined(), forType: type)
   }
 
   override func accessibilityValue() -> String? {
@@ -46,3 +60,16 @@ extension MacParagraph {
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func atomSpeech<T>(_: T) -> String? { nil }
+
+func paragraphTypes(_ range: NSRange, _ parts: () -> [(NSAttributedString, Int)])
+  -> [NSPasteboard.PasteboardType]
+{
+  AtomTransfer.types(parts().contains { hasSelectedPill($0.0, $0.1, range) })
+}
+
+func copiedText(
+  _ text: String, _ range: NSRange, _ type: NSPasteboard.PasteboardType,
+  _ parts: () -> [(NSAttributedString, Int)]
+) -> String {
+  paragraphText(text, range, parts(), type == AtomTransfer.sourceType ? .source : .label)
+}

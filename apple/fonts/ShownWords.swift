@@ -54,10 +54,9 @@ struct AtomTransfer {
 
 #if canImport(UIKit)
   import UIKit
-  typealias AtomBoard = UIPasteboard
 
   extension AtomTransfer {
-    @MainActor func write(to board: AtomBoard) -> Bool {
+    @MainActor func write(to board: UIPasteboard) -> Bool {
       board.items = [["public.utf8-plain-text": plain, Self.type: Data(source.utf8)]]
       return true
     }
@@ -71,37 +70,52 @@ struct AtomTransfer {
       return UIDragItem(itemProvider: provider)
     }
   }
+
+  @MainActor func copyParagraphs(
+    _ text: String, _ range: NSRange, to board: UIPasteboard,
+    _ paragraphs: () -> [(NSAttributedString, Int)]
+  ) -> Bool {
+    let parts = paragraphs()
+    let plain = paragraphText(text, range, parts, .label)
+    guard parts.contains(where: { hasSelectedPill($0.0, $0.1, range) }) else {
+      board.string = plain
+      return true
+    }
+    return AtomTransfer(plain, paragraphText(text, range, parts, .source)).write(to: board)
+  }
 #else
   import AppKit
-  typealias AtomBoard = NSPasteboard
 
   extension AtomTransfer {
     static let sourceType = NSPasteboard.PasteboardType(type)
-    @MainActor func write(to board: AtomBoard) -> Bool {
-      board.clearContents()
-      return board.setString(plain, forType: .string)
-        && board.setString(source, forType: Self.sourceType)
+    static let serviceText = NSPasteboard.PasteboardType("NSStringPboardType")
+
+    static func types(_ pills: Bool) -> [NSPasteboard.PasteboardType] {
+      pills ? [.string, serviceText, sourceType] : [.string, serviceText]
     }
   }
 #endif
 
+func hasSelectedPill(_ text: NSAttributedString, _ start: Int, _ range: NSRange) -> Bool {
+  let cut = NSIntersectionRange(range, NSRange(location: start, length: text.length))
+  guard cut.length > 0 else { return false }
+  return text.containsAttachments(in: NSRange(location: cut.location - start, length: cut.length))
+}
+
 /// The selected text of a group, whose range is in its document. Each paragraph comes with its
 /// place there.
-@MainActor func copyParagraphs(
-  _ text: String, _ range: NSRange, to board: AtomBoard,
-  _ paragraphs: () -> [(NSAttributedString, Int)]
-) -> Bool {
-  let source = NSMutableString(string: text)
-  let plain = NSMutableString(string: text)
-  for (text, start) in paragraphs().reversed() {
+func paragraphText(
+  _ text: String, _ range: NSRange, _ paragraphs: [(NSAttributedString, Int)], _ words: PillWords
+) -> String {
+  let result = NSMutableString(string: text)
+  for (text, start) in paragraphs.reversed() {
     let cut = NSIntersectionRange(range, NSRange(location: start, length: text.length))
     guard cut.length > 0 else { continue }
     let local = NSRange(location: cut.location - start, length: cut.length)
     let place = NSRange(location: cut.location - range.location, length: cut.length)
-    source.replaceCharacters(in: place, with: atomSource(text, local))
-    plain.replaceCharacters(in: place, with: atomSource(text, local, .label))
+    result.replaceCharacters(in: place, with: atomSource(text, local, words))
   }
-  return AtomTransfer(plain as String, source as String).write(to: board)
+  return result as String
 }
 
 let runRoomKey = NSAttributedString.Key("ExactRunRoom")

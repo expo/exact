@@ -544,7 +544,7 @@ function styledEditor(){
   });
   // Some browsers expose custom types only during drop.
   n.addEventListener('drop',e=>{
-    drop={/*task{*/x:e.clientX,y:e.clientY,/*}else{*//*}task*/source:n._atoms&&e.dataTransfer?.getData(atomSourceType)};
+    drop={/*task{*/x:e.clientX,y:e.clientY,/*}else{*//*}task*/source:n._atoms&&e.dataTransfer?.getData(atomSourceType).replace(/\r\n?/g,'\n')};
   });
 /*}else{*/  n.addEventListener('dragstart',()=>{drop=null});
 /*task{*/  n.addEventListener('drop',e=>{drop={x:e.clientX,y:e.clientY}});
