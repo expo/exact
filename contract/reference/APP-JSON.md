@@ -175,14 +175,16 @@ In an app with this setting, `exact check ios` and `exact check macos` refuse an
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
 - **On every platform:** the background, border and corners of a `text` inside another `text`. Its words are drawn.
+- **On iOS and macOS:** a `text` with a vertical `writing-mode`. It is shown in the platform's font.
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
+- **On iOS and macOS:** the hyphens that `hyphens="auto"` adds. A soft hyphen in the text works.
 - **On iOS and macOS:** the course of a `transition` of a colour or an opacity that a state such as `:hover` sets. These change at once.
 - **On Android:** the course of a `transition` of `stroke-dashoffset` in an `svg`. The dashes change at once.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
 - **On Windows:** the course of a `transition` of `color` or `border-color` that a state such as `:hover` sets.
-- **On Linux:** an `image`'s `placeholder` stand-in, and the blur of a `backgroundMaterial`. The box has a translucent colour instead, except with `"progressive-blur"`, which shows nothing.
+- **On Linux:** an `image`'s `placeholder` stand-in.
 - **On Android:** the blur of a `backgroundMaterial` other than `"progressive-blur"`. The box has the translucent colour that the default renderer gives it on most devices.
 
 ## System integration
@@ -1603,6 +1605,8 @@ Separately, macOS can [reopen windows at their last position and size](../../doc
 For an edge-to-edge picture, set `trafficLights` to `false` in `host.macos.window`. The window keeps its menu bar, resize edges and keyboard shortcuts. Set `app-region="drag"` on a strip so the person can move it. Put the strip in every window view, outside any conditional that could leave the window without one. Hiding the buttons also hides the title, so `hiddenTitle: true` adds nothing. The window buttons are visible by default.
 
 If the app draws its own title bar, set `hiddenTitle` to `true` in `host.macos.window`. The main window and named windows open with the title hidden. An empty toolbar reserves space for the window buttons. Set `compactToolbar` to `true` for the compact style. Neither option changes the requested content size. [`app-region="drag"`](../../docs/site/pages/windows.md#move-a-small-window-by-its-empty-space) lets a person move a window by the empty space below its title bar too.
+
+Set `autoHideToolbar` to `true` in `host.macos.window` to hide the toolbar in a full-screen Space until the pointer reaches the menu bar. Leaving full screen restores the toolbar’s previous visibility. A toolbar that was already hidden stays hidden. Omit the key or set it to `false` to keep the system’s usual behavior.
 
 For a `fullscreen` route that draws its own controls, set `navigationBar="none"` on the page’s outer element. In that window the empty toolbar goes away. The window buttons stay visible. With `viewport-fit="cover"`, use `env(safe-area-inset-top)` to keep controls below them. Back restores the previous toolbar and inset.
 

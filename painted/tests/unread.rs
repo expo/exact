@@ -502,6 +502,22 @@ fn what_is_not_displayed_has_no_place_on_the_page() {
     }
 }
 
+/// AppKit shows the button in the menu bar.
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_button_of_the_menu_bar_is_not_on_the_page() {
+    let page = support::source(
+        "component Page:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    column width=200 height=200:\n      button -exact-menu=\"status\" aria-label=\"Tools\" press=add:\n        text \"Up there\"\n      button -exact-menu=\"file\" press=add:\n        text \"In both\"\n",
+    );
+    let read = read(page.snapshot()).unwrap();
+    let faces: Vec<_> = read
+        .display
+        .iter()
+        .filter_map(|d| d.text.as_deref())
+        .collect();
+    assert_eq!(faces, ["In both"]);
+}
+
 /// A commanded dialog inside a covered page or native bar is omitted as a layer on the page walk,
 /// and drawn as its own part when presented over the covered page.
 #[cfg(exact_native)]

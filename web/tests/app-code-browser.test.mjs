@@ -1,7 +1,7 @@
 // Real-Chrome end-to-end tests for Rust app code (`app.rs`) on the web host (LLP 1279).
 import { expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -89,7 +89,10 @@ function serveSite(siteDir) {
       if (pathname === '/self-ping') {
         return new Response('pong', { status: 200, headers: { 'content-type': 'text/plain' } });
       }
-      const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+      let rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+      if (!rel.includes('.') && existsSync(join(siteDir, rel, 'index.html'))) {
+        rel = `${rel}/index.html`;
+      }
       const file = join(siteDir, rel);
       const bunFile = Bun.file(file);
       const headers = {};
@@ -1165,4 +1168,227 @@ test.if(HAS_KOTLIN)('app.kt works on the web in dev, release, coexistence with a
     'compile app.kt',
     true,
   );
+}, 180000);
+
+test('app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'exact-appcode-combine-web-'));
+  const api = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const cors = { 'Access-Control-Allow-Origin': '*' };
+      if (new URL(request.url).pathname === '/live-feed') {
+        return new Response('live-from-http', { status: 200, headers: cors });
+      }
+      return new Response('not found', { status: 404, headers: cors });
+    },
+  });
+  let browser;
+  try {
+    browser = await suiteBrowser();
+
+    // 1. dataActor in app.ts beside app.rs + direct fn + navigation reset closing both.
+    const actorApp = join(work, 'actor-app');
+    const actorSite = join(work, 'actor-site');
+    mkdirSync(actorApp, { recursive: true });
+    writeFileSync(
+      join(actorApp, 'app.json'),
+      JSON.stringify({
+        app: { id: 'dev.exact.combine.actor', name: 'CombineActor' },
+        dataActor: { scope: 'session-reset', sources: ['nextScore'] },
+      }),
+    );
+    writeFileSync(
+      join(actorApp, 'app.contract'),
+      `routes nav:
+  tab home "/"
+  tab account "/account"
+    when signedIn else redirect signedOut
+  signedOut "/out"
+component App:
+  state signedIn = true
+  state step = 1
+  resource banner = banner(step) as shape string
+  resource score = nextScore(step) as shape number
+  action bump:
+    step = step + 1
+  action leave:
+    signedIn = false
+  view:
+    column:
+      text \`\${top(nav).name}:\${banner}:\${score}\` testId="status"
+      button "Bump" press=bump testId="bump"
+      button "Leave" press=leave testId="leave"
+`,
+    );
+    writeFileSync(
+      join(actorApp, 'app.rs'),
+      `use exact_app::Error;
+use std::cell::Cell;
+#[derive(Default)]
+struct ActorRust { calls: Cell<u32> }
+exact_app::export!(ActorRust: banner; scale);
+impl ActorRust {
+    async fn banner(&self, step: f64) -> Result<String, Error> {
+        let next = self.calls.get() + 1;
+        self.calls.set(next);
+        Ok(format!("rs#{next}@{}", step as u32))
+    }
+}
+fn scale(value: f64) -> f64 { value * 10.0 }
+`,
+    );
+    writeFileSync(
+      join(actorApp, 'app.ts'),
+      `import { scale } from "exact:app";
+let total = 0;
+export function nextScore(step: number): number {
+  total += scale(step);
+  return total;
+}
+`,
+    );
+    buildWeb(actorApp, actorSite, false);
+    const actorServer = serveSite(actorSite);
+    try {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      await page.goto(actorServer.url.href);
+      await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'home:rs#1@1:10');
+      await page.getByTestId('bump').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'home:rs#2@2:30');
+      await page.getByTestId('leave').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent?.startsWith('signedOut:'));
+      await page.getByTestId('bump').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'signedOut:rs#1@3:30');
+      expect(errors).toEqual([]);
+      await page.context().close();
+    } finally {
+      actorServer.stop(true);
+    }
+
+    // 2. modules: ["app-sources"] (modules/web/index.mjs) beside app.rs.
+    const ownedApp = join(work, 'owned-app');
+    const ownedSite = join(work, 'owned-site');
+    mkdirSync(join(ownedApp, 'modules/web'), { recursive: true });
+    writeFileSync(
+      join(ownedApp, 'app.json'),
+      JSON.stringify({
+        app: { id: 'dev.exact.combine.owned', name: 'CombineOwned' },
+        modules: ['app-sources'],
+      }),
+    );
+    writeFileSync(
+      join(ownedApp, 'app.contract'),
+      `component App:
+  resource greeting = greeting() as shape string
+  resource extra = fromModule() as shape string
+  view:
+    column:
+      text greeting testId="greeting"
+      text extra testId="extra"
+`,
+    );
+    writeFileSync(
+      join(ownedApp, 'app.rs'),
+      `use exact_app::Error;
+#[derive(Default)]
+struct OwnedRs;
+exact_app::export!(OwnedRs: greeting);
+impl OwnedRs {
+    async fn greeting(&self) -> Result<String, Error> { Ok("rust-owned".into()) }
+}
+`,
+    );
+    writeFileSync(
+      join(ownedApp, 'modules/web/index.mjs'),
+      `export function implementation() { return { fromModule: () => "module-owned" }; }\n`,
+    );
+    buildWeb(ownedApp, ownedSite, false);
+    const ownedServer = serveSite(ownedSite);
+    try {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      await page.goto(ownedServer.url.href);
+      await page.waitForFunction(() => document.querySelector('[data-testid="greeting"]')?.textContent === 'rust-owned');
+      await page.waitForFunction(() => document.querySelector('[data-testid="extra"]')?.textContent === 'module-owned');
+      expect(errors).toEqual([]);
+      await page.context().close();
+    } finally {
+      ownedServer.stop(true);
+    }
+
+    // 3. Mixed render=build (pure app.rs baked into HTML) + render=client (live HTTP app.rs).
+    const mixedApp = join(work, 'mixed-app');
+    const mixedSite = join(work, 'mixed-site');
+    const apiOrigin = `http://127.0.0.1:${api.port}`;
+    mkdirSync(mixedApp, { recursive: true });
+    writeFileSync(
+      join(mixedApp, 'app.json'),
+      JSON.stringify({
+        app: { id: 'dev.exact.combine.mixed', name: 'CombineMixed' },
+        grants: [`net.fetch ${apiOrigin}`],
+      }),
+    );
+    writeFileSync(
+      join(mixedApp, 'app.contract'),
+      `routes nav:
+  home "/" render=build
+  live "/live" render=client
+type Feed = { body: string }
+component App:
+  resource banner = banner() as shape string
+  resource feed = liveFeed() as shape Feed
+  action goLive:
+    nav = push(nav, "/live")
+  view:
+    column:
+      if top(nav).name == "home":
+        text banner testId="banner"
+        button "Live" press=goLive testId="go-live"
+      else:
+        text feed.body testId="feed"
+`,
+    );
+    writeFileSync(
+      join(mixedApp, 'app.rs'),
+      `use exact_app::{http, Error};
+use exact_types::Feed;
+#[derive(Default)]
+struct Mixed;
+exact_app::export!(Mixed: banner, liveFeed);
+impl Mixed {
+    async fn banner(&self) -> Result<String, Error> { Ok("baked-static".into()) }
+    async fn live_feed(&self) -> Result<Feed, Error> {
+        let reply = http::get("${apiOrigin}/live-feed").send().await?;
+        Ok(Feed { body: String::from_utf8_lossy(&reply.body).into_owned() })
+    }
+}
+`,
+    );
+    buildWeb(mixedApp, mixedSite, false);
+    expect(readFileSync(join(mixedSite, 'index.html'), 'utf8')).toContain('baked-static');
+    const mixedServer = serveSite(mixedSite);
+    try {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      await page.goto(mixedServer.url.href);
+      expect(await page.getByTestId('banner').textContent()).toBe('baked-static');
+      await page.getByTestId('go-live').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="feed"]')?.textContent === 'live-from-http');
+      await page.goto(`${mixedServer.url.href}live`);
+      await page.waitForFunction(() => document.querySelector('[data-testid="feed"]')?.textContent === 'live-from-http');
+      expect(errors).toEqual([]);
+      await page.context().close();
+    } finally {
+      mixedServer.stop(true);
+    }
+  } finally {
+    await browser?.close();
+    api.stop(true);
+    rmSync(work, { recursive: true, force: true });
+  }
 }, 180000);

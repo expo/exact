@@ -18,48 +18,10 @@ mod admit;
 mod erase;
 use admit::{
     check_object_pattern_purity, check_top_const_decls, is_forbidden_prop_name, is_math_ident,
-    is_object_or_reflect_ident, key_name, restricted_object, static_string_expr,
+    is_object_or_reflect_ident, key_name, restricted_object, static_string_expr, FORBIDDEN_GLOBALS,
 };
 
 const MAX_ESM_BYTES: usize = 256 * 1024;
-
-const FORBIDDEN_GLOBALS: &[&str] = &[
-    "__exactNativeCall",
-    "__exactDirect",
-    "Date",
-    "localStorage",
-    "sessionStorage",
-    "indexedDB",
-    "fetch",
-    "XMLHttpRequest",
-    "WebSocket",
-    "EventSource",
-    "navigator",
-    "window",
-    "document",
-    "location",
-    "history",
-    "performance",
-    "crypto",
-    "eval",
-    "Function",
-    "setTimeout",
-    "setInterval",
-    "requestAnimationFrame",
-    "queueMicrotask",
-    "Worker",
-    "SharedWorker",
-    "BroadcastChannel",
-    "process",
-    "Bun",
-    "Deno",
-    "require",
-    "globalThis",
-    "self",
-    "top",
-    "parent",
-    "frames",
-];
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct AppModule {
@@ -69,6 +31,7 @@ pub(crate) struct AppModule {
     pub(crate) exports: BTreeSet<String>,
     pub(super) assets: BTreeMap<String, Vec<u8>>,
     pub(crate) local_imports: bool,
+    pub(crate) owned_sources: bool,
     pub(crate) client: Option<Client>,
     pub(crate) wasm_paths: Vec<String>,
     pub(crate) extra_modules: Vec<String>,
@@ -82,6 +45,7 @@ impl AppModule {
         Self {
             asset_path: APP_SOURCES.into(),
             exports: names.into_iter().collect(),
+            owned_sources: true,
             client,
             ..Self::default()
         }
@@ -92,7 +56,11 @@ impl AppModule {
     }
 
     pub(crate) fn has_owned_sources(&self) -> bool {
-        self.asset_path == APP_SOURCES
+        self.owned_sources || self.asset_path == APP_SOURCES
+    }
+
+    pub(crate) fn has_standalone_asset(&self) -> bool {
+        !self.asset_path.is_empty() && self.asset_path != APP_SOURCES
     }
 
     pub(crate) fn attach(mut self, plan: &mut Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
@@ -1073,13 +1041,27 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let path = quote(&format!("/{}", module.asset_path));
     let mut load = format!("Promise.resolve().then(()=>import({path}))");
     let owned = module.has_owned_sources();
-    if owned {
+    if owned && module.asset_path == APP_SOURCES {
         load = if account {
             "$modReady.then(h=>{accountStill(gen);return h.dataSources()})"
         } else {
             "$modReady.then(h=>h.dataSources())"
         }
         .to_owned();
+    } else if owned {
+        load = if module.client.is_some() {
+            format!(
+                "Promise.all([$modReady.then(h=>h.dataSources()),{load}]).then(([a,b])=>({{create:async c=>Object.assign(await a.create(c),b.create()),'exact:close':b['exact:close']}}))"
+            )
+        } else if account {
+            format!(
+                "Promise.all([$modReady.then(h=>{{accountStill(gen);return h.dataSources()}}),{load}.then(m=>{{accountStill(gen);return m.create()}})]).then(([a,b])=>Object.assign({{}},a,b))"
+            )
+        } else {
+            format!(
+                "Promise.all([$modReady.then(h=>h.dataSources()),{load}]).then(([a,b])=>Object.assign({{}},a,b))"
+            )
+        };
     } else if account && !module.local_imports {
         // Package imports export bind instead. Each call binds to its own login-checked lease.
         load.push_str(".then(m=>{accountStill(gen);return m.create({})})");
@@ -1158,10 +1140,14 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let wasm = module.links_wasm();
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
     let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
-    let release_inner = if wasm {
-        "m['exact:with']?m['exact:with']($ac.signal,()=>fn(...args)):fn(...args)"
-    } else {
-        call
+    let release_inner = match (owned, wasm) {
+        (true, true) => {
+            "m['exact:with']?m['exact:with']($ac.signal,()=>$sourceCall(fn,args)):$sourceCall(fn,args)"
+        }
+        (false, true) => {
+            "m['exact:with']?m['exact:with']($ac.signal,()=>fn(...args)):fn(...args)"
+        }
+        (_, false) => call,
     };
     let call = crate::test_hooks::source_call(plan, "fnName", "args", call, live);
     let release_call = crate::test_hooks::source_call(plan, "fnName", "args", release_inner, live);
