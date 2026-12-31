@@ -216,18 +216,20 @@ fn resources<const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>(
         if !stand_in_fits_cached(plan, ty, &mut fit_cache, &mut fit_stack) {
             return Err(format!("bound the depth and size of {name}'s type"));
         }
-        let placeholder = if row.placeholder_value.len != 0 {
-            Value::from_bytes(plan.bytes(row.placeholder_value))
-                .ok()
-                .filter(|v| v.conforms(plan, row.ty))
-        } else {
-            let slot = &mut zero_cache[row.ty.0 as usize];
-            if slot.is_none() {
-                *slot = zero(plan, row.ty).filter(|v| v.conforms(plan, row.ty));
+        let mut placeholder = |ty: TypesId| {
+            if row.placeholder_value.len != 0 {
+                Value::from_bytes(plan.bytes(row.placeholder_value))
+                    .ok()
+                    .filter(|v| v.conforms(plan, ty))
+            } else {
+                let slot = &mut zero_cache[ty.0 as usize];
+                if slot.is_none() {
+                    *slot = zero(plan, ty).filter(|v| v.conforms(plan, ty));
+                }
+                slot.clone()
             }
-            slot.clone()
-        }
-        .ok_or_else(|| format!("declare a stand-in of the resource's type for {name}"))?;
+            .ok_or_else(|| format!("declare a stand-in of the resource's type for {name}"))
+        };
         let baked = (!sampled && row.initial.len != 0 && row.initial_args.len != 0)
             .then(|| match Value::from_bytes(plan.bytes(row.initial_args)) {
                 Ok(Value::List(items)) if items.len() == row.args.len as usize => Some(Baked {
@@ -244,7 +246,11 @@ fn resources<const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>(
             source: source.into(),
             ty,
             context: row.context as usize,
-            placeholder: plan.page_default(row, placeholder, false),
+            placeholder: if each.is_some() {
+                Value::list(Vec::new())
+            } else {
+                plan.page_default(row, placeholder(row.ty)?, false)
+            },
             baked,
             args: row
                 .args
@@ -262,10 +268,6 @@ fn resources<const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>(
                 Some(Box::new(state))
             } else {
                 each.map(|(list, key)| {
-                    let initial = zero_cache[ty.0 as usize]
-                        .clone()
-                        .or_else(|| zero(plan, ty))
-                        .ok_or("bound the member stand-in")?;
                     Ok::<Box<dyn core::any::Any>, String>(Box::new(members::Family {
                         dependent_join: dependent_joins.binary_search(&index).is_ok(),
                         visit_inputs: plan
@@ -274,7 +276,7 @@ fn resources<const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>(
                             .is_ok(),
                         list: lower(&plan.code_at(list))?,
                         key: lower(&plan.code_at(key))?,
-                        initial,
+                        initial: placeholder(ty)?,
                         live: Default::default(),
                     }))
                 })

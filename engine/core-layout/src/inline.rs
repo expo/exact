@@ -959,6 +959,12 @@ impl CoreLayoutDriver {
                 let lang = self.language(run.language);
                 self.job
                     .txn_set_text_style(child, run_text_style(&base_ts, run, lang));
+                #[cfg(exact_run_room)]
+                if let Some(inline) = &self.inline {
+                    // The sides of its padding follow the direction of the paragraph.
+                    let shown = run_box(&inline.inline_box, run.room, style.direction);
+                    self.job.txn_set_shared_style(child, shown);
+                }
             }
         }
         self.job.txn_set_text_style(key, base_ts);

@@ -774,6 +774,10 @@
    "reason": "Remove `tabPlacement` outside iOS."
   },
   {
+   "property": "glassUnion",
+   "reason": "Remove `-exact-glass-union` outside iOS and macOS, and give the row around the buttons the background."
+  },
+  {
    "property": "listRotor",
    "reason": "Remove `-exact-rotor` outside iOS."
   },

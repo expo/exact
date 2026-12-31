@@ -237,3 +237,32 @@ fn an_unnamed_check_considers_the_shipped_hosts_for_circles() {
         assert_eq!(report.ok, ok, "{ships}: {:?}", report.diagnostics);
     }
 }
+
+#[test]
+fn pointer_down_capture_needs_a_host_that_delivers_it_before_the_child() {
+    let source = r#"component App:
+  state pressed = false
+  action heard:
+    pressed = true
+  view:
+    column pointerdowncapture=heard:
+      text `${pressed}`
+"#;
+    let app = super::control_roles::app("", "", source);
+    for host in ["web", "macos", "ios", "android", "linux", "windows"] {
+        let mut session = contract::CompileSession::new();
+        let result = session.check_target(&app, Some(host), &mut Default::default());
+        if host == "web" {
+            assert!(result.is_ok(), "{:?}", result.err());
+        } else {
+            let errors = result.err().expect(host);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains("pointerdowncapture")
+                        && e.message.contains("target web")),
+                "{host}: {errors:?}"
+            );
+        }
+    }
+}
