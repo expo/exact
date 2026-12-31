@@ -1,13 +1,11 @@
 //! One Tab stop, arrow keys and focus recovery in each toolbar and grid of a window that paints
 //! itself (LLP 1271.002 D9).
+use super::focus::Mount;
 use super::*;
 use crate::focus_group::{boundary, step, Group, Place};
 use exact_core_engine::recovery::{key_order, recovery_order, GroupKeys};
 use exact_scene::{state, Authored, Role};
 use std::collections::HashSet;
-
-/// A node and its generation.
-type Mount = (u32, u32);
 
 /// The member that had the focus last, for each group that the focus has left.
 pub(super) type LastStops = Option<Box<HashMap<Mount, Mount>>>;
@@ -30,10 +28,6 @@ struct Read {
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
 {
-    fn mount(&self, node: u32) -> Option<Mount> {
-        Some((node, self.snapshot.item(node)?.node.generation))
-    }
-
     fn group_role(&self, node: u32) -> Role {
         if self.companion.modal_box(node) {
             return Role::Dialog;
@@ -204,7 +198,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     }
 
     /// After a revision, give the place of a stop that left to its nearest neighbour. An action
-    /// that moved the focus has chosen already.
+    /// that moved the focus has chosen already. A dialog that the stop opened returns the focus
+    /// to the neighbour.
     pub(super) fn recover_stops(&mut self, held: Vec<HeldStop>) {
         if let Some(mut last) = self.last_stops.take() {
             last.retain(|&owner, _| self.mount(owner.0) == Some(owner));
@@ -229,6 +224,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             if let Some(last) = &mut self.last_stops {
                 last.entry(held.owner).and_modify(|stop| *stop = next);
             }
+            #[cfg(feature = "dialogs")]
+            self.return_to(held.stop, next);
             // A section that closes gives the focus to its summary.
             if self.focus == Some(held.stop.0) && self.opener(held.stop.0).is_none() {
                 self.set_focus(Some(next.0));

@@ -481,6 +481,10 @@ pub(super) fn video_part(row: &TextNode) -> Option<VideoPart> {
 
 #[cfg(feature = "desktop-audio")]
 pub enum AudioEvent {
+    Play,
+    Playing(f64),
+    Pause,
+    Seeked,
     Ended,
     Error,
     RateChanged(f64),

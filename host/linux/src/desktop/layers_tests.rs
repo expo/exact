@@ -125,11 +125,18 @@ pub(in crate::desktop) struct Hand(pub Window);
 impl Hand {
     /// Wait for the window that says `text`, and give it the focus.
     pub async fn opened(text: &str) -> Self {
+        Self::shown(|window| labelled(window, text).is_some())
+            .await
+            .unwrap_or_else(|| panic!("no window says {text}"))
+    }
+
+    /// Wait for the window that `is` the one, and give it the focus.
+    pub async fn shown(is: impl Fn(&Widget) -> bool) -> Option<Self> {
         for _ in 0..1000 {
             // A test that failed in this process can have left its window.
             let windows = Window::list_toplevels().into_iter().rev();
             let mut windows = windows.filter_map(|w| w.downcast::<Window>().ok());
-            if let Some(window) = windows.find(|w| labelled(w.upcast_ref(), text).is_some()) {
+            if let Some(window) = windows.find(|w| is(w.upcast_ref())) {
                 let hand = Self(window);
                 // A test that failed during a press left the button of the display down.
                 xdotool(&["mouseup", "1"]).await;
@@ -137,11 +144,11 @@ impl Hand {
                     .await;
                 // The display knows of the focus before GTK does.
                 hand.eventually(|window| window.is_active()).await;
-                return hand;
+                return Some(hand);
             }
             glib::timeout_future(Duration::from_millis(20)).await;
         }
-        panic!("no window says {text}");
+        None
     }
 
     pub async fn run(&self, args: &[&str]) {

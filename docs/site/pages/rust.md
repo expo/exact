@@ -409,7 +409,7 @@ For web pages rendered at build time (`render=build` or `web.url_states`) and fo
 Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
 
 - collections, signed updates, `dataActor`, and a data-query crate in `rust.module.package` (a drawing-only `export_draw!` crate for a 2D canvas is allowed beside `app.rs`)
-- on an iPhone, also `background_tasks`, a Rust 3D world, and a prebuilt host pack
+- on an iPhone, also `background_tasks`, a canvas under `surfaces` or `worlds`, a shader canvas, and a prebuilt host pack
 
 On Linux and Windows, apps with `app.rs` (or `app.c`) work with native modules, `copyText`, the uniform renderer, `surfaces`, `iframe`, `event_streams` (SSE and WebSocket), and on Linux also local reminders, live activities, `host.linux.store` document stores, and `host.linux.drawing` canvases; on Windows, single-file portable `--release --out Foo.exe` builds embed the compiled library and need no `clang-cl` when standalone.
 

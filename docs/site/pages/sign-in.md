@@ -554,8 +554,9 @@ login's token](../../@main/contract/reference/APP-JSON.md#posting-the-text-from-
 For a sign-out confirmation, call `showModal("confirm")` from the first
 button. Call `exactSignOut()` only in the dialog's confirmation action.
 
-Back guards, `orientationlock`, wake lock, list placement and
-`-exact-control-size` remain unavailable. Run `exact check ios app.contract` to find unsupported features.
+The iOS account host supports [control sizes](controls.md#set-the-size-of-a-control)
+and list placement. It refuses back guards, `orientationlock` and `wakelock`.
+Run `exact check ios app.contract` to find unsupported features.
 
 ## Sign in on Android
 
