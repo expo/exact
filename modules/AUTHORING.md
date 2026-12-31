@@ -353,10 +353,11 @@ call fails or the user declines.
 
   To keep the sound on the device, pass `processLocally=true` to both calls.
   Where the device cannot do it, `speechAvailability` answers `"unavailable"`
-  and `startListening` returns `false`. Neither falls back to a server. In a
-  browser the first answer can be `"downloadable"` or `"downloading"`. Then
-  `startListening` first asks the browser to install the language, which can
-  take a while, and returns once it listens.
+  and `startListening` returns `false`, or fails on Apple hosts. Neither falls
+  back to a server. In a browser the first answer can be `"downloadable"` or
+  `"downloading"`. Then `startListening` first asks the browser to install the
+  language, which can take a while, and returns once it listens. It returns
+  `false` if the installation fails or `stopListening()` ends the wait.
 
   After a successful start, `stopListening()` waits up to five seconds for
   the final words. On Android and the web the recognizer can stop by itself

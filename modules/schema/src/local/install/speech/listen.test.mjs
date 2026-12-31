@@ -5,7 +5,7 @@ import {implementation} from "./index.mjs";
 const settled = () => new Promise(done => setImmediate(done));
 
 /** A page whose recognizer and timer the test drives. `local` is what the device says of a language. */
-function page({local, installs = true} = {}) {
+function page({local, install = async () => true} = {}) {
   const engines = [], shown = new Set(), installed = [];
   let timer;
   class SpeechRecognition {
@@ -18,7 +18,7 @@ function page({local, installs = true} = {}) {
   }
   if (local) Object.assign(SpeechRecognition, {
     available: async ({processLocally}) => processLocally ? local : "available",
-    install: async options => { installed.push(options); return installs; },
+    install: options => { installed.push(options); return install(); },
   });
   const host = {
     SpeechRecognition,
@@ -71,6 +71,19 @@ test("Stop waits for the last words, but not for ever", async () => {
   assert.equal(second.calls.at(-1), "abort");
 });
 
+// The page cancels the first Stop when the person presses Stop again.
+test("a second press on Stop still gets the last words", async () => {
+  const {speech, listen} = page();
+  const engine = await listen(), first = new AbortController();
+  engine.hear("play");
+  speech.stopListening({}, {signal: first.signal});
+  first.abort();
+  const second = speech.stopListening();
+  engine.hear("play again");
+  engine.onend();
+  assert.equal(await second, "play again");
+});
+
 test("a take that ended by itself keeps its words", async () => {
   const {speech, listen} = page();
   const engine = await listen();
@@ -106,11 +119,19 @@ test("a refusal, Stop, a cancelled call and a hidden page end a start that waits
   }
 });
 
+test("a recognizer that cannot start is an answer", async () => {
+  const {speech, host, shown} = page();
+  host.SpeechRecognition.prototype.start = () => { throw Error("InvalidStateError"); };
+  assert.equal(await speech.startListening({locale: "en-US"}), false);
+  assert.equal(shown.size, 0);
+});
+
 test("on-device recognition never falls back to a server", async () => {
   const none = page();
   assert.equal(await none.speech.speechAvailability({locale: "en-US"}), "available");
   assert.equal(await none.speech.speechAvailability({locale: "en-US", processLocally: true}), "unavailable");
-  for (const {speech, engines} of [none, page({local: "unavailable"}), page({local: "downloadable", installs: false})]) {
+  for (const {speech, engines} of [none, page({local: "unavailable"}), page({local: "downloadable", install: async () => false}),
+    page({local: "downloadable", install: async () => { throw Error("network"); }})]) {
     assert.equal(await speech.startListening({locale: "en-US", processLocally: true}), false);
     assert.ok(!engines[0].calls.some(call => call.startsWith("start")));
   }
@@ -122,4 +143,20 @@ test("on-device recognition never falls back to a server", async () => {
   assert.equal(await download.speech.speechAvailability({locale: "en-US", processLocally: true}), "downloadable");
   assert.deepEqual((await download.listen({processLocally: true})).calls, ["start locally"]);
   assert.deepEqual(download.installed, [{langs: ["en-US"], processLocally: true}]);
+});
+
+test("Stop and a hidden page end a start that waits for the language", async () => {
+  for (const wait of ["answer", "download"]) for (const end of ["stop", "hide"]) {
+    let answer;
+    const {speech, engines, installed, hide, host} = page({local: "downloadable", install: () => new Promise(() => {})});
+    if (wait === "answer") host.SpeechRecognition.available = () => new Promise(done => { answer = done; });
+    const started = speech.startListening({locale: "en-US", processLocally: true});
+    await settled();
+    if (end === "stop") await speech.stopListening(); else hide();
+    assert.equal(await Promise.race([started, settled()]), false);
+    answer?.("downloadable");
+    await settled();
+    assert.equal(installed.length, wait === "answer" ? 0 : 1);
+    assert.deepEqual(engines[0].calls, ["abort"]);
+  }
 });

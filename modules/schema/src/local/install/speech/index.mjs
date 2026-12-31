@@ -20,12 +20,13 @@ export function implementation(context, host = globalThis) {
     ended.end();
   }
 
-  /** Whether the browser can hear this language on the device, after a download if it needs one. */
-  async function local(locale) {
+  /** Whether the browser can hear this take on the device, after a download if it needs one. */
+  async function local(locale, next) {
     const options = {langs: [locale], processLocally: true};
     const answer = await speechAvailability({locale, processLocally: true});
     // A browser says `downloadable` until this site installs the language, even if the device has it.
-    return answer === "available" || answer.startsWith("download") && Recognizer.install(options);
+    return answer === "available" ||
+      take === next && answer.startsWith("download") && Recognizer.install(options);
   }
 
   return {
@@ -58,11 +59,15 @@ export function implementation(context, host = globalThis) {
       engine.onend = cancel;
       try {
         if (processLocally) {
-          if (!await local(locale)) return false;
+          // The end of the take does not wait for the download.
+          if (!await Promise.race([local(locale, next), begun])) return false;
           engine.processLocally = true;
         }
         if (take === next) engine.start();
         return await begun;
+      } catch {
+        // The language could not be installed, or the recognizer did not start.
+        return false;
       } finally {
         signal?.removeEventListener("abort", cancel);
         if (!next.listening) cancel();
