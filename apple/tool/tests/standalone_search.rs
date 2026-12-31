@@ -111,7 +111,7 @@ extension Snapshot {
   func selectionEditor(before id: UInt32) -> UInt32? { nil }
   func runs(_ node: ExactSceneNode) -> Bool { true }
   func name(_ id: UInt32) -> String { "" }
-  func choices(for id: UInt32, draft: String) -> [FieldSuggestion] {
+  func choices(for id: UInt32, draft: String, tokensBound: Bool) -> [FieldSuggestion] {
     [FieldSuggestion(label: list, subtitle: "", value: list)]
   }
 }

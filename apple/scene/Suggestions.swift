@@ -40,11 +40,13 @@ extension Snapshot {
     return nil
   }
 
-  func choices(for field: UInt32, draft: String, includingDisabled: Bool = false)
+  func choices(
+    for field: UInt32, draft: String, tokensBound: Bool = true, includingDisabled: Bool = false
+  )
     -> [FieldSuggestion]
   {
     guard let list = suggestionList(for: field) else { return [] }
-    let tokens = suggestionTokens(self, field)
+    let tokens = tokensBound ? suggestionTokens(self, field) : [:]
     return children(list).compactMap { id in
       guard let row = node(id) else { return nil }
       let value = option(id).value

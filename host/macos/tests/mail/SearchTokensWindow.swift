@@ -88,6 +88,9 @@ extension ExactMacAppDelegate {
     for field in [inline, toolbar] {
       check(buttons(field).isEmpty, "hidden tokens \(field.nodeId)")
     }
+    check(
+      scene.choices(for: inline.nodeId, draft: "").map(\.value) == ["text"],
+      "hidden select offered filters")
     press("toggle")
     for field in [inline, toolbar] {
       check(buttons(field).count == 3, "restored tokens")
@@ -161,7 +164,12 @@ extension ExactMacAppDelegate {
         )!
         panel.contentView!.hitTest(point)!.mouseDown(with: click)
       } else {
-        editor.undoManager!.undo()
+        let list = MacSuggestions.attached(to: field)!
+        list.refresh()
+        check(list.rows.map(\.value) == ["locked", "tag", "decline", "text"], "mixed list")
+        check(list.rows.first?.disabled == true && list.rows.last?.token == nil, "row kinds")
+        editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
       }
       expect(decks + ",tag", labels.count)
       precondition(editor.string == query)
@@ -200,6 +208,13 @@ extension ExactMacAppDelegate {
     _ = buttons(inline).last!.accessibilityPerformPress()
     until("declined") { !log().isEmpty && macEditsSettled(host) }
     check(!undo.canUndo && buttons(inline).count == 3, "declined undo")
+    let suggestions = MacSuggestions.attached(to: inline)!
+    suggestions.refresh()
+    check(suggestions.handle(#selector(NSResponder.moveDown(_:))), "highlight decline")
+    check(suggestions.handle(#selector(NSResponder.insertNewline(_:))), "post decline")
+    until("declined suggestion") { log().contains("decline") && macEditsSettled(host) }
+    suggestions.refresh()
+    check(suggestions.window == nil && !undo.canUndo, "declined suggestion reopened")
     editor.isEditable = false
     check(!inline.control(inline, textView: editor, doCommandBy: delete), "read-only delete")
     editor.isEditable = true

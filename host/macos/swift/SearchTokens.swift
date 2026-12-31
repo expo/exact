@@ -262,6 +262,6 @@ final class MacTokenSearch: MacHeaderSearch, MacBorderSurface, MacDropLine {
 
 @MainActor func addMacSearchToken(
   _ field: any MacSingleLine, _ id: UInt32, _ generation: UInt32, _ key: [UInt8]
-) {
-  (field as? MacTokenSearch)?.change(key, selected: true, binding: (id, generation))
+) -> Bool {
+  (field as? MacTokenSearch)?.change(key, selected: true, binding: (id, generation)) == true
 }

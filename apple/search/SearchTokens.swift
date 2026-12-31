@@ -66,6 +66,10 @@ func isTokenSelect(_ scene: Snapshot, _ id: UInt32) -> Bool {
   tokens.apply()
 }
 
+@MainActor func searchTokensBound(_ field: UITextField) -> Bool {
+  objc_getAssociatedObject(field, SearchTokens.key) != nil
+}
+
 @MainActor func addSearchToken(
   _ field: UITextField, _ id: UInt32, _ generation: UInt32, _ key: [UInt8]
 ) {
