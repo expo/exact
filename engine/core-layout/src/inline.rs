@@ -82,6 +82,8 @@ pub(crate) struct InlineState {
         fn(&CoreLayoutDriver, SlotId, &[(SlotId, Range<usize>)]) -> Option<PlacedRuns>,
     pub(crate) tight_width: fn(&CoreLayoutDriver, SlotId, i32, i32) -> Option<i32>,
     pub(crate) env_revision: u64,
+    /// The revision whose letters `follow_letters` read.
+    pub(crate) letters: u64,
     inline_box: Rc<BoxStyle>,
     pub(crate) lines: BTreeMap<SlotId, LinesId>,
     pub(crate) run_children: BTreeMap<SlotId, Vec<NodeKey>>,
@@ -100,6 +102,7 @@ impl InlineState {
             run_fragments: CoreLayoutDriver::fragments_of_runs,
             tight_width: CoreLayoutDriver::compute_tight_text_width,
             env_revision: 0,
+            letters: 0,
             inline_box: Rc::new(BoxStyle {
                 display: Display::Inline,
                 ..BoxStyle::default()
@@ -1098,6 +1101,16 @@ impl CoreLayoutDriver {
                 if !self.job.tree().text(key).is_empty() {
                     self.job.txn_set_text(key, String::new());
                 }
+                // A measured leaf refuses what only a paragraph has, such as a trim.
+                let own = self.job.tree().text_style(key);
+                if own.properties.is_some() {
+                    let properties = None;
+                    let own = TextStyle {
+                        properties,
+                        ..own.clone()
+                    };
+                    self.job.txn_set_text_style(key, own);
+                }
             }
         }
     }
@@ -1113,6 +1126,43 @@ impl CoreLayoutDriver {
             // Boxes can keep sizes of earlier environments, which an edit does not correct.
             debug_assert!(rev >= inline.env_revision, "an environment comes back");
             inline.env_revision = rev;
+        }
+    }
+
+    /// The leaf of a text that shrinks keeps the sizes of its letters, and the style of a trimmed
+    /// one their edges, so new letters need both anew. A turn that is refused takes them away
+    /// again, and then the next layout reads the letters.
+    pub(crate) fn follow_letters(&mut self) {
+        let Some(inline) = self.inline.as_mut().filter(|it| it.shows_every_text) else {
+            return;
+        };
+        let now = inline.env_revision;
+        let old = core::mem::replace(&mut inline.letters, now);
+        if old == now {
+            return;
+        }
+        self.undo.push(DriverUndo::Letters(old));
+        let keeps = |meta: &NodeMeta| {
+            matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText)
+                && !meta.is_caption
+                && (meta.style.text_fit().is_some() || meta.style.typography().text_box_trim() != 0)
+        };
+        let all = self.nodes.iter().map(|(_, meta)| meta);
+        let texts = all.filter(|meta| keeps(meta)).filter_map(|meta| {
+            let key = meta.key?;
+            Some((
+                *self.key_to_slot.find(&key)?,
+                key,
+                meta.kind,
+                meta.style.clone(),
+            ))
+        });
+        for (id, key, kind, style) in texts.collect::<Vec<_>>() {
+            if self.is_tier2_text(kind, &style) {
+                self.sync_inline_style(id, key, kind, &style);
+            } else {
+                self.refresh_leaf(id, key);
+            }
         }
     }
 

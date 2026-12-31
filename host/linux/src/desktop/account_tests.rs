@@ -885,7 +885,7 @@ fn seeded_an_account_window_gets_the_scroll_commands() {
   action add:"#,
         )
         .replace(
-            r#"button "Add note" press=add testId="add""#,
+            r#"button "Add note" press=add disabled=(draft.trim() == "" || pending(added)) testId="add""#,
             r#"button "Down" press=down
           list id="rows" virtualized=true listStyle="none" height=100 flex-shrink=0 estimated-item-height=20:
             for n in range(40) key=n:

@@ -130,11 +130,21 @@ impl Targets {
             popover: None,
             #[cfg(all(windows, feature = "authored-tests"))]
             request: None,
+            #[cfg(feature = "pointers")]
+            speed: [0.; 2],
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
             #[cfg(feature = "motion")]
             frame: self.frame.load(Ordering::Acquire),
         }
+    }
+}
+
+#[cfg(feature = "pointers")]
+impl Message {
+    /// Give a release the speed of the pointer, in layout pixels a second.
+    pub fn with_speed(self, speed: [f32; 2]) -> Self {
+        Self { speed, ..self }
     }
 }
 

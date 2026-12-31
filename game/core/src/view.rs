@@ -58,7 +58,11 @@ pub struct Insets {
 pub enum Lens {
     /// Parallel rays: `height` world units fill the view's height.
     #[non_exhaustive]
-    Orthographic { height: f32, shift: Vec2 },
+    Orthographic {
+        height: f32,
+        half_depth: f32,
+        shift: Vec2,
+    },
     /// Rays from a point: `fov_y` is the vertical field of view in radians, and
     /// `near` the distance of the nearest thing drawn.
     #[non_exhaustive]
@@ -66,12 +70,31 @@ pub enum Lens {
 }
 
 impl Lens {
+    /// Default distance from the camera plane to each orthographic clip plane.
+    pub const ORTHOGRAPHIC_DEPTH: f32 = 1000.0;
+
     /// Parallel rays: `height` world units fill the view's height.
+    /// By default the lens draws 1,000 units on either side of the camera plane.
+    /// Use [`Self::with_half_depth`] to fit a larger tilted view.
     pub fn orthographic(height: f32) -> Lens {
         Lens::Orthographic {
             height,
+            half_depth: Self::ORTHOGRAPHIC_DEPTH,
             shift: Vec2::ZERO,
         }
+    }
+
+    /// Sets both orthographic clip planes to `value` world units from the camera
+    /// plane. A wider range reduces depth precision for closely spaced layers.
+    /// Panics for a perspective lens or if the distance is not positive and finite
+    /// or its depth scale (`0.5 / value`) overflows.
+    pub fn with_half_depth(mut self, value: f32) -> Self {
+        let Self::Orthographic { half_depth, .. } = &mut self else {
+            panic!("use Lens::orthographic before setting half_depth");
+        };
+        *half_depth = value;
+        self.validate();
+        self
     }
 
     /// Rays from a point, with a vertical field of view of `fov_y` radians, that
@@ -110,7 +133,17 @@ impl Lens {
             }
         };
         let shift = match *self {
-            Self::Orthographic { height, shift } => {
+            Self::Orthographic {
+                height,
+                half_depth,
+                shift,
+            } => {
+                field(
+                    "half_depth",
+                    half_depth,
+                    half_depth > 0. && (0.5 / half_depth).is_finite(),
+                    "a positive finite half_depth with a finite depth scale",
+                );
                 field("height", height, height > 0., "a finite height > 0");
                 shift
             }
@@ -134,6 +167,23 @@ impl Lens {
             Self::Orthographic { shift, .. } | Self::Perspective { shift, .. } => *shift,
         }
     }
+}
+
+#[test]
+fn half_depth_requires_a_positive_finite_orthographic_distance() {
+    for value in [
+        0.,
+        -1.,
+        f32::from_bits(1),
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| Lens::orthographic(10.).with_half_depth(value)).is_err()
+        );
+    }
+    assert!(std::panic::catch_unwind(|| Lens::perspective(1., 0.1).with_half_depth(10.)).is_err());
 }
 
 /// A view's camera at one tick: where it is and how it projects. It belongs to the
