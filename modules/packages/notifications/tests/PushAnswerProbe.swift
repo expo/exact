@@ -15,12 +15,29 @@ final class Server: @unchecked Sendable {
   )? {
     precondition(milliseconds == 8000)
     sent.append(String(decoding: request, as: UTF8.self))
+    await MainActor.run {
+      let ui = UIApplication.shared
+      ui.now = ui.now + ui.postSeconds
+    }
     return next
   }
 }
 let exactPushSender = Server()
 
-enum UIBackgroundFetchResult { case noData, failed, newData }
+// The probe substitutes this clock for DispatchTime.now() at the two delivery boundaries.
+func testTime() -> DispatchTime {
+  MainActor.assumeIsolated { UIApplication.shared.now }
+}
+
+enum UIBackgroundTaskIdentifier { case invalid, answer }
+enum UIBackgroundFetchResult {
+  case noData, failed, received
+
+  @MainActor static var newData: Self {
+    precondition(UIApplication.shared.wakeSeconds == 0, "reported success after the press deadline")
+    return .received
+  }
+}
 @MainActor final class AppDelegate {
   var pendingSession: SessionView?
 }
@@ -29,11 +46,20 @@ enum UIBackgroundFetchResult { case noData, failed, newData }
   let delegate: AnyObject? = AppDelegate()
   var events = [[String: String]]()
   var open = 0
-  func beginBackgroundTask() -> Int {
+  var now = DispatchTime.now() + 60
+  var postSeconds = 0.0
+  var wakeSeconds = 0.0
+  var expireDuringWake = false
+  var expiration: (() -> Void)?
+  func beginBackgroundTask(expirationHandler: (() -> Void)? = nil) -> UIBackgroundTaskIdentifier {
+    expiration = expirationHandler
     open += 1
-    return open
+    return .answer
   }
-  func endBackgroundTask(_: Int) { open -= 1 }
+  func endBackgroundTask(_: UIBackgroundTaskIdentifier) {
+    open -= 1
+    expiration = nil
+  }
 }
 
 @MainActor final class SessionView {
@@ -54,11 +80,21 @@ func finishWindowlessTurn(_: SessionView) {}
 ) -> Bool {
   let event = try! JSONDecoder().decode(
     [String: String].self, from: Data(bytes: bytes!, count: count))
-  UIApplication.shared.events.append(event)
+  let ui = UIApplication.shared
+  ui.events.append(event)
+  ui.now = ui.now + ui.wakeSeconds
+  if ui.expireDuringWake {
+    DispatchQueue.main.async {
+      ui.expiration?()
+      precondition(ui.open == 0, "kept an expired background task")
+    }
+  }
   return true
 }
 
-func exact_push_pending(_: UnsafeMutableRawPointer, _: UInt64, _: UInt64) -> Bool { false }
+@MainActor func exact_push_pending(_: UnsafeMutableRawPointer, _: UInt64, _: UInt64) -> Bool {
+  UIApplication.shared.expireDuringWake
+}
 
 final class UNPushNotificationTrigger: NSObject {}
 final class UNNotificationRequest: NSObject {
@@ -170,6 +206,24 @@ func pushPath(_ notification: UNNotification) -> String? {
         ["action": "accept", "data": #"{"body":"Taken"}"#],
         ["action": "accept", "data": "null"],
       ], "delivered an unconfirmed answer")
+    let ui = UIApplication.shared
+    ui.expireDuringWake = true
+    _ = await press(200, good)
+    ui.expireDuringWake = false
+    precondition(ui.open == 0 && ui.events.count == 4)
+
+    ui.postSeconds = 25
+    _ = await press(200, good)
+    precondition(ui.events.count == 4, "started a wake after the press deadline")
+    ui.postSeconds = 8
+    ui.wakeSeconds = 17
+    _ = await press(200, good)
+    precondition(ui.open == 0 && ui.events.count == 5)
+
+    ui.wakeSeconds = 0
+    _ = await press(200, "\u{FEFF}" + good)
+    precondition(
+      ui.events.last?["data"] == good && ui.events.count == 6, "forwarded a byte-order mark")
     print("ok")
   }
 }

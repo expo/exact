@@ -716,17 +716,41 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
 #[test]
 #[ignore = "hourly: compiles PushAnswer.swift with swiftc"]
 fn a_press_never_claims_an_outcome_the_server_did_not_give() {
-    let buttons = include_str!("../tests/PushAnswerProbe.swift");
-    let wake = include_str!("../swift/PushWake.swift").replace("import UIKit", "");
-    let source = include_str!("../swift/PushAnswer.swift").replace("import UIKit\n", "");
-    let probe = format!("{buttons}\n{wake}");
-    let probe = probe.as_str();
+    let probe = include_str!("../tests/PushAnswerProbe.swift");
+    let clock = |source: &str| {
+        source
+            .replace("import UIKit", "")
+            .replace("DispatchTime.now()", "testTime()")
+    };
+    let buttons = clock(include_str!("../swift/PushAnswer.swift"));
+    let wake = clock(include_str!("../swift/PushWake.swift"));
+    let source = format!("{buttons}\n{wake}");
     run_slice_probe("settings", &source, probe, "answer").unwrap();
 
     // Without the concrete overload a button still posts its notice, but no action runs.
-    let missing = run_slice_probe("settings", &source, buttons, "answer-no-wake").unwrap_err();
+    let missing = run_slice_probe("settings", &buttons, probe, "answer-no-wake").unwrap_err();
     assert!(missing.contains("lost the server reply"), "{missing}");
     let seeds = [
+        (
+            "data, deadline, task.finish",
+            "data, testTime() + 25, task.finish",
+            "reported success after the press deadline",
+        ),
+        (
+            "testTime() < deadline",
+            "true",
+            "started a wake after the press deadline",
+        ),
+        (
+            "if testTime() >= deadline",
+            "if testTime() > deadline",
+            "reported success after the press deadline",
+        ),
+        (
+            "beginBackgroundTask { [weak self] in self?.finish() }",
+            "beginBackgroundTask()",
+            "kept an expired background task",
+        ),
         (
             "String?.none",
             "String?.some(\"null\")",

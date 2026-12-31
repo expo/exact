@@ -383,6 +383,8 @@ book! {
                             let mut row = core::mem::take(&mut data.mutations[index]);
                             row.detach();
                             data.install_row(index, row, now);
+                            #[cfg(any(not(exact_core_product), exact_push_wakes))]
+                            data.update_wakes(None);
                         }
                     },
                 })

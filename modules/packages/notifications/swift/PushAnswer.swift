@@ -62,8 +62,31 @@ func answerNotice(_ notification: UNNotification) -> Bool {
 // PushWake.swift supplies the concrete overload when the root binds pushmessage.
 @MainActor private func wakeAfterAnswer<T>(
   _: T, _: String, _: String, _: DispatchTime, _ done: @escaping () -> Void
-) {
+) -> (() -> Void)? {
   done()
+  return nil
+}
+
+@MainActor private final class AnswerTask {
+  var cancelWake: (() -> Void)?
+  private var task: UIBackgroundTaskIdentifier?
+  private let done: () -> Void
+
+  init(_ deadline: DispatchTime, _ done: @escaping () -> Void) {
+    self.done = done
+    task = UIApplication.shared.beginBackgroundTask { [weak self] in self?.finish() }
+    DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self] in self?.finish() }
+  }
+
+  var active: Bool { task != nil }
+
+  func finish() {
+    guard let id = task else { return }
+    task = nil
+    cancelWake?()
+    done()
+    if id != .invalid { UIApplication.shared.endBackgroundTask(id) }
+  }
 }
 
 /// Takes the press of a declared button, and calls `done` once the person can read the outcome.
@@ -80,8 +103,9 @@ func answerPush(_ response: UNNotificationResponse, _ done: @escaping @Sendable 
   let path = pushPath(response.notification) ?? ""
   let deadline = DispatchTime.now() + 25
   Task { @MainActor in
-    let task = UIApplication.shared.beginBackgroundTask()
+    let task = AnswerTask(deadline, done)
     let outcome = await row.reply(to: action, answer)
+    guard task.active else { return }
     if let reply = outcome.notice {
       let notice = UNMutableNotificationContent()
       notice.title = reply.title ?? title
@@ -91,14 +115,10 @@ func answerPush(_ response: UNNotificationResponse, _ done: @escaping @Sendable 
       let request = UNNotificationRequest(identifier: id, content: notice, trigger: nil)
       try? await UNUserNotificationCenter.current().add(request)
     }
-    let finish: () -> Void = {
-      done()
-      UIApplication.shared.endBackgroundTask(task)
-    }
-    guard let data = outcome.data, let app = UIApplication.shared.delegate as? AppDelegate,
-      DispatchTime.now() < deadline
-    else { return finish() }
-    wakeAfterAnswer(app, action, data, deadline, finish)
+    guard task.active, let data = outcome.data,
+      let app = UIApplication.shared.delegate as? AppDelegate, DispatchTime.now() < deadline
+    else { return task.finish() }
+    task.cancelWake = wakeAfterAnswer(app, action, data, deadline, task.finish)
   }
   return true
 }

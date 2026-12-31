@@ -141,8 +141,9 @@ fn check_release_and_retirement<const CALLS: bool>() {
 #[cfg(any(not(exact_core_product), exact_push_wakes))]
 #[test]
 fn a_finished_reply_releases_its_wake() {
-    let mut data: Data = Data {
+    let mut data: Data<true, true, true, false, 0, 0, 1> = Data {
         sent: 2,
+        due: Deadlines::new(1),
         mutations: vec![Mutation {
             follow: true,
             follow_seq: 2,
@@ -167,6 +168,7 @@ fn a_finished_reply_releases_its_wake() {
     }));
     data.inherit_wake(1, 1);
     assert!(data.sends_pending(0, 1));
+    let waiting = data.mutations[0].clone();
     data.install(
         Prepared {
             sent: 2,
@@ -176,4 +178,11 @@ fn a_finished_reply_releases_its_wake() {
         0.,
     );
     assert!(data.reply_roots.is_none(), "retained a retired send");
+
+    data.install_row(0, waiting, 0.);
+    data.inherit_wake(1, 1);
+    assert!(data.sends_pending(0, 1));
+    (&mut data as &mut dyn Book).detach(0, 0.);
+    assert!(!data.sends_pending(0, 1));
+    assert!(data.reply_roots.is_none(), "retained a detached send");
 }

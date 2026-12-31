@@ -3955,6 +3955,9 @@ For Accept, `e.action` is `accept`. Send the reply as UTF-8 JSON. The field
 `null` for 204. A refusal with a message also reaches the action. Use the
 reply to decide what changed. When the notice says `unconfirmed`, no
 action runs. The 25 seconds start at the press and include the native POST.
+If iOS ends the background task sooner, Exact stops waiting and keeps
+changes already made. Rebuild apps that used the data-only `PushMessage`
+before publishing an update that requires `action`.
 
 Your service has four things to do:
 
