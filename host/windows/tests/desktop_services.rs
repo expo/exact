@@ -24,7 +24,6 @@ use exact_linux::{
     Calls,
 };
 use std::{
-    ffi::c_void,
     fs,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
@@ -33,26 +32,37 @@ use std::{
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
+use windows::{
+    core::{w, PCWSTR, PWSTR},
+    Win32::{
+        Foundation::{CloseHandle, LocalFree, HLOCAL, LPARAM, WPARAM},
+        Security::{
+            Credentials::{
+                CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW,
+                CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+            },
+            Cryptography::{
+                CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+            },
+        },
+        System::{
+            Power::{
+                PowerClearRequest, PowerCreateRequest, PowerRequestSystemRequired, PowerSetRequest,
+            },
+            Threading::{
+                CreateWaitableTimerExW, SetWaitableTimerEx, WaitForSingleObject,
+                POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0,
+            },
+        },
+        UI::WindowsAndMessaging::{
+            FindWindowExW, SendMessageW, HWND_MESSAGE, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND,
+            WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+        },
+    },
+};
 
 fn bench_windows_timers() {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn CreateWaitableTimerExW(a: *const c_void, n: *const u16, f: u32, acc: u32)
-            -> *mut c_void;
-        fn SetWaitableTimerEx(
-            t: *mut c_void,
-            d: *const i64,
-            p: i32,
-            r: *const c_void,
-            arg: *mut c_void,
-            w: *const c_void,
-            tol: u32,
-        ) -> i32;
-        fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32;
-        fn CloseHandle(h: *mut c_void) -> i32;
-    }
-    let timer = unsafe { CreateWaitableTimerExW(ptr::null(), ptr::null(), 0x3, 0x001F_0003) };
-    assert!(!timer.is_null());
+    let timer = unsafe { CreateWaitableTimerExW(None, None, 0x3, 0x001F_0003) }.unwrap();
     let (tx, rx) = mpsc::channel::<u64>();
     let sched = OsTimerScheduler::new(move |id| {
         let _ = tx.send(id);
@@ -64,12 +74,7 @@ fn bench_windows_timers() {
             -((delay_ms as i64) * 10_000),
         );
         for w in 0..3u64 {
-            assert_ne!(
-                unsafe {
-                    SetWaitableTimerEx(timer, &due, 0, ptr::null(), ptr::null_mut(), ptr::null(), 0)
-                },
-                0
-            );
+            assert!(unsafe { SetWaitableTimerEx(timer, &due, 0, None, None, None, 0) }.as_bool());
             unsafe { WaitForSingleObject(timer, 2_000) };
             sched.set(w + 1, delay);
             let _ = rx.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -77,12 +82,7 @@ fn bench_windows_timers() {
         let (mut d_over, mut e_over) = (Vec::with_capacity(20), Vec::with_capacity(20));
         for i in 0..20u64 {
             let t0 = Instant::now();
-            assert_ne!(
-                unsafe {
-                    SetWaitableTimerEx(timer, &due, 0, ptr::null(), ptr::null_mut(), ptr::null(), 0)
-                },
-                0
-            );
+            assert!(unsafe { SetWaitableTimerEx(timer, &due, 0, None, None, None, 0) }.as_bool());
             unsafe { WaitForSingleObject(timer, 2_000) };
             d_over.push(t0.elapsed().saturating_sub(delay).as_secs_f64() * 1e6);
 
@@ -99,40 +99,26 @@ fn bench_windows_timers() {
         );
         println!("[WIN_BENCH] timers_{delay_ms}ms direct_overshoot_med={dm:.1}us (p95={dp:.1}us) exact_overshoot_med={em:.1}us (p95={ep:.1}us) delta={:+.1}us", em - dm);
     }
-    unsafe { CloseHandle(timer) };
+    let _ = unsafe { CloseHandle(timer) };
 }
 
 fn bench_windows_life(life_built: &BuiltSuiteApp) {
-    #[repr(C)]
-    struct ReasonContext {
-        version: u32,
-        flags: u32,
-        reason: *const u16,
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn PowerCreateRequest(ctx: *const ReasonContext) -> *mut c_void;
-        fn PowerSetRequest(req: *mut c_void, kind: i32) -> i32;
-        fn PowerClearRequest(req: *mut c_void, kind: i32) -> i32;
-        fn CloseHandle(h: *mut c_void) -> i32;
-    }
-    let reason: Vec<u16> = "bench\0".encode_utf16().collect();
+    let mut reason: Vec<u16> = "bench\0".encode_utf16().collect();
     let (mut direct_us, mut exact_us) = (Vec::with_capacity(50), Vec::with_capacity(50));
     for _ in 0..50 {
         let t0 = Instant::now();
-        let ctx = ReasonContext {
-            version: 0,
-            flags: 1,
-            reason: reason.as_ptr(),
+        let ctx = REASON_CONTEXT {
+            Version: 0,
+            Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+            Reason: REASON_CONTEXT_0 {
+                SimpleReasonString: PWSTR(reason.as_mut_ptr()),
+            },
         };
         unsafe {
-            let h = PowerCreateRequest(&ctx);
-            assert!(!h.is_null());
-            let _ = (
-                PowerSetRequest(h, 1),
-                PowerClearRequest(h, 1),
-                CloseHandle(h),
-            );
+            let h = PowerCreateRequest(&ctx).unwrap();
+            let _ = PowerSetRequest(h, PowerRequestSystemRequired);
+            let _ = PowerClearRequest(h, PowerRequestSystemRequired);
+            let _ = CloseHandle(h);
         }
         direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
     }
@@ -151,74 +137,23 @@ fn bench_windows_life(life_built: &BuiltSuiteApp) {
 }
 
 fn bench_windows_secrets(dpapi_dir: &Path) {
-    #[repr(C)]
-    struct CredentialW {
-        flags: u32,
-        ty: u32,
-        target: *mut u16,
-        comment: *mut u16,
-        written: u64,
-        size: u32,
-        blob: *mut u8,
-        persist: u32,
-        ac: u32,
-        attrs: *mut c_void,
-        alias: *mut u16,
-        user: *mut u16,
-    }
-    #[repr(C)]
-    struct DataBlob {
-        cb: u32,
-        pb: *mut u8,
-    }
-    #[link(name = "advapi32")]
-    unsafe extern "system" {
-        fn CredWriteW(c: *const CredentialW, f: u32) -> i32;
-        fn CredReadW(t: *const u16, ty: u32, f: u32, out: *mut *mut CredentialW) -> i32;
-        fn CredDeleteW(t: *const u16, ty: u32, f: u32) -> i32;
-        fn CredFree(b: *mut c_void);
-    }
-    #[link(name = "crypt32")]
-    unsafe extern "system" {
-        fn CryptProtectData(
-            i: *mut DataBlob,
-            d: *const u16,
-            e: *mut DataBlob,
-            r: *mut c_void,
-            p: *mut c_void,
-            f: u32,
-            o: *mut DataBlob,
-        ) -> i32;
-        fn CryptUnprotectData(
-            i: *mut DataBlob,
-            d: *mut *mut u16,
-            e: *mut DataBlob,
-            r: *mut c_void,
-            p: *mut c_void,
-            f: u32,
-            o: *mut DataBlob,
-        ) -> i32;
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn LocalFree(p: *mut c_void) -> *mut c_void;
-    }
-
     let (mut target, mut payload) = (
         "exact:dev.exact.bench.direct:k\0"
             .encode_utf16()
             .collect::<Vec<_>>(),
         vec![b'C'; 256],
     );
-    let mut cred: CredentialW = unsafe { std::mem::zeroed() };
-    cred.ty = 1;
-    cred.target = target.as_mut_ptr();
-    cred.size = payload.len() as u32;
-    cred.blob = payload.as_mut_ptr();
-    cred.persist = 2;
-    let use_cred = unsafe { CredWriteW(&cred, 0) != 0 };
+    let cred = CREDENTIALW {
+        Type: CRED_TYPE_GENERIC,
+        TargetName: PWSTR(target.as_mut_ptr()),
+        CredentialBlobSize: payload.len() as u32,
+        CredentialBlob: payload.as_mut_ptr(),
+        Persist: CRED_PERSIST_LOCAL_MACHINE,
+        ..Default::default()
+    };
+    let use_cred = unsafe { CredWriteW(&cred, 0) }.is_ok();
     if use_cred {
-        unsafe { CredDeleteW(target.as_ptr(), 1, 0) };
+        let _ = unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) };
     }
 
     let (mut direct_us, df) = (Vec::with_capacity(20), dpapi_dir.join("direct-bench.dpapi"));
@@ -226,60 +161,50 @@ fn bench_windows_secrets(dpapi_dir: &Path) {
         let t0 = Instant::now();
         unsafe {
             if use_cred {
-                assert_ne!(CredWriteW(&cred, 0), 0);
+                CredWriteW(&cred, 0).unwrap();
                 let mut out = ptr::null_mut();
-                assert_ne!(CredReadW(target.as_ptr(), 1, 0, &mut out), 0);
+                CredReadW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None, &mut out).unwrap();
                 CredFree(out.cast());
-                assert_ne!(CredDeleteW(target.as_ptr(), 1, 0), 0);
+                CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None).unwrap();
             } else {
-                let (mut ib, mut ob) = (
-                    DataBlob {
-                        cb: payload.len() as u32,
-                        pb: payload.as_mut_ptr(),
-                    },
-                    DataBlob {
-                        cb: 0,
-                        pb: ptr::null_mut(),
-                    },
-                );
-                assert_ne!(
-                    CryptProtectData(
-                        &mut ib,
-                        target.as_ptr(),
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                        1,
-                        &mut ob
-                    ),
-                    0
-                );
-                fs::write(&df, std::slice::from_raw_parts(ob.pb, ob.cb as usize)).unwrap();
-                LocalFree(ob.pb.cast());
+                let ib = CRYPT_INTEGER_BLOB {
+                    cbData: payload.len() as u32,
+                    pbData: payload.as_mut_ptr(),
+                };
+                let mut ob = CRYPT_INTEGER_BLOB::default();
+                CryptProtectData(
+                    &ib,
+                    PCWSTR(target.as_ptr()),
+                    None,
+                    None,
+                    None,
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut ob,
+                )
+                .unwrap();
+                fs::write(
+                    &df,
+                    std::slice::from_raw_parts(ob.pbData, ob.cbData as usize),
+                )
+                .unwrap();
+                let _ = LocalFree(Some(HLOCAL(ob.pbData.cast())));
                 let mut enc = fs::read(&df).unwrap();
-                let (mut di, mut do_) = (
-                    DataBlob {
-                        cb: enc.len() as u32,
-                        pb: enc.as_mut_ptr(),
-                    },
-                    DataBlob {
-                        cb: 0,
-                        pb: ptr::null_mut(),
-                    },
-                );
-                assert_ne!(
-                    CryptUnprotectData(
-                        &mut di,
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                        1,
-                        &mut do_
-                    ),
-                    0
-                );
-                LocalFree(do_.pb.cast());
+                let di = CRYPT_INTEGER_BLOB {
+                    cbData: enc.len() as u32,
+                    pbData: enc.as_mut_ptr(),
+                };
+                let mut do_ = CRYPT_INTEGER_BLOB::default();
+                CryptUnprotectData(
+                    &di,
+                    None,
+                    None,
+                    None,
+                    None,
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut do_,
+                )
+                .unwrap();
+                let _ = LocalFree(Some(HLOCAL(do_.pbData.cast())));
                 let _ = fs::remove_file(&df);
             }
         }
@@ -386,34 +311,43 @@ fn windows_five_services_rust_c_and_benchmarks() {
 
         let life = build_suite_row("life", lang, BuildHost::Windows, "windows", release);
         {
-            #[link(name = "user32")]
-            unsafe extern "system" {
-                fn FindWindowExW(p: isize, c: isize, cls: *const u16, name: *const u16) -> isize;
-                fn SendMessageW(h: isize, msg: u32, wp: usize, lp: isize) -> isize;
-            }
             let mut app = open_suite_app(&life, None);
             verify_life_focus(&mut app);
-            let cls: Vec<u16> = "ExactWinLifeMessageWindow\0".encode_utf16().collect();
-            let hwnd = unsafe { FindWindowExW(-3, 0, cls.as_ptr(), ptr::null()) };
-            assert_ne!(hwnd, 0);
-            for (msg, wp, want) in [
-                (0x0218u32, 0x0004usize, "background"),
-                (0x0218, 0x0012, "foreground"),
-                (0x02B1, 0x7, "background"),
-                (0x02B1, 0x8, "foreground"),
-            ] {
-                unsafe { SendMessageW(hwnd, msg, wp, 0) };
+            let hwnd = unsafe {
+                FindWindowExW(
+                    Some(HWND_MESSAGE),
+                    None,
+                    w!("ExactWinLifeMessageWindow"),
+                    PCWSTR::null(),
+                )
+            }
+            .unwrap();
+            let msgs = [
+                (WM_POWERBROADCAST, PBT_APMSUSPEND as usize, "background"),
+                (
+                    WM_POWERBROADCAST,
+                    PBT_APMRESUMEAUTOMATIC as usize,
+                    "foreground",
+                ),
+                (
+                    WM_WTSSESSION_CHANGE,
+                    WTS_SESSION_LOCK as usize,
+                    "background",
+                ),
+                (
+                    WM_WTSSESSION_CHANGE,
+                    WTS_SESSION_UNLOCK as usize,
+                    "foreground",
+                ),
+            ];
+            for (msg, wp, want) in msgs {
+                unsafe { SendMessageW(hwnd, msg, Some(WPARAM(wp)), Some(LPARAM(0))) };
                 assert_eq!(call_text(&mut app, "lifeStatus", vec![]), want);
             }
             app.window_active(false);
             assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
-            for (msg, wp) in [
-                (0x0218u32, 0x0004usize),
-                (0x0218, 0x0012),
-                (0x02B1, 0x7),
-                (0x02B1, 0x8),
-            ] {
-                unsafe { SendMessageW(hwnd, msg, wp, 0) };
+            for (msg, wp, _) in msgs {
+                unsafe { SendMessageW(hwnd, msg, Some(WPARAM(wp)), Some(LPARAM(0))) };
             }
             assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
             app.window_active(true);

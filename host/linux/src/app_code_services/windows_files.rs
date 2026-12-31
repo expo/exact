@@ -8,7 +8,7 @@ use exact_service_files::{AppFolders, FileError, PickRequest, PickedBackend, Pic
 use serde_json::{json, Value as JsonValue};
 use std::{
     cell::Cell,
-    ffi::{c_void, OsString},
+    ffi::OsString,
     fs,
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
@@ -18,84 +18,27 @@ use std::{
         Arc,
     },
 };
-
-#[repr(C)]
-struct Guid(u32, u16, u16, [u8; 8]);
-#[repr(C)]
-struct ComDlgFilterSpec {
-    name: *const u16,
-    spec: *const u16,
-}
-
-const FOLDERID_LOCAL_APPDATA: Guid = Guid(
-    0xF1B3_2785,
-    0x6FBA,
-    0x4FCF,
-    [0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91],
-);
-const CLSID_FILE_OPEN_DIALOG: Guid = Guid(
-    0xDC1C_5A9C,
-    0xE88A,
-    0x4DDE,
-    [0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7],
-);
-const IID_IFILE_OPEN_DIALOG: Guid = Guid(
-    0xD57C_7288,
-    0xD4AD,
-    0x4768,
-    [0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60],
-);
-
-const FOS_PICKFOLDERS: u32 = 0x20;
-const FOS_FORCEFILESYSTEM: u32 = 0x40;
-const FOS_ALLOWMULTISELECT: u32 = 0x200;
-const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
-const HRESULT_CANCELLED: i32 = -2147023673i32;
-const WM_CLOSE: u32 = 0x0010;
-
-type EnumWindowsProc = unsafe extern "system" fn(*mut c_void, isize) -> i32;
-type TimerProc = unsafe extern "system" fn(*mut c_void, u32, usize, u32);
-
-#[link(name = "shell32")]
-unsafe extern "system" {
-    fn SHGetKnownFolderPath(
-        rfid: *const Guid,
-        flags: u32,
-        tok: *mut c_void,
-        out: *mut *mut u16,
-    ) -> i32;
-}
-#[link(name = "ole32")]
-unsafe extern "system" {
-    fn CoTaskMemFree(ptr: *mut c_void);
-    fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> i32;
-    fn CoUninitialize();
-    fn CoCreateInstance(
-        clsid: *const Guid,
-        outer: *mut c_void,
-        clsctx: u32,
-        riid: *const Guid,
-        ppv: *mut *mut c_void,
-    ) -> i32;
-}
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetCurrentThreadId() -> u32;
-}
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn EnumThreadWindows(tid: u32, lpfn: EnumWindowsProc, lparam: isize) -> i32;
-    fn PostMessageW(hwnd: *mut c_void, msg: u32, wp: usize, lp: isize) -> i32;
-    fn SetTimer(hwnd: *mut c_void, id: usize, elapse: u32, func: Option<TimerProc>) -> usize;
-    fn KillTimer(hwnd: *mut c_void, id: usize) -> i32;
-}
-
-macro_rules! com_fn {
-    ($obj:expr, $slot:expr, $ty:ty) => {{
-        let vtbl = *($obj as *const *const usize);
-        std::mem::transmute::<usize, $ty>(*vtbl.add($slot))
-    }};
-}
+use windows::{
+    core::{BOOL, HRESULT, PCWSTR, PWSTR},
+    Win32::{
+        Foundation::{ERROR_CANCELLED, HWND, LPARAM, WPARAM},
+        System::{
+            Com::{
+                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+            },
+            Threading::GetCurrentThreadId,
+        },
+        UI::{
+            Shell::{
+                Common::COMDLG_FILTERSPEC, FOLDERID_LocalAppData, FileOpenDialog, IFileOpenDialog,
+                SHGetKnownFolderPath, FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
+                KNOWN_FOLDER_FLAG, SIGDN_FILESYSPATH,
+            },
+            WindowsAndMessaging::{EnumThreadWindows, KillTimer, PostMessageW, SetTimer, WM_CLOSE},
+        },
+    },
+};
 
 struct CoGuard(bool);
 impl Drop for CoGuard {
@@ -106,36 +49,26 @@ impl Drop for CoGuard {
     }
 }
 
-struct ComPtr(*mut c_void);
-impl Drop for ComPtr {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                let rel = com_fn!(self.0, 2, unsafe extern "system" fn(*mut c_void) -> u32);
-                rel(self.0);
-            }
-        }
-    }
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
 }
 
-unsafe fn wide_ptr_to_path(raw: *mut u16) -> PathBuf {
-    let mut len = 0usize;
-    while *raw.add(len) != 0 {
-        len += 1;
-    }
-    let path = PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(raw, len)));
-    CoTaskMemFree(raw.cast());
+unsafe fn pwstr_to_path(raw: PWSTR) -> PathBuf {
+    let slice = raw.as_wide();
+    let path = PathBuf::from(OsString::from_wide(slice));
+    CoTaskMemFree(Some(raw.0.cast()));
     path
 }
 
 pub(super) fn known_local_app_data() -> PathBuf {
-    let mut raw = ptr::null_mut();
-    if unsafe { SHGetKnownFolderPath(&FOLDERID_LOCAL_APPDATA, 0, ptr::null_mut(), &mut raw) } >= 0
-        && !raw.is_null()
+    if let Ok(raw) =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, KNOWN_FOLDER_FLAG(0), None) }
     {
-        let p = unsafe { wide_ptr_to_path(raw) };
-        if !p.as_os_str().is_empty() {
-            return p;
+        if !raw.is_null() {
+            let p = unsafe { pwstr_to_path(raw) };
+            if !p.as_os_str().is_empty() {
+                return p;
+            }
         }
     }
     std::env::temp_dir()
@@ -226,102 +159,61 @@ impl WinBookmark {
     }
 }
 
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
-
-unsafe extern "system" fn close_thread_window_cb(hwnd: *mut c_void, _: isize) -> i32 {
-    if !hwnd.is_null() {
-        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+unsafe extern "system" fn close_thread_window_cb(hwnd: HWND, _: LPARAM) -> BOOL {
+    if !hwnd.0.is_null() {
+        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
     }
-    1
+    BOOL(1)
 }
 
 thread_local! {
     static CURRENT_DIALOG_CANCEL: Cell<*const AtomicBool> = const { Cell::new(ptr::null()) };
 }
 
-unsafe extern "system" fn cancel_poll_timer_proc(_: *mut c_void, _: u32, _: usize, _: u32) {
+unsafe extern "system" fn cancel_poll_timer_proc(_: HWND, _: u32, _: usize, _: u32) {
     let flag = CURRENT_DIALOG_CANCEL.with(Cell::get);
     if !flag.is_null() && (*flag).load(Ordering::Acquire) {
-        EnumThreadWindows(GetCurrentThreadId(), close_thread_window_cb, 0);
+        let _ = EnumThreadWindows(
+            GetCurrentThreadId(),
+            Some(close_thread_window_cb),
+            LPARAM(0),
+        );
     }
 }
 
 unsafe fn show_file_open_dialog(
     req: &PickRequest,
-    parent_hwnd: *mut c_void,
+    parent: Option<HWND>,
     cancel: &AtomicBool,
     dialog_tid: &AtomicU32,
 ) -> Result<Vec<PathBuf>, FileError> {
     if cancel.load(Ordering::Acquire) {
         return Err(FileError::new("E_CANCELLED", "file picker cancelled"));
     }
-    let _co = CoGuard(CoInitializeEx(ptr::null_mut(), 0x2) >= 0);
-    let mut raw_dlg = ptr::null_mut();
-    let hr = CoCreateInstance(
-        &CLSID_FILE_OPEN_DIALOG,
-        ptr::null_mut(),
-        0x1,
-        &IID_IFILE_OPEN_DIALOG,
-        &mut raw_dlg,
-    );
-    if hr < 0 || raw_dlg.is_null() {
-        return Err(FileError::new(
-            "E_UNAVAILABLE",
-            format!(
-                "CoCreateInstance(FileOpenDialog) failed: 0x{:08x}",
-                hr as u32
-            ),
-        ));
-    }
-    let dlg = ComPtr(raw_dlg);
-    let show = com_fn!(
-        dlg.0,
-        3,
-        unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32
-    );
-    let set_types = com_fn!(
-        dlg.0,
-        4,
-        unsafe extern "system" fn(*mut c_void, u32, *const ComDlgFilterSpec) -> i32
-    );
-    let set_opts = com_fn!(dlg.0, 9, unsafe extern "system" fn(*mut c_void, u32) -> i32);
-    let get_opts = com_fn!(
-        dlg.0,
-        10,
-        unsafe extern "system" fn(*mut c_void, *mut u32) -> i32
-    );
-    let set_title = com_fn!(
-        dlg.0,
-        17,
-        unsafe extern "system" fn(*mut c_void, *const u16) -> i32
-    );
-    let get_results = com_fn!(
-        dlg.0,
-        27,
-        unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32
-    );
+    let _co = CoGuard(CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok());
+    let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+        .map_err(|e| {
+            FileError::new(
+                "E_UNAVAILABLE",
+                format!("CoCreateInstance(FileOpenDialog): {e}"),
+            )
+        })?;
 
-    let mut opts = 0u32;
-    let _ = get_opts(dlg.0, &mut opts);
-    opts |= FOS_FORCEFILESYSTEM
-        | if req.is_dir {
-            FOS_PICKFOLDERS
-        } else if req.multiple {
-            FOS_ALLOWMULTISELECT
-        } else {
-            0
-        };
-    let _ = set_opts(dlg.0, opts);
+    let mut opts = dlg.GetOptions().unwrap_or_default() | FOS_FORCEFILESYSTEM;
+    if req.is_dir {
+        opts |= FOS_PICKFOLDERS;
+    } else if req.multiple {
+        opts |= FOS_ALLOWMULTISELECT;
+    }
+    let _ = dlg.SetOptions(opts);
     let title = to_wide(if req.is_dir {
         "Choose Folder"
     } else {
         "Choose File"
     });
-    let _ = set_title(dlg.0, title.as_ptr());
+    let _ = dlg.SetTitle(PCWSTR(title.as_ptr()));
 
-    let (filter_name_w, filter_spec_w);
+    let (name_w, spec_w);
     if !req.is_dir && !req.types.is_empty() {
         let pats: Vec<String> = req
             .types
@@ -336,13 +228,13 @@ unsafe fn show_file_open_dialog(
             })
             .collect();
         if !pats.is_empty() {
-            filter_name_w = to_wide("Allowed Files");
-            filter_spec_w = to_wide(&pats.join(";"));
-            let spec = ComDlgFilterSpec {
-                name: filter_name_w.as_ptr(),
-                spec: filter_spec_w.as_ptr(),
-            };
-            let _ = set_types(dlg.0, 1, &spec);
+            name_w = to_wide("Allowed Files");
+            spec_w = to_wide(&pats.join(";"));
+            let spec = [COMDLG_FILTERSPEC {
+                pszName: PCWSTR(name_w.as_ptr()),
+                pszSpec: PCWSTR(spec_w.as_ptr()),
+            }];
+            let _ = dlg.SetFileTypes(&spec);
         }
     }
     if cancel.load(Ordering::Acquire) {
@@ -351,57 +243,37 @@ unsafe fn show_file_open_dialog(
 
     dialog_tid.store(GetCurrentThreadId(), Ordering::Release);
     CURRENT_DIALOG_CANCEL.with(|c| c.set(cancel as *const AtomicBool));
-    let timer_id = SetTimer(ptr::null_mut(), 0, 50, Some(cancel_poll_timer_proc));
-    let hr = show(dlg.0, parent_hwnd);
+    let timer_id = SetTimer(None, 0, 50, Some(cancel_poll_timer_proc));
+    let show_res = dlg.Show(parent);
     if timer_id != 0 {
-        KillTimer(ptr::null_mut(), timer_id);
+        let _ = KillTimer(None, timer_id);
     }
     CURRENT_DIALOG_CANCEL.with(|c| c.set(ptr::null()));
     dialog_tid.store(0, Ordering::Release);
 
-    if hr == HRESULT_CANCELLED || cancel.load(Ordering::Acquire) {
+    if let Err(e) = show_res {
+        if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) || cancel.load(Ordering::Acquire) {
+            return Err(FileError::new("E_CANCELLED", "user cancelled file picker"));
+        }
+        return Err(FileError::new(
+            "E_IO",
+            format!("IFileOpenDialog::Show: {e}"),
+        ));
+    }
+    if cancel.load(Ordering::Acquire) {
         return Err(FileError::new("E_CANCELLED", "user cancelled file picker"));
     }
-    if hr < 0 {
-        return Err(FileError::new(
-            "E_IO",
-            format!("IFileOpenDialog::Show failed: 0x{:08x}", hr as u32),
-        ));
-    }
-    let mut raw_arr = ptr::null_mut();
-    let hr = get_results(dlg.0, &mut raw_arr);
-    if hr < 0 || raw_arr.is_null() {
-        return Err(FileError::new(
-            "E_IO",
-            format!("IFileOpenDialog::GetResults failed: 0x{:08x}", hr as u32),
-        ));
-    }
-    let arr = ComPtr(raw_arr);
-    let get_count = com_fn!(
-        arr.0,
-        7,
-        unsafe extern "system" fn(*mut c_void, *mut u32) -> i32
-    );
-    let get_item = com_fn!(
-        arr.0,
-        8,
-        unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32
-    );
-    let mut count = 0u32;
-    let _ = get_count(arr.0, &mut count);
+    let arr = dlg
+        .GetResults()
+        .map_err(|e| FileError::new("E_IO", format!("GetResults: {e}")))?;
+    let count = arr.GetCount().unwrap_or(0);
     let mut paths = Vec::with_capacity(count as usize);
     for i in 0..count {
-        let mut raw_item = ptr::null_mut();
-        if get_item(arr.0, i, &mut raw_item) >= 0 && !raw_item.is_null() {
-            let item = ComPtr(raw_item);
-            let get_name = com_fn!(
-                item.0,
-                5,
-                unsafe extern "system" fn(*mut c_void, u32, *mut *mut u16) -> i32
-            );
-            let mut raw = ptr::null_mut();
-            if get_name(item.0, SIGDN_FILESYSPATH, &mut raw) >= 0 && !raw.is_null() {
-                paths.push(wide_ptr_to_path(raw));
+        if let Ok(item) = arr.GetItemAt(i) {
+            if let Ok(raw) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+                if !raw.is_null() {
+                    paths.push(pwstr_to_path(raw));
+                }
             }
         }
     }
@@ -419,7 +291,7 @@ impl ActiveWinPick {
         self.cancelled.store(true, Ordering::Release);
         let tid = self.dialog_tid.load(Ordering::Acquire);
         if tid != 0 {
-            unsafe { EnumThreadWindows(tid, close_thread_window_cb, 0) };
+            let _ = unsafe { EnumThreadWindows(tid, Some(close_thread_window_cb), LPARAM(0)) };
         }
     }
 }
@@ -442,10 +314,10 @@ impl WindowsFilePicker {
         }
     }
 
-    fn parent_hwnd(&self) -> *mut c_void {
+    fn parent_hwnd(&self) -> Option<HWND> {
         query_platform_main(&self.platform_main, |h| h.windows_hwnd as usize)
             .filter(|&raw| raw != 0)
-            .map_or(ptr::null_mut(), |raw| raw as *mut c_void)
+            .map(|raw| HWND(raw as *mut std::ffi::c_void))
     }
 
     /// Creates a lossless picked bookmark for `path` without opening a UI dialog (LLP 1197.001).
@@ -513,7 +385,6 @@ impl PickedBackend for WindowsFilePicker {
     fn cancel_pick(&self, opening: u64, request_id: u64) {
         self.book.cancel(opening, request_id, |a| a.cancel());
     }
-
     fn cancel_opening(&self, opening: u64) {
         self.book.cancel_opening(opening, |a| a.cancel());
     }
@@ -562,12 +433,12 @@ mod tests {
             let mut h = exact_library_session::abi::PlatformHandles::empty(
                 exact_library_session::abi::platform_kind::WINDOWS,
             );
-            h.windows_hwnd = sentinel as *mut c_void;
+            h.windows_hwnd = sentinel as *mut std::ffi::c_void;
             closure.run_with(&h);
             done(Ok(()));
         }));
         let picker = WindowsFilePicker::new_with_platform(slot);
-        assert_eq!(picker.parent_hwnd() as usize, sentinel);
+        assert_eq!(picker.parent_hwnd().unwrap().0 as usize, sentinel);
         picker.cancel_pick(5, 11);
         assert_eq!(
             picker

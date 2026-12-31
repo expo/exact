@@ -125,6 +125,26 @@ x11rb = { version = "0.14", default-features = false, features = ["randr"], opti
 # `staging` and `unstable` hold the protocol that gives the pointer its image.
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-future = { version = "0.3.2", optional = true }
+windows = { version = "0.62.2", optional = true, features = [
+    "Security_Credentials_UI",
+    "Win32_Foundation",
+    "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Power",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_System_TpmBaseServices",
+    "Win32_System_WinRT",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [build-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake", optional = true, features = ["vulkan"] }
 exact-gpu-manifest = { path = "../../gpu/manifest", optional = true }
@@ -361,9 +381,9 @@ app-code-http = [
 ]
 # Step 5d per-service desktop backends for compiled app code (P9: pay for what you use).
 app-code-timers = ["app-code", "exact-library-session/timers", "dep:exact-service-timers"]
-app-code-life = ["app-code", "exact-library-session/life", "dep:gio"]
-app-code-secrets = ["app-code", "exact-library-session/secrets", "dep:exact-service-secrets", "dep:exact-secrets", "exact-secrets/linux-service", "dep:base64", "dep:ring", "dep:sha2"]
-app-code-files = ["app-code", "exact-library-session/files", "dep:exact-service-files", "dep:gio", "dep:base64", "dep:serde_json"]
+app-code-life = ["app-code", "exact-library-session/life", "dep:gio", "dep:windows"]
+app-code-secrets = ["app-code", "exact-library-session/secrets", "dep:exact-service-secrets", "dep:exact-secrets", "exact-secrets/linux-service", "dep:base64", "dep:ring", "dep:sha2", "dep:windows", "dep:windows-future"]
+app-code-files = ["app-code", "exact-library-session/files", "dep:exact-service-files", "dep:gio", "dep:base64", "dep:serde_json", "dep:windows"]
 app-code-background = ["app-code", "exact-library-session/background"]
 app-code-services = [
     "app-code-timers",

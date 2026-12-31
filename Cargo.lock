@@ -3543,6 +3543,8 @@ dependencies = [
  "url",
  "wayland-client",
  "wayland-protocols",
+ "windows",
+ "windows-future",
  "x11rb",
  "xcursor",
 ]

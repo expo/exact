@@ -17,7 +17,7 @@ use exact_service_secrets::native::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::{c_char, c_void},
+    ffi::c_void,
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -29,105 +29,39 @@ use std::{
     thread,
     time::Duration,
 };
+use windows::{
+    core::{factory, HRESULT, HSTRING, PCWSTR, PWSTR},
+    Security::Credentials::UI::{
+        UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
+    },
+    Win32::{
+        Foundation::{LocalFree, ERROR_NOT_FOUND, ERROR_NO_SUCH_LOGON_SESSION, HLOCAL, HWND},
+        Security::{
+            Credentials::{
+                CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_ENTERPRISE,
+                CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+            },
+            Cryptography::{
+                CryptProtectData, CryptUnprotectData, NCryptFreeObject, NCryptOpenStorageProvider,
+                CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB, MS_PLATFORM_CRYPTO_PROVIDER,
+                NCRYPT_PROV_HANDLE,
+            },
+        },
+        System::{
+            TpmBaseServices::{
+                Tbsi_Context_Create, Tbsip_Context_Close, Tbsip_Submit_Command,
+                TBS_COMMAND_LOCALITY_ZERO, TBS_COMMAND_PRIORITY_NORMAL, TBS_CONTEXT_PARAMS2,
+                TBS_CONTEXT_PARAMS2_0,
+            },
+            WinRT::{
+                IUserConsentVerifierInterop, RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED,
+            },
+        },
+    },
+};
+use windows_future::{AsyncStatus, IAsyncOperation};
 
 const CRED_MAX_BLOB_BYTES: usize = 2560;
-const CRED_TYPE_GENERIC: u32 = 1;
-const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
-const CRED_PERSIST_ENTERPRISE: u32 = 3;
-const ERROR_NOT_FOUND: u32 = 1168;
-const ERROR_NO_SUCH_LOGON_SESSION: u32 = 1312;
-const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
-
-#[repr(C)]
-struct CredentialW {
-    flags: u32,
-    kind: u32,
-    target_name: *mut u16,
-    comment: *mut u16,
-    last_written: u64,
-    credential_blob_size: u32,
-    credential_blob: *mut u8,
-    persist: u32,
-    attribute_count: u32,
-    attributes: *mut c_void,
-    target_alias: *mut u16,
-    user_name: *mut u16,
-}
-
-#[repr(C)]
-struct DataBlob {
-    cb_data: u32,
-    pb_data: *mut u8,
-}
-
-#[repr(C)]
-struct TbsContextParams2 {
-    version: u32,
-    flags: u32,
-}
-
-#[repr(C)]
-struct Guid(u32, u16, u16, [u8; 8]);
-
-#[link(name = "advapi32")]
-unsafe extern "system" {
-    fn CredReadW(target: *const u16, kind: u32, flags: u32, cred: *mut *mut CredentialW) -> i32;
-    fn CredWriteW(cred: *mut CredentialW, flags: u32) -> i32;
-    fn CredDeleteW(target: *const u16, kind: u32, flags: u32) -> i32;
-    fn CredFree(buffer: *mut c_void);
-}
-#[link(name = "crypt32")]
-unsafe extern "system" {
-    fn CryptProtectData(
-        i: *mut DataBlob,
-        d: *const u16,
-        e: *mut DataBlob,
-        r: *mut c_void,
-        p: *mut c_void,
-        f: u32,
-        o: *mut DataBlob,
-    ) -> i32;
-    fn CryptUnprotectData(
-        i: *mut DataBlob,
-        d: *mut *mut u16,
-        e: *mut DataBlob,
-        r: *mut c_void,
-        p: *mut c_void,
-        f: u32,
-        o: *mut DataBlob,
-    ) -> i32;
-}
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetLastError() -> u32;
-    fn LocalFree(ptr: *mut c_void) -> *mut c_void;
-    fn LoadLibraryW(name: *const u16) -> *mut c_void;
-    fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
-}
-#[link(name = "ncrypt")]
-unsafe extern "system" {
-    fn NCryptOpenStorageProvider(provider: *mut usize, name: *const u16, flags: u32) -> i32;
-    fn NCryptFreeObject(object: usize) -> i32;
-}
-
-macro_rules! com_fn {
-    ($obj:expr, $slot:expr, $ty:ty) => {{
-        let vtbl = *($obj as *const *const usize);
-        std::mem::transmute::<usize, $ty>(*vtbl.add($slot))
-    }};
-}
-
-struct ComPtr(*mut c_void);
-impl Drop for ComPtr {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                let rel = com_fn!(self.0, 2, unsafe extern "system" fn(*mut c_void) -> u32);
-                rel(self.0);
-            }
-        }
-    }
-}
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -146,59 +80,41 @@ fn hashed_file_path(dir: &Path, dev: bool, app_id: &str, name: &str, ext: &str) 
     dir.join(format!("{hex}.{ext}"))
 }
 
-pub(super) fn query_windows_hwnd(slot: &DesktopPlatformMainSlot) -> Option<*mut c_void> {
+pub(super) fn query_windows_hwnd(slot: &DesktopPlatformMainSlot) -> Option<HWND> {
     let raw = query_platform_main(slot, |h| h.windows_hwnd as usize)?;
-    (raw != 0).then_some(raw as *mut c_void)
+    (raw != 0).then_some(HWND(raw as *mut c_void))
+}
+
+struct RoGuard(bool);
+impl Drop for RoGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { RoUninitialize() };
+        }
+    }
 }
 
 /// Checks whether the Windows Platform Crypto Provider (hardware TPM 2.0) is usable.
 pub fn probe_windows_tpm() -> Result<(), String> {
-    let prov_w = to_wide("Microsoft Platform Crypto Provider");
-    let mut prov: usize = 0;
-    let status = unsafe { NCryptOpenStorageProvider(&mut prov, prov_w.as_ptr(), 0) };
-    if status != 0 || prov == 0 {
-        return Err(format!(
-            "Windows Platform Crypto Provider (TPM) unavailable (NCrypt status=0x{:08x})",
-            status as u32
-        ));
-    }
-    unsafe { NCryptFreeObject(prov) };
+    let mut prov = NCRYPT_PROV_HANDLE::default();
+    unsafe { NCryptOpenStorageProvider(&mut prov, MS_PLATFORM_CRYPTO_PROVIDER, 0) }
+        .map_err(|e| format!("Windows Platform Crypto Provider (TPM) unavailable ({e})"))?;
+    let _ = unsafe { NCryptFreeObject(prov.into()) };
     Ok(())
 }
 
 /// Queries Windows Hello `UserConsentVerifier.CheckAvailabilityAsync()` without showing any UI.
 pub fn probe_windows_hello() -> Result<u32, String> {
-    unsafe {
-        with_hello_rt(|rt, cls| {
-            let mut raw_f = ptr::null_mut();
-            let hr = (rt.ro_get_factory)(cls, &IID_USER_CONSENT_STATICS, &mut raw_f);
-            if hr < 0 || raw_f.is_null() {
-                return Err(format!(
-                    "UserConsentVerifier unavailable (hr=0x{:08x})",
-                    hr as u32
-                ));
-            }
-            let factory = ComPtr(raw_f);
-            let check = com_fn!(
-                factory.0,
-                6,
-                unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32
-            );
-            let mut raw_op = ptr::null_mut();
-            let hr = check(factory.0, &mut raw_op);
-            if hr < 0 || raw_op.is_null() {
-                return Err(format!(
-                    "CheckAvailabilityAsync failed: 0x{:08x}",
-                    hr as u32
-                ));
-            }
-            let op = ComPtr(raw_op);
-            wait_async_u32(op.0, None)
-        })
-    }
+    let _ro = RoGuard(unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok());
+    let op = UserConsentVerifier::CheckAvailabilityAsync()
+        .map_err(|e| format!("UserConsentVerifier unavailable: {e}"))?;
+    let avail = op
+        .join()
+        .map_err(|e| format!("CheckAvailabilityAsync failed: {e}"))?;
+    Ok(avail.0 as u32)
 }
 
-type PresenceVerifier = dyn Fn(UnlockPolicy, Option<&str>, Option<*mut c_void>, &AtomicBool) -> Result<(), SecretError>
+type PresenceVerifier = dyn Fn(UnlockPolicy, Option<&str>, Option<HWND>, &AtomicBool) -> Result<(), SecretError>
     + Send
     + Sync;
 
@@ -285,7 +201,7 @@ impl HelloGate {
 fn live_windows_hello(
     unlock: UnlockPolicy,
     prompt: Option<&str>,
-    hwnd: Option<*mut c_void>,
+    hwnd: Option<HWND>,
     cancel: &AtomicBool,
 ) -> Result<(), SecretError> {
     if unlock == UnlockPolicy::None {
@@ -297,313 +213,155 @@ fn live_windows_hello(
             "Windows Hello verification was cancelled",
         ));
     }
-    let avail = probe_windows_hello().map_err(|w| SecretError::new("E_PRESENCE", w))?;
-    if avail != 0 {
+    let avail = UserConsentVerifierAvailability(
+        probe_windows_hello().map_err(|w| SecretError::new("E_PRESENCE", w))? as i32,
+    );
+    if avail != UserConsentVerifierAvailability::Available {
         let detail = match avail {
-            1 => "Windows Hello biometric/PIN device is not present",
-            2 => "Windows Hello is not configured for the current user",
-            3 => "Windows Hello is disabled by system policy",
-            4 => "Windows Hello device is busy",
+            UserConsentVerifierAvailability::DeviceNotPresent => {
+                "Windows Hello biometric/PIN device is not present"
+            }
+            UserConsentVerifierAvailability::NotConfiguredForUser => {
+                "Windows Hello is not configured for the current user"
+            }
+            UserConsentVerifierAvailability::DisabledByPolicy => {
+                "Windows Hello is disabled by system policy"
+            }
+            UserConsentVerifierAvailability::DeviceBusy => "Windows Hello device is busy",
             _ => "Windows Hello is unavailable",
         };
         return Err(SecretError::new("E_PRESENCE", detail));
     }
-    let msg = prompt
-        .filter(|p| !p.trim().is_empty())
-        .unwrap_or("Verify your identity to access this secret");
-    match unsafe { winrt_request_hello_verification(msg, hwnd, cancel) }
-        .map_err(|w| SecretError::new("E_PRESENCE", w))?
+    let _ro = RoGuard(unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok());
+    let msg = HSTRING::from(
+        prompt
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or("Verify your identity to access this secret"),
+    );
+    let op: IAsyncOperation<UserConsentVerificationResult> = if let Some(win_hwnd) = hwnd {
+        let interop =
+            factory::<UserConsentVerifier, IUserConsentVerifierInterop>().map_err(|e| {
+                SecretError::new("E_PRESENCE", format!("IUserConsentVerifierInterop: {e}"))
+            })?;
+        unsafe { interop.RequestVerificationForWindowAsync(win_hwnd, &msg) }.map_err(|e| {
+            SecretError::new(
+                "E_PRESENCE",
+                format!("RequestVerificationForWindowAsync: {e}"),
+            )
+        })?
+    } else {
+        UserConsentVerifier::RequestVerificationAsync(&msg)
+            .map_err(|e| SecretError::new("E_PRESENCE", format!("RequestVerificationAsync: {e}")))?
+    };
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            let _ = op.Cancel();
+            return Err(SecretError::new(
+                "E_CANCELLED",
+                "Windows Hello verification was cancelled",
+            ));
+        }
+        let status = op
+            .Status()
+            .map_err(|e| SecretError::new("E_PRESENCE", format!("IAsyncInfo::Status: {e}")))?;
+        if status != AsyncStatus::Started {
+            if status == AsyncStatus::Canceled {
+                return Err(SecretError::new(
+                    "E_CANCELLED",
+                    "Windows Hello verification was cancelled",
+                ));
+            }
+            if status != AsyncStatus::Completed {
+                return Err(SecretError::new(
+                    "E_PRESENCE",
+                    format!("Windows Hello async failed (status={})", status.0),
+                ));
+            }
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    match op
+        .GetResults()
+        .map_err(|e| SecretError::new("E_PRESENCE", format!("GetResults: {e}")))?
     {
-        0 => Ok(()),
-        6 => Err(SecretError::new(
+        UserConsentVerificationResult::Verified => Ok(()),
+        UserConsentVerificationResult::Canceled => Err(SecretError::new(
             "E_CANCELLED",
             "Windows Hello verification was cancelled",
         )),
-        5 => Err(SecretError::new(
+        UserConsentVerificationResult::RetriesExhausted => Err(SecretError::new(
             "E_PRESENCE",
             "Windows Hello verification retries exhausted",
         )),
         r => Err(SecretError::new(
             "E_PRESENCE",
-            format!("Windows Hello verification failed (result={r})"),
+            format!("Windows Hello verification failed (result={})", r.0),
         )),
     }
 }
 
-const IID_USER_CONSENT_STATICS: Guid = Guid(
-    0xAF4F_3F91,
-    0x564C,
-    0x4DDC,
-    [0xB8, 0xB5, 0x97, 0x34, 0x47, 0x62, 0x7C, 0x65],
-);
-const IID_USER_CONSENT_INTEROP: Guid = Guid(
-    0x39E0_50C3,
-    0x4E74,
-    0x441A,
-    [0x8D, 0xC0, 0xB8, 0x11, 0x04, 0xDF, 0x94, 0x9C],
-);
-const IID_IASYNC_OP_VERIFICATION_RESULT: Guid = Guid(
-    0xFD59_6FFD,
-    0x2318,
-    0x558F,
-    [0x9D, 0xBE, 0xD2, 0x1D, 0xF4, 0x37, 0x64, 0xA5],
-);
-const IID_IASYNC_INFO: Guid = Guid(
-    0x0000_0036,
-    0x0000,
-    0x0000,
-    [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
-);
-
-struct WinRtFns {
-    ro_init: unsafe extern "system" fn(u32) -> i32,
-    ro_uninit: unsafe extern "system" fn(),
-    ro_get_factory: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
-    win_create_str: unsafe extern "system" fn(*const u16, u32, *mut *mut c_void) -> i32,
-    win_delete_str: unsafe extern "system" fn(*mut c_void) -> i32,
-}
-
-unsafe fn load_dll_sym<T>(module: *mut c_void, name: &std::ffi::CStr) -> Result<T, String> {
-    let p = GetProcAddress(module, name.as_ptr());
-    if p.is_null() {
-        return Err(format!("missing {}", name.to_string_lossy()));
-    }
-    Ok(std::mem::transmute_copy(&p))
-}
-
-unsafe fn with_hello_rt<T>(
-    f: impl FnOnce(&WinRtFns, *mut c_void) -> Result<T, String>,
-) -> Result<T, String> {
-    let lib = LoadLibraryW(to_wide("combase.dll").as_ptr());
-    if lib.is_null() {
-        return Err("combase.dll unavailable".into());
-    }
-    let rt = WinRtFns {
-        ro_init: load_dll_sym(lib, c"RoInitialize")?,
-        ro_uninit: load_dll_sym(lib, c"RoUninitialize")?,
-        ro_get_factory: load_dll_sym(lib, c"RoGetActivationFactory")?,
-        win_create_str: load_dll_sym(lib, c"WindowsCreateString")?,
-        win_delete_str: load_dll_sym(lib, c"WindowsDeleteString")?,
-    };
-    let should_uninit = (rt.ro_init)(1) >= 0;
-    let cls_w: Vec<u16> = "Windows.Security.Credentials.UI.UserConsentVerifier"
-        .encode_utf16()
-        .collect();
-    let mut cls = ptr::null_mut();
-    let hr = (rt.win_create_str)(cls_w.as_ptr(), cls_w.len() as u32, &mut cls);
-    let res = if hr < 0 {
-        Err(format!("WindowsCreateString failed: 0x{:08x}", hr as u32))
-    } else {
-        let out = f(&rt, cls);
-        (rt.win_delete_str)(cls);
-        out
-    };
-    if should_uninit {
-        (rt.ro_uninit)();
-    }
-    res
-}
-
-unsafe fn wait_async_u32(op: *mut c_void, cancel: Option<&AtomicBool>) -> Result<u32, String> {
-    let qi = com_fn!(
-        op,
-        0,
-        unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32
-    );
-    let mut raw_info = ptr::null_mut();
-    let hr = qi(op, &IID_IASYNC_INFO, &mut raw_info);
-    if hr < 0 || raw_info.is_null() {
-        return Err(format!(
-            "QueryInterface(IAsyncInfo) failed: 0x{:08x}",
-            hr as u32
-        ));
-    }
-    let info = ComPtr(raw_info);
-    let get_status = com_fn!(
-        info.0,
-        7,
-        unsafe extern "system" fn(*mut c_void, *mut u32) -> i32
-    );
-    let cancel_fn = com_fn!(info.0, 9, unsafe extern "system" fn(*mut c_void) -> i32);
-    let mut status = 0u32;
-    loop {
-        if cancel.is_some_and(|f| f.load(Ordering::Acquire)) {
-            let _ = cancel_fn(info.0);
-            return Ok(6);
-        }
-        let hr = get_status(info.0, &mut status);
-        if hr < 0 {
-            return Err(format!(
-                "IAsyncInfo::get_Status failed: 0x{:08x}",
-                hr as u32
-            ));
-        }
-        if status != 0 {
-            break;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    if status == 2 {
-        return Ok(6);
-    }
-    if status != 1 {
-        return Err(format!("Windows Hello async failed (status={status})"));
-    }
-    let get_results = com_fn!(
-        op,
-        8,
-        unsafe extern "system" fn(*mut c_void, *mut u32) -> i32
-    );
-    let mut val = 0u32;
-    let hr = get_results(op, &mut val);
-    if hr < 0 {
-        return Err(format!("GetResults failed: 0x{:08x}", hr as u32));
-    }
-    Ok(val)
-}
-
-unsafe fn winrt_request_hello_verification(
-    prompt: &str,
-    hwnd: Option<*mut c_void>,
-    cancel: &AtomicBool,
-) -> Result<u32, String> {
-    with_hello_rt(|rt, cls| {
-        let msg_w: Vec<u16> = prompt.encode_utf16().collect();
-        let mut msg = ptr::null_mut();
-        let hr = (rt.win_create_str)(msg_w.as_ptr(), msg_w.len() as u32, &mut msg);
-        if hr < 0 {
-            return Err(format!(
-                "WindowsCreateString(prompt) failed: 0x{:08x}",
-                hr as u32
-            ));
-        }
-        let mut raw_op = ptr::null_mut();
-        let mut raw_f = ptr::null_mut();
-        let start_res = if let Some(win_hwnd) = hwnd {
-            let hr = (rt.ro_get_factory)(cls, &IID_USER_CONSENT_INTEROP, &mut raw_f);
-            if hr < 0 || raw_f.is_null() {
-                Err(format!(
-                    "IUserConsentVerifierInterop unavailable (hr=0x{:08x})",
-                    hr as u32
-                ))
-            } else {
-                let f = ComPtr(raw_f);
-                let req = com_fn!(
-                    f.0,
-                    6,
-                    unsafe extern "system" fn(
-                        *mut c_void,
-                        *mut c_void,
-                        *mut c_void,
-                        *const Guid,
-                        *mut *mut c_void,
-                    ) -> i32
-                );
-                let hr = req(
-                    f.0,
-                    win_hwnd,
-                    msg,
-                    &IID_IASYNC_OP_VERIFICATION_RESULT,
-                    &mut raw_op,
-                );
-                (hr >= 0 && !raw_op.is_null()).then_some(()).ok_or_else(|| {
-                    format!(
-                        "RequestVerificationForWindowAsync failed: 0x{:08x}",
-                        hr as u32
-                    )
-                })
-            }
-        } else {
-            let hr = (rt.ro_get_factory)(cls, &IID_USER_CONSENT_STATICS, &mut raw_f);
-            if hr < 0 || raw_f.is_null() {
-                Err(format!(
-                    "UserConsentVerifier unavailable (hr=0x{:08x})",
-                    hr as u32
-                ))
-            } else {
-                let f = ComPtr(raw_f);
-                let req = com_fn!(
-                    f.0,
-                    7,
-                    unsafe extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> i32
-                );
-                let hr = req(f.0, msg, &mut raw_op);
-                (hr >= 0 && !raw_op.is_null())
-                    .then_some(())
-                    .ok_or_else(|| format!("RequestVerificationAsync failed: 0x{:08x}", hr as u32))
-            }
-        };
-        (rt.win_delete_str)(msg);
-        start_res?;
-        let op = ComPtr(raw_op);
-        wait_async_u32(op.0, Some(cancel))
-    })
-}
-
 fn dpapi_crypt(protect: bool, target: &str, input: &[u8]) -> Result<Vec<u8>, SecretError> {
-    let mut data = input.to_vec();
-    let mut entropy = target.as_bytes().to_vec();
-    let mut in_b = DataBlob {
-        cb_data: data.len() as u32,
-        pb_data: if data.is_empty() {
+    let (mut data, mut entropy, desc) =
+        (input.to_vec(), target.as_bytes().to_vec(), to_wide(target));
+    let in_b = CRYPT_INTEGER_BLOB {
+        cbData: data.len() as u32,
+        pbData: if data.is_empty() {
             ptr::null_mut()
         } else {
             data.as_mut_ptr()
         },
     };
-    let mut ent = DataBlob {
-        cb_data: entropy.len() as u32,
-        pb_data: entropy.as_mut_ptr(),
+    let ent = CRYPT_INTEGER_BLOB {
+        cbData: entropy.len() as u32,
+        pbData: entropy.as_mut_ptr(),
     };
-    let mut out_b = DataBlob {
-        cb_data: 0,
-        pb_data: ptr::null_mut(),
-    };
-    let desc = to_wide(target);
-    let ok = unsafe {
+    let mut out_b = CRYPT_INTEGER_BLOB::default();
+    let res = unsafe {
         if protect {
             CryptProtectData(
-                &mut in_b,
-                desc.as_ptr(),
-                &mut ent,
-                ptr::null_mut(),
-                ptr::null_mut(),
+                &in_b,
+                PCWSTR(desc.as_ptr()),
+                Some(&ent),
+                None,
+                None,
                 CRYPTPROTECT_UI_FORBIDDEN,
                 &mut out_b,
             )
         } else {
             CryptUnprotectData(
-                &mut in_b,
-                ptr::null_mut(),
-                &mut ent,
-                ptr::null_mut(),
-                ptr::null_mut(),
+                &in_b,
+                None,
+                Some(&ent),
+                None,
+                None,
                 CRYPTPROTECT_UI_FORBIDDEN,
                 &mut out_b,
             )
         }
     };
-    if ok == 0 || (protect && out_b.pb_data.is_null()) {
-        let err = unsafe { GetLastError() };
+    res.map_err(|e| {
         let op = if protect {
             "CryptProtectData"
         } else {
             "CryptUnprotectData"
         };
-        return Err(SecretError::new(
-            "E_UNAVAILABLE",
-            format!("{op} failed (win32 error {err})"),
-        ));
-    }
+        SecretError::new("E_UNAVAILABLE", format!("{op} failed: {e}"))
+    })?;
     Ok(unsafe {
-        if out_b.pb_data.is_null() {
+        if out_b.pbData.is_null() {
             Vec::new()
         } else {
-            let s = std::slice::from_raw_parts(out_b.pb_data, out_b.cb_data as usize).to_vec();
-            LocalFree(out_b.pb_data.cast());
+            let s = std::slice::from_raw_parts(out_b.pbData, out_b.cbData as usize).to_vec();
+            let _ = LocalFree(Some(HLOCAL(out_b.pbData.cast())));
             s
         }
     })
+}
+
+fn is_cred_absent(code: HRESULT) -> bool {
+    code == HRESULT::from_win32(ERROR_NOT_FOUND.0)
+        || code == HRESULT::from_win32(ERROR_NO_SUCH_LOGON_SESSION.0)
 }
 
 /// Per-session Windows Credential Manager (`<= 2560 B`) + DPAPI (`> 2560 B`) secret store (P12).
@@ -649,31 +407,29 @@ impl WindowsSecretStore {
 
     fn read_cred(&self, target: &str) -> Result<Option<Vec<u8>>, SecretError> {
         let mut cred_ptr = ptr::null_mut();
-        if unsafe {
+        if let Err(e) = unsafe {
             CredReadW(
-                to_wide(target).as_ptr(),
+                PCWSTR(to_wide(target).as_ptr()),
                 CRED_TYPE_GENERIC,
-                0,
+                None,
                 &mut cred_ptr,
             )
-        } == 0
-        {
-            let err = unsafe { GetLastError() };
-            return if err == ERROR_NOT_FOUND || err == ERROR_NO_SUCH_LOGON_SESSION {
+        } {
+            return if is_cred_absent(e.code()) {
                 Ok(None)
             } else {
                 Err(SecretError::new(
                     "E_UNAVAILABLE",
-                    format!("CredReadW failed (win32 error {err})"),
+                    format!("CredReadW failed: {e}"),
                 ))
             };
         }
         Ok(Some(unsafe {
-            let len = (*cred_ptr).credential_blob_size as usize;
-            let data = if len == 0 || (*cred_ptr).credential_blob.is_null() {
+            let len = (*cred_ptr).CredentialBlobSize as usize;
+            let data = if len == 0 || (*cred_ptr).CredentialBlob.is_null() {
                 Vec::new()
             } else {
-                std::slice::from_raw_parts((*cred_ptr).credential_blob, len).to_vec()
+                std::slice::from_raw_parts((*cred_ptr).CredentialBlob, len).to_vec()
             };
             CredFree(cred_ptr.cast());
             data
@@ -683,28 +439,29 @@ impl WindowsSecretStore {
     fn write_cred(&self, target: &str, value: &[u8], acc: Accessible) -> Result<bool, SecretError> {
         let (mut target_w, mut user_w, mut blob) =
             (to_wide(target), to_wide(&self.app_id), value.to_vec());
-        let mut cred: CredentialW = unsafe { std::mem::zeroed() };
-        cred.kind = CRED_TYPE_GENERIC;
-        cred.target_name = target_w.as_mut_ptr();
-        cred.credential_blob_size = blob.len() as u32;
-        cred.credential_blob = if blob.is_empty() {
-            ptr::null_mut()
-        } else {
-            blob.as_mut_ptr()
+        let cred = CREDENTIALW {
+            Type: CRED_TYPE_GENERIC,
+            TargetName: PWSTR(target_w.as_mut_ptr()),
+            CredentialBlobSize: blob.len() as u32,
+            CredentialBlob: if blob.is_empty() {
+                ptr::null_mut()
+            } else {
+                blob.as_mut_ptr()
+            },
+            Persist: match acc {
+                Accessible::AfterFirstUnlock | Accessible::WhenUnlocked => CRED_PERSIST_ENTERPRISE,
+                _ => CRED_PERSIST_LOCAL_MACHINE,
+            },
+            UserName: PWSTR(user_w.as_mut_ptr()),
+            ..Default::default()
         };
-        cred.persist = match acc {
-            Accessible::AfterFirstUnlock | Accessible::WhenUnlocked => CRED_PERSIST_ENTERPRISE,
-            _ => CRED_PERSIST_LOCAL_MACHINE,
-        };
-        cred.user_name = user_w.as_mut_ptr();
-        if unsafe { CredWriteW(&mut cred, 0) } == 0 {
-            let err = unsafe { GetLastError() };
-            return if err == ERROR_NO_SUCH_LOGON_SESSION {
+        if let Err(e) = unsafe { CredWriteW(&cred, 0) } {
+            return if e.code() == HRESULT::from_win32(ERROR_NO_SUCH_LOGON_SESSION.0) {
                 Ok(false)
             } else {
                 Err(SecretError::new(
                     "E_UNAVAILABLE",
-                    format!("CredWriteW failed (win32 error {err})"),
+                    format!("CredWriteW failed: {e}"),
                 ))
             };
         }
@@ -712,13 +469,11 @@ impl WindowsSecretStore {
     }
 
     fn delete_cred(&self, target: &str) -> Result<(), SecretError> {
-        if unsafe { CredDeleteW(to_wide(target).as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
-            let err = unsafe { GetLastError() };
-            if err != ERROR_NOT_FOUND && err != ERROR_NO_SUCH_LOGON_SESSION {
-                return Err(SecretError::new(
-                    "E_IO",
-                    format!("CredDeleteW failed (win32 error {err})"),
-                ));
+        if let Err(e) =
+            unsafe { CredDeleteW(PCWSTR(to_wide(target).as_ptr()), CRED_TYPE_GENERIC, None) }
+        {
+            if !is_cred_absent(e.code()) {
+                return Err(SecretError::new("E_IO", format!("CredDeleteW failed: {e}")));
             }
         }
         Ok(())
@@ -803,68 +558,31 @@ impl NativeSecretStore for WindowsSecretStore {
     fn cancel_request(&self, opening: u64, request: u64) {
         self.hello.cancel_request(opening, request);
     }
-
     fn cancel_opening(&self, opening: u64) {
         self.hello.cancel_opening(opening);
     }
 }
 
-type TbsCreateFn = unsafe extern "system" fn(*const TbsContextParams2, *mut *mut c_void) -> u32;
-type TbsSubmitFn =
-    unsafe extern "system" fn(*mut c_void, u32, u32, *const u8, u32, *mut u8, *mut u32) -> u32;
-type TbsCloseFn = unsafe extern "system" fn(*mut c_void) -> u32;
-
-struct TbsSession {
-    ctx: *mut c_void,
-    submit: TbsSubmitFn,
-    close: TbsCloseFn,
-}
+struct TbsSession(*mut c_void);
 
 impl TbsSession {
     fn open() -> Result<Self, SecretError> {
         probe_windows_tpm().map_err(|w| SecretError::new("E_UNSUPPORTED", w))?;
-        let m = unsafe { LoadLibraryW(to_wide("tbs.dll").as_ptr()) };
-        if m.is_null() {
-            return Err(SecretError::new(
-                "E_UNSUPPORTED",
-                "Windows TPM Base Services (tbs.dll) is unavailable",
-            ));
-        }
-        let (create, submit, close): (TbsCreateFn, TbsSubmitFn, TbsCloseFn) = unsafe {
-            (
-                load_dll_sym(m, c"Tbsi_Context_Create"),
-                load_dll_sym(m, c"Tbsip_Submit_Command"),
-                load_dll_sym(m, c"Tbsip_Context_Close"),
-            )
-        }
-        .pipe_err()?;
-        let params = TbsContextParams2 {
+        let params = TBS_CONTEXT_PARAMS2 {
             version: 2,
-            flags: 0x4,
+            Anonymous: TBS_CONTEXT_PARAMS2_0 { asUINT32: 0x4 },
         };
         let mut ctx = ptr::null_mut();
-        let rc = unsafe { create(&params, &mut ctx) };
+        let rc = unsafe {
+            Tbsi_Context_Create((&params as *const TBS_CONTEXT_PARAMS2).cast(), &mut ctx)
+        };
         if rc != 0 || ctx.is_null() {
             return Err(SecretError::new(
                 "E_UNSUPPORTED",
                 format!("Tbsi_Context_Create failed (status=0x{rc:08x})"),
             ));
         }
-        Ok(Self { ctx, submit, close })
-    }
-}
-
-trait TupleErr<A, B, C> {
-    fn pipe_err(self) -> Result<(A, B, C), SecretError>;
-}
-impl<A, B, C> TupleErr<A, B, C> for (Result<A, String>, Result<B, String>, Result<C, String>) {
-    fn pipe_err(self) -> Result<(A, B, C), SecretError> {
-        let map = |e| SecretError::new("E_UNSUPPORTED", e);
-        Ok((
-            self.0.map_err(map)?,
-            self.1.map_err(map)?,
-            self.2.map_err(map)?,
-        ))
+        Ok(Self(ctx))
     }
 }
 
@@ -872,12 +590,11 @@ impl Tpm2Transport for TbsSession {
     fn transact(&self, cmd: &[u8]) -> Result<Vec<u8>, SecretError> {
         let (mut resp, mut rlen) = (vec![0u8; 4096], 4096u32);
         let rc = unsafe {
-            (self.submit)(
-                self.ctx,
-                0,
-                200,
-                cmd.as_ptr(),
-                cmd.len() as u32,
+            Tbsip_Submit_Command(
+                self.0,
+                TBS_COMMAND_LOCALITY_ZERO,
+                TBS_COMMAND_PRIORITY_NORMAL,
+                cmd,
                 resp.as_mut_ptr(),
                 &mut rlen,
             )
@@ -896,8 +613,8 @@ impl Tpm2Transport for TbsSession {
 
 impl Drop for TbsSession {
     fn drop(&mut self) {
-        if !self.ctx.is_null() {
-            unsafe { (self.close)(self.ctx) };
+        if !self.0.is_null() {
+            unsafe { Tbsip_Context_Close(self.0) };
         }
     }
 }
@@ -1045,7 +762,6 @@ impl HardwareKeyStore for WindowsTpmKeyStore {
     fn cancel_request(&self, opening: u64, request: u64) {
         self.hello.cancel_request(opening, request);
     }
-
     fn cancel_opening(&self, opening: u64) {
         self.hello.cancel_opening(opening);
     }
@@ -1114,7 +830,7 @@ mod tests {
         let verifier: Arc<PresenceVerifier> = Arc::new(move |pol, _, hwnd, _| {
             cv.fetch_add(1, Ordering::SeqCst);
             *pv.lock().unwrap() = pol;
-            *hv.lock().unwrap() = hwnd.map_or(0, |p| p as usize);
+            *hv.lock().unwrap() = hwnd.map_or(0, |h| h.0 as usize);
             if av.load(Ordering::SeqCst) {
                 Ok(())
             } else {
