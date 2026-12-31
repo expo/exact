@@ -291,6 +291,25 @@ fn line_break_anywhere_and_break_all_end_lines_at_clusters() {
 }
 
 #[test]
+fn a_word_is_divided_as_its_language_divides_it() {
+    let shown = |word: &str, language: &str| {
+        let mut word = word.to_owned();
+        for at in exact_text_coretext::hyphens(&word, language)
+            .into_iter()
+            .rev()
+        {
+            word.insert(at, '-');
+        }
+        word
+    };
+    assert_eq!(shown("characteristic", "en"), "char-ac-ter-is-tic");
+    assert_eq!(shown("Gemüsesuppe", "de"), "Ge-mü-se-sup-pe");
+    assert_eq!(shown("at", "en"), "at");
+    // No dictionary has it.
+    assert_eq!(shown("characteristic", "xx"), "characteristic");
+}
+
+#[test]
 fn a_taken_soft_hyphen_shows_its_faces_hyphen_and_fits() {
     let text = "An extra\u{ad}ordinarily long hyphen\u{ad}ated word";
     let style = TextStyle::default();

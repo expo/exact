@@ -107,13 +107,8 @@ impl CoreLayoutDriver {
                 return true;
             }
             crate::inline::clamped(lines, clamp as usize, || {
-                match self.text_runs.get(&id).filter(|runs| !runs.is_empty()) {
-                    Some(runs) => runs.iter().map(|run| run.text.len()).sum(),
-                    None => {
-                        let transform = meta.style.text_transform();
-                        exact_core::style_ir::apply_text_transform(&meta.text, transform).len()
-                    }
-                }
+                let laid = meta.key.map(|key| self.laid(id, key));
+                laid.into_iter().flatten().map(str::len).sum()
             })
         })
     }

@@ -1,6 +1,6 @@
 //! A shaper whose glyphs show every text leaves none to the host's paragraph.
 use super::{ellipsis::ONE_LINE, *};
-use exact_core::style_ir::{Direction, StylePropId as P, StyleValue as V};
+use exact_core::style_ir::{Direction, Language, StyleOperand, StylePropId as P, StyleValue as V};
 use exact_scene::exgl::ExglDocument;
 
 /// Each glyph is as wide as its font is large.
@@ -155,18 +155,131 @@ fn the_words_of_a_text_that_is_a_row_stand_as_its_item() {
     assert_eq!(stands, [(165. - 64.) / 2., half]);
 }
 
+/// A German word is divided after each third letter, and no other.
+const THIRDS: LabelBreaks = LabelBreaks {
+    value: 2,
+    divide: Some(|word, language| match language {
+        "de" => (3..word.len()).step_by(3).collect(),
+        _ => vec![],
+    }),
+};
+
+fn german(tag: &[u8; 2]) -> (P, V) {
+    let mut bytes = [0; 11];
+    bytes[..2].copy_from_slice(tag);
+    (P::LANGUAGE, V::Language(Language::new(bytes)))
+}
+
+/// What each line shows of a text, with a hyphen for each letter that the text does not have.
+fn divided(document: &ExglDocument) -> Vec<String> {
+    let text = &document.source_text;
+    let mut next = 0;
+    let mut lines = vec![];
+    for line in &document.lines {
+        let mut shown = String::new();
+        for glyph in line.runs.iter().flat_map(|run| &run.glyphs) {
+            let [start, end] = [glyph.source_start, glyph.source_end].map(|at| at as usize);
+            assert!(start >= next, "{document:?}");
+            match &text[start..end] {
+                "" => shown.push('-'),
+                own => shown.push_str(own),
+            }
+            next = end;
+        }
+        lines.push(shown.trim_end().to_owned());
+    }
+    lines
+}
+
 #[test]
-fn a_text_that_would_hyphenate_has_lines_of_glyphs() {
+fn the_hyphens_of_a_divided_text_are_no_part_of_it() {
     let shaper = Rc::new(RefCell::new(Every));
-    let driver = attach_shaper_with_label_breaks(driver_all_tier2(), shaper, Some(2)).unwrap();
+    let driver = attach_shaper_with_label_breaks(driver_all_tier2(), shaper, Some(THIRDS));
+    let driver = crate::with_text_fit(driver.unwrap()).unwrap();
     let mut session = exact_core::CoreSession::new(1);
     session.set_layout_driver(Some(driver));
     let space = Constraints::new(165 * 64, 600 * 64);
     let root = session
         .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
         .unwrap();
-    let slot = label(&mut session, root, "Item", [(P::HYPHENS, V::Keyword(2))]);
-    assert!(session.glyph_lines(slot).is_some());
+    let auto = (P::HYPHENS, V::Keyword(2));
+    let mut check = |rules: &[(P, V)], text: &str, expected: &[&str]| {
+        let slot = label(&mut session, root, text, rules.iter().copied());
+        let document = lines(&session, slot);
+        assert_eq!(document.source_text, text);
+        assert_eq!(divided(&document), expected);
+        (slot, session.layout_output(slot).unwrap().rect)
+    };
+    let text = "Ein Donaudampfer kam";
+    let (slot, _) = check(
+        &[auto, german(b"de")],
+        text,
+        &["Ein Don-", "audampfer", "kam"],
+    );
+    check(&[german(b"de")], text, &["Ein", "Donaudampfer", "kam"]);
+
+    let nowrap = (P::WHITE_SPACE, V::Keyword(2));
+    let fit = (P::TEXT_FIT, V::Factor(50_f32.to_bits()));
+    let clamp = |lines| (P::LINE_CLAMP, V::Integer(lines));
+    let shrinks = [auto, german(b"de"), fit, clamp(2)];
+    // 12 points large, 13 letters fit.
+    check(&shrinks, text, &["Ein Donaud-", "ampfer kam"]);
+    check(
+        &[auto, german(b"de"), nowrap],
+        "Donaudampfer",
+        &["Donaudampfer"],
+    );
+    // The ellipsis, which is no letter of the text either, follows without a hyphen.
+    let one = [
+        auto,
+        german(b"de"),
+        clamp(1),
+        (P::WIDTH, V::Length(180 * 64)),
+    ];
+    check(&one, text, &["Ein Donaud-"]);
+
+    // An edit, another language and runs give what a new text would have.
+    let shown = |session: &exact_core::CoreSession| divided(&lines(session, slot));
+    session
+        .turn(|t| t.set_text(slot, "Der Donaudampfer kam"))
+        .unwrap();
+    assert_eq!(shown(&session), ["Der Don-", "audampfer", "kam"]);
+    session
+        .turn(|t| {
+            t.set_style_value(
+                slot,
+                P::LANGUAGE,
+                Some(StyleOperand::Value(german(b"en").1)),
+            )
+        })
+        .unwrap();
+    assert_eq!(shown(&session), ["Der", "Donaudampfer", "kam"]);
+    let mut check = |runs: &[&str], expected: &[&str]| {
+        let V::Language(language) = german(b"de").1 else {
+            unreachable!()
+        };
+        let run = |text: &&str| OwnedTextRun {
+            text: text.to_string(),
+            size: 16.,
+            weight: 400,
+            language,
+            ..OwnedTextRun::default()
+        };
+        let runs: Vec<_> = runs.iter().map(run).collect();
+        session
+            .turn(|t| t.set_text_runs(slot, Some(runs.into())))
+            .unwrap();
+        assert_eq!(lines(&session, slot).source_text, "Der Donaudampfer kam");
+        assert_eq!(shown(&session), expected);
+    };
+    check(
+        &["Der ", "Donaudampfer", " kam"],
+        &["Der Don-", "audampfer", "kam"],
+    );
+    check(
+        &["Der Donau", "dampfer kam"],
+        &["Der", "Donaudampfer", "kam"],
+    );
 }
 
 #[test]

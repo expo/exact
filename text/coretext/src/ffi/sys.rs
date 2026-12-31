@@ -106,6 +106,15 @@ extern "C" {
     pub fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
     pub fn CFNumberCreate(alloc: CFTypeRef, kind: CFIndex, value: *const c_void) -> CFTypeRef;
     pub fn CFLocaleCreate(alloc: CFTypeRef, identifier: CFTypeRef) -> CFTypeRef;
+    pub fn CFLocaleCopyCurrent() -> CFTypeRef;
+    pub fn CFStringGetHyphenationLocationBeforeIndex(
+        string: CFTypeRef,
+        location: CFIndex,
+        limit: CFRange,
+        options: usize,
+        locale: CFTypeRef,
+        character: *mut u32,
+    ) -> CFIndex;
     pub fn CFAttributedStringCreate(
         alloc: CFTypeRef,
         string: CFTypeRef,

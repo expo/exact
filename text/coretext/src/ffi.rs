@@ -318,6 +318,11 @@ impl CfDictionary {
 }
 
 impl CfLocale {
+    /// That of the device.
+    pub fn current() -> Option<Self> {
+        // SAFETY: the function takes nothing, and its result is the caller's.
+        unsafe { Self::own(CFLocaleCopyCurrent()) }
+    }
     pub fn new(tag: &CfString) -> Option<Self> {
         // SAFETY: the identifier is a live string.
         unsafe { Self::own(CFLocaleCreate(std::ptr::null(), tag.0.as_ptr())) }
@@ -363,6 +368,30 @@ impl CfTokenizer {
         }
         out
     }
+}
+
+/// Where the platform's dictionary divides the word `string`, in UTF-16 units from its end.
+pub fn divisions(string: &CfString, locale: &CfLocale) -> Vec<CFIndex> {
+    let all = CFRange {
+        location: 0,
+        length: string.units(),
+    };
+    let before = |at: CFIndex| {
+        // SAFETY: the string and the locale are live, the range is the whole string, `at` is in it,
+        // and the character may be null.
+        let found = unsafe {
+            CFStringGetHyphenationLocationBeforeIndex(
+                string.0.as_ptr(),
+                at,
+                all,
+                0,
+                locale.0.as_ptr(),
+                std::ptr::null_mut(),
+            )
+        };
+        (0 < found && found < at).then_some(found)
+    };
+    std::iter::successors(before(all.length), |at| before(*at)).collect()
 }
 
 /// The ranges of the words of `string` as `locale` divides it, in UTF-16
