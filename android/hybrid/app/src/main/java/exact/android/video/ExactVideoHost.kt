@@ -69,7 +69,7 @@ internal class ExactVideoHost(
     }
 
     private val specs = HashMap<Int, VideoSpec>(4)
-    private val bindings = HashMap<Int, VideoBinding>(4)
+    private val bindings = VideoBindings<VideoBinding>(4)
     private val savedPositions = VideoPositionStore()
     /** Where `fastSeek` moves videos of this scene. They go there after a bound `currentTime`. */
     private val seeks = if (MEDIA_SEEK) HashMap<Int, Int>(2) else null
@@ -1052,6 +1052,9 @@ internal class ExactVideoHost(
         val srcChanged = !forceRebuild && prev !== spec && !binding.shows(spec)
         val explicitResume = prev.paused && !spec.paused
         val seekToMs = spec.positionMs?.takeIf { prev.position != spec.position }
+        val resize = VIDEO_START && !srcChanged && needsNewMaster(binding, spec.fit)
+        // Saving the previous spec lets the store apply a simultaneous Play or seek.
+        if (resize) capturePlaybackPosition(binding)
         binding.spec = spec
         if (forceRebuild) spec.positionMs?.let { holdRequestedTime(binding.nodeId, spec, it) }
         if ((BACKGROUND_PLAYBACK || EXACT_VIDEO_CONTROLS_ENABLED || VIDEO_PICTURE) && prev !== spec) {
@@ -1072,7 +1075,7 @@ internal class ExactVideoHost(
             if (EXACT_VIDEO_CONTROLS_ENABLED) syncControlsAttachment(binding, spec)
         }
         if (prev.fit != spec.fit) updateTransform(binding)
-        if (forceRebuild || srcChanged) {
+        if (forceRebuild || srcChanged || resize) {
             if (surfaceOf(binding) != null) {
                 rebuildPlayer(binding)
             } else if ((BACKGROUND_PLAYBACK || VIDEO_PICTURE) && srcChanged) {
@@ -1196,6 +1199,9 @@ internal class ExactVideoHost(
         return savedPositions.consume(binding.nodeId, binding.generation, spec.src, spec.bundled)
     }
 
+    private fun needsNewMaster(binding: VideoBinding, fit: Int): Boolean =
+        VIDEO_START && binding.player?.changedBox(binding.widthPx, binding.heightPx, fit) == true && surfaceOf(binding) != null
+
     private fun rebuildPlayer(binding: VideoBinding) {
         releasePlayer(binding)
         val spec = binding.spec
@@ -1203,7 +1209,7 @@ internal class ExactVideoHost(
         if (spec.src.isEmpty()) return
 
         val best = VIDEO_START && spec.flags and VIDEO_BEST != 0 && !spec.bundled && !spec.src.startsWith("app:/")
-        val mp = if (VIDEO_START && best) startPlayer() else MediaPlayer()
+        val mp = if (VIDEO_START && best) startPlayer(bindings) else MediaPlayer()
         try {
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -1237,6 +1243,7 @@ internal class ExactVideoHost(
             }
             mp.setOnPreparedListener { player ->
                 if (binding.player !== player || destroyed) return@setOnPreparedListener
+                if (VIDEO_START) player.preparedStart()
                 binding.prepared = true
                 binding.completed = false
                 binding.videoWidth = player.videoWidth
@@ -1303,6 +1310,7 @@ internal class ExactVideoHost(
             if (VIDEO_START && best) {
                 mp.startVideo(context, address(spec.src).trim(), binding.widthPx, binding.heightPx, spec.fit) { url ->
                     if (binding.player !== mp || destroyed) return@startVideo
+                    if (needsNewMaster(binding, binding.spec.fit)) return@startVideo rebuildPlayer(binding)
                     try {
                         mp.setDataSource(context, requireNotNull(webMediaUri(url)))
                         mp.prepareAsync()

@@ -357,6 +357,9 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     if !page.activation.is_empty() {
         adapter.extend(plan.facts.motion.layout_script(plan, "r", true));
     }
+    if crate::image_decoder::selected(plan) {
+        adapter.push_str(&crate::image_decoder::embedded(plan));
+    }
     for script in [
         crate::scroll_start::SCRIPT,
         crate::animation_start::SCRIPT,
@@ -365,6 +368,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         crate::orientation_lock::SCRIPT,
         crate::swipes::SCRIPT,
         crate::text_fit::SCRIPT,
+        crate::view_that_fits::SCRIPT,
     ] {
         if script.selected(plan) {
             adapter.push_str(&script.embedded());

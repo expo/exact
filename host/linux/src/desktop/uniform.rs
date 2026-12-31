@@ -118,6 +118,8 @@ impl Painter {
             links: &links.collect::<Vec<_>>(),
             faded: &[],
             looks: &looks(scene, companion, palette),
+            role: &roles(palette),
+            posed: &[],
         };
         let pops = |c: &&Control| {
             let popover = c.meta.popover.as_ref();
@@ -138,6 +140,14 @@ impl Painter {
     }
 }
 
+/// The light and the dark form of a colour of the platform's, which this palette has for one of them.
+fn roles(palette: crate::paint::Palette) -> impl Fn(u32) -> Option<[u32; 2]> + Copy {
+    move |role| {
+        let role = exact_scene::ColourRole::of(role)?;
+        palette.role(role).map(|colour| [colour; 2])
+    }
+}
+
 /// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
 fn looks(
     scene: &exact_scene::Snapshot,
@@ -152,10 +162,7 @@ fn looks(
             (State::Held, node, held.press),
         ]
     });
-    let role = |role| {
-        let role = exact_scene::ColourRole::of(role)?;
-        palette.role(role).map(|colour| [colour; 2])
-    };
+    let role = roles(palette);
     let mut looks = hovered(scene, role);
     looks.extend(held.flat_map(|(state, node, row)| Look::of(scene, state, node, &row, role)));
     if palette.contrast().is_some() {
@@ -651,13 +658,13 @@ impl Stage {
         let mut elements = self.imp().elements.borrow_mut();
         let mut before = std::mem::take(&mut *elements);
         for change in &sheet.sheet.page.changes {
-            if elements.contains_key(&change.element) {
+            if elements.contains_key(&change.look.element) {
                 continue;
             }
-            let Some(widget) = widget(change.element) else {
+            let Some(widget) = widget(change.look.element) else {
                 continue;
             };
-            let old = before.remove(&change.element);
+            let old = before.remove(&change.look.element);
             let element = match old {
                 Some(old) if old.widget.upgrade().as_ref() == Some(&widget) => old,
                 old => {
@@ -665,7 +672,7 @@ impl Stage {
                     Element::of(&widget, self)
                 }
             };
-            elements.insert(change.element, element);
+            elements.insert(change.look.element, element);
         }
         before.into_values().for_each(Element::close);
         self.imp().turned.set(!elements.is_empty());

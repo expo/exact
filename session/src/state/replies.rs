@@ -52,6 +52,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for 
         verdict == Verdict::Accepted
     }
 
+    fn reads(&mut self, ticket: Ticket, source: String, args: Vec<u8>) {
+        self.reads.push((ticket, source, args));
+    }
+
     fn epoch(&self) -> u64 {
         self.engine.read_engine().navigation_epoch()
     }

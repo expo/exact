@@ -68,6 +68,15 @@ impl CoreLayoutDriver {
                 ..Default::default()
             }));
         }
+        #[cfg(exact_view_that_fits)]
+        let Some(apart) = self.stands_apart(id, style) else {
+            return Ok(Some(BoxStyle {
+                display: Display::None,
+                ..Default::default()
+            }));
+        };
+        #[cfg(not(exact_view_that_fits))]
+        let apart = false;
         let (policy, padding, _) = style.safe_area_policy();
         let expansion = self.observe_expansion(id, policy);
         let symbol = kind == LayoutKind::Image
@@ -75,6 +84,7 @@ impl CoreLayoutDriver {
             && matches!(self.nodes.find(&slot_key(id)), Some(m) if m.text.starts_with("symbol:"));
         if !(kind.is_top_layer()
             || symbol
+            || apart
             || expansion.is_some()
             || padding.is_some()
             || style.reads_controller_margins()
@@ -106,6 +116,10 @@ impl CoreLayoutDriver {
         }
         if exact_layout::OUT_OF_FLOW {
             self.stand_aside(id, &mut solved);
+        }
+        #[cfg(exact_view_that_fits)]
+        if apart {
+            self.stand_as_version(id, &mut solved);
         }
         solved.overflow = Overflow::computed_pair(solved.overflow);
         Ok(Some(solved))

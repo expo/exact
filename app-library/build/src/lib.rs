@@ -25,6 +25,7 @@ pub mod ir;
 mod kotlin;
 mod laser;
 pub mod rust_naming;
+mod services;
 mod swift;
 #[cfg(test)]
 mod tests;
@@ -53,6 +54,7 @@ pub use desktop::{
 pub use host_test::{build_host_libraries, BuiltHostLibrary};
 pub use kotlin::{check_kotlin_tools, check_kotlin_wasm_tools, KotlinDevCompiler};
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
+pub use services::{check_service_grants, services_need, ServicesNeed};
 pub use zig::{find_zig, zig_types_source, REQUIRED_ZIG_VERSION};
 
 use oxc_allocator::Allocator;
@@ -766,18 +768,22 @@ pub fn check_all_sources(
 pub fn grants(manifest: &serde_json::Value) -> Result<String, String> {
     let lines = manifest["grants"].as_array().into_iter().flatten();
     let lines: Vec<_> = lines.filter_map(|line| line.as_str()).collect();
-    for line in lines
-        .iter()
-        .filter(|line| capability(line).starts_with("net."))
-    {
-        let words: Vec<_> = line.split_whitespace().collect();
-        if words[1..] == [exact_grants::LOCAL_NETWORK, exact_grants::DEVELOPMENT] {
-            return Err(format!(
-                "app.json: write `{} local-network` without `development`.",
-                words[0]
-            ));
+    for line in &lines {
+        if capability(line).starts_with("net.") {
+            let words: Vec<_> = line.split_whitespace().collect();
+            if words[1..] == [exact_grants::LOCAL_NETWORK, exact_grants::DEVELOPMENT] {
+                return Err(format!(
+                    "app.json: write `{} local-network` without `development`.",
+                    words[0]
+                ));
+            }
+            exact_grants::GrantSet::parse(line).map_err(|why| format!("app.json: {why}"))?;
+        } else if capability(line) == "secret.keep" {
+            let words: Vec<_> = line.split_whitespace().collect();
+            if words.len() != 2 || words[1].is_empty() {
+                return Err("app.json: write `secret.keep <key>` with one secret name.".into());
+            }
         }
-        exact_grants::GrantSet::parse(line).map_err(|why| format!("app.json: {why}"))?;
     }
     Ok(lines.join("\n"))
 }
@@ -843,6 +849,33 @@ pub fn sends(manifest: &serde_json::Value) -> bool {
         line.as_str()
             .is_some_and(|line| capability(line) == "net.fetch")
     })
+}
+
+/// Whether the app declares any `secret.keep` grant so the host links its native secret store.
+pub fn keeps_secrets(manifest: &serde_json::Value) -> bool {
+    manifest["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|line| {
+            line.as_str()
+                .is_some_and(|line| capability(line) == "secret.keep")
+        })
+}
+
+/// Whether the app declares any `background_tasks` or `background.sync` grant.
+pub fn has_background_tasks(manifest: &serde_json::Value) -> bool {
+    manifest["background_tasks"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty())
+        || manifest["grants"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|line| {
+                line.as_str()
+                    .is_some_and(|line| capability(line) == "background.sync")
+            })
 }
 
 /// Shared Apple target decomposition for C, Swift, and Apple host linking.

@@ -61,6 +61,9 @@ final class SessionView: NSView {
   let snapshot: Snapshot? = Snapshot()
   var views: [UInt32: NSView] = [:]
   var takesSurfaceEvents = true
+  var takes = 0
+  var drained = false
+  func take() { takes += 1 }
   var events: [String] = []
   func postSurfaceEvent(_ id: UInt32, _ value: String, failed: Bool = false) {
     let kind = failed ? "imageerror" : "message"
@@ -241,7 +244,13 @@ final class SessionView: NSView {
   heard.sent[second.handle!] = ["title"]
   second.drainWorldOutputs()
   heard.posts = [("terminal", "newest")]
+  // The first game is ready, the third still loads and the last has no view.
+  heard.asks = [1, 3, 9]
+  heard.loading = log.handle
   drainMacWorldCommands(host)
+  // The main queue runs in order, so the answer's turn is over once this one runs.
+  DispatchQueue.main.async { host.drained = true }
+  while !host.drained { RunLoop.main.run(mode: .default, before: .distantFuture) }
   _ = forwardMacWorldKey(host, event: NSEvent(), down: true)
 
   let (fourth, fifth) = (add(4), add(5))
@@ -254,6 +263,7 @@ final class SessionView: NSView {
     && [first, second, log].map(\.keys) == [1, 0, 0]
     && [second, log, fourth, sixth].allSatisfy { $0.handle != nil && $0.failure == nil }
     && fifth.handle == nil
+    && heard.answers == [false, nil, nil] && host.takes == 1
     && host.events == [
       "2 message title",
       "5 imageerror At most 4 app surfaces can be mounted at a time. "

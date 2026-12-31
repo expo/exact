@@ -365,7 +365,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         env: Option<exact_core::layout_seam::LayoutEnv>,
         split_geom: Option<ViewportGeometry>,
     ) -> Result<(), super::ActionError> {
-        self.resize_with(
+        let result = self.resize_with(
             roots,
             space,
             host,
@@ -378,7 +378,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     turn.set_font_viewport(viewport_sample.points)
                 }
             },
-        )
+        );
+        #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+        if result.is_ok() {
+            if let Some(times) = self.state.as_mut().and_then(|s| s.live_times.as_mut()) {
+                times.preferences(viewport_sample.preferences);
+            }
+        }
+        result
     }
 
     fn resize_with(

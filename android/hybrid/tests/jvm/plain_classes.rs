@@ -58,6 +58,8 @@ pub(super) fn check(android: &Path, compile_only: &str) {
         "LaunchQueueStubKt.class",
         "LaunchingApplicationStubKt.class",
         "LayerPlacesStubKt.class",
+        "LibraryHttpStubKt.class",
+        "LibraryServicesStubKt.class",
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
         "ListStripStubKt.class",

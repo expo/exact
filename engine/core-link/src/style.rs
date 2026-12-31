@@ -635,6 +635,7 @@ fn set(
         K::FontVariantCaps => Some(|p| p.font_variant_caps as u16),
         K::SymbolVariant => Some(|p| p.symbol_variant as u16),
         K::AllowsTightening => Some(|p| p.allows_tightening as u16),
+        K::ViewThatFits => Some(|p| p.view_that_fits as u16),
         K::MaxTextSize => Some(|p| p.max_text_size as u16),
         K::TextAlign => Some(|p| p.text_align as u16 + 1),
         K::TextColor
@@ -679,6 +680,11 @@ fn set(
         .map(Value::str);
     let value = ink.as_ref().unwrap_or(value);
     if let Some(text) = value.as_str() {
+        if id == K::FontFamily {
+            if let Some(face) = exact_core_plan::family_keyword(binding, text) {
+                return Some(Declaration::Set(face));
+            }
+        }
         // Contextual lookups require a selected theme or a host colour receipt, except fixed
         // `family` theme tokens (`kind == 6`) resolved directly onto `plan.stacks`.
         let lower = text.to_ascii_lowercase();
@@ -716,13 +722,6 @@ fn set(
         {
             return None;
         }
-    }
-    if id == K::FontFamily
-        && value
-            .as_str()
-            .is_some_and(|s| exact_core_plan::inherits_family(binding, s))
-    {
-        return Some(Declaration::Set(StyleValue::Auto));
     }
     // A branch that leaves no value removes the declaration, as an authored clear does.
     if matches!(value, Value::Option(None)) || unsets(binding.id, value) {

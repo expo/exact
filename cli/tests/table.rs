@@ -69,6 +69,8 @@ mod undescribed;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "table/updates.rs"]
 mod updates;
+#[path = "table/variants.rs"]
+mod variants;
 #[path = "table/vectors.rs"]
 mod vectors;
 #[path = "table/video.rs"]

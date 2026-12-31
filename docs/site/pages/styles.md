@@ -284,10 +284,40 @@ The action runs once when the text mounts and then each time the answer changes,
 - With `text-fit`, the answer is that of the text at its smaller size.
 - Put the event on the whole paragraph. An inline run cannot report it.
 - On iOS and macOS, a single line that fits with `-exact-allows-tightening` reports `false`, even when the letters move closer together. It reports `true` when an ellipsis replaces letters.
-- Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off.
+- Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off. For a button on the same line, [show the first version that fits](#show-the-first-version-that-fits).
 - Linux and Windows do not report it, and `exact check` refuses it there. Offer the full text always, or in a component for those hosts.
 
 In a hostless test, widths and line breaks are those of the test's own font, not of a device.
+
+### Show the first version that fits
+
+`-exact-view-that-fits="horizontal"` on a `view` shows the first of its children that fits its width, or the last one if none does. This row has a button only while the whole label does not fit:
+
+```contract
+component App:
+  state label = "Pacific Coast Highway"
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column gap=8 padding=16:
+      view -exact-view-that-fits="horizontal":
+        text label white-space="nowrap"
+        row gap=8 align-items="baseline":
+          text label flex=1 min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+          button "More" press=toggle
+      if open:
+        text label
+```
+
+Each child is one version. Write the widest first, and put the parts of one version in a `row` or `column`. A version fits when its natural width, the width at which nothing in it wraps, is at most the width that the box has inside its padding. A text that may wrap therefore counts with its longest line. A percentage in the width, margin or padding of a version adds nothing to its natural width.
+
+- The choice is part of layout. It is made again when the box, a text, a font or the reader's text size changes, and no frame shows two versions. A version is never chosen by its height.
+- Only the version on screen is drawn, takes presses and focus, and is read by a screen reader. If the focus is in a version that goes away, it is lost.
+- All versions stay mounted, so a counter, a typed text or a request in one keeps its state while another is on screen. This differs from `if`, which starts anew. Keep state that two versions share in the component around them.
+- The box is as wide as an empty `view` would be: in a column or a `view` it fills the line. Where a box takes its width from its contents, as in a `row`, that is the width of the first version. It gets narrower if there is less room, and it never follows the choice.
+- Write the value as a literal, on a `view`. `row`, `column` and a `view` with `display="flex"` or `"grid"` refuse it. The box can be hidden with `display=(open ? "block" : "none")`. A `dialog`, a `popover` and a child with `display="none"` are not versions.
+- On the web, a page without scripts shows the first version. Widgets, watch apps and terminal apps refuse it by name.
 
 ### Shrink a text to its box
 
@@ -1068,6 +1098,7 @@ component App:
 
 - `-exact-symbol-variable-value-mode="draw"` draws more of the symbol as `-exact-symbol-value` increases from 0 to 1. Use `"color"` to reveal layers at their thresholds. Symbols without draw layers use color.
 - `-exact-symbol-color-rendering-mode="gradient"` asks the system to shade the symbol in the current appearance. Use `"flat"` for solid colors. You can still choose the layers with `-exact-symbol-rendering`.
+- Use `"preferred"` to let a Mac user’s accent override the symbol’s `color`. See [sidebar icons](navigation.md#show-the-list-as-a-sidebar).
 
 Omit either style or set it to `"auto"` for the system default. Earlier Apple systems ignore both styles. The web, Android, Linux and Windows refuse them.
 

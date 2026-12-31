@@ -451,7 +451,7 @@ fn an_inline_reader_sends_its_veto_before_the_first_link() {
         r#"component App
   state last = ""
   action went(e: FrameNavigation)
-    last = e.destination
+    last = e.navigationType + " " + e.destination
     preventDefault()
   action tapped(e: MouseEvent)
     last = e.defaultPrevented ? "stale" : "fresh"
@@ -482,13 +482,32 @@ component Reader(onLink: action(FrameNavigation))
     let report = "1\n0\nabout:blank\nhttps://example.com/\n\n\n\ndata:text/html,Hello";
     assert!(session.native_event(rev, id, generation, event, report.into(), 1));
     session.take_and_acknowledge_delta().unwrap();
+    let expected = if cfg!(exact_android_frame_forms) {
+        "push https://example.com/"
+    } else {
+        " https://example.com/"
+    };
     assert!(session
         .snapshot()
         .tables()
         .sides
         .texts
         .values()
-        .any(|(_, text)| text == "https://example.com/"));
+        .any(|(_, text)| text == expected));
+    #[cfg(exact_android_frame_forms)]
+    {
+        let form = "1\n8\nabout:blank\nhttps://example.com/send\n\n\n\ndata:text/html,Hello";
+        let rev = session.snapshot().header.revision;
+        assert!(session.native_event(rev, id, generation, event, form.into(), 2));
+        session.take_and_acknowledge_delta().unwrap();
+        assert!(session
+            .snapshot()
+            .tables()
+            .sides
+            .texts
+            .values()
+            .any(|(_, text)| text == "form https://example.com/send"));
+    }
     press(&mut session, 2);
     session.take_and_acknowledge_delta();
     let fresh = session

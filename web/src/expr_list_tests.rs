@@ -144,16 +144,25 @@ fn find_stops_at_the_first_match_only_for_an_unmetered_comparison() {
     assert!(lower("rows.find(x => x == 2)", false).contains(".find("));
     let find = "rows.find(x => x > 1 && (x == 2 || x == 3))";
     let js = lower(find, false);
+    let at_zero = "rows.filter(x => x > 1 && (x == 2 || x == 3)).at(0)";
+    let indexed = lower(at_zero, false);
     crate::tests::run_js(&format!(
         r#"function lookup(s0) {{ return {js}; }}
+        function indexed(s0) {{ return {indexed}; }}
         let visited = 0;
         const rows = [1, 2, 3];
         Object.defineProperty(rows, 2, {{ get() {{ visited++; return 3; }} }});
-        if (lookup(rows) !== 2 || visited || lookup([3]) !== 3 || lookup([1]) !== null || lookup([]) !== null)
-            throw Error("first match");"#
+        for (const f of [lookup, indexed]) {{
+            if (f(rows) !== 2 || visited || f([3]) !== 3 || f([1]) !== null || f([]) !== null)
+                throw Error("first match");
+        }}"#
     ));
     assert!(lower(find, true).contains("$each("));
+    assert!(lower(at_zero, true).contains("$each("));
     for other in [
+        "rows.filter(x => x == 2).at(1)",
+        "rows.filter(x => 10 / x > 1).at(0)",
+        "(rows.length == 2 ? rows : rows.filter(x => x == 2)).at(0)",
         "rows.find(x => x == 2 || 10 / x > 1)",
         "first(rows.length == 2 ? rows : rows.filter(x => x == 2))",
     ] {
@@ -238,4 +247,47 @@ catch(e) {{if(e.message!=="IterationLimit")throw e;}}
             .definitions(&plan, false, false)
             .unwrap()
     ));
+}
+
+#[test]
+fn projected_index_stops_at_the_first_key() {
+    let lower = |list: &str, development, page| {
+        let raw = contract::compile(&format!(
+            r#"type Row = {{ key: number }}
+component App:
+  state rows = [Row(key=2)]
+  state selected = Row(key=2)
+  derive index = ({list}).indexOf(selected.key)
+  view:
+    text index.toString()
+"#
+        ))
+        .unwrap();
+        let mut plan = crate::plan::Plan::new(&raw);
+        plan.facts.development = development;
+        let mut scope = crate::expr::Scope::default();
+        scope.page = page;
+        crate::expr::lower(&plan, plan.derives[0].body, &scope).unwrap()
+    };
+    let keys = "rows.map(row => row.key)";
+    let js = lower(keys, false, false);
+    crate::tests::run_js(&format!(
+        r#"function lookup(s0,s1) {{return {js}}}
+        const rows = [[1], [2], [2]];
+        let reads = 0;
+        const key = {{get 0() {{ reads++; return 2; }}}};
+        if (lookup(rows, [3]) !== -1 || lookup([], key) !== -1) throw Error('missing');
+        if (lookup([[NaN]], [NaN]) !== -1 || lookup([[-0]], [0]) !== 0) throw Error('equality');
+        Object.defineProperty(rows[2], 0, {{get() {{throw Error('past the match')}}}});
+        if (lookup(rows, key) !== 1 || reads !== 2) throw Error('first match');"#
+    ));
+    assert!(lower(keys, true, false).contains("$each("));
+    assert!(lower(keys, false, true).contains("$each("));
+    for list in [
+        "selected.key == 1 ? [2] : rows.map(row => row.key)",
+        "rows.map(row => 2 / row.key)",
+        "rows.map(row => selected.key)",
+    ] {
+        assert!(lower(list, false, false).contains(".map("));
+    }
 }
