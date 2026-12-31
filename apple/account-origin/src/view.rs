@@ -314,13 +314,18 @@ entry!(exact_account_view_frame_counts(v, counts: *const exact_apple_session::Fr
 });
 
 #[cfg(exact_wall_clock)]
-entry!(exact_account_view_refresh_wall_clock(v) -> i32 {
+entry!(exact_account_view_refresh_wall_clock(v, clock_changed: bool) -> i32 {
     let mut ran = false;
     let changed = v.call(|engine| {
         let before = engine.next_turn_index();
         let mut sample = Ok(false);
         engine.measured(|core| {
-            sample = core.refresh_place();
+            // Pair both clock readings after measured has drained pending input.
+            sample = if clock_changed {
+                core.refresh_wall_clock()
+            } else {
+                core.refresh_place()
+            };
             match sample {
                 Ok(true) => Verdict::Accepted,
                 Ok(false) => Verdict::Idle,

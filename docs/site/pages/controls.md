@@ -708,7 +708,23 @@ In an iOS source build, a pop-up `select` reserves the width and height of its l
 
 The closed `select` shows its choice on one line. If the choice is too wide, iOS makes it smaller at the accessibility text sizes, down to half, and then ends it with “…”. At the other sizes it ends with “…” at once. Keep the choices short, or put a longer explanation in a text below.
 
+On the web, WebKit browsers such as Safari ignore the `padding` and `border-radius` of a `select` until you write `appearance="none"`, which also removes the arrow. To match the other fields of your app, draw an arrow over the end and let presses through it:
+
+```contract
+component App:
+  state plan = "team"
+  view:
+    column padding=16:
+      row position="relative" align-items="center":
+        select bind=plan aria-label="Plan" appearance="none" flex-grow=1 height=48 padding-left=12 padding-right=36 border-radius=12 background-color="-exact-fill":
+          option "Free" value="free"
+          option "Team" value="team"
+        text "▾" aria-hidden=true position="absolute" right=14 pointer-events="none"
+```
+
 On Android, the choice stands at the start of the closed `select`, with a dropdown arrow in the same `color` at the end. Your `background-color`, border and corners keep the arrow. For the title in the middle without the arrow or the default fill, write `appearance="none"`.
+
+To change the options from state:
 
 ```contract
 component App:
