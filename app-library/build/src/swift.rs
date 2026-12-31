@@ -140,6 +140,7 @@ impl Package<'_> {
         let deps = swift_pkg::prepare_swift_deps(
             self.app,
             self.work,
+            sdk,
             &sdk_path,
             &swift_target,
             &cfg,
@@ -207,6 +208,7 @@ impl Package<'_> {
         let deps = swift_pkg::prepare_swift_deps(
             self.app,
             self.work,
+            sdk,
             &sdk_path,
             &swift_target,
             &cfg,
@@ -289,6 +291,31 @@ impl Package<'_> {
             if self.target.ends_with("-darwin") {
                 link.args(["-L", "/usr/lib/swift", "-Wl,-rpath,/usr/lib/swift"]);
             }
+            let mut has_dynamic_fw = false;
+            for fw in &deps.frameworks {
+                if !swift_pkg::framework_is_static(fw) {
+                    has_dynamic_fw = true;
+                    let fw_dir = out_dir.join("Frameworks");
+                    fs::create_dir_all(&fw_dir)
+                        .map_err(|e| format!("{}: {e}", fw_dir.display()))?;
+                    let dest = fw_dir.join(fw.file_name().ok_or("framework missing filename")?);
+                    copy_dir_preserving_symlinks(fw, &dest)?;
+                    let mut sign = Command::new("/usr/bin/codesign");
+                    sign.args(["--force", "--sign", "-"]).arg(&dest);
+                    run(sign, "codesign Swift package framework")?;
+                }
+            }
+            for bundle in &deps.resource_bundles {
+                let dest = out_dir.join(
+                    bundle
+                        .file_name()
+                        .ok_or("resource bundle missing filename")?,
+                );
+                copy_dir_preserving_symlinks(bundle, &dest)?;
+            }
+            if has_dynamic_fw {
+                link.arg("-Wl,-rpath,@loader_path/Frameworks");
+            }
             link.args(&deps.link_flags)
                 .args([
                     "-Wl,-adhoc_codesign",
@@ -339,8 +366,23 @@ impl Package<'_> {
             library,
             files,
             link_flags: deps.link_flags,
+            resource_bundles: deps.resource_bundles,
+            frameworks: deps.frameworks,
         })
     }
+}
+
+fn copy_dir_preserving_symlinks(src: &Path, dst: &Path) -> Result<(), String> {
+    if dst.exists() || dst.is_symlink() {
+        if dst.is_dir() && !dst.is_symlink() {
+            fs::remove_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+        } else {
+            fs::remove_file(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+        }
+    }
+    let mut ditto = Command::new("/usr/bin/ditto");
+    ditto.arg(src).arg(dst);
+    run(ditto, "copy Swift package bundle")
 }
 
 fn swiftc_for_sdk(sdk_path: &Path) -> Option<PathBuf> {

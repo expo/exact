@@ -1169,6 +1169,10 @@ pub struct Built {
     pub files: Vec<PathBuf>,
     /// Extra linker flags (e.g. `-framework Accelerate`, `-lm`) requested in `app.json`.
     pub link_flags: Vec<String>,
+    /// SwiftPM resource `.bundle` directories to copy into the app bundle.
+    pub resource_bundles: Vec<PathBuf>,
+    /// Selected `.framework` slices from SwiftPM `.xcframework` binary targets.
+    pub frameworks: Vec<PathBuf>,
 }
 
 struct PreparedRust {
@@ -1448,6 +1452,8 @@ impl Package<'_> {
             library,
             files,
             link_flags: Vec::new(),
+            resource_bundles: Vec::new(),
+            frameworks: Vec::new(),
         })
     }
 }

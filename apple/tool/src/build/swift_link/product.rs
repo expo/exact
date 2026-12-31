@@ -161,11 +161,19 @@ pub(super) fn link_and_finalize(
     let linked_app_code = app_code_build(ctx);
     if !ctx.hooks.app_code_loaded {
         if let Some(code) = &linked_app_code {
-            let (objects, flags) = code
-                .objects_with_flags(!development)
+            let linked = code
+                .objects_with_assets(!development)
                 .map_err(Failure::check)?;
-            args.extend(objects.iter().map(|path| path.display().to_string()));
-            args.extend(flags);
+            args.extend(linked.objects.iter().map(|path| path.display().to_string()));
+            args.extend(linked.link_flags);
+            code.stage_assets(
+                &linked.resource_bundles,
+                &linked.frameworks,
+                ctx.bundle,
+                ctx.triple,
+                &mut args,
+            )
+            .map_err(Failure::check)?;
         }
     }
     sdui::link_if_selected(&root(), ctx.hooks.sdui, simulator, ctx.out, &mut args)?;

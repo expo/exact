@@ -908,6 +908,8 @@ impl Package<'_> {
             library,
             files,
             link_flags: Vec::new(),
+            resource_bundles: Vec::new(),
+            frameworks: Vec::new(),
         })
     }
 
@@ -982,6 +984,8 @@ impl Package<'_> {
             library,
             files,
             link_flags: Vec::new(),
+            resource_bundles: Vec::new(),
+            frameworks: Vec::new(),
         })
     }
 }
