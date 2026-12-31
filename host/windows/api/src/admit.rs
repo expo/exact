@@ -129,6 +129,7 @@ const PROPS: &[PropId] = {
         Max,
         Step,
         AccessibilitySelected,
+        AccessibilityActions,
         AccessibilityExpanded,
         AccessibilityPressed,
         AccessibilityBusy,
@@ -293,6 +294,7 @@ const KEYED: (&str, u64) = ("scrollIntoView", 7);
 const COMMANDS: &[(&str, u64)] = &[
     ("focus", 0),
     ("focus", 1),
+    ("haptic", 1),
     ("setSelectionRange", 3),
     ("setSelectionRange", 4),
     ("setRangeText", 2),
@@ -366,6 +368,7 @@ const STANDARD: &[&str] = &[
     "inputmode on a surface",
     "scrollMetrics",
     "setMode",
+    "hover records",
     "transitions",
     "keyframes",
     "headers on a page GET",
@@ -732,6 +735,15 @@ impl Report<'_> {
                 && kind == NodeType::Control
                 && literal(self.plan, node, PropId::Type) == Some("radio")
             {
+                continue;
+            }
+            if binding.is_prop(PropId::NavigationSplit) {
+                let has =
+                    |prop| exact_core_plan::node_bindings(self.plan, node).any(|b| b.is_prop(prop));
+                let pane = has(PropId::NavigationKey) && !has(PropId::NavigationBack);
+                if let Err(why) = exact_linux_api::navigation_split(self.plan, &binding, pane) {
+                    self.refuse(why.into(), Some(site));
+                }
                 continue;
             }
             if binding.is_prop(PropId::Target) {
@@ -1395,6 +1407,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || report.scales
         || report.moves
         || exact_core_plan::key_groups(plan)
+        || plan.handlers.iter().any(|h| plan.hover_pointer(&h))
         || exact_core_plan::backdrops::has_blur(plan);
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
@@ -1410,6 +1423,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         DESKTOP.native.unwrap().with_windows_display(true);
     let links = exact_core_plan::Links {
         native: Some(&const { NATIVE }),
+        columns: Some(
+            &const {
+                exact_core_plan::ColumnLink {
+                    windows_cursor: true,
+                    ..*DESKTOP.columns.unwrap()
+                }
+            },
+        ),
         ..DESKTOP
     }
     .with_windows_events()

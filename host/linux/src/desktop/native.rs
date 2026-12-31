@@ -711,7 +711,7 @@ impl Native {
                 view.upcast()
             }
             #[cfg(feature = "videos")]
-            Kind::Video => video::View::new(tx.clone()).upcast(),
+            Kind::Video => video::View::new(tx.clone(), mounts.rates.clone()).upcast(),
             #[cfg(feature = "canvas-trial")]
             Kind::Canvas => {
                 let layer = gtk4::Overlay::new();

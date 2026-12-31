@@ -58,4 +58,7 @@ component Detail(visitId: string):
     column navigationKey=visitId navigationBar="none" position="absolute" inset=0 overflow-y="auto" background-color="#ffffff":
       row background-color="#808080" transform="translateX(40px)":
         text "Grey"
+      row:
+        text "Tinted"
+        image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mP4z/AfiBggFAA31gf5htMR8gAAAABJRU5ErkJggg==" alt="" width=40 height=20 -exact-tint-color="#008000"
       button "Back" id="back" press=goBack testId="back"

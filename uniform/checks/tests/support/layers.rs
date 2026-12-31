@@ -130,7 +130,8 @@ impl Layers {
                 done &= !plan.busy && plan.wanted.is_empty();
                 for key in plan.wanted {
                     let picture = &pictures[key.picture as usize];
-                    if !self.lends {
+                    // An app's view copies the mask of a tinted picture.
+                    if !self.lends || key.is_mask() {
                         tiles.give(key, key.resample(picture));
                         continue;
                     }

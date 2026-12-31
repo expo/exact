@@ -1,7 +1,11 @@
 //! Application function carrier trait for a display session (`Host`).
 use crate::answer::Answer;
 use exact_plan::Value;
-#[cfg(any(feature = "app-http", feature = "saved-state"))]
+#[cfg(any(
+    feature = "app-http",
+    feature = "saved-state",
+    feature = "provider-images"
+))]
 use std::sync::Arc;
 
 /// The app's own functions, which answer the sources its plan asks as calls.
@@ -44,7 +48,7 @@ pub trait Calls {
     }
 
     /// A person picked a file, and `name` is these bytes of the window's `copy`.
-    #[cfg(feature = "app-http")]
+    #[cfg(any(feature = "app-http", feature = "provider-images"))]
     fn picked(&self, _name: &str, _copy: &Arc<std::fs::File>, _bytes: std::ops::Range<u64>) {}
 
     /// The window has given up every file that a person picked.

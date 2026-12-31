@@ -15,6 +15,9 @@ import java.util.WeakHashMap
 /** How many bytes the bitmaps have that wait for the next pictures: a few photographs of a phone's width. */
 private const val SPARE = 16 shl 20
 
+/** Stands for the pixels that the renderer has and the store let go of. */
+internal val GIVEN: Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
 /** The types that [DecoderNative.open] tells apart. */
 private val TYPES = listOf("", "image/jpeg", "image/webp")
 
