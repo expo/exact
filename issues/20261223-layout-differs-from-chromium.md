@@ -384,8 +384,8 @@ Unless the line says otherwise, these are gaps and not choices.
   high.
 - An absolute box with a width, a height and a ratio is at least as wide as its content:
   `width: 10px; height: 20px` at 16:9 around a box 44px wide is 44px wide. Chromium does this too, and
-  Firefox gives 10px, as CSS Sizing 4 §4.3 does, since the ratio does not set the width. For a control,
-  and with `overflow: clip`, both browsers give 10px.
+  Firefox gives 10px, as CSS Sizing 4 §4.3 does, since the ratio does not set the width. For a control
+  both browsers give 10px.
 - By choice, an absolute control with `top`, `bottom` and a ratio but no width is at least as wide as its
   content, as other boxes are in Chromium. Both browsers give the control the width from the ratio.
 
