@@ -198,6 +198,11 @@ pub fn plan_uses_named_windows(plan: &Plan) -> bool {
     window_links(plan, true, appkit_window_name)
 }
 
+/// A computed target can name any window. Only Settings has an implicit target.
+pub fn plan_links_to_window(plan: &Plan, name: &str) -> bool {
+    window_links(plan, name == "settings", |target| target == name)
+}
+
 /// Android sends a press, so Core resolves the window target before root navigation.
 pub fn plan_uses_android_window_links(plan: &Plan) -> bool {
     window_links(plan, false, new_window_target)
@@ -213,7 +218,7 @@ pub fn plan_uses_scene_links(plan: &Plan) -> bool {
 
 // Only internal links open app windows. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
-fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool {
+fn window_links(plan: &Plan, include_settings: bool, opens: impl Fn(&str) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         let mut internal = false;
         let mut target = None;
@@ -224,7 +229,7 @@ fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool
                     .is_none_or(|url| url.starts_with('/') && !url.starts_with("//"));
             } else if binding.is_prop(PropId::Target) {
                 target = Some(literal_string(plan, binding.expr).is_none_or(&opens));
-            } else if appkit && binding.is_prop(PropId::AccessibilityKeyShortcuts) {
+            } else if include_settings && binding.is_prop(PropId::AccessibilityKeyShortcuts) {
                 settings = literal_string(plan, binding.expr).is_none_or(appkit_settings_shortcut);
             }
         }
@@ -584,6 +589,8 @@ macro_rules! native_readers {
             pub(crate) style_snapshot: bool,
             /// The Windows display owns link and dialog defaults. Its form runner also owns editors.
             pub(crate) windows_display: Option<bool>,
+            /// The page is drawn by the uniform renderer, which has more styles than some hosts.
+            pub(crate) uniform_renderer: bool,
             pub(crate) preview: bool,
             pub(crate) restart_session: bool,
             record_commands: bool,
@@ -617,6 +624,7 @@ macro_rules! native_readers {
                     sheet_headers: None,
                     style_snapshot: false,
                     windows_display: None,
+                    uniform_renderer: false,
                     preview: false,
                     restart_session: false,
                     record_commands: false,
@@ -692,6 +700,11 @@ native_readers! {
 impl NativeTables {
     pub const fn with_windows_display(mut self, forms: bool) -> Self {
         self.windows_display = Some(forms);
+        self
+    }
+
+    pub const fn with_uniform_renderer(mut self, draws: bool) -> Self {
+        self.uniform_renderer = draws;
         self
     }
 

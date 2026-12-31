@@ -51,32 +51,74 @@ pub(crate) fn pending_group(plan: &Plan, id: u32) -> bool {
                     }
                 })
     }
-    if plan.facts.development || plan.facts.test_hooks || plan.mutations.len() < 2 {
+    if plan.facts.development
+        || plan.facts.test_hooks
+        || plan.mutations.len() + plan.resources.len() < 2
+    {
         return false;
     }
     *checks(plan, id).pending_group.get_or_init(|| {
+        let d = &plan.derives[id as usize];
+        if settled_root(plan, id as usize)
+            && plan.type_(d.ty).kind == TypeKind::Bool
+            && status_test(plan, d.body, true)
+        {
+            return true;
+        }
         let mut reads = 0;
         // Count each occurrence, including repeated references to a shared child.
         flags(plan, id, &mut 128, &mut reads) && reads >= 2
     })
 }
 
-pub(super) fn complete_records(inputs: &mut BTreeSet<String>, records: BTreeMap<String, u32>) {
-    // Every direct field has to be present. A nested read can omit siblings.
-    for (slot, count) in records {
-        let field = |i| format!("{slot}?.[{i}]");
-        if count as usize <= inputs.len() && (0..count).all(|i| inputs.contains(&field(i))) {
-            for i in 0..count {
-                inputs.remove(&field(i));
-            }
-            inputs.insert(slot);
+pub(super) fn record_inputs(
+    inputs: &mut BTreeSet<String>,
+    records: BTreeMap<String, (usize, BTreeSet<&str>)>,
+) {
+    // A complete set of direct fields has the record's structural equality.
+    // Four projections pay for one call that selects just those fields.
+    for (value, (width, fields)) in records {
+        if inputs.contains(&value) {
+            continue;
+        }
+        if fields.len() == width {
+            inputs.insert(value);
+        } else if fields.len() >= 4 && value.ends_with("('')") {
+            let paths = fields.into_iter().collect::<Vec<_>>().join(",r");
+            inputs.insert(format!("(r=>[r{paths}])({value})"));
+        } else {
+            inputs.extend(fields.into_iter().map(|path| format!("{value}{path}")));
         }
     }
 }
 
+// Two different paths through an alias keep one input for the record.
+pub(super) fn forwarded_field<'a>(
+    plan: &'a Plan,
+    id: u32,
+    projection: &Projection,
+    fields: &mut BTreeMap<&'a str, String>,
+) -> bool {
+    if !projection.suffix.starts_with("?.[") || projection.row_index.is_some() {
+        return false;
+    }
+    let source = checks(plan, id)
+        .forwarded
+        .get_or_init(|| forwarded_resource(plan, id));
+    let Some(source) = source else {
+        return false;
+    };
+    let path = format!("{source}{}", projection.suffix);
+    let field = fields.entry(source).or_insert_with(|| path.clone());
+    if *field != path {
+        field.clone_from(source);
+    }
+    true
+}
+
 // Keep the field path through a resource alias. A literal choice can
 // discard its other arm without evaluating either side of the derive.
-pub(super) fn forwarded_resource(plan: &Plan, id: u32) -> Option<String> {
+fn forwarded_resource(plan: &Plan, id: u32) -> Option<String> {
     let d = &plan.derives[id as usize];
     if plan.type_(d.ty).kind != TypeKind::Record || finite_writes::needs_derive_check(plan, id) {
         return None;

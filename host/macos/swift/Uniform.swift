@@ -99,6 +99,26 @@ let uniformFont: UniformFont = { session, face, size in
 
 @MainActor func uniformLayer(_ view: NSView) -> CALayer? { view.layer }
 
+/// Holds the drawing over the effect of a material.
+private final class UniformFace: NSView {
+  override var isFlipped: Bool { true }
+}
+
+/// The view for a drawing over the material of another view.
+@MainActor func uniformMaterial(_ host: SessionView, _ view: NSView) -> NSView? {
+  guard macosHasMaterial, let box = view as? SceneBoxView,
+    let backdrop = box.paintSurface.subviews.first, isAppBackdropSubview(backdrop)
+  else { return nil }
+  // Glass in a group holds the content of its box. Any other effect is behind that.
+  if let content = box.childContainer, content.isDescendant(of: backdrop) { return content }
+  if let face = backdrop.subviews.last as? UniformFace { return face }
+  let face = UniformFace(frame: backdrop.bounds)
+  face.autoresizingMask = [.width, .height]
+  face.wantsLayer = true
+  backdrop.addSubview(face)
+  return face
+}
+
 /// How much farther than the scene says a scroller's view goes, or nil for any other view.
 @MainActor func uniformOverhang(_ host: SessionView, _ id: UInt32, _ view: NSView)
   -> NSEdgeInsets?

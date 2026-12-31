@@ -190,6 +190,10 @@ pub(crate) fn script(
         "document.currentScript?.remove();"
     } else {
         js.push_str(ROOT);
+        if census.shell_entry.is_some() {
+            // Capture the address before removing this script. The import runs later.
+            js.push_str(r"const $appEntry=document.currentScript.dataset.exactModule;if(!/^\/exact-app-modules\/[a-f0-9]{12}\/index\.m?js$/.test($appEntry))throw Error('Invalid app module');");
+        }
         "document.currentScript.remove();"
     };
     if cold || census.split_regions {

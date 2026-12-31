@@ -282,6 +282,14 @@ pub(crate) fn binding_inputs(
         && crate::expr::indexed(plan)
         && scope.frame_region(0).is_some();
     let rows = project || scope.pending_derives.is_some() && scope.frame_region(0).is_some();
+    // Only a projected reader knows the declaring frame of a nested choice.
+    let guard_item = !plan.facts.development
+        && !plan.facts.test_hooks
+        && scope.component_def.is_none()
+        && (rows
+            || scope
+                .frame_region(0)
+                .is_some_and(|r| scope.only_item_frame(r)));
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
@@ -290,6 +298,21 @@ pub(crate) fn binding_inputs(
     let expand = root.conditional || scope.component_def.is_some();
     let mut first = Some((code, 0, &root));
     while let Some((code, offset, body)) = first.take().or_else(|| pending.pop()) {
+        if guard_item && body.conditional && body.reads.len() == 2 {
+            if let Some((depth, id)) = direct::fallback_resource(plan, code) {
+                if let Some(item) = scope.item(plan, depth + u64::from(offset)) {
+                    let fallback = resource_input(plan, id);
+                    inputs.insert(format!("{item}===null&&{fallback}"));
+                    // A flat standalone caller already adds its whole row.
+                    if scope.flat && !can_forward {
+                        lexical = true;
+                    } else {
+                        inputs.insert(item);
+                    }
+                    continue;
+                }
+            }
+        }
         let index = |depth| {
             scope
                 .index(plan, depth + u64::from(offset))
@@ -331,19 +354,8 @@ pub(crate) fn binding_inputs(
                         continue;
                     }
                     if (expand || !eager_input(plan, id)) && !pending_group(plan, id) {
-                        if projection.suffix.starts_with("?.[") && projection.row_index.is_none() {
-                            if let Some(source) = checks(plan, id)
-                                .forwarded
-                                .get_or_init(|| scalar::forwarded_resource(plan, id))
-                            {
-                                // Two different paths keep one input for the record.
-                                let path = format!("{source}{}", projection.suffix);
-                                let field = fields.entry(source).or_insert_with(|| path.clone());
-                                if *field != path {
-                                    *field = source.clone();
-                                }
-                                continue;
-                            }
+                        if scalar::forwarded_field(plan, id, projection, &mut fields) {
+                            continue;
                         }
                         // Each derive has one declaring arm, so every path to it
                         // from this caller uses the same offset.
@@ -369,15 +381,12 @@ pub(crate) fn binding_inputs(
                     None => continue,
                 },
             };
-            if op == Opcode::LoadSlot
-                && !plan.facts.development
-                && projection.suffix == "?.[0]"
-                && value.starts_with('s')
-            {
-                let ty = plan.type_(plan.slots[id as usize].ty);
-                if ty.kind == TypeKind::Record && ty.fields.len > 1 {
-                    records.insert(value.clone(), ty.fields.len);
-                }
+            if let Some(width) = projection.record_width(plan, scope, op, operand, offset) {
+                let (_, fields) = records
+                    .entry(value)
+                    .or_insert_with(|| (width, BTreeSet::new()));
+                fields.insert(projection.suffix.as_str());
+                continue;
             }
             value.push_str(&projection.suffix);
             // Resolve the declaring row here. Two readers can reach it at different depths.
@@ -388,11 +397,11 @@ pub(crate) fn binding_inputs(
         }
     }
     inputs.extend(fields.into_values());
+    scalar::record_inputs(&mut inputs, records);
     // A direct reader outside a cached derive needs the whole frame.
     if lexical && !scope.flat {
         inputs.extend(scope.values(plan));
     }
-    scalar::complete_records(&mut inputs, records);
     let mut values: Vec<_> = inputs.into_iter().collect();
     // A whole value covers its fields and length. Keep development reads for
     // list step accounting.
@@ -957,14 +966,13 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     && (plan.facts.tx_split
                         || plan.facts.release_single_session
                         || crate::routes::joined(plan))
-                    && status_test(plan, d.body));
+                    && status_test(plan, d.body, false));
         let frames = d.owner.is_some() && needs_frames(plan, d.body);
         let params = optional(frames, || {
             if item {
-                "v".into()
-            } else {
-                crate::shapes::environment(plan, &declared).join(",")
+                return "v".into();
             }
+            crate::shapes::environment(plan, &declared).join(",")
         });
         let comma = if params.is_empty() { "" } else { "," };
         // A projection and its negation each depend on just one value.
@@ -1082,12 +1090,10 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             }
         };
         let list_steps = crate::expr::Helper::ListSteps.needed(plan);
-        let guard =
-            if joined && release_scalar && plan.type_(d.ty).kind == TypeKind::Bool && !list_steps {
-                direct::row_guard(plan, &declared, d.body).unwrap_or_default()
-            } else {
-                String::new()
-            };
+        let guard = (joined && release_scalar && !list_steps)
+            .then(|| direct::row_guard(plan, &declared, d))
+            .flatten()
+            .unwrap_or_default();
         let nested = mapped_groups(plan, d);
         let cap = callee_cap.borrow();
         // A lone derive shares neither a template nor its development counter.

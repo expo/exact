@@ -119,3 +119,17 @@ fn a_deferral_of_an_undeclared_call_names_the_declared_ones() {
         assert!(out.findings[0].message.contains(&why), "{:?}", out.findings);
     }
 }
+
+/// The example of the guide, with its test.
+#[test]
+fn the_guide_switches_people_without_the_last_ones_answer() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let guide = std::fs::read_to_string(root.join("docs/site/pages/sign-in.md")).unwrap();
+    let (_, section) = guide.split_once("### Switch from one person").unwrap();
+    let block = |fence: &str| {
+        let (_, block) = section.split_once(&format!("```{fence}\n")).unwrap();
+        block.split("```").next().unwrap()
+    };
+    let out = run_fixture(block("contract"), block("contract-test"));
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}

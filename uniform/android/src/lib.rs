@@ -21,6 +21,9 @@ mod pace;
 mod screen;
 #[cfg(target_os = "android")]
 mod surface;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(any(test, not(exact_canvas_images)), allow(dead_code))]
+mod symbols;
 #[cfg(target_os = "android")]
 mod view;
 
