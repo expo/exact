@@ -440,20 +440,15 @@ pub(super) fn link(
             &plan,
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
-            hooks.reads_input_rows()
+            hooks.needs_native_input()
                 || own.config.uikit.title_editor
                 || own.config.list_selection
                 || keys
-                || hooks.gesture_commits
                 || search
                 || own.config.uikit.inline_cancel
                 || own.config.composition
-                || hooks.paste
                 || own.config.selection_events
-                || hooks.growing_textarea
                 || canvas_field_events
-                || hooks.native_views
-                || hooks.surface_events
                 || image_events.any()
                 || own.config.playback.reports()
                 || own.config.reader
@@ -510,8 +505,8 @@ pub(super) fn link(
         sources.swift(hooks.alerts, "swift/AlertUpdate");
         hooks.dialog_access_fixture =
             hooks.alerts && simulator_checks && products::is_dialog_fixture(source);
-        let paragraphs = enabled(selection::inline_paragraphs);
-        typography |= paragraphs
+        typography |= hooks.growing_textarea
+            || enabled(selection::inline_paragraphs)
             || selection::typography(&plan)
             || native_hints
             || (own.is_core() && images)

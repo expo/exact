@@ -364,8 +364,7 @@ extension SessionView {
       if resnapRoots.isEmpty { motion.apply(self, snapshot, &set, hasSurfaces ? nil : grid) }
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
-      let paints = withPlatformPaint(revision.presented, revision)
-      let images = withImageArrivals(paints, revision)
+      let images = withImageArrivals(withPlatformPaint(revision.presented, revision), revision)
       let presented = withMeters(withLanguages(withLineInks(images, revision), revision), revision)
       if !placementOnly.isEmpty {
         // A different ancestor can change link ink or accessibility without a label edit.
@@ -702,6 +701,7 @@ extension SessionView {
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
     syncMacListShadows(self, snapshot, placementIds)
+    settleMacGlassUnions(self, revision, snapshot, touched, placementIds)
     landLabels?()
     applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
@@ -1301,7 +1301,9 @@ extension SessionView {
           let ts: ExactSceneTextStyle? = snapshot.row(owner, .textstyle)
           let font = fonts.resolve(size: size, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
           let hasBackdrop =
-            macosHasMaterial && control.subviews.first.map(isAppBackdropSubview) == true
+            macosHasMaterial
+            && (control.subviews.first.map(isAppBackdropSubview) == true
+              || macSharesGlass(snapshot, id))
           let bezel = faceSpec?.bezel
           let drawBezel = paint == nil && !hasBackdrop && bezel != .borderless
           let nativeDisabled = disabled && macButtonDrawsDisabled(snapshot, id)

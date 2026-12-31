@@ -434,6 +434,7 @@ selection_flags! {
         slider_text: true derived(base.own_spinbutton || base.range_text),
         window_rotors: true [hint] from exact_core_plan::window_rotors(plan),
         list_rotors: true [hint] from exact_core_plan::list_rotors(plan),
+        glass_unions: true [hint] from exact_core_plan::glass_unions(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
         suggestions: true derived(base.slider_marks || base.field_suggestions),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
@@ -593,7 +594,7 @@ selection_flags! {
         block_handles: true derived(base.markdown_editor && selection::block_handles(plan)),
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
-        growing_textarea: true [hint] from selection::growing_textarea(plan),
+        growing_textarea: true [hint] from selection::editor_lines(plan),
         option_groups: true => "macosHasOptionGroups"
             from exact_core_plan::option_groups(plan).next().is_some(),
         option_lines: true => "macosHasOptionLines"

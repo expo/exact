@@ -102,6 +102,7 @@ pub(super) fn keeps(row: &Value) -> bool {
         "platform_paint",
         "shared_labels",
         "route_motion",
+        "glass_unions",
         "box_edges",
         "mac_meter",
         "image_fade",
@@ -122,6 +123,7 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     omit(&mut selected, &["tables"], "platform_paint");
     omit(&mut selected, &["tables"], "shared_labels");
     omit(&mut selected, &["tables"], "route_motion");
+    omit(&mut selected, &["tables"], "glass_unions");
     #[cfg(not(exact_box_edges))]
     omit(&mut selected, &["tables"], "box_edges");
     omit(&mut selected, &["tables", "records"], "field_decorations");
