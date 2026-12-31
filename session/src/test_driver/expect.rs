@@ -98,6 +98,11 @@ fn a_narrow_crop_names_its_row_in_the_pixels_of_the_step() {
     let saved = vec![0; 2 * 150 * 3];
     let mut pixels = saved.clone();
     pixels[149 * 2 * 3] = 1;
-    let why = screenshot(("rule", "before", (0, 0)), (&saved, &pixels), (2, 3), (1, 100));
+    let why = screenshot(
+        ("rule", "before", (0, 0)),
+        (&saved, &pixels),
+        (2, 3),
+        (1, 100),
+    );
     assert!(why.unwrap().contains("pixel (0, 99)"));
 }
