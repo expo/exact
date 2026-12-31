@@ -226,12 +226,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if SELECT & exact_core_plan::CARRIED == 0 {
             return false;
         }
+        // Visibility stops inheriting at the nearest declaration. Inertness
+        // still applies through an explicitly visible child.
+        let mut visible = (!self.view.sites.projects_visibility()).then_some(true);
         let mut inert = false;
         let mut current = Some(slot);
         while let Some(id) = current {
             current = reader
                 .with_row(id, |row| {
-                    inert = row.properties.flag(PropId::Inert as u16) == Some(true)
+                    visible =
+                        visible.or_else(|| publication::visibility::declared(&row.properties));
+                    inert = visible == Some(false)
+                        || row.properties.flag(PropId::Inert as u16) == Some(true)
                         || self.view.sites.canvas_hidden(row);
                     if inert {
                         return None;
@@ -610,6 +616,9 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
 
     fn row(&mut self, row: &TextNode, created: bool) -> Option<()> {
         let sites = &self.view.sites;
+        if sites.projects_visibility() && publication::visibility::changed(self.core, row.id) {
+            return None;
+        }
         let (kind, site) = sites.site(self.core, row.id)?;
         let p = &row.properties;
         if publication::navigates(row) || self.row_error(row, site) {
@@ -660,9 +669,13 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             self.preserved = Preserved::Outside(node);
         }
         if site.node_type == NodeType::Control as u8 {
-            let (current, _) =
-                publication::Sites::<SELECT>::kind(&sites.plan, site, Some(row), sites.hidden_text)
-                    .ok()?;
+            let (current, _) = publication::Sites::<SELECT>::kind(
+                &sites.plan,
+                site,
+                Some(row),
+                sites.hidden_text(),
+            )
+            .ok()?;
             if current as u32 != published.kind {
                 return None;
             }

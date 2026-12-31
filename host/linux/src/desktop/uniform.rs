@@ -701,6 +701,31 @@ impl Stages {
         }
     }
 
+    /// Has GTK put the tiles together with Vulkan too, where a GPU draws them. GTK's renderer for
+    /// OpenGL compiles its shaders at each start, but is the faster one without a GPU. The window
+    /// takes its renderer as it opens. GTK reads this name before `GSK_RENDERER`, which would also
+    /// pass to the programs that the app starts, and takes another renderer if this one fails.
+    pub fn prefer_vulkan(&self) {
+        use glib::object::ObjectType;
+        let shared = self.page.imp().shared.borrow();
+        let mut shared = shared.borrow_mut();
+        let gpu = shared.as_mut().is_ok_and(|shared| shared.view.has_gpu());
+        if !gpu || std::env::var_os("GSK_RENDERER").is_some() {
+            return;
+        }
+        let Some(display) = gdk::Display::default() else {
+            return;
+        };
+        // SAFETY: The display is alive, and GTK only reads the name, which is a constant.
+        unsafe {
+            glib::gobject_ffi::g_object_set_data(
+                display.as_ptr().cast(),
+                c"gsk-renderer".as_ptr(),
+                c"vulkan".as_ptr().cast_mut().cast(),
+            );
+        }
+    }
+
     /// Shows each sheet, those over the page in the widgets that `around` gives for their boxes.
     /// `widget` gives those of the elements.
     pub fn present<'a>(

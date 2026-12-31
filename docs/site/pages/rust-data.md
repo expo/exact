@@ -156,6 +156,47 @@ An app that needs the window's commands opens in a third presenter. It needs the
 cargo install --locked --profile linux --path host/linux --features query-clock,commands,tray,web-links --bin exact-linux-query-commands
 ```
 
+The same presenter lets the app make requests and move its boxes. Add the features that it needs:
+
+| Feature | What the app can do |
+| --- | --- |
+| `reads` | Load a [`source`](contract.md#resources-and-mutations) with `GET`, and show pictures from the web |
+| `sends` | The same, and send with `POST` and `PATCH` |
+| `query-motion` | Use [transitions, animations and transforms](motion.md), and [gestures](interactions.md#gestures-and-pointer-events) |
+
+```sh
+cargo install --locked --profile linux --path host/linux --features query-clock,commands,reads,query-motion --bin exact-linux-query-commands
+```
+
+With this presenter, the note below comes from a server and fades, and the count comes from Rust. If the request fails, the count still shows. To answer the count, add `"articleCount" => Ok(Value::Number(TITLES.len() as f64)),` to the `match` in the `data/src/lib.rs` further below.
+
+```contract
+source note(page: number) -> string:
+  url "https://reader.example/notes/{page}"
+
+component App:
+  state page = 1
+  state open = true
+  resource count = articleCount() as shape number
+  resource note = note(page) as shape string
+  action next:
+    page = page + 1
+  action toggle:
+    open = !open
+  view:
+    main:
+      column gap=12 padding=16:
+        text `Articles: ${count}`
+        if failed(note):
+          text "No note for this page"
+        else:
+          text note opacity=(open ? 1 : 0) transition="opacity 300ms ease"
+        button "Next page" press=next
+        button "Show or hide the note" press=toggle
+```
+
+An app with live activities, a canvas that `data/` draws or signed updates can do neither yet. An app with a local module or `copyText` can make requests but not move its boxes.
+
 If the app opens several windows, each one asks its own copy of the data source.
 
 A row that a query returns opens its menu by a right click, the Menu key or Shift+F10. When a new answer removes the row, the menu closes and its commands no longer run.

@@ -90,6 +90,7 @@ impl Helper {
             Helper::Custom
             | Helper::PressRole
             | Helper::SelectIds
+            | Helper::ResourceField
             | Helper::StringExtent
             | Helper::CheckedConcat
             | Helper::CheckedText
@@ -98,6 +99,7 @@ impl Helper {
             | Helper::ListMap
             | Helper::CheckedList
             | Helper::RangeLimit
+            | Helper::Membership
             | Helper::InvalidLength
             | Helper::Finite
             | Helper::FiniteParts => return None,

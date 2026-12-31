@@ -548,6 +548,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_engine_development)]
             Event::Touch(touch) => self.authored_touch(*touch, writes),
             #[cfg(exact_engine_development)]
+            Event::Capture(reply) => self.authored_capture(reply, writes),
+            #[cfg(exact_engine_development)]
             Event::View(sent) => self.authored_view_event(sent, writes),
             #[cfg(exact_engine_development)]
             Event::Module { event, payload } => self.authored_module_event(event, payload, writes),
@@ -558,6 +560,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | Event::Reveal { .. }
             | Event::Pan { .. }
             | Event::Touch(_)
+            | Event::Capture(_)
             | Event::View(_)
             | Event::Module { .. } => Verdict::AppRefused,
             Event::Clock { by_ms } => {

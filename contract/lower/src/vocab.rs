@@ -142,7 +142,7 @@ On a button directly in a route's `header`, "close", "cancel" or "confirm" on iO
             r#"Set this to false on an `input type="search"` directly inside a `header` to keep the title, Back and bar buttons visible during search on iOS. A change during a search applies to the next search. Other hosts already keep the bar visible."#,
         ),
         "searchBarPlacement" => Some(
-            r#""stacked" on the `input type="search"` of a route's `header`, on iOS. The field gets a row of its own below the title on every width. "automatic" (the default) lets UIKit choose, which puts it beside the title on iPad and in the bottom toolbar on iPhone."#,
+            r#"On the `input type="search"` of a route's header or bottom toolbar on iOS, "button" shows a magnifying glass while inactive on iOS 26 and later. Earlier systems use "automatic" (the default), which lets UIKit choose. In a header, "stacked" puts the field below the title at every width."#,
         ),
         "searchScopeActivation" => Some(
             r#""text-entry" on the `select` with `toolbarPlacement="search"` in a route's `header`, on iOS. The scopes appear with the first character instead of with the search, and stay until Cancel."#,
