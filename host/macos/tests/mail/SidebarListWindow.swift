@@ -116,8 +116,29 @@ extension ExactMacAppDelegate {
       plate.isEmphasized == active && row(2).appearance?.name == (active ? .darkAqua : .aqua)
         && macViewIsDark(view("title-2")!) == active
     }
+    func checkCounts() {
+      let scene = host.snapshot!
+      for i in 1...3 {
+        let link = row(i)
+        let name = link.accessibilityLabel()
+        check(name == "Deck \(i) 42", "count in \(String(describing: name))")
+        let id = scene.children(link.nodeId).first { scene.text($0) == "42" }!
+        let digits = host.views[id]!
+        let bitmap = digits.bitmapImageRepForCachingDisplay(in: digits.bounds)!
+        digits.cacheDisplay(in: digits.bounds, to: bitmap)
+        let pixel = bitmap.colorAt(x: 1, y: bitmap.pixelsHigh / 2)!.usingColorSpace(.sRGB)!
+        check((pixel.alphaComponent > 0) == (i == 2), "count backing for row \(i) at \(pixel)")
+        if i == 2 {
+          check(
+            (pixel.redComponent > pixel.greenComponent + 0.3) == host.isWindowKey,
+            "badge colour \(pixel) for key window \(host.isWindowKey)")
+        }
+      }
+    }
+    checkCounts()
     check(emphasized(true), "the accent of a list with the keys")
     window.resignKey()
+    checkCounts()
     check(emphasized(false), "inactive row restores its light colour scheme")
     window.becomeKey()
     check(emphasized(true), "active row has light text")
@@ -129,6 +150,7 @@ extension ExactMacAppDelegate {
     }
     press("scheme")
     until("dark scheme") { darkScheme() }
+    checkCounts()
     press("scheme")
     until("light scheme") { !darkScheme() }
     check(emphasized(true), "light text on the accent after a change of scheme")

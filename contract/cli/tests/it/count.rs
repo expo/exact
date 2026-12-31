@@ -339,3 +339,55 @@ fn an_arm_for_the_platform_holds_the_count_where_it_works() {
         assert_eq!(refused(&wrong, host).len(), 1, "{host:?}");
     }
 }
+
+#[test]
+fn count_prominence_keeps_the_number_and_changes_its_backing() {
+    let source = app(
+        r#"link href="/a" testId="plain"
+  text "Inbox"
+  Count(value=128)
+link href="/b" testId="strong"
+  text "Due today"
+  Count(value=128, prominence="increased")
+link href="/c" testId="quiet"
+  text "Archived"
+  Count(value=128, prominence="decreased")"#,
+        "",
+    );
+    for (host, plan) in crate::button_role::each_target(&source) {
+        if host == "test" {
+            continue;
+        }
+        let runner = Runner::boot(
+            plan.unwrap(),
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let kernel = runner.kernel();
+        let [plain, strong, quiet] = ["plain", "strong", "quiet"].map(|id| {
+            let row = kernel.node_by_key(kernel.find_by_test_id(id)[0]).unwrap();
+            let digits = kernel.node(row.children()[1]).unwrap();
+            assert_eq!(digits.props.str(PropId::Text), Some("128"), "{host}");
+            digits.style.background_color
+        });
+        assert_ne!(strong, quiet, "{host}");
+        assert_eq!(
+            plain,
+            if matches!(host, "windows" | "linux") {
+                strong
+            } else {
+                quiet
+            },
+            "{host}"
+        );
+        if matches!(host, "ios" | "macos") {
+            assert_eq!(
+                strong,
+                Some(ColorValue::Role(role("-exact-system-red").unwrap()))
+            );
+        }
+    }
+}

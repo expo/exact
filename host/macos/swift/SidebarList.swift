@@ -52,6 +52,46 @@ import AppKit
     lists.removeAll()
   }
 
+  private func isCount(_ scene: Snapshot, _ id: UInt32) -> Bool {
+    guard let site: ExactSceneSite = scene.row(id, .site) else { return false }
+    return site.grouped_edges & (1 << 11) != 0 && site.grouped_edges & 256 == 0
+  }
+
+  func windowFocusChanged(_ host: SessionView) {
+    updateFocus()
+    guard let scene = host.snapshot else { return }
+    for list in lists {
+      let badges = scene.subtree([list]).filter { id in
+        guard isCount(scene, id), let paint: ExactScenePaint = scene.row(id, .paint) else {
+          return false
+        }
+        return paint.background_light & 255 != 0
+      }
+      if !badges.isEmpty { host.refreshAppearances(in: badges) }
+    }
+  }
+
+  func countColours(
+    _ host: SessionView, _ scene: Snapshot, _ id: UInt32, _ ink: inout (UInt32, UInt32)?,
+    _ paint: inout ExactScenePaint?
+  ) {
+    guard !host.isWindowKey, let fill = paint, fill.background_light & 255 != 0,
+      isCount(scene, id)
+    else { return }
+    var parent = UInt32(exactly: scene.parent(id))
+    while let node = parent {
+      if let site: ExactSceneSite = scene.row(node, .site), site.grouped_edges & (1 << 13) != 0 {
+        break
+      }
+      parent = UInt32(exactly: scene.parent(node))
+    }
+    guard parent != nil else { return }
+    // Inactive sidebar badges use secondary digits on a faint neutral fill.
+    ink = (0x0000_0099, 0xFFFF_FF99)
+    paint?.background_light = 0x0000_0010
+    paint?.background_dark = 0xFFFF_FF18
+  }
+
   func updateFocus(_ focused: UInt32? = nil) {
     for (id, column) in columns { column.updateFocus(id == focused) }
   }

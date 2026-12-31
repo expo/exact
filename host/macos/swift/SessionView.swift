@@ -122,7 +122,7 @@ final class SessionView: SessionViewBase {
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }
       if oldValue != isWindowKey {
-        sidebarLists.updateFocus()
+        sidebarLists.windowFocusChanged(self)
         refreshSelectionColours(self)
         publishWindowPage(self)
       }

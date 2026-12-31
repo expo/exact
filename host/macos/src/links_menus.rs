@@ -47,7 +47,10 @@ struct MacSidebarLists {
     view.convert(view.bounds, to: page)
   }
   @inline(__always) func clear() {}
-  @inline(__always) func updateFocus() {}
+  @inline(__always) func windowFocusChanged(_: SessionView) {}
+  @inline(__always) func countColours(
+    _: SessionView, _: Snapshot, _: UInt32, _: inout (UInt32, UInt32)?, _: inout ExactScenePaint?
+  ) {}
   @inline(__always) func holds(_: UInt32) -> Bool { false }
   @inline(__always) func sync(_: SessionView, _: Snapshot, _: Revision, _: Set<UInt32>) {}
 }
