@@ -2,6 +2,7 @@
 //!
 //! Curves and arcs become straight parts no farther than [`NEAR`] from them, by arithmetic and
 //! square roots alone, because sines differ between machines.
+use crate::Shape as Box;
 use exact_uniform_text::{GlyphKey, Line, Mask, Point, Rule, bounds, crossing, fill};
 use exact_vector::record::{Cap, Geometry, Join, Seg, Shape};
 use std::{
@@ -14,6 +15,9 @@ const NEAR: f64 = 1. / 256.;
 
 /// The widest and tallest mask, in device pixels: a texture of the atlas.
 const LONGEST: i32 = 4096;
+
+/// Where a curve that is a quarter of an ellipse has its handles, from the corner around it.
+const CURVE: f32 = 1. - 0.552_284_8;
 
 /// Maps x and y to `[a * x + c * y + e, b * x + d * y + f]`.
 pub(crate) type Matrix = [f64; 6];
@@ -102,15 +106,9 @@ impl Outline {
         if !is_large(self.within) {
             return vec![self];
         }
-        let edges = bounds(&self.lines().0).map(|edge| edge as i32);
-        let within = std::array::from_fn(|i| match i {
-            0 | 1 => edges[i].max(self.within[i]),
-            _ => edges[i].min(self.within[i]),
-        });
-        if !is_large(within) {
+        let Some([left, top, right, bottom]) = self.bounds().filter(|all| is_large(*all)) else {
             return vec![self];
-        }
-        let [left, top, right, bottom] = within;
+        };
         let from = |start: i32, end: i32| (start..end).step_by(LONGEST as usize);
         let corners = from(top, bottom).flat_map(|y| from(left, right).map(move |x| [x, y]));
         let piece = |[x, y]: [i32; 2]| {
@@ -124,6 +122,54 @@ impl Outline {
             }
         };
         corners.map(piece).collect()
+    }
+
+    /// What a box covers beside a hole in it, and the device pixel that its positions are from.
+    pub(crate) fn of_box(shape: &Box, hole: &Box) -> (Self, [i32; 2]) {
+        let from = [shape.edges[0], shape.edges[1]].map(f32::floor);
+        let mut path = vec![];
+        for Box { edges, corners } in [shape, hole].into_iter().filter(|it| !it.is_empty()) {
+            let [left, top, right, bottom] = std::array::from_fn(|i| edges[i] - from[i % 2]);
+            // From the end of one corner's curve to the start of the next, clockwise.
+            let ends = [
+                [[left, top], [0., 1.], [1., 0.]],
+                [[right, top], [-1., 0.], [0., 1.]],
+                [[right, bottom], [0., -1.], [-1., 0.]],
+                [[left, bottom], [1., 0.], [0., -1.]],
+            ];
+            for (i, [at, back, on]) in ends.into_iter().enumerate() {
+                let radii = [corners.x[i], corners.y[i]];
+                let point = |along: [f32; 2], part: f32| {
+                    let [x, y] = [0, 1].map(|axis| at[axis] + along[axis] * radii[axis] * part);
+                    (x, y)
+                };
+                let (start, end) = (point(back, 1.), point(on, 1.));
+                path.push(match i {
+                    0 => Seg::Move(start.0, start.1),
+                    _ => Seg::Line(start.0, start.1),
+                });
+                if start != end {
+                    let ((ax, ay), (bx, by)) = (point(back, CURVE), point(on, CURVE));
+                    path.push(Seg::Cubic(ax, ay, bx, by, end.0, end.1));
+                }
+            }
+            path.push(Seg::Close);
+        }
+        let size = [2, 3].map(|i| (shape.edges[i] - from[i - 2]).ceil() as i32);
+        let one = [1., 0., 0., 1., 0., 0.];
+        let drawn = Drawn::Fill(Rule::EvenOdd);
+        let outline = Self::new(&Geometry::Path(path), one, [0, 0, size[0], size[1]], drawn);
+        (outline, from.map(|at| at as i32))
+    }
+
+    /// The box that it is in, or none when it covers nothing.
+    pub(crate) fn bounds(&self) -> Option<[i32; 4]> {
+        let edges = bounds(&self.lines().0).map(|edge| edge as i32);
+        let all: [i32; 4] = std::array::from_fn(|i| match i {
+            0 | 1 => edges[i].max(self.within[i]),
+            _ => edges[i].min(self.within[i]),
+        });
+        (all[0] < all[2] && all[1] < all[3]).then_some(all)
     }
 
     fn new(geometry: &Geometry, matrix: Matrix, within: [i32; 4], drawn: Drawn) -> Self {

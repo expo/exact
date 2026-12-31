@@ -1112,6 +1112,11 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
         host_tool exact-android-tool build-app-code \
             "$app_dir" "$app_code_work" "$rust_target" "$api_level" "$app_code_mode" \
             "$stage/lib/$abi/libexact_app_code.so"
+        if [ "$app_code_kotlin" = 1 ] && [ -d "$app_code_work/kotlin/jni/$abi" ]; then
+            for kso in "$app_code_work/kotlin/jni/$abi"/*.so; do
+                [ ! -f "$kso" ] || cp "$kso" "$stage/lib/$abi/"
+            done
+        fi
     fi
     if [ -f "$nv_stage/src/RustModule.kt" ]; then
         . "$root/android/hybrid/rust-modules.sh"
@@ -1380,7 +1385,9 @@ else
 
     set -- "$stage/app-classes.jar"
     if [ "$app_code_kotlin" = 1 ]; then
-        set -- "$@" "$app_code_work/kotlin/exact-app.jar" "$app_code_work/kotlin/app.jar"
+        for kjar in "$app_code_work/kotlin"/*.jar; do
+            [ ! -f "$kjar" ] || set -- "$@" "$kjar"
+        done
     fi
     if [ -d "$stage/app-module-classes" ]; then
         (cd "$stage/app-module-classes" && zip -q -r "$stage/app-modules.jar" .)
@@ -1406,6 +1413,11 @@ else
                 set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-${option#*:}.pro"
             fi
         done
+        if [ "$app_code_kotlin" = 1 ] && [ -d "$app_code_work/kotlin/proguard" ]; then
+            for kpro in "$app_code_work/kotlin/proguard"/*.pro; do
+                [ ! -f "$kpro" ] || set -- "$@" --pg-conf "$kpro"
+            done
+        fi
         if [ -f "$nv_stage/src/consumer-marker" ]; then
             python3 -I "$root/android/hybrid/consumer_rules.py" "$nv_stage/src" \
                 "$stage/app-modules.jar" "$dex_kotlin_stdlib"

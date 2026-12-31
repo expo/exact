@@ -1269,13 +1269,17 @@ dependencies = [
 name = "exact-game-model-preview"
 version = "0.1.0"
 dependencies = [
+ "exact-apple-world",
  "exact-game-3d",
  "exact-game-asset",
+ "exact-game-bake",
  "exact-game-core",
  "exact-game-glb",
+ "exact-game-hosted",
  "exact-game-post",
  "exact-game-session",
  "exact-game-web",
+ "exact-gpu-device",
 ]
 
 [[package]]

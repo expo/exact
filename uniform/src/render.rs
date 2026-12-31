@@ -368,7 +368,7 @@ pub(crate) fn append(frame: &mut Frame, bytes: &[u8]) -> ByteRange {
 }
 
 /// Whether a group cuts something with these edges.
-fn cuts(Group { clip, corners, .. }: &Group, edges: [f32; 4]) -> bool {
+pub(crate) fn cuts(Group { clip, corners, .. }: &Group, edges: [f32; 4]) -> bool {
     let out = |i: usize, by: f32| match i {
         0 | 1 => edges[i] < clip[i] + by,
         _ => edges[i] > clip[i] - by,

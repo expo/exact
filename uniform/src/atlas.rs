@@ -1,4 +1,4 @@
-use crate::{Blurred, Item, Outline, QuickMap, Ramp, border::Covering, quick::Quick};
+use crate::{Blurred, Item, Outline, QuickMap, Ramp, border::Covering, quick::Quick, shade::Piece};
 use exact_uniform_text::{GlyphKey, Mask, rasterize};
 use std::{cell::RefCell, collections::VecDeque, sync::Arc};
 
@@ -54,6 +54,7 @@ pub(crate) enum MaskKey {
     Ramp(Arc<Ramp>),
     Blurred(Blurred),
     Border(Arc<Covering>),
+    Piece(Arc<Piece>),
 }
 
 impl MaskKey {
@@ -63,18 +64,19 @@ impl MaskKey {
             Item::Outlined(outlined) => Some(Self::Outline(outlined.outline.clone())),
             Item::Gradient(index) => Some(Self::Ramp(page.gradients[*index as usize].ramp.clone())),
             Item::Shadow(index) => Some(Self::Blurred(page.shadows[*index as usize].mask)),
-            // A border has any number.
-            Item::Quad(_) | Item::Image(_) | Item::Border(_) => None,
+            // The last two have any number.
+            Item::Quad(_) | Item::Image(_) | Item::Border(_) | Item::Shade(_) => None,
         }
     }
 
-    fn rasterize(&self) -> Option<Mask> {
+    pub fn rasterize(&self) -> Option<Mask> {
         match self {
             Self::Glyph(key) => DRAWN.with_borrow_mut(|letters| letters.draw(key)),
             Self::Outline(outline) => outline.rasterize(),
             Self::Ramp(ramp) => Some(ramp.mask()),
             Self::Blurred(blurred) => Some(blurred.mask()),
             Self::Border(covering) => covering.mask(),
+            Self::Piece(piece) => Some(piece.mask()),
         }
     }
 }
