@@ -1,16 +1,19 @@
 // JVM-only Careless platform calls, test probes, codec roundtrip, and fault-recovery tests.
 package exact.notes
 
+import exact.app.EveryStream
 import exact.app.ExactError
 import exact.app.Http
 import exact.app.Kept
 import exact.app.Platform
 import exact.app.PlatformKind
 import exact.app.RawTable
+import exact.app.StreamSampleWire
 import exact.app.Value
 import exact.app.byteLength
 import exact.app.fork
 import exact.app.getByte
+import exact.app.refresher
 import exact.app.thread
 import exact.app.yieldTurn
 import java.util.concurrent.atomic.AtomicBoolean
@@ -179,6 +182,45 @@ internal suspend fun carelessPlatformCall(
                     Value.Bool(afterForeignThread === entryThread),
                 )
             )
+        }
+
+        "5bc platform cancel" -> {
+            Platform.mainThread {
+                TestProbes.setReadAtClose(true)
+            }
+            Value.Unit
+        }
+
+        "5bc stream every" -> {
+            val out = EveryStream.openForCurrentCall<Double>(capacity = 2) { v ->
+                StreamSampleWire.ValueSample(Value.Number(v))
+            }
+            // sendBlocking on turn thread must fail with E_WOULD_DEADLOCK!
+            var deadlockCaught = false
+            try {
+                out.sendBlocking(0.0)
+            } catch (e: ExactError) {
+                deadlockCaught = e.code == "E_WOULD_DEADLOCK"
+            }
+            if (!deadlockCaught) {
+                throw ExactError.code("E_TEST", "sendBlocking on turn thread must fail")
+            }
+            out.send(1.0)
+            out.send(2.0)
+            thread {
+                out.sendBlocking(3.0)
+            }
+            out.close()
+            Value.StreamDone
+        }
+
+        "5bc refresh" -> {
+            val r = refresher()
+            thread {
+                r.refresh("notes")
+                r.refreshMany("a", "b")
+            }
+            Value.Text("refreshed")
         }
 
         "throw npe" -> {

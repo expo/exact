@@ -349,7 +349,11 @@ pub(crate) fn holding(
 
 /// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, is the
 /// scroller of its route, or decides with a grouped list the ground of its route.
-pub(crate) fn places_scroller(n: &Node, styles: &BTreeMap<&str, &[Attr]>) -> bool {
+pub(crate) fn places_scroller(
+    n: &Node,
+    styles: &BTreeMap<&str, &[Attr]>,
+    grouped_calls: &BTreeSet<&str>,
+) -> bool {
     let Node::Element {
         attrs, children, ..
     } = n
@@ -361,7 +365,8 @@ pub(crate) fn places_scroller(n: &Node, styles: &BTreeMap<&str, &[Attr]>) -> boo
             || matches!(a.name.as_str(), "navigationScroll" | "viewport-fit")
     };
     let grouped = |n: &Node| {
-        matches!(n, Node::Element { tag, attrs, .. }
+        matches!(n, Node::Use { name, .. } if grouped_calls.contains(name.as_str()))
+            || matches!(n, Node::Element { tag, attrs, .. }
             if tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none")
                 && attrs.iter().any(|a| matches!(a.name.as_str(), "listStyle" | "class")))
     };
