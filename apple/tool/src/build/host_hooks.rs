@@ -213,6 +213,7 @@ impl SwiftHooks {
         }
         if self.test_identifiers {
             view_test! { "isSceneContentPublisher", "{}"; self.scene_content => "view is SceneContent" }
+            view_test! { "givesTestList", "{}"; self.scroll => "(view as? SceneScroll)?.givesList == true" }
             let scroll_only = self.scroll_only_automation_seed;
             swift_sources! { out;
                 scroll_only => ["@available(iOS 17.0, *) extension UIView {\n  func rootAutomationList(_ elements: [Any]) -> [Any] { automationList(elements) }\n}\n@available(iOS 17.0, *) @MainActor @inline(__always) func containerAutomationList(_ view: UIView, _ elements: [Any]) -> [Any] { isSceneContentPublisher(view) ? view.automationList(elements) : elements }\n"]
@@ -240,6 +241,7 @@ impl SwiftHooks {
         let record = swift(keeps, "exact_session_keep_turns(session)", "");
         writeln!(out, "@inline(__always) func keepTurnRecords(_ session: UnsafeMutableRawPointer) {{ {record} }}").unwrap();
         out.when(self.typography, "@MainActor @inline(__always) func clearAttributedForTypography(_ view: SessionView, _ label: UILabel) { view.clearAttributedWithoutKernScan(label) }\n");
+        out.when(self.typography && self.button, "@inline(__always) func titleWhiteSpace(_ style: ExactSceneTextStyle) -> UInt32 { style.whitespace }\n");
         out.when(self.typography && self.row_recycle, "@MainActor @inline(__always) func resetRecycledLabel(_ view: SessionView, _ child: UIView) { view.resetRecycledTypography(child) }\n");
         if self.typography && (self.button || self.field || self.select_control) {
             // A native control draws its own title; a label it holds draws nothing.

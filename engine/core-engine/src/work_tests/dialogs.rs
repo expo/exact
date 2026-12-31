@@ -152,7 +152,7 @@ fn list_changes_do_not_compare_the_window_for_an_unrelated_dialog() {
         text "Menu"
       column width=200 height=40 contextmenu=aim contextPopover="menu"
         if extra
-          row background-color="red"
+          row id="unread" background-color="red"
             text "Unread" color="white"
             text "Today" color="yellow"
       dialog id="help"
@@ -242,4 +242,174 @@ fn list_changes_do_not_compare_the_window_for_an_unrelated_dialog() {
         "full comparisons must expose the extra rows"
     );
     assert_eq!(counts[1], counts[3], "unrelated rows entered the delta");
+}
+
+// UIKit has a menu only for a popover, and refuses this page.
+#[cfg(exact_host_appkit)]
+#[test]
+fn a_menu_and_the_element_it_names_come_and_go_in_one_change() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App
+  state step = 0
+  action next
+    step = step + 1
+  view
+    column
+      button press=next testId="next"
+        text "Next"
+      dialog id="help"
+        text "Help"
+      if step == 1 || step == 2
+        text "Target" id="late"
+      if step == 1 || step == 3
+        row contextmenu=next contextPopover="late"
+          text "Thread"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    // Both come, the menu goes, then it comes as the element goes.
+    for step in 1..=3 {
+        host.apply(&Op::Press("next"));
+        assert!(host.apply(&Op::Present).starts_with("taken"));
+        println!("step {step}");
+        in_place_equals_rebuild(&mut host.engine);
+    }
+}
+
+/// Runs the actions one after the other. After each, what the host was given is what a rebuild gives.
+#[cfg(exact_invokers)]
+fn after(source: &str, actions: &[&'static str]) -> crate::failure_tests::Host {
+    use crate::failure_tests::{Host, Op};
+    let mut host = Host::new(&contract::compile(source).unwrap());
+    host.engine.select_dialog_commands().unwrap();
+    host.apply(&Op::Open("/"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    for action in actions {
+        assert_eq!(host.apply(&Op::Press(action)), "(Queued, Accepted)");
+        host.apply(&Op::Present);
+        let engine = &host.engine;
+        let (reader, mut numbers) = (
+            engine.session.as_ref().unwrap(),
+            engine.view.numbers.clone(),
+        );
+        let (reader, entries) = (reader.style_reader(), &engine.view.entries);
+        let sites = &engine.view.sites;
+        let rebuilt = sites.project::<true>(&reader, entries, &mut numbers);
+        assert!(host.scene.tables() == rebuilt.unwrap().tables, "{action}");
+    }
+    host
+}
+
+/// The new id changes no row, and the dialog's command sends a revision without one.
+#[cfg(exact_invokers)]
+#[test]
+fn an_id_that_changes_as_a_dialog_opens_is_found_later() {
+    let mut host = after(
+        r#"component App
+  state named = false
+  state offer = false
+  action rename
+    named = true
+    showModal("help")
+  action reply
+    offer = true
+  view
+    column
+      button "Rename" press=rename testId="rename"
+      button "Offer" press=reply testId="offer"
+      button "Answer" press=reply id=(named ? "reply" : "answer") testId="reply"
+      if offer && !named
+        button "Reply" press=reply id="reply"
+      if offer
+        text "Message" aria-actions="reply" testId="message"
+      dialog id="help" testId="help"
+        text "Help"
+"#,
+        &["rename", "offer"],
+    );
+    let (message, reply) = (host.node("message"), host.node("reply"));
+    let actions = host.scene.row::<exact_scene::AccessActions>(message);
+    assert_eq!(actions.map(|(_, ids)| ids.clone()), Some(reply.to_string()));
+}
+
+#[cfg(all(exact_invokers, exact_host_appkit))]
+#[test]
+fn a_menus_id_that_changes_as_a_dialog_opens_is_found_later() {
+    let mut host = after(
+        r#"component App
+  state named = false
+  state offer = false
+  action rename
+    named = true
+    showModal("help")
+  action reply
+    offer = true
+  view
+    column
+      button "Rename" press=rename testId="rename"
+      button "Offer" press=reply testId="offer"
+      column id=(named ? "late" : "other") testId="late"
+        text "Target"
+      if offer
+        row contextmenu=reply contextPopover="late" testId="thread"
+          text "Thread"
+      dialog id="help" testId="help"
+        text "Help"
+"#,
+        &["rename", "offer"],
+    );
+    let (thread, late) = (host.node("thread"), host.node("late"));
+    let menu = host.scene.row::<exact_scene::ContextMenu>(thread);
+    assert_eq!(menu.map(|(menu, _)| menu.target), Some(late));
+}
+
+/// Here the revision without a row carries the new name for tests.
+#[cfg(exact_invokers)]
+#[test]
+fn an_id_that_changes_with_its_test_id_is_found_later() {
+    let mut host = after(
+        r#"component App
+  state named = false
+  state offer = false
+  action rename
+    named = true
+  action reply
+    offer = true
+  view
+    column
+      button "Rename" press=rename testId="rename"
+      button "Offer" press=reply testId="offer"
+      button "Answer" press=reply id=(named ? "reply" : "answer") testId=(named ? "new" : "old")
+      if offer && !named
+        button "Reply" press=reply id="reply"
+      if offer
+        text "Message" aria-actions="reply" testId="message"
+      dialog id="help"
+        text "Help"
+"#,
+        &[],
+    );
+    use crate::failure_tests::Op;
+    let answer = host.node("old");
+    assert_eq!(host.apply(&Op::Press("rename")), "(Queued, Accepted)");
+    let held = |node| (node == answer).then_some("old");
+    let taken = host.engine.take_revision_with_test_ids(Some(held));
+    let (revision, ids) = taken.unwrap().unwrap();
+    assert_eq!(ids, [answer]);
+    host.scene.apply(&revision).unwrap();
+    let h = revision.header;
+    let taken = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(host.engine.acknowledge(taken), Verdict::Accepted);
+    host.apply(&Op::Press("offer"));
+    host.apply(&Op::Present);
+    let message = host.node("message");
+    let actions = host.scene.row::<exact_scene::AccessActions>(message);
+    assert_eq!(
+        actions.map(|(_, ids)| ids.clone()),
+        Some(answer.to_string())
+    );
 }

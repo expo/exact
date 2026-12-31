@@ -15,17 +15,29 @@ import Foundation
     }
     guard read > 0, let bytes else { continue }
     let values = Data(bytes: bytes, count: count)
-    let file = folder.appendingPathComponent(name)
-    if values == (try? Data(contentsOf: file)) { continue }
-    do {
-      try values.write(to: file, options: options)
+    if writeWidgetValues(values, name, to: folder, options: options) == true {
       changed.formUnion(kinds)
-    } catch {
-      NSLog("%@ was not saved: %@", name, String(describing: error))
     }
   }
   // A timeline can read both the dated entries and the rows saved in this turn.
   for kind in changed { reload(kind) }
+}
+
+/// True when WidgetKit needs a reload, nil when the previous timeline must stand.
+func writeWidgetValues(
+  _ values: Data, _ name: String, to folder: URL, options: Data.WritingOptions,
+  authorized: () -> Bool = { true }
+) -> Bool? {
+  let file = folder.appendingPathComponent(name)
+  if values == (try? Data(contentsOf: file)) { return false }
+  guard authorized() else { return nil }
+  do {
+    try values.write(to: file, options: options)
+    return true
+  } catch {
+    NSLog("%@ was not saved: %@", name, String(describing: error))
+    return nil
+  }
 }
 
 #if os(macOS)

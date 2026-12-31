@@ -278,7 +278,7 @@ fn release_core_ibex_two_second_limit_excludes_compiled_package_and_stream_waits
     use exact_plan::{builder::PlanBuilder, TypeKind};
     use std::ffi::c_void;
     use std::ptr::null_mut;
-    use std::sync::{mpsc, OnceLock};
+    use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     unsafe extern "C" fn slow_direct(_args: *const abi::DirectArg, out: *mut c_void) -> i32 {
@@ -331,17 +331,15 @@ fn release_core_ibex_two_second_limit_excludes_compiled_package_and_stream_waits
     }
 
     extern "C" fn release_entry(_: *const abi::Platform) -> *const abi::Library {
-        static LIB: OnceLock<abi::Library> = OnceLock::new();
-        LIB.get_or_init(|| {
-            let digest = slow_spec().digest();
-            exact_app::__private::library::<ReleaseProbe>(
-                exact_app::__private::exports_with_functions(
-                    &["slowCompiled", "slowStream"],
-                    &[("slowDirect", digest.as_str())],
-                ),
-                &[exact_app::__private::Function(slow_direct as *const c_void)],
-            )
-        })
+        let digest = slow_spec().digest();
+        // A session asks once, and its app code stays loaded.
+        Box::leak(Box::new(exact_app::__private::library::<ReleaseProbe>(
+            exact_app::__private::exports_with_functions(
+                &["slowCompiled", "slowStream"],
+                &[("slowDirect", digest.as_str())],
+            ),
+            &[exact_app::__private::Function(slow_direct as *const c_void)],
+        )))
     }
 
     let contract_src = r#"component App:

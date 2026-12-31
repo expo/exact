@@ -1173,10 +1173,9 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         node.node_type == NodeType::Image as u8
             && mounts.ancestors(&node).into_iter().any(|parent| {
-                matches!(
-                    NodeType::from_wire(plan.node(parent).node_type),
-                    Some(NodeType::Control | NodeType::Pressable)
-                )
+                let parent = plan.node(parent);
+                parent.node_type == NodeType::Control as u8
+                    || keys::custom_control(plan, &parent, native_kind(plan, &parent))
             })
     })
 }

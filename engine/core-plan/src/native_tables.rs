@@ -755,8 +755,10 @@ impl NativeTables {
             "handlers.event.intersect" | "handlers.event.resize" => self.intersections,
             #[cfg(feature = "intersections")]
             "handlers.event.truncationchange" if self.intersections => true,
-            // Every display of the Windows host reports it.
-            "handlers.event.truncationchange" => self.windows_display.is_some(),
+            // Every display of the Windows host reports them.
+            "handlers.event.scrollsnapchange" | "handlers.event.truncationchange" => {
+                self.windows_display.is_some()
+            }
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"

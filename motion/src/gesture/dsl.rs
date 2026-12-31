@@ -120,6 +120,16 @@ impl GestureDsl {
 ///   `require-failure(i, j)`.
 pub fn parse_gesture_dsl(input: &str) -> Result<GestureDsl, GestureError> {
     let parsed = parse_clauses(input, SwipeHaptic::Outward)?;
+    // The arena gives the touch to one swipe and the others get no release.
+    let swipes = parsed.clauses.iter().filter(|clause| {
+        matches!(clause, GestureClause::Program(GestureProgram::Single(p)) if p.is_swipe())
+    });
+    let together = |r: &DslRelation| matches!(r, DslRelation::Simultaneous(..));
+    if swipes.count() > 1 && !parsed.relations.iter().any(together) {
+        return Err(GestureError::InvalidSpec(
+            "of two swipes on an element only the first runs. For both directions write one `swipe(both)` with `swipeleft` and `swiperight`",
+        ));
+    }
     if !parsed.relations.is_empty() {
         // Validate combinators against the same recognizer groups the runtime installs.
         super::GestureRuntime::new().register_clauses(1, &parsed)?;
