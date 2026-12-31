@@ -860,8 +860,7 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         element,
         "Windows does not run `requestFullscreen` with these arguments yet."
     );
-    let motion = using("motion(transition=\"none\")");
-    assert!(motion.contains("bind `transition` to a state"), "{motion}");
+    assert_eq!(using("motion(transition=\"none\")"), "");
     let ended = using("motion(\"a\", then=seen)\n  action seen:\n    focus(\"a\")");
     assert_eq!(ended, "");
     // Nobody could bring back the window of an app that does not keep running.
