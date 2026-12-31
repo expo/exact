@@ -542,6 +542,9 @@ entry!(exact_origin_view_live_clock(s, now: extern "C" fn() -> f64) -> bool {
 });
 
 #[cfg(any(test, feature = "timer"))]
+entry!(exact_origin_view_clock_origin(view) -> f64 { view.clock.base });
+
+#[cfg(any(test, feature = "timer"))]
 entry!(exact_origin_view_deadline(s, now: f64, at: *mut f64, leeway: *mut f64) -> bool {
     let Some((due, tolerance)) = s
         .started

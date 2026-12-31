@@ -69,7 +69,7 @@ function start(image){
     if(fades&&waited>=50){
       // The backdrop goes where the picture will be, so the picture has to be back.
       veil.cancel();
-      const look=backdrop(image),from=url(standIn),to=url(image.src);
+      const look=backdrop(image),from=url(standIn),to=url(image.currentSrc);
       // WebKit does not interpolate pictures, not even this percentage, so each step is a frame.
       const fade=image.animate(blends?Array.from({length:101},(_,i)=>({...look(`-webkit-cross-fade(${from},${to},${i}%)`),...away,easing:'step-end'})):[{opacity:0},{opacity:getComputedStyle(image).opacity}],time);
       held.push(fade);

@@ -616,6 +616,32 @@ fn check_node_features(
     map: Option<&SourceMap>,
     errors: &mut Vec<CompileError>,
 ) {
+    if !matches!(target, "ios" | "macos")
+        && exact_core_plan::any_command(plan, |name, n| name == "setSelectionRange" && n == 5)
+    {
+        let sites = map.map(|map| {
+            let actions = (0..plan.actions.len() as u32).map(ActionsId);
+            map.call_sites(plan, actions, |op, id| {
+                op.op == Opcode::Command && op.args[1] == 5 && plan.str(id) == "setSelectionRange"
+            })
+        });
+        let mut sites = sites.into_iter().flatten();
+        let site = sites.next();
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "type-set-selection-range",
+            span: site.map_or(Span::default(), |(_, span)| span),
+            message: format!("Remove `affinity` from `setSelectionRange` on {target}. Only iOS and macOS can choose a line at a soft wrap."),
+        });
+        error.file = site.map(|(file, _)| file.into());
+        error.related = sites
+            .map(|(file, span)| RelatedLocation {
+                span,
+                file: Some(file.into()),
+                note: "this call too".into(),
+            })
+            .collect();
+        errors.push(error);
+    }
     if !matches!(target, "ios" | "macos") && exact_core_plan::native_tables::popover_range(plan) {
         let site = map.and_then(|map| {
             let actions = (0..plan.actions.len() as u32).map(ActionsId);

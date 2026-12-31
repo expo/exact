@@ -5,6 +5,15 @@
 -keep class exact.android.LibraryHttpNative {
     public static native <methods>;
 }
+-keep class exact.android.LibraryServicesNative {
+    public static native <methods>;
+}
+-keep class exact.android.LibraryServicesHost {
+    public byte[] call(int, long, long, byte[]);
+}
+-keep class exact.android.LibraryBackgroundService {
+    public <init>();
+}
 -keep class exact.android.LibraryHttpFactory {
     public exact.android.LibraryHttpPool open(long);
 }

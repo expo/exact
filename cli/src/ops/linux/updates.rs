@@ -17,7 +17,12 @@ pub(super) enum Setting {
 
 pub(super) fn setting(root: &Path, plan: &exact_plan::Plan) -> Result<Option<Setting>, String> {
     let manifest = contract::Manifest::read(root)?;
-    let setting = manifest.json.pointer("/host/linux/updates");
+    // A variant takes updates once it has a stream of its own.
+    let stream = contract::variant().is_none() || contract::delivery_file(root).exists();
+    let setting = manifest
+        .json
+        .pointer("/host/linux/updates")
+        .filter(|_| stream);
     if setting.is_some() && api::providers::reminders(plan) {
         return Err(
             "To use scheduleLocal, cancelLocal or setAppBadge on Linux, omit host.linux.updates from app.json."
@@ -46,14 +51,16 @@ impl Setting {
     ) -> Result<(api::App, Package), api::Refusals> {
         let root = map.compiled_app_root();
         let mut data = Vec::new();
-        fs::File::open(root.join("delivery.json"))
+        let file = contract::delivery_file(root);
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        fs::File::open(&file)
             .and_then(|file| {
                 file.take(exact_delivery::BOOTSTRAP_LIMIT as u64 + 1)
                     .read_to_end(&mut data)
             })
-            .map_err(|e| format!("delivery.json: {e}"))?;
-        let (mut boot, _) = DeliveryBootstrap::parse_and_validate(&data)
-            .map_err(|e| format!("delivery.json: {e}"))?;
+            .map_err(|e| format!("{name}: {e}"))?;
+        let mut boot =
+            contract::delivery_bootstrap(root, &data).map_err(|e| format!("{name}: {e}"))?;
         if drawing::setting(root)?.is_some() {
             let live = match self {
                 Self::NextLaunch {} => false,
@@ -99,7 +106,9 @@ impl Setting {
             });
             let (app, _) = ordinary(map, plan, false, identity)?;
             if boot.domain != app.id {
-                return Err("Match delivery.json to app.id.".into());
+                return Err(
+                    format!("Match `domain` of {name} to {}, the id of the app.", app.id).into(),
+                );
             }
             let bytes = if let Some(native) = native {
                 drawing::check_sources(root, &app, &native)?;
@@ -150,7 +159,11 @@ impl Setting {
         boot.embedded_bundle_id
             .get_or_insert_with(|| encode_hex(embedded.sha256));
         if boot.domain != app.id || package::installed_profile(&boot, embedded)? != provider {
-            return Err("Match delivery.json to app.id and the installed Linux presenter.".into());
+            return Err(format!(
+                "Match {name} to {}, the id of the app, and to the installed Linux presenter.",
+                app.id
+            )
+            .into());
         }
         let package = Package {
             boot,

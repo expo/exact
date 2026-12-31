@@ -11,6 +11,9 @@ mod end_tests;
 #[path = "scroll/fixed_tests.rs"]
 mod fixed_tests;
 #[cfg(all(test, feature = "context-menus"))]
+#[path = "scroll/kept_tests.rs"]
+mod kept_tests;
+#[cfg(all(test, feature = "context-menus"))]
 #[path = "scroll/keyed_tests.rs"]
 pub(super) mod keyed_tests;
 #[cfg(all(test, feature = "context-menus"))]
@@ -111,10 +114,12 @@ pub(super) struct MountedRows {
 }
 
 // Each unmounted prefix or suffix is one spacer. At the real document
-// edges keep the list's own padding available for scrolling.
+// edges keep the list's own padding available for scrolling. `near` names the
+// first and last rows of the port where kept rows can stand apart from them.
 pub(super) fn mounted_rows(
     scene: &exact_scene::Snapshot,
     children: &[u32],
+    near: Option<[u32; 2]>,
     across: bool,
 ) -> Option<(i32, i32)> {
     let spacer = |node| {
@@ -126,8 +131,19 @@ pub(super) fn mounted_rows(
         };
         (scene.role(node) != Some(exact_scene::Role::Listitem)).then_some(span)
     };
-    let start = spacer(*children.first()?).map_or(0, |(at, size)| (at + size).round() as i32);
-    let end = spacer(*children.last()?).map_or(i32::MAX, |(at, _)| at.round() as i32);
+    let (start, end) = if let Some([first, last]) = near {
+        let place = |node| children.iter().position(|&child| child == node);
+        let before = children[..place(first)?].iter().rev();
+        let after = children[place(last)? + 1..].iter();
+        (
+            before.copied().find_map(spacer),
+            after.copied().find_map(spacer),
+        )
+    } else {
+        (spacer(*children.first()?), spacer(*children.last()?))
+    };
+    let start = start.map_or(0, |(at, size)| (at + size).round() as i32);
+    let end = end.map_or(i32::MAX, |(at, _)| at.round() as i32);
     (start < end).then_some((start, end))
 }
 

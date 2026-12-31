@@ -122,6 +122,7 @@ internal class ExactDialogHost(
         /** One batch closed the dialog and opened it again, so it needs a new window. */
         var reopened = false
         var panelDark: Boolean? = null
+        var radiusWritten = false
         /** A stop as tall as the window reaches the top of the screen. */
         var fullSize = false
         val open get() = presentation != 0
@@ -1293,7 +1294,7 @@ internal class ExactDialogHost(
         val fullSize = FULL_SIZE_SHEETS && spec.fullSize
         val surfaceBg = node.sheetCardColor(themeState.sheetSurfaceArgb(spec.panelDark ?: darkMode))
         val overlap = if (fullSize) (record.lastCardH - record.lastAvailH).coerceIn(0, record.reach) else 0
-        val topRadiusPx = if (node.radiusTL > 0f || node.radiusTR > 0f) {
+        val topRadiusPx = if (spec.radiusWritten || node.radiusTL > 0f || node.radiusTR > 0f) {
             maxOf(node.radiusTL, node.radiusTR) * density
         } else if (fullSize) {
             fullSizeCornerPx(20f * density, record.lastAvailH + record.reach - record.lastCardH)

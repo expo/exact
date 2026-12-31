@@ -62,7 +62,7 @@ impl<C: Calls, H: Http> Host<C, H> {
             .then_some(picker)
     }
 
-    #[cfg(feature = "app-http")]
+    #[cfg(any(feature = "app-http", feature = "provider-images"))]
     pub fn register_file(
         &self,
         name: &str,

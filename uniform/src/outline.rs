@@ -2,7 +2,7 @@
 //!
 //! Curves and arcs become straight parts no farther than [`NEAR`] from them, by arithmetic and
 //! square roots alone, because sines differ between machines.
-use exact_uniform_text::{GlyphKey, Line, Mask, Point, Rule, fill};
+use exact_uniform_text::{GlyphKey, Line, Mask, Point, Rule, bounds, crossing, fill};
 use exact_vector::record::{Cap, Geometry, Join, Seg, Shape};
 use std::{
     hash::{Hash, Hasher},
@@ -11,6 +11,9 @@ use std::{
 
 /// How far a straight part may be from its curve, in device pixels.
 const NEAR: f64 = 1. / 256.;
+
+/// The widest and tallest mask, in device pixels: a texture of the atlas.
+const LONGEST: i32 = 4096;
 
 /// Maps x and y to `[a * x + c * y + e, b * x + d * y + f]`.
 pub(crate) type Matrix = [f64; 6];
@@ -32,17 +35,19 @@ pub struct Outline {
 enum Drawn {
     Fill(Rule),
     Stroke(Pen),
+    /// A glyph of a bundled font, which has no segments here.
+    Glyph(GlyphKey),
 }
 
 /// A stroke's properties (SVG 2 §13.5), in the shape's units.
 #[derive(Clone, Debug)]
-struct Pen {
-    width: f32,
-    cap: Cap,
-    join: Join,
-    miter: f32,
-    dashes: Vec<f32>,
-    offset: f32,
+pub(crate) struct Pen {
+    pub width: f32,
+    pub cap: Cap,
+    pub join: Join,
+    pub miter: f32,
+    pub dashes: Vec<f32>,
+    pub offset: f32,
 }
 
 impl Outline {
@@ -81,6 +86,46 @@ impl Outline {
         }
     }
 
+    /// A glyph of a bundled font that is too large for [`Item::Glyph`](crate::Item).
+    pub(crate) fn glyph(key: &GlyphKey) -> Self {
+        Self {
+            drawn: Drawn::Glyph(*key),
+            ..Self::letter(Arc::new([]), key)
+        }
+    }
+
+    /// It, or parts that together cover the same, each no larger than a mask can be.
+    pub(crate) fn pieces(self) -> Vec<Self> {
+        let is_large = |[left, top, right, bottom]: [i32; 4]| {
+            right.saturating_sub(left).max(bottom.saturating_sub(top)) > LONGEST
+        };
+        if !is_large(self.within) {
+            return vec![self];
+        }
+        let edges = bounds(&self.lines().0).map(|edge| edge as i32);
+        let within = std::array::from_fn(|i| match i {
+            0 | 1 => edges[i].max(self.within[i]),
+            _ => edges[i].min(self.within[i]),
+        });
+        if !is_large(within) {
+            return vec![self];
+        }
+        let [left, top, right, bottom] = within;
+        let from = |start: i32, end: i32| (start..end).step_by(LONGEST as usize);
+        let corners = from(top, bottom).flat_map(|y| from(left, right).map(move |x| [x, y]));
+        let piece = |[x, y]: [i32; 2]| {
+            let within = [x, y, (x + LONGEST).min(right), (y + LONGEST).min(bottom)];
+            let mut bits = self.bits.clone();
+            bits.extend(within.map(|edge| edge as u64));
+            Self {
+                within,
+                bits,
+                ..self.clone()
+            }
+        };
+        corners.map(piece).collect()
+    }
+
     fn new(geometry: &Geometry, matrix: Matrix, within: [i32; 4], drawn: Drawn) -> Self {
         let mut new = Self {
             segments: geometry.segments().into(),
@@ -101,7 +146,8 @@ impl Outline {
             out.extend(parts.iter().map(|part| u64::from(part.to_bits())));
         };
         match &self.drawn {
-            Drawn::Fill(rule) => push(*rule as u64, &[]),
+            Drawn::Glyph(_) => {}
+            Drawn::Fill(rule) => push(u64::from(*rule == Rule::EvenOdd), &[]),
             Drawn::Stroke(pen) => {
                 push(2 + pen.cap as u64 * 3 + pen.join as u64, &[pen.width]);
                 push(pen.dashes.len() as u64, &pen.dashes);
@@ -121,6 +167,17 @@ impl Outline {
 
     /// The outline's coverage, or `None` when it covers nothing.
     pub fn rasterize(&self) -> Option<Mask> {
+        let (lines, rule) = self.lines();
+        fill(&lines, rule, self.within.map(f64::from))
+    }
+
+    /// The leftmost and rightmost place that it reaches between two heights.
+    pub(crate) fn crossing(&self, heights: [f64; 2]) -> Option<[f64; 2]> {
+        crossing(&self.lines().0, heights)
+    }
+
+    /// Straight parts around what it covers, in device pixels, and the rule by which they do.
+    fn lines(&self) -> (Vec<Line>, Rule) {
         let [a, b, c, d, e, f] = self.matrix;
         let map = |[x, y]: Point| [a * x + c * y + e, b * x + d * y + f];
         // No part of the plane is stretched more than this.
@@ -138,6 +195,10 @@ impl Outline {
             );
         };
         let rule = match &self.drawn {
+            Drawn::Glyph(key) => {
+                lines = exact_uniform_text::lines(key).unwrap_or_default();
+                Rule::NonZero
+            }
             Drawn::Fill(rule) => {
                 for contour in &contours {
                     let points: Vec<Point> =
@@ -159,7 +220,7 @@ impl Outline {
                 Rule::NonZero
             }
         };
-        fill(&lines, rule, self.within.map(f64::from))
+        (lines, rule)
     }
 }
 
@@ -186,7 +247,7 @@ fn plus(a: Point, b: Point, times: f64) -> Point {
 }
 
 /// The direction from one point to another and how far it is, or `None` between equal ones.
-fn direction(from: Point, to: Point) -> Option<(Point, f64)> {
+pub(crate) fn direction(from: Point, to: Point) -> Option<(Point, f64)> {
     let by = plus(to, from, -1.);
     let length = (by[0] * by[0] + by[1] * by[1]).sqrt();
     (length > 0.).then(|| (by.map(|part| part / length), length))
@@ -195,13 +256,13 @@ fn direction(from: Point, to: Point) -> Option<(Point, f64)> {
 /// Straight parts end to end. Each point says whether it is a corner of the outline, and not a
 /// point of a curve.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Contour {
-    points: Vec<(Point, bool)>,
+pub(crate) struct Contour {
+    pub points: Vec<(Point, bool)>,
     /// Whether anything is drawn from its first point, if only to where that is.
-    drawn: bool,
-    closed: bool,
+    pub drawn: bool,
+    pub closed: bool,
     /// Which way a contour of no length runs.
-    along: Option<Point>,
+    pub along: Option<Point>,
 }
 
 impl Contour {
@@ -269,7 +330,7 @@ fn contours(segments: &[Seg], scale: f64) -> Vec<Contour> {
 }
 
 /// The parts of a contour that its dashes draw.
-fn dashes(contour: &Contour, lengths: &[f32], offset: f32) -> Vec<Contour> {
+pub(crate) fn dashes(contour: &Contour, lengths: &[f32], offset: f32) -> Vec<Contour> {
     let lengths: Vec<f64> = lengths.iter().map(|length| f64::from(*length)).collect();
     let period: f64 = lengths.iter().sum();
     if period <= 0. || !period.is_finite() {
@@ -344,7 +405,7 @@ fn dashes(contour: &Contour, lengths: &[f32], offset: f32) -> Vec<Contour> {
 ///
 /// The union is that of a rectangle for each straight part, and of what each join and cap adds.
 /// Edges that two of these share cancel, which leaves the two sides of the stroke.
-fn stroke(contour: &Contour, pen: &Pen, scale: f64, close: &mut impl FnMut(&[Point])) {
+pub(crate) fn stroke(contour: &Contour, pen: &Pen, scale: f64, close: &mut impl FnMut(&[Point])) {
     let radius = f64::from(pen.width) / 2.;
     let beside = |[x, y]: Point| [-y * radius, x * radius];
     let points = &contour.points;
@@ -458,7 +519,7 @@ fn join(
 /// Points on a circle about the origin, from the first of these to the last, near enough to
 /// each other that straight lines between them are near the circle. Each is less than half a
 /// circle from the next.
-fn arc(points: &[Point], radius: f64, scale: f64) -> Vec<Point> {
+pub(crate) fn arc(points: &[Point], radius: f64, scale: f64) -> Vec<Point> {
     let mut points = points.to_vec();
     loop {
         // The middles between neighbours, where a straight line would be too far.

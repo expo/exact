@@ -56,7 +56,7 @@ pub(super) fn select(
         select_text |= name == "selectText";
         replace_text |= name == "setRangeText";
         format |= name == "format";
-        range |= name == "setSelectionRange" && n == 3;
+        range |= name == "setSelectionRange" && matches!(n, 3 | 5);
         directed |= name == "setSelectionRange" && n == 4;
         query |= name == "canOpenURL";
         reply |= name == "openURL" && n == 2;

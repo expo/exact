@@ -152,6 +152,33 @@ fn popover_default_closedby(popover: Option<&Value>) -> u32 {
     2 * u32::from(popover_mode(popover) != 0)
 }
 
+#[cfg(exact_dialogs)]
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    super::CoreEngine<DATA, EDITS, ROUTES, SELECT>
+{
+    /// Taking a revision consumes the pending edits even when the scene stays the same.
+    pub fn dialog_styles_pending(&self) -> bool {
+        self.view.status.dirty()
+    }
+
+    /// Android takes the shared radius of a dialog card from its two top corners.
+    pub fn dialog_radius_written(&self, node: u32) -> bool {
+        use exact_core_plan::vocab::StyleId::{BorderRadiusTopLeft, BorderRadiusTopRight};
+        let Some((session, slot)) = self.mounted_node(node) else {
+            return false;
+        };
+        [BorderRadiusTopLeft, BorderRadiusTopRight]
+            .into_iter()
+            .any(|corner| match session.mounted_style(slot, corner) {
+                None | Some(exact_plan::Value::Option(None)) => false,
+                Some(value) => value.as_str().is_none_or(|text| {
+                    let text = text.trim();
+                    !text.is_empty() && !text.eq_ignore_ascii_case("unset")
+                }),
+            })
+    }
+}
+
 #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     super::CoreEngine<DATA, EDITS, ROUTES, SELECT>

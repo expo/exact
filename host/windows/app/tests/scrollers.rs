@@ -1,8 +1,12 @@
 //! `scrollBy`, `scrollMetrics` and sideways lists on Windows (LLP 1172.002 E7, LLP 1070 H6).
 #![cfg(feature = "standard")]
 mod support;
-use exact_windows::{tree::Action, Display, Held, Input};
+use exact_windows::{
+    tree::{Action, Watch},
+    Display, Held, Input,
+};
 use exact_windows_app::Standard;
+use exact_windows_editor::draft::Draft;
 use support::*;
 
 const PAGE: &str = r#"routes nav:
@@ -181,6 +185,15 @@ fn cards(display: &Display<Standard>) -> (i32, i32, i32) {
     (first.0, last.0, first.1.x)
 }
 
+/// Press a button as a screen reader does, which leaves the focus where it is.
+fn act(display: &mut Display<Standard>, watch: &Watch, name: &str) {
+    let tree = watch.tree();
+    let button = tree.items.iter().find(|e| e.name == name).unwrap().id;
+    let message = display.targets().act(button, Action::Press);
+    display.deliver(message, |frame, _| Ok(frame)).unwrap();
+    show(display);
+}
+
 #[test]
 fn a_strip_builds_the_cards_near_its_port() {
     let mut display = open(&STRIP.replace("1000", "200"));
@@ -256,17 +269,10 @@ fn a_strip_keeps_its_place_and_its_focused_card() {
     // Wider cards leave the first visible card and the focus, and so does a new one in front.
     let watch = display.targets().watch();
     show(&mut display);
-    let act = |display: &mut Display<Standard>, name: &str| {
-        let tree = watch.tree();
-        let button = tree.items.iter().find(|e| e.name == name).unwrap().id;
-        let message = display.targets().act(button, Action::Press);
-        display.deliver(message, |frame, _| Ok(frame)).unwrap();
-        show(display);
-    };
-    act(&mut display, "Add");
+    act(&mut display, &watch, "Add");
     assert_eq!(cards(&display), there);
     assert_eq!(display.host.focus(), Some(node));
-    act(&mut display, "Widen");
+    act(&mut display, &watch, "Widen");
     let wide = cards(&display);
     assert_eq!(wide.0, there.0);
     assert_eq!(display.host.find(&name(focused)), Some(node));
@@ -597,6 +603,136 @@ fn a_key_brings_a_row_of_a_far_section_into_view() {
     click(&mut display, "go");
     let (top, bottom) = within(&display, "s40-r7", list);
     assert!((0..=1).contains(&top) && bottom > 20, "{top} {bottom}");
+}
+
+/// `Typed` counts the edits of its own row.
+const EDITED: &str = r#"component App:
+  state rows: number[] = range(200)
+  state editing = -1
+  action edit(id: number):
+    editing = id
+  action add:
+    rows = [999].concat(rows)
+  action remove:
+    rows = rows.filter(n => n != 5)
+  view:
+    column width=390:
+      list virtualized=true listStyle="none" height=240 estimated-item-height=40 KEEP:
+        for id in rows key=id:
+          Entry(id=id, edit=edit)
+      button "Add" press=add testId="add"
+      button "Remove" press=remove testId="remove"
+component Entry(id: number, edit: action(number)):
+  state typed = 0
+  action more(value: string):
+    typed = typed + 1
+    edit(id)
+  view:
+    row height=40 testId=`row-${id}`:
+      input testId=`field-${id}` aria-label=`Field ${id}` width=100 height=30 input=more
+      text `Typed ${typed}` testId=`typed-${id}`
+"#;
+
+/// Put the focus into the field of row 5 and type.
+fn edit(display: &mut Display<Standard>, text: &str) -> u32 {
+    let (x, y) = middle(display, "field-5");
+    press(display, x, y);
+    type_on(display, text)
+}
+
+/// Type at the end of the field that has the focus.
+fn type_on(display: &mut Display<Standard>, text: &str) -> u32 {
+    let active = display.forms().active.expect("a focused field");
+    let mut draft = Draft::new(active.face.field, &active.published);
+    let end = draft.text().encode_utf16().count();
+    let message = display.targets().draft(draft.edit(end..end, text));
+    display.deliver(message, |frame, _| Ok(frame)).unwrap();
+    display.host.focus().unwrap()
+}
+
+fn rows(display: &Display<Standard>) -> usize {
+    let nodes = display.host.view().companion.nodes.values();
+    let row = |id: &str| id.starts_with("row-");
+    nodes
+        .filter(|m| m.test_id.as_deref().is_some_and(row))
+        .count()
+}
+
+#[test]
+fn a_kept_row_goes_on_outside_the_port() {
+    let mut display = open(&EDITED.replace("KEEP", "keep-mounted=[editing]"));
+    let watch = display.targets().watch();
+    let field = edit(&mut display, "abc");
+    let edited = display.forms().active.unwrap().face.field;
+    send(&mut display, Input::Wheel(50, 100, 2200.));
+    assert!(display.host.find("row-55").is_some());
+    assert_eq!(display.host.find("row-15"), None);
+    let shown = display.forms();
+    assert_eq!(display.host.focus(), Some(field));
+    assert!(shown.mounted.contains(&edited));
+    let active = shown.active.unwrap();
+    assert_eq!(
+        (
+            active.face.field,
+            active.outer.is_empty(),
+            active.clip.is_empty()
+        ),
+        (edited, true, true),
+        "nothing of the field shows"
+    );
+    assert_eq!(display.host.text("typed-5").unwrap(), "Typed 1");
+    type_on(&mut display, "d");
+    assert_eq!(display.host.text("typed-5").unwrap(), "Typed 2");
+    let revealed = display.forms().active.unwrap();
+    assert_eq!(revealed.face.field, edited);
+    assert!(!revealed.clip.is_empty(), "typing reveals the field");
+
+    // Rows in front leave the field alone.
+    act(&mut display, &watch, "Add");
+    assert_eq!(display.host.focus(), Some(field));
+    send(&mut display, Input::Wheel(50, 100, -9000.));
+    assert_eq!(display.host.find("field-5"), Some(field));
+    assert_eq!(display.host.field_text(field), "abcd");
+    assert_eq!(display.forms().active.unwrap().face.field, edited);
+
+    // A kept row that the data drops goes, and no other row takes its field or its focus.
+    send(&mut display, Input::Wheel(50, 100, 2200.));
+    let kept = rows(&display);
+    act(&mut display, &watch, "Remove");
+    assert_eq!(display.host.find("row-5"), None);
+    assert_eq!(rows(&display), kept - 1);
+    assert_eq!(display.host.focus(), None);
+}
+
+#[test]
+fn a_kept_row_beside_its_list_takes_no_press() {
+    let short = EDITED.replace("height=240", "height=40");
+    let mut display = open(&short.replace("KEEP", "keep-mounted=[8]"));
+    assert_eq!(display.host.find("field-7"), None, "row 8 stands apart");
+    // The window has room where the row would show below the list.
+    let [x, y, w, h] = bounds(&display, "field-8");
+    let (x, y) = (x + w / 2, y + h / 2);
+    assert!(y < SIZE.1 as i32);
+    let empty = pixel(&display, 380, y);
+    assert_eq!(
+        colours(&display, [0, y - h / 2, 380, h]),
+        [(empty, 380 * h as usize)]
+    );
+    press(&mut display, x, y);
+    assert_eq!(display.host.focus(), None);
+}
+
+#[test]
+fn an_ordinary_row_starts_again() {
+    let mut display = open(&EDITED.replace("KEEP", ""));
+    edit(&mut display, "abc");
+    send(&mut display, Input::Wheel(50, 100, 2200.));
+    assert_eq!(display.host.find("row-5"), None);
+    assert_eq!(display.host.focus(), None);
+    send(&mut display, Input::Wheel(50, 100, -2200.));
+    let field = display.host.find("field-5").unwrap();
+    assert_eq!(display.host.field_text(field), "");
+    assert_eq!(display.host.text("typed-5").unwrap(), "Typed 0");
 }
 
 /// Every third message is taller than the estimate.

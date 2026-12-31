@@ -58,8 +58,7 @@ pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
     if !data.is_absolute() {
         return Err("LOCALAPPDATA is not a full path".into());
     }
-    let space = if app.dev { "dev" } else { "apps" };
-    Ok(data.join("Exact").join(space).join(&app.id))
+    Ok(app.data_dir(&data))
 }
 
 #[cfg(any(feature = "canvas-capture", feature = "query-files"))]
@@ -159,15 +158,20 @@ impl Drop for Standard {
 }
 
 impl Calls for Standard {
-    #[cfg(feature = "script")]
+    #[cfg(any(feature = "script", feature = "provider-images"))]
     fn picked(
         &self,
         name: &str,
         copy: &std::sync::Arc<std::fs::File>,
         bytes: std::ops::Range<u64>,
     ) {
+        #[cfg(feature = "script")]
         if let Some(script) = &self.script {
-            script.picked(name, copy, bytes);
+            script.picked(name, copy, bytes.clone());
+        }
+        #[cfg(feature = "provider-images")]
+        if let Some(art) = &self.artwork {
+            art.picked(name, copy, bytes);
         }
     }
 

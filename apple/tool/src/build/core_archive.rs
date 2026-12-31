@@ -179,6 +179,11 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
+        (plan.app_services.timers, "exact_app_timers"),
+        (plan.app_services.life, "exact_app_life"),
+        (plan.app_services.secrets, "exact_app_library_secrets"),
+        (plan.app_services.files, "exact_app_files"),
+        (plan.app_services.background, "exact_app_background"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.uikit.push_wakes, "exact_push_wakes"),
         (plan.app_upload, "exact_app_upload"),
@@ -699,6 +704,7 @@ pub struct CoreArchivePlan {
     pub list_strip: bool,
     pub list_pins: bool,
     pub list_selection: bool,
+    pub list_primary: bool,
     pub selection_events: bool,
     pub scroll_drags: bool,
     pub snap_changes: bool,
@@ -755,6 +761,8 @@ pub struct CoreArchivePlan {
     pub ibex_carrier: bool,
     /// The app has a library of its own code (LLP 1279).
     pub app_code: bool,
+    /// Step 5a compiled app-code host services linked pay-for-what-you-use (P9).
+    pub app_services: exact_library_build::ServicesNeed,
     /// `app.ts` imports direct functions or tables from `app.rs` (`exact:app` / `exact:table`).
     pub app_direct: bool,
     pub app_http: bool,
@@ -1145,6 +1153,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.list_strip, "exact_list_strip"),
         (plan.list_pins, "exact_list_pins"),
         (plan.list_selection, "exact_list_selection"),
+        (plan.list_primary, "exact_list_primary"),
         (plan.pane_choice, "exact_pane_choice"),
         (plan.confirm_leave, "exact_leave_reply"),
         (plan.range_frames, "exact_range_frames"),
