@@ -1357,20 +1357,28 @@ pub(super) fn access_options(
     Ok(Some(row))
 }
 
+/// Whether a control of this kind shows its value as text, in its own `color`.
+fn shows_value(kind: exact_scene::Kind) -> bool {
+    use exact_scene::Kind;
+    matches!(kind, Kind::Field | Kind::Select)
+        || (exact_core_plan::COLOR_WELLS && kind == Kind::Color)
+        || (cfg!(all(
+            exact_native,
+            any(not(exact_core_product), exact_date_input)
+        )) && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal))
+}
+
+/// Whether an element of this kind draws text in its own `color`.
+pub(crate) fn draws_text(kind: exact_scene::Kind) -> bool {
+    kind == exact_scene::Kind::Text || shows_value(kind)
+}
+
 pub(super) fn display_fields(
     row: &exact_core::scene_delta::TextNode,
     kind: exact_scene::Kind,
 ) -> Result<exact_core::scene_delta::DisplayFields, exact_core::CoreFault> {
     use exact_scene::Kind;
-    let mut fields = row.display_fields(
-        kind == Kind::Text,
-        matches!(kind, Kind::Field | Kind::Select)
-            || (exact_core_plan::COLOR_WELLS && kind == Kind::Color)
-            || (cfg!(all(
-                exact_native,
-                any(not(exact_core_product), exact_date_input)
-            )) && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal)),
-    )?;
+    let mut fields = row.display_fields(kind == Kind::Text, shows_value(kind))?;
     // An empty bound value can match an option. Only an unbound select defaults
     // to its first enabled option.
     #[cfg(any(not(exact_core_product), exact_select_control))]

@@ -8,11 +8,12 @@ use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Part, Read};
 use exact_scene::{
-    Effect, KeyframeAnim, PressFeedback, Revision, Snapshot, Transform, exgl, motion::press_flag,
+    Effect, KeyframeAnim, ParagraphLinks, PressFeedback, Revision, Snapshot, Transform, exgl,
+    motion::press_flag,
 };
 use exact_uniform::{
     Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, Scheme, State, Texts,
-    Tiles, Vectors, Workers, hovered, lower_rest,
+    Tiles, Vectors, Workers, hovered, link_bytes, lower_rest, mark_links,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
@@ -20,7 +21,7 @@ use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::CALayer;
 use std::{
     collections::{HashMap, HashSet},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     thread::JoinHandle,
 };
 
@@ -47,7 +48,8 @@ pub const PAGE: u32 = 0;
 
 /// A part of the scene in a layer of its own. The parts share the scene, the GPU and the pictures.
 struct Surface {
-    read: Option<Read>,
+    /// What the part draws, with the links in their colour for the scheme.
+    read: Option<(Read, Scheme)>,
     tiles: Tiles,
     layers: Layers,
     /// Where the corner of the part's top is in its layer, in points. None is where the scene has it.
@@ -535,7 +537,9 @@ impl View {
         let Some(mut surface) = self.surfaces.remove(&top) else {
             return Again::No;
         };
-        if surface.changed {
+        let links = !self.scene.rows::<ParagraphLinks>().is_empty();
+        let turned = |(_, was): &(_, Scheme)| links && *was != scheme;
+        if surface.changed || surface.read.as_ref().is_some_and(turned) {
             let apart: Vec<u32> = self.surfaces.keys().copied().collect();
             let mut varied: Vec<_> = self.looks.iter().filter_map(Look::fades).collect();
             varied.dedup();
@@ -546,7 +550,12 @@ impl View {
                 ..Part::default()
             };
             match self.texts.read(&self.scene, part) {
-                Ok(read) => surface.read = Some(read),
+                Ok(mut read) => {
+                    if links {
+                        self.mark(&mut read, scheme);
+                    }
+                    surface.read = Some((read, scheme));
+                }
                 Err(why) => self.say(why),
             }
             (surface.changed, surface.lowered) = (false, None);
@@ -560,7 +569,8 @@ impl View {
             || surface.tiles.lacks(size, [0; 2], &self.pictures, scrolled)
         {
             let read = surface.read.as_ref();
-            if let Some((page, refused)) = read.map(|read| self.page(read, shift, scheme, scale)) {
+            let page = read.map(|(read, _)| self.page(read, shift, scheme, scale));
+            if let Some((page, refused)) = page {
                 surface.apart = page.apart.iter().map(|part| part.node).collect();
                 let shown = surface.tiles.show(&page.while_in(&self.states));
                 refused.into_iter().for_each(|why| self.say(why));
@@ -624,6 +634,17 @@ impl View {
             true => Again::Next,
             false if !self.closing.is_empty() => Again::Later,
             false => later(&self.gpu),
+        }
+    }
+
+    /// Gives the links of the texts their look.
+    fn mark(&self, read: &mut Read, scheme: Scheme) {
+        for drawing in &mut read.display {
+            let links = self.scene.row::<ParagraphLinks>(drawing.node);
+            if let (Some((_, links)), Some(text)) = (links, &mut drawing.glyphs) {
+                let bytes = link_bytes(&text.source_text, links);
+                mark_links(Arc::make_mut(text), &bytes, scheme == Scheme::Dark);
+            }
         }
     }
 
@@ -803,6 +824,70 @@ fn a_page_that_rests_lends_its_pictures_to_the_system() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert!(view.gpu.lent.is_empty());
+}
+
+#[cfg(all(test, exact_native, exact_tier2_text))]
+#[test]
+fn a_link_in_a_text_has_its_colour_for_the_scheme() {
+    use exact_scene::{GlyphLines, Item, Kind, Node, Producer, Side, Tables};
+    let glyph = |source_start| exgl::ExglGlyph {
+        source_start,
+        source_end: source_start + 1,
+        ..Default::default()
+    };
+    let run = exgl::ExglRun {
+        glyphs: (0..3).map(glyph).collect(),
+        ..Default::default()
+    };
+    let line = exgl::ExglLine {
+        runs: vec![run],
+        ..Default::default()
+    };
+    let text = exgl::ExglDocument {
+        version: exgl::MAX_VERSION,
+        source_text: "see".into(),
+        lines: vec![line],
+        ..Default::default()
+    };
+    let node = Node {
+        node: 1,
+        generation: 1,
+        kind: Kind::Text as u32,
+        width: 100.,
+        height: 20.,
+        ..Default::default()
+    };
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    scene.items.push(Item {
+        node,
+        children: vec![],
+    });
+    let lines = exgl::encode_base64(&exgl::encode_v3(&text));
+    let row = GlyphLines {
+        node: 1,
+        ..Default::default()
+    };
+    GlyphLines::of_mut(&mut scene.sides).insert(1, (row, lines));
+    let links = "1:2:https://example.org/\n".into();
+    ParagraphLinks::of_mut(&mut scene.sides).insert(1, (ParagraphLinks::new(1), links));
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    for (scheme, ink) in [(Scheme::Light, 0x0000_eeff), (Scheme::Dark, 0x9e9e_ffff)] {
+        let (size, space) = (
+            Size {
+                width: 100,
+                height: 20,
+            },
+            crate::display::srgb(),
+        );
+        view.refresh(PAGE, size, 1., scheme, None, &space);
+        let (read, _) = view.surfaces[&PAGE].read.as_ref().unwrap();
+        let runs = &read.display[0].glyphs.as_ref().unwrap().lines[0].runs;
+        let shown = runs.iter().map(|run| (run.glyphs.len(), run.color_rgba));
+        assert_eq!(shown.collect::<Vec<_>>(), [(1, 0), (2, ink)]);
+    }
 }
 
 #[test]

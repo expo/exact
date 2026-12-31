@@ -4,7 +4,7 @@
 //! structural rows keep exact-equality domination only. Scalar value bindings (text, attribute,
 //! and style strings) never carry row identity; eliding `kept()` on proven O(1) scalar leaves
 //! eliminates thousands of `bindingCache` / `cacheRefs` / `scopeRetire` entries on dynamic lists
-//! while keeping derive calls, resource reads, and non-scalar (recursive list/record) equality
+//! while keeping unbounded reads and non-scalar (recursive list/record) equality
 //! cached under `P1`.
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{bytecode::Instruction, Code, Opcode, Stdlib, TypeKind};
@@ -44,8 +44,7 @@ pub(crate) fn elide_value_binding(
     Ok(scalar_leaf(plan, code, cached).is_some())
 }
 
-/// Statically prove that `code` executes in bounded O(1) time with zero derive/resource calls
-/// and zero recursive composite equality (`equal(listA, listB)`).
+/// Prove a scalar leaf without relying on a cached condition or row predicate.
 pub(crate) fn is_proven_o1_scalar_leaf(plan: &Plan, code: Code) -> bool {
     scalar_leaf(plan, code, false).is_some()
 }
@@ -110,6 +109,7 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
             TypeKind::Number | TypeKind::Bool | TypeKind::String
         )
     };
+    let predicates = allow_derive && !plan.facts.test_hooks && crate::routes::joined(plan);
     let mut remaining = MAX_LEAF_OPS - ops.len();
 
     // Abstract stack tracks whether each value is statically proven to be a primitive scalar
@@ -137,6 +137,12 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
             | Opcode::Unit
             | Opcode::LoadIndex => stack.push(true),
             Opcode::LoadSlot => stack.push(scalar(plan.slots.get(id)?.ty)),
+            // Count a predicate's body at each use, including repeated reads.
+            Opcode::LoadDerive
+                if predicates && crate::derive::row_predicate(plan, id, &mut remaining) =>
+            {
+                stack.push(true);
+            }
             // A computed binding already reads an eager derive to check its key.
             // Conditional keys can omit that read and repeated uses can share it.
             // A row caches its own derives, but a captured argument runs inline.

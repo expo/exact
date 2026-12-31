@@ -11,6 +11,15 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub(crate) type Pending = std::rc::Rc<std::cell::RefCell<VecDeque<u32>>>;
 pub(crate) type CalleeMap = std::rc::Rc<std::cell::RefCell<CalleeCapture>>;
 
+#[path = "derive_effects.rs"]
+mod analysis;
+pub(crate) use analysis::{effects, Effects};
+
+#[path = "derive_scalar.rs"]
+mod scalar;
+pub(crate) use scalar::pending_group;
+use scalar::state_test;
+
 #[path = "derive_emit.rs"]
 mod emit;
 pub(crate) use emit::{
@@ -318,7 +327,7 @@ pub(crate) fn binding_inputs(
                     if !expand && !effects(plan, body).nonliteral {
                         continue;
                     }
-                    if expand || !eager_input(plan, id) {
+                    if (expand || !eager_input(plan, id)) && !pending_group(plan, id) {
                         // Each derive has one declaring arm, so every path to it
                         // from this caller uses the same offset.
                         if !seen.insert(id) {
@@ -360,9 +369,9 @@ pub(crate) fn binding_inputs(
     // list step accounting.
     if !plan.facts.development {
         values.dedup_by(|field, record| {
-            field
-                .strip_prefix(record.as_str())
-                .is_some_and(|suffix| suffix.starts_with("?.[") || suffix.starts_with("?.length"))
+            field.strip_prefix(record.as_str()).is_some_and(|suffix| {
+                suffix.starts_with("?.[") || suffix.starts_with("?.length") || suffix == r#"==="""#
+            })
         });
     }
     // Shorten paths after sorting and removing covered fields so each
@@ -409,6 +418,7 @@ pub(crate) struct BodyChecks {
     read: std::cell::OnceCell<bool>,
     candidate: std::cell::OnceCell<bool>,
     inputs: std::cell::OnceCell<InputBody>,
+    pending_group: std::cell::OnceCell<bool>,
 }
 
 /// Cache only checks of the declared body. Route selection still decides if it validates.
@@ -560,7 +570,8 @@ fn projected(
     // The next call or index at the boundary consumes the mapped list,
     // not the final read inside its callback.
     let mut reads = ops.iter().take_while(|i| i.pc < end).copied().peekable();
-    if value == "nav" && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
+    let navigation = value == "nav";
+    if navigation && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
         value = "routeTop()".into();
     }
     while let Some(i) = reads.next_if(|i| i.op == Opcode::Field) {
@@ -570,6 +581,20 @@ fn projected(
         suffix: value,
         row_index: None,
     };
+    // Equality and inequality with "" observe the same two states. A separate
+    // read of the text still contributes its full value.
+    let mut test = reads.clone();
+    if !navigation
+        && test.next().is_some_and(|i| {
+            i.op == Opcode::Str && plan.str(exact_plan::StrId(i.args[0] as u32)).is_empty()
+        })
+        && test
+            .next()
+            .is_some_and(|i| matches!(i.op, Opcode::Eq | Opcode::Ne))
+    {
+        view.suffix.push_str(r#"==="""#);
+        return view;
+    }
     if !collection {
         return view;
     }
@@ -625,6 +650,12 @@ fn needs_frames(plan: &Plan, body: Code) -> bool {
         || plan.facts.test_hooks
         || !crate::routes::joined(plan)
         || effects(plan, body).frames
+}
+
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) enum Reader {
+    Body(Code, exact_plan::TypesId, bool),
+    Field(usize, u64),
 }
 
 pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, String> {
@@ -734,26 +765,37 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     } else {
         owner.values(plan).join(",")
     };
-    // A direct field reader takes the current row from its caller and has
-    // no cache entry. Other shared readers must be independent of the row.
     let kind = plan.type_(d.ty).kind;
     let label = matches!(kind, TypeKind::Bool | TypeKind::String);
-    let shared =
-        !local && (label || d.unsettled && matches!(kind, TypeKind::List | TypeKind::Record));
-    if d.owner.is_some()
-        && (shared
-            || label
-                && !plan.facts.development
-                && !plan.facts.test_hooks
-                && crate::routes::joined(plan)
-                && matches!(crate::plan::pair(plan, d.body), Some([item, field])
-                    if item.op == Opcode::LoadItem && item.args[0] == 0 && field.op == Opcode::Field))
+    let reader = if d.owner.is_some()
+        && !local
+        && (label || d.unsettled && matches!(kind, TypeKind::List | TypeKind::Record))
     {
+        Some(Reader::Body(d.body, d.ty, d.unsettled))
+    } else if frames
+        && label
+        && !plan.facts.development
+        && !plan.facts.test_hooks
+        && crate::routes::joined(plan)
+    {
+        // A branch adds depth but may leave the caller's item array unchanged.
+        match crate::plan::pair(plan, d.body) {
+            Some([item, field]) if item.op == Opcode::LoadItem && field.op == Opcode::Field => {
+                let at = owner.frame_offset(plan, item.args[0]) - owner.frame_offset(plan, 0);
+                owner.record_outer_item_read(plan, item.args[0], Some(field.args[0]));
+                Some(Reader::Field(at, field.args[0]))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if let Some(reader) = reader {
         id = *plan
             .facts
             .shared_derives
             .borrow_mut()
-            .entry((d.body, d.ty, d.unsettled))
+            .entry(reader)
             .or_insert(id);
     }
     if !functions.borrow().contains_key(&id) {
@@ -806,6 +848,14 @@ pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> R
         }
     }
     Ok(())
+}
+
+pub(crate) fn row_predicate(plan: &Plan, id: usize, remaining: &mut usize) -> bool {
+    let child = &plan.derives[id];
+    child.owner.is_some()
+        && plan.type_(child.ty).kind == TypeKind::Bool
+        && !effects(plan, child.body).instance
+        && row_scalar(plan, child.body, remaining)
 }
 
 // A body needs only the names of its callees. Queue them in read order so
@@ -913,7 +963,24 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             }) && none_test(&mut ops)
                 && ops.map(|i| i.op).eq([Opcode::Return])
         };
-        let checked = !uncached && release && (root_field || direct_row || presence);
+        // A plain reply already holds the value a second cache would compare.
+        let reply = d.owner.is_none()
+            && !declared.page
+            && !thunk
+            && crate::routes::joined(plan)
+            && crate::plan::direct(plan, d.body).is_some_and(|op| {
+                op.op == Opcode::LoadResource
+                    && plan
+                        .resource(exact_plan::ResourcesId(op.args[0] as u32))
+                        .each
+                        .is_empty()
+            });
+        let predicate = settled_root(plan, id as usize)
+            && plan.type_(d.ty).kind == TypeKind::Bool
+            && crate::routes::joined(plan)
+            && state_test(plan, d.body);
+        let checked =
+            !uncached && release && (root_field || direct_row || presence || reply || predicate);
         // A scalar still owns its slots even when it needs no cache entry.
         // A direct projection reads them through its source.
         // Record `routeLocal` declarations in exact emission order (reusing `callee_cap.route_slots`).
@@ -937,7 +1004,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 }
             }
         }
-        if uncached || checked {
+        if uncached || checked || pending_group(plan, id) {
             let cap = callee_cap.borrow();
             let mut body = instantiate_callees(&body_template, &cap.callees, &cap.route_slots);
             if checked {
@@ -1276,133 +1343,6 @@ fn candidate(plan: &Plan, id: u32) -> bool {
     *checks(plan, id).candidate.get_or_init(|| {
         may_need_root_guard(plan, index) && validation_candidate(plan, plan.derives[index].body)
     })
-}
-
-/// Reachable reads and refusal triggers. Route decisions stay with the caller.
-#[derive(Default, Copy, Clone, PartialEq)]
-pub(crate) struct Effects {
-    frames: bool,
-    instance: bool,
-    pub nonliteral: bool,
-    // A reference disqualifies a literal body, but can still name a settled literal.
-    computed: bool,
-    refuses: bool,
-    list_work: bool,
-    pub arithmetic: bool,
-    pub resource: bool,
-    pub concat: bool,
-    /// A call whose text can be longer than its operands.
-    pub lengthens: bool,
-    pub range: bool,
-    pub to_fixed: bool,
-}
-
-impl Effects {
-    fn include(&mut self, other: Self) -> bool {
-        let before = *self;
-        *self = Self {
-            frames: before.frames || other.frames,
-            instance: before.instance || other.instance,
-            nonliteral: before.nonliteral || other.nonliteral,
-            computed: before.computed || other.computed,
-            refuses: before.refuses || other.refuses,
-            list_work: before.list_work || other.list_work,
-            arithmetic: before.arithmetic || other.arithmetic,
-            resource: before.resource || other.resource,
-            concat: before.concat || other.concat,
-            lengthens: before.lengthens || other.lengthens,
-            range: before.range || other.range,
-            to_fixed: before.to_fixed || other.to_fixed,
-        };
-        *self != before
-    }
-}
-
-pub(crate) fn effects(plan: &Plan, code: Code) -> Effects {
-    let mut cache = plan.facts.effects.borrow_mut();
-    if let Some(&known) = cache.get(&code) {
-        return known;
-    }
-    // A body's effects are the union of its own instructions and its inputs.
-    // Track readers until no new flag can cross an edge, including on cycles.
-    let mut readers = std::collections::HashMap::<Code, Vec<Code>>::new();
-    let mut changed = Vec::new();
-    crate::active::visit_bodies(plan, vec![code], |body, ops, inputs, pending| {
-        let mut e = direct(plan, ops);
-        for &input in inputs {
-            if let Some(&known) = cache.get(&input) {
-                e.include(known);
-                // At the root every known input predates this walk. Further
-                // down it may still change through a cycle.
-                if body == code {
-                    continue;
-                }
-            } else {
-                pending.push(input);
-            }
-            readers.entry(input).or_default().push(body);
-        }
-        cache.insert(body, e);
-        if !readers.is_empty() {
-            changed.push(body);
-        }
-    });
-    while let Some(body) = changed.pop() {
-        let input = cache[&body];
-        for &reader in readers.get(&body).into_iter().flatten() {
-            if cache.get_mut(&reader).unwrap().include(input) {
-                changed.push(reader);
-            }
-        }
-    }
-    cache[&code]
-}
-
-fn direct(plan: &Plan, ops: &[Instruction]) -> Effects {
-    let mut e = Effects::default();
-    for i in ops {
-        if literal_op(i.op) {
-            e.refuses |= i.op == Opcode::List && i.args[0] > 1;
-            continue;
-        }
-        e.nonliteral = true;
-        e.computed |= i.op != Opcode::LoadDerive;
-        e.arithmetic |= arithmetic(i);
-        match i.op {
-            Opcode::Unwrap => e.refuses = true,
-            // LoadParam in a request reads the request item, never the view row.
-            Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => e.frames = true,
-            Opcode::NativeProps => {
-                e.frames = true;
-                e.instance = true;
-            }
-            Opcode::LoadSlot => e.instance |= plan.slots[i.args[0] as usize].owner.is_some(),
-            Opcode::Concat => e.concat = true,
-            Opcode::Call => {
-                use crate::expr::CallCheck;
-                let Some(f) = Stdlib::from_wire(i.args[0] as u8) else {
-                    continue;
-                };
-                match crate::expr::call_check(f) {
-                    CallCheck::Total => (),
-                    CallCheck::Refuses => e.refuses = true,
-                    CallCheck::ListWork => e.list_work = true,
-                    CallCheck::StringExtent => e.lengthens = true,
-                }
-                match f {
-                    Stdlib::PerformanceNow => {
-                        e.frames = true;
-                        e.instance = true;
-                    }
-                    Stdlib::Range => e.range = true,
-                    Stdlib::ToFixed => e.to_fixed = true,
-                    _ => (),
-                }
-            }
-            op => e.resource |= crate::active::uses_resource(op),
-        }
-    }
-    e
 }
 
 pub(crate) fn string_checks(plan: &Plan, body: Code) -> bool {

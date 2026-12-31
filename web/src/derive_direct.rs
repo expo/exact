@@ -50,6 +50,14 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
         let cheap = match i.op {
             LoadSlot | LoadItem | LoadIndex | Field | Bool | Number | Str | Not | BindLocal
             | LoadLocal | DropLocal | Jump | JumpIfFalse | Return => true,
+            // A plain resource holds its value. Reading pages can assemble a list.
+            LoadResource => {
+                let id = exact_plan::ResourcesId(i.args[0] as u32);
+                plan.pagination(id).is_none()
+                    && plan.resource(id).each.is_empty()
+                    && !effects(plan, body).instance
+            }
+            Neg | Add | Sub | Mul => !effects(plan, body).instance,
             Eq | Ne => numeric || short_text,
             Lt | Gt | Le | Ge => numeric,
             Call => {
@@ -62,7 +70,9 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
             LoadDerive => {
                 let child = &plan.derives[i.args[0] as usize];
                 child.owner.is_some()
-                    && matches!(plan.type_(child.ty).kind, TypeKind::Bool | TypeKind::String)
+                    && (matches!(plan.type_(child.ty).kind, TypeKind::Bool | TypeKind::String)
+                        || plan.type_(child.ty).kind == TypeKind::Number
+                            && !effects(plan, child.body).instance)
                     && row_scalar(plan, child.body, remaining)
             }
             _ => false,
