@@ -51,8 +51,15 @@ fn declaration(id: &str) -> Option<&'static str> {
 
 /// The source of a package that is TypeScript itself. It has no operation that a host performs.
 pub(crate) fn written(id: &str) -> Option<&'static str> {
-    (id == exact_js_admit::CONVEX)
-        .then_some(include_str!("../../../../modules/packages/convex/index.ts"))
+    match id {
+        exact_js_admit::CONVEX => {
+            Some(include_str!("../../../../modules/packages/convex/index.ts"))
+        }
+        exact_js_admit::CONVEX_UPLOAD => Some(include_str!(
+            "../../../../modules/packages/convex/upload.ts"
+        )),
+        _ => None,
+    }
 }
 
 /// An option that TypeScript cannot use. The checks of each host read it from the Contract call.

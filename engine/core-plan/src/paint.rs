@@ -236,7 +236,9 @@ pub struct PaintInputs<'a> {
     pub popover_side: u32,
     pub foreground_blur: Option<f32>,
     pub symbol_rendering: u32,
-    pub symbol_scale: u32,
+    pub symbol_scale: u8,
+    pub symbol_color_rendering_mode: u8,
+    pub symbol_variable_value_mode: u8,
     /// One plus the binary32 bits, so an absent declaration differs from zero.
     pub symbol_value: u32,
     pub symbol_replace: bool,
@@ -309,7 +311,9 @@ impl PaintInputs<'_> {
         // ImageStyle reserves the low two bits for the kernel rendering mode.
         let flags = self.symbol_rendering
             | (u32::from(self.symbol_replace) << 2)
-            | (self.symbol_scale << 3);
+            | (u32::from(self.symbol_scale) << 3)
+            | (u32::from(self.symbol_color_rendering_mode) << 7)
+            | (u32::from(self.symbol_variable_value_mode) << 5);
         (flags, self.symbol_value, palette)
     }
 }

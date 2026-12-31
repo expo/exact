@@ -323,7 +323,8 @@ component App
             view aspect-ratio="1" testId="square"
         view padding-left="var(--exact-safe-area-inset-left, 0px)" testId="padded"
           text "wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww" testId="words"
-      view position="absolute" top="var(--exact-safe-area-inset-top, 0px)"
+      view position="absolute" top=0
+        view position="relative" top="var(--exact-safe-area-inset-top, 0px)"
 "#,
     );
     let sample = |width, left, top| {
@@ -354,6 +355,63 @@ component App
     let shown = frames(&mut page);
     assert_eq!(shown[4].2, 437. - 62., "the text keeps clear of the side");
     assert_eq!(shown, frames(&mut open(last)));
+}
+
+/// A refused resize takes back what its turn recorded of the resize before it, of which a text's
+/// edit had recorded a part. The rows that are as wide in the next windows keep their layouts.
+#[test]
+fn a_resize_after_an_edit_and_a_refused_one_keeps_the_rows_that_stay_as_wide() {
+    let plan = compile(
+        r#"
+component App
+  state words = "wwww"
+  action change:
+    words = (words == "w" ? "wwww" : "w")
+  view
+    main viewport-fit="cover" width="100%"
+      view width="50%" max-width=120
+        row flex-wrap="wrap-reverse"
+          text "wwww"
+      for n in [1, 2, 3, 4, 5] key=n
+        view width="50%" max-width=120
+          view
+            text "wwww"
+            text "wwww"
+          text "wwww"
+          text "wwww"
+        view
+          view
+            text `${n == 3 ? words : "wwww"}`
+            text "wwww"
+          text "wwww"
+          text "wwww"
+      view padding-left="var(--exact-safe-area-inset-left, 0px)" testId="padded"
+        text "wwww wwww wwww wwww"
+      view position="absolute" top=0
+        view position="relative" top="var(--exact-safe-area-inset-top, 0px)"
+      button "Change" testId="change" position="absolute" press=change
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(100., 300.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let resize = |engine: &mut CoreEngine, scene: &mut Snapshot, width| {
+        let verdict = engine.resize_with_sample(sample_at(width, 300.));
+        assert_eq!(verdict, Verdict::Accepted);
+        sync_snapshot(engine, scene);
+    };
+    resize(&mut engine, &mut scene, 250.);
+    resize(&mut engine, &mut scene, 261.);
+    super::inspector::press(&mut engine, &mut scene, "change");
+    // The last box moves away from the top inset it reads, so this size never settles.
+    let mut refused = sample_at(200., 300.);
+    (refused.safe_area.left, refused.safe_area.top) = (20., 62.);
+    assert_eq!(engine.resize_with_sample(refused), Verdict::CommitRefused);
+    resize(&mut engine, &mut scene, 270.);
+    resize(&mut engine, &mut scene, 290.);
+    super::inspector::press(&mut engine, &mut scene, "change");
+    assert_eq!(node_frame(&mut engine, &scene, "padded").2, 290.);
 }
 
 #[test]

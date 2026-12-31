@@ -31,9 +31,12 @@ fn segment(height: u32) -> Vec<u8> {
     out.stdout
 }
 
-struct Server {
-    address: String,
-    asked: Arc<Mutex<Vec<String>>>,
+/// Answers a file below `/data/` for the server at an address with its type and its bytes.
+type Data = fn(&str, &str) -> Option<(&'static str, Vec<u8>)>;
+
+pub(super) struct Server {
+    pub address: String,
+    pub asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl Server {
@@ -43,22 +46,29 @@ impl Server {
     /// large rendition is listed first. Below `/broken`, the fourth segment and the ones after it are missing.
     /// Below `/long`, the master is over 128 KiB.
     fn open(segments: usize) -> Self {
+        Self::with(segments, |_, _| None)
+    }
+
+    pub fn with(segments: usize, data: Data) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(Vec::new()));
-        let log = asked.clone();
+        let (log, own) = (asked.clone(), address.clone());
         let files = Arc::new([segment(360), segment(1080)]);
         std::thread::spawn(move || {
             for socket in listener.incoming() {
-                let (log, files) = (log.clone(), files.clone());
-                std::thread::spawn(move || answer(socket.unwrap(), segments, &log, &*files));
+                let (log, files, own) = (log.clone(), files.clone(), own.clone());
+                std::thread::spawn(move || {
+                    let data = |file: &str| data(&own, file);
+                    answer(socket.unwrap(), segments, &log, &files, &data);
+                });
             }
         });
         Self { address, asked }
     }
 
     /// The heights of the segments that the player has asked for, in order.
-    fn heights(&self) -> Vec<u32> {
+    pub fn heights(&self) -> Vec<u32> {
         let asked = self.asked.lock().unwrap();
         let heights = asked.iter().filter_map(|path| {
             let file = path.rsplit('/').next()?.strip_suffix(".ts")?;
@@ -68,7 +78,13 @@ impl Server {
     }
 }
 
-fn answer(socket: TcpStream, segments: usize, log: &Mutex<Vec<String>>, files: &[Vec<u8>; 2]) {
+fn answer(
+    socket: TcpStream,
+    segments: usize,
+    log: &Mutex<Vec<String>>,
+    files: &[Vec<u8>; 2],
+    data: &dyn Fn(&str) -> Option<(&'static str, Vec<u8>)>,
+) {
     let mut lines = BufReader::new(&socket).lines().map_while(Result::ok);
     let Some(path) = lines
         .next()
@@ -89,7 +105,9 @@ fn answer(socket: TcpStream, segments: usize, log: &Mutex<Vec<String>>, files: &
     };
     let file = path.rsplit('/').next().unwrap();
     let height = file.split(['-', '.']).next().unwrap();
-    let (kind, body) = if file == "master.m3u8" {
+    let (kind, body) = if let Some(found) = path.strip_prefix("/data/").and_then(data) {
+        found
+    } else if file == "master.m3u8" {
         let order = match path.starts_with("/turned/") {
             true => [LARGE, SMALL],
             false => [SMALL, LARGE],
@@ -282,6 +300,31 @@ fn seeded_a_stream_waits_for_its_data_and_goes_on() {
     assert_eq!(stream.story(), [Play, Playing, Playing, Pause, Ended]);
     let last = stream.events.iter().rfind(|event| event.0 == Timeupdate);
     assert_eq!(last, Some(&(Timeupdate, Some(8.))));
+}
+
+#[test]
+fn seeded_a_stream_plays_at_double_speed_from_its_start_or_later() {
+    let whole = |rate| VideoFacts {
+        rate,
+        ..part(WHOLE[0], WHOLE[1])
+    };
+    std::thread::scope(|all| {
+        for first in [1., 2.] {
+            all.spawn(move || {
+                let server = Server::open(5);
+                let master = format!("{}/plain/master.m3u8", server.address);
+                let mut stream = Stream::open(master, None, whole(first));
+                stream.until("start", |s| s.heard(Playing) > 0);
+                let start = Instant::now();
+                stream.player.follow(whole(2.));
+                stream.until("end", |s| s.heard(Ended) > 0);
+                assert!(start.elapsed() < Duration::from_secs(9), "{first}");
+                assert_eq!(stream.heard(Ended) + stream.heard(Error), 1);
+                let last = stream.events.iter().rfind(|event| event.0 == Timeupdate);
+                assert_eq!(last, Some(&(Timeupdate, Some(10.))));
+            });
+        }
+    });
 }
 
 #[test]

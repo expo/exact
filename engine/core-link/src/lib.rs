@@ -85,7 +85,7 @@ mod terminal;
 pub mod tier2;
 
 pub use development::{
-    apple_development, apple_window, development, dynamic_window, split_readers,
+    apple_development, apple_window, development, drawing_window, dynamic_window, split_readers,
     DATA as DEVELOPMENT_SOURCES,
 };
 pub use fonts::*;

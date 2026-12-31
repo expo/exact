@@ -170,7 +170,7 @@ impl App {
             || self.local.is_some()
             || crate::writes(plan)
             || self.uniform
-            || !plan.modules.is_empty()
+            || crate::needs_modules(plan)
             || !plan.surfaces.is_empty()
         {
             return Err("host.windows.pictureCache needs the standard window with declared GET sources. Remove pictureCache for this app.".into());
@@ -411,7 +411,7 @@ pub fn encode(app: &App, plan: &Plan, art: &Art) -> Result<Vec<u8>, String> {
     }
     let encoded = plan.encode();
     let header = Header {
-        protocol: protocol(runner),
+        protocol: crate::package_protocol(runner, exact_core_plan::field_decorations(plan)),
         app: app.clone(),
         plan: encoded.len(),
         module: app.module.len(),
@@ -447,7 +447,8 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
         .ok_or("app.exact has no header")?;
     let mut header: Header =
         serde_json::from_slice(&body[..split]).map_err(|e| format!("app.exact: {e}"))?;
-    if header.protocol != protocol(runner) {
+    let decorated = header.protocol != crate::package_protocol(runner, false);
+    if decorated && header.protocol != protocol(runner) {
         return Err("app.exact was built for another version of this program. Build the app again with the installed toolchain.".into());
     }
     let (plan, rest) = body[split + 1..]
@@ -459,6 +460,11 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
     header.app.module = module.into();
     let art = Art::read(header.art, rest).ok_or("app.exact is incomplete. Build the app again.")?;
     let plan = Plan::decode(plan).map_err(|e| format!("app.exact: {e:?}"))?;
+    if exact_core_plan::field_decorations(&plan) != decorated {
+        return Err(
+            "The field decorations disagree with the package protocol. Build the app again.".into(),
+        );
+    }
     if admit(&plan, &header.app).map_err(first)? != runner {
         return Err("app.exact names the wrong program for its plan".into());
     }

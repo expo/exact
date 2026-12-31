@@ -1134,7 +1134,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   playback bindings as audio. Permit an audio site and a video site
   in separate branches. Mount only one media element at a time.
   Use an MP4 snapshot for video. Reject a mismatched file type.
-  Keep the window's picture provider exclusive to the player.
+  Ask the player for each new video frame even when the window caches
+  still pictures. Keep the still decoder for the other sources.
+  [Check](../host/windows/app/tests/artwork.rs) that a PNG mounted after
+  playback starts and an SVG remain visible across a change of frame.
+  Send `play` when the player starts, `playing` with the clock position
+  on the first frame, and `pause` when it stops. Send `seeked` when an
+  explicit seek lands or the worker installs the requested timeline.
+  A loop or a transition between parts keeps the player running.
   - For a part of a file (LLP 1042), set the exclusive end on a
     [timeline](https://learn.microsoft.com/en-us/uwp/api/windows.media.mediatimelinecontroller)
     owned by the playback worker. Extend it when the next part starts at
@@ -1696,8 +1703,11 @@ colour inherits the field ink. Selection and system contrast colours take
 precedence over the run's foreground and background. Use a multithreaded
 factory when the shaping worker can hold a brush. [Check typing and Undo at both
 edges and inside a comment](../host/windows/editor/tests/decorations.rs).
-The packaged runner must also paint the unfocused field before admitting
-`decorations`.
+The packaged runner resolves each property in span order and combines
+the lines. Map offsets through line ending normalization before applying
+the pending draft edit. The painter clips runs to visible paragraphs and
+checks their styles before reusing a layout. A layout with a foreground
+brush belongs to its drawing target and stays out of the cache. [Check focus and scrolling](../host/windows/app/tests/fields.rs).
 
 The first W2 check connects [a Contract note](../host/windows/tests/edit.contract)
 to the [window-thread store](../host/windows/editor/src/lib.rs) through a
@@ -5753,7 +5763,12 @@ DirectWrite supplies its own boundaries independently of the bitmap feature.
 By default use the first run for a paragraph. Center a single line on a button.
 Read the first baseline and round the measured extent up to whole layout pixels.
 Use [ink bounds](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_overhang_metrics)
-with two pixels for rasterization. On the first software draw allocate a
+with two pixels for rasterization. For a label with an underline or
+line-through on any run, include the text bounds before scaling.
+DirectWrite omits both decorations from glyph ink. Check the underline
+on a word without descenders at 96, 144 and 240 DPI
+(`seeded_underlines_survive_display_scaling`).
+On the first software draw allocate a
 256 KiB color bitmap and a 256 KiB readback buffer for the window. Use
 1,024 × 64 tiles to draw a short centered line in an 800-pixel window
 in one pass. Align the columns

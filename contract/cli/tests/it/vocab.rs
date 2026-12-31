@@ -7,6 +7,7 @@ use std::process::{Command, Output};
 
 mod entries;
 mod functions;
+pub(crate) mod hosts;
 
 pub(super) fn vocab(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_contract"))
@@ -1417,5 +1418,13 @@ fn gesture_edges_describe_the_ios_literal() {
     for word in ["top", "left", "bottom", "right", "none"] {
         assert!(attr["accepts"].as_str().unwrap().contains(word));
         assert!(text.contains(word), "{text}");
+    }
+}
+
+#[test]
+fn row_look_names_the_count_prominences() {
+    let out = stdout(&vocab(&["-exact-row-look"]));
+    for word in ["standard", "increased", "decreased"] {
+        assert!(out.contains(word), "{out}");
     }
 }

@@ -247,6 +247,72 @@ impl Editor {
         }))
     }
 
+    /// The driver posts to the parent even when the editor holds the mouse.
+    /// Dispatch once to the child and count the presentation after its handlers return.
+    #[cfg(feature = "authored-tests")]
+    pub unsafe fn test_pointer(
+        &self,
+        port: &Port,
+        msg: u32,
+        w: usize,
+        l: isize,
+    ) -> Option<Result<()>> {
+        // Posted messages leave the physical mouse alone. An editor installed after
+        // the press consults this thread's button state before replaying it.
+        if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP) {
+            let mut state = [0; 256];
+            if let Err(error) = GetKeyboardState(&mut state).and_then(|()| {
+                state[usize::from(VK_LBUTTON.0)] = if msg == WM_LBUTTONDOWN { 0x80 } else { 0 };
+                SetKeyboardState(&state)
+            }) {
+                return Some(Err(error));
+            }
+        }
+        let open = self.current()?;
+        let at = (l as i16 as i32, (l >> 16) as i16 as i32);
+        let hwnd = open.control.hwnd;
+        match msg {
+            WM_LBUTTONDOWN if open.active.borrow().takes(at) => (),
+            WM_MOUSEMOVE if w & 1 != 0 && GetCapture() == hwnd => (),
+            WM_LBUTTONUP if GetCapture() == hwnd => (),
+            _ => return None,
+        }
+        SendMessageW(hwnd, msg, Some(WPARAM(w)), Some(open.client_point(at)));
+        let mut event = port.targets.capture(crate::Input::Tick);
+        event.request = Some(super::observations::Request::Delivered);
+        Some(port.post_field(event))
+    }
+
+    #[cfg(feature = "authored-tests")]
+    pub unsafe fn type_text(
+        &self,
+        port: &Port,
+        node: u32,
+        text: String,
+        append: bool,
+    ) -> Result<bool> {
+        let Some(open) = self.current() else {
+            return Ok(false);
+        };
+        let control = &open.control;
+        if control.id.node != node
+            || !control.writable()
+            || control.is_private()
+            || GetFocus() != control.hwnd
+        {
+            return Ok(false);
+        }
+        let end = control.store().value()?.encode_utf16().count() as u32;
+        let edit = display::TextReplacement {
+            text,
+            range: Some([if append { end } else { 0 }, end]),
+            selection: display::ReplacementSelection::End,
+        };
+        let replaced = control.replace_range(&Window { port, editor: self }, None, &edit)?;
+        self.finish_edit(port, &open)?;
+        Ok(replaced)
+    }
+
     pub unsafe fn key(&self, port: &Port, msg: &super::MSG) -> Result<bool> {
         let Some(open) = self.current().filter(|o| o.control.hwnd.0 == msg.hwnd) else {
             return Ok(false);
@@ -556,7 +622,7 @@ impl Editor {
             return Ok(());
         }
         let limit = open.active.borrow().face.max_length;
-        let written = match self.kept.borrow_mut().get_mut(&open.control.id) {
+        let mut written = match self.kept.borrow_mut().get_mut(&open.control.id) {
             Some(kept) => {
                 let typed = kept.draft.waits();
                 let limit = limit.map_or(usize::MAX, |n| n as usize);
@@ -566,22 +632,33 @@ impl Editor {
             }
             None => None,
         };
-        if let Some((written, typed)) = written {
+        if let Some((written, typed)) = &mut written {
             open.control.rewrite(&written.text, written.caret)?;
             // The engine shows a written text from its start.
             open.top.take();
             // The report that followed the edit has the old serial. The page stays
             // where it is when the app writes on its own.
-            if typed {
+            if *typed {
                 open.follow.set(true);
             }
             open.control.set_limit(limit);
-            if let Some(sent) = written.sent {
+            if let Some(sent) = written.sent.take() {
                 port.post_field(port.targets.draft(sent))?;
             }
             if written.submit {
                 window.submit(open.control.id, 0, 0)?;
             }
+        }
+        #[cfg(feature = "field-decorations")]
+        {
+            let active = open.active.borrow();
+            let runs = active.decorations.as_deref().unwrap_or_default();
+            let (text, runs) = crate::forms::decorations::replay(
+                &active.published.text,
+                written.as_ref().map(|(w, _)| w.text.as_str()),
+                runs,
+            );
+            open.control.store().decorate(text, runs)?;
         }
         Ok(())
     }
@@ -683,11 +760,15 @@ impl Active {
 }
 
 impl Open {
-    /// Repeat a press that landed beside the text, so that a drag selects too.
-    unsafe fn press(&self, (x, y): (i32, i32)) {
+    fn client_point(&self, (x, y): (i32, i32)) -> LPARAM {
         let area = self.control.area.get();
         let (x, y) = (x - area.left, y - area.top);
-        let at = LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize);
+        LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize)
+    }
+
+    /// Repeat a press that landed beside the text, so that a drag selects too.
+    unsafe fn press(&self, at: (i32, i32)) {
+        let at = self.client_point(at);
         const MK_SHIFT: usize = 4;
         let held = usize::from(GetKeyState(VK_SHIFT.0.into()) < 0) * MK_SHIFT;
         let hwnd = self.control.hwnd;

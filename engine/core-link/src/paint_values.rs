@@ -770,6 +770,12 @@ fn parse_row(
         (F::SymbolRendering, RowValue::Enum(_)) => {
             Some(PaintOp::symbol_rendering(patch.symbol_rendering as u32))
         }
+        (F::SymbolVariableValueMode, RowValue::Enum(_)) => Some(
+            PaintOp::symbol_variable_value_mode(patch.symbol_variable_value_mode as u32),
+        ),
+        (F::SymbolColorRenderingMode, RowValue::Enum(_)) => Some(
+            PaintOp::symbol_color_rendering_mode(patch.symbol_color_rendering_mode as u32),
+        ),
         (F::SymbolScale, RowValue::Enum(_)) => {
             Some(PaintOp::symbol_scale(patch.symbol_scale as u32))
         }

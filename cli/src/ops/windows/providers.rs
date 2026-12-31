@@ -101,8 +101,7 @@ pub(super) fn stage(
     let uniform = uniform(root)?;
     let queries = queries(root, plan, app)?;
     let custom_sidebar = exact_core_link::plan_uses_custom_sidebar(plan);
-    // A page can link a module's view and call none of its functions.
-    let modules = !plan.modules.is_empty() || !plan.views.is_empty();
+    let modules = api::needs_modules(plan);
     let app_code_host = app.app_code.is_some()
         && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
     if uniform {
@@ -162,6 +161,17 @@ pub(super) fn stage(
                     Target::Windows,
                 )?;
                 schema.validate().map_err(|errors| errors[0].to_string())?;
+                stage.clipboard_kinds = schema.slice(local::clipboard::KINDS).is_some();
+                stage.clipboard_read_text = schema
+                    .operations
+                    .iter()
+                    .any(|op| op.name == local::clipboard::READ_TEXT);
+                stage.clipboard_rich = schema.operations.iter().any(|op| {
+                    matches!(
+                        op.name.as_str(),
+                        local::clipboard::WRITE_HTML | local::clipboard::WRITE_URL
+                    )
+                });
                 stage.clipboard_read_image = schema.slice(local::clipboard::PASTE).is_some();
                 stage.clipboard_write_image = schema.slice(local::clipboard::IMAGE).is_some();
                 stage.files.insert(
@@ -515,6 +525,9 @@ pub(super) fn link(
             digest: Some(digest),
         };
     }
+    if release {
+        super::image::check_libraries(folder)?;
+    }
     let uniform = uniform(root)?;
     let app_code = app.app_code.as_ref().map(|code| (app.script, code.http));
     let (mut stage, manifest) = program_for(
@@ -754,6 +767,15 @@ fn program_for(
         feature.push_str(r#", "clipboard-rgba""#);
     }
     if stage.files.contains_key(IMAGE) {
+        if stage.clipboard_kinds {
+            feature.push_str(r#", "clipboard-kinds""#);
+        }
+        if stage.clipboard_read_text {
+            feature.push_str(r#", "clipboard-read-text""#);
+        }
+        if stage.clipboard_rich {
+            feature.push_str(r#", "clipboard-rich""#);
+        }
         if stage.clipboard_read_image {
             feature.push_str(r#", "clipboard-read-image""#);
         }

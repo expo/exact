@@ -217,7 +217,8 @@ impl<T: LayoutTree> Asking<'_, T> {
                 let in_grid = rec.parent_solver == Solver::Grid;
                 space.ignore_own_size[1] |= is_leaf && !in_grid;
                 let space = arena.intern_space_for(&space, info.deps, info.hints);
-                if is_leaf && rec.content_height == ContentHeight::Asked {
+                // A text in lines has no children either, and can be laid out higher than its lines.
+                if is_leaf && !info.has_text && rec.content_height == ContentHeight::Asked {
                     return (space, Some(rec.fragment));
                 }
                 let kept = is_leaf || shared.2.is_some_and(|joined| !joined.is_empty());

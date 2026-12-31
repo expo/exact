@@ -2,7 +2,8 @@
 
 use super::{bindings, slice_of, write, Result, INVOKE, RUNTIME};
 use exact_module_schema::local::media::{
-    AUDIO, CAMERA, PHOTO, PLAYBACK, PLAYBACK_LEVEL, START, START_VIDEO, STILL, STILL_PHOTO, VIDEO,
+    AUDIO, CAMERA, MUTE_VIDEO, PHOTO, PLAYBACK, PLAYBACK_LEVEL, START, START_VIDEO, STILL,
+    STILL_PHOTO, VIDEO,
 };
 use exact_module_schema::{codegen::generate_kotlin_package, ModuleSchema};
 use std::path::Path;
@@ -118,6 +119,11 @@ pub(super) fn stage(
         let (field, class, start, sources) = if slice == VIDEO {
             staged.camera = true;
             let mut sources = vec![source!("VideoProvider.kt"), source!("MovieTake.kt")];
+            sources.push(if part.operations.iter().any(|op| op.name == MUTE_VIDEO) {
+                source!("MutingRecorder.kt")
+            } else {
+                source!("MovieRecorder.kt")
+            });
             if schema.slice(CAMERA).is_some() {
                 staged.shared_take = true;
                 sources.push(source!("SharedTake.kt"));
@@ -159,7 +165,13 @@ pub(super) fn stage(
         staged
             .presentations
             .push_str(&format!("        \"{id}/{start}\" -> setOf({asked})\n"));
-        targets.push(("operation.endsWith(\"VideoRecording\")".into(), field));
+        let condition = part
+            .operations
+            .iter()
+            .map(|op| format!("operation == \"{}\"", op.name))
+            .collect::<Vec<_>>()
+            .join(" || ");
+        targets.push((condition, field));
     }
     let (_, last) = targets.pop().ok_or("Missing media operations")?;
     let mut call = format!("        \"{id}\" -> {open}");
