@@ -265,6 +265,10 @@ pub(super) fn apply_window(
         WindowEvent::ResizeWithInsets(viewport, insets, window) => {
             core.apply_pending_fixtures();
             core.advance_loader_clock();
+            #[cfg(exact_mac_sidebar_list)]
+            if let Some(display) = window.as_ref().and_then(|w| w.display) {
+                core.requests.sidebar_size = display & (0b101 << 27);
+            }
             match window {
                 Some(w) => core
                     .loaded
@@ -419,6 +423,8 @@ pub(super) enum WindowUpdate {
 pub(super) struct WindowRequests {
     clears: u64,
     pub(super) resized: bool,
+    #[cfg(exact_mac_sidebar_list)]
+    sidebar_size: u32,
     last_close: u64,
     aiming: Option<u64>,
     menu: Option<u64>,
@@ -865,6 +871,8 @@ pub(super) struct Frame {
     pub(super) commands_through: u64,
     #[cfg(all(exact_host_appkit, exact_native))]
     resized: bool,
+    #[cfg(all(exact_mac_sidebar_list, exact_native))]
+    sidebar_size: u32,
     #[cfg(all(exact_host_appkit, exact_native))]
     clears: u64,
     #[cfg(all(exact_host_appkit, exact_native))]
@@ -1034,6 +1042,8 @@ impl WorkerCore {
             commands_through: self.modules.issued,
             #[cfg(all(exact_host_appkit, exact_native))]
             resized: std::mem::take(&mut self.requests.resized),
+            #[cfg(all(exact_mac_sidebar_list, exact_native))]
+            sidebar_size: self.requests.sidebar_size,
             #[cfg(all(exact_host_appkit, exact_native))]
             clears: self.requests.clears,
             #[cfg(all(exact_host_appkit, exact_native))]
@@ -1352,6 +1362,16 @@ worker_ffi! {
     #[cfg(all(exact_host_appkit, exact_native))]
     unsafe fn exact_worker_frame_resized(&session) -> bool {
         session.frame_value(|frame| frame.resized)
+    }
+
+    /// The Sidebar icon size bits of the frame being placed. The window may have sampled a
+    /// newer size.
+    ///
+    /// # Safety
+    /// The caller owns this live worker session on the main thread.
+    #[cfg(all(exact_mac_sidebar_list, exact_native))]
+    unsafe fn exact_worker_sidebar_size(&session) -> u32 {
+        session.frame_value(|frame| frame.sidebar_size)
     }
 
     /// # Safety
