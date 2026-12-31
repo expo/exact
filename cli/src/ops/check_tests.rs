@@ -1300,9 +1300,10 @@ component App:
         assert_eq!(counts.lock().unwrap().as_slice(), expected);
     };
     // The small release retries without splitting and reuses its encoded faces.
+    // The development pages follow.
     let encode = ("encode", 2);
     let project = ("project", 2);
-    check(&source, &[encode, project, project, encode]);
+    check(&source, &[encode, project, project, encode, project]);
 
     // With an omitted arm each pass checks the unpruned page too.
     source += r#"      Notice(shown=false)
@@ -1313,7 +1314,7 @@ component Notice(shown: bool):
       if shown:
         text "Shown"
 "#;
-    check(&source, &[encode; 4]);
+    check(&source, &[encode, encode, encode, project, encode, project]);
 }
 
 #[test]
