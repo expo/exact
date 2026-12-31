@@ -787,27 +787,35 @@ component Rows:
             ..FRAMES
         },
     );
-    let mut act = |action, value: &str| {
+    let act = |sessions: &mut [Session; 2], action, value: &str| {
         let value = (!value.is_empty()).then(|| Value::str(value));
-        let [fast, _] = step(&mut sessions, &format!("{action} {value:?}"), |s| {
+        let [fast, _] = step(sessions, &format!("{action} {value:?}"), |s| {
             s.action(ActionsId(action), value.as_slice()).unwrap()
         });
         (fast, pages(&sessions[0]))
     };
+    let count = |s: &Session, page: &str| {
+        let label = s.reader().child_order(s.target(page).unwrap()).get(0);
+        format!("{:?}", s.reader().get(label.unwrap()).unwrap().text)
+    };
     for n in ["1", "2", "3"] {
-        let (pushed, _) = act(0, n);
+        let (pushed, _) = act(&mut sessions, 0, n);
         assert!(pushed < 230, "a push renders its page: {pushed}");
+        let field = format!("field-{n}");
+        step(&mut sessions, "a press", |s| press(s, &field));
+        assert!(count(&sessions[0], &field).contains('1'));
     }
-    let (_, open) = act(2, "other");
+    let (_, open) = act(&mut sessions, 2, "other");
     assert_eq!(open.len(), 3);
-    assert_eq!(act(2, "home").1, open);
+    assert_eq!(act(&mut sessions, 2, "home").1, open);
     for left in [2, 1] {
-        let (closed, now) = act(1, "");
+        let (closed, now) = act(&mut sessions, 1, "");
         assert!(closed < 12, "Back renders no row: {closed}");
         assert_eq!(now, open[..left]);
+        assert!(count(&sessions[0], "field-1").contains('1'));
     }
-    let (turned, now) = act(2, "other");
+    let (turned, now) = act(&mut sessions, 2, "other");
     assert!(turned < 12, "{turned}");
     assert_eq!(now, open[..1]);
-    assert_eq!(act(2, "home").1, open[..1]);
+    assert_eq!(act(&mut sessions, 2, "home").1, open[..1]);
 }
