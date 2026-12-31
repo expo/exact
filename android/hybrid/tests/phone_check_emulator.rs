@@ -4,6 +4,9 @@
 //! `blocking` + `files::watch`, real SAF `ACTION_OPEN_DOCUMENT` sheet, and headless `JobService`
 //! background wake via `adb shell cmd jobscheduler run -f` (`LLP 1279 step 5`).
 
+#[path = "../../../tools/browser/cargo.rs"]
+mod cargo;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -551,7 +554,11 @@ fn ensure_apk(root: &Path) -> PathBuf {
     let apk = root.join("target/phone-check/android/app.apk");
     let out_dir = apk.parent().unwrap();
     fs::create_dir_all(out_dir).expect("create target/phone-check/android");
-    let exact = root.join("target/debug/exact");
+    let exact = cargo::tool(
+        root,
+        "exact",
+        &["--locked", "-p", "exact-cli", "--bin", "exact"],
+    );
     let status = Command::new(&exact)
         .current_dir(root.join("app-library/phone-check"))
         .args(["build", "android", "--release", "--out"])

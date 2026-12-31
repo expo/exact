@@ -28,7 +28,6 @@ Android 36.1 with Google Play or Android 36 with Google APIs. The test builds
 a release APK with the local CLI.
 
 ```sh
-cargo build -p exact-cli --bin exact --target-dir target
 cargo test -p exact-android --test phone_check_emulator -- --ignored --nocapture
 ```
 
