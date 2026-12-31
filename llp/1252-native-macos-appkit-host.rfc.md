@@ -167,6 +167,13 @@ The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer dir
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.
 The development socket draws the page by default so tests can run offscreen.
+When a dialog shares the hidden page’s window, capture the whole page
+with the dialog in place. A point from `layout` then locates the same
+content in the PNG at the display scale. If the front sheet, dialog or
+popover has its own window, capture that window’s content.
+`a_picture_of_a_hidden_window_shows_its_open_dialog` checks the page
+size and the pixels inside the dialog.
+
 For a page capture, ask visible native views for a picture of their
 bounds. The launch probe waits for deferred mounts. The development
 socket asks only views already mounted. Only development builds link
@@ -256,10 +263,18 @@ overflow entry. Keep the button pressed until the scene changes, even
 if a click has no effect. When the command turns off, AppKit can supply
 both again.
 
-Include search alongside the window commands in the default set so a
-reset leaves the field editor attached. Give the palette a separate preview.
-Copying the live item can end editing. Keep search out of the saved
-commands and the list of items a person can drag into the toolbar.
+The default set shows what a reset leaves on the current page. After the
+sidebar controls and Back, put the commands the page offers in their declared
+order, then all header controls and search. A reset removes every item outside
+the set, so including search keeps its editor attached. Keep page controls out
+of the saved commands and the list of items a person can drag into the toolbar.
+
+Give the palette separate views of search, tabs and the wordmark. Reusing a
+live control can detach it or end editing. Keep disabled tabs disabled and
+tint the template image with the label color.
+`the_default_set_is_the_toolbar_that_a_reset_leaves` checks the root and detail
+pages, a disabled tab and a reset while search has focus.
+`toolbar_wordmark_page` checks the preview as the image and heading change.
 
 `window_commands_follow_the_inspector_and_keep_search_editing` toggles
 one section through the View menu, the window button and the disclosure
