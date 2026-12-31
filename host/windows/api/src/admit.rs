@@ -366,6 +366,7 @@ const STANDARD: &[&str] = &[
     "inputmode on a surface",
     "scrollMetrics",
     "setMode",
+    "hover records",
     "transitions",
     "keyframes",
     "headers on a page GET",
@@ -1395,6 +1396,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || report.scales
         || report.moves
         || exact_core_plan::key_groups(plan)
+        || plan.handlers.iter().any(|h| plan.hover_pointer(&h))
         || exact_core_plan::backdrops::has_blur(plan);
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
@@ -1410,6 +1412,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         DESKTOP.native.unwrap().with_windows_display(true);
     let links = exact_core_plan::Links {
         native: Some(&const { NATIVE }),
+        columns: Some(
+            &const {
+                exact_core_plan::ColumnLink {
+                    windows_cursor: true,
+                    ..*DESKTOP.columns.unwrap()
+                }
+            },
+        ),
         ..DESKTOP
     }
     .with_windows_events()

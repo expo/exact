@@ -178,6 +178,55 @@ fn pointer_positions<C: Sources>(
     (hit, hit)
 }
 
+/// Where the primary button went down, and whether the pointer has dragged since. The window
+/// keeps this, because the engine reads only the newest of several moves.
+#[cfg(all(feature = "pointers", any(windows, test)))]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Press {
+    pub(crate) at: (i32, i32),
+    pub(crate) dragged: bool,
+}
+
+#[cfg(all(feature = "pointers", any(windows, test)))]
+impl Press {
+    /// Follow the pointer in a page of this DPI while the button is down.
+    pub(crate) fn travel(&mut self, (x, y): (i32, i32), dpi: u32, flags: usize) -> crate::Button {
+        let (across, down) = ((x - self.at.0) as f32, (y - self.at.1) as f32);
+        self.dragged |= across.hypot(down) * 96. > display::host::DRAG * dpi as f32;
+        match self.dragged {
+            true => crate::Button::Dragged,
+            false => crate::Button::Down,
+        }
+        .with_buttons(other_buttons(flags))
+    }
+}
+
+/// WM_MOUSEMOVE puts Shift and Control between the right and middle buttons.
+#[cfg(all(feature = "pointers", any(windows, test)))]
+pub(super) fn other_buttons(flags: usize) -> u8 {
+    (flags & 2 | (flags & 0x70) >> 2) as u8
+}
+
+#[cfg(feature = "pointers")]
+#[test]
+fn hover_buttons_exclude_modifiers() {
+    assert_eq!(other_buttons(0x0d), 0);
+    assert_eq!(other_buttons(0x72), 30);
+}
+
+#[cfg(feature = "pointers")]
+#[test]
+fn hover_drag_first_seen_on_release_keeps_other_buttons() {
+    let mut press = Press::default();
+    assert_eq!(
+        press.travel((10, 0), 96, 0x12),
+        crate::Button::Chord {
+            buttons: 7,
+            dragged: true
+        }
+    );
+}
+
 pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
     host: &mut Host<C>,
     input: Input,
