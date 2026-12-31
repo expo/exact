@@ -228,7 +228,8 @@ pub fn or_shared<T, E: Refusal>(
     mut compile: impl FnMut(&File) -> Result<T, E>,
 ) -> Result<T, E> {
     let result = compile(file);
-    if !inlines_shared_calls(file) || result.as_ref().map_or_else(|e| e.names(COPIES), |_| true) {
+    let shared_alike = |e: &E| e.names(COPIES) || !inlines_shared_calls(file);
+    if result.as_ref().err().is_none_or(shared_alike) {
         return result;
     }
     let mut shared = file.clone();

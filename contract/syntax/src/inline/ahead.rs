@@ -8,7 +8,7 @@
 
 use super::owned::Copies;
 use super::routes::ROUTE_GROUP;
-use super::{Ctx, Expansion};
+use super::Ctx;
 use crate::ast::Node;
 use crate::Span;
 
@@ -38,8 +38,7 @@ impl Ctx<'_> {
     pub(super) fn look_ahead(&mut self) -> bool {
         // The other modes leave out arms. A second expansion has a limit on its sites, and a
         // site filter keeps some calls of a component and inlines others.
-        let whole = !matches!(self.mode, Expansion::Pruned { .. });
-        if !whole
+        if self.mode.prunes()
             || !self.unshared.is_empty()
             || self.compiled_sites.is_some()
             || !self.parts_a_fill()
