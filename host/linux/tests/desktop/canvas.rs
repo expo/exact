@@ -925,7 +925,7 @@ fn seeded_canvas_accepts_a_timetable_label_but_keeps_the_query_fixed() {
         assert_ne!(source, candidate);
         std::fs::write(dir.path().join("app.contract"), candidate).unwrap();
         let after = PlanRef::new(compile_plan(dir.path()).unwrap());
-        Edit::prepare::<{ u32::MAX }>(before.clone(), after, api::delivery::live_links())
+        Edit::prepare::<{ u32::MAX }>(before.clone(), after, api::delivery::live_links(false))
     };
     let next = source.replace("An update is ready", "Update available");
     prepare(&next).unwrap();

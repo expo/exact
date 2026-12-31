@@ -669,7 +669,7 @@ impl Lowerer<'_> {
             );
         }
         if let Some(why) = shorthands::text_box_trim_refusal(&a.name, tag, module)
-            .or_else(|| fields::placeholder_refusal(&a.name, tag, control))
+            .or_else(|| fields::placeholder_refusal(&a.name, tag, siblings))
         {
             return err("lower-attr-tag", why, a.span);
         }

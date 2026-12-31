@@ -634,6 +634,41 @@ echo '{{"Ok":[{esm},"{{}}","{bytes}"]}}'
     }
 }
 
+#[test]
+fn mac_release_refuses_cleartext_actor_sockets_before_calling_the_driver() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "component App:\n  resource a = count() as shape number\n  view:\n    text `${a}`\n",
+    );
+    app.write("app.json", r#"{"app":{"id":"example.words","name":"Words"},"dataActor":{"scope":"session-reset","sources":["count"]}}"#);
+    app.write(
+        "app.ts",
+        r#"export const grants = "net.websocket ws://a.example.test"
+export function count() { return new WebSocket("ws://a.example.test").readyState }"#,
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+        .args([
+            "build",
+            "app.contract",
+            "--json",
+            "-o",
+            "out.plan",
+            "--target",
+            "macos",
+        ])
+        .env("EXACT_TS_TOOLS_DIR", &app.0)
+        .current_dir(&app.0)
+        .output()
+        .unwrap();
+    let errors = diagnostics(&output, 1);
+    assert!(
+        errors[0]["message"].as_str().unwrap().contains("wss://"),
+        "{errors:?}"
+    );
+    assert!(!app.0.join("app.ibc").exists());
+}
+
 /// Development and release builds for Linux publish the confined bytecode of `dataActor`, and send
 /// the names that its secrets may not take.
 #[cfg(unix)]

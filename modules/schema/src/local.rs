@@ -6,6 +6,8 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "../../packages/age-range/src/schema.rs"]
+pub mod age_range;
 #[path = "../../packages/background/src/identity.rs"]
 pub mod background;
 #[path = "../../packages/bluetooth/src/schema.rs"]
@@ -867,6 +869,7 @@ pub fn provider_interface(id: &str) -> &str {
             | calls::PACKAGE_ID
             | login_item::PACKAGE_ID
             | vision::PACKAGE_ID
+            | age_range::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | SIGN_IN
             | passkeys::PACKAGE_ID
@@ -967,6 +970,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | calls::PACKAGE_ID
             | login_item::PACKAGE_ID
             | vision::PACKAGE_ID
+            | age_range::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | photos::PACKAGE_ID
@@ -1106,7 +1110,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
         (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows" | "linux"),
-        (calls::PACKAGE_ID, _, _) => target == "ios",
+        (age_range::PACKAGE_ID | calls::PACKAGE_ID, _, _) => target == "ios",
         (vision::PACKAGE_ID | dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
         }

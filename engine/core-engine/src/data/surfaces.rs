@@ -200,7 +200,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &self,
         node: u32,
         generation: u32,
+        read: impl FnMut(u32) -> u64,
+    ) -> Option<Vec<u8>> {
+        self.placed_surface_args_with(node, generation, read, None, |_| None)
+    }
+
+    /// As `placed_surface_args`, with a host lookup for platform colours. A missing
+    /// name or asset uses the fallback in the scheme of this canvas.
+    #[cfg(not(exact_core_no_std))]
+    pub fn placed_surface_args_with(
+        &self,
+        node: u32,
+        generation: u32,
         mut read: impl FnMut(u32) -> u64,
+        host: Option<&str>,
+        mut platform: impl FnMut(&str) -> Option<u32>,
     ) -> Option<Vec<u8>> {
         self.surface_args_with(node, generation, &mut |colour| {
             if colour.value.eq_ignore_ascii_case("AccentColor") {
@@ -209,6 +223,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             let value = colour.own.as_ref().unwrap_or(&colour.value);
+            if let Some(rgba) = host
+                .and_then(|host| exact_core_plan::platform_name(value, host))
+                .and_then(&mut platform)
+            {
+                return Some(rgba.to_be_bytes());
+            }
             let dark = read(0) != 0;
             if let Some(rgba) = exact_core_plan::scheme_colour(value, dark) {
                 return Some(rgba.to_be_bytes());

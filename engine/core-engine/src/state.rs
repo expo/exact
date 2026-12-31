@@ -244,7 +244,7 @@ pub(super) struct HostConfig {
     ))]
     pub(super) display_scale: f32,
     #[cfg(exact_tier2_text)]
-    pub(super) tier2_driver: Option<viewport::Tier2DriverHook>,
+    pub(super) tier2_driver: Option<viewport::Tier2Driver>,
     #[cfg(exact_tier2_text)]
     pub(super) tier2_handle: Option<Box<dyn core::any::Any>>,
     /// The kernel text-style table column the host selected.
@@ -335,6 +335,8 @@ impl HostConfig {
             native_button_sizing: self.native_button_sizing,
             grouped_card_floor: self.grouped_card_floor,
             border_grid: self.border_grid,
+            #[cfg(exact_tier2_text)]
+            tier2_driver: self.tier2_driver.clone(),
             ..host
         }
     }
@@ -399,12 +401,12 @@ impl HostConfig {
             inputs.pixels = Some(pixels);
         }
         #[cfg(exact_tier2_text)]
-        if let Some(hook) = self.tier2_driver.as_mut() {
+        if let Some(hook) = &self.tier2_driver {
             #[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
             {
                 inputs.markdown_runs = Some(crate::carried::markdown::runs);
             }
-            hook.apply(&mut inputs);
+            hook.borrow_mut().apply(&mut inputs);
         }
         inputs
     }

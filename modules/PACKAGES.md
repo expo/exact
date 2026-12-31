@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 31 standard packages, named `@exact/<name>`. Their
+Exact includes 32 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -132,6 +132,7 @@ Check each package's entry for browser requirements.
 
 | Package | Declared purpose | On the web |
 |---|---|---|
+| [`@exact/age-range`](#exactage-range) | Check age requirements and ask someone to share their age range on iOS | Refused |
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
@@ -375,6 +376,74 @@ to `none` to cancel it. A later answer is then dropped.
 
 The tables list all declared operations, including those a host refuses.
 Each row includes the grants of the part of the package it belongs to.
+
+### `@exact/age-range`
+
+Build a standalone iOS app with Xcode 27 or later. Add
+`"@exact/age-range"` to `packages` and
+`"device.age-range"` to `grants` in `app.json`. Enable
+[Declared Age Range](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.declared-age-range)
+for the App ID and regenerate the provisioning profile. Other hosts refuse
+the package.
+
+| Operation | Arguments | Result | Grant |
+|---|---|---|---|
+| `isEligibleForAgeFeatures` | none | `AgeEligibility` | `device.age-range` |
+| `requiredRegulatoryFeatures` | none | `AgeRequirements` | `device.age-range` |
+| `requestAgeRange` | `ageGates: int[3]` | `AgeRangeResult` | `device.age-range` |
+
+Read both checks as resources. Neither opens a sheet. Refresh them when the
+app regains focus. Only a press can ask the person to share a range.
+
+```contract
+use isEligibleForAgeFeatures, AgeEligibility, requiredRegulatoryFeatures, AgeRequirements, requestAgeRange, AgeRangeResult from "@exact/age-range"
+type Page = { hasFocus: bool }
+
+component App:
+  resource page = exactPage() as shape Page
+  resource eligibility = isEligibleForAgeFeatures() as shape AgeEligibility
+  resource rules = requiredRegulatoryFeatures() as shape AgeRequirements
+  mutation answer as shape AgeRangeResult
+  action recheck:
+    refresh eligibility
+    refresh rules
+  task returned when page.hasFocus key=page.hasFocus:
+    change(recheck)
+  action ask:
+    send answer = requestAgeRange(ageGates=[13, 16, 18])
+  view:
+    column:
+      text eligibility.status
+      text rules.status
+      button "Share age range" press=ask
+      match answer:
+        some(value):
+          text value.status
+        none:
+          text "Local search"
+```
+
+On iOS 26.2 or later, `eligibility.eligible` tells you whether age assurance
+applies. It says nothing about the person's age. On iOS 26.4 or later,
+`rules` reports `declaredAgeRangeRequired`,
+`significantAppChangeRequiresParentalConsent` and
+`significantAppChangeRequiresAdultNotification`. These flags have values
+only when the corresponding check returns `status == "available"`.
+
+The request needs iOS 26 or later. Pass one to three whole ages from 0
+through 150 in ascending order, at least two years apart. Contract rejects
+a literal list with more than three ages. An empty list, an age outside
+the range or a gap under two years returns `invalidRequest` before the
+sheet opens. iOS can also reject the request with that status. When the person shares,
+`status` is `shared`. Use the optional `lowerBound` and `upperBound` that
+[iOS returns](https://developer.apple.com/documentation/declaredagerange/requesting-people-share-their-age-range-with-your-app).
+Either end can be open and the system can apply different gates.
+A refusal to share returns `declined`. No other status carries bounds.
+
+Each operation returns `unsupported` on earlier systems, `unavailable`
+when the service or account is unavailable, and `failed` for other errors
+such as a network failure. The app decides when to retry. Closing the
+originating screen cancels its pending request and drops a late answer.
 
 ### `@exact/app-icon`
 
