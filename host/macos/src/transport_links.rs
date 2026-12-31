@@ -1,5 +1,5 @@
 use super::{optional, swift_sources, SelectedPlan};
-use exact_apple_tool::build::{carrier_bindings, link_wall_clock};
+use exact_apple_tool::build::{carrier_bindings, link_wall_clock, wall_clock};
 
 pub(super) fn emit_transport_and_clock_links(
     selected: &SelectedPlan,
@@ -40,6 +40,14 @@ func closeAppTransport(_ host: SessionView) {{
             "(host.transportStorage as? MacTransportHost)?.probeMetrics()", "nil";
     }
     swift.push_str("func openAppSession(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ url: String) -> Bool {\n");
+    if selected.origin
+        && selected.account.is_none()
+        && selected.multi_window
+        && selected.window_name
+    {
+        header.push_str("void exact_origin_view_unnamed(void *);\n");
+        swift.push_str("  if !host.isPrimaryWindow { exact_origin_view_unnamed(session) }\n");
+    }
     swift_sources!(swift; selected.transport => ["  if (host.transportStorage as? MacTransportHost)?.open(location: url) == true { return true }\n"]);
     swift.push_str("  return Array(url.utf8).withUnsafeBufferPointer { exact_session_open(session, $0.baseAddress, $0.count) }\n}\n");
 
@@ -63,9 +71,15 @@ public func exactMacLocale(
         );
     }
     let observer = if selected.archive_plan.wall_clock {
-        link_wall_clock(header, swift, selected.worker_engine, selected.origin);
+        if selected.account.is_some() {
+            wall_clock::account(header, swift);
+        } else {
+            link_wall_clock(header, swift, selected.worker_engine, selected.origin);
+        }
         swift.push_str(include_str!("../swift/WallClock.swift"));
-        if selected.archive_plan.localized {
+        if selected.archive_plan.localized
+            || selected.account.as_ref().is_some_and(|a| a.observes_locale)
+        {
             r#"observeWallClock(host)
   NotificationCenter.default.addObserver(
     host, selector: #selector(SessionView.wallClockChanged(_:)),

@@ -30,9 +30,17 @@ mod covered;
 mod data;
 #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
 mod page_motion;
-#[cfg(any(not(exact_core_product), exact_mac_key_groups, target_os = "linux"))]
+#[cfg(any(
+    not(exact_core_product),
+    exact_mac_key_groups,
+    exact_control_focus,
+    exact_focus_groups,
+    target_os = "linux"
+))]
 pub mod recovery;
 pub mod sounds;
+#[cfg(test)]
+mod table_decode_tests;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
 pub use data::Capability;
@@ -139,6 +147,12 @@ mod root_margin;
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
 mod anchors;
+#[cfg(any(
+    all(exact_native, exact_field_decorations),
+    feature = "field-decorations"
+))]
+#[path = "native/decorations.rs"]
+mod decorations;
 #[cfg(exact_native)]
 mod native;
 #[cfg(any(exact_orientationlock, feature = "development"))]
@@ -250,15 +264,19 @@ pub use intersections::{Intersection, Observer};
 #[cfg(not(exact_core_no_std))]
 #[cfg(not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)))]
 pub use publication::HeldLooks;
+#[cfg(all(feature = "gtk-video", not(exact_core_no_std)))]
+pub use terminal_companion::VideoFacts;
 #[cfg(not(exact_core_no_std))]
 pub use terminal_companion::{
-    fit_field, DesktopCommand, FieldPreferences, ParagraphFacts, SnapFacts, TerminalCompanion,
-    TerminalNodeMeta, TerminalSurfaceSample,
+    fit_field, DesktopCommand, FieldDecoration, FieldPreferences, ParagraphFacts, SnapFacts,
+    TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample,
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
-pub use terminal_companion::{AudioEvent, AudioTrack};
+pub use terminal_companion::{AudioEvent, AudioTrack, VideoPart};
 #[cfg(feature = "pointer-events")]
 pub use terminal_companion::{PointerHandlers, PointerSample};
+#[cfg(all(feature = "painted-motion", not(exact_core_no_std)))]
+pub use terminal_motion::{compose_pose, pose_origin, resting_pose};
 #[cfg(not(exact_core_no_std))]
 pub use terminal_motion::{MotionStyle, TimelineStyle};
 
@@ -479,15 +497,15 @@ impl CoreEngine {
         allow_mask: u32,
     ) -> Result<Self, String> {
         use exact_core_plan::{tabs, TABS};
-        let plan = plan.into_plan();
+        let input = plan.into_input();
         let links = exact_core_link::dynamic(host.column);
         // Whether it declares a tab is its routes' to say, once.
-        let property_mask = (links.property_mask & allow_mask) & !TABS | tabs(&plan);
+        let property_mask = (links.property_mask & allow_mask) & !TABS | tabs(input.plan());
         let links = Links {
             property_mask,
             ..links
         };
-        Self::selected(plan, id, host, links)
+        Self::selected(input, id, host, links)
     }
 
     /// A built plan uses the evaluator and launch roots generated for it.

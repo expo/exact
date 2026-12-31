@@ -1,5 +1,7 @@
 //! An `input` names suggestions in a `datalist` (LLP 1258.001 D1).
 
+use crate::folder::Folder;
+
 const GOAL: &str = r#"component App:
   state goal = 15
   view:
@@ -284,8 +286,7 @@ fn only_ios_binds_multiple_dates() {
 fn a_markdown_link_that_cannot_be_pressed_is_named_on_ios_and_macos() {
     let on = "user-select=\"text\" data-markdown-links=\"true\"";
     let written = "\"Read [it](https://example.org/).\"";
-    let dir = std::env::temp_dir().join(format!("exact-dead-links-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.json"),
         r#"{"app":{"id":"org.example.read","name":"Read"},"data":["markdown-links"]}"#,
@@ -318,6 +319,54 @@ fn a_markdown_link_that_cannot_be_pressed_is_named_on_ios_and_macos() {
         }
         assert_eq!(warnings(written, "", host), 0, "plain text");
     }
+    let grouped = format!(
+        "component App:\n  view:\n    column user-select=\"text\":\n      text {written} {markdown} data-markdown-links=\"true\"\n"
+    );
+    let (plan, _) =
+        contract::compile_path_source_mapped(&dir.join("app.contract"), &grouped).unwrap();
+    assert!(contract::unheeded_uses(&plan, "macos").is_empty());
     assert_eq!(warnings(written, markdown, "android"), 0);
-    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Each host's answer is what its scroller did with the same shapes.
+#[test]
+fn a_sticky_box_that_scrolls_away_is_named_on_each_host() {
+    let hosts = ["ios", "macos", "android", "linux", "windows", "web"];
+    let warned = |view: &str| {
+        let source = format!("component App:\n  state on = true\n  action go:\n    on = !on\n  view:\n    main:\n      button \"Go\" press=go\n{view}");
+        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e:?}"));
+        let sticky = |host: &&str| {
+            let uses = contract::unheeded_uses(&plan, host);
+            uses.iter()
+                .any(|(_, why)| why.contains("position=\"sticky\""))
+        };
+        Vec::from_iter(hosts.into_iter().filter(sticky))
+    };
+    let cell = |rows: &str| {
+        format!("      scroll height=300 overflow-x=\"scroll\":\n        row width=900:\n          text \"Name\" {rows}\n")
+    };
+    let header = |rows: &str| {
+        format!("      list height=300:\n        section:\n          header {rows}:\n            text \"A\"\n          text \"B\"\n")
+    };
+    let native = &hosts[..5];
+    assert_eq!(warned(&cell("position=\"sticky\" left=0")), native);
+    assert_eq!(warned(&cell("position=\"sticky\" top=12")), native);
+    let chosen = cell("position=(on ? \"sticky\" : \"static\") left=0");
+    assert_eq!(warned(&chosen), native);
+    assert_eq!(warned(&cell("position=\"sticky\" top=0")), native[..3]);
+    assert_eq!(warned(&header("position=\"sticky\" top=0")), ["android"]);
+    assert_eq!(
+        warned(&header("position=\"sticky\" top=(on ? 0 : 12)")),
+        ["android"]
+    );
+    assert_eq!(warned(&header("position=\"sticky\" top=0 left=0")), native);
+    assert!(warned(&cell("position=\"relative\" left=0")).is_empty());
+    let nested = |name: &str| {
+        format!("      scroll height=300 overflow-x=\"scroll\":\n        list height=300 width=900:\n          text \"A\" position=\"sticky\" {name}\n")
+    };
+    assert_eq!(warned(&nested("left=0")), hosts);
+    assert_eq!(warned(&nested("top=0")), native[..3]);
+    // UIKit and AppKit put a search field in the bar.
+    let field = "      input type=\"search\" aria-label=\"Find\" position=\"sticky\" top=0\n";
+    assert_eq!(warned(field), ["android"]);
 }

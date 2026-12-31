@@ -140,7 +140,6 @@
         "implicit": true,
         "source": "https://developer.apple.com/documentation/uikit/uiaccessibilitytraits/image"
       },
-      "appkit": "implicit",
       "name_from": "author",
       "control": false
     },
@@ -614,7 +613,11 @@
     },
     {
       "name": "row",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": false,
+        "source": "A layout row groups cells for keyboard navigation. VoiceOver reads its children in place."
+      },
       "appkit": "",
       "name_from": "content",
       "control": false,
@@ -2463,9 +2466,9 @@
           "u32",
           [
             0,
-            31
+            511
           ],
-          "Bits 0 and 1 select the kernel SymbolRendering mode. Bit 2 requests a native replacement when the resolved symbol changes. Bits 3 and 4 select the kernel SymbolScale."
+          "Bits 0 and 1 select the kernel SymbolRendering mode. Bit 2 requests a native replacement when the resolved symbol changes. Bits 3 and 4 select the kernel SymbolScale. Bits 5 and 6 select SymbolVariableValueMode and bits 7 and 8 select SymbolColorRenderingMode."
         ],
         [
           "palette_count",
@@ -2773,7 +2776,7 @@
             1,
             6
           ],
-          "1 title, 2 message, 3 actions, 4 one action of the dialog `owner`. 5: the popover `node` opens beside the box `owner`, which `position-anchor` names. 6 is a checkable menu action that keeps its owner open"
+          "1 title, 2 message, 3 actions, 4 one action of the dialog `owner`. 5: the popover `node` opens beside the box `owner`, which `position-anchor` names. 6 is a menu action that keeps its owner open"
         ],
         [
           "style",
@@ -3273,7 +3276,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button or selected title segment, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title, bit 17 title segment (a tab of the header's tab list), bits 18 and 19 bar axis (0 automatic, 1 horizontal only, 2 vertical preferred), bit 20 Back control that shows its title when nonempty and the chevron otherwise (header is 0 when the bar has no other item for it), bit 25 inline title field (bit 1 also set when read-only); results is the controlled direct child of the route, the tab list of a segment or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button or selected title segment, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title, bit 17 title segment (a tab of the header's tab list), bits 18 and 19 bar axis (0 automatic, 1 horizontal only, 2 vertical preferred), bit 20 Back control that shows its title when nonempty and the chevron otherwise (header is 0 when the bar has no other item for it), bit 25 inline title field (bit 1 also set when read-only), bits 26 and 27 initial window toolbar display (1 icons with labels, 2 icons, 3 labels); results is the controlled direct child of the route, the tab list of a segment or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -3613,6 +3616,9 @@
         ["matrix", "f32", {"repeat": 6}],
         ["pivot_x", "f32"],
         ["pivot_y", "f32"]
+      ],
+      "list_transition_fields": [
+        ["functions", "str"]
       ],
       "rows": "transforms",
       "exclusive_arena": "positions",
@@ -4551,8 +4557,12 @@
           "u32",
           [
             0,
-            3
+            7
           ]
+        ],
+        [
+          "start",
+          "u32"
         ],
         [
           "wire",
@@ -4565,7 +4575,8 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "bit 0 has_enter, bit 1 has_exit. Base64 EXKA carries keyframes in v1 and adds a timeline in v2."
+        "flags": "bit 0 has_enter, bit 1 has_exit, bit 2 has_start. Base64 EXKA carries keyframes in v1 and adds a timeline in v2.",
+        "start": "With has_start, when the enter animations start, in milliseconds that wrap at 2^32. The row keeps the clock of `performanceNow()`, and the host converts it to the clock of the device."
       }
     },
     {
@@ -5563,7 +5574,7 @@
       "key": ["node"],
       "fields": [
         ["node", "u32"],
-        ["flags", "u32", [0, 4095]],
+        ["flags", "u32", [0, 8191]],
         ["up", "u32", "The number of nodes above this one up to the element whose hover this is. 0 is the node itself."],
         ["ink_up", "u32", "The same for `ink`, which a text inherits."],
         ["opacity", "f32", [0.0, 1.0]],
@@ -5585,7 +5596,7 @@
         ["border_roles", "u32", "One byte for each side, the top one lowest."]
       ],
       "rules": {
-        "flags": "bit 0 has_opacity, bit 1 has_scale, bit 2 has_bg, bit 3 has_ink, bits 4 to 7 a border side (top, right, bottom, left) that takes its own colour, bits 8 to 11 one that follows the ink. Every value replaces the resting one"
+        "flags": "bit 0 has_opacity, bit 1 has_scale, bit 2 has_bg, bit 3 has_ink, bits 4 to 7 a border side (top, right, bottom, left) that takes its own colour, bits 8 to 11 one that follows the ink, bit 12 the tint of a picture, which follows it. Every value replaces the resting one"
       }
     },
     {
@@ -5762,9 +5773,15 @@
         ["scale_x", "f32", "finite_nonneg"],
         ["scale_y", "f32", "finite_nonneg"],
         ["bg_light", "u32"],
-        ["bg_dark", "u32"]
+        ["bg_dark", "u32"],
+        ["outline", "u32", [0, 3]],
+        ["outline_width", "f32", "finite_nonneg"],
+        ["outline_offset", "f32", "finite"],
+        ["outline_light", "u32"],
+        ["outline_dark", "u32"]
       ],
       "rules": {
+        "outline": "0 keeps the platform effect, 1 hides it, 2 draws the colour pair and 3 draws the control's tint.",
         "flags": "The opacity, scale and background bits of HoverFeedback for the element's own keyboard focus."
       }
     }
@@ -5851,6 +5868,8 @@
       "symbol_palette",
       "symbol_rendering",
       "symbol_scale",
+      "symbol_color_rendering_mode",
+      "symbol_variable_value_mode",
       "symbol_value",
       "symbol_variant",
       "tint_color"
@@ -7143,6 +7162,7 @@
     "animation_timeline": "keyframe_anim",
     "animation_range": "keyframe_anim",
     "animation": "keyframe_anim",
+    "animation_start_time": "keyframe_anim",
     "exit_animation": "keyframe_anim"
   },
   "appearance_sources": {

@@ -89,7 +89,7 @@ component Search:
         text "Search" role="heading" aria-level=1
 ```
 
-The screens of a stack share the `outlet`. Here the outermost element of each one has `position="absolute"` and `inset=0`, so it fills the box around the `outlet`. A screen without them starts where the screen below it started, and is as tall as its content.
+The screens of a stack share the `outlet`. Write `outlet` on its own. Put attributes such as `padding=20` on the box around it and place other content beside it. Here the outermost element of each one has `position="absolute"` and `inset=0`, so it fills the box around the `outlet`. A screen without them starts where the screen below it started, and is as tall as its content.
 
 The `column` around the `outlet` leaves room for the tab bar. On Android `Compose` opens in that column, with the tabs below it; `modal detents="large"` opens it as a sheet over them. In an app without tabs, put the `outlet` directly in `main` with `position="relative"` on `main`, as the example under [Grow a screen out of what was pressed](#grow-a-screen-out-of-what-was-pressed) does. `exact check` refuses a box between them (`lower-route-place`).
 
@@ -289,7 +289,7 @@ On macOS, the buttons stay separate if the row contains a link, a button with `c
 
 Inside a native `role="menu"`, use the same named row without `toolbarPlacement` to [make a submenu](interactions.md#open-a-submenu).
 
-The other hosts refuse `toolbarPlacement="menu"`. On Android, Linux and the web, use a button with a `popovertarget` that opens a menu. Windows refuses that menu too, so keep the buttons in the group without `toolbarPlacement` there.
+The other hosts refuse `toolbarPlacement="menu"`. On Android, Linux, Windows and the web, use a button with a `popovertarget` that opens a menu.
 
 On iOS, the buttons of a toolbar row at the end of the route become the platform's bottom toolbar. Put an `input type="search"` between them to choose where search goes:
 
@@ -322,11 +322,19 @@ component App:
 
 On iOS 26 and later, an iPhone shows search as a field or a button to fit the width. The other actions leave while a person searches and return on Cancel. On iPad, inside a tab and on earlier versions, the search field is in the navigation bar and the buttons stay at the bottom.
 
+To keep Search as a magnifying glass even when a field would fit, add `searchBarPlacement="button"` to the search input in the iOS entry. On iOS 26 and later, tapping the button opens the field. Rotating the phone keeps the search open. Cancel brings back the button, Filter and Add. Earlier versions use automatic placement. Omit the attribute on macOS, where the bottom row stays in the page and the window toolbar manages its own search field.
+
 The row must be the last child of the route's outer element, and the screen needs a navigation bar. Use one search field for each screen, here or in the `header`. The web, macOS and Android draw the row where you wrote it. Linux and Windows refuse `toolbarPlacement`.
 
 ### Put controls beside the search field
 
-On iOS and macOS, one control can stand with the search field and choose what it searches. Write it next to the `input`, with `toolbarPlacement="search"` and the field's `id` in `aria-controls`. A `select` becomes a row of scopes. On both platforms, [`select multiple`](controls.md#choose-several-values-on-the-web) puts a removable token in the field for each selected option. A `button` with `aria-pressed` turns one scope on and off, and shows its image if it has one.
+On iOS and macOS, a search field can have both scopes and removable tokens. Put the controls beside the `input` in a header or on the page. Give each one `toolbarPlacement="search"` and set its `aria-controls` to the field's `id`.
+
+A single `select` supplies the scopes. A [`select multiple`](controls.md#choose-several-values-on-the-web) puts a token in the field for each selected option. Use either select or both, in either order. Changing scope keeps the query, the insertion point and the tokens. Removing a token sends the remaining values to the multiple select's `change` action and leaves the scope alone.
+
+For a single on/off filter, use a `button` with `aria-pressed` in place of the selects. The button shows its image if it has one.
+
+This iOS example starts with a Due token. To use it on macOS, omit `toggle`, `searchScopeActivation` and the Done button and its action.
 
 ```contract
 routes nav:
@@ -335,13 +343,18 @@ routes nav:
 component App:
   state query = ""
   state scope = "book"
+  state due = true
   state pad = false
   action search(value: string):
     query = value
   action choose(value: string):
     scope = value
+  action filters(ids: string[]):
+    due = ids.length > 0
   action searching(event: ToggleEvent):
     pad = event.newState == "open"
+  action showDue:
+    due = true
   action done:
     close("words")
   view:
@@ -355,14 +368,18 @@ component App:
               select value=scope change=choose aria-controls="words" aria-label="Search in" toolbarPlacement="search" searchScopeActivation="text-entry":
                 option "This Book" value="book"
                 option "Library" value="library"
+              select multiple change=filters aria-controls="words" toolbarPlacement="search":
+                option "Due" value="due" selected=due
           text `${query} in ${scope}`
+          if !due:
+            button "Show due words" press=showDue
           if pad:
             button "Done" press=done
 ```
 
 To keep the title, Back and bar buttons visible while searching on iOS, write `hidesNavigationBar=false` on an `input type="search"` directly inside the `header`. This leaves the field where iOS puts it. A change during a search applies to the next search. Other hosts already keep the bar visible.
 
-`exact check` accepts the options in the following table only for a route’s header search on iOS.
+For a header search on iOS, you can also request `searchBarPlacement="button"`. The following options apply only to header search on iOS.
 
 | Write | Result |
 | --- | --- |
@@ -495,6 +512,15 @@ A screen under another one stays mounted and its values stay up to date. Nobody 
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
+In a standalone iOS app with a native navigation bar, set `navigationBack` on the root and put one [hosted web view](../../@main/modules/AUTHORING.md#show-a-hosted-page-on-ios) directly under the pushed route. While the view has a previous page, Back returns to that page before leaving the route. If two visible, interactive views offer history, Back goes to the route instead.
+
+The screen need not have the named control. If it does, the web view takes Back first only when both conditions hold.
+
+- The control is enabled and its action is only `nav = back(nav)`.
+- Neither the screen nor the control is in a sheet or an inspector.
+
+A Back control in an open inspector also takes precedence over a web view in the detail screen. An active `-exact-confirm-leave` on the screen takes precedence over its web view.
+
 On iOS the bar shows a chevron for that control. Write `navigationBackDisplay="text"` beside a pushed screen's `navigationKey`, or on the root for every pushed screen, to show the control's own title instead, such as Cancel in an editor. The edge swipe works as it does with the chevron: it goes back when the control's action is only `nav = back(nav)`, and is off when the action does more. `"automatic"` on a screen brings its chevron back. The other hosts refuse the word, so put it in an arm for iOS if the app has other targets.
 
 On iOS, adding `testId="detail-back"` to that control keeps the system Back button and its history menu. In an XCTest on iOS 17 or later, use `app.navigationBars.buttons["detail-back"]`. On iOS 16, find the system button with `app.navigationBars["detail-back"].buttons["BackButton"]`. If the control is disabled or has a nonblank `aria-label`, the bar shows a custom button with the identifier on the button itself.
@@ -515,9 +541,9 @@ On the web, Back and Forward put the page and each `scroll`, `list` or `overflow
 
 Within the same web document, Back and Forward also return focus to the control that had it, such as the link that opened the next page. If that control is gone, hidden or disabled, focus moves to the page's first heading. An action that goes back can focus another control instead with `focus` or `selectText`, as [Sheets](#sheets) shows.
 
-To link to a part of a page, give the part an `id`, as in `h2 "Install" id="install"`, and write `link "Install" href="/guide#install"`. On a standalone web page or an embedded app with document history, the link scrolls the window and any scroll box around the part, if the part is there when the page opens. For a part that appears later, such as with its data, read `fragment(top(nav))` in the view. The page then scrolls when the part appears, unless the reader clicks, types or scrolls first.
+To link to a part of a page, give the part an `id`, as in `h2 "Install" id="install"`, and write `link "Install" href="/guide#install"`. On a standalone web page or an embedded app with document history, the link scrolls the window and any scroll box around the part, if the part is there when the page opens. In an app with an `outlet`, one of its links must also name the part in full, as here. For a computed name, such as `` `/guide#${name}` ``, or a part that appears later, such as with its data, read `fragment(top(nav))` in the view. The page then scrolls when the part appears, unless the reader clicks, types or scrolls first.
 
-Back and Forward within the same document use the reader's saved position instead of the part. A reload does too, unless the app reads `fragment(top(nav))`: it then goes to the part again.
+Back and Forward within the same document use the reader's saved position instead of the part. A reload does too, unless the app reads `fragment(top(nav))`: it can then go to the part again.
 
 On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
 
@@ -591,6 +617,7 @@ A tab bar is native on iOS and on macOS, but each asks for different content:
 
 So the example has a native tab bar on iOS and a drawn row on the Mac. Without the images it is the other way around.
 
+- From iOS 26 the tab bar floats, and by default each page ends above it. For lists that show through under the bar, write `viewport-fit="cover"` on the root. Then also set `navigationScroll` on each `modal` page to the `id` of its `scroll`, or the sheet can open with its first lines under its header.
 - On iOS, a tab's icon can be [a photo at an `https://` address](../../@main/contract/reference/docs/recipes/tabs.md) in a [standalone app](platforms/ios.md#build-a-standalone-simulator-app), in `exact dev ios` and in a Simulator app that `exact build ios` stamps. For the last two, the app must not link the [module SDK](platforms/ios.md#build-the-app), as an app with its own native module does.
 - A photo leaves the bar as you wrote it in a stamped device app, and in an app with a canvas, a collection or a declared game world.
 - Text inside a box in a tab, such as `row: text "3"`, is its badge on iOS.
@@ -598,7 +625,7 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - `inert` on a tab, or on the `tablist`, keeps it in the bar and in the sidebar, but VoiceOver and the keyboard pass it. The screens in the tab stay.
 - `rel="search"` marks one tab as the search tab on iOS 18 and later. On the web, Linux and Windows, which draw the row as you wrote it, that tab looks and works like the others. On iOS, to let Cancel in the search field go back to the tab that the search was opened from, see [Return from a search tab](../../@main/contract/reference/docs/recipes/tabs.md#return-from-a-search-tab).
 - iOS 26 sets the search tab apart from the others. iOS 27 keeps it among them. Write `tabPlacement="separate"` on the tab to set it apart there too. Before iOS 26 there is no such look. The other hosts refuse the word, and so does a tab without `rel="search"`.
-- `appearance="none"` on the `tablist` keeps your own drawing on iOS.
+- `appearance="none"` on the `tablist` keeps your own drawing on iOS. There or on a `tab`, it also removes the line that Android draws under the selected tab, as a border of your own does.
 - iOS does not show a row between the pages and its tab bar, such as "No connection" or a player. The bar covers the row, and its space stays empty. Write `navigationTabAccessory=true` on the row, and iOS 26 and later show it in a capsule above the tabs. For an earlier iOS, put the row inside each page.
 - To adapt a player in a standalone UIKit app without Canvas, give the accessory row `id="player"` and declare `type Bars = { tabAccessoryEnvironment: string? }`. Inside the component, read `resource bars = exactGeometry("player") as shape Bars`. Keep Play in the row and hide secondary text when `(bars.tabAccessoryEnvironment ?? "regular") == "inline"`. UIKit reports `"regular"` when the accessory has its own row. Before iOS 26 or outside an active accessory, the value is `none`. To test both placements, override the accessory trait on the mounted UIKit strip. In the iOS 27 simulator probe, programmatic scrolling kept the strip regular at both text sizes. Explicit trait overrides changed the reading to inline and back while Play kept focus.
 - `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iOS 18 and later a person can turn the tab bar of a wide iPad window into one and back. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
@@ -611,6 +638,10 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 On macOS, `toolbarPlacement="sidebar-adaptable"` moves a tab bar whose tabs each have a symbol or bundled PNG out of the page and into the sidebar of the window, with their images, badges and order. The page gets the rest of the width. The arrow keys choose a tab. The button in the toolbar, **View > Show Sidebar** and Control-Command-S hide the sidebar and show it again. The main window and each [named window](windows.md#three-ways-to-open-one) remember the width of their sidebar and whether it was hidden. A page that hides the `tablist` hides the sidebar with it, and the button too.
 
 On a Mac, if any tab has an `https://` photo, the whole bar stays in the page.
+
+For a sidebar with your own controls, use [`aside toolbarPlacement="sidebar"`](../../@main/apps/custom-sidebar/app.contract). On macOS, Linux and Windows, the first visible such aside on an uncovered screen gets the pane. A visible native tab sidebar takes precedence. Other asides stay in the page. Use `appearance="none"` to keep an aside in the page everywhere. On the web and on hosts without a native sidebar, all asides stay in the page. On macOS and Linux they also stay there in an app with a collection or an account, and on Linux in one with a drawing, a game or signed updates. A Linux app needs [presenters with the `custom-sidebar` feature](platforms/linux.md#show-a-sidebar).
+
+The page gets the remaining space, but `exactViewport()` reports the full window width. If you show the aside at 700 points or wider, opening it in an 860-point window or dragging the divider leaves the reported width at 860. Narrowing the window below 700 hides the aside.
 
 On macOS and in a wide iPad window on iPadOS 18 or later, the sidebar can list links below the tabs, such as favorites. After the `tablist` with `toolbarPlacement="sidebar-adaptable"`, add one `column toolbarPlacement="sidebar"` in the same parent. Name each section with `aria-label`:
 
@@ -626,26 +657,26 @@ column toolbarPlacement="sidebar":
 - `sidebar-collapsed` starts the section closed on macOS and iPadOS 26.1 or later. Give each section a stable, unique `id` so a Mac window remembers whether you left it open.
 - On Mac, click the disclosure triangle or use Up and Down to reach the heading. Right opens it and Left closes it. From a link, Left moves to the heading. Hover over the heading to show its buttons, or press Return on the heading for the first action. Opening a sheet keeps the deck selected.
 - These rows appear only in the sidebar. Repeat important links in a page for an iPhone and for windows that show the tab bar.
-- The web, Android, Linux and Windows refuse `sidebar` and `sidebar-collapsed`. In a shared app, write the column under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
+- The web, Android, Linux and Windows refuse `sidebar` on the column and `sidebar-collapsed` on its sections. In a shared app, write the column under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
 
-On iPadOS 18 and later only, the same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
+On macOS and iPadOS 18 or later, the same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
 
 ```text
 column toolbarPlacement="sidebar":
   header:
     text "Profile"
-  section aria-label="Decks":
+  section id="decks" aria-label="Decks":
     for d in decks key=d.id:
       link d.name href=path("deck", d.id)
   footer:
     text "Last sync today"
   row role="toolbar" toolbarPlacement="bottom":
-    button "Account" press=account
+    button "Account" aria-keyshortcuts="Mod+J" press=account
 ```
 
 - The `header` shows above the tabs and the `footer` below the sections. Both scroll with the rows.
 - The toolbar stays at the bottom of the sidebar while the rows scroll. It needs both `role="toolbar"` and `toolbarPlacement="bottom"`.
-- All three show only while the sidebar of a wide iPad window is open. An iPhone never shows them. Repeat an important control, such as Account, in a page.
+- Hiding the sidebar removes its controls from the focus order. On Mac, Command-J still opens Account. On iPad the shortcut works only while the sidebar is visible. Repeat Account on the page for people using the top bar or an iPhone.
 
 The `tablist` itself can keep `sidebar-adaptable` on both iOS and macOS.
 
@@ -653,7 +684,7 @@ The web, Android, Linux and Windows refuse `sidebar-adaptable`, so an app for th
 
 A page can hide its own copy of these links while the sidebar shows the sections. Give an element in the tab's page an `id`, and read the bar from there:
 
-```text
+```contract
 type Bars = { tabBarPlacement: string?, isTabBarShowingSections: bool? }
 
 component Library:
@@ -697,7 +728,24 @@ routes nav:
     deck "/deck" Deck
 ```
 
-At `/`, a wide window shows the library and All Decks. On macOS the toolbar uses the All Decks header, with no Back button. A [wordmark](#what-a-header-becomes) stays centered over the detail and yields to the buttons when space runs short. A narrow window shows the library and its header first. Opening `/deck` replaces the default view. Back returns to `/` in one step. Opening `/all` explicitly gives All Decks its own visit even in a narrow window.
+At `/`, a wide window shows the library and All Decks. Put the [header](#what-a-header-becomes) first in the outer column of `Decks`. The [iPad example](../../@main/apple/tool/tests/navigation/panes/decks.contract) uses this header above a scrolling list.
+
+```text
+header:
+  button "Settings" press=settings
+  h2 "All Decks"
+  button "Add" press=add
+  input type="search" aria-label="Find decks" value=query input=search aria-controls="matches" searchResultsPlacement="detail"
+if query != "":
+  column id="matches":
+    text `Matches for ${query}` height=44
+```
+
+On iPad, the detail's navigation bar shows the title, buttons and search field without a Back button. Search results appear over the list in the same column. When you dismiss the Settings sheet, the list keeps its scroll position.
+
+On macOS the toolbar uses the All Decks header, with no Back button. The Mac toolbar keeps a [wordmark](#what-a-header-becomes) centered over the detail and gives the buttons priority when space runs short.
+
+A narrow window shows the library and its header first. Opening `/deck` replaces the default view. The deck stays open as the window narrows or widens. Back returns to `/` in one step. Opening `/all` explicitly gives All Decks its own visit even in a narrow window.
 
 The default leaves the URL and `top(nav)` at the library. In `Library`, mark the row for the current page using the split width and the route together.
 
@@ -711,7 +759,7 @@ Use an `outlet` and a direct child page without parameters, a guard, a presentat
 
 The component must work without route props, resources, mutations or values supplied by the list. Provide shared values from the app root. A guard on the split also protects its default. The default and an explicit visit have separate state.
 
-On the web and iPad the default shows its header and actions in the page. Windows refuses the empty pane. Android refuses the `splitCollapsed` call in this example.
+On the web the default shows its header and actions in the page. Windows refuses the empty pane. Android refuses the `splitCollapsed` call in this example.
 
 For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=Empty:` starts the list at 440 points. Drag its edge to give the list between 390 and 610 points. The article wraps to fit the remaining space. Opening another article keeps the chosen width. A smaller window can temporarily narrow the list.
 
@@ -757,11 +805,12 @@ On an iPad or a Mac, use `listStyle="sidebar"` for the destinations of a split. 
 routes nav:
   library "/" split Library width=240 minWidth=600 empty=NoDeck:
     deck "/deck/:name" Deck
+    cards "/deck/:name/cards" ?q: string = "" Cards
     compose "/compose" modal Compose
 
 component App:
   action follow(url: string):
-    nav = top(nav).name == "deck" && url.startsWith("/deck/") ? replace(nav, url) : go(nav, url)
+    nav = (top(nav).name == "deck" || top(nav).name == "cards") && url.startsWith("/deck/") ? replace(nav, url) : go(nav, url)
   view:
     main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
       outlet
@@ -775,8 +824,8 @@ component Library:
         section:
           header:
             text "Decks"
-          link "Birds" href="/deck/birds"
-          link "Trees" href="/deck/trees"
+          link "Birds" id="deck-birds" href="/deck/birds"
+          link "Trees" id="deck-trees" href="/deck/trees"
         section:
           button "New Deck" press=compose
 
@@ -786,7 +835,14 @@ component NoDeck:
 
 component Deck(name: string):
   view:
-    text name
+    column:
+      text name
+      link "Cards" href=path("cards", name, q="owl")
+
+component Cards(name: string, q: string):
+  view:
+    column navigationSource=`deck-${name}`:
+      text `Cards in ${name} matching ${q}`
 
 component Compose:
   action done:
@@ -796,14 +852,60 @@ component Compose:
 ```
 
 - Give the list an `id` and name it in `navigationScroll` on the split’s primary page. Keep the two names in sync if you compute them. The compiler refuses the style outside a split.
-- A row is selected when its `href` is the whole address of the first page in the next column. If two rows link there, or none does, no row is selected. A sheet or a page pushed by the detail leaves the selection and scroll position in place.
+- By default, the sidebar selects the one link whose `href` matches the whole address of the first page in the next column. Two matches or no matches leave the list unselected.
+- To keep Birds selected at `/deck/birds/cards?q=owl`, give the link a unique `id` and name it in `navigationSource` on the root of Cards. This works even when the app opens directly at that address. The link still opens `/deck/birds`. If the source is missing or isn't a local link in this list, the whole address decides.
+- A sheet or a page pushed by the detail leaves the selection and scroll position in place.
 - `follow` replaces the open deck. Without it, each row opens a page over the last one, and the row of the first page stays selected.
 - On macOS 26 or later, when the split fills the window, the system draws the sidebar behind the window controls and down to the bottom edge. Leave the primary page’s background clear. To use your own colour, set `background-color` on the `column` with `navigationScroll`. Give it `height="100%"` to fill the pane even with one row.
-- On a Mac, click a destination to give the list the keyboard. Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.
-- On a Mac the list can also be the middle column of a nested split. The rows have the medium size, whatever “Sidebar icon size” says in System Settings. Typing a name does not select a row.
+- On a Mac, click a destination to give the list the keyboard. Type the start of a title to open the first matching link and scroll it into view. For example, type `tre` to reach Trees past Travel. Section headings and counts do not take part. When a search field has focus, typing edits the search.
+- Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.
+- On a Mac the list can also be the middle column of a nested split. Rows, symbols and labels follow “Sidebar icon size” in System Settings. Changing the size keeps the selected row in view.
 - While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.
 - The sidebar appearance on iPad requires iOS 26 or later and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
 - The web, Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
+
+To suggest a colour for just the icon, put `-exact-symbol-color-rendering-mode="preferred"` on the symbol. With Multicolor selected on a Mac, the folders use their own colours. Choose a single accent in System Settings and both use it. The focused selection shows a white icon and an inactive sidebar dims its icons. On iPad the suggested colour applies directly. Omit the mode to keep a fixed colour.
+
+```text
+link href="/deck/birds":
+  image "symbol:sf/folder" aria-hidden=true color="-exact-system-orange" -exact-symbol-color-rendering-mode="preferred"
+  text "Birds"
+link href="/deck/trees":
+  image "symbol:sf/folder" aria-hidden=true color="-exact-system-green" -exact-symbol-color-rendering-mode="preferred"
+  text "Trees"
+```
+
+To draw attention to one count, import `use Count from "exact:content"` and put the count after the title in each link.
+
+```text
+link href="/due":
+  text "Due today"
+  Count(value=3, prominence="increased")
+link href="/archive":
+  text "Archived"
+  Count(value=128, prominence="decreased")
+```
+
+An increased count has a filled background. A decreased count uses plain secondary text, the usual look on iPad and Mac. Omit `prominence` for the platform default. Zero disappears. A narrow row shortens the title first. VoiceOver reads the title and number once unless the link supplies its own `aria-label`.
+
+If picking another row would throw away a draft, put `-exact-confirm-leave` on the root of the routed editor. On iOS, iPadOS and macOS the editor can keep the draft in its own state. For example, give the deck above a title field.
+
+```text
+component Deck(name: string):
+  state draft = ""
+  view:
+    column -exact-confirm-leave=(draft != ""):
+      text name
+      input bind=draft aria-label="Title" placeholder="Title"
+```
+
+With a draft in Birds, picking Trees leaves Birds selected and asks before replacing it. **Keep Editing** leaves the text and history alone. **Discard** opens Trees once. Back asks the same question when it would remove the editor. Resizing the window preserves the visit and asks nothing.
+
+Keep the navigation action simple. The router remembers the move and rolls back other writes in that action. A second selection cannot change the destination while the question is open. A forced reset, such as signing out, clears the request.
+
+On a Mac, Escape chooses **Keep Editing**. A [Mac workspace](platforms/macos.md) with a `saveButton` also offers **Save**. If the write fails, the window shows an error and keeps the editor open. Once the write succeeds and the unsaved indicator clears, the router checks `-exact-confirm-leave` again. If another field still has edits, the window asks again before leaving.
+
+See the [two-note editor](../../@main/apple/tool/tests/navigation/departure/app.contract). For an iOS app with a GPU world, a custom Canvas drawer or a collection session, keep the requested move in root state and apply it on **Discard**. Use the same approach on other platforms.
 
 ### Hide the list
 
@@ -841,6 +943,15 @@ Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. G
 
 ```text
 settings "/settings" modal detents="medium,large" Settings
+```
+
+On the web, declare a separate route for each sheet you want to stack. For example, push `"/note"` from Home, then `"/note/next"` from Note. Home and Note stay visible behind Next and keep their scroll positions. Only Next takes input. Back returns focus to Note.
+
+```text
+routes nav:
+  home "/" Home render=build:
+    note "/note" modal detents="large" Note render=build:
+      next "/note/next" modal detents="medium" Next render=build
 ```
 
 On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top, unless the bar is `clear` or `opaque`. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet's look depends on the iOS version:
@@ -922,6 +1033,18 @@ Three other route options change the presentation.
 - `fullscreen` covers the whole window. On Android it opens in the box that holds the `outlet`, as a modal route without `detents` does.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
 - `inspector` is a column at the trailing edge, beside the page it belongs to. macOS and iOS 26 or later show the column when that page is the second column of a `split` and the window has room. Everywhere else the route is a sheet, as with `modal`. Nest it under the route of that page.
+
+On iOS and macOS, set the inspector’s width separately from the sidebar’s.
+
+```text
+library "/" split Library width=220:
+  article "/read" Article:
+    details "/read/info" inspector Details width=320 minPane=260 maxPane=420 detents="large"
+```
+
+The inspector opens at 320 points. Drag its divider to choose a width between 260 and 420 points. Reopening the inspector keeps that choice. The sidebar stays at 220 points. When the inspector becomes a sheet, only its sheet settings apply, so this example opens at the large detent.
+
+Use `width` alone for a fixed column. Give `minPane` and `maxPane` together for a resizable column. The starting width defaults to 320 points and must fall within the range. Omit all three for the platform’s default, or when targeting a host that always shows a sheet.
 
 On iOS, put `-exact-defer-system-gestures="bottom"` on a full-screen drawing page to let a stroke start at the bottom edge. A repeated swipe can still go Home. The home indicator keeps its usual visibility. Dismissing the page restores the presenter's preference. To request several edges, separate their names with spaces, as in `"left bottom"`. Use physical edges (`top`, `right`, `bottom`, `left`) or `"none"` to clear an ancestor's request.
 

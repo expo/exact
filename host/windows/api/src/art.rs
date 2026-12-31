@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const MIB: usize = 1 << 20;
+#[cfg(feature = "video")]
+const VIDEO_LIMIT: usize = 64 * MIB;
 
 /// Encoded pictures by source, and compiled drawings by symbol name or by node.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -20,6 +22,9 @@ pub struct Art {
     pub documents: BTreeMap<u32, Vec<u8>>,
     /// The declared font files by source.
     pub fonts: BTreeMap<String, Vec<u8>>,
+    #[cfg(feature = "video")]
+    /// The one video the app names, read only at build time.
+    pub video: Vec<u8>,
 }
 
 /// The length of each part, in the order that the bytes follow the plan.
@@ -32,6 +37,14 @@ pub(crate) struct Index {
     documents: Vec<(u32, usize)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fonts: Vec<(String, usize)>,
+    #[cfg(feature = "video")]
+    #[serde(default, skip_serializing_if = "empty")]
+    video: usize,
+}
+
+#[cfg(feature = "video")]
+fn empty(length: &usize) -> bool {
+    *length == 0
 }
 
 fn lengths<K: Clone>(parts: &BTreeMap<K, Vec<u8>>) -> Vec<(K, usize)> {
@@ -48,6 +61,18 @@ fn split<K: Ord>(index: Vec<(K, usize)>, body: &mut &[u8]) -> Option<BTreeMap<K,
 }
 
 impl Art {
+    #[cfg(feature = "video")]
+    pub(crate) fn check_video(&self, runner: crate::Runner) -> Result<(), String> {
+        let valid = match runner {
+            crate::Runner::Video => (1..=VIDEO_LIMIT).contains(&self.video.len()),
+            _ => self.video.is_empty(),
+        };
+        if !valid {
+            return Err("The packaged video does not match the plan. Build the app again.".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn index(&self) -> Index {
         Index {
             pictures: lengths(&self.pictures),
@@ -55,6 +80,8 @@ impl Art {
             vectors: lengths(&self.vectors),
             documents: lengths(&self.documents),
             fonts: lengths(&self.fonts),
+            #[cfg(feature = "video")]
+            video: self.video.len(),
         }
     }
 
@@ -64,6 +91,8 @@ impl Art {
         for bytes in pictures.chain(drawings).chain(self.fonts.values()) {
             out.extend_from_slice(bytes);
         }
+        #[cfg(feature = "video")]
+        out.extend_from_slice(&self.video);
     }
 
     pub(crate) fn read(index: Index, mut body: &[u8]) -> Option<Self> {
@@ -73,12 +102,28 @@ impl Art {
             vectors: split(index.vectors, &mut body)?,
             documents: split(index.documents, &mut body)?,
             fonts: split(index.fonts, &mut body)?,
+            #[cfg(feature = "video")]
+            video: (body.len() == index.video && index.video <= VIDEO_LIMIT)
+                .then(|| body.to_vec())?,
         };
-        body.is_empty().then_some(art)
+        #[cfg(not(feature = "video"))]
+        if !body.is_empty() {
+            return None;
+        }
+        Some(art)
     }
 
     /// Read every file and compile every drawing the plan names, or say what is wrong and where.
     pub fn collect(root: &Path, plan: &Plan) -> Result<Self, Vec<Refusal>> {
+        Self::collect_with(root, plan, |_, _| false)
+    }
+
+    /// A program built with Rust providers can defer a format to their decoders.
+    pub fn collect_with(
+        root: &Path,
+        plan: &Plan,
+        mut provider: impl FnMut(&str, &[u8]) -> bool,
+    ) -> Result<Self, Vec<Refusal>> {
         let mut art = Self::default();
         let mut refusals = Vec::new();
         let mut left = 16 * MIB;
@@ -92,11 +137,11 @@ impl Art {
                 for source in exact_linux_api::packaged_sources(plan, domain) {
                     // The app writes the file at run time.
                     if source.starts_with("app:/data/")
-                        && (!plan.modules.is_empty() || exact_core_plan::has_app_sources(plan))
+                        && (crate::needs_modules(plan) || exact_core_plan::has_app_sources(plan))
                     {
                         continue;
                     }
-                    if let Err(message) = art.add(root, &source, &mut left) {
+                    if let Err(message) = art.add(root, &source, &mut left, &mut provider) {
                         refusals.push(Refusal {
                             message: format!("`{source}`: {message}"),
                             sites: vec![AdmissionSite::NodeBinding(NodesId(index as u32), id)],
@@ -105,27 +150,26 @@ impl Art {
                 }
             }
         }
-        // A picture also shown by an image has already met the display limits.
         #[cfg(feature = "modules")]
         {
             let mut remaining = 64 * MIB;
             for source in copy_sources(plan) {
-                if art.pictures.contains_key(source) {
-                    continue;
-                }
-                match picture_file(root, source, remaining) {
-                    Ok(Some(bytes)) => {
-                        if let Err(reason) = exact_linux_api::copied_raster(&bytes) {
-                            refusals.push(
-                                format!("`{source}`: writeImage failed with {reason}.").into(),
-                            );
-                        } else {
+                // A provider can display a format that writeImage cannot copy.
+                if !art.pictures.contains_key(source) {
+                    match picture_file(root, source, remaining) {
+                        Ok(Some(bytes)) => {
                             remaining -= bytes.len();
                             art.pictures.insert(source.into(), bytes);
                         }
+                        Ok(None) => continue,
+                        Err(message) => {
+                            refusals.push(format!("`{source}`: {message}").into());
+                            continue;
+                        }
                     }
-                    Ok(None) => {}
-                    Err(message) => refusals.push(format!("`{source}`: {message}").into()),
+                }
+                if let Err(reason) = exact_linux_api::copied_raster(&art.pictures[source]) {
+                    refusals.push(format!("`{source}`: writeImage failed with {reason}.").into());
                 }
             }
         }
@@ -177,6 +221,13 @@ impl Art {
             }
             Err(message) => refusals.push(message.into()),
         }
+        #[cfg(feature = "video")]
+        if let Ok(Some(path)) = crate::video_source(plan) {
+            match video(root, path) {
+                Ok(bytes) => art.video = bytes,
+                Err(message) => refusals.push(format!("`{path}`: {message}").into()),
+            }
+        }
         for face in &plan.faces {
             let source = plan.str(face.source);
             if !art.fonts.contains_key(source) {
@@ -194,7 +245,13 @@ impl Art {
         }
     }
 
-    fn add(&mut self, root: &Path, source: &str, left: &mut usize) -> Result<(), String> {
+    fn add(
+        &mut self,
+        root: &Path,
+        source: &str,
+        left: &mut usize,
+        provider: &mut impl FnMut(&str, &[u8]) -> bool,
+    ) -> Result<(), String> {
         if let Some(name) = source.strip_prefix("symbol:") {
             if !self.symbols.contains_key(name) {
                 self.symbols.insert(name.into(), symbol(name)?);
@@ -215,17 +272,26 @@ impl Art {
         }
         let bytes =
             picture_file(root, source, *left)?.ok_or("cannot read this picture: file not found")?;
-        exact_linux_api::still(&bytes, (0, 0))
-            .map_err(|e| format!("Windows cannot show this picture: {e}."))?;
+        if let Err(error) = exact_linux_api::still(&bytes, (0, 0)) {
+            if !provider(source, &bytes) {
+                return Err(format!("Windows cannot show this picture: {error}."));
+            }
+        }
         *left -= bytes.len();
         self.pictures.insert(source.into(), bytes);
         Ok(())
     }
 }
 
+#[cfg(any(feature = "modules", feature = "video"))]
+pub(crate) fn is_clipboard(plan: &Plan, module: &exact_plan::ModulesRow, names: &[&str]) -> bool {
+    use exact_core_plan::clipboard_identity::PACKAGE_ID;
+    plan.str(module.package).strip_prefix("local/") == Some(PACKAGE_ID)
+        && names.contains(&plan.str(module.declared))
+}
+
 #[cfg(feature = "modules")]
 fn copy_sources(plan: &Plan) -> std::collections::BTreeSet<&str> {
-    use exact_core_plan::clipboard_identity::{PACKAGE_ID, WRITE_IMAGE};
     use exact_plan::bytecode::stack::{Detail, Input, StackTypes};
     use exact_plan::Opcode;
     use std::collections::BTreeSet;
@@ -233,8 +299,11 @@ fn copy_sources(plan: &Plan) -> std::collections::BTreeSet<&str> {
         .modules
         .iter()
         .filter(|row| {
-            plan.str(row.package).strip_prefix("local/") == Some(PACKAGE_ID)
-                && plan.str(row.declared) == WRITE_IMAGE
+            is_clipboard(
+                plan,
+                row,
+                &[exact_core_plan::clipboard_identity::WRITE_IMAGE],
+            )
         })
         .map(|row| plan.sources[row.source.0 as usize].name.0 as u64)
         .collect();
@@ -313,6 +382,23 @@ fn picture_file(root: &Path, source: &str, remaining: usize) -> Result<Option<Ve
         );
     }
     Ok(Some(bytes))
+}
+
+#[cfg(feature = "video")]
+// Player keeps at most 64 MiB of media as a snapshot.
+fn video(root: &Path, path: &str) -> Result<Vec<u8>, String> {
+    let failed = |e| format!("cannot read this video: {e}");
+    let root = root.canonicalize().map_err(failed)?;
+    let file = root.join(path);
+    let real = file.canonicalize().map_err(failed)?;
+    if real != file || !real.starts_with(&root) {
+        return Err("Use the exact path of a video under assets/ without a link.".into());
+    }
+    let info = std::fs::metadata(&real).map_err(failed)?;
+    if !info.is_file() || !(1..=VIDEO_LIMIT as u64).contains(&info.len()) {
+        return Err("Use a nonempty MP4 of at most 64 MiB.".into());
+    }
+    std::fs::read(real).map_err(failed)
 }
 
 /// Resolve the path again when packing. A link can change after compilation.

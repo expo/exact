@@ -2,6 +2,8 @@
 //! origin products share the input calls. Only archives with native events publish dialogs.
 use super::{account_origin::Account, origin_product};
 
+pub const LIST_TRANSITION: &str = include_str!("../../../transform/ListTransition.swift");
+
 pub const DIRECT_INPUTS: &str = r#"
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool {
@@ -76,28 +78,35 @@ pub fn origin(
             origin_product::identifiers(header, swift);
         }
         *swift += r#"let queryAppScrollQuiet = exact_origin_view_scroll_quiet
-@inline(__always) func setAppScrollInteractive(_ session: UnsafeMutableRawPointer, _ active: Bool) {}
+let setAppScrollInteractive = exact_origin_view_scroll_interactive
 func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { nil }
 "#;
     }
-    if native {
-        header.push_str(
-            "bool exact_origin_view_native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\n\
-             bool exact_origin_view_native_decision(void *, ExactSceneNativeDecision *);\n",
-        );
+    if native && account.is_none() {
         emit_dialog_ack(header, swift, "exact_origin_view_");
-        swift.push_str("let exact_session_native_decision = exact_origin_view_native_decision\n");
-        swift.push_str(
-            r#"func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot) -> Bool {
-  var t = target
-  return Array(value.utf8).withUnsafeBufferPointer {
-    exact_origin_view_native(session, &t, kind, request, $0.baseAddress, $0.count)
-  } && exact_session_run(session)
-}
-"#,
-        );
     } else {
         swift.push_str(PLAIN_ACK);
+    }
+    if native {
+        let prefix = if account.is_some() {
+            "exact_account_view_"
+        } else {
+            "exact_origin_view_"
+        };
+        header.push_str(&format!(
+            "bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\n\
+             bool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"
+        ));
+        swift.push_str(&format!(
+            r#"let exact_session_native_decision = {prefix}native_decision
+func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot) -> Bool {{
+  var t = target
+  return Array(value.utf8).withUnsafeBufferPointer {{
+    {prefix}native(session, &t, kind, request, $0.baseAddress, $0.count)
+  }} && exact_session_run(session)
+}}
+"#,
+        ));
     }
     swift.push_str(
         r#"let postAppScrolled = exact_session_scrolled

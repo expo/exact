@@ -38,11 +38,15 @@ impl<T: LayoutTree> Asking<'_, T> {
         if !waits && self.state.deferred.part_written() {
             self.write_asked_by(records.iter().map(|rec| rec.parent));
         }
-        let shares = joins.is_some() || !waits && (self.state.any_standing || any_measured);
+        // The general solver has recorded what a box handed over asked, so a run here can be one of
+        // its own. No test shows it: without this some records name other runs, but no box and no
+        // cost of an edit changes.
+        let shares =
+            joins.is_some() || !waits && (self.state.any_standing || any_measured || hands_over);
         let shared = shares.then(|| {
             let own = joins.map(|joins| (serial, joins));
             let runs = base..self.state.pass_serial;
-            self.shared_runs(&records, runs, own, &measured)
+            self.shared_runs(&records, runs, own, &measured, hands_over)
         });
         let shared = (shared.as_ref()).map_or(Shared(base, &[], None), |(runs, joined)| {
             Shared(base, runs, Some(joined))
@@ -148,7 +152,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 if rec.intrinsic_sizes.is_some() && !self.tree.children(rec.child).is_empty() {
                     self.note_unrecorded_widths(rec.child);
                 }
-                if rec.ineligible {
+                if rec.ineligible && !rec.left_to_edit() {
                     gaps.push(rec.parent);
                 }
                 continue;
@@ -157,7 +161,9 @@ impl<T: LayoutTree> Asking<'_, T> {
             let parent_epoch = match last_parent {
                 Some((p, ep)) if p == rec.parent => ep,
                 _ => {
-                    let ep = self.tree.epoch(rec.parent);
+                    let resized = self.state.deferred.resized;
+                    let resized = resized.filter(|&(root, _)| root == rec.parent);
+                    let ep = resized.map_or_else(|| self.tree.epoch(rec.parent), |of| of.1);
                     last_parent = Some((rec.parent, ep));
                     ep
                 }
@@ -189,10 +195,13 @@ impl<T: LayoutTree> Asking<'_, T> {
                     orthogonal_flow: space.orthogonal_flow,
                     epoch: info.epoch,
                     // A row shrinks a box to the least width of its content, which the answer for
-                    // a box of `max-content` does not show.
+                    // a box of `max-content` or of a width of its own does not show.
                     ignore_preferred_inline_size: rec.parent_solver == Solver::Flex
                         && !rec.max_content_only
-                        && info.style.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent),
+                        && (info.style.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent)
+                            || rec.allows
+                                && !info.style.size[0].is_auto()
+                                && !info.style.size[0].is_intrinsic_keyword()),
                     max_content_only: rec.max_content_only,
                     ..IntrinsicInput::new(HeightKnown::First)
                 }
@@ -212,7 +221,8 @@ impl<T: LayoutTree> Asking<'_, T> {
                 let in_grid = rec.parent_solver == Solver::Grid;
                 space.ignore_own_size[1] |= is_leaf && !in_grid;
                 let space = arena.intern_space_for(&space, info.deps, info.hints);
-                if is_leaf && rec.content_height == ContentHeight::Asked {
+                // A text in lines has no children either, and can be laid out higher than its lines.
+                if is_leaf && !info.has_text && rec.content_height == ContentHeight::Asked {
                     return (space, Some(rec.fragment));
                 }
                 let kept = is_leaf || shared.2.is_some_and(|joined| !joined.is_empty());
@@ -246,7 +256,9 @@ impl<T: LayoutTree> Asking<'_, T> {
             }
             let ineligible = rec.ineligible || matches!(measured, Some((_, None)));
             if rec.ineligible {
-                gaps.push(rec.parent);
+                if !rec.left_to_edit() {
+                    gaps.push(rec.parent);
+                }
             } else if ineligible {
                 unmatched.push(rec.child);
             }
@@ -317,7 +329,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         // the turn, which `Unmatched` does not, and questions of a measuring frame rest on that.
         for node in unmatched {
             if let Some(obs) = self.state.caches.observation_mut(&node) {
-                if obs.missed == Missed::Asked {
+                if matches!(obs.missed, Missed::Asked | Missed::Later) {
                     obs.missed = Missed::Unmatched;
                 }
             }

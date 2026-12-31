@@ -296,7 +296,7 @@ fn when_publishes_just_the_selected_arm() {
 }
 
 #[test]
-fn appkit_windows_only_the_strip_with_a_drop_handler() {
+fn each_host_windows_the_strips_that_it_presents() {
     let source = r#"component App:
   state moved = ""
   action drop(item: string, before: string?):
@@ -312,8 +312,9 @@ fn appkit_windows_only_the_strip_with_a_drop_handler() {
 "#;
     let plan = contract::compile(source).unwrap();
     for (host, column, expected) in [
-        (Host::AppKit, Column::Mac, Some(1)),
-        (Host::UIKit, Column::Ios, None),
+        // GTK windows the strip without a drop handler.
+        (Host::Gtk, Column::Web, Some(1)),
+        (Host::Portable, Column::Web, Some(2)),
     ] {
         let gaps = exact_core_link::DYNAMIC
             .in_column(column)
@@ -322,6 +323,100 @@ fn appkit_windows_only_the_strip_with_a_drop_handler() {
             .missing;
         assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
         assert!(!gaps.contains_key("list.window-policy"));
+    }
+    for (source, expected) in [
+        (source.to_owned(), None),
+        (
+            source.replace("column:", r#"column direction="rtl":"#),
+            Some(1),
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        for (host, column) in [(Host::AppKit, Column::Mac), (Host::UIKit, Column::Ios)] {
+            let gaps = exact_core_link::DYNAMIC
+                .in_column(column)
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap()
+                .missing;
+            assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
+            if expected.is_none() {
+                assert!(!gaps.contains_key("list.window-policy"));
+            }
+        }
+    }
+    let windows = exact_core_plan::Links {
+        native: Some(
+            &const { exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(true) },
+        ),
+        ..exact_core_link::DYNAMIC
+    };
+    // A Windows window presents what GTK does.
+    let gaps = (windows.in_column(Column::Neutral))
+        .admit_on(Host::Portable, &plan, |_, _| {})
+        .unwrap()
+        .missing;
+    assert_eq!(gaps.get("list.window-axis"), Some(&1), "{gaps:?}");
+}
+
+#[test]
+fn a_host_that_does_not_mirror_a_strip_refuses_only_one_that_can_start_at_the_right() {
+    let windows = exact_core_plan::Links {
+        native: Some(
+            &const { exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(true) },
+        ),
+        ..exact_core_link::DYNAMIC
+    };
+    let app = |around: &str, own: &str, beside: &str, arabic: bool| {
+        let source = format!(
+            r#"component App:
+  state turned = false
+  action turn:
+    turned = !turned
+  view:
+    column width=390:
+      button "Turn" press=turn
+      text "Beside"{beside}
+      column{around}:
+        list virtualized=true height=72 display="flex" gap=8 estimated-item-width=90{own}:
+          for i in range(2000) key=i:
+            text `${{i}}` width=90
+"#
+        );
+        let dir = tempfile::tempdir().unwrap();
+        if arabic {
+            std::fs::create_dir(dir.path().join("strings")).unwrap();
+            for tag in ["en", "ar"] {
+                std::fs::write(dir.path().join(format!("strings/{tag}.json")), "{}").unwrap();
+            }
+        }
+        let path = dir.path().join("app.contract");
+        std::fs::write(&path, source).unwrap();
+        contract::compile_path(&path).unwrap()
+    };
+    let (ltr, rtl) = (r#" direction="ltr""#, r#" direction="rtl""#);
+    let turned = r#" direction=(turned ? "rtl" : "ltr")"#;
+    for (plan, mirrored) in [
+        (app("", "", "", false), false),
+        (app("", "", rtl, false), false),
+        (app(ltr, "", "", true), false),
+        (app(rtl, ltr, rtl, true), false),
+        (app("", "", "", true), true),
+        (app(rtl, "", "", false), true),
+        (app(ltr, rtl, "", false), true),
+        (app(turned, "", "", false), true),
+    ] {
+        for (links, column, host, mirrors) in [
+            (exact_core_link::DYNAMIC, Column::Web, Host::Gtk, false),
+            (exact_core_link::DYNAMIC, Column::Mac, Host::AppKit, false),
+            (exact_core_link::DYNAMIC, Column::Ios, Host::UIKit, false),
+            (windows, Column::Neutral, Host::Portable, true),
+        ] {
+            let missing = (links.in_column(column).admit_on(host, &plan, |_, _| {}))
+                .unwrap()
+                .missing;
+            let refused = missing.contains_key("list.window-axis");
+            assert_eq!(refused, mirrored && !mirrors, "{column:?} {missing:?}");
+        }
     }
 }
 
@@ -349,7 +444,12 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
     let gaps = admit(&contract::compile(&horizontal).unwrap())
         .unwrap()
         .missing;
-    assert_eq!(gaps.get("list.window-axis"), Some(&1), "{gaps:?}");
+    let places = matches!(
+        Host::CURRENT,
+        Host::UIKit | Host::AppKit | Host::AndroidHybrid
+    );
+    let refusals = (!places).then_some(1);
+    assert_eq!(gaps.get("list.window-axis").copied(), refusals, "{gaps:?}");
     assert!(!gaps.contains_key("list.window-policy"));
     let refused = |plan: &Plan| {
         let missing = admit(&Plan::decode(&plan.encode()).unwrap())
@@ -358,10 +458,6 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
         assert_eq!(missing.get("list.window-policy"), Some(&1), "{missing:?}");
     };
     let end = contract::compile(&source.replace(start, r#"scroll-start="end""#)).unwrap();
-    let places = matches!(
-        Host::CURRENT,
-        Host::UIKit | Host::AppKit | Host::AndroidHybrid
-    );
     assert_eq!(exact_core_link::emit(&end).is_ok(), places);
     assert_eq!(
         exact_core_link::emit_module_development(&end, false, false).is_ok(),
@@ -369,6 +465,21 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
     );
     if !places {
         refused(&end);
+    }
+    // A desktop display keeps the scroll offset, so it can open a list at its end.
+    let windows = exact_core_plan::Links {
+        native: Some(
+            &const { exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(true) },
+        ),
+        ..exact_core_link::DYNAMIC
+    };
+    for (links, host) in [
+        (exact_core_link::DYNAMIC, Host::Gtk),
+        (windows, Host::Portable),
+    ] {
+        let admission = links.in_column(Column::Neutral);
+        let missing = admission.admit_on(host, &end, |_, _| {}).unwrap().missing;
+        assert!(!missing.contains_key("list.window-policy"), "{missing:?}");
     }
     refused(&contract::compile(&source.replace(start, r#"scroll-restoration="manual""#)).unwrap());
     let pinned = contract::compile(&source.replace(start, "keep-mounted=[79]")).unwrap();

@@ -90,7 +90,10 @@ Both the complete and sparse companions resolve each repeated declaration and it
 
 The companion maps each node number to an `Arc<TerminalNodeMeta>`.
 Repeated occurrences of a declaration share their metadata only when all
-its fields agree. A height owner takes a private copy before its flag changes.
+its fields agree. If the last occurrence differs, compare the fresh metadata
+with that of the same node number in the previous companion. Share only
+on equality because the host can recycle numbers. A height owner takes a
+private copy before its flag changes.
 Check sharing, unequal opacity and height ownership with
 `repeated_display_labels_share_equal_metadata_only` and
 `only_the_height_owner_detaches_from_shared_metadata`.
@@ -110,6 +113,8 @@ An editable field paints and moves by grapheme cluster. In a textarea, unhandled
 
 The terminal dispatches key presses and repeats. Kitty keyboard flag replies and key releases leave focus unchanged (`kitty_replies_and_releases_do_not_move_focus`).
 
+The plan fixes which actions can pass a key to a parent. Display and authored-test sessions reuse that set until the plan changes. Each key still follows the live focus and its ancestors up to the open dialog. `key_delivery_matches_a_fresh_scan_after_edits` compares the order of delivery with a fresh scan after row edits, a refused turn and a reload that keeps state.
+
 After any bound arguments, a `keydown` action receives the full chord, such as `Control+Space`. Build a `KeyboardEvent` only if the resolved action takes it. Its `key` holds the key without modifiers, including a literal space for `Space`. The modifier flags come from the chord. A chord carries no physical code, repeat flag or composition state, so these fields are empty or false (`a_terminal_key_supplies_the_keyboard_event_an_action_declares`).
 
 In the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/#functional-key-definitions), keypad Enter, arrows, Page Up, Page Down, Home, End and Delete act like their main keyboard equivalents. Keypad digits and signs type their text, because some terminals report them in `CSI u` too. The host recognizes both encodings of F1, F2 and F4 and uses `CSI 13 ~` for F3. It ignores unsupported private-use key codes in `CSI u` and preserves private-use text in xterm `modifyOtherKeys` sequences.
@@ -118,7 +123,7 @@ The kitty modifiers super, hyper and meta, and xterm's Meta, all become `Meta` i
 
 Without the kitty protocol, ESC prefixes one key with Alt. This includes DEL (`Alt+Backspace`), C0 keys such as `Control+Alt+a`, space, punctuation and UTF-8 characters split across reads. The next key keeps its own modifiers. ESC before `P`, `X`, `^` or `_` also means Alt because the host requests no DCS, SOS, PM or APC replies. CSI, OSC and SS3 keep their protocol meanings. A late OSC 11 reply ends at BEL or ESC followed by a backslash, without sending a key. Check with `cargo test -p exact-terminal --lib keys::tests`.
 
-A chord in `aria-keyshortcuts` matches a key with the same modifiers in any order and the same key without case (`exact_stdlib::shortcut::same_chord`, which `contract/analyze` shares). Without the kitty protocol, Alt with a capital letter counts as Alt+Shift, and Control+Shift with a letter arrives as Control alone. A focused text field keeps every key except Escape and chords with Control or Meta. Check with `cargo test -p exact-terminal --test regressions shortcuts_match`.
+A chord in `aria-keyshortcuts` matches a key with the same modifiers in any order and the same key without case (`exact_stdlib::shortcut::same_chord`, which `contract/analyze` shares). Without the kitty protocol, Alt with a capital letter counts as Alt+Shift, and Control+Shift with a letter arrives as Control alone. A focused text field keeps every key except Escape and chords with Control or Meta. When a field loses the focus, typed keys press nothing until the person pauses (LLP 1282.000 D1). Check with `cargo test -p exact-terminal --test regressions shortcuts_match`.
 
 For [SGR mouse reports](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Mouse-Tracking), the decoder removes the Shift, Meta and Control bits before reading the button code. Codes 64 and 65 scroll up and down. The terminal ignores horizontal wheel codes 66 and 67 so a sideways swipe cannot press the control under the pointer. Only button 1 presses: the middle and right buttons, and buttons 8 to 11 (code plus 128), are ignored too. Check with `cargo test -p exact-terminal --lib -- a_sideways_wheel only_the_first_mouse_button`.
 

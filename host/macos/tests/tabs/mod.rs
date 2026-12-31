@@ -111,6 +111,64 @@ fn each_window_finds_its_sidebar_as_it_was() {
 }
 
 #[test]
+#[ignore = "drives a custom aside projected into the native Mac sidebar in AppKit"]
+fn a_custom_aside_lives_in_the_native_sidebar_of_the_window() {
+    let ws = workspace_root();
+    let out = ws.join("target/macos-custom-sidebar-window");
+    let demo = ws.join("apps/custom-sidebar");
+    let app = tempfile::tempdir().unwrap();
+    fs::copy(demo.join("app.json"), app.path().join("app.json")).unwrap();
+    let source = fs::read_to_string(demo.join("app.contract")).unwrap();
+    let source = source
+        .replace("component CustomSidebarDemo:", "type Size = { width: number }\ncomponent CustomSidebarDemo:\n  resource size = exactViewport() as shape Size")
+        .replace("pressed = pressed", "pressed = pressed + 1")
+        .replace(
+            "      aside ",
+            r#"      column position="absolute" width=size.width height=1 testId="window-width"
+      button press=noop testId="advance":
+        text "Next"
+      aside toolbarPlacement="sidebar" display=(pressed == 3 ? "flex" : "none") width=180:
+        button press=noop testId="other":
+          text "Other"
+      aside "#,
+        )
+        .replace(
+            r#"display="flex""#,
+            r#"display=(pressed == 1 ? "none" : "flex")"#,
+        )
+        .replace(
+            "  view:\n    row width=\"100%\" height=\"100%\" viewport-fit=\"cover\":\n",
+            r#"  action pick:
+    search = "picked"
+  view:
+    row width="100%" height="100%" viewport-fit="cover":
+      column id="options" popover="auto" role="menu":
+        button "Pick" press=pick popovertarget="options" popovertargetaction="hide"
+"#,
+        )
+        .replace(
+            r#"testId="nav-Library""#,
+            r#"contextPopover="options" testId="nav-Library""#,
+        );
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    let home = exercise_window(
+        app.path(),
+        &out,
+        "CustomSidebar",
+        concat!(
+            include_str!("SidebarChecks.swift"),
+            include_str!("CustomSidebarWindow.swift")
+        ),
+        true,
+    );
+    fs::copy(
+        home.path().join("custom-sidebar.png"),
+        out.join("custom-sidebar.png"),
+    )
+    .unwrap();
+}
+
+#[test]
 #[ignore = "drives section disclosure and actions in an AppKit window"]
 fn sidebar_sections_follow_the_deck() {
     let home = exercise_window(
@@ -124,4 +182,30 @@ fn sidebar_sections_follow_the_deck() {
         true,
     );
     run_window(&home, "Sections", Some("again"));
+}
+
+#[test]
+#[ignore = "builds the deck sidebar in an offscreen AppKit window"]
+fn sidebar_content_scrolls_above_account() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Decks","id":"org.exact.decks"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("decks.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-sidebar-content"),
+        "Decks",
+        concat!(
+            include_str!("SidebarChecks.swift"),
+            include_str!("SidebarContent.swift")
+        ),
+        false,
+    );
 }

@@ -426,17 +426,20 @@ impl Body {
     }
 }
 
+pub(crate) type Memo = HashMap<(u32, usize), Checked<Expr>>;
+
 #[derive(Default)]
 struct Lowering {
     used: BTreeMap<usize, usize>,
     // Cache pure values and refusals. A refusal stops the enclosing body,
     // so there are no stages to replay. Depth keeps the expansion limit.
-    memo: HashMap<(u32, usize), Checked<Expr>>,
+    memo: Memo,
     live: bool,
+    called_function: bool,
 }
 
 pub(crate) fn lower(plan: &Plan, code: Code) -> Checked<Body> {
-    lower_at(plan, code, None, 0, &mut Lowering::default())
+    root(plan, code, None, false)
 }
 
 /// The witness lowers all derives without arguments. Reuse pure values and
@@ -459,16 +462,31 @@ pub(crate) fn text(plan: &Plan, code: Code) -> Checked<Option<String>> {
 }
 
 pub(crate) fn parameters(plan: &Plan, code: Code, args: &[Expr]) -> Checked<Body> {
-    lower_at(plan, code, Some(args), 0, &mut Lowering::default())
+    root(plan, code, Some(args), false)
 }
 
 /// Lower for the script of a page without a router, which also prints the calls in `live_call`.
 pub(crate) fn live(plan: &Plan, code: Code, args: Option<&[Expr]>) -> Checked<Body> {
+    root(plan, code, args, plan.router.is_none())
+}
+
+fn root(plan: &Plan, code: Code, args: Option<&[Expr]>, live: bool) -> Checked<Body> {
     let mut ctx = Lowering {
-        live: plan.router.is_none(),
+        live,
         ..Lowering::default()
     };
-    lower_at(plan, code, args, 0, &mut ctx)
+    if args.is_some() {
+        return lower_at(plan, code, args, 0, &mut ctx);
+    }
+    // A live script accepts extra calls. Keep those expressions out of ordinary labels.
+    let cache = &plan.facts.scalar_derives[usize::from(live)];
+    ctx.memo = cache.take();
+    let result = lower_at(plan, code, None, 0, &mut ctx);
+    // A function can select helpers for the script that asks for it.
+    if !ctx.called_function {
+        cache.set(ctx.memo);
+    }
+    result
 }
 
 fn scalar_slot(plan: &Plan, id: u32) -> bool {
@@ -541,6 +559,7 @@ pub(crate) fn extended(plan: &Plan, code: Code) -> bool {
 
 fn known_refusal(plan: &Plan, i: &Instruction, live: bool) -> Option<String> {
     match i.op {
+        Opcode::CallActionProp if plan.direct_call(i).is_some() => None,
         Opcode::Number if !i.number.is_finite() => Some("nonfinite literal".into()),
         Opcode::LoadSlot | Opcode::StoreSlot if !scalar_slot(plan, i.args[0] as u32) => {
             Some("non-scalar or persisted active state".into())
@@ -731,8 +750,10 @@ fn lower_at(
     let mut shares = false;
     let routed = plan.router.is_some();
     let checked = args.is_some() && !routed;
+    // Arguments that were constants in an expanded call become known here.
+    let specialize = args.is_some() && depth > 0 && plan.is_action_body(code);
     let mut skip_to = 0;
-    let mut skip_none = Vec::new();
+    let mut skip_other = Vec::new();
     while let Some(step) = ops.next() {
         let i = &step.map_err(|e| format!("{e:?}"))?;
         shares |= matches!(i.op, Opcode::LoadDerive | Opcode::LoadLocal);
@@ -782,6 +803,9 @@ fn lower_at(
                     frame.stack.push(Rc::new(value.clone()?));
                     continue;
                 }
+                if plan.component_prop(id).is_some() {
+                    return Err("component prop derive is dynamic".into());
+                }
                 let derive = &plan.derives[id as usize];
                 let body =
                     lower_at(plan, derive.body, args, depth + 1, ctx).inspect_err(|why| {
@@ -816,7 +840,7 @@ fn lower_at(
             // A fixed option selects one arm at publication, even in a changing label.
             Opcode::JumpIfNone => {
                 match frame.stack.last().map(Rc::as_ref) {
-                    Some(Expr::Option(Some(_))) => skip_none.push(id as usize),
+                    Some(Expr::Option(Some(_))) => skip_other.push(id as usize),
                     Some(Expr::Option(None)) => skip_to = id as usize,
                     _ => return Err("changing option needs the script with turns".into()),
                 }
@@ -836,6 +860,16 @@ fn lower_at(
             }
             Opcode::JumpIfFalse => {
                 let test = pop(&mut frame.stack)?;
+                if specialize {
+                    if let Expr::Bool(take) = test.as_ref() {
+                        if *take {
+                            skip_other.push(id as usize);
+                        } else {
+                            skip_to = id as usize;
+                        }
+                        continue;
+                    }
+                }
                 choices.push(Choice {
                     test,
                     other: id as usize,
@@ -851,11 +885,11 @@ fn lower_at(
                 continue;
             }
             Opcode::Jump => {
-                if skip_none
+                if skip_other
                     .last()
                     .is_some_and(|pc| next.is_some_and(|i| i.pc == *pc))
                 {
-                    skip_none.pop();
+                    skip_other.pop();
                     skip_to = id as usize;
                     continue;
                 }
@@ -873,6 +907,7 @@ fn lower_at(
                 continue;
             }
             Opcode::CallFn => {
+                ctx.called_function = true;
                 let row = plan.functions.get(id as usize).ok_or("function index")?;
                 let args = operands(&mut frame.stack, usize::from(row.arity))?;
                 Expr::ArithmeticFn(expr::arithmetic_fn(plan, row)?, args)
@@ -888,6 +923,30 @@ fn lower_at(
                 }
             }
             Opcode::List => Expr::List(operands(&mut frame.stack, id as usize)?),
+            // Keep straight-line scalar handlers on the small writer. Each body
+            // numbers its staged writes from zero, in the caller's name space.
+            Opcode::CallActionProp => {
+                reject_if(
+                    !choices.is_empty() || !joins.is_empty(),
+                    "conditional action call",
+                )?;
+                let params = operands(&mut frame.stack, i.args[1] as usize)?
+                    .into_iter()
+                    .map(|v| (*v).clone())
+                    .collect::<Vec<_>>();
+                let target = plan.action(exact_plan::ActionsId(id));
+                let mut body = lower_at(plan, target.body, Some(&params), depth + 1, ctx)?;
+                for stage in &mut body.staging {
+                    if let Stage::Write(index) = stage {
+                        *index += writes.len();
+                    }
+                }
+                writes.extend(body.writes);
+                frame.checks.extend(body.checks);
+                frame.staging.extend(body.staging);
+                shares = true;
+                continue;
+            }
             Opcode::StoreSlot => {
                 if !choices.is_empty() || !joins.is_empty() {
                     return Err("StoreSlot lowering (write inside a conditional arm)".into());
@@ -909,6 +968,23 @@ fn lower_at(
             op => {
                 let arity = expr::primitive_arity(op).ok_or_else(|| format!("{op:?} lowering"))?;
                 let args = operands(&mut frame.stack, arity)?;
+                if specialize {
+                    let values = args
+                        .iter()
+                        .map(|a| a.known_value())
+                        .collect::<Option<Vec<_>>>();
+                    if let Some(value) = values
+                        .and_then(|v| {
+                            expr::fold_values(plan, &v, |asm| {
+                                asm.simple(op);
+                            })
+                        })
+                        .and_then(Expr::from_value)
+                    {
+                        frame.stack.push(Rc::new(value));
+                        continue;
+                    }
+                }
                 let unbounded = op == Opcode::Concat
                     && args[0]
                         .text_bound(None)
@@ -935,10 +1011,10 @@ fn lower_at(
         }
         frame.stack.push(Rc::new(value));
     }
-    reject_if(!skip_none.is_empty(), "unclosed fixed option")?;
+    reject_if(!skip_other.is_empty(), "unclosed fixed branch")?;
     let value = match (&frame.stack[..], &choices[..], &joins[..]) {
         ([v], [], []) => (**v).clone(),
-        ([], [], []) if !writes.is_empty() => Expr::Unit,
+        ([], [], []) if specialize || !writes.is_empty() => Expr::Unit,
         _ => return Err("one expression result required".into()),
     };
     let body = Body {

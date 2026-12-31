@@ -355,7 +355,28 @@ device.register_shaders(&bundle)?;
 ```
 
 Name a module with `CreateBakedShaderModule`, because the device compiles no
-WGSL. It draws into textures and reads RGBA8 back. It has no window yet.
+WGSL. It draws into textures and reads RGBA8 back. On Android a native host
+can present an `Rgba8Unorm` render attachment to one window. Keep the
+`ANativeWindow` alive until detach. On the thread that opened the device,
+submit a frame ending in `PresentTarget::Surface { surface, texture }`:
+
+```rust
+let surface = exact_gpu_device::SurfaceId(7);
+// SAFETY: the host holds this window exclusively through detach.
+unsafe { device.attach_android_surface(surface, window)? };
+device.submit(exact_gpu_device::SubmissionId(1), &frame);
+device.detach_android_surface(surface)?;
+```
+
+Attach the replacement window to the same device to reuse its textures.
+Presentation scales the picture to fill the window. If either dimension is
+zero, the device reports `Presentation::PresentSkipped` and queues no buffer.
+A failed swap reports both a fault and a skipped presentation. For a frame
+with multiple presents, the last one determines the presentation reply.
+Detaching the active window releases it even if binding the pbuffer fails.
+The Android [window test](gles/src/ffi/window_tests.rs) reads both windows through
+`AImageReader`. The app builder still requires Vulkan.
+
 [LLP 1225.000 D5](../llp/1225.000-unified-shader-bundle-contract-and-gpu-verification-repair.rfc.md)
 lists what it refuses. Its tests need Mesa's EGL and OpenGL ES libraries:
 

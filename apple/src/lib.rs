@@ -28,7 +28,7 @@ use exact_engine_api::*;
 use exact_engine_selected::Interim;
 #[cfg(not(exact_core_no_std))]
 use exact_loader::Exchange;
-use exact_loader::{faults::Faults, Loaded};
+use exact_loader::{Loaded, faults::Faults};
 use exact_scene::{Array, Header, Metrics, Revision, Target};
 #[cfg(not(exact_core_no_std))]
 mod running;
@@ -282,6 +282,25 @@ pub fn validate_live_clock_sample(sample: f64) -> Result<f64, &'static str> {
         .ok_or("live clock returned a non-finite timestamp; supply finite monotonic milliseconds")
 }
 
+/// Send engine refusals to the development host's log.
+pub fn log_limits(_engine: &mut impl Engine) {
+    // The host's next call after a refused reply comes here. `exact dev macos` shows stderr.
+    #[cfg(all(target_os = "macos", any(exact_names_issuers, exact_core_development)))]
+    while let Some(why) = _engine.next_limit() {
+        eprintln!("exact-macos refusal: {why}");
+    }
+    // `exact dev ios` shows this log.
+    #[cfg(exact_ios_development)]
+    while let Some(why) = _engine.next_limit() {
+        unsafe extern "C" {
+            fn syslog(priority: i32, format: *const std::ffi::c_char, ...);
+        }
+        let line = std::ffi::CString::new(format!("Exact refused: {why}")).unwrap();
+        // SAFETY: Both strings end in a zero byte and outlive the call.
+        unsafe { syslog(4, c"%s".as_ptr(), line.as_ptr()) };
+    }
+}
+
 impl<E: Engine> SessionState<E> {
     #[doc(hidden)]
     pub fn prepared<const OPEN: bool>(engine: E) -> Result<Self, String> {
@@ -424,20 +443,8 @@ impl<E: Engine> SessionState<E> {
 
     /// Borrow the session engine exclusively for one platform turn.
     pub fn engine(&mut self) -> Result<&mut SessionLoader<E>, String> {
-        // The host's next call after a refused reply comes here. `exact dev macos` shows stderr.
-        #[cfg(all(target_os = "macos", any(exact_names_issuers, exact_core_development)))]
-        while let Some(why) = self.engine.as_mut().and_then(|e| e.engine.next_limit()) {
-            eprintln!("exact-macos refusal: {why}");
-        }
-        // `exact dev ios` shows this log.
-        #[cfg(exact_ios_development)]
-        while let Some(why) = self.engine.as_mut().and_then(|e| e.engine.next_limit()) {
-            unsafe extern "C" {
-                fn syslog(priority: i32, format: *const std::ffi::c_char, ...);
-            }
-            let line = std::ffi::CString::new(format!("Exact refused: {why}")).unwrap();
-            // SAFETY: Both strings end in a zero byte and outlive the call.
-            unsafe { syslog(4, c"%s".as_ptr(), line.as_ptr()) };
+        if let Some(loaded) = self.engine.as_mut() {
+            log_limits(&mut loaded.engine);
         }
         self.engine.as_mut().ok_or_else(|| {
             if self.error.is_empty() {
@@ -449,7 +456,6 @@ impl<E: Engine> SessionState<E> {
     }
 
     #[cfg(any(
-        test,
         exact_mac_store,
         exact_live_queries,
         exact_app_library,
@@ -773,7 +779,7 @@ pub unsafe extern "C" fn exact_session_orientationlock(
 #[cfg(any(exact_event_streams, feature = "event-streams", test))]
 pub mod streams;
 #[cfg(any(exact_event_streams, feature = "event-streams", test))]
-pub use streams::{exact_session_stream_input, exact_session_take_streams, StreamEmit};
+pub use streams::{StreamEmit, exact_session_stream_input, exact_session_take_streams};
 #[cfg(any(exact_sounds, not(exact_core_product)))]
 #[path = "sounds.rs"]
 pub mod sounds;
@@ -854,6 +860,8 @@ macro_rules! session_entries {
             /// width for infinity. NaN before the session shows content.
             #[cfg(not(exact_apple_canvas))]
             exact_session_measure(width: f32) -> f32 => "measure", measure(width);
+            /// The reading of the lent clock where the session reads zero.
+            exact_session_clock_origin() -> f64 => "clock_origin", uptime_at_zero();
             /// The posted turn is separate from the control's action.
             exact_session_run() -> bool => "run", run();
             /// Call before the first development drive.
@@ -909,6 +917,57 @@ session_entries!(
     Session,
     any(not(feature = "captured-archive"), exact_apple_canvas)
 );
+
+/// # Safety
+/// The calling window owns the live session.
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_departure(raw: *mut c_void) -> u64 {
+    let session = &*raw.cast::<SessionState<CoreEngine>>();
+    session
+        .engine
+        .as_ref()
+        .and_then(|s| s.engine.departure_ticket())
+        .unwrap_or(0)
+}
+
+/// # Safety
+/// The calling window owns the live session exclusively.
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_answer_departure(
+    raw: *mut c_void,
+    ticket: u64,
+    discard: bool,
+    #[cfg(exact_host_appkit)] saved: bool,
+) -> bool {
+    #[cfg(not(exact_host_appkit))]
+    let saved = false;
+    let answer = departure_answer(discard, saved);
+    let session = &mut *raw.cast::<SessionState<CoreEngine>>();
+    let settle = session.settler();
+    let result = session.engine().and_then(|s| {
+        let verdict = s.engine.answer_departure(ticket, answer);
+        if verdict == Verdict::Dropped {
+            return Ok(());
+        }
+        settle(s);
+        match verdict {
+            Verdict::Accepted => Ok(()),
+            other => Err(s.engine.turn_error(other)),
+        }
+    });
+    session.record(result)
+}
+
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+pub fn departure_answer(discard: bool, saved: bool) -> DepartureAnswer {
+    match (discard, saved) {
+        (true, false) => DepartureAnswer::Discard,
+        (false, true) => DepartureAnswer::Saved,
+        _ => DepartureAnswer::KeepEditing,
+    }
+}
 
 #[cfg(test)]
 mod snapshot_tests;
@@ -978,6 +1037,7 @@ input_constructors!(exact_session_create, false);
 #[cfg(any(not(exact_core_product), exact_core_dynamic))]
 #[path = "../inset_readers.rs"]
 pub mod inset_readers;
+mod list_entries;
 #[cfg(all(
     any(exact_host_appkit, target_os = "ios", test),
     not(exact_core_no_std)
@@ -1034,6 +1094,7 @@ use canvas as exact_engine_selected;
 pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
     #[cfg(any(
         all(test, not(exact_core_product)),
+        exact_bundled_plan,
         all(exact_host_appkit, exact_core_product, not(exact_core_no_std))
     ))]
     {
@@ -1133,9 +1194,12 @@ pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -
 /// # Safety
 /// `cells` holds `count` records and `out` has space for `capacity` indices.
 /// Returns 0 and writes nothing when there are no cells or the order does not fit.
-#[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_mac_key_groups)))]
+#[cfg(any(
+    all(target_os = "ios", any(not(exact_core_product), exact_control_focus)),
+    all(exact_host_appkit, any(not(exact_core_product), exact_mac_key_groups))
+))]
 #[no_mangle]
-pub unsafe extern "C" fn exact_mac_recovery_order(
+pub unsafe extern "C" fn exact_apple_recovery_order(
     cells: *const exact_core_engine::recovery::FocusCell,
     count: usize,
     focused: usize,
@@ -1200,7 +1264,7 @@ pub unsafe extern "C" fn exact_mac_window_page(
 pub use exact_core_engine::RowPairConfig;
 #[cfg(all(exact_native, not(exact_core_no_std)))]
 #[doc(hidden)]
-pub use exact_core_engine::{ends_held_state, GONE};
+pub use exact_core_engine::{GONE, ends_held_state};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub use exact_core_engine::{
@@ -1270,11 +1334,11 @@ pub unsafe extern "C" fn exact_session_image_sizes(
 }
 
 #[cfg(not(exact_core_no_std))]
-pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
-#[cfg(exact_native)]
-pub use exact_core_plan::lists::{ACROSS as LIST_STRIP, SECTION_REORDER};
+pub use exact_core_engine::{DEFAULT_VIEWPORT, Lifecycle, LifecyclePublisher};
 #[cfg(exact_host_appkit)]
 pub use exact_core_plan::ListRows;
+#[cfg(exact_native)]
+pub use exact_core_plan::lists::{ACROSS as LIST_STRIP, SECTION_REORDER};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod captured_session;
@@ -1315,14 +1379,44 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
     emit: Option<ExactReorderRowEmit>,
 );
 
-#[cfg(all(target_vendor = "apple", any(exact_app_secrets, exact_live_queries)))]
+#[cfg(any(
+    feature = "actor-sockets",
+    all(feature = "data-actor", any(exact_app_socket, test))
+))]
+#[path = "mac_calls/sockets.rs"]
+pub mod actor_sockets;
+#[cfg(all(
+    target_vendor = "apple",
+    any(exact_app_secrets, exact_live_queries, exact_app_library_secrets)
+))]
 pub mod app_bundle;
 #[cfg(feature = "gestures")]
 pub mod gestures;
+#[cfg(any(
+    all(feature = "ibex-carrier", any(exact_app_http, test)),
+    all(exact_app_library, exact_app_http)
+))]
+mod http_cookies;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
 #[cfg(exact_app_secrets)]
 pub mod kept_secrets;
+#[cfg(all(exact_app_library, exact_app_http))]
+mod library_http;
+#[cfg(any(
+    test,
+    all(
+        exact_app_library,
+        any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        )
+    )
+))]
+pub mod library_services;
 #[cfg(any(
     exact_mac_store,
     exact_live_queries,
@@ -1336,13 +1430,8 @@ mod share_handler;
 pub mod tier2_text;
 #[cfg(exact_update_script)]
 pub mod update_script;
-#[cfg(any(
-    all(feature = "ibex-carrier", any(exact_app_http, test)),
-    all(exact_app_library, exact_app_http)
-))]
+#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 mod url_session;
-#[cfg(any(test, all(exact_live_queries, target_os = "watchos")))]
-mod watch_queries;
 
 macro_rules! selected_session {
     ($engine:ty) => {

@@ -155,15 +155,13 @@ pub fn page_address(text: &str) -> Option<String> {
 pub struct Web {
     /// The words of `sandbox` that it knows beside `allow-scripts`.
     pub allows: &'static [&'static str],
-    /// It tells the app where a page goes, with the events of `FRAME_EVENTS` after `load`. It also
-    /// tells a link that the person presses from one of a script, so a document with scripts can
-    /// have `navigate`.
+    /// It tells the app where a page goes, with the events of `FRAME_EVENTS` after `load`.
     pub moves: bool,
 }
 
 /// Keys are one-based declaration numbers. Computed sources may
 /// supply HTML data at runtime but never add files to this catalogue.
-/// A host that delivers `message` also runs the scripts of a document.
+/// A document with scripts needs a message or link handler.
 /// Web pages are not in the catalogue.
 pub fn documents(
     plan: &Plan,
@@ -252,35 +250,27 @@ pub fn documents(
             }
             continue;
         }
-        let passive = navigates
-            .then_some(Navigate)
-            .or(loses.then_some(Navigateerror));
-        if let Some(event) = passive.filter(|_| events.contains(&Message) && !moves) {
-            if sandbox != Some("") || messages || closes {
-                let name = event.name();
-                return Err(refuse(&format!(
-                    r#"supports `{name}=` only on passive documents. Use sandbox="" without `message=` or `close=`. For scripts, remove `{name}=` and use sandbox="allow-scripts" with `message=`"#
-                )));
-            }
+        if loses && (sandbox != Some("") || messages || closes) {
+            return Err(refuse(
+                r#"supports `navigateerror=` only on passive documents. Use sandbox="" without `message=` or `close=`, or remove `navigateerror=`"#,
+            ));
+        }
+        if host == "macOS" && closes && !messages {
+            return Err(refuse(
+                r#"needs `message=` with sandbox="allow-scripts" for `close=`. Add the message handler or remove `close=`"#,
+            ));
         }
         match sandbox {
             Some("") if !messages && !closes => {}
-            Some("allow-scripts") if messages || navigates && moves => {}
+            Some("allow-scripts") if messages || navigates => {}
             _ if !events.contains(&Message) => {
-                let scripts = sandbox.is_some_and(|s| {
-                    s.split_ascii_whitespace()
-                        .any(|word| word == "allow-scripts")
-                });
-                return Err(refuse(if scripts {
-                    r#"needs sandbox="" because it runs no scripts. Remove allow-scripts"#
-                } else {
-                    r#"needs sandbox="" for a document without scripts"#
-                }));
+                return Err(refuse(
+                    r#"needs sandbox="" for a passive document, or sandbox="allow-scripts" with `navigate=` to report pressed links"#,
+                ));
             }
             _ => {
-                let or = if moves { " or `navigate=`" } else { "" };
-                return Err(format!(
-                    r#"{host} iframe needs sandbox="" for a passive document, or sandbox="allow-scripts" with a message handler{or} for a local interactive document."#
+                return Err(refuse(
+                    r#"needs sandbox="" for a passive document, or sandbox="allow-scripts" with a message handler or `navigate=` for a local interactive document"#,
                 ));
             }
         }
@@ -486,7 +476,7 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
     let veto = frame_veto(plan, node).ok_or_else(|| {
         refuse("must decide before `navigate=` runs. Move `preventDefault()` before any branch or remove it")
     })?;
-    if veto && (page.sandbox != Some("") || partition.is_some() || origins.is_some()) {
+    if veto && (page.sandbox.is_none() || partition.is_some() || origins.is_some()) {
         return Err(refuse(VETO));
     }
     let names = node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Partition));
@@ -572,7 +562,7 @@ const FETCH: &str =
 
 const FITS: &str = r#"takes its height only from a document of the app. Give a web page a `height` and remove `frame-sizing="content-height"`"#;
 
-const VETO: &str = r#"takes `preventDefault()` only on a data:text/html page with sandbox="". Use that source and sandbox or remove `preventDefault()`"#;
+const VETO: &str = r#"takes `preventDefault()` only on a data:text/html page with sandbox="" or sandbox="allow-scripts". Use an inline document or remove `preventDefault()`"#;
 
 const FOLLOWS: &str =
     "follows a link after `navigate=` runs. Remove `preventDefault()` from its action";

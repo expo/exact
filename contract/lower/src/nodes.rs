@@ -129,12 +129,22 @@ impl Lowerer<'_> {
         let (mut button_context, mut separated, mut acting, mut shadow_part) =
             (None, None, None, None);
         let (mut sheet, mut unmarked) = (Vec::new(), None);
+        let mut grouped_heading = false;
         if attrs
             .iter()
             .any(|a| a.name.starts_with(grouped::MARK) || a.name.starts_with('$'))
         {
-            if tag == "strong" && attrs.iter().any(|a| a.name == grouped::HEADING) {
-                t.fixed_styles = &[];
+            grouped_heading = attrs.iter().any(|a| a.name == grouped::HEADING);
+            if grouped_heading {
+                // The section supplies the font even when the title is a heading.
+                match tag.as_str() {
+                    "strong" => t.fixed_styles = &[],
+                    "text" => {
+                        t.fixed_props =
+                            &[(exact_kernel_style::PropId::AccessibilityRole, "heading")]
+                    }
+                    _ => {}
+                }
             }
             button_context = grouped::button_context(attrs);
             separated = grouped::row_separator(attrs);
@@ -377,6 +387,12 @@ impl Lowerer<'_> {
         let control_size =
             self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;
         let expanded = &*expanded;
+        if matches!(self.cx.shortcut_platform, Some("ios" | "macos")) {
+            if let Some(dir) = expanded.iter().rev().find(|a| a.name == "direction") {
+                self.shortcut_direction =
+                    Some(std::rc::Rc::new((dir.value.clone(), scope.clone())));
+            }
+        }
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
             if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {
                 if self.has_form_controls(children) {
@@ -411,6 +427,7 @@ impl Lowerer<'_> {
         let expanded = composed.as_deref().unwrap_or(expanded);
         self.check_required_row(n, attrs, expanded, placed_row, native_button)?;
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
+        decorations::check_target(tag, expanded, !in_text && !in_svg && children.is_empty())?;
         svg::check_authored_names(tag, in_svg, expanded)?;
         let lengths = svg::coerce_lengths(tag, in_svg, expanded);
         let expanded = lengths.as_deref().unwrap_or(expanded);
@@ -724,12 +741,12 @@ impl Lowerer<'_> {
             .any(|a| contract_syntax::state::state_of(&a.name).is_some());
         checks::check_state_parts(run, has_state_part, expanded, &named.rows)?;
         self.list_actions.instance = *instance;
-        let disabled = if tag == "button" && !self.list_actions.actions.is_empty() {
-            self.list_disabled(expanded)
+        let list_button = if tag == "button" && !self.list_actions.actions.is_empty() {
+            self.list_button_attrs(expanded)
         } else {
             None
         };
-        let expanded = disabled.as_deref().unwrap_or(expanded);
+        let expanded = list_button.as_deref().unwrap_or(expanded);
         let states = if has_state_part {
             let mut implied: Vec<(&str, Expr)> = t
                 .fixed_styles
@@ -766,12 +783,22 @@ impl Lowerer<'_> {
         let mut bindings: Vec<BindingsRow> =
             Vec::with_capacity(t.fixed_styles.len() + t.fixed_props.len() + expanded.len());
         let mut handlers: Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)> = Vec::new();
-        if let Some(&action) = self.list_actions.captures.get(&(*span, *instance)) {
-            handlers.push((EventKind::Contextmenu, action, vec![]));
-            // A menu command is disabled while no row is selected.
-            let menu = expanded.iter().find(|a| a.name == "contextPopover");
-            if let Some(menu) = menu.filter(|_| !expanded.iter().any(|a| a.name == "delete")) {
-                bindings.push(self.selection_binding(menu, expanded, scope, locals)?);
+        if let Some((action, origin)) = self.list_actions.captures.get_mut(&(*span, *instance)) {
+            *origin = arm;
+            handlers.push((EventKind::Contextmenu, *action, vec![]));
+        }
+        // Return and menu commands are available only with a selection.
+        if tag == "list" && !expanded.iter().any(|a| a.name == "delete") {
+            let menu = self.list_actions.captures.contains_key(&(*span, *instance));
+
+            if let Some(reader) = expanded.iter().find(|a| {
+                (menu && a.name == "contextPopover")
+                    || (a.name == "press"
+                        && self
+                            .handler_target(a)
+                            .is_ok_and(|(_, _, _, tys)| Ty::list_action(tys)))
+            }) {
+                bindings.push(self.selection_binding(reader, expanded, scope, locals)?);
             }
         }
         let mut surface: Option<exact_plan::SurfacesId> = None;
@@ -881,7 +908,9 @@ impl Lowerer<'_> {
             locals,
             &mut bindings,
         );
-        self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        if !grouped_heading {
+            self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        }
         // UIKit presents the options inside the field. Keep their control out of the flow.
         if self.cx.ios_target && kind == Some("select multiple") {
             use exact_kernel_style::StyleId;
@@ -1164,7 +1193,15 @@ impl Lowerer<'_> {
                 &self.components,
             )?;
         }
-        self.record_text_style(tag, native_font, expanded, *span, *instance);
+        self.record_text_style(
+            tag,
+            native_font,
+            t.fixed_props
+                .contains(&(exact_kernel_style::PropId::AccessibilityRole, "heading")),
+            expanded,
+            *span,
+            *instance,
+        );
         // Before the node is made: a refusal leaves no node behind.
         let looks = states.as_ref().map_or(&[][..], |s| s.looks.as_slice());
         let class = class_label.as_deref().map(|label| (label, &class_spans));

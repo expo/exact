@@ -315,3 +315,81 @@ fn seeded_declined_sample_validation_is_refused() {
 fn counted_pipeline_without_its_builder_is_refused() {
     frames(4, false, 6);
 }
+
+/// Three counted records whose vertices the pass picks by record.
+struct Picked {
+    batch: Option<(Batch, [PipelineId; 2])>,
+    own: bool,
+}
+impl Producer for Picked {
+    fn register(&mut self, r: &mut Registrar<'_>) {
+        r.name("picked seam");
+        r.look::<Ring>();
+        r.shader(SHADER);
+        let layout = [VertexFormat::Float32x2];
+        let geometry = r.geometry(&layout, quad(0.125), None);
+        let plain = Pipeline::new(Role::Color, "plain", &layout).fragment("colour");
+        let plain = r.scene_pipeline(plain);
+        let counted = [Blend::Opaque, Blend::Multiply].map(|blend| {
+            let desc = Pipeline::new(Role::Color, "counted", &[]).fragment("colour");
+            r.scene_pipeline(desc.procedural().blend(blend))
+        });
+        let mut batch = Batch::new(plain, geometry);
+        if self.own {
+            batch = batch.counted(counted[0], 6);
+        }
+        self.batch = Some((batch, counted));
+    }
+    fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
+        for (owner, _) in changes.of::<Ring>().filter(|(_, ring)| ring.is_some()) {
+            for part in 0..3 {
+                out.set(
+                    owner,
+                    part,
+                    Draw::new(part.into()).words([part, 0]).count(2),
+                );
+            }
+        }
+    }
+    fn draw(&self, _: Role, pass: &mut Pass<'_>) {
+        let (batch, counted) = self.batch.clone().unwrap();
+        pass.draw_counted_by(batch, |r| {
+            (counted[r.words[0] as usize % 2], 3 + r.words[0])
+        });
+    }
+    fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+}
+
+fn picked(own: bool) -> Frame {
+    let mut sim = stage(1);
+    direct(&mut sim, 0, |a| a.lit = 1);
+    let mut view = view(64, 64);
+    let mut r = Renderer::new(Capabilities::default(), 1, 1);
+    r.add(Picked { batch: None, own });
+    advance(&mut r, &mut sim, &mut [&mut view], 0);
+    r.frame_scheduled(&sim, &view, 1.0, target(0, 1), &SCHEDULE)
+}
+
+#[test]
+fn each_counted_record_draws_with_the_pipeline_picked_for_it() {
+    let frame = picked(false);
+    Host::new(&[[64, 64]]).submit(&frame).unwrap();
+    let mut bound = None;
+    let mut draws = Vec::new();
+    for command in &frame.commands {
+        match command {
+            Command::SetPipeline(pipeline) => bound = Some(*pipeline),
+            Command::Draw(v, i) => draws.push((v.end, i.start, bound.unwrap())),
+            _ => {}
+        }
+    }
+    let spans: Vec<_> = draws.iter().map(|d| (d.0, d.1)).collect();
+    assert_eq!(spans, [(6, 0), (8, 1), (10, 2)]);
+    assert!(draws[0].2 != draws[1].2 && draws[0].2 == draws[2].2);
+}
+
+#[test]
+#[should_panic(expected = "counted")]
+fn a_batch_with_a_counted_pipeline_of_its_own_is_refused() {
+    picked(true);
+}

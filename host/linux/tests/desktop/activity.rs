@@ -76,6 +76,19 @@ fn seeded_activity_refuses_push_and_unsupported_sends_before_linking() {
         load(staging.path()).is_err(),
         "the companion cannot display that image"
     );
+    copy(
+        "activities.contract",
+        "  view:\n    view slot=\"lockScreen\":\n      column gap=8:",
+        "  inject:\n    snapshot_viewport: Turn\n  view:\n    view slot=\"lockScreen\":\n      column gap=8:\n        text `${snapshot_viewport.orientationAngle}`",
+    );
+    let placement = std::fs::read_to_string(staging.path().join("activities.contract")).unwrap();
+    let placement = format!("type Turn = {{ orientationAngle: number }}\n{placement}");
+    std::fs::write(staging.path().join("activities.contract"), placement).unwrap();
+    let refused = load(staging.path()).err().unwrap();
+    assert!(
+        refused.contains("does not hear how the display is turned"),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -664,6 +677,24 @@ fn seeded_activity_queries_finish_independently_of_a_pending_draw() {
     ));
 }
 
+#[test]
+fn seeded_activity_app_sends_a_mutation_to_its_data_crate() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    combined(root);
+    let entry = root.join("app.contract");
+    let source = std::fs::read_to_string(&entry).unwrap().replace(
+        "  action changeStation:\n",
+        "  mutation kept as shape bool\n  action changeStation:\n    send kept = keep(n)\n",
+    );
+    std::fs::write(&entry, source).unwrap();
+    let plan = compile_plan(root).unwrap();
+    assert!(plan.sources.iter().any(|s| plan.str(s.name) == "keep"));
+    api::activity::compile_for(root, &plan, false, Some("schedule")).unwrap();
+    // Without the crate nothing answers the send.
+    assert!(api::activity::compile(root, &plan, false).is_err());
+}
+
 fn timetable(root: &Path) {
     let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/caltrain");
     std::fs::copy(
@@ -950,11 +981,15 @@ fn seeded_activity_drawing_requires_every_service_before_launch() {
         r#"setScheme("dark", "light")"#,
         "deliveryActivate()",
         "reload(\"preview\")",
-        "send reply = unsupported(1)",
     ] {
         let blocked = compile(&page.replace("reload()", change));
         assert!(bundled(&blocked).is_err());
     }
+    // The data crate answers a send that is no activity.
+    bundled(&compile(
+        &page.replace("reload()", "send reply = answered(1)"),
+    ))
+    .unwrap();
     let malformed = compile(&source.replace("token: string?", "token: number"));
     assert!(prepare(&malformed, &roster).is_err());
     let plan = compile(&source);

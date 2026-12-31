@@ -2,7 +2,7 @@
 //! Lantern Field's file and 150 ms for a generated scene of 10,000 entities, each
 //! a lantern prefab instance. Run with `--release -- --ignored --nocapture`.
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 

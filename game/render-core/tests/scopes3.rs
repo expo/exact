@@ -58,7 +58,11 @@ impl Producer for Shared {
         r.look::<Link>();
         r.passes(&[self.pass]);
         r.payload(4);
-        let g = r.geometry(&[VertexFormat::Float32x2], quad(1.0), None);
+        if self.kind == 3 {
+            r.texture(1, [1, 1], vec![0; 4]);
+        }
+        let indices = (self.kind == 4).then(|| vec![0, 1, 2]);
+        let g = r.geometry(&[VertexFormat::Float32x2], quad(1.0), indices);
         let p = r.pipeline(
             Pipeline::new(Role::Color, "vertex", &[VertexFormat::Float32x2]).fragment("fragment"),
         );
@@ -76,6 +80,8 @@ impl Producer for Shared {
                 match self.kind {
                     0 => out.update_payload(p, &n.to_le_bytes()),
                     1 => out.pose(poses, 0, &at(*n as f32, 0.0)),
+                    3 => out.replace_texture(1, n.to_le_bytes().to_vec()),
+                    4 => out.replace_mesh(self.geometry.unwrap().1, quad(*n as f32), vec![2, 1, 0]),
                     _ => out.vertices(
                         self.geometry.unwrap().1,
                         0,
@@ -236,7 +242,7 @@ fn private_overlay_payloads_wake_only_their_view_in_both_directions() {
 }
 #[test]
 fn shared_payload_pose_and_geometry_wake_their_referencing_views() {
-    for kind in 0..3 {
+    for kind in 0..5 {
         for world in [false, true] {
             wakes(None, Some(kind), world).unwrap();
         }

@@ -33,7 +33,11 @@ struct WidgetContent: View {
 
   /// These families are one target: a tap anywhere opens their only link.
   private var small: Bool {
-    ![.systemMedium, .systemLarge, .systemExtraLarge].contains(family)
+    #if os(watchOS)
+      true
+    #else
+      ![.systemMedium, .systemLarge, .systemExtraLarge].contains(family)
+    #endif
   }
 
   @ViewBuilder private func content(_ size: CGSize) -> some View {
@@ -83,6 +87,8 @@ extension DynamicTypeSize {
   var body: CGFloat {
     #if os(macOS)
       NSFont.preferredFont(forTextStyle: .body).pointSize
+    #elseif os(watchOS)
+      UIFont.preferredFont(forTextStyle: .body).pointSize
     #else
       let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(self))
       return UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize

@@ -1,13 +1,39 @@
 //! Publish once per app and open a fresh private desktop for each case.
 use super::*;
-use crate::test_driver::TestResult;
+use crate::test_driver::{expect, TestResult};
 use contract_syntax::{Step, TapForm};
+use std::collections::BTreeMap;
 use test_files::Case;
 use web_test::{Problem, Unpublished};
 
+/// A crop in the window's own pixels, of which a logical pixel can have several.
+pub struct Shot {
+    pub width: usize,
+    /// Three bytes for each pixel, in rows from the top.
+    pub rgb: Vec<u8>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum WindowsInput<'a> {
+    Tap,
+    Type(&'a str, bool),
+    Key {
+        code: u16,
+        phase: Option<&'a str>,
+        duration: Option<f64>,
+    },
+    Drag(&'a Step),
+}
+
 pub trait WindowsTestHost {
-    fn tap(&mut self, id: &str) -> Result<(), Problem>;
-    fn expect_text(&mut self, id: &str, value: &str) -> Result<(), Problem>;
+    fn input(&mut self, id: &str, input: WindowsInput<'_>) -> Result<(), Problem>;
+    fn expect(
+        &mut self,
+        id: &str,
+        check: &dyn Fn(&str, bool, bool) -> Option<String>,
+    ) -> Result<(), Problem>;
+    /// `rect` has the left, top, width and height in logical pixels of the element.
+    fn screenshot(&mut self, id: &str, rect: [u32; 4]) -> Result<Shot, Problem>;
 }
 
 pub type Start = Box<dyn Fn() -> Result<Box<dyn WindowsTestHost>, String>>;
@@ -18,8 +44,101 @@ pub fn windows_test(request: &Request, publish: Publish) -> Outcome {
 }
 
 enum Action<'a> {
-    Tap(&'a str),
-    Text(&'a str, &'a str),
+    Input(&'a str, WindowsInput<'a>),
+    Check(&'a str, &'a Step),
+    Screenshot(&'a str, [u32; 4], &'a str, Option<u8>),
+}
+
+impl<'a> Action<'a> {
+    /// Whether later steps can run after this one finds a mismatch.
+    fn is_independent(&self) -> bool {
+        matches!(self, Self::Check(..) | Self::Screenshot(.., Some(_)))
+    }
+
+    fn execute(
+        self,
+        window: &mut dyn WindowsTestHost,
+        inputs: &mut Vec<String>,
+        screenshots: &mut BTreeMap<&'a str, Shot>,
+    ) -> Result<(), Problem> {
+        match self {
+            Self::Input(id, input) => {
+                let verb = match input {
+                    WindowsInput::Tap => "tap",
+                    WindowsInput::Type(..) => "type",
+                    WindowsInput::Key { .. } => "key",
+                    WindowsInput::Drag(_) => "drag",
+                };
+                window.input(id, input)?;
+                inputs.push(format!("{verb} {id}"));
+                Ok(())
+            }
+            Self::Check(id, step) => window.expect(id, &|text, focused, disabled| match step {
+                Step::ExpectText { value, .. } => (text != value)
+                    .then(|| format!("Expected text {id:?} to be {value:?}, got {text:?}.")),
+                Step::ExpectFocused { .. } => expect::focused(id, Ok(focused)),
+                Step::ExpectDisabled { .. } => expect::disabled(step, Some(disabled)),
+                _ => unreachable!("only admitted checks"),
+            }),
+            Self::Screenshot(id, rect, name, within) => {
+                let shot = window.screenshot(id, rect)?;
+                let Some(tolerance) = within else {
+                    screenshots.insert(name, shot);
+                    return Ok(());
+                };
+                let Some(saved) = screenshots
+                    .get(name)
+                    .filter(|s| (s.width, s.rgb.len()) == (shot.width, shot.rgb.len()))
+                else {
+                    return Err(Problem::Incomplete(format!(
+                        "The window's scale changed after screenshot {name:?}."
+                    )));
+                };
+                let why = expect::screenshot(
+                    (id, name, tolerance),
+                    (&saved.rgb, &shot.rgb),
+                    (shot.width, 3),
+                    (rect[2], rect[3]),
+                );
+                why.map_or(Ok(()), |why| Err(Problem::Failed(why)))
+            }
+        }
+    }
+}
+
+/// Virtual keys for the DOM names in the browser driver.
+fn virtual_key(key: &str) -> Option<u16> {
+    Some(match key {
+        "Backspace" => 8,
+        "Tab" => 9,
+        "Enter" => 13,
+        "Shift" => 16,
+        "Control" => 17,
+        "Alt" => 18,
+        "Escape" => 27,
+        "PageUp" => 33,
+        "PageDown" => 34,
+        "End" => 35,
+        "Home" => 36,
+        "ArrowLeft" => 37,
+        "ArrowUp" => 38,
+        "ArrowRight" => 39,
+        "ArrowDown" => 40,
+        "Insert" => 45,
+        "Delete" => 46,
+        "Meta" => 91,
+        " " => 32,
+        _ if key.len() == 1 && key.as_bytes()[0].is_ascii_alphanumeric() => {
+            u16::from(key.as_bytes()[0].to_ascii_uppercase())
+        }
+        _ => {
+            let n = key.strip_prefix('F')?.parse::<u16>().ok()?;
+            if !(1..=12).contains(&n) || key != format!("F{n}") {
+                return None;
+            }
+            111 + n
+        }
+    })
 }
 
 fn admit(
@@ -31,34 +150,96 @@ fn admit(
             format!("requires a host from {}", test.hosts.join(", ")),
         ));
     }
-    test.steps
-        .iter()
-        .map(|step| match step {
-            Step::Tap {
+    test.steps.iter().map(action).collect()
+}
+
+fn action(step: &Step) -> Result<Action<'_>, (contract_syntax::Span, String)> {
+    match step {
+        Step::Tap {
+            target,
+            form: TapForm::Press,
+            modifiers,
+            ..
+        } if modifiers.is_empty() => Ok(Action::Input(target, WindowsInput::Tap)),
+        Step::Type {
+            target,
+            text,
+            append,
+            ..
+        } => Ok(Action::Input(target, WindowsInput::Type(text, *append))),
+        Step::Key {
+            target,
+            key,
+            phase,
+            duration,
+            ..
+        } => {
+            let Some(code) = virtual_key(key) else {
+                let why = format!("Unknown key {key:?}. Use a key name such as `Enter` or type text without `key`.");
+                return Err((step.span(), why));
+            };
+            if duration.is_some_and(|ms| ms > 20_000.) {
+                return Err((
+                    step.span(),
+                    "Hold a key for at most 20000 milliseconds.".into(),
+                ));
+            }
+            Ok(Action::Input(
                 target,
-                form: TapForm::Press,
-                modifiers,
-                ..
-            } if modifiers.is_empty() => Ok(Action::Tap(target)),
-            Step::ExpectText { target, value, .. } if !target.is_empty() => {
-                Ok(Action::Text(target, value))
+                WindowsInput::Key {
+                    code,
+                    phase: phase.as_deref(),
+                    duration: *duration,
+                },
+            ))
+        }
+        Step::Drag {
+            target,
+            release: None,
+            into: None,
+            during,
+            path,
+            press,
+            over,
+            hold,
+            ..
+        } if during.is_empty() && path.iter().all(|leg| leg.during.is_empty()) => {
+            let times = [*press, *over, *hold]
+                .into_iter()
+                .chain(path.iter().flat_map(|leg| [leg.over, leg.hold]));
+            if times.flatten().any(|ms| !(0. ..=20_000.).contains(&ms)) {
+                return Err((
+                    step.span(),
+                    "Use 0 to 20000 milliseconds for each drag time.".into(),
+                ));
             }
-            _ => {
-                if let Some(why) = step.host_refusal("windows") {
-                    return Err((step.span(), why));
-                }
-                let name = match step {
-                    Step::ScreenshotRegion { within: None, .. } => "remember screenshot",
-                    Step::ScreenshotRegion { .. } => "expect screenshot",
-                    _ => step.kind(),
-                };
-                let why = format!(
-                    "Windows tests do not support `{name}`. Use plain `tap` or `expect text` with a testId."
+            Ok(Action::Input(target, WindowsInput::Drag(step)))
+        }
+        Step::ExpectText { target, .. }
+        | Step::ExpectFocused { target, .. }
+        | Step::ExpectDisabled { target, .. }
+            if !target.is_empty() =>
+        {
+            Ok(Action::Check(target, step))
+        }
+        Step::ScreenshotRegion {
+            target,
+            rect,
+            name,
+            within,
+            ..
+        } => Ok(Action::Screenshot(target, *rect, name, *within)),
+        _ => {
+            if let Some(why) = step.host_refusal("windows") {
+                return Err((step.span(), why));
+            }
+            let why = format!(
+                    "Windows tests do not support `{}`. Use a tap, drag, edit, key, text or control check, or screenshot comparison with a testId.",
+                    step.kind()
                 );
-                Err((step.span(), why))
-            }
-        })
-        .collect()
+            Err((step.span(), why))
+        }
+    }
 }
 
 pub(super) fn run(
@@ -94,14 +275,11 @@ pub(super) fn run(
                 continue;
             }
         };
+        let mut screenshots = BTreeMap::new();
         for (step, action) in test.steps.iter().zip(steps) {
-            let answer = match action {
-                Action::Tap(id) => window.tap(id).map(|()| inputs.push(format!("tap {id}"))),
-                Action::Text(id, value) => window.expect_text(id, value),
-            };
-            if let Err(problem) = answer {
-                let independent =
-                    matches!(action, Action::Text(..)) && matches!(problem, Problem::Failed(_));
+            let independent = action.is_independent();
+            if let Err(problem) = action.execute(&mut *window, inputs, &mut screenshots) {
+                let independent = independent && matches!(problem, Problem::Failed(_));
                 problem.record(step.span(), result);
                 if !independent {
                     break;
@@ -116,16 +294,227 @@ pub(super) fn run(
 mod tests {
     use super::*;
 
+    #[test]
+    fn windows_plans_edits_keys_drags_and_control_checks() {
+        let source = r#"test "label" on windows:
+  expect enabled "field"
+  type "field" "Ink"
+  expect focused "field"
+  type "field" key "Enter"
+  expect disabled "save"
+  type "pad" "手"
+  type "pad" key "Control" down
+  type "pad" key "z"
+  type "pad" key "Control" up
+  tap "pad" drag 24 -8 from 12 16 mouse
+"#;
+        let file = contract_syntax::parse(source).unwrap();
+        let test = &file.tests[0];
+        let actions = admit(test).unwrap();
+        let mut inputs = Vec::new();
+        let mut meter = Meter(0);
+        let mut shots = BTreeMap::new();
+        for action in actions {
+            assert!(action.execute(&mut meter, &mut inputs, &mut shots).is_ok());
+        }
+        assert_eq!(
+            inputs,
+            [
+                "type field",
+                "key field",
+                "type pad",
+                "key pad",
+                "key pad",
+                "key pad",
+                "drag pad"
+            ]
+        );
+        let plan = admit(test).unwrap();
+        let keys: Vec<_> = plan
+            .iter()
+            .filter_map(|action| match action {
+                Action::Input(_, WindowsInput::Key { code, phase, .. }) => Some((*code, *phase)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            [(13, None), (17, Some("down")), (90, None), (17, Some("up"))]
+        );
+        assert!(matches!(
+            plan[1],
+            Action::Input("field", WindowsInput::Type("Ink", false))
+        ));
+        assert!(matches!(
+            plan[9],
+            Action::Input(
+                "pad",
+                WindowsInput::Drag(Step::Drag {
+                    from: Some((12., 16.)),
+                    dx: 24.,
+                    dy: -8.,
+                    ..
+                })
+            )
+        ));
+    }
+
+    #[test]
+    fn named_keys_and_drag_paths_preserve_their_arguments() {
+        for (name, code) in [
+            ("Alt", 18),
+            ("Shift", 16),
+            ("Meta", 91),
+            ("ArrowLeft", 37),
+            ("F12", 123),
+        ] {
+            assert_eq!(virtual_key(name), Some(code));
+        }
+        for name in ["F0", "F13", "F001", "Control+z"] {
+            assert_eq!(virtual_key(name), None);
+        }
+        let source = r#"test "path":
+  type "field" "more" append
+  type "pad" key "Shift" for 200
+  tap "pad" drag to "bin" over 100 mouse
+  tap "pad" drag 8 0 then -8 0
+test "too long":
+  type "pad" key "Shift" for 20001
+test "hostless":
+  tap "pad" drag 8 0 from 1 1 release 2 3
+"#;
+        let file = contract_syntax::parse(source).unwrap();
+        let actions = admit(&file.tests[0]).unwrap();
+        assert!(matches!(
+            actions[0],
+            Action::Input("field", WindowsInput::Type("more", true))
+        ));
+        assert!(matches!(
+            actions[1],
+            Action::Input(
+                "pad",
+                WindowsInput::Key {
+                    code: 16,
+                    duration: Some(200.),
+                    ..
+                }
+            )
+        ));
+        assert!(admit(&file.tests[1]).is_err());
+        assert!(admit(&file.tests[2]).is_err());
+    }
+
+    #[test]
+    fn each_control_mismatch_is_reported_and_invalid_keys_never_launch() {
+        let source = r#"test "wrong states":
+  expect disabled "field"
+  expect focused "save"
+  expect enabled "save"
+test "bad key":
+  type "field" key "Entr"
+"#;
+        let file = contract_syntax::parse(source).unwrap();
+        let root = Path::new(".");
+        let cases: Vec<_> = file
+            .tests
+            .iter()
+            .map(|test| Case { root, source, test })
+            .collect();
+        let rows = run(
+            |_, _| Ok(Box::new(|| Ok(Box::new(Meter(0))))),
+            root,
+            &cases,
+            &mut vec![],
+        );
+        assert_eq!(rows[0].0.failures.len(), 3);
+        assert!(rows[1].0.unknown.as_ref().unwrap().1.contains("Entr"));
+    }
+
     struct Window;
 
     impl WindowsTestHost for Window {
-        fn tap(&mut self, _: &str) -> Result<(), Problem> {
+        fn input(&mut self, _: &str, _: WindowsInput<'_>) -> Result<(), Problem> {
             Err(Problem::Failed("missed".into()))
         }
 
-        fn expect_text(&mut self, id: &str, _: &str) -> Result<(), Problem> {
+        fn expect(
+            &mut self,
+            id: &str,
+            _: &dyn Fn(&str, bool, bool) -> Option<String>,
+        ) -> Result<(), Problem> {
             Err(Problem::Failed(id.into()))
         }
+
+        fn screenshot(&mut self, _: &str, _: [u32; 4]) -> Result<Shot, Problem> {
+            Err(Problem::Incomplete("no picture".into()))
+        }
+    }
+
+    /// A meter at 150% whose bar ends at the left of the crop until a tap on `high`.
+    struct Meter(u8);
+
+    impl WindowsTestHost for Meter {
+        fn input(&mut self, id: &str, _: WindowsInput<'_>) -> Result<(), Problem> {
+            self.0 = if id == "high" { 90 } else { self.0 };
+            Ok(())
+        }
+
+        fn expect(
+            &mut self,
+            id: &str,
+            check: &dyn Fn(&str, bool, bool) -> Option<String>,
+        ) -> Result<(), Problem> {
+            check("", id == "field", id == "save").map_or(Ok(()), |why| Err(Problem::Failed(why)))
+        }
+
+        fn screenshot(&mut self, _: &str, [.., w, h]: [u32; 4]) -> Result<Shot, Problem> {
+            let [width, height] = [w, h].map(|n| n as usize * 3 / 2);
+            let mut rgb = vec![204; width * height * 3];
+            // The fourth row and column in the window's pixels.
+            rgb[(3 * width + 3) * 3 + 2] = 204 - self.0;
+            Ok(Shot { width, rgb })
+        }
+    }
+
+    #[test]
+    fn a_crop_is_compared_with_the_one_of_its_name() {
+        let source = r#"test "same":
+  remember screenshot "meter" at 144 12 size 32 24 as before
+  tap "meter"
+  expect screenshot "meter" at 144 12 size 32 24 matches before
+test "moved":
+  remember screenshot "meter" at 144 12 size 32 24 as before
+  tap "high"
+  expect screenshot "meter" at 144 12 size 32 24 matches before within 90
+  expect screenshot "meter" at 144 12 size 32 24 matches before within 89
+  expect screenshot "meter" at 144 12 size 32 24 matches before
+"#;
+        let file = contract_syntax::parse(source).unwrap();
+        let root = Path::new(".");
+        let cases: Vec<_> = file
+            .tests
+            .iter()
+            .map(|test| Case { root, source, test })
+            .collect();
+        let rows = run(
+            |_, _| Ok(Box::new(|| Ok(Box::new(Meter(0))))),
+            root,
+            &cases,
+            &mut vec![],
+        );
+        assert!(rows.iter().all(|(result, _)| result.unknown.is_none()));
+        assert!(rows[0].0.failures.is_empty());
+        let failures = &rows[1].0.failures;
+        assert_eq!(
+            failures
+                .iter()
+                .map(|(_, why)| why.as_str())
+                .collect::<Vec<_>>(),
+            [
+                r#"screenshot "meter" differs from "before" at crop pixel (2, 2) by more than 89"#,
+                r#"screenshot "meter" differs from "before" at crop pixel (2, 2) by more than 0"#,
+            ]
+        );
     }
 
     #[test]
@@ -134,7 +523,7 @@ mod tests {
   tap "title"
 test "unsupported":
   tap "title"
-  remember screenshot "title" at 0 0 size 2 2 as before
+  expect tree has "title"
 test "checks" on windows
   expect text "one" == "1"
   expect text "two" == "2"
@@ -163,7 +552,7 @@ test "secret":
             .as_ref()
             .unwrap()
             .1
-            .contains("remember screenshot"));
+            .contains("`ExpectTree`"));
         assert_eq!(
             rows[3].0.unknown.as_ref().unwrap().1,
             file.tests[3].steps[0].host_refusal("windows").unwrap()

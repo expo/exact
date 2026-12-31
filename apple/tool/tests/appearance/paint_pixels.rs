@@ -51,14 +51,8 @@ impl Pixels {
     }
 }
 
-// Without any styled views the product omits APPEARANCE. That must leave
-// the clear half of a Metal surface showing the page behind it.
-#[test]
-#[ignore = "compares both halves of a GPU canvas against the Simulator window"]
-fn a_surface_preserves_alpha_without_appearance_styles() -> Result<()> {
+fn meter_app(dir: &Path, name: &str, contract: &str) -> Result<Product> {
     let fixture = root().join("apps/surface-meter");
-    let app = tempfile::tempdir()?;
-    let dir = app.path();
     fs::copy(fixture.join("app.json"), dir.join("app.json"))?;
     let surface = root().join("gpu/surface");
     fs::write(
@@ -76,20 +70,126 @@ fn a_surface_preserves_alpha_without_appearance_styles() -> Result<()> {
         meter.replace("gpu.pass([0.8, 0.8, 0.8, 1.0]", "gpu.pass([0.0; 4]"),
     )?;
     let source = dir.join("app.contract");
-    fs::write(
-        &source,
+    fs::write(&source, contract)?;
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    build::build_app_from(options, name, &source)
+}
+
+#[test]
+#[ignore = "checks the generated text styles and orientation reader in a GPU session"]
+fn a_surface_keeps_the_apps_text_styles_and_orientation_reader() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let product = meter_app(
+        app.path(),
+        "surface-text",
+        include_str!("SurfaceText.contract"),
+    )?;
+    let _lease = super::super::appearance_lease()?;
+    let mut device = Simulator::named(&format!("surface-text-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let capture = app.path().join("text.png");
+    let file = capture.to_str().ok_or("screenshot path is not UTF-8")?;
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        simctl(&["io", &device.id, "screenshot", file])?;
+        let screen = Pixels::read(&capture)?;
+        let painted = |colour: [u8; 3]| {
+            screen
+                .bytes
+                .chunks_exact(screen.channels)
+                .take(screen.width * screen.height / 2)
+                .filter(|p| p[..3] == colour)
+                .take(100)
+                .count()
+                == 100
+        };
+        // A missing orientation reader refuses the plan before either view appears.
+        let atom = painted([0, 255, 0]);
+        let field = painted([255, 221, 136]);
+        if atom && field {
+            device.stop(pid)?;
+            return device.delete();
+        }
+        if Instant::now() >= until {
+            return Err(format!(
+                "Missing GPU app styles (atom painted {atom}, field painted {field})"
+            )
+            .into());
+        }
+    }
+}
+
+#[test]
+#[ignore = "restarts a session beside a GPU canvas in the Simulator"]
+fn a_surface_app_restarts_its_session_and_draws_vertical_text() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let product = meter_app(
+        app.path(),
+        "surface-restart",
+        include_str!("SurfaceRestart.contract"),
+    )?;
+    let _lease = super::super::appearance_lease()?;
+    let mut device = Simulator::named(&format!("surface-restart-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let capture = app.path().join("restart.png");
+    let file = capture.to_str().ok_or("screenshot path is not UTF-8")?;
+    let until = Instant::now() + Duration::from_secs(60);
+    // The first page turns red and restarts at the second page with fresh state.
+    let mut stages = [("changed", [255, 0, 0]), ("restarted", [255, 255, 0])].into_iter();
+    let mut stage = stages.next();
+    while let Some((name, colour)) = stage {
+        simctl(&["io", &device.id, "screenshot", file])?;
+        let screen = Pixels::read(&capture)?;
+        let bounds = |colour: &dyn Fn(&[u8]) -> bool| {
+            let points = (0..screen.height)
+                .flat_map(|y| (0..screen.width).map(move |x| (x, y)))
+                .filter(|&(x, y)| colour(screen.rgb(x, y)));
+            points.fold(None, |found: Option<[usize; 4]>, (x, y)| {
+                let [left, top, right, bottom] = found.unwrap_or([x, y, x, y]);
+                Some([left.min(x), top.min(y), right.max(x), bottom.max(y)])
+            })
+        };
+        let columns = bounds(&|p| p == [255, 0, 255]);
+        let meter = bounds(&|p| p[1] > 150 && p[0] < 80 && p[2] < 130);
+        // Two or three columns of 130 points are taller than wide.
+        let vertical =
+            columns.is_some_and(|[left, top, right, bottom]| bottom - top > right - left);
+        if bounds(&|p| p == colour).is_some() && vertical && meter.is_some() {
+            stage = stages.next();
+        } else if Instant::now() >= until {
+            return Err(format!(
+                "Never {name}: columns {columns:?}, meter {meter:?}, screen {file}"
+            )
+            .into());
+        }
+    }
+    device.stop(pid)?;
+    device.delete()
+}
+
+// Without any styled views the product omits APPEARANCE. That must leave
+// the clear half of a Metal surface showing the page behind it.
+#[test]
+#[ignore = "compares both halves of a GPU canvas against the Simulator window"]
+fn a_surface_preserves_alpha_without_appearance_styles() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let dir = app.path();
+    let product = meter_app(
+        dir,
+        "surface-alpha",
         r#"component App:
   view:
     column padding=24:
       canvas surface=meter(level=0.5) width="100%" height=80
 "#,
     )?;
-    let options = Options {
-        simulator: true,
-        development: true,
-        reference: false,
-    };
-    let product = build::build_app_from(options, "surface-alpha", &source)?;
+    let _lease = super::super::appearance_lease()?;
     let mut device = Simulator::named(&format!("surface-alpha-{}", std::process::id()))?;
     simctl(&["ui", &device.id, "appearance", "light"])?;
     device.install(&product)?;

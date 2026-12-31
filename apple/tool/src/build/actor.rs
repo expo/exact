@@ -73,15 +73,7 @@ pub fn link(
     return_if!(request.flag("plan") => Ok(outcome));
     let simulator = sdk == SdkTarget::Simulator;
     let signing = request.string("sign-identity").is_some();
-    let destination = if signing {
-        "device-signed"
-    } else {
-        sdk.as_str()
-    };
-    let out = request
-        .string("out")
-        .map(|p| request.cwd.join(p))
-        .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(destination));
+    let out = crate::sign::ios_output(request, sdk);
     let options = if request.flag("release") {
         Options::release(simulator)
     } else {
@@ -122,6 +114,7 @@ pub(super) fn entitlements(
     // Kept secrets live in the app's private Keychain group, as account records do.
     let account = origin.is_some_and(|origin| origin.account.is_some())
         || own.config.app_secrets
+        || own.config.app_services.secrets
         || own
             .config
             .queries
@@ -141,6 +134,7 @@ pub(super) fn signed_product(
     inputs: super::BuildInputs<'_>,
     out: &Path,
     prepare: &Prepare<'_>,
+    compiled: Vec<super::extensions::Compiled>,
 ) -> super::Result<Product> {
     let identifier = inputs.manifest_id.as_deref().expect("checked signing ID");
     let mut app = entitlements(
@@ -159,7 +153,13 @@ pub(super) fn signed_product(
         .share_handler
         .as_ref()
         .is_some_and(|h| !h.secrets.is_empty());
-    let extensions = publication::declared_extensions(&app, &inputs.manifest, reads);
+    let extensions = publication::declared_extensions(
+        &app,
+        &inputs.manifest,
+        reads,
+        compiled,
+        SdkTarget::Device,
+    );
     let signer = prepare(&app, extensions)?;
     let stage = Staged::new(out, SdkTarget::Device, true).map_err(|e| Failure::check(e.message))?;
     let work = tempfile::tempdir_in(stage.path())?;

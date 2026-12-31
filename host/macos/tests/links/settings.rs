@@ -32,6 +32,39 @@ fn standalone_appkit_links_root_settings_only_for_persisted_slots() {
             assert_eq!(selection.no_std, release && !expected && !restore);
             let (_, swift) = exact_macos::links::emit_links(&selection);
             assert_eq!(swift.contains("--exact-settings-dir"), expected);
+            assert_eq!(swift.contains("class MacWindowRecord:"), restore);
+            for hook in [
+                "waitsForMacRestoration",
+                "finishMacRestoration",
+                "restoredMacPrimary",
+                "enableMacRestoration",
+                "saveMacWindows",
+            ] {
+                assert_eq!(swift.matches(&format!("func {hook}(")).count(), 1, "{hook}");
+            }
+        }
+    }
+}
+
+#[test]
+fn direct_window_restoration_declares_navigation_once() {
+    let mut config = MacosAppConfig::defaults_for("library");
+    config.worker_engine = false;
+    for source in [
+        include_str!("../mail/restore.contract"),
+        "component App:\n  state selection = 0 restore\n  view:\n    text selection\n",
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let (selection, _) = preview_recipe_args(&plan, &config, true).unwrap();
+        let (mut header, _) = exact_macos::links::emit_links(&selection);
+        if selection.captured.is_none() {
+            header = header.replace(
+                "#include \"Session.h\"",
+                include_str!("../../../../apple/include/Session.h"),
+            );
+        }
+        for name in ["export_nav(", "restore_nav("] {
+            assert_eq!(header.matches(name).count(), 1, "{name}");
         }
     }
 }

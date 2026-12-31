@@ -116,22 +116,33 @@ pub(crate) fn cancellation_refreshes(plan: &Plan) -> bool {
     })
 }
 
-/// Slot writes invalidate pending work only when the plan declares mutations.
+/// Keep the smaller writer for pages without mutations. A mutation turn
+/// reads the live slots after its body, so immediate changes survive, then
+/// stages the edits in order and installs the result before guards run.
 pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
     if plan.mutations.is_empty() {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);}"
+    } else if !development
+        && plan.router.is_none()
+        && plan
+            .mutations
+            .iter()
+            .all(|m| !active::writable(plan).contains(&m.slot.0))
+    {
+        // Sending a mutation alone never queues a write to its result slot.
+        "function applyWrite(i,v,a){a[i]=v;}"
     } else if !plan.conditional_mutations().is_empty() && cancellation_refreshes(plan) {
-        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'&&withdraw(m))ended.add(writes[i]);}}"
+        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'&&withdraw(m))ended.add(writes[i]);}}"
     } else if !plan.conditional_mutations().is_empty() {
-        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')withdraw(m);}}"
+        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')withdraw(m);}}"
     } else if newest_only_no_resources(plan, development) {
-        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;m.active=[];}}"
+        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;m.active=[];}}"
     } else if no_resources(plan, development)
         || !plan.mutation_failures.is_empty() && !cancellation_refreshes(plan)
     {
-        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')m.active=[];}}"
+        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')m.active=[];}}"
     } else {
-        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}"
+        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}"
     }
 }
 
@@ -242,7 +253,7 @@ pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
         && !crate::mode::retained(plan)
         && !plan.facts.drawings.enabled()
         && !plan.facts.worlds.reads_records()
-        && !plan.facts.modules.enabled()
+        && !plan.facts.modules.has_views()
         && !plan.facts.motion.enabled()
         && !plan.facts.media.enabled()
 }
@@ -250,7 +261,8 @@ pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
 /// The transactional cold patch skips binding the original readers and references.
 pub(crate) fn cold_patch_eligible(plan: &Plan, census: &crate::census::Census) -> bool {
     let facts = &plan.facts;
-    (facts.tx_split || !census.split_regions && fast_scopes(plan))
+    !facts.modules.enabled()
+        && (facts.tx_split || !census.split_regions && fast_scopes(plan))
         && (census.literal_regions || facts.cold_region.as_ref().is_none_or(|cold| !cold.has_url))
         && !crate::projection::nodes::scoped_ids(plan)
         && !crate::web_persist::has_persisted_slots(plan)
@@ -381,6 +393,7 @@ fn subtree_static_pure(plan: &Plan, id: usize, allow_local_item: bool) -> bool {
         || (allow_local_item && route_scroll::is_scroller(plan, id, &node))
         || !node.handlers.is_empty()
         || crate::control::row_kind(plan, id, &node) != 0
+        || crate::projection::props::has_prop(plan, id, exact_kernel_style::PropId::Decorations)
         || crate::list_window::pitch(plan, node_id).is_some()
         || crate::mode::has_pin(plan, node_id)
         || crate::projection::props::artwork::role_inputs(plan, node_id)
@@ -427,6 +440,8 @@ pub(crate) fn defer_nav_eligible(
         && !startup
         && census.embed.is_none()
         && !crate::routes::split::active(plan, census)
+        // The first render and the router share the set of sheet presenters.
+        && !crate::routes::split::stacked_sheets(plan)
         && plan.resources.is_empty()
         // Window commands and reuse messages need the URL codec before the first link.
         && !crate::route_window::enabled(plan)
@@ -560,7 +575,7 @@ function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return
     let url_encode = pick(encodes_paths(plan), URL_ENCODE.trim_end());
     Ok(format!(
         "const scopeKey={scope_key};{url_encode}{tabs_helpers}\
-const navigation=globalThis.navigation||{{currentEntry:{{key:'0',index:0,getState:()=>history.state}},entries(){{return[this.currentEntry]}},updateCurrentEntry(o){{history.replaceState(o.state,'')}},addEventListener(t,f){{t=='currententrychange'&&addEventListener('popstate',()=>f({{navigationType:'traverse'}}))}},removeEventListener(){{}},traverseTo(){{}}}};\
+const navigation=globalThis.navigation||{{currentEntry:{{key:'0',index:0,getState:()=>history.state}},entries(){{return[this.currentEntry]}},updateCurrentEntry(o){{history.replaceState(o.state,'')}},addEventListener(t,f){{t=='currententrychange'&&addEventListener('popstate',()=>f({{navigationType:'traverse'}}))}},removeEventListener(){{}}}};\
 const historyEntry=()=>navigation.currentEntry;\
 let record,writing,published,traversing,publishing=0{revision},navMod,navLoad,routeMove,routeCommitFn;\
 let routeHref=r=>{{{external}if(typeof r!='string'||/\\p{{Cc}}/u.test(r)||(r=r.replace(/^ +| +$/g,''),/^[/\\\\]{{2}}|^(?!(?:https?|mailto|tel):)[^/?#\\\\:]*:/i.test(r)))throw Error('Unsafe href');return /^[/\\\\]/.test(r)?r.replace(/^[^?]*/,p=>p.replace(/\\\\/g,'/')):r;}};\
@@ -757,7 +772,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     for (declared, locals) in [
         (
             "const requests=new Map();",
-            "let entry,pending;const requests=new Map();",
+            "let entry,pending,openers;const requests=new Map();",
         ),
         ("foreign,fresh={}", "let foreign,fresh={};"),
     ] {
@@ -781,7 +796,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "published?url:url+location.hash",
         "url+(routeURL(routeAddress(),true).url===url?location.hash:'')",
     )?;
-    take(&["function routeFocus("], "routeFocus")?;
+    take(&["function routeFocus(", "function routePath("], "focus")?;
     // The tail owns focus, scroll, commit, pop, entrychange and pageshow.
     let mut tail_part = rest.to_owned();
     tail_part.patch("function routeCommit(){", "function _routeCommit(){")?;
@@ -849,7 +864,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     if places {
         let node =
             crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
-        let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", &node, false);
+        let (nodes, _) = route_scroll::capture_nodes(plan, &boxes, None, &node, false);
         tail_part +=
             &format!(",scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}");
     }

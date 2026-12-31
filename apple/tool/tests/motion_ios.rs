@@ -40,7 +40,7 @@ fn apple_list_pixels_and_press_bounds_follow_the_top_hinge() {
     fs::write(
         &host,
         concat!(
-            "import AppKit\n",
+            "import AppKit\nlet macListTransitions = false\n",
             include_str!("../../../host/macos/swift/ScaleFactors.swift"),
             include_str!("../../../host/macos/swift/BoxList.swift")
         ),
@@ -65,6 +65,26 @@ fn apple_list_pixels_and_press_bounds_follow_the_top_hinge() {
         .unwrap();
     assert!(status.success());
     assert!(Command::new(probe).status().unwrap().success());
+}
+
+fn list_midpoints() -> String {
+    use exact_kernel_style::svg::TransformList;
+    [
+        ("none", "skewX(-3deg) scaleY(1.06)"),
+        ("translateX(12px) rotate(1turn) scaleX(3)", "none"),
+        (
+            "skew(14deg, 6deg) skewY(30deg)",
+            "skew(4deg, -2deg) skewY(-10deg)",
+        ),
+        ("matrix(-2, 0, 1, 1, 4, 0)", "matrix(0, 1, -1, 0, 6, 12)"),
+    ]
+    .map(|(from, to)| {
+        let from = TransformList::parse(from).unwrap();
+        let to = TransformList::parse(to).unwrap();
+        let m = from.between(&to, 0.5).matrix();
+        format!("({:?}, {:?}, {m:?})", from.css(), to.css())
+    })
+    .join(", ")
 }
 
 fn nm_symbols(binary: &Path) -> String {

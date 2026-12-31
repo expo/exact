@@ -32,6 +32,7 @@ pub(super) fn route_detent_specs(plan: &exact_plan::Plan) -> Vec<(u32, Vec<Strin
 /// change them, so `delivery.json` names their digest.
 pub(crate) fn numbered_settings(plan: &exact_plan::Plan) -> String {
     let mut out = String::new();
+    out.push_str(&selection::inspector_widths(plan));
     for split in route_split_specs(plan) {
         let _ = writeln!(out, "split {split:?}");
     }
@@ -118,6 +119,9 @@ pub(super) fn emit_initial_detent_hook(
 }
 
 pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
+    if hooks.window_host {
+        out.push_str(&hooks.inspector_widths);
+    }
     if hooks.live_routes()
         || hooks.window_host && hooks.route_sheet_sizes.iter().any(|s| s.2.is_some())
     {
@@ -695,7 +699,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     if drag {
         super::super::emit_drag_files(out, hooks.drag_files, false);
         swift_sources!(out; hooks.drag_files => [include_str!("../../../motion/LinkFiles.swift")]
-            else "@MainActor func linkFileItems(_ photos: [LinkPhoto]) -> [UIDragItem] { [] }\n");
+            else "@MainActor func linkFileItems(_ offer: LinkOffer) -> [UIDragItem] { [] }\n");
     }
     swift_sources! { out;
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];
@@ -802,7 +806,7 @@ func groupedMargin(_ view: SessionView) -> UInt32 {
 }
 "#];
         policy.keep_height => [&reader("keepsViewportHeight", true)];
-        live || insets.glass => [&inset_reader("readsGlassAvailability", "glass", true)];
+        live || insets.opening_display => [&inset_reader("readsOpeningDisplay", "opening_display", true)];
         live || insets.keyboard => [&inset_reader("readsKeyboardHeight", "keyboard", true)];
         hooks.snap => [include_str!("../../../swift/SnapAreas.swift")];
         hooks.snap && policy.snap_changes => [
@@ -1102,7 +1106,7 @@ public func exactUIKitGroupedInsets(
             }
         } else {
             out.push_str(r#"struct GroupedLines {
-  @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>, _ sites: some Sequence<ExactSceneSite>) {}
+  @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>, _ revision: SceneRevision) {}
   @inline(__always) func retire(_ id: UInt32, _ departing: Bool) {}
 }
 "#);
@@ -1313,6 +1317,7 @@ pub(crate) fn attach_effect_hosts(
     );
     let timing = hooks.transform || hooks.vector_motion;
     sources.swift(timing, "transform/TransitionTiming");
+    sources.swift(hooks.list_transitions, "transform/ListTransition");
     sources.swift(hooks.vector_motion, "vectors/Timing");
     sources.swift(hooks.scroll_edge, "scroll-edge/ScrollEdgeHost");
 }

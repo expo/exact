@@ -28,6 +28,8 @@ pub(super) struct Configuration {
     pub(super) delivery_check: bool,
     pub(super) update_refusals: bool,
     pub(super) update_script: bool,
+    pub(super) app_code: bool,
+    pub(super) app_direct: bool,
     pub(super) app_http: bool,
     pub(super) app_upload: bool,
     pub(super) app_download: bool,
@@ -52,11 +54,18 @@ pub(super) struct Configuration {
     pub(super) popover_anchor: bool,
     pub(super) popover_rect: bool,
     pub(super) box_transforms: bool,
+    pub(super) list_transitions: bool,
     pub(super) background_layers: bool,
     pub(super) text_language: bool,
     pub(super) box_edges: bool,
     pub(super) scroll_clip: bool,
     pub(super) hover_look: bool,
+    pub(super) hover_pointer: bool,
+    pub(super) pointer_events: bool,
+    pub(super) pointer_samples: bool,
+    pub(super) touch_facts: bool,
+    pub(super) context_events: bool,
+    pub(super) focus_look: bool,
     pub(super) scroll_zoom: bool,
     pub(super) image_fade: bool,
     pub(super) inset_clip: bool,
@@ -121,11 +130,17 @@ impl Configuration {
         let field_change = field_handles(Change);
         let field_submit = crate::selection::field_submit(plan);
         let field_keys = crate::selection::window_keys(plan);
-        let hover = exact_core_plan::hover_looks(plan) || crate::selection::listens(plan, Hover);
+        let hover_look = resident || exact_core_plan::hover_looks(plan);
+        let hover = hover_look || crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
-        let press_detail = resident || plan.reads_mouse_record();
+        let press_detail = resident || plan.needs_press_detail();
+        let box_transforms = resident || exact_core_link::plan_uses_box_lists(plan);
         let access_focus = crate::selection::accessibility_focus(plan);
+        let pointer_events = resident || exact_core_plan::pointer_events(plan);
+        let context_events = resident || crate::selection::context_events(plan);
         let field_events = press_detail
+            || pointer_events
+            || context_events
             || access_focus
             || field_change
             || field_submit
@@ -149,12 +164,20 @@ impl Configuration {
             popover_side: resident || crate::selection::popover_side(plan),
             popover_anchor: resident || crate::selection::popover_anchor(plan),
             popover_rect: resident || crate::selection::popover_rect(plan),
-            box_transforms: resident || exact_core_link::plan_uses_box_lists(plan),
+            box_transforms,
+            list_transitions: resident
+                || (box_transforms && exact_core_plan::presentation::uses_list_transition(plan)),
             background_layers: resident || crate::selection::background_layers(plan),
             text_language: resident || exact_core_plan::text_language(plan),
             box_edges: resident || crate::selection::box_edges(plan),
             scroll_clip: resident || exact_core_plan::scroll_clip_margin(plan),
-            hover_look: resident || exact_core_plan::hover_looks(plan),
+            hover_look,
+            hover_pointer: resident || hover_look::pointer(plan),
+            pointer_events,
+            pointer_samples: resident || plan.names_samples(),
+            touch_facts: resident || plan.reads_touch_facts(),
+            context_events,
+            focus_look: resident || crate::selection::focus_look(plan),
             scroll_zoom: resident || exact_core_plan::max_zoom(plan),
             image_fade: resident || exact_core_plan::image_fade(plan),
             inset_clip: resident || exact_core_plan::inset::inset_clip(plan),
@@ -185,6 +208,8 @@ impl Configuration {
             delivery_check: false,
             update_refusals: exact_core_plan::host_facts::reads_delivery_refusal(plan),
             update_script: false,
+            app_code: false,
+            app_direct: false,
             app_http: false,
             app_upload: false,
             app_download: false,
@@ -213,13 +238,13 @@ impl Configuration {
                 ..
             }
         );
-        // The resident session sets its clock itself.
-        config.wall_clock &= matches!(host, Host::Standalone { .. });
         config
     }
 
     pub(super) fn rust_flags(mut self, host: Host, development: bool) -> String {
         if let Host::Standalone {
+            app_code,
+            app_direct,
             app_http,
             app_upload,
             app_download,
@@ -227,6 +252,7 @@ impl Configuration {
             ..
         } = host
         {
+            (self.app_code, self.app_direct) = (app_code, app_direct);
             (self.app_http, self.app_upload) = (app_http, app_upload);
             (self.app_download, self.app_secrets) = (app_download, app_secrets);
         }
@@ -253,6 +279,8 @@ pub(super) enum Host {
     Standalone {
         declares_activities: bool,
         ibex_carrier: bool,
+        app_code: bool,
+        app_direct: bool,
         app_http: bool,
         app_upload: bool,
         app_download: bool,
@@ -289,7 +317,7 @@ pub(super) fn prepare(
     configuration.widget_values = widget_values;
     configuration.live_queries = queries.is_some();
     if let Host::Standalone { ibex_carrier, .. } = host {
-        configuration.delivery_check = app.join("delivery.json").is_file();
+        configuration.delivery_check = contract::delivery_file(app).is_file();
         configuration.update_script = ibex_carrier && configuration.delivery_check;
     }
     let shim = Shim::write(app, out, host, selected.has_undrawn, queries)?;
@@ -630,4 +658,4 @@ pub(super) fn header() -> String {
 
 #[cfg(test)]
 #[path = "canvas_tests.rs"]
-mod tests;
+pub(super) mod tests;

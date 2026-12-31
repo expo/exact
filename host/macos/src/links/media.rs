@@ -92,6 +92,18 @@ pub(super) fn emit_media_and_vector_links(
         ));
         swift.push_str(include_str!("../../swift/ImageReports.swift"));
 
+        swift_sources!(swift; selected.preferred_symbol => [
+            include_str!("../../swift/PreferredSymbol.swift")
+        ]);
+        let tint = if selected.preferred_symbol {
+            "imgView.preferredInk(macImageTint(style, dark), host, snapshot, id, drawing)"
+        } else {
+            "macImageTint(style, dark)"
+        };
+        let image_scale = optional(
+            selected.share_template,
+            "macTemplateImageScale(snapshot, id) ?? ",
+        );
         let replacement = optional(
             selected.symbol_replace,
             "replace: style.map { $0.symbol_rendering & 4 != 0 && $0.extend == 0 } ?? false,",
@@ -150,14 +162,13 @@ pub(super) fn emit_media_and_vector_links(
   // New rows request images before attachment. Use the same display as recycled rows.
   let drawing = macViewAppearance(imgView.superview == nil ? host : imgView)
   let dark = drawing.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-  let tint: NSColor? =
-    (style?.tint == 1) ? packedNSColor(dark ? (style?.dark ?? 0) : (style?.light ?? 0)) : nil
+  let tint = {tint}
   let revision = snapshot.header.revision
   let sessionId = snapshot.header.session
   let gen = node.generation
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   imgView.axHidden = snapshot.isAccessibilityHidden(id)
-  imgView.symbolPaintConfiguration = symbolPaint(style, tint)
+  imgView.symbolPaintConfiguration = row?.kind == 2 ? symbolPaint(style, tint, source, imgView) : nil
   imgView.userInterfaceLayoutDirection =
     node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : .leftToRight
   {sync}
@@ -168,7 +179,7 @@ pub(super) fn emit_media_and_vector_links(
     source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, drawing: drawing, generation: gen,
     label: snapshot.name(id), symbolPointSize: row?.kind == 2 ? snapshot.font(id).map {{ CGFloat($0) }} : nil,
     symbolWeight: row?.kind == 2 ? macSymbolWeight(snapshot, id) : .regular,
-    symbolValue: symbolValue(style), symbolScale: symbolScale(style), {replacement} hintSize: node.frame.size, scale: host.textScale,
+    symbolValue: symbolValue(style), symbolScale: symbolScale(style), {replacement} hintSize: node.frame.size, scale: {image_scale}host.textScale,
     loader: macWindowImages(host).loader
   ) {{ [weak host{capture}] size in
     {outcome}

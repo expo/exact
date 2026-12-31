@@ -2,7 +2,48 @@
 use super::*;
 use crate::lists::{index::Window, JUMP_THRESHOLD};
 
+/// Each step back takes a layout pass. After this many a replacement settles at its end.
+const STEPS_BACK: u8 = 16;
+
 impl List {
+    /// If the measured tail still falls short, the spacer before it can
+    /// hide taller rows. Measure one viewport back and retry the same clip.
+    /// Returns the offset for this pass and the steps taken so far.
+    pub(super) fn replacement_offset(&self, index: &SizeIndex, height: f64, top: f64) -> (f64, u8) {
+        let requested = top - index.leading();
+        let end = index.max_offset(height);
+        if requested <= end {
+            return (requested.max(-index.leading()), 0);
+        }
+        let steps = self.placement.steps_back;
+        // A reveal can keep its row mounted apart. Step back from the rows around the viewport.
+        let shown = index.band(self.offset, self.offset + height).start;
+        let mut run = None::<Range<usize>>;
+        for row in self.window_rows() {
+            match &mut run {
+                Some(run) if run.end == row => run.end += 1,
+                Some(_) if row > shown => break,
+                _ => run = Some(row..row + 1),
+            }
+        }
+        let Some(Range { start: first, .. }) = run else {
+            return (end, 0);
+        };
+        if first == 0 || index.range_measured(0..first) {
+            return (end, 0);
+        }
+        if steps >= STEPS_BACK {
+            return (end, STEPS_BACK + 1);
+        }
+        let back = index.prefix(first).unwrap() - height;
+        (back.max(0.).min(end), steps + 1)
+    }
+
+    /// A pass on the way back shows no window that the reader left the end for.
+    fn stepping_back(&self) -> bool {
+        (1..=STEPS_BACK).contains(&self.placement.steps_back)
+    }
+
     pub(in crate::state::list) fn row_window(
         &self,
         index: &SizeIndex,
@@ -210,7 +251,7 @@ impl List {
         })
     }
 
-    fn window_mounts(&self) -> &[Mounted] {
+    pub(super) fn window_mounts(&self) -> &[Mounted] {
         #[cfg(exact_list_pins)]
         if let Some(pins) = self.options.policy.as_ref().and_then(|r| r.pins.as_ref()) {
             let ordinary =
@@ -429,8 +470,9 @@ impl List {
                 .map_err(|_| CoreFault::InvalidPlan)?;
             let start = rows.contains(&0);
             let end = !rows.is_empty() && rows.end == index.len();
-            self.start_armed |= measured && !start;
-            self.edge_armed |= measured && !end;
+            let settled = measured && !self.stepping_back();
+            self.start_armed |= settled && !start;
+            self.edge_armed |= settled && !end;
             if handles_start && start && self.start_armed {
                 self.start_armed = false;
                 edge = Some(EventKind::Reachstart);

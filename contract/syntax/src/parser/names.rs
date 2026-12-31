@@ -43,6 +43,9 @@ pub(super) const ON_FAILED: &str = "as in\n  mutation saved as shape Reply\n    
 /// `on failed(e):` under a declaration that is no mutation.
 pub(super) const ON_FAILED_ELSEWHERE: &str = "only a mutation takes `on failed(e):`. A resource's failure is read, not handled: show `failed(r)` or `failure(r)` in the view";
 
+/// What to write for a constant.
+pub(super) const CONSTANT: &str = "write a value that never changes as `data cities: string[] = [\"Rome\", \"Oslo\"]` above the components, and a calculated one as `fn limit() -> number = 3 * 7`. `state` in a component holds a value that an action changes";
+
 /// The section a mistaken section word means, as a refusal's tail
 /// (`prop pct: number` in a child component).
 pub(super) fn section_hint(word: &str) -> String {
@@ -51,6 +54,8 @@ pub(super) fn section_hint(word: &str) -> String {
         "then" | "refreshes" => {
             return format!(": `{word}` is a clause of a mutation, {ON_FAILED}")
         }
+        "const" | "let" | "var" => return format!(": {CONSTANT}"),
+        "data" => return ": `data` goes above the components, outside all of them".into(),
         "prop" => "props",
         "states" => "state",
         "derives" => "derive",
@@ -108,7 +113,7 @@ impl Parser<'_> {
                         | ">"
                         | ">="
                 ),
-                TokenKind::Ident(w) => matches!(w.as_str(), "and" | "or"),
+                TokenKind::Ident(w) => matches!(w.as_ref(), "and" | "or"),
                 _ => false,
             };
         continues.then(|| {
@@ -239,15 +244,12 @@ impl Parser<'_> {
     /// A name a binder introduces, or one that refers to a binder's name: any
     /// word but the sixteen reserved ones.
     pub(super) fn ident(&mut self) -> R<(String, Span)> {
-        match self.peek_kind().clone() {
-            TokenKind::Ident(w) if !is_reserved(&w) => {
-                let t = self.next();
-                Ok((w, t.span))
-            }
-            TokenKind::Ident(w) => self.err("syntax-expected-name", reserved_message(&w)),
+        match self.peek_kind() {
+            TokenKind::Ident(w) if !is_reserved(w) => Ok((w.to_string(), self.bump())),
+            TokenKind::Ident(w) => self.err("syntax-expected-name", reserved_message(w)),
             other => self.err(
                 "syntax-expected-name",
-                format!("expected a name, found {}", describe(&other)),
+                format!("expected a name, found {}", describe(other)),
             ),
         }
     }
@@ -294,7 +296,7 @@ impl Parser<'_> {
     /// (LLP 1133 D2; LLP 1020.002 §9): a platform key and one word.
     pub(super) fn platform_attr_ahead(&self) -> bool {
         self.dotted_name_ahead() == Some(2)
-            && matches!(&self.peek_kind(), TokenKind::Ident(k) if PLATFORM_KEYS.contains(&k.as_str()))
+            && matches!(&self.peek_kind(), TokenKind::Ident(k) if PLATFORM_KEYS.contains(&k.as_ref()))
     }
 
     /// The platform word [`Self::platform_attr_ahead`] saw, through its `=`.
@@ -314,11 +316,8 @@ impl Parser<'_> {
     }
 
     pub(super) fn field_name(&mut self) -> R<(String, Span)> {
-        match self.peek_kind().clone() {
-            TokenKind::Ident(w) => {
-                let t = self.next();
-                Ok((w, t.span))
-            }
+        match self.peek_kind() {
+            TokenKind::Ident(w) => Ok((w.to_string(), self.bump())),
             _ => self.ident(),
         }
     }
@@ -329,7 +328,7 @@ impl Parser<'_> {
 /// where the line names them (`timer t interval=1000 running=on tick=step`,
 /// `timer t every 1000 when on then step`), so the repair keeps the timer
 /// (LLP 1116.018: three repairs deleted it).
-pub(super) fn timer_hint(word: &str, line: &[Token]) -> String {
+pub(super) fn timer_hint(word: &str, line: &[Token<'_>]) -> String {
     let (mut ms, mut gate, mut action) = (None, None, None);
     let mut i = 0;
     while i < line.len() {
@@ -340,13 +339,13 @@ pub(super) fn timer_hint(word: &str, line: &[Token]) -> String {
                 _ => at,
             };
             match line.get(at).map(|t| &t.kind) {
-                Some(TokenKind::Ident(v)) => Some((v.clone(), at)),
+                Some(TokenKind::Ident(v)) => Some((v.to_string(), at)),
                 Some(TokenKind::Number(n)) => Some((n.to_string(), at)),
                 _ => None,
             }
         };
         if let TokenKind::Ident(w) = &line[i].kind {
-            let slot = match w.as_str() {
+            let slot = match w.as_ref() {
                 "interval" | "every" | "ms" | "period" => Some(&mut ms),
                 "when" | "running" | "active" | "enabled" | "while" | "if" => Some(&mut gate),
                 "then" | "tick" | "action" | "run" | "do" | "call" | "onTick" => Some(&mut action),

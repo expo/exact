@@ -18,6 +18,44 @@ pub(crate) fn any_instruction(plan: &Plan, mut pred: impl FnMut(Instruction) -> 
     hit
 }
 
+/// The keyed loops over a router.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum RouteLoop {
+    /// `nav.tabs`.
+    Tabs,
+    /// `stack(nav)`, or `t.stack` of an enclosing loop over the tabs.
+    Stack,
+}
+
+/// Whether `region` repeats over the router's tabs or over a stack of visits.
+pub(crate) fn route_loop(plan: &Plan, region: u32) -> Option<RouteLoop> {
+    let router = plan.router?;
+    let row = &plan.regions[region as usize];
+    if row.kind != exact_plan::RegionKind::Each {
+        return None;
+    }
+    let code = plan.code_at(row.subject);
+    let mut ops = Scan::instructions(&code)
+        .take_while(|i| i.op != Opcode::Return)
+        .map(|i| (i.op, i.args[0]));
+    let first = ops.next()?;
+    let second = ops.next();
+    let last = ops.last();
+    match (first, second, last) {
+        // Each of `nav.tabs` and `t.stack` is field 1 of its record.
+        ((Opcode::LoadSlot, slot), Some((Opcode::Field, 1)), None) => {
+            (u64::from(router.0) == slot).then_some(RouteLoop::Tabs)
+        }
+        ((Opcode::LoadItem, depth), Some((Opcode::Field, 1)), None) => {
+            let around = |r: &u32| Some(plan.arm(plan.regions[*r as usize].arm?).region.0);
+            let tabs = core::iter::successors(around(&region), around).nth(depth as usize)?;
+            (route_loop(plan, tabs) == Some(RouteLoop::Tabs)).then_some(RouteLoop::Stack)
+        }
+        _ => (last.or(second) == Some((Opcode::Call, exact_plan::Stdlib::Stack as u64)))
+            .then_some(RouteLoop::Stack),
+    }
+}
+
 // Contract inlines ordinary action calls. Inspect the resulting body once at
 // admission or mount, never while delivering a key.
 pub(crate) fn action_command(
@@ -67,8 +105,8 @@ pub fn bubbling_keys(
         .collect()
 }
 
-/// Distinct action bodies that native hosts can invoke. Contract inlines calls
-/// between actions. Component action arguments retain their target row.
+/// Distinct action bodies that native hosts can invoke. An action that only another action
+/// calls has no commands or requests. Component action arguments retain their target row.
 pub fn native_action_entries(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = exact_plan::ActionsId> + '_ {
@@ -756,6 +794,27 @@ mod domain {
     }
 
     #[test]
+    fn a_choice_can_end_with_a_negated_number_before_local_cleanup() {
+        let p = contract::compile(
+            "fn shift(on: bool) -> number = on ? 3 : -2\n\
+             component App:\n  state on = true\n  view:\n    view margin-left=shift(on)\n",
+        )
+        .unwrap();
+        let b = p
+            .bindings
+            .iter()
+            .find(|b| b.is_style(StyleId::MarginLeft))
+            .unwrap();
+        let mut values = Vec::new();
+        super::binding_closed_values(&p, &b, |v| {
+            values.push(v);
+            Some(())
+        })
+        .unwrap();
+        assert_eq!(values, [Value::Number(3.), Value::Number(-2.)]);
+    }
+
+    #[test]
     fn shared_derive_is_expanded_once_per_depth() {
         let p =
             contract::compile("component App:\n  derive label = \"a\"\n  view:\n    text label\n")
@@ -794,6 +853,24 @@ mod domain {
         Some(expr)
     }
 
+    fn decode_choice(b: &BindingsRow, code: &[u8]) -> Option<(Vec<Step>, u64)> {
+        // Even a nested choice jumps over its last arm. Before local cleanup
+        // the longest ending is Jump (5 bytes), Number (9) and Neg (1).
+        // Position can wrap the result in another binding. An operand that
+        // resembles a jump merely keeps the full check.
+        const END: usize = 5 + 9 + 1;
+        if code.len() > END + 1 && !b.is_style(StyleId::PositionType) {
+            let mut body = &code[..code.len() - 1];
+            while let Some(rest) = body.strip_suffix(&[Opcode::DropLocal as u8]) {
+                body = rest;
+            }
+            if body.len() > END && !body[body.len() - END..].contains(&(Opcode::Jump as u8)) {
+                return None;
+            }
+        }
+        decode(code)
+    }
+
     pub(crate) fn values<const SELECT: u32>(
         p: &Plan,
         b: &BindingsRow,
@@ -805,7 +882,7 @@ mod domain {
         let expr = value_expr(p, b)?;
         let slot = nested_slot.or_else(|| direct(&p.code_at(expr), Opcode::LoadSlot).map(SlotsId));
         let Some(slot) = slot else {
-            let (steps, ret) = decode(&p.code_at(expr))?;
+            let (steps, ret) = decode_choice(b, &p.code_at(expr))?;
             if const { SELECT & crate::OPTIONAL_DISPLAY != 0 } && expr == b.expr && display(b) {
                 if let Some(pair) = optional_display(p, b, &steps, ret) {
                     return pair.into_iter().try_for_each(add);
@@ -1347,4 +1424,14 @@ pub(crate) fn word_domain<const REJECT_NUMBERS: bool>(
         accepted.then_some(())
     })
     .is_some()
+}
+
+/// Whether a binding can take a matching word, including values outside a closed set.
+pub fn any_word(p: &Plan, b: &BindingsRow, pred: impl Fn(&str) -> bool) -> bool {
+    if let Some(val) = crate::literal_value(p, b) {
+        return val.as_str().is_some_and(pred);
+    }
+    let mut active = false;
+    let closed = crate::closed_words(p, b, |w| active |= pred(w));
+    !closed || active
 }

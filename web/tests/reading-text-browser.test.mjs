@@ -74,7 +74,7 @@ component App:
       button "Show label" press=showLabel
       if labelShown:
         button press=open("row") aria-label="明日は東京に行きます。" appearance="none" width="100%":
-          reading-text runs=sentence revealed=["tomorrow", "tokyo"] singleLine=true width="100%" min-height=1
+          reading-text lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label" runs=sentence revealed=["tomorrow", "tokyo"] singleLine=true width="100%" min-height=1
 `;
 
 let root;
@@ -169,11 +169,73 @@ describe(engine, () => {
     await page.mouse.up();
   };
 
+  test('a blank keeps its place under shared ruby and exposes only its placeholder', async () => {
+    const source = readFileSync(join(root, 'modules/reading-text/web/index.mjs'), 'base64');
+    await page.evaluate(async source => {
+      const {roster} = await import('data:text/javascript;base64,' + source);
+      const element = document.createElement('div');
+      element.style.cssText = 'width:40px;font-size:20px';
+      document.body.replaceChildren(element);
+      const props = {revealed: ['today'], scale: 0.9, runs: [
+        {id: 'today', base: '今日', reading: 'きょう', spans: [
+          {id: 'first', start: 0, end: 1}, {id: 'second', start: 1, end: 2},
+        ]},
+        {id: 'read', base: '読む', spans: [{id: 'verb', start: 0, end: 1}]},
+        {id: 'other', base: '未来', spans: [{id: 'other', start: 0, end: 2}]},
+      ]};
+      const events = {emit: (_, id) => { window.picked = id; }};
+      const view = new roster['reading-text'].view({element, props, events});
+      window.hide = (hiddenSpans, placeholder) => view.setProps({...props, hiddenSpans, placeholder});
+    }, source);
+    const boxes = () => page.locator('[role=button], rt').evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().toJSON()));
+    const shown = await boxes();
+    expect(await page.evaluate(() => {
+      const word = document.querySelectorAll('[role=button]')[3].firstChild;
+      getSelection().setBaseAndExtent(word, 0, word, 2);
+      hide([]);
+      return getSelection().toString();
+    })).toBe('未来');
+    for (const [ids, expected, placeholder] of [
+      [['first', 'second', 'verb'], '空欄空欄空欄む未来', '空欄'],
+      [['second', 'verb'], '今空欄空欄む未来', '空欄'],
+      [[], '今日読む未来'],
+      [['other'], '今日読む□'],
+      [['other'], '今日読む□', ''],
+    ]) {
+      await page.evaluate(args => hide(...args), [ids, placeholder]);
+      expect(await boxes()).toEqual(shown);
+      const visibility = await page.locator('[role=button]').evaluateAll(nodes =>
+        nodes.map(node => getComputedStyle(node.firstElementChild ?? node).visibility));
+      expect(visibility).toEqual(['first', 'second', 'verb', 'other'].map(id => ids.includes(id) ? 'hidden' : 'visible'));
+      expect(await page.locator('rt').isVisible()).toBe(true);
+      expect(await page.locator('rt').innerText()).toBe('きょう');
+      if (ids.length) {
+        const spoken = await page.locator('p').ariaSnapshot();
+        expect(spoken).not.toMatch(ids.includes('other') ? /未来/ : /[日読]/);
+        expect(spoken).toContain(placeholder || '□');
+      }
+      if (ids.includes('first')) {
+        await part('空欄').first().tap();
+        expect(await page.evaluate(() => window.picked)).toBe('first');
+      }
+      await page.locator('p').evaluate(node => getSelection().selectAllChildren(node));
+      await page.keyboard.press('ControlOrMeta+c');
+      await page.evaluate(() => document.body.append(document.createElement('textarea')));
+      await page.locator('textarea').focus();
+      await page.keyboard.press('ControlOrMeta+v');
+      expect(await page.locator('textarea').inputValue()).toBe(expected);
+      await page.locator('textarea').evaluate(field => field.remove());
+    }
+  });
+
   test('a one-line label leaves activation and the full name to its button', async () => {
     await press('Show label');
     const row = part('明日は東京に行きます。');
     const label = row.locator('p');
     await label.waitFor();
+    expect(await label.evaluate(node => [node.lang, getComputedStyle(node).fontSize,
+      node.style.fontFamily.includes('Hiragino Sans'), !!node.style.color])).toEqual(['ja', '21px', true, true]);
     const height = (await label.boundingBox()).height;
     const tokyo = label.locator('ruby').last();
     // Remove the ink without changing the space reserved for the base or its reading.
@@ -222,6 +284,41 @@ describe(engine, () => {
       return false;
     }, source);
     expect(unchanged).toBe(true);
+  });
+
+  test('reading typography accepts the same sizes, families and colors as Apple', async () => {
+    const source = readFileSync(join(root, 'modules/reading-text/web/index.mjs'), 'base64');
+    const cases = JSON.parse(readFileSync(new URL('../../modules/schema/src/local/install/reading-text/ReadingStyles.json', import.meta.url)));
+    const failures = await page.evaluate(async ({source, cases}) => {
+      const {roster} = await import('data:text/javascript;base64,' + source);
+      const element = document.body.appendChild(document.createElement('div'));
+      const props = {runs: [{id: 'a', base: '東京', spans: []}], revealed: []};
+      const view = new roster['reading-text'].view({element, props});
+      const text = element.querySelector('p');
+      const reference = element.appendChild(document.createElement('span'));
+      return cases.filter(([key, value, expected]) => {
+        try {
+          view.setProps({...props, [key]: value});
+        } catch (error) {
+          const field = {fontSize: 'font-size', fontFamily: 'font-family'}[key] ?? key;
+          return !!expected || !error.message.includes(field);
+        }
+        if (!expected) return true;
+        if (key === 'fontSize') return getComputedStyle(text).fontSize !== expected + 'px';
+        if (key === 'fontFamily') {
+          return !text.style.fontFamily.includes(expected) ||
+            text.style.fontFamily.replaceAll('"', '') !== value.split(',').map(s => s.replaceAll("'", '').replaceAll('"', '').trim()).filter(Boolean).join(', ');
+        }
+        const pair = expected.split(',');
+        return ['light', 'dark'].some((scheme, i) => {
+          element.style.colorScheme = scheme;
+          reference.style.color = {label: 'CanvasText', secondary: ['#3c3c4399', '#ebebf599'][i]}[expected] ??
+            '#' + (pair[i] ?? pair[0]);
+          return getComputedStyle(text).color !== getComputedStyle(reference).color;
+        });
+      });
+    }, {source, cases});
+    expect(failures).toEqual([]);
   });
 
   test('a run boundary cannot split a selected character', async () => {

@@ -10,7 +10,7 @@ import CoreText
 /// paragraphs that take the height of each line from its fonts.
 let lineStrut = NSAttributedString.Key("ExactLineStrut")
 
-/// Single-line inputs and wrapped editor paragraphs take their height from this font.
+/// A single-line input takes its height from this font.
 let editorStrut = NSAttributedString.Key("ExactEditorStrut")
 
 /// The room above and below the baseline that a line needs for `fonts` without a `line-height`:
@@ -57,10 +57,14 @@ func normalBox(_ line: CTLine) -> (above: CGFloat, below: CGFloat)? {
   return strut || fonts.contains(where: needsLineBox) ? lineBox(fonts) : nil
 }
 
+@inline(__always) func lineAdvances(_ text: some NSAttributedString, within _: CGFloat)
+  -> NSAttributedString
+{ text }
+
 /// The fonts of all of `text`. Only text beyond ASCII can need others than its own.
 func lineFonts(_ text: NSAttributedString) -> [CTFont] {
   if !text.string.utf8.allSatisfy({ $0 < 128 }) {
-    return lineFonts(CTLineCreateWithAttributedString(text)).fonts
+    return lineFonts(CTLineCreateWithAttributedString(lineAdvances(text, within: .infinity))).fonts
   }
   var fonts: [CTFont] = []
   text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { font, _, _ in
@@ -78,38 +82,15 @@ func normalLineHeight(_ text: NSAttributedString, _ strut: CTFont) -> CGFloat? {
     ? box.above + box.below : nil
 }
 
-// TextKit applies a height limit to a whole paragraph. Keep the original editor
-// metrics when relaxing that limit would move another visual line.
-func editorWraps(_ text: NSAttributedString, _ width: CGFloat) -> Bool {
-  guard width > 0, width.isFinite else { return false }
-  let typesetter = CTTypesetterCreateWithAttributedString(text)
-  return CTTypesetterSuggestLineBreak(typesetter, 0, width) < text.length
-}
-
-/// Give a paragraph with CSS line boxes its strut. An atom keeps the platform’s lines.
+/// A pill has the font of its label and takes part in the same line box.
 /// A single-line input keeps the height of its own font.
-func strutted(
-  _ text: NSAttributedString, _ strut: CTFont, field: Bool = false, editorWidth: Float? = nil
-)
+func strutted(_ text: NSAttributedString, _ strut: CTFont, field: Bool = false)
   -> NSAttributedString
 {
   let fonts = field ? [strut] : lineFonts(text) + [strut]
-  guard text.length > 0, fonts.contains(where: needsLineBox),
-    field || !text.string.utf16.contains(0xFFFC)
-  else { return text }
+  guard text.length > 0, fonts.contains(where: needsLineBox) else { return text }
   let result = NSMutableAttributedString(attributedString: text)
   result.addAttribute(
     field ? editorStrut : lineStrut, value: strut, range: NSRange(location: 0, length: text.length))
-  if let editorWidth, !text.string.utf8.allSatisfy({ $0 < 128 }) {
-    let string = text.string as NSString
-    var start = 0
-    while start < text.length {
-      let range = string.paragraphRange(for: NSRange(location: start, length: 0))
-      if editorWraps(text.attributedSubstring(from: range), CGFloat(editorWidth)) {
-        result.addAttribute(editorStrut, value: strut, range: range)
-      }
-      start = NSMaxRange(range)
-    }
-  }
   return result
 }

@@ -31,7 +31,7 @@ fn exercise_reader(worker: bool) {
   state active = false
   state answer = ""
   state finished = 0
-  state letter = "<script>parent.postMessage('first ✓','*')</script>"
+  state letter = "<a href='https://example.com/first'>First</a><script>document.links[0].click();parent.postMessage('first ✓','*')</script>"
   action start:
     active = true
   action reply:
@@ -102,7 +102,7 @@ fn exercise_reader(worker: bool) {
       text answer testId="answer"
       text `${finished}` testId="finished"
       if active:
-        iframe `data:text/html;charset=utf-8,${encodeURIComponent(letter)}` sandbox="allow-scripts" message=heard close=closed load=finishedLoad testId="guest" width=320 height=64
+        iframe `data:text/html;charset=utf-8,${encodeURIComponent(letter)}` sandbox="allow-scripts" message=heard close=closed navigate=went load=finishedLoad testId="guest" width=320 height=64
       button press=begin testId="begin":
         text "Begin"
       button press=again testId="again":

@@ -197,33 +197,9 @@ class MacMenuView: SceneSelectView {
         swift.push_str("}\n");
     }
     let vectors = selected.vectors || selected.template_icons;
+    updates::emit_checks(selected, delivery, &mut header, &mut swift);
     updates::emit(&mut swift, delivery, ibex, framed, vectors);
-    if delivery && selected.archive_plan.mac_table {
-        writeln!(
-            swift,
-            "private let macTableActivation = {}\nprivate let macTableTypeSelect = {}",
-            selected.workspace_activation, selected.archive_plan.mac_type_select
-        )
-        .unwrap();
-        header.push_str(
-            "bool exact_mac_table_matches(const uint8_t *, size_t, const uint8_t *, size_t, bool, bool);\n",
-        );
-        swift.push_str(r#"
-func deliverySessionRefusal(_ plan: Data) -> String? {
-  guard let json = Bundle.main.object(forInfoDictionaryKey: "ExactWorkspace") as? String,
-    let options = try? JSONDecoder().decode(MacWorkspace.Options.self, from: Data(json.utf8))
-  else { return "Missing workspace settings" }
-  var ids = ([options.rows] + macTableIDs).joined(separator: "\0")
-  let matches = withDecodedPlanBytes(plan) { bytes in
-    ids.withUTF8 {
-      exact_mac_table_matches(bytes.baseAddress, bytes.count, $0.baseAddress, $0.count,
-                              macTableActivation, macTableTypeSelect)
-    }
-  }
-  return matches == true ? nil : "The update must match the installed workspace table columns and row actions"
-}
-"#);
-    }
+    updates::emit_workspace_check(selected, delivery, &mut header, &mut swift);
     crate::launch::emit(&selected.launch, selected.module_launch, &mut swift);
     let settings = selected.archive_plan.root_settings && selected.account.is_none();
     if selected.menu_titles && selected.menu_languages {
@@ -247,6 +223,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     if selected.worlds {
         header.push_str("#include \"exact_world.h\"\n");
         swift_sources!(header; selected.archive_plan.development => ["#include \"exact_world_snapshot.h\"\n"]);
+        swift_sources!(header; selected.surfaces && selected.surface_editor => [exact_apple_tool::build::EDITOR_HEADER]);
         swift_sources!(header; selected.surfaces => ["#include \"exact_world_surface.h\"\n"]);
         if selected.archive_plan.canvas_capture {
             header.push_str(exact_apple_tool::build::CAPTURE_HEADER);
@@ -254,10 +231,9 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         if let Some(captured) = selected.captured {
             captured.emit_worlds(selected.surfaces, &mut header, &mut swift);
         } else {
-            header.push_str(
-                "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n\
-                 bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n",
-            );
+            header.push_str(&exact_apple_tool::build::world_session_header(
+                "exact_session_",
+            ));
             swift_sources!(header; selected.surfaces => [&exact_apple_tool::build::surface_args_header("exact_session_")]);
         }
     }
@@ -272,6 +248,12 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     if selected.archive_plan.list_rotors {
         exact_apple_tool::build::CoreArchivePlan::emit_list_rotor(false, &mut header, &mut swift);
         swift.push_str(include_str!("../swift/ListRotors.swift"));
+        if selected.archive_plan.window_rotors {
+            swift.push_str(include_str!(
+                "../../../apple/accessibility/RotorWindow.swift"
+            ));
+            swift.push_str(include_str!("../swift/WindowRotors.swift"));
+        }
     }
     emit_session_and_input_links(selected, &mut header, &mut swift);
     emit_transport_and_clock_links(selected, &mut header, &mut swift);
@@ -314,7 +296,9 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         );
     }
     swift_sources!(swift; selected.archive_plan.field_decorations => [
-        include_str!("../../../apple/controls/FieldSpans.swift"),
+        include_str!("../../../apple/controls/FieldSpans.swift")
+    ]);
+    swift_sources!(swift; selected.field && selected.archive_plan.field_decorations => [
         include_str!("../swift/FieldDecorations.swift")
     ] else "@inline(__always) func paintMacLine<T>(_ field: T, owner: SessionView? = nil, clear: Bool = false) {}\n");
     if selected.field_atoms && !selected.markdown_editor {
@@ -419,7 +403,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         } else {
             area
         };
-        if selected.archive_plan.paste {
+        if selected.field_paste {
             swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
             swift.push_str(include_str!("../swift/FieldPaste.swift"));
             swift.push_str(include_str!("../../../apple/scene/PasteOrder.swift"));
@@ -466,7 +450,6 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     }
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
-    swift_sources!(swift; selected.growing_textarea && selected.custom_fonts => [include_str!("../../../apple/fonts/EditorLines.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
     emit_media_and_vector_links(selected, &mut header, &mut swift);
     if selected.source_pictures {
@@ -550,13 +533,32 @@ extension SessionView {
     (header, swift)
 }
 
+pub(crate) fn emit_world_view(selected: &SelectedPlan, swift: &mut String) {
+    swift.push_str(
+        "@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n",
+    );
+    if selected.surfaces {
+        let view = if selected.surface_editor {
+            "WritingSurface"
+        } else {
+            "SurfaceView"
+        };
+        writeln!(
+            swift,
+            "  if drawsSurface(worldSurface(snapshot.row(id, .site))) {{ return {view}(frame: .zero) }}"
+        )
+        .unwrap();
+    }
+    swift.push_str("  return MacWorldView(frame: .zero)\n}\n");
+}
+
 pub(crate) fn href_schemes() -> String {
     use contract_types::url::{allowed_schemes, UrlSink};
     allowed_schemes(UrlSink::Href, &[]).join(r#"", ""#)
 }
 
 fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    let native = selected.native_hints && selected.account.is_none();
+    let native = selected.native_hints && (selected.account.is_none() || selected.native_events);
     let shown = native && selected.captured.is_some_and(|c| c.shown);
     swift_sources!(swift; shown || (selected.origin && native) => [r#"func postAppNativeEvent(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String, _ snapshot: Snapshot) -> Bool {
   postAppNativeEventWithRequest(session, target, kind, 0, value, snapshot)
@@ -600,7 +602,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
         if selected.worker_engine {
             header.push_str(exact_apple_tool::build::WORKER_ENGINE_C_HEADER);
             bindings! { header, swift, "exact_worker_";
-                selected.route_sheets || selected.dialog_sheets || selected.native_slots, "int32_t", "update_owner",
+                selected.route_sheets || selected.dialog_sheets || selected.native_slots || selected.archive_plan.mac_sidebar_content || selected.custom_sidebar, "int32_t", "update_owner",
                     "void *, ExactContentOwnerId, const ExactOwnerSample *" => "let exact_session_update_owner";
                 selected.viewport, "int32_t", "resize_with_insets",
                     "void *, float, float, float, ExactSafeAreaInsets" => "let exact_session_resize_with_insets";
@@ -647,7 +649,10 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 back_history: selected.video_picture,
                 live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
-                slot_owner: selected.native_slots && !selected.worker_engine,
+                slot_owner: (selected.native_slots
+                    || selected.archive_plan.mac_sidebar_content
+                    || selected.custom_sidebar)
+                    && !selected.worker_engine,
                 core_in_app: !selected.worker_engine && selected.multi_window,
                 styled: selected.styled_measure,
                 worker: selected.worker_engine,
@@ -995,7 +1000,7 @@ fn emit_dialog_and_origin_links(selected: &SelectedPlan, swift: &mut String) {
         include_str!("../swift/PopoverRect.swift")
     ] else "typealias MacSourceRect = Never\n@inline(__always) func macSourceRect(_: UnsafePointer<Double>?) -> Never? { nil }\n");
     swift_sources!(swift; selected.dialogs || selected.origin => ["struct MacDialogCommand { let target, action, generation, source, sourceGeneration: UInt32\n var sourceRect: MacSourceRect? = nil }\n"]);
-    if selected.account.is_some() {
+    if selected.account.is_some() || selected.origin && selected.multi_window {
         return;
     }
     hooks! { swift, selected.origin;
@@ -1015,6 +1020,14 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   var pendingAlignment: NSTextAlignment?
   var placeholderCache: MacPlaceholderCache?
   var linePadding: CGFloat?
+
+  // Single-line mode draws text and placeholders of any font but the system's on a fixed baseline,
+  // away from the line of the editor. Drawing leaves the mode out. Editing keeps it, because it
+  // turns the line breaks of a paste into spaces.
+  override var usesSingleLineMode: Bool {
+    get { NSGraphicsContext.current == nil && super.usesSingleLineMode }
+    set { super.usesSingleLineMode = newValue }
+  }
 
   override func drawInterior(withFrame rect: NSRect, in view: NSView) {
     smoothMacCell(view)
@@ -1040,7 +1053,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   ) {
     super.edit(
       withFrame: editorFrame(rect), in: view, editor: editor, delegate: delegate, event: event)
-    alignMacBareEditor(view)
+    (view as? NSTextField)?.alignMacEditor()
     spaceMacEditor(view)
   }
 
@@ -1050,7 +1063,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     super.select(
       withFrame: editorFrame(rect), in: view, editor: editor, delegate: delegate, start: start,
       length: length)
-    alignMacBareEditor(view)
+    (view as? NSTextField)?.alignMacEditor()
     spaceMacEditor(view)
   }
 }
@@ -1081,19 +1094,6 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   }
 "#;
     const EDITOR: &str = r#"
-  override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
-    let editor = super.setUpFieldEditorAttributes(textObj)
-    removeLinePadding(of: editor)
-    smoothMacEditor(controlView, editor)
-    return editor
-  }
-"#;
-    let accessibility = crate::links_desktop::field_cell_accessibility(selected);
-    swift_sources! { swift;
-        selected.field => [
-            optional(!selected.archive_plan.paste, "final "),
-            r#"class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
-"#, optional(selected.spaced_field, SPACING), r#"
   // The first keystroke can precede controlTextDidBeginEditing.
   override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
     let editor = super.setUpFieldEditorAttributes(textObj)
@@ -1104,7 +1104,13 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     smoothMacEditor(controlView, editor)
     return editor
   }
-"#, &accessibility, GEOMETRY,
+"#;
+    let accessibility = crate::links_desktop::field_cell_accessibility(selected);
+    swift_sources! { swift;
+        selected.field => [
+            optional(!selected.field_paste, "final "),
+            "class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {",
+            optional(selected.spaced_field, SPACING), EDITOR, &accessibility, GEOMETRY,
             "final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {", EDITOR, &accessibility, GEOMETRY
         ];
     }
@@ -1112,7 +1118,6 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
         // AppKit insets the clip of a bare field's editor when the field has no focus ring, and
         // scrolls the text by that inset after an edit.
         hooks! { swift, selected.bare_field;
-            @MainActor "alignMacBareEditor(_ view: NSView)" => "(view as? NSTextField)?.alignMacEditor()";
             @MainActor "clearMacEditorInset(_ clip: NSClipView)" => [r#"{
   if !NSEdgeInsetsEqual(clip.contentInsets, NSEdgeInsets()) { clip.contentInsets = NSEdgeInsets() }
 }"#];
@@ -1280,7 +1285,7 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
         r#"    field.isEditable = editable
 "#,
         optional(selected.sized_field, "    let font = macFieldFont(field, snapshot, id, font)\n"),
-        r#"    if field.font != font { field.font = font }
+        r#"    field.applyMacFont(font)
     field.applyMacAlignment(alignment)
     applyMacFieldBox(field, node, snapshot, dark)
     field.textColor = color
@@ -1475,7 +1480,11 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
   let server = MacControlServer(socketPath: args[idx + 1], host: host, attached: session != nil)
   server.start()
   host.controlServerStorage = server
-}"#];
+}"#], r#"
+  if CommandLine.arguments.contains("--exact-control-socket") {
+    fputs("exact-macos: a release app has no control socket. Build it without --release, or use --exact-probe with --exact-script.\n", stderr)
+  }
+"#;
         @MainActor "traceMacCommit(_ host: SessionView)" =>
             "(host.controlServerStorage as? MacControlServer)?.trace?.record(host)";
         @MainActor "stopMacControlServer(_ host: SessionView)" => [r#"{

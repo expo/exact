@@ -36,7 +36,7 @@ fn box_changes_read_each_new_set_of_dimensions_once() {
                 tree.set_measured_leaf(k, tree.epoch(k), source).unwrap();
             }
             if measured {
-                assert_eq!(tree.hints(k).node_flags, SubtreeHints::NODE_PLAIN_ITEM);
+                assert_eq!(tree.hints(k).node_flags, SubtreeHints::OF_MEASURED);
                 assert_eq!(
                     before,
                     tree.calc.box_scans.get(),
@@ -584,7 +584,7 @@ fn rollback_of_a_downward_reparent_keeps_the_former_parent_refusing_bits() {
         let refusing = |job: &crate::LayoutJob| {
             let node = job.tree().node(root);
             let indices = node.refusing_children.indices();
-            indices.map(|i| node.children[i]).collect::<Vec<_>>()
+            indices.map(|i| node.children()[i]).collect::<Vec<_>>()
         };
         assert_eq!(job.tree().children(root), [moved, middle, last]);
         assert_eq!(refusing(&job), [moved, last], "budget {budget}");
@@ -613,6 +613,7 @@ fn shared_dimensions_are_read_once_without_sharing_descendant_counts() {
         ..Default::default()
     });
     let root = tree.insert_box(None, absolute.clone(), None::<&mut fn(NodeKey)>);
+    tree.calc.insert(CalcExpression::default());
     for _ in 0..12 {
         let row = tree.insert_box(Some(root), absolute.clone(), None::<&mut fn(NodeKey)>);
         let child = tree.insert_box(Some(row), relative.clone(), None::<&mut fn(NodeKey)>);
@@ -877,7 +878,7 @@ fn styles_that_differ_in_one_field_are_unequal() {
             ..Default::default()
         },
         absolute_clearance: sides,
-        inset_credit: 1,
+        positioned_flags: BoxStyle::ROW_CONTAINS[0],
         resolved_deps: SubtreeDeps { viewport: 1, ..Default::default() },
     }
 }
@@ -892,4 +893,20 @@ fn flex_factors_are_equal_only_with_the_same_bits() {
     };
     assert_eq!(grows(f32::NAN), grows(f32::NAN));
     assert_ne!(grows(0.), grows(-0.));
+}
+
+/// An app writes `align-self` in both fields, and a block reads neither for a child in flow.
+#[test]
+fn a_wrapper_may_have_an_alignment() {
+    let mut style = BoxStyle {
+        display: Display::Block,
+        size: [LengthValue::Auto, LengthValue::Percent(1.)],
+        ..Default::default()
+    };
+    assert!(style.is_wrapper());
+    style.align_self = AlignSelf::Center;
+    style.grid_item.align_self = GridAlignment::Standard(AlignSelf::Center);
+    assert!(style.is_wrapper());
+    style.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Center);
+    assert!(!style.is_wrapper());
 }

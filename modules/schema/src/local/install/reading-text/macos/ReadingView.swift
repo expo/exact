@@ -5,6 +5,33 @@ final class ReadingTextView: NSTextView {
   private var selectedDuringClick = false
   private weak var pending: Timer?
 
+  override func accessibilityValue() -> String? {
+    sentence?.accessibleText ?? super.accessibilityValue()
+  }
+
+  override func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool
+  {
+    guard let maskedText = sentence?.maskedText else {
+      return super.writeSelection(to: board, types: types)
+    }
+    // AppKit requests the legacy string type for a text view's Copy command.
+    guard types.contains(.string) || types.contains(.init("NSStringPboardType")) else {
+      return false
+    }
+    let label = selectedRanges.map { maskedText($0.rangeValue) }.joined()
+    guard !label.isEmpty else { return false }
+    board.declareTypes([.string], owner: nil)
+    return board.setString(label, forType: .string)
+  }
+
+  override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+    let actions = super.accessibilityCustomActions()
+    guard let sentence else { return actions }
+    return sentence.lookupActions(addingTo: actions) { name, activate in
+      NSAccessibilityCustomAction(name: name, handler: activate)
+    }
+  }
+
   override func setSelectedRanges(
     _ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool
   ) {

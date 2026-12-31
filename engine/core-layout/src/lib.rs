@@ -524,6 +524,8 @@ impl CoreLayoutDriver {
         if self.uses_measured_leaf(kind, style) {
             let leaf = self.make_leaf(id, kind, style, text, markdown);
             self.job.txn_set_leaf(key, Some(leaf));
+        } else if kind == LayoutKind::Canvas {
+            self.set_canvas_leaf(key);
         } else {
             self.sync_inline_text(key, kind, style, text);
         }
@@ -639,6 +641,7 @@ impl LayoutDriver for CoreLayoutDriver {
                         ))
                     || p.is_caption
             });
+        let in_canvas = parent_meta.is_some_and(|p| p.kind == LayoutKind::Canvas);
         let grid = !is_caption && self.keeps_line_lengths(kind, style);
         let core::task::Poll::Ready(text) =
             TextEdit::poll(&mut self.text_edit, "mount", id, text, None, grid)?
@@ -737,6 +740,9 @@ impl LayoutDriver for CoreLayoutDriver {
                 self.mark_button_dirty(id);
             }
             self.table_on_mount(id, parent, kind);
+            if let Some(canvas) = parent.filter(|_| in_canvas) {
+                self.refit_canvas(canvas)?;
+            }
             system_spacing! { self.mark_spacing(id); }
         }
         Ok(true)
@@ -1045,6 +1051,8 @@ impl LayoutDriver for CoreLayoutDriver {
         if self.uses_measured_leaf(kind, &style) {
             let leaf = self.make_leaf(id, kind, &style, &text, markdown);
             self.job.txn_set_leaf(key, Some(leaf));
+        } else if kind == LayoutKind::Canvas {
+            self.set_canvas_leaf(key);
         } else {
             self.job.txn_set_leaf(key, None);
             self.sync_slot_inline_text(id)?;

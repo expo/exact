@@ -513,3 +513,66 @@ fn a_field_keeps_its_edit_when_the_box_around_it_gains_a_role() {
     let name = "disclosure::tests::a_field_keeps_its_edit_when_the_box_around_it_gains_a_role";
     in_window(name, plan(LOOSE), regroup_fields());
 }
+
+const MISAIMED: &str = r#"component App:
+  state open = true
+  state gone = false
+  state locked = false
+  action toggled(e: ToggleEvent):
+    open = e.newState == "open"
+  action shut:
+    open = false
+    focus("words")
+  action vanish:
+    gone = true
+    focus("words")
+  action lock:
+    locked = true
+    focus("memo")
+  view:
+    column width=300:
+      text "Words" id="words"
+      details open=open toggle=toggled:
+        summary:
+          text "Notes"
+        button "Shut" press=shut
+      if !gone:
+        button "Gone" press=vanish
+      if !locked:
+        button "Lock" press=lock
+      textarea id="memo" aria-label="Memo" disabled=true height=40
+      button "Next"
+"#;
+
+/// An action that takes the focused button away and calls `focus` on a text or a disabled
+/// text area, which cannot take it.
+async fn use_a_focus_that_nothing_can_take() {
+    let hand = Hand::opened("Shut").await;
+    let button = |text: &str| {
+        let label = labelled(hand.0.upcast_ref(), text).unwrap_or_else(|| panic!("no {text}"));
+        label.ancestor(gtk4::Button::static_type()).unwrap()
+    };
+    let focus = || GtkWindowExt::focus(&hand.0);
+    let notes = button("Notes");
+    assert!(button("Shut").grab_focus());
+    hand.key("space").await;
+    // The summary gets the focus, as without the `focus`.
+    hand.eventually(|_| focus().as_ref() == Some(&notes)).await;
+    for (name, next) in [("Gone", "Lock"), ("Lock", "Next")] {
+        assert!(button(name).grab_focus());
+        hand.key("space").await;
+        hand.eventually(|window| labelled(window.upcast_ref(), name).is_none())
+            .await;
+        // Tab goes on from the button's place.
+        hand.key("Tab").await;
+        hand.focused(next).await;
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_focus_that_nothing_can_take_changes_nothing() {
+    let name = "disclosure::tests::a_focus_that_nothing_can_take_changes_nothing";
+    in_window(name, plan(MISAIMED), use_a_focus_that_nothing_can_take());
+}

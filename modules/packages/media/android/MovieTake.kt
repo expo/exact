@@ -13,10 +13,7 @@ import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
-import android.media.MediaCodecList
-import android.media.MediaFormat
 import android.media.MediaRecorder
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.util.Range
@@ -79,9 +76,11 @@ internal open class MovieTake(
     private val answers = Executor { if (!thread.post(it)) it.run() }
     private var opening: Continuation<Unit>? = null
     private var camera: CameraDevice? = null
-    private var recorder: MediaRecorder? = null
+    private var recorder: MovieRecorder? = null
     private var recording = false
-    private var ended = false
+    var ended = false
+        private set
+    var startMuted = false
 
     /** Why the take ended without a file. */
     @Volatile var failure: Throwable? = null
@@ -133,7 +132,9 @@ internal open class MovieTake(
 
     protected open fun closeCamera() { camera?.close() }
 
-    protected open fun release() {
+    protected open fun release() = releaseRecorder()
+
+    protected fun releaseRecorder() {
         recorder?.release()
         recorder = null
     }
@@ -157,7 +158,7 @@ internal open class MovieTake(
                 ),
             ),
         ) { "Unavailable: this device has no camera" }
-        val range = prepare(traits)
+        val range = prepare(traits).first
         manager.openCamera(id, answers, object : CameraDevice.StateCallback() {
             override fun onOpened(device: CameraDevice) {
                 if (ended) return device.close()
@@ -174,53 +175,40 @@ internal open class MovieTake(
         if (ended) device.close() else end(IllegalStateException(why))
     }
 
-    /** Returns the range of rates for the camera. */
-    protected fun prepare(traits: CameraCharacteristics): Range<Int> {
-        val sizes: Array<Size>? = traits[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
+    protected fun prepare(traits: CameraCharacteristics): Pair<Range<Int>, Size> {
+        val sizes = traits[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
             ?.getOutputSizes(MediaRecorder::class.java)
         check(!sizes.isNullOrEmpty()) { "Unavailable: the camera lists no size for a recording" }
-        val ranges = traits[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
-        val encoders = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-        // A camera also lists sizes for photos and rates for small pictures, which no encoder takes together.
-        val (range, size) = checkNotNull(nearest(ranges.toList(), sizes.toList(), wish) { size, rate ->
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, size.width, size.height)
-            format.setInteger(MediaFormat.KEY_FRAME_RATE, rate)
-            encoders.findEncoderForFormat(format) != null
-        }) { "Unavailable: no encoder takes the camera's pictures" }
+        val format = checkNotNull(recordingFormat(traits, sizes.toList())) {
+            "Unavailable: no encoder takes the camera's pictures"
+        }
+        prepareRecorder(traits, format)
+        return format
+    }
+
+    protected fun recordingFormat(traits: CameraCharacteristics, sizes: List<Size>): Pair<Range<Int>, Size>? {
+        val formats = RecordingFormats(traits)
+        return nearest(formats.ranges.toList(), sizes, wish, formats::accepts)
+    }
+
+    protected fun prepareRecorder(traits: CameraCharacteristics, format: Pair<Range<Int>, Size>) {
+        val (range, size) = format
         val rate = range.upper
         val front = traits[CameraCharacteristics.LENS_FACING] == CameraMetadata.LENS_FACING_FRONT
         @Suppress("DEPRECATION")
         val display = activity.windowManager.defaultDisplay.rotation * 90
-        @Suppress("DEPRECATION")
-        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(activity) else MediaRecorder()
-        this.recorder = recorder
-        recorder.setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
-        recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
-        recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-        recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-        recorder.setVideoSize(size.width, size.height)
-        recorder.setVideoFrameRate(rate)
-        // 0.15 bits for each pixel is 4 Mbit/s for 1280 × 720 at 30 frames a second.
-        recorder.setVideoEncodingBitRate((size.width.toLong() * size.height * rate * 15 / 100).coerceAtMost(100_000_000).toInt())
-        recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-        recorder.setAudioSamplingRate(48_000)
-        recorder.setAudioEncodingBitRate(128_000)
-        recorder.setOrientationHint(turnOf(traits[CameraCharacteristics.SENSOR_ORIENTATION] ?: 0, display, front))
-        recorder.setMaxDuration(wish.maxDurationMs)
-        recorder.setOutputFile(file.path)
-        recorder.setOnInfoListener { _, what, _ ->
-            if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED ||
-                what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) end()
-        }
-        recorder.setOnErrorListener { _, what, _ ->
-            // `stop` is not allowed after an error, so the file is not a movie.
+        val writer = MovieRecorder(activity, thread, { end() }) { error ->
             recording = false
-            end(IllegalStateException("Unavailable: recorder error $what"))
+            end(error)
         }
-        recorder.registerAudioRecordingCallback(answers, Listener())
-        recorder.prepare()
-        return range
+        recorder = writer
+        // 0.15 bits for each pixel is 4 Mbit/s for 1280 × 720 at 30 frames a second.
+        val bits = (size.width.toLong() * size.height * rate * 15 / 100).coerceAtMost(100_000_000).toInt()
+        val rotation = turnOf(traits[CameraCharacteristics.SENSOR_ORIENTATION] ?: 0, display, front)
+        writer.prepare(size, rate, bits, rotation, wish.maxDurationMs, file, answers, Listener())
     }
+
+    val activeRecorder get() = recorder?.takeIf { recording && !ended }
 
     /**
      * Android gives silence to the app while a call has the microphone. A microphone that was off from the start
@@ -249,18 +237,26 @@ internal open class MovieTake(
                     if (ended) return ready.close()
                     attempt { record(ready, request) }
                 }
-                override fun onConfigureFailed(failed: CameraCaptureSession) =
-                    end(IllegalStateException("Unavailable: the camera refused the recording"))
+                override fun onConfigureFailed(failed: CameraCaptureSession) {
+                    if (!ended) attempt { refused() }
+                }
             },
         )
         // Some cameras choose their mode by the rate before the first picture.
         session.sessionParameters = request
-        device.createCaptureSession(session)
+        try {
+            device.createCaptureSession(session)
+        } catch (_: IllegalArgumentException) {
+            refused()
+        }
+    }
+
+    protected open fun refused() {
+        error("Unavailable: the camera refused the recording")
     }
 
     protected open fun record(session: CameraCaptureSession, request: CaptureRequest) {
-        session.setRepeatingRequest(request, null, thread)
-        checkNotNull(recorder).start()
+        checkNotNull(recorder).start(startMuted) { session.setRepeatingRequest(request, null, thread) }
         recording = true
         opening?.resumeWith(Result.success(Unit))
         opening = null

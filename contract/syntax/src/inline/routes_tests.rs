@@ -238,16 +238,16 @@ component Search:
     );
 }
 
-/// An `outlet` keys its pages by visit, so the root's key is the compiler's to choose. The author's
-/// stays only when the outermost elements of every screen have keys of their own.
+/// An `outlet` keys its pages by visit, so the root's key is the compiler's to choose, also when
+/// every screen has a key of its own.
 #[test]
-fn the_root_key_is_the_authors_only_for_screens_with_keys() {
+fn the_root_key_is_the_authors_only_when_it_names_the_open_visit() {
     use crate::Node;
-    let written = |root: &str, screen: &str, more: &str| {
+    let written = |root: &str, screen: &str| {
         let source = format!(
             "routes nav:\n  home \"/\" Home\n  far \"/far\" Far\ncomponent App:\n  view:\n    main navigationKey={root}:\n      outlet\n\
              component Home:\n  view:\n    {screen}\n\
-             component Far:\n  view:\n    column navigationKey=\"/far\":\n      text \"Far\"\n{more}"
+             component Far:\n  view:\n    column navigationKey=\"/far\":\n      text \"Far\"\n"
         );
         let file = crate::parse(&source).unwrap();
         let view = super::routes::expand_outlets(&file, &file.components[0].view).unwrap();
@@ -256,27 +256,22 @@ fn the_root_key_is_the_authors_only_for_screens_with_keys() {
         };
         attrs[0].written
     };
-    let text = "text \"Home\"";
-    let card = "component Card:\n  view:\n    column navigationKey=\"/\":\n      text \"Card\"\n";
-    let url = "top(nav).url";
-    for root in [url, "`page-${top(nav).id}`", "key", "\"home\""] {
-        assert!(!written(root, text, ""), "{root}");
+    for screen in [
+        "text \"Home\"",
+        "column navigationKey=\"/\":\n      text \"Home\"",
+    ] {
+        for (root, own) in [
+            ("top(nav).url", false),
+            ("`page-${top(nav).id}`", false),
+            ("key", false),
+            ("nav.tab", false),
+            ("\"home\"", false),
+            ("`${top(nav).id}`", true),
+            ("top(nav).id", true),
+        ] {
+            assert_eq!(written(root, screen), own, "{root} {screen}");
+        }
     }
-    for root in ["`${top(nav).id}`", "top(nav).id"] {
-        assert!(written(root, text, ""), "{root}");
-    }
-    assert!(!written(url, text, card), "no screen draws the card");
-    let own = "column navigationKey=\"/\":\n      text \"Home\"";
-    assert!(written(url, own, ""));
-    assert!(written(url, "Card()", card));
-    let arms = |other: &str| {
-        format!(
-            "if top(nav).url == \"/\":\n      {own_in_arm}\n    else:\n      {other}",
-            own_in_arm = own.replace("\n", "\n  ")
-        )
-    };
-    assert!(written(url, &arms("Card()"), card));
-    assert!(!written(url, &arms(text), ""), "one arm has no key");
 }
 
 /// Every visit stays mounted, so the open visit's key on a screen is on all of them at once.
@@ -303,5 +298,21 @@ fn a_screen_of_an_outlet_cannot_take_the_key_of_the_open_visit() {
     ] {
         let expected = takes.then_some("syntax-outlet-key");
         assert_eq!(refused(screen), expected, "{screen}");
+    }
+}
+
+#[test]
+fn outlet_rejects_unused_content_at_its_source() {
+    for (suffix, name, line, col) in [
+        (" padding=20", "padding", 3, 12),
+        (" e", "argument", 3, 12),
+        (" nav padding=20", "argument", 3, 12),
+        (":\n      text \"Child\"", "child", 4, 7),
+    ] {
+        let source = format!("component App:\n  view:\n    outlet{suffix}\n");
+        let error = crate::parse(&source).err().expect("unused outlet content");
+        assert_eq!(error.id, "syntax-outlet-content");
+        assert_eq!((error.span.line, error.span.col), (line, col));
+        assert!(error.message.contains(name) && error.message.contains("box around"));
     }
 }

@@ -80,6 +80,7 @@ pub(super) fn hooks(
     row_hooks.window_items = census.list_windows.patch_items;
     row_hooks.window_reach = census.list_windows.reach;
     row_hooks.window_across = census.list_windows.across;
+    row_hooks.window_leftward = census.list_windows.leftward;
     row_hooks.window_snaps = census.list_windows.snaps;
     row_hooks.window_measured_reach = (
         census.list_windows.measured_reach,
@@ -116,7 +117,15 @@ pub(super) fn hooks(
     crate::media::push_row_hooks(plan, &mut row_hooks);
     row_hooks.after_patch = crate::head::patch_end(authored.unwrap_or(plan), census);
     if routed && crate::route_scroll::enabled(plan) {
-        crate::route_scroll::wire_mount(&mut row_hooks);
+        // Mount precedes attribute writes. An adopted static row can have only its key.
+        row_hooks.mount = if plan.facts.route_options.mark_scrollers {
+            "routeScrollAdd(node,row.attrs?.['data-exact-scroll']!==undefined);"
+        } else {
+            "routeScrollAdd(node);"
+        };
+        row_hooks.record.push_str(
+            "if(row.scrollFrame!==undefined)routeScrollFrames.set(node,row.scrollFrame);",
+        );
     }
     let split = routed && crate::routes::split::active(plan, census);
     let media = plan.facts.media.enabled();
@@ -160,7 +169,7 @@ pub(super) fn hooks(
         // the authored style and that result are unchanged.
         // The development and SDUI writers manage their own styles.
         if !development && !census.sdui_document && crate::routes::split::has_resizable(plan) {
-            row_hooks.attrs.push_str("if(name==='style'&&node._split?.[0]===value&&node._split[1]===node.getAttribute('style'))continue;");
+            row_hooks.attrs.push_str("if(name==='style'){const kept=routeSplitKept.get(node);if(kept&&kept.source===value&&kept.result===node.getAttribute(name))continue;}");
         }
         row_hooks.record.push_str("routeSplitRemember(node,row);");
         let runtime = crate::routes::split::runtime_for(

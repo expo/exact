@@ -3,23 +3,23 @@
 //! refused (LLP 1172.009.000 D1–D3).
 use exact_engine_api::{reply_authority::ReplyEpoch, Call, CapabilityInfo, Reply};
 use exact_js_api::{EngineConfig, JsEngine};
-use exact_js_ibex::capsec_secrets::SecretStore;
 use exact_js_ibex::carrier::LocalCall;
 use exact_js_ibex::IbexAppCarrier;
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
 use exact_plan::{TypeKind, Value};
+use exact_service_secrets::SecretStore;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 /// A store that counts its operations and can be changed by another writer.
 #[derive(Default)]
-struct Store {
-    items: Mutex<BTreeMap<String, String>>,
-    operations: Mutex<usize>,
+pub(super) struct Store {
+    pub(super) items: Mutex<BTreeMap<String, String>>,
+    pub(super) operations: Mutex<usize>,
     /// Set the item to this before the next write, as another session would.
     racer: Mutex<Option<String>>,
-    unavailable: Mutex<bool>,
+    pub(super) unavailable: Mutex<bool>,
     /// Whether the store applies presence policies, and if so whether an unlock is there.
     presence: Mutex<Option<bool>>,
     /// The policy words each protected name was declared with.
@@ -512,7 +512,8 @@ fn a_change_after_a_write_is_refused_and_kept() {
 
 #[test]
 fn a_wakes_http_authority_does_not_authorize_secret_writes() {
-    use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+    use exact_js_ibex::JsHttpTransport;
+    use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
     use std::net::IpAddr;
 
     struct Offline;
@@ -530,6 +531,7 @@ fn a_wakes_http_authority_does_not_authorize_secret_writes() {
             panic!("no request")
         }
     }
+    impl JsHttpTransport for Offline {}
 
     let (carrier, store) = carrier();
     let mut wake = carrier.with_wake_http("add", Arc::new(Offline)).unwrap();

@@ -7,6 +7,7 @@ use contract_syntax::{Attr, Expr, Span, TemplatePart};
 use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel_style::style::sides as box_sides;
 use exact_kernel_style::{PropId, StyleId, StyleValue, StyleValueError};
+use std::collections::{HashMap, HashSet};
 use std::{cell::Cell, rc::Rc};
 
 mod prop_syntax;
@@ -329,10 +330,10 @@ impl Anchors {
                 "anchor-name" | "position-anchor" => {}
                 _ => continue,
             }
-            if let Some(platform) =
-                platform.filter(|p| !matches!(*p, "web" | "ios" | "macos" | "linux" | "android"))
-            {
-                return err("lower-attr-tag", format!("`{key}` works on the web, iOS, macOS, Linux and Android, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
+            let works =
+                |p: &str| matches!(p, "web" | "ios" | "macos" | "linux" | "android" | "windows");
+            if let Some(platform) = platform.filter(|p| !works(p)) {
+                return err("lower-attr-tag", format!("`{key}` works on the web, iOS, macOS, Linux, Android and Windows, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
             }
             if key == "position-anchor" && platform == Some("android") {
                 for a in attrs {
@@ -430,7 +431,66 @@ pub(crate) fn check_paragraph_dirs(tag: &str, attrs: &[Attr]) -> Result<(), Lowe
         a.span,
     )
 }
+
+/// A written literal with no font dependency has the same verdict throughout
+/// one view lowering. A new pass may install a different design.
+#[derive(Default)]
+pub(crate) struct LiteralStyles {
+    numbers: HashSet<(usize, u64)>,
+    strings: HashMap<usize, HashSet<Box<str>>>,
+}
+
 impl crate::Lowerer<'_> {
+    pub(crate) fn check_style_binding(
+        &mut self,
+        a: &Attr,
+        rows: &[StyleId],
+        ty: &Ty,
+        fonts: &[FontUse],
+        scope: &Scope,
+    ) -> Result<(), LowerError> {
+        let check = |lower: &Self| lower.check_style(a, rows, ty, fonts, scope);
+        if !a.written || !fonts.is_empty() || !matches!(a.value, Expr::Number(..) | Expr::Str(..)) {
+            return check(self);
+        }
+        let Some(i) = crate::style_names::position(&a.name) else {
+            return check(self);
+        };
+        // A shorthand can send the same value to different subsets of its rows.
+        if !matches!(crate::style_names::STYLE_NAMES[i].2, tags::AttrTarget::Styles(ids) if ids == rows)
+        {
+            return check(self);
+        }
+        match (&a.value, ty) {
+            (Expr::Str(s, _), Ty::String) => {
+                if !self
+                    .cx
+                    .literals
+                    .strings
+                    .get(&i)
+                    .is_some_and(|set| set.contains(s.as_str()))
+                {
+                    check(self)?;
+                    self.cx
+                        .literals
+                        .strings
+                        .entry(i)
+                        .or_default()
+                        .insert(s.as_str().into());
+                }
+            }
+            (Expr::Number(n, _), Ty::Number) => {
+                let key = (i, n.to_bits());
+                if !self.cx.literals.numbers.contains(&key) {
+                    check(self)?;
+                    self.cx.literals.numbers.insert(key);
+                }
+            }
+            _ => return check(self),
+        }
+        Ok(())
+    }
+
     /// `check_style_value` with this lowering's shapes.
     pub(crate) fn check_style(
         &self,

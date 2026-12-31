@@ -531,6 +531,8 @@ fn a_receipt_another_construction_issued_is_refused() {
 
 #[path = "contract/scroll_overflow.rs"]
 mod scroll_overflow;
+#[path = "contract/shared_scrollers.rs"]
+mod shared_scrollers;
 
 #[path = "contract/bound_display.rs"]
 mod bound_display;
@@ -1254,6 +1256,9 @@ fn native_button_sizing_follows_the_label_from_open() {
         }
     }
 }
+
+#[path = "contract/transformed_captions.rs"]
+mod transformed_captions;
 
 #[path = "contract/positioned.rs"]
 mod positioned;

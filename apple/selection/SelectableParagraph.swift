@@ -48,6 +48,11 @@ private final class ParagraphContainer: NSTextContainer {
   #if TYPOGRAPHY
     private var breaks: PrewrapBreaks?
 
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      resizeReader(textLayoutManager)
+    }
+
     fileprivate func setPrewrap(_ enabled: Bool) {
       guard enabled || breaks != nil, let manager = textLayoutManager else { return }
       if manager.delegate !== breaks { breaks = nil }
@@ -67,6 +72,7 @@ private final class ParagraphContainer: NSTextContainer {
   func resetForReuse() {
     #if TYPOGRAPHY
       setPrewrap(false)
+      setReaderLayout(self, false)
     #endif
     observeParagraph(self, nil, 0)
     readingHost = nil
@@ -80,7 +86,9 @@ private final class ParagraphContainer: NSTextContainer {
     -> NSAttributedString
   {
     #if TYPOGRAPHY
-      return paragraphText(level(source), white)
+      let painted = labelHighlights(host, id)?(source) ?? source
+      let text = paragraphText(level(painted), white)
+      return readerLines(text, self, host.platformFont(id), white)
     #else
       return source
     #endif
@@ -156,7 +164,10 @@ private final class ParagraphContainer: NSTextContainer {
   let text = snapshot.text(id)
   let links = ParagraphLinks(snapshot, id)
   func display(_ attributes: [NSAttributedString.Key: Any]) {
-    let source = links.applying(.link, to: NSAttributedString(string: text, attributes: attributes))
+    let styled =
+      selectableMarkdown(host, id, text, attributes)
+      ?? NSAttributedString(string: text, attributes: attributes)
+    let source = links.applying(.link, to: styled)
     let content = paragraph.formatted(atomText(host, id, source, paragraph), host, id, white)
     paragraph.display(content)
     #if TYPOGRAPHY
@@ -170,10 +181,20 @@ private final class ParagraphContainer: NSTextContainer {
     let height = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
     let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)
     let container = paragraph.textContainer
-    if container.maximumNumberOfLines != lines { container.maximumNumberOfLines = lines }
+    if container.maximumNumberOfLines != lines {
+      container.maximumNumberOfLines = lines
+      // TextKit can reuse the old breaks when only the clamp changes.
+      let storage = paragraph.textStorage
+      if storage.length > 0 {
+        storage.edited(.editedAttributes, range: NSRange(0..<storage.length), changeInLength: 0)
+      }
+    }
     if container.lineBreakMode != mode { container.lineBreakMode = mode }
+    // TextKit truncates the first line if the paragraph also requests a tail ellipsis.
+    let wrap =
+      lines > 1 && mode == .byTruncatingTail && white != SceneKernelWhiteSpace.pre.rawValue
     var attributes = lineAttributes(
-      font, height, alignment, mode, CGFloat(row?.spacing ?? 0),
+      font, height, alignment, wrap ? .byWordWrapping : mode, CGFloat(row?.spacing ?? 0),
       host.writingDirection(id), hyphenate: row?.hyphens == SceneKernelHyphens.auto.rawValue,
       tightening: tightens(row?.numeric ?? 0) ?? false)
     attributes.merge(textDecoration((row?.decoration ?? 0) & 3)) { _, new in new }
@@ -189,12 +210,25 @@ private final class ParagraphContainer: NSTextContainer {
   #endif
 }
 
+@MainActor func clearParagraphSelections(_ host: SessionView) {
+  for case let reader as SelectableParagraph in host.views.values
+  where reader.selectedRange.length > 0 {
+    reader.selectedRange = NSRange()
+    if reader.isFirstResponder { reader.resignFirstResponder() }
+    reader.delegate?.textViewDidChangeSelection?(reader)
+  }
+}
+
 @MainActor func resetRecycledParagraph(_ host: SessionView, _ view: UIView) {
   guard let paragraph = view as? SelectableParagraph else { return }
   paragraph.resetForReuse()
 }
 
 @inline(__always) private func observeParagraph(_: some UIView, _: SessionView?, _: UInt32) {}
+
+@inline(__always) private func selectableMarkdown<T>(
+  _: some UIView, _: UInt32, _: String, _: T
+) -> NSAttributedString? { nil }
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func atomText<T>(_: some UIView, _: UInt32, _ source: T, _: UIView) -> T {
@@ -209,3 +243,10 @@ private final class ParagraphContainer: NSTextContainer {
 @inline(__always) private func columnReader(_: some UIView, _ type: UIView.Type) -> UIView.Type {
   type
 }
+
+// A reader in an app with custom fonts links the concrete overloads.
+@inline(__always) private func readerLines<T>(
+  _ text: T, _: UITextView, _: @autoclosure () -> UIFont, _: UInt32
+) -> T { text }
+@inline(__always) func setReaderLayout(_: some UIView, _: Bool) {}
+@inline(__always) private func resizeReader<T>(_: @autoclosure () -> T) {}

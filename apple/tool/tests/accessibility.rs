@@ -526,6 +526,16 @@ fn rotor_follows_the_presentation() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "runs VoiceOver list actions and answers native alerts on a simulator"]
+fn list_actions_return_to_the_surviving_row() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("list-menu")?,
+        serde_json::json!([{"focus":"B"}, {"focus":"C"}, {"focus":"C"}, {"focus":"C"}])
+    );
+    Ok(())
+}
+
 /// Runs the checks of one fixture in its app, and gives what they recorded.
 fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
     let product = build::build_app_core_from(
@@ -537,6 +547,8 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
         app,
         &root().join(if app == "a-rotor" {
             "apps/apple-list/a-rotor.contract".to_owned()
+        } else if app == "list-menu" {
+            "apple/tool/tests/gestures/list-menu/app.contract".to_owned()
         } else {
             format!("apple/tool/tests/accessibility/{app}.contract")
         }),
@@ -1348,4 +1360,81 @@ fn sidebar_sections_keep_the_selected_deck() -> Result<()> {
     let deleted = device.delete();
     result?;
     deleted
+}
+
+#[test]
+#[ignore = "reads UIKit keyboard focus on a dedicated iPad simulator"]
+fn keyboard_focus_on_ipad() -> Result<()> {
+    let app = "keyboard-focus";
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        app,
+        &root().join("apple/tool/tests/accessibility/keyboard-focus.contract"),
+    )?;
+    let mut device = Simulator::pad("f3-ipad-rtl-grid-keys")?;
+    device.install(&product)?;
+    let report = device.launch_once(
+        &product,
+        "accessibility.json",
+        &["--accessibility-suite", "--keyboard-focus"],
+    )?;
+    device.delete()?;
+    eprintln!("{report}");
+    assert_eq!(report["failures"], serde_json::json!([]));
+    assert_eq!(report["steps"].as_array().unwrap().len(), 33);
+    assert_eq!(report["steps"][0]["focused"], "Code");
+    assert_eq!(report["announcements"], serde_json::json!([]));
+    Ok(())
+}
+
+// The simulator can report a nil cursor even after a direct screenChanged post.
+#[test]
+fn keyboard_recovery_does_not_post_to_voiceover() {
+    for source in [
+        include_str!("../../keyboard/ControlFocus.swift"),
+        include_str!("../../keyboard/GridKeys.swift"),
+    ] {
+        assert!(!source.contains("UIAccessibility"));
+        assert!(!source.contains("AccessibilityNotification"));
+    }
+}
+
+#[test]
+#[ignore = "checks the accessibility tree and taps the same point twice in a release app"]
+fn bound_visibility_keeps_space_and_passes_presses_through() -> Result<()> {
+    observe_controls(
+        "bound-visibility",
+        "apple/tool/tests/accessibility/visibility.contract",
+        false,
+        include_str!("accessibility/BoundVisibility.swift"),
+        "BoundVisibility",
+    )
+}
+
+#[test]
+#[ignore = "observes the drawer in a stamped development app"]
+fn bound_visibility_on_the_resident_host() -> Result<()> {
+    let app = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let source = app.path().join("app.contract");
+    fs::copy(
+        root().join("apple/tool/tests/accessibility/visibility.contract"),
+        &source,
+    )
+    .map_err(|error| error.to_string())?;
+    fs::copy(
+        root().join("apps/hello/app.json"),
+        app.path().join("app.json"),
+    )
+    .map_err(|error| error.to_string())?;
+    let product = build::build_resident_from("visibility", &app.path().join("stamp"), &source)?;
+    observe_product(
+        "resident-visibility",
+        &product,
+        include_str!("accessibility/BoundVisibility.swift"),
+        "BoundVisibility",
+    )
 }

@@ -167,6 +167,28 @@ The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer dir
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.
 The development socket draws the page by default so tests can run offscreen.
+When a dialog shares the hidden page’s window, capture the whole page
+with the dialog in place. A point from `layout` then locates the same
+content in the PNG at the display scale. If the front sheet, dialog or
+popover has its own window, capture that window’s content.
+`a_picture_of_a_hidden_window_shows_its_open_dialog` checks the page
+size and the pixels inside the dialog.
+
+For a page capture, ask visible native views for a picture of their
+bounds. The launch probe waits for deferred mounts. The development
+socket asks only views already mounted. Only development builds link
+the socket's asynchronous capture method. All builds with native views
+support `--exact-snapshot-png`. Give all replies two seconds in total.
+Keep AppKit drawing for a missing or nil reply and discard a
+picture if the mount or bounds change. If the front content changes or
+the session retires, draw the current content without the old pictures.
+Cancel the timer on completion. While drawing each picture, hide the
+native child so its pixels do not show through transparent areas. Restore
+its opacity when removing the picture. `native_pictures_lifetime` checks
+the deadline, stale replies and transparent pixels.
+`native_pictures_in_background_page_captures` checks both paths with a
+WebKit note in a hidden window.
+
 For `snapshot` with `scope` set to `window`, the host flushes pending layout and
 asks ScreenCaptureKit for the session window by number. The filter supplies
 the bounds and pixel scale. Round each dimension to the nearest pixel, with
@@ -218,6 +240,19 @@ menu and Share anchor as a header action. With both text and an `aria-label`,
 the text names the palette and overflow entries and the label names the
 button for VoiceOver.
 
+On that row, a literal `value` sets the initial display mode to `"icons"`,
+`"labels"` or `"both"`. Without it the toolbar keeps its usual appearance.
+Apply the initial mode before attaching the toolbar so AppKit can restore
+the person's choice. The row's `change` handler receives the restored mode
+and subsequent choices. Observe the saved toolbar once per row generation
+so opening a page with its own controls preserves the binding. The first
+visible command mounts the toolbar. A modal dialog or an inactive row
+defers reporting until the window can deliver the latest choice. Retry on
+dismissal even without a new scene. On the worker, wait for the input
+verdict before recording a report as delivered (LLP 1250.001 D3).
+`mail::bar::toolbar_labels_follow_the_saved_choice` checks both engine
+owners on first appearance, dismissal, reactivation, push and relaunch.
+
 AppKit mirrors edits by index across toolbars with the same identifier.
 Only window commands belong in that toolbar. A window with Back, search,
 header actions or sidebar controls presents them alongside the commands in a
@@ -225,6 +260,41 @@ separate toolbar. A page can also hide a command with `display="none"` without
 changing the saved order. After a move, apply the most recent page state,
 including the default button for Return. An empty arrangement still offers
 Customize Toolbar while the page offers commands.
+
+Window buttons can also declare menu commands (LLP 1253.001 D1). For
+example, `-exact-menu="view"` keeps Show Inspector in the View menu
+when a person removes its toolbar button. Use the key window’s target
+and checked state for the menu. Each window’s toolbar and overflow menu
+reflect its own scene. When a native dialog covers the toolbar, disable
+its commands in the menu bar and the Dock. Release their shortcuts
+so standard commands can use them. A submenu follows its opener even
+when the opener has no keyboard shortcut.
+
+AppKit supplies an unchecked overflow entry for a plain image item.
+When the command is pressed, give the item a button and a checked
+overflow entry. Keep the button pressed until the scene changes, even
+if a click has no effect. When the command turns off, AppKit can supply
+both again.
+
+The default set shows what a reset leaves on the current page. After the
+sidebar controls and Back, put the commands the page offers in their declared
+order, then all header controls and search. A reset removes every item outside
+the set, so including search keeps its editor attached. Keep page controls out
+of the saved commands and the list of items a person can drag into the toolbar.
+
+Give the palette separate views of search, tabs and the wordmark. Reusing a
+live control can detach it or end editing. Keep disabled tabs disabled and
+tint the template image with the label color.
+`the_default_set_is_the_toolbar_that_a_reset_leaves` checks the root and detail
+pages, a disabled tab and a reset while search has focus.
+`toolbar_wordmark_page` checks the preview as the image and heading change.
+
+`window_commands_follow_the_inspector_and_keep_search_editing` toggles
+one section through the View menu, the window button and the disclosure
+heading. It checks the editor, query and caret after restoring the default
+set in an offscreen window. `toolbar_commands_follow_the_key_window_and_its_dialogs`
+checks a symbol button and a submenu while disabled, under a dialog and
+after switching windows.
 
 `list_windows_on_main` and `list_windows_on_appkit` move a command beside Back
 and search, change its title and press Archive for a different message in
@@ -366,6 +436,12 @@ unavailable, keep the read-only memory mapping. The primary window releases
 the last delivery reply at first pixel. A framed update borrows its expanded
 bytes only for the duration of the native call.
 
+A direct release that reads either refusal field in `exactDelivery()`
+links the Apple refusal reader and lists it among its signed capabilities.
+Each window observes the delegate's check and stops observing when it retires.
+Only the primary window starts the check. The `mac_push` test serves a damaged
+file for a signed update, relaunches and then serves the intact file.
+
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.
@@ -405,6 +481,30 @@ For each reachable node, check every possible explicit role against the AppKit s
    - Instead, Slice 1 maps `Host::Uikit` tiers directly onto layer-backed AppKit `NSView`s with `wantsUpdateLayer = true` (zero `draw(_:)` backing bitmaps on uniform painted boxes, `D3.4`) and measures real view/layer counts and latency on macOS hardware first. If hardware measurement in Slice 1b shows AppKit `NSView` count in list rows is still a bottleneck after invariants 1–3 and `RowRecycle`, Slice 2 adds `"appkit"` properly to `scene/tables/scene.json` (with `Paint -> Layer`, generated AppKit tiers + `NSAccessibility` table + product-selected `Host::Appkit` in `row_pairs.rs` and `snapshot.rs`).
 
 ### D3. Performance-First AppKit Architecture & AppKit-Correct Mechanics
+
+**Window restoration (LLP 1212.000 D4).** A standalone Core plan with
+`restore` state selects AppKit restoration for the primary window and
+every unnamed secondary window. AppKit decides which windows return. Each coder
+holds its window's engine record, so neither a page name nor the order of
+callbacks identifies a session. Return each window during restoration and
+mount its session after launch URLs arrive. When no saved window can reopen,
+launch normally. Reserve session 1 for the primary even if it arrives last.
+Open each returning session at the app’s start URL before applying its record.
+For a local collection, each window reads and writes its record through its
+own collection view. Apply it after the store opens and before the first frame.
+An app that reads `exactPage().name` sees `main` in its primary window and
+an empty string in each unnamed window, including after restoration.
+For `reuse=true`, compare the requested identity with each live window’s
+current route, including routes restored from an archive. If the last window
+has closed, let its queued teardown release the store before opening it again.
+`mail::restore_windows::local_notes_windows` closes the primary, edits two
+notes and reopens both unnamed windows from their archives in reverse order.
+It requests the restored note again and delivers a late archive during close.
+After quit review approves, the worker takes the record in
+input order before the delegate replies. A cancelled quit or the next edit
+invalidates that copy.
+`mail::restore_windows` opens two unnamed windows, then reads their archives
+in reverse order in a second process on both engine paths.
 
 AppKit hides a view for `display: none`, zero scale, an inactive route or a closed dialog before attaching outer shadows. A hidden view has no outer shadow carriers. These siblings could draw independently and trigger a needless ordering pass on first mount. A layout-only box with children gets a view while hidden so its mounted descendants stay inside it.
 
@@ -461,7 +561,7 @@ release window and a virtualized list on the worker.
    - The navigation exercises change ranks on the same controls and restore natural order. A click on a focused Back control with `tabindex=-1` removes it while the mounted inbox retains the same list, row and native offset. The field exercises skip a negative rank with Tab and Shift-Tab and focus the same editor explicitly.
    - Tab, Shift-Tab and arrow navigation within a group show the box’s own `:focus-visible` background, opacity and scale. A box keeps the generation that took keyboard focus until it loses focus, becomes disabled, hidden or inert, or is reused. A window that resigns key status hides the look until it becomes key again. On revisions and appearance changes, refresh the first responder of the document and each sheet and popover. A popover can report the document’s responder, so only its own window paints it. A press of any mouse button clears the indication in the window that receives it. When a group replaces a removed control, its neighbour inherits the keyboard indication only if the old control had it. Each focus property overrides its hover value. A click clears focus paint before the pressed style appears. A focus look alone needs neither pointer tracking nor focus events. The `mail::dialog::press_look` window checks both directions on plain tiles, a click that retains focus beside a popover, an inert tile, a disabled or hidden card and a change of appearance behind a sheet.
    - Fill the native focus mask of a styled button with the shape the button shows: its border's corners, even with a transparent fill, or the corners of its glass. AppKit keeps a mask until the view moves or resizes, so request a new one when a focused button's row changes and its ring is enabled. Use the outer edge of a border. A material follows the same corners even when the button lets children extend outside them. Keep the platform focus ring unless the control declares `outline="none"` or `outline-style="none"`. Apply `suppressFocusRing` to the wrapper and its native focus target, including the document view of a text area. Restore the normal ring when a recycled view loses the flag. Tab traversal and focus events are independent of this visual choice.
-   - A `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them by the rules of LLP 1172.011 E6. `GroupKeys.swift` reads the groups when the loop is rebuilt and leaves every member but one out of it. Only a plan that can name one of the two roles links this file and its engine entry point, `exact_mac_recovery_order`. A `tabindex` of zero or more on a member makes the group a stop without Keyboard Navigation, and other ranks inside a group have no effect. Members are buttons, links, checkboxes and pressable boxes; a cell of plain text has no key view here and is passed. Up and Down take the cell that stands under or over the middle of the current one. The window sees the keys before the focused control, and a scene control offers them in a popover or a dialog, whose windows are plain. A key moves the focus first and then goes to the app’s listeners. When a revision removes or disables the focused member, the nearest one that is left takes the focus, unless the app moved it. The engine ranks the previous controls as on Linux (LLP 1231.000 D3). AppKit supplies the cell bounds and tries the ranked controls by node and generation until a view accepts focus. Bit 6 of `KeyboardHints` marks a toolbar with `aria-orientation="vertical"`. Check it in `group_keys_on_appkit`.
+   - A `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them by the rules of LLP 1172.011 E6. `GroupKeys.swift` reads the groups when the loop is rebuilt and leaves every member but one out of it. Only a plan that can name one of the two roles links this file and its engine entry point, `exact_apple_recovery_order`. A `tabindex` of zero or more on a member makes the group a stop without Keyboard Navigation, and other ranks inside a group have no effect. Members are buttons, links, checkboxes and pressable boxes; a cell of plain text has no key view here and is passed. Left and Right follow the row on screen. AppKit compares the window positions of its first and last controls because a scroller’s layout flag describes where its content starts. Home and End keep the authored order. Up and Down take the cell that stands under or over the middle of the current one. The window sees the keys before the focused control, and a scene control offers them in a popover or a dialog, whose windows are plain. A key moves the focus first and then goes to the app’s listeners. When a revision removes or disables the focused member, the nearest one that is left takes the focus, unless the app moved it. The engine ranks the previous controls as on Linux (LLP 1231.000 D3). AppKit supplies the cell bounds and tries the ranked controls by node and generation until a view accepts focus. Bit 6 of `KeyboardHints` marks a toolbar with `aria-orientation="vertical"`. Check it in `group_keys_on_appkit`.
    - A module can name a Tab stop with `ExactNativeInstance.keyView` (LLP 1172.008.003). Recheck the native slots on traversal, including any that had no key view. If the module installed or replaced a page without a scene revision, rebuild the loop before following either direction. The presenter window checks both changes and counts rebuilds while the target stays the same.
    - A control inside a module with a negative rank can take the focus from a click. Tab then visits the module's own further controls and leaves for the next stop in reading order. An AppKit field without a next key view keeps the focus before its window has a say, so a Tab rebuilds the loop, and links such a module to its neighbour, before AppKit handles the key. That also serves a dialog, a glass panel and a popover, which have plain windows.
    - Rebuild the closed `nextKeyView` cycle only for sequential focus traversal. Prepare it when an editor receives `insertTab:` or `insertBacktab:` because AppKit checks the next valid view before calling the window. The window also prepares the cycle for `selectKeyView(following:)`, `selectKeyView(preceding:)`, `selectNextKeyView(_:)` and `selectPreviousKeyView(_:)`, covering Full Keyboard Access and VoiceOver traversal. Fieldbook checks the first Tab from title to tags. The mail composer checks both directions between To and Cc.
@@ -511,11 +611,12 @@ release window and a virtualized list on the worker.
    - **Field values.** The field exercises check the bytes submitted and restored for canonically equivalent Unicode text in a subject, note, password and recipient list (LLP 1253.000 D3 and D4).
    - **Paste.** Admit `paste` on a text area or single-line text field. Report a paste before AppKit inserts anything, as the DOM does. Regular files on the pasteboard, or a PNG or TIFF picture, reach the handler as `Picked` records for copies under `app:/tmp/picked/`, and AppKit inserts nothing. An office app puts a picture beside the text it copies, so a picture counts only when the pasteboard has no text of its own. A browser's image address counts as part of the image when parsing the readable string with Foundation produces the pasteboard URL. Ignore case only in the hexadecimal digits of percent escapes. For example, `café.png` matches both `caf%C3%A9.png` and `caf%c3%a9.png`. The event carries the plain string AppKit reads from the pasteboard, which it also derives from RTF, even where a Markdown editor inserts Markdown for the same content. Without a plain string, a Markdown editor reports the Markdown it inserts from Markdown or HTML. Enable Paste from the advertised file and picture types. Read the contents when the user chooses Paste. Copy on a serial queue off the main thread, so a large file cannot hold up typing. Register the copies with the session before the event, so the handler can pass a path to a module. One editor's pastes reach the handler in order, so text pasted during a copy reports after the files, when it is already in the field. If any file is missing or a copy fails, beep and report nothing. Delete the copies when the session refuses the event. A worker accepts an event before its handler runs, so a handler that fails there leaves the copies for the system to clear. A single-line field with a handler brings its own field editor, because the window's shared editor also serves fields without one. Refuse the handler on password, search and recipient inputs, which have editors of their own, and in an Origin app, whose server cannot read the copies. A release app with no handler links none of this. `cargo test -p exact-macos --test appkit_hardware paste:: -- --include-ignored` checks admission, both editors, a private pasteboard with each kind of content, the order of quick pastes, a missing file, a failed handler and undo.
    - **HTML in a paste.** On macOS and iOS, decode `public.html` as UTF-8 unless a byte order mark selects little-endian or big-endian UTF-16. Omit the UTF-16 mark from `e.html`. Leave `e.html` as `none` for Paste and Match Style, an invalid encoding or a fragment over 1 MiB on the pasteboard or in UTF-8. This leaves the editor's own insertion unchanged.
+   - **Paste into a list.** A bound list with `paste=` accepts first responder even when empty. A click below the rows of a bound list, or anywhere in an empty one that has `paste=`, focuses it, because AppKit gives that click to the clip view and moves no focus. Edit > Paste delivers `ClipboardEvent.text` and, for a copy from the same session, the requested `items` (LLP 1172.008.000 §3.7). An editor in a row keeps the standard editing commands. The list paste window checks both responders and replacement of the pasteboard contents.
    - **HTML on macOS.** Report `ClipboardEvent.html` only for a single pasteboard item. AppKit joins the plain strings of several items with newlines but returns HTML from only the first item that offers it. For several items, report `none` so a handler can use the full `text`. The paste window checks two links and a pair in which only the second item offers HTML.
    - **Paste in UIKit.** `apple/scene` holds what both hosts share: the copies, their registration and their `Picked` records, the order of one editor's pastes, the browser address rule and the HTML. An item counts as a file when one of its types has a filename extension and is neither text nor a URL. Beside a file's address, text counts too. An item with a file's address, or whose suggested name is the text on the pasteboard, is a copied file and reaches the handler with that text. Any other file counts only without text of its own, as on AppKit. Offer Paste and Paste and Match Style when the pasteboard has a file type other than text, because a plain UIKit editor does not offer it for an image. That check reads only the types. Start every read inside the reader's own paste, so the system does not ask for permission. A picture keeps its format. A file keeps the last path component of the name its app suggests, with the extension of its type if it lacks one. Without text beside a copied file, UIKit gives its address or its contents as the text, so leave that out of the event. Report nothing while the editor has marked text. If a copy fails, or the other app does not answer within 60 seconds, delete the copies, play the error haptic and report nothing. An alert's field belongs to UIKit, so refuse the handler there, as on password, search and recipient inputs, in a Canvas and in an Origin app. `cargo test -p exact-apple-tool --test paste -- --include-ignored` pastes text, HTML, a picture and files from another app on a simulator, in a release and a development build.
    - **AppKit field-editor IME fencing:** Because an active `NSTextField` delegates typing to `window.fieldEditor(true, for: field)` (`field.currentEditor() as? NSTextView`), Slice 1b's `SceneField` checks `editor.hasMarkedText()` on `currentEditor()`, holds programmatic `stringValue` writes in `pendingValue` while composing (and preserves `editor.selectedRange` across echoing revisions), and calls `editor.inputContext?.discardMarkedText()` before `editor.unmarkText()` when committing composition on chords or blur.
    - A posted `compositionend` keeps the mounted field unsettled through the worker turn. When the turn finishes, apply the current binding to a field with a held write even if the handler left the scene unchanged. An accepted candidate keeps its selection and undo history. Check both outcomes in the toolbar search window.
-   - A press on an eligible app command first finishes marked text in the active scene field. Let the input method release its candidate, then confirm the range only if it is still marked. Let AppKit publish the live input before posting the command. A synchronous edit may remove or disable the target, so validate the original generation again. Consume a shortcut whose target disappeared during the edit. Unhandled chords and editor operations stay with AppKit.
+   - A click on a control that retains focus leaves marked text and the selection with the input method. The action can show a hint without publishing a change. Once conversion ends, the next click commits the draft as usual. Other app commands first finish marked text in the active scene field. Let the input method release its candidate, then confirm the range only if it is still marked. Let AppKit publish the live input before posting the command. A synchronous edit may remove or disable the target, so validate the original generation again. Consume a shortcut whose target disappeared during the edit. Unhandled chords and editor operations stay with AppKit.
    - **Showing the window first.** A plain app starts in `applicationWillFinishLaunching(_:)`. AppKit delivers an opening document or link before `applicationDidFinishLaunching(_:)`, so an app that declares document types or URL schemes starts there. An app with `app.spotlight` also waits until then. An earlier selection starts the first window at the mapped path. A later selection opens like a custom link and brings the receiving window forward, restoring it if minimized. The session boots, the window lays out and draws, and only then is it ordered in and committed, so it appears with its content. A window that waits for a worker or an origin appears empty. `appkit_draws_before_showing_and_starts_early_without_links_or_documents` checks the order. With `--exact-background`, start once and drive timers, main queue work and control requests with the main run loop. A launch notification may never arrive without an active console login. Ignore a late notification.
    - Before AppKit creates the application object for a regular launch, schedule one background task to draw a glyph in each of the regular, medium and bold system fonts. This lets Core Text read the glyph metadata before several threads draw the menu and window. Launch never waits for the task. Skip it for accessory and background launches.
    - Keep a background window deferred and offscreen. Lay out its content at the requested size. Ordering it behind other windows can constrain it to the screen and wait for the desktop's text services. `cached_window_menus_follow_the_current_plan` checks the initial content size. `nested_buttons_survive_row_background_changes` checks a scripted resize, hit testing and a median below five seconds for five launches through report delivery and exit.
@@ -538,7 +639,7 @@ release window and a virtualized list on the worker.
    - A scripted `submit` step and the control socket’s `submit` command use the same mounted field and Return handler. Refuse while the editor holds marked text. Otherwise commit its draft, even when the field has no submit handler. Check that the original field generation still has an enabled single-line submit handler and that the scene accepts the target. The same editor policy as for `type` applies to disabled and inert fields, including toolbar search.
      Count and time an accepted post even when its handler leaves the scene unchanged. Record a refusal in `script.missed` and continue, or return `ok: false` on the socket. A worker can accept a post before applying a draft that removes the field. That submit counts even if the engine later drops it.
      `seeded_probe_waits_only_for_the_named_mount` checks six refusals and two handlers through both paths. It also checks draft commits with no handler and with a field that disappears. `seeded_worker_probe_misses_text_a_person_cannot_type` checks five refusals and a following submit in a release app on a worker.
-   - The control socket measures and captures a hidden window. `resize` sets the content size. All sizes and positions are in page points. At a page zoom of 2, `resize` makes the window twice as large. `layout` gives the frame of each identified element from the top left corner of its window or sheet, also of a box without a view and of a search field in the toolbar, and the position and extent of a scroll view. `scroll` takes a position as `offset` or a distance as `deltaY`, which leaves the other axis alone. Refuse a value of the wrong type. `metrics` returns the fields of a probe report. `snapshot` writes a PNG through the same capture as `--exact-snapshot-png`. A development host with the socket reads back Metal frames (LLP 1258.000 D3). If a visible world has no frame at its current size, refuse and leave the file alone, since a frame from before a resize would fill the picture stretched. A release host has no socket. `a_control_socket_captures_and_measures_a_hidden_window` checks both appearances, the refusals and the numbers. `a_control_socket_captures_each_size_of_a_metal_world` resizes a game between two captures. `a_control_socket_measures_a_toolbar_a_sheet_and_a_zoomed_page` also holds back an image while it captures.
+   - The control socket measures and captures a hidden window. A release app does not link it, and names the flag on stderr. `resize` sets the content size. All sizes and positions are in page points. At a page zoom of 2, `resize` makes the window twice as large. `layout` gives the frame of each identified element from the top left corner of its window or sheet, also of a box without a view and of a search field in the toolbar, and the position and extent of a scroll view. `scroll` takes a position as `offset` or a distance as `deltaY`, which leaves the other axis alone. Refuse a value of the wrong type. `metrics` returns the fields of a probe report. `snapshot` writes a PNG through the same capture as `--exact-snapshot-png`. A development host with the socket reads back Metal frames (LLP 1258.000 D3). If a visible world has no frame at its current size, refuse and leave the file alone, since a frame from before a resize would fill the picture stretched. A release host has no socket. `a_control_socket_captures_and_measures_a_hidden_window` checks both appearances, the refusals and the numbers. `a_control_socket_captures_each_size_of_a_metal_world` resizes a game between two captures. `a_control_socket_measures_a_toolbar_a_sheet_and_a_zoomed_page` also holds back an image while it captures.
    - `trace` records a small gray picture at the end of the outermost `take()` that applied a revision, so a tool can find late, repeated and blank frames without a visible window. Draw on the main thread, since AppKit draws nowhere else, and convert and write on a queue. The queue holds four pictures. Count a commit that finds it full instead of waiting, so a slow disk cannot change what the trace measures. All pictures have the size and scale of the first. A `scroll` that mounts no rows has no commit, so the command records it. `frames.json` appears atomically once every picture is on disk. `a_control_socket_traces_each_commit` checks the pictures, their times, the refusals and a trace that the app ends as it closes.
    - A packaged probe can pass `--exact-settings-dir <dir>` with `--exact-probe`. Only plans with persisted root slots link the Contract store. An adjustable split or a sidebar with a View menu choice also uses this directory for its width or visibility, even without persisted slots. Validate the directory before the engine opens and install the session's store with the same app identity, encoding and per-value limit as preferences (LLP 1172.009 E12). An empty directory starts fresh. Reusing it restores the last saved values. Report a directory or save failure before publishing the report, without falling back to preferences. Omitting the flag keeps the app's preferences. `--exact-origin-dir <dir>` selects the collection store independently.
    - If `scroll` or `scroll-settle` cannot find a scroll view at the requested test ID, append the original command to `script.missed` and continue. Do the same when a `scroll` offset is missing or fails to parse as a finite number. Clamp a finite offset to the scroll range and count the step even when the position stays the same. `flat_rows_share_the_document_translation` checks the report and the following action.
@@ -666,6 +767,11 @@ release window and a virtualized list on the worker.
      keeps the same control, focus and selection. Check assignment and
      removal in Product Tabs, selection in Fieldbook and hiding and showing
      the focused Period strip in the keyboard window.
+     A box with a press handler keeps its press and focus flags even when
+     the app omits native side tables. When only its descendants change,
+     refresh its content name during the existing ancestor walk. Leave
+     explicit labels alone. The row button window checks the same AppKit
+     view before and after a press changes its text.
      Native buttons follow LLP 1258.003 D1 for the accessible name.
    - **Inherited accessibility.** A change to `aria-hidden` updates the
      mounted descendants of that node, even through layout-only parents.
@@ -705,8 +811,10 @@ release window and a virtualized list on the worker.
 #### Session time
 
 When a window reads `exactTime()`, sample the wall clock when it opens and
-again on system wake, clock correction and time zone change. Commit the Unix
-epoch at session zero, offset and zone together on the session owner. Keep
+again at midnight, on system wake, on clock correction and on a time zone
+change. An account window drains pending input on its current mount before
+reading elapsed and wall time together. Commit the Unix epoch at session
+zero, offset and zone together on the session owner. Keep
 the elapsed clock and pending deadlines intact (LLP 1172.005 E13). A window
 that only reads the zone needs the notifications without a timer.
 
@@ -726,9 +834,15 @@ With `user-select="text"` on the block, set the reader’s layout orientation to
 
 For shaped glyphs, a double click selects the word under the pointer and a triple click selects the paragraph. AppKit's `doubleClick(at:)` finds the word, so a shaped label and a read-only paragraph select the same one. Use the hit cluster even when the pointer is on its far half. Drag by the same unit in either direction and scroll at the clip edge. Shift-click extends from the fixed end of the current label's selection. A press in another label in the session takes that anchor.
 
+On AppKit and UIKit, report paragraph selections in UTF-16 units of the source string. Map both ends through whitespace collapse and inline labels before taking the selected text. Match inline labels with the paragraph’s whitespace rules. Omit the event if the displayed range cannot be matched to the source. On AppKit a caret before a visible character reports that character’s source offset at both ends. UIKit reports a cleared paragraph selection as [0, 0). Measure rectangles in the displayed text. In `One    two three`, selecting `two` gives the range [7, 10) in all five whitespace modes.
+
+On UIKit, `removeAllRanges()` clears selectable paragraphs, groups and shaped labels in the session. A cleared paragraph resigns first responder to dismiss its edit menu. Retain each field’s selection. Deliver the command even when the app has no fields.
+
 Keep a selection in a shaped label or a read-only paragraph when the text grows by appending whole characters. Clear it on replacement or reuse. After `removeAllRanges()` clears the document, post `exact.documentSelectionCleared` on its window. Leave editable fields alone.
 
 For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Make the paragraph read-only from creation and give it no text input context. Turning off editing on a new view can wait for keyboard services on the main thread. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.
+
+AppKit rounds the descent of text to whole points. On a selectable line with a font gap, round the baseline offset’s descent and both edges of an inline pill to that grid (LLP 1172.001 E11). A fractional descent can deepen every line. Position the label from the top of the pill so that rounding the bottom leaves the ink on the baseline.
 
 The reader makes no autoresizing constraints. The text around it has none, so
 in a window that uses any, AppKit would size that text to zero to satisfy
@@ -755,10 +869,18 @@ resets it on attachment or a frame change. Stop observing the layer
 when the box loses its list.
 Controls inside the box move with it. Put the list on a box or button
 so its hit test can invert the matrix for presses and pointer offsets.
-A singular matrix takes no press. Keyframes use the
-engine’s samples (LLP 1172.012). A change to either scale factor
+A singular matrix takes no press. A transition owns the layer transform
+through layout and retargets from the displayed list. A resize moves the
+centre relative to the layer’s corner even when the transform row stays
+the same. Resolve the pivot again and keep the original clock, even
+when a scale of zero hides the box for part of the transition. An outer
+shadow plays a copy about the same pivot, offset by the padding around
+the shadow. Only the box reports completion. Recycling a view removes
+the observation, its list and any pending transition. Keyframes use
+the engine’s samples (LLP 1172.012). A change to either scale factor
 rebuilds the layer track at its current time. Check both factors, a
-half drag and stepped playback with `awning_lists_follow_the_box_and_its_clock`.
+half drag, stepped playback and a reversal halfway through a shear with
+`awning_lists_follow_the_box_and_its_clock`.
 
 For individual properties, core resolves the pivot against the layout box and includes the correction
 in the scene translation. AppKit places the view in its parent using the
@@ -844,7 +966,7 @@ replace UIKit’s symbol. It never reaches the Apple plan, and an
 
 When a header has a search field, use the field’s own scene identity and generation for the toolbar editor (LLP 1263.002 D1). A field alone warrants a toolbar. A split window can retain the search from the leading column while Back and other actions follow the detail. Keep the item in place across button changes so AppKit keeps its field editor. In a sheet use only the sheet’s own search. Keep results where the app declared them.
 
-Keep the search control with the toolbar’s chosen search, including a search from the leading column. Name a scope selector with its accessible label. A search button shows its pressed state with a symbol or a title. When the editor owns the pressed control, leave composition open. An ordinary button or command still finishes composition, even when it retains focus.
+Keep the search control with the toolbar’s chosen search, including a search from the leading column. Name a scope selector with its accessible label. A search button shows its pressed state with a symbol or a title. When the editor owns the pressed control, leave composition open. A click that retains focus also leaves composition open. Other button clicks and keyboard shortcuts finish composition.
 
 The scene accepts the field through its own header cover. Keep that exception local to the installed item. A disabled field, inert ancestor, blocking modal or detached editor cannot use it. Reuse the single-line field’s composition and draft handling. A covered input has no second editor in the document.
 
@@ -2316,7 +2438,7 @@ When a build must publish a plist, check both paths even if the plist is absent.
 
 **Account collections (LLP 1172.026.006 §8).** The account declaration selects one archive with the account door and `exact-apple-auth`. The builder registers the callback scheme and generates the sign-in hooks only for that product. AppKit and UIKit share authorization, Keychain access, transport and account view entries. AppKit anchors the system sheet to the window that asked and retires every view before mounting a different login. The windows of one app share the door and the collection (LLP 1172.009.001 §5). The door places rows under `Accounts/<key>/Origin` in the app’s Application Support directory. Activation prompts a fresh read after unlock.
 
-A local collection uses the styled text measurer and links the AppKit control measurements it calls. The account host measures plain text. For a translated account app, the session clock reads the preferred languages and regional settings at each mount (LLP 1060 §2). The local collection alone uses the collection clock observer.
+A local collection uses the styled text measurer and links the AppKit control measurements it calls. The account host measures plain text. Switches, checkboxes, selects, range inputs and list selections post to the account view that displayed the target. A selectable list needs mouse modifiers only on the row that owns the selection. A link or button inside the row keeps its own press, so an internal link with `target="_blank"` opens another window without selecting the row. The view checks its mount before it delivers the event. A sign-out or account change retires that mount. The builder checks each event requirement separately so a control cannot admit an unrelated event on the same page. For a translated account app, the session clock reads the preferred languages and regional settings at each mount (LLP 1060 §2). Both kinds of collection use the window’s clock observer when they read the clock or regional settings.
 
 The checker refuses document windows and unsupported inputs at the collection declaration. The host checks the running signature against `anchor apple generic` and requires the app’s own identifier as its only Keychain group. An account build with `--sign-identity` requires a matching provisioning profile. An ad hoc build displays the signing remedy before opening the door. A missing item cannot establish access. A data protection Keychain read on the test Mac returned `-25300` and an add returned `-34018`.
 
@@ -2426,6 +2548,18 @@ clock rearming. Section 8 defines which windows use the engine worker.
 A closed window discards pending wakes and releases the session after the
 active turn returns. File I/O and JS execution never borrow an AppKit
 object or a live session on the worker.
+
+During workspace review (LLP 1115.002), suspend edits and cancel timer
+wakes in each window. When the workspace binds Save, also hold the live
+clock at its last sample so the button press cannot trigger an autosave.
+Start tracking the write only when both the app worker and its libraries
+are idle. A window saving a draft still pumps its worker replies. End the
+review if the worker stops or its connection closes.
+Run the review in AppKit's modal loop as well as the normal run loop.
+Resume editing as soon as a reviewed window declines to close. During
+quit, AppKit may hold the main dispatch queue until the quit reply arrives.
+Resume surviving windows when normal event processing returns so a
+discarded draft cannot autosave during shutdown.
 
 The Fieldbook editor keeps its key when a new note receives its store ID
 (LLP 1254). Two notes with equal text have distinct undo histories.
@@ -2609,9 +2743,12 @@ exclusions, markup atoms and nonfinite answers bypass reuse. The lookup
 compares the exact text, complete resolved paragraph, including font and
 wrapping, and width offer. Allocate the cache on the first reusable answer.
 Store up to 22 UTF-8 bytes inline and share equal paragraphs across entries.
-A hash selects one of 128 buckets and filters its eight candidates by tag.
-A hit promotes the entry. When a bucket fills, reuse the least recently
-used slot and release its reference to the paragraph.
+Two parts of the hash each select one of 128 buckets in separate banks.
+Each bucket holds four candidates. Filter by tag and promote a hit within
+its bucket. Insert into the shorter bucket so crowded buckets can share
+the load. When both are full, alternate banks across evictions and reuse
+the least recently used slot in the chosen bucket, releasing its reference
+to the paragraph.
 The callback measures in points with system fonts and fixed bundle fonts.
 A new window or reopened plan starts empty. Even when dynamic links
 support every feature, a plan without a list uses the original measurer.

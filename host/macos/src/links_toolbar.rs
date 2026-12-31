@@ -98,6 +98,11 @@ pub(crate) fn emit_toolbar_links(selected: &SelectedPlan, swift: &mut String) {
         include_str!("../swift/NavigationCover.swift"),
         optional(selected.clear_bars, include_str!("../swift/ClearToolbar.swift")),
         optional(selected.fullscreen_toolbar, include_str!("../swift/FullscreenToolbar.swift")),
+        optional(selected.archive_plan.bar_placement, if selected.archive_plan.toolbar_changes {
+            include_str!("../swift/ToolbarDisplay.swift")
+        } else {
+            "typealias MacToolbarDisplay = NSToolbar\n"
+        }),
         optional(selected.archive_plan.bar_placement, include_str!("../swift/WindowToolbar.swift")),
         optional(!search, "@inline(__always) func macToolbarSearch(_: SessionView, _: Snapshot, _: NSWindow, _: MacToolbarHost, _: Set<UInt32>, _: [MacToolbarHost.Action]) -> NSToolbarItem? { nil }\n"),
         if selected.navigation_scroll && !selected.origin {
@@ -202,16 +207,28 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       guard let name = parts.next(), let group = parts.next(), let command = parts.next() else { return nil }
       let identifier = "exact.window.\(group)"
       if th.savedToolbar.identifier != identifier {
-        th.toolbar = MacSavedToolbar(identifier: identifier)
+        th.toolbar = MacSavedToolbar(identifier: identifier, flags: row.flags)
       }
+"#),
+        optional(selected.archive_plan.toolbar_changes, "      (th.savedToolbar as? MacSavedToolbar)?.reportChanges(row.header, snapshot)\n"),
+        optional(selected.archive_plan.bar_placement, r#"
       if let bar = th.toolbar as? MacSavedToolbar, bar.delegate == nil {
         while let id = parts.next() { bar.defaults.append(.init("exact.command.\(id)")) }
       }
-      let item = MacToolbarHost.ItemSpec(identifier: "exact.command.\(command)",
+"#),
+        optional(selected.archive_plan.bar_placement, if selected.choice_states {
+            r#"      let authored: ExactSceneAuthored? = snapshot.row(id, .authored)
+      let selected = (authored?.state ?? 0) & macChoiceMask != 0
+      let flags = row.flags & macPriorityMask | (selected ? 512 : 0)
+"#
+        } else {
+            "      let flags = row.flags & macPriorityMask\n"
+        }),
+        optional(selected.archive_plan.bar_placement, r#"      let item = MacToolbarHost.ItemSpec(identifier: "exact.command.\(command)",
         title: title.isEmpty ? name : title, toolTip: macAdvisoryTitle(snapshot, id),
         symbolName: symbol.isEmpty ? nil : symbol, nodeId: id,
         enabled: snapshot.acceptsTarget(id, generation: node.generation) && row.flags & 2 == 0,
-        leading: false, flags: row.flags & macPriorityMask,
+        leading: false, flags: flags,
         detail: name.isEmpty || title.isEmpty || name == title ? nil : name,
         hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
       return MacToolbarHost.Action(route: 0, ordinal: row.ordinal, item: item)
@@ -233,7 +250,9 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
-  let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
+"#,
+        optional(selected.archive_plan.toolbar_changes, "  (th.savedToolbar as? MacSavedToolbar)?.reportPendingMode()\n"),
+        r#"  let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
   // Labels and title images can change without any change to the actions.
 "#,
         "  let titleChanged = named",
@@ -258,6 +277,13 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   installMacToolbar(host, snapshot, win, source, source, host.routeRoots.toolbarRoutes,
     host.routeRoots.showBack, host.routeRoots.backRoute)
 "#,
+        optional(selected.dialogs && selected.archive_plan.toolbar_changes,
+            "  (source.savedToolbar as? MacSavedToolbar)?.reportPendingMode()\n"),
+        optional(selected.dialogs && selected.menus, r#"  if let menus = host.menuHostStorage as? MacMenuHost {
+    menus.publishCommands()
+    if macMenuSubmenus || macMenuGroups { menus.syncMountedProjection() }
+  }
+"#),
         optional(route_toolbars(selected), "  syncRouteToolbars(host, snapshot)\n"),
         r#"
 }
@@ -288,7 +314,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     syncMacSearchMenu(host, snapshot, search)
     let items = actions.filter { action in
       if action.item.flags & macSegmentFlag != 0 { return false }
-      if action.item.searchFlags != 0 {
+      if action.item.isSearchControl {
         return actions.contains { $0.field && $0.route == action.route && $0.item.identifier == search?.itemIdentifier.rawValue }
       }
       return !action.field && onPage(action)

@@ -7,6 +7,7 @@ import java.net.InetSocketAddress
 import java.net.ProtocolException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.nio.ByteBuffer
 import java.nio.channels.ServerSocketChannel
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -47,6 +48,7 @@ private class TestNetworkException(
 object HttpTransportTest {
     @JvmStatic
     fun main(args: Array<String>) {
+        testReplyBodyOfAnyAnnouncedLength()
         testCancelBeforeCompletionUnblocksSettled()
         testQueuedCompletionWhenAbortArrivesStaysDiscardedAndReportsOnce()
         testPreloadedCancelRetiresOnceAndReportsOnce()
@@ -146,6 +148,15 @@ object HttpTransportTest {
     }
 
     /** `timeout` on a source (LLP 1162.002), from the launch file and from the engine's frame. */
+    private fun testReplyBodyOfAnyAnnouncedLength() {
+        val sent = ByteArray(100_000) { (it * 31).toByte() }
+        for (announced in listOf(-1, 0, 99_999, 100_000, 100_001, Int.MAX_VALUE)) {
+            val body = ReplyBody(announced)
+            for (at in sent.indices step 7_000) body.add(ByteBuffer.wrap(sent, at, minOf(7_000, sent.size - at)))
+            check(body.size == sent.size && body.take().contentEquals(sent)) { "a body announced as $announced bytes" }
+        }
+    }
+
     private fun testSourceLimitsReachTheBackend() {
         val backend = LaunchBackend()
         val transport = HttpTransport(backend, false)

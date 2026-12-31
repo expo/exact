@@ -29,6 +29,11 @@ struct Offline;
 impl Services for Offline {
     fn send(&mut self, _: Token, _: Request) {}
     fn stop(&mut self, _: Token) {}
+    fn close_opening(&mut self, _: u64) {}
+    fn clock(&mut self) -> Option<exact_library_carrier::ClockSample> {
+        None
+    }
+    fn service(&mut self, _: exact_library_carrier::ServiceOp) {}
 }
 
 fn orders(rows: u32) -> (Table, Best) {
@@ -81,7 +86,10 @@ fn ask_sync(
     });
     rx.recv_timeout(LONG)
         .expect("call answered")
-        .map(|bytes| Value::from_bytes(&bytes).unwrap())
+        .map(|val| match val {
+            exact_library_carrier::AnswerValue::Bytes(bytes) => Value::from_bytes(&bytes).unwrap(),
+            exact_library_carrier::AnswerValue::Table(_) => panic!("expected Value answer"),
+        })
 }
 
 /// Runs all isolated JNI shim assertions sequentially in one process so process-wide JNI state
@@ -357,14 +365,14 @@ fn jni_shim_lifecycle_visibility_concurrency_and_platform() {
         let turn_rc = unsafe { (lib.turn)(a2, &events, &mut work) };
         unsafe { (lib.release)(a2) };
 
-        // 7. Bounded view_count (> EXACT_RECORDS) is rejected without dereferencing `views`.
+        // 7. Invalid view_count (overflowing jint or non-zero with null views) is rejected safely.
         let huge = abi::Batch {
             records: abi::Bytes {
                 data: std::ptr::null(),
                 length: 0,
             },
             views: std::ptr::null(),
-            view_count: abi::limit::RECORDS + 1,
+            view_count: usize::MAX,
         };
         let huge_rc = unsafe { (lib.turn)(a2, &huge, &mut work) };
         unsafe { (lib.close)(a2) };
@@ -423,6 +431,81 @@ fn jni_shim_lifecycle_visibility_concurrency_and_platform() {
         failures.push(format!(
             "mid-open failure cleanup: rc={mid_rc}, refs={refs_after_mid}"
         ));
+    }
+
+    // 11. Flat-record list parameter crosses through exact_library_session::Libraries into app.kt
+    // over JNI as a direct ByteBuffer IBSL v1 table view.
+    {
+        use exact_engine_api::{Call, Reply as EngineReply};
+        use exact_library_session::{AppLibraries, Libraries, NoNetwork};
+        use exact_plan::{builder::PlanBuilder, TypeKind};
+
+        let mut pb = PlanBuilder::new(0, 0);
+        let num = pb.primitive(TypeKind::Number);
+        let boolean = pb.primitive(TypeKind::Bool);
+        let string = pb.primitive(TypeKind::String);
+        let order = pb.record(
+            "Order",
+            &[
+                ("price", num),
+                ("quantity", num),
+                ("active", boolean),
+                ("name", string),
+            ],
+        );
+        let orders_list = pb.list(order);
+        pb.source("sum", &[orders_list, num], num);
+        let plan = pb.finish().unwrap();
+
+        let (wake_tx, wake_rx) = channel();
+        let mut libs: Libraries<u64> = Libraries::new(move || {
+            let _ = wake_tx.send(());
+        });
+        static NOTES_ENTRIES: [abi::Entry; 1] = [exact_library_notes_kotlin];
+        let app = AppLibraries::linked(&NOTES_ENTRIES, "");
+        unsafe { libs.install(&app, &abi::Platform::NONE, |_| Ok((NoNetwork, ()))) }.unwrap();
+        libs.set_plan(&plan);
+
+        let args = Value::list(vec![
+            Value::list(vec![
+                Value::record(vec![
+                    Value::Number(12.5),
+                    Value::Number(2.0),
+                    Value::Bool(true),
+                    Value::str("coffee"),
+                ]),
+                Value::record(vec![
+                    Value::Number(4.0),
+                    Value::Number(5.0),
+                    Value::Bool(true),
+                    Value::str("tea"),
+                ]),
+                Value::record(vec![
+                    Value::Number(30.0),
+                    Value::Number(1.0),
+                    Value::Bool(false),
+                    Value::str("kettle"),
+                ]),
+            ]),
+            Value::Number(1.0),
+        ])
+        .to_bytes();
+        let mut calls = vec![Call {
+            capability: 1,
+            target: "total".into(),
+            source: "sum".into(),
+            args,
+        }];
+        libs.take(&mut calls, |cap| *cap);
+        assert!(calls.is_empty(), "Kotlin library must claim `sum`");
+        wake_rx.recv_timeout(LONG).expect("JNI sum answered");
+        let answers = libs.answers();
+        assert_eq!(answers.len(), 1);
+        let got = match &answers[0].1 {
+            EngineReply::Called(Ok(bytes)) => Value::from_bytes(bytes).unwrap(),
+            other => panic!("unexpected JNI session reply: {other:?}"),
+        };
+        assert_eq!(got, Value::Number(45.0));
     }
 
     assert!(

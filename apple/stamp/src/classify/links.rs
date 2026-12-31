@@ -20,15 +20,6 @@ pub fn unlinked_list_strip(plan: &Plan) -> Option<(&'static str, &'static str)> 
     exact_core_plan::lists::uses_strip(plan).then_some(("list.window-axis", STRIP_REMEDY))
 }
 
-/// An initial end position requires a host that answers placement requests
-/// (LLP 1172.002.001). Following later appends is independent.
-pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::lists::starts_at_end(plan).then_some((
-        "list.window-policy",
-        r#"Opening a list with scroll-start="end" requires a per-app UIKit link with list placement. Use scroll-start="start" on this host."#,
-    ))
-}
-
 pub fn unlinked_list_pins(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::lists::uses_pins(plan).then_some((
         "list.keep-mounted",
@@ -53,6 +44,13 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     plan.visits_follow_split().then_some((
         "visitVisible",
         "To use visitVisible in an app with a split, build a standalone UIKit app with the split presenter.",
+    ))
+}
+
+pub fn unlinked_inspector_width(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    (!plan.route_splits.is_empty() && !plan.route_inspector_widths.is_empty()).then_some((
+        "table.route_inspector_widths",
+        "Build a standalone UIKit app for inspector widths or omit `width`, `minPane` and `maxPane` on the inspector.",
     ))
 }
 
@@ -158,12 +156,21 @@ pub fn unlinked_video_part(plan: &Plan) -> Option<(&'static str, &'static str)> 
     ))
 }
 
+pub fn unlinked_automatic_picture(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::automatic_picture(plan).then_some((
+        "video.canStartPictureInPictureAutomaticallyFromInline",
+        "Remove `canStartPictureInPictureAutomaticallyFromInline` or build a standalone iOS app with the audio background mode.",
+    ))
+}
+
 /// A shared host floats no video.
 pub fn unlinked_video_picture(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::native_tables::drives_picture(plan).then_some((
-        "command.requestPictureInPicture",
-        "Build a standalone UIKit app to float a video above other apps.",
-    ))
+    unlinked_automatic_picture(plan).or_else(|| {
+        exact_core_plan::native_tables::drives_picture(plan).then_some((
+            "command.requestPictureInPicture",
+            "Build a standalone UIKit app to float a video above other apps.",
+        ))
+    })
 }
 
 pub fn unlinked_scene_capture(plan: &Plan) -> Option<(&'static str, &'static str)> {

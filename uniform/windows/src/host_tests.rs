@@ -50,7 +50,7 @@ fn stage(level: Level, corner: [i32; 2], ground: Option<[u8; 3]>) -> Stage {
 /// A page with one box.
 fn page(edges: [f32; 4], [red, green, blue]: [u8; 3]) -> Page {
     let mut page = Page::of_pictures([].into_iter());
-    page.items.push(Item::Quad(Quad {
+    page.push_quad(Quad {
         outer: Shape {
             edges,
             ..Default::default()
@@ -58,7 +58,7 @@ fn page(edges: [f32; 4], [red, green, blue]: [u8; 3]) -> Page {
         hole: Shape::default(),
         group: 0,
         colour: [red, green, blue, 255],
-    }));
+    });
     page
 }
 

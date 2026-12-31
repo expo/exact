@@ -12,6 +12,7 @@ import android.widget.FrameLayout
 import exact.android.images.ImageStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -106,6 +107,35 @@ class FieldOpacityTest {
         assertEquals("The page has left the field", listOf(0.5f, 1f), shown())
         fields.clearPredictiveBackTransform()
         assertEquals(listOf(0.5f, 1f), shown())
+    }
+
+    /** A field that shows loses its editor to what covers it. One that is scrolled out of view keeps it. */
+    @Test fun aScrollTakesTheEditorOfAFieldThatABoxCovers() {
+        val port = node(1, 0, KIND_BOX).apply { height = 100f; flags = FLAG_SCROLLS; contentHeight = 2_000f }
+        val name = node(2, port.id, KIND_FIELD).apply { y = 120f }
+        val rows = List(40) { row -> node(10 + row, port.id, KIND_BOX).apply { y = 40f * (row + 4); bgColor = Color.WHITE } }
+        val header = node(60, port.id, KIND_BOX).apply { bgColor = Color.WHITE }
+        val footer = node(3, 0, KIND_BOX).apply { y = 100f; height = 100f; bgColor = Color.WHITE }
+        port.children = intArrayOf(name.id) + rows.map { it.id } + header.id
+        scene.roots = intArrayOf(port.id, footer.id)
+        scene.editableIds.add(name.id)
+        page.addView(canvas)
+        activity.setContentView(page)
+        picture(200, 200)
+        fun editor(scroll: Float): View? {
+            port.scrollY = scroll
+            // The header stays at the top of the scroller, over what scrolls under it.
+            header.y = scroll
+            fields.sync(darkMode = false)
+            return fields.bindings[name.id]?.view
+        }
+        val first = editor(70f)!!
+        assertSame("It is out of view, where the footer is", first, editor(0f))
+        assertSame("It is back", first, editor(70f))
+        assertNull("The header covers it, the last of many siblings", editor(120f))
+        val second = editor(60f)!!
+        assertSame("It is out of view, above the header", second, editor(400f))
+        assertNull("It is back where the header is", editor(120f))
     }
 
     /** The canvas paints the colours of a field once, and the view above it adds only the text. */

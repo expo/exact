@@ -13,6 +13,8 @@ use exact_plan::{Opcode, TypeKind};
 type Checked<T> = Result<T, String>;
 
 const COLD_TRANSPORT_MIN_VIEW_ROWS: usize = 1200;
+/// The elements of a document whose start can be a long task on a phone.
+const LARGE_START: usize = 500;
 pub(crate) const BIND_STYLE: &str =
     "if(name==='style'){hostBindStyle(node,row.attrs['data-site'],value);continue;}";
 
@@ -26,6 +28,11 @@ pub(crate) fn large_view(shell: &Plan) -> bool {
             .filter(|b| !crate::projection::props::hatch(b))
             .count()
         >= COLD_TRANSPORT_MIN_VIEW_ROWS
+}
+
+/// Whether the document shows enough elements that its start should pause.
+pub(crate) fn large_start(page: &Page) -> bool {
+    page.keyed >= LARGE_START
 }
 
 /// What the stages of a script ask about its page and the build.
@@ -530,6 +537,7 @@ pub(crate) fn script(
         shares: crate::commands::sends_share(plan),
         ranges: crate::text_ranges::commits(plan),
         permissions: commands.permission_send,
+        models: commands.model_send,
         timeouts: plan.has_timeouts(),
         pictures: plan.has_pictures(),
         split_reads: &split_reads,
@@ -568,7 +576,11 @@ pub(crate) fn script(
         head.replace_range(write_span, "");
     }
     let runtime = if cold {
-        include_str!("region-turn.js").to_owned()
+        crate::routes::select_template(
+            include_str!("region-turn.js"),
+            "batch",
+            !plan.mutations.is_empty(),
+        )
     } else {
         let mut template = host::page_request_template(
             plan,
@@ -623,6 +635,12 @@ pub(crate) fn script(
         }
         if transport.permissions {
             runtime.push_str(&crate::world::permission::script(plan));
+        }
+        if transport.models {
+            runtime.push_str(&crate::world::model::script(plan));
+        }
+        if transport.permissions || transport.models {
+            runtime.push_str(&crate::world::model::ask(transport.models));
         }
         crate::admission::auth::runtime(plan, census.web_auth.as_ref(), data_module, runtime)?
     };
@@ -723,8 +741,16 @@ pub(crate) fn script(
         adoption = crate::viewport_list::adopt_own_site(adoption, development, symbols)?;
     }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
-    let cooperative = fast_adopt && platform && data_module;
-    census.cooperative_boot |= cooperative;
+    // The script of a whole document pauses by itself. An embed or a fragment starts at once for
+    // the page around it, and so does a page whose action must hear the window.
+    let whole = !cold
+        && !crate::events::hears_window(plan)
+        && !census.split_regions
+        && !plan.facts.tx_split
+        && census.embed.is_none()
+        && census.fragment.is_none();
+    let cooperative = fast_adopt && platform && (data_module || whole && large_start(page));
+    census.cooperative_boot |= cooperative && data_module;
     if routed {
         let keep_rows = local && !deferred_local || transport.after_history;
         runtime = route_turn(plan, runtime, [local, bare], keep_rows)?;
@@ -785,9 +811,20 @@ pub(crate) fn script(
         census.split_regions && !cold,
         transport.after_history,
     )?;
-    if (f.binding_graph.get() || f.replies.atoms) && (!delivery || plan.resource_pages.is_empty()) {
+    if (f.binding_graph.get()
+        || f.replies.atoms
+        || f.worlds.reads_records()
+        || delivery && transport.keyed)
+        && (!delivery || plan.resource_pages.is_empty())
+    {
         if flat && f.binding_graph.get() {
-            js.push_str("const cacheEqual=(a,b)=>Object.is(a,b)||(Array.isArray(a)&&Array.isArray(b)&&shapeSameInputs(a,b));");
+            // Surface replies decode fresh arrays. Share each comparison across
+            // retained rows without keeping either immutable input alive.
+            js.push_script(&crate::control_emission::select_template(
+                include_str!("cache-lists.js"),
+                "lists",
+                f.worlds.reads_records() && crate::bindings::compares_surface_lists(plan),
+            ));
         } else {
             js.push_str(crate::bindings::EQUALITY);
         }
@@ -840,8 +877,7 @@ pub(crate) fn script(
             ),
         )?;
     }
-    let has_derives = !plan.facts.derive_functions.borrow().is_empty()
-        || (plan.facts.tx_split && !plan.derives.is_empty());
+    let has_derives = crate::derive::needed(plan);
     // A derive can run before the transaction body. Define its helpers beside it.
     // The first values and guards run before that body, so they need it with the first definitions.
     let equality = pick(
@@ -971,6 +1007,9 @@ pub(crate) fn script(
         }
         js.push_str(&selection);
         dom = crate::resource::range_rows::dom(dom)?;
+    } else if viewport_lists && row_hooks.mount.is_empty() {
+        // Scroll mounts use the same guard to register passive elements once.
+        dom.patch("if(!node._door){node._door=", "if(row.press){node._door??=")?;
     }
     let unbound = !cold_patch && !deferred_local && !sheet && !retire;
     if unbound && !census.list_windows.enabled() {
@@ -992,15 +1031,19 @@ pub(crate) fn script(
             "previewText(node._text,value);",
         )?;
     }
-    if routed && crate::routes::split::compact_sheets(plan) {
+    if routed && crate::routes::split::changes_pages(plan) {
         crate::routes::split::change_pages(&mut dom)?;
     }
     // The guard covers the whole patch, including placing and starting exits.
     crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut dom)?;
     if row_hooks.holds_leaving {
         let lists = crate::viewport_list::enabled(plan);
-        crate::leaving::wire(&mut dom, &row_hooks, lists, plan.facts.leaving.get())?;
+        let records = |script: &str| script.contains("._row=") || script.contains("._rows=");
+        let compares = census.list_windows.enabled() || records(&dom) || records(&js);
+        let held = plan.facts.leaving.get();
+        crate::leaving::wire(&mut dom, &row_hooks, lists, compares, held)?;
     }
+    crate::leaving::preserve_moves(cap_plan, &mut dom);
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }
@@ -1036,6 +1079,10 @@ pub(crate) fn script(
                 scoped_ids && crate::projection::props::idref::shared_suffix(plan),
             ),
         )?;
+        if census.list_windows.recycle {
+            windows.patch("node._press(e)", row_hooks.press)?;
+            stages::press_door(&mut windows, &row_hooks, retire)?;
+        }
         crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
         js.push_str(&windows);
     }
@@ -1086,13 +1133,7 @@ pub(crate) fn script(
     }
     let mut edit_tables = None;
     if development {
-        edit_tables = stages::host_session(
-            plan,
-            census,
-            &mut js,
-            &reached,
-            (routed, root_only, reply_cause),
-        )?;
+        edit_tables = stages::host_session(plan, census, &mut js, &reached, (routed, reply_cause))?;
     }
     crate::routes::covered::wire(plan, &mut js)?;
     crate::routes::split::watch_asks(plan, &mut js);
@@ -1125,15 +1166,25 @@ pub(crate) fn script(
     census.handler_count(plan, census.emitted_handlers - emitted_start)?;
     let view_code = shapes.runtime(plan, reached.len(), detached || module_url) + &view_functions;
     let mut definitions = String::new();
-    if has_derives {
-        definitions.push_str(equality);
-        definitions.push_str(&crate::derive::for_page(plan, scoped, journal, root_only));
-        let roots: &[&str] = if census.split_regions {
-            &[]
-        } else {
-            &[&head, &view, &view_code, &js, &boot_validation]
-        };
-        definitions.push_str(&crate::derive::emit_reachable_definitions(plan, roots));
+    plan.facts.append_actions(&mut definitions);
+    if has_derives || !plan.derives.is_empty() {
+        let derives = crate::derive::emit_reachable_definitions_checked(
+            plan,
+            &[
+                &head,
+                &view,
+                &view_code,
+                &js,
+                &boot_validation,
+                &definitions,
+            ],
+            census.split_regions,
+        )?;
+        if has_derives {
+            definitions.push_str(equality);
+            definitions.push_str(&crate::derive::for_page(plan, scoped, journal, root_only));
+            definitions.push_str(&derives);
+        }
     }
     let mut insert_head = |at: usize, code: &str| {
         head.insert_str(at, code);
@@ -1161,15 +1212,7 @@ pub(crate) fn script(
     }
     tail::cold_links(plan, census, &mut head)?;
     let encodes = tail::encodes(plan, page, launch, routed || standalone);
-    let head_length = head.len();
-    let mut activation = {
-        let after = [view.as_str(), js.as_str()];
-        crate::expr::script(plan, head, !equality.is_empty(), encodes, census, &after)?
-    };
-    page.boot.root = activation.len() - head_length;
-    page.region_edits
-        .iter_mut()
-        .for_each(|e| e.shift(0, activation.len() - head_length));
+    let mut activation = head;
     if plan.facts.tx_split {
         let _ = write!(activation, "const coldView=()=>{view};const view=()=>{{const n=routeTop()[1],f=regionViews.get(n);if(!f)throw Error('Region not loaded: '+n);return f();}};");
     } else {
@@ -1193,6 +1236,14 @@ pub(crate) fn script(
         script
     });
     activation.push_str(&js);
+    let activation = crate::expr::script(
+        plan,
+        activation,
+        !equality.is_empty(),
+        encodes,
+        census,
+        Some(page),
+    )?;
     #[cfg(test)]
     {
         let bytes = &census.publication_work.activation_bytes;
@@ -1221,6 +1272,7 @@ mod stages;
 mod tail;
 #[path = "mutation_turn.rs"]
 mod turn;
+pub(crate) use boot::listen_before_start;
 pub(crate) use gates::{
     can_cycle_gates, guard_gates, guarded, keyed_gate, order_route_gates, repeat_page_gates,
     resource_gate, unread_router,

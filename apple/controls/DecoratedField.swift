@@ -22,11 +22,7 @@ extension UITextField {
     }
     let base = defaultTextAttributes
     let painted = NSMutableAttributedString(string: text, attributes: base)
-    for span in spans where NSMaxRange(span.range) <= painted.length {
-      span.paint(controlColour) { key, value in
-        painted.addAttribute(key, value: value, range: span.range)
-      }
-    }
+    painted.paintSpans(spans, controlColour)
     if !spans.isEmpty {
       painted.addAttribute(
         .fieldPaint, value: true, range: NSRange(location: 0, length: painted.length))

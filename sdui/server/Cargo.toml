@@ -1,5 +1,7 @@
 [package]
 name = "exact-sdui-server"
+# Add new suites to tests/all.rs. Keep exit-77 and global-allocator suites separate.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -23,3 +25,15 @@ exact-pkg-webview = { path = "../../modules/packages/webview" }
 exact-sdui-host = { path = "../host" }
 exact-static-web = { path = "../../web" }
 tempfile = "3"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "artifact_network"
+path = "tests/artifact_network.rs"
+
+[[test]]
+name = "first_party"
+path = "tests/first_party.rs"

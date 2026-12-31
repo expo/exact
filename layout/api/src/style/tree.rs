@@ -90,6 +90,29 @@ impl SimpleTree {
         }
     }
 
+    /// Whether a layout of `parent` can keep the baseline that `k`, a box in it, had before an
+    /// edit, as nobody reads it. Notes so for [`Self::asked_otherwise`].
+    pub(crate) fn keeps_old_baseline(&self, k: NodeKey, parent: NodeKey) -> bool {
+        let above = self.node(parent);
+        let is_unread = !reads_baseline(&above.style, &self.node(k).style)
+            && self.unread_in(parent).has_baseline();
+        if is_unread {
+            above.has_old_baselines.set(true);
+            self.any_old_baselines.set(true);
+        }
+        is_unread
+    }
+
+    /// Whether the layout of any box can have old baselines.
+    pub(crate) fn has_any_old_baselines(&self) -> bool {
+        self.any_old_baselines.get()
+    }
+
+    /// Whether `k` can have old baselines, and nobody reads those of the boxes in it.
+    pub(crate) fn has_unread_old_baselines(&self, k: NodeKey) -> bool {
+        self.node(k).has_old_baselines.get() && self.unread_in(k).has_baseline()
+    }
+
     /// What no box reads of those in `k`.
     #[inline]
     fn unread_in(&self, k: NodeKey) -> Unread {
@@ -238,7 +261,7 @@ impl LayoutTree for SimpleTree {
         if k.is_anonymous_text() {
             return &[];
         }
-        &self.node(k).children
+        self.node(k).children()
     }
     #[inline]
     fn parent(&self, k: NodeKey) -> Option<NodeKey> {
@@ -295,6 +318,10 @@ impl LayoutTree for SimpleTree {
         self.node(k).style_epoch
     }
     #[inline]
+    fn turn_epoch(&self) -> Option<Epoch> {
+        Some(self.turn)
+    }
+    #[inline]
     fn natural_gen(&self) -> Option<u64> {
         Some(self.natural_gen)
     }
@@ -339,7 +366,7 @@ impl LayoutTree for SimpleTree {
         } else {
             NodeInfo {
                 style: &n.style,
-                children: &n.children,
+                children: n.children(),
                 deps: &n.deps,
                 hints: n.hints,
                 epoch: n.epoch,

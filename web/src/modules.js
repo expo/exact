@@ -134,11 +134,14 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     }
   }
 
-  /*files{*/
+  /*crop{*/const crops = new Map();
+  /*}else{*//*}crop*//*files{*/
   const files = new Map();
   function temporaryFile(blob) {
     const path = `app:/tmp/${Math.random().toString(36).slice(2)}`;
-    files.set(path, blob);
+    files.set(path, blob);/*clips{*/
+    // An `app:` path means nothing to a browser, so the page keeps an address for its players.
+    (mountRoot._picked ??= new Map()).set(path, URL.createObjectURL(blob));/*}else{*//*}clips*/
     return path;
   }
   function fileContext(extension, api) {
@@ -159,7 +162,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         },
         async rm(path) {
           lookup(path, "fs.write");
-          files.delete(path);
+          files.delete(path);/*clips{*/
+          URL.revokeObjectURL(mountRoot._picked?.get(path));
+          mountRoot._picked?.delete(path);/*}else{*//*}clips*/
         },
       };
       return {storage: {fs}};
@@ -170,7 +175,12 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
 
   /*}else{*//*}files*/function contextFor(extension, api) {
     return {
-      /*files{*/...fileContext(extension, api),
+      /*crop{*/...(extension === "vision" && {
+        photo: id => instances.get("photos")?.impl.photo(id),
+        crops,
+        sources: () => bound.app && (options.pageSources ?? mounted.dataSources)(),
+      }),
+      /*}else{*//*}crop*//*files{*/...fileContext(extension, api),
       /*}else{*//*}files*/config: configs[extension] ?? {},
       grants: api ? grants.split("\n").filter(g => api.grants.some(s => s.name === g.split(/\s+/)[0])).join("\n") : grants,
       foreground: () => typeof document !== "object" || document.visibilityState !== "hidden",
@@ -205,7 +215,12 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         }
       }
       if (destroyed) return null;
-      /*login{*/if (login) {
+      /*crop-app{*/if (extension === "app" && bound.vision && mod.create) {
+        const build = mod.create;
+        const create = env => build({...env, temporary: path => crops.get(path)});
+        mod = options.login || options.pageSources ? {create} : await create({});
+      }
+      /*}else{*//*}crop-app*//*login{*/if (login) {
         login.signal.throwIfAborted();
         mod = await mod.create(login);
         login.signal.throwIfAborted();/*named{*/
@@ -256,31 +271,45 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       const cancelled = new Promise((_, reject) => {
         lease.signal.addEventListener("abort", () => reject(Error("module-cancelled")), {once:true});
       });
-      const result = localCall(extension, op, args[0], lease.signal, command, sample);
+      /*script-streams{*/if (op.startsWith("@stream ")) {
+        const close = () => {
+          signal?.removeEventListener("abort", cancel);
+          calls.delete(lease);
+          lease.abort();
+        };
+        const opening = localCall(extension, op.slice(8), args[0], lease.signal, command, {close});
+        return Promise.race([opening, cancelled]).catch(error => { close(); throw error; });
+      }
+      /*}else{*//*}script-streams*/const result = localCall(extension, op, args[0], lease.signal, command, sample);
       return Promise.race([result, cancelled]).finally(() => {
         signal?.removeEventListener("abort", cancel);
         calls.delete(lease);
       });
     }
-    /*}else{*//*}typed*//*waits{*/
-    // This call waits for a person. Other calls must not queue behind it.
-    if (extension === "location") return ensure(extension).then(entry => {
-      if (!entry || destroyed || signal?.aborted) throw Error("Cancelled");
-      return entry.impl[op](args[0], signal);
-    });
-    /*}else{*//*}waits*/
-    // Calls take turns. A cancelled call may never settle, so it gives up its turn at once.
-    /*login{*/const login = options.login?.();/*}else{*//*}login*//*write-queue{*/
-    // A browser write can still be pending when the next login starts.
+    /*}else{*//*}typed*//*login{*/const login = options.login?.();/*}else{*//*}login*//*write-queue{*/
+    // Each login owns its queue and its temporary pictures.
     if (login && login.signal !== queueOwner) {
       login.signal.addEventListener("abort", () => {
         instances.get("clipboard")?.impl.destroy();
-        instances.delete("clipboard");
+        instances.delete("clipboard");/*crop{*/
+        for (const id of ["photos", "vision"]) {
+          instances.get(id)?.impl.destroy();
+          instances.delete(id);
+        }/*}else{*//*}crop*/
       }, {once:true});
       queueOwner = login.signal;
       callQueue = Promise.resolve();
     }
-    /*}else{*//*}write-queue*/const turn = /*pastes{*/
+    /*}else{*//*}write-queue*//*waits{*/
+    // This call waits for a person. Other calls must not queue behind it.
+    if (extension === "location") return ensure(extension).then(entry => {
+      /*login{*/login?.signal.throwIfAborted();
+      /*}else{*//*}login*/if (!entry || destroyed || signal?.aborted) throw Error("Cancelled");
+      return entry.impl[op](args[0], signal);
+    });
+    /*}else{*//*}waits*/
+    // Calls take turns. A cancelled call may never settle, so it gives up its turn at once.
+    const turn = /*pastes{*/
       // Safari reads a picture only in the task of the press, so this call takes no turn.
       extension === "clipboard" && op === "readImage" ? Promise.resolve() : /*}else{*//*}pastes*/callQueue, run = turn.then(async () => {
       // app.ts can give up on this call while it is queued, or while its package loads.
@@ -336,7 +365,35 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       const [type, delivery/*local{*/, fields/*}else{*//*}local*/] = api.streams[op], context = Object.freeze({signal/*keyed{*/, ...(mod.__exact ? {} : {options})/*}else{*//*}keyed*/});
       const stream = liveValues(/*local{*/fields ? fn.call(impl, mapFields(api, fields, options, false), context) : /*}else{*//*}local*/fn.call(impl, context), signal);
       const values = delivery.kind === "latest-value" ? latestValues(stream, doc?.defaultView ?? globalThis, signal) : stream;
-      let seen = false, last;
+      /*script-streams{*/if (sample.close) {
+        // While the script is between reads, abort must still release a suspended provider.
+        const reader = values[Symbol.asyncIterator]();
+        let closing;
+        const close = () => {
+          if (!closing) {
+            signal.removeEventListener("abort", retire);
+            sample.close();
+            closing = reader.return();
+          }
+          return closing;
+        };
+        const retire = () => { close().catch(() => {}); };
+        signal.addEventListener("abort", retire, {once:true});
+        return (async function* () {
+          try {
+            for (;;) {
+              if (signal.aborted) throw Error("module-cancelled");
+              const step = await reader.next();
+              if (signal.aborted) throw Error("module-cancelled");
+              if (step.done) return;
+              yield convert(api, type, step.value, true);
+            }
+          } finally {
+            await close();
+          }
+        })();
+      }
+      /*}else{*//*}script-streams*/let seen = false, last;
       // Ordered sources are backpressured by the synchronous commit.
       for await (const value of values) {
         if (destroyed || signal?.aborted) throw Error("module-cancelled");
@@ -557,7 +614,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   mounted.destroy = () => {
     if (destroyed) return;
     destroyed = true;
-    /*files{*/files.clear();
+    /*files{*//*clips{*/for (const path of files.keys()) URL.revokeObjectURL(mountRoot?._picked?.get(path));
+    /*}else{*//*}clips*/files.clear();
     /*}else{*//*}files*//*typed{*/
     for (const lease of calls) lease.abort();
     calls.clear();

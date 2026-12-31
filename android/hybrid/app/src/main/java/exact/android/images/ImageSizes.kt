@@ -4,11 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.util.LruCache
 import android.util.Size
+import exact.android.GIVEN
 import exact.android.KIND_IMAGE
 import exact.android.LIST_PLACEMENT
 import exact.android.Native
 import exact.android.OwnerGate
 import exact.android.SceneState
+import exact.android.UNIFORM
 import exact.android.reportLists
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -25,15 +27,13 @@ internal class Decoded(
     val height: Int = bitmap.height,
 ) {
     /** Whether the uniform renderer has the pixels, and this has none. */
-    val isGiven get() = bitmap === NONE
+    val isGiven get() = UNIFORM && bitmap === GIVEN
 
     fun with(bitmap: Bitmap) = Decoded(bitmap, natural)
-    fun given() = Decoded(NONE, natural, width, height)
-
-    private companion object {
-        val NONE: Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-    }
+    fun given() = if (UNIFORM) Decoded(GIVEN, natural, width, height) else this
 }
+
+internal fun decoded(bitmap: Bitmap, natural: Size) = Decoded(bitmap, natural)
 
 internal fun decodeImage(src: ImageDecoder.Source, configure: ImageDecoder.OnHeaderDecodedListener): Decoded {
     lateinit var natural: Size
@@ -109,6 +109,8 @@ internal class ImageSizes(
     private val pending = ConcurrentHashMap<ImageCacheKey, Pending>()
     private val waiting = HashMap<Int, ImageCacheKey>()
     private val sent = HashMap<Int, ImageMeasurement>()
+    // The size of each source that the scene shows, which outlives its pixels.
+    private val known = ConcurrentHashMap<String, Size>()
     private val thumbnails = HashMap<String, ImageCacheKey>()
     private var generation = scene.generation
     private var posting = false
@@ -117,6 +119,7 @@ internal class ImageSizes(
         waiting.clear()
         if (LOAD_SIZES) retain(scene.imageNodesByUrl.keys)
         thumbnails.keys.retainAll(live)
+        known.keys.retainAll(live)
         if (generation != scene.generation) {
             generation = scene.generation
             sent.clear()
@@ -148,9 +151,17 @@ internal class ImageSizes(
         pending.keys.retainAll(waiting.values.toHashSet())
     }
 
-    fun decoded(key: ImageCacheKey, image: Decoded) {
-        if (LOAD_SIZES) measured(key, image.natural)
-        pending[key]?.natural = image.natural
+    fun decoded(key: ImageCacheKey, image: Decoded) = found(key, image.natural)
+
+    fun found(key: ImageCacheKey, natural: Size) {
+        if (LOAD_SIZES) measured(key, natural)
+        known[key.url] = natural
+        pending[key]?.natural = natural
+    }
+
+    /** Answers for a source that was read before and is not decoded now. */
+    fun again(key: ImageCacheKey) {
+        known[key.url]?.let { found(key, it) }
     }
 
     fun reuse(

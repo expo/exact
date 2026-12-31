@@ -12,6 +12,8 @@ use exact_layout_unit::*;
 mod order;
 mod overflow;
 mod resolve;
+mod root_size;
+pub(crate) use root_size::RootSize;
 mod row_users;
 mod slots;
 mod state;
@@ -563,7 +565,9 @@ pub struct BoxStyle {
     pub absolute_clearance: LayoutSides,
     /// Bitmask (top=1, right=2, bottom=4, left=8) of positioned insets that
     /// already reference the cleared safe area and should credit clearance once.
-    pub inset_credit: u8,
+    /// In a row or cell of a table, also what the parts around it contain
+    /// ([`BoxStyle::ROW_CONTAINS`]).
+    pub positioned_flags: u8,
     /// Reads discovered when resolving keywords, transferred sizes and viewport units.
     pub resolved_deps: SubtreeDeps,
 }
@@ -616,7 +620,7 @@ impl Default for BoxStyle {
             grid_container: GridContainerStyle::default(),
             grid_item: GridItemStyle::default(),
             absolute_clearance: LayoutSides::default(),
-            inset_credit: 0,
+            positioned_flags: 0,
             resolved_deps: SubtreeDeps::default(),
         }
     }
@@ -725,12 +729,23 @@ impl BoxStyle {
     }
 
     pub fn dependencies(&self, calc: &CalcTable) -> SubtreeDeps {
+        self.scan_dependencies(calc, self.zero_side_flags()).0
+    }
+
+    /// `zero`: the `zero_side_flags`.
+    fn scan_dependencies(&self, calc: &CalcTable, zero: u32) -> (SubtreeDeps, bool) {
         #[cfg(test)]
         calc.box_scans.set(calc.box_scans.get() + 1);
         let mut deps = self.resolved_deps;
-        self.visit_lengths(|axis, l| read_maybe_dep(&mut deps, calc, axis, l));
+        // Even a calculation that reads no basis can change in another table.
+        let mut calculated = false;
+        let mut read = |axis, length| {
+            calculated |= matches!(length, LengthValue::Calc(_));
+            read_maybe_dep(&mut deps, calc, axis, length);
+        };
+        self.visit_lengths(zero, &mut read);
         if self.establishes_columns() {
-            read_maybe_dep(&mut deps, calc, 0, self.column_style().gap);
+            read(0, self.column_style().gap);
         }
         // The height around a vertical box is the room for its lines, and what the percentages of
         // its inline size are of. Without one it is the page's.
@@ -742,7 +757,7 @@ impl BoxStyle {
         deps.available_block += u32::from(deps.reads_basis(1, false));
         let beside_floats = self.float != FloatSide::None || self.clear != ClearSide::None;
         deps.clearance += u32::from(beside_floats);
-        deps
+        (deps, calculated)
     }
 
     /// Whether no other length than the height itself refers to the height that percentages
@@ -750,13 +765,16 @@ impl BoxStyle {
     pub fn only_height_reads_block_basis(&self, calc: &CalcTable) -> bool {
         let resolved = &self.resolved_deps;
         let mut reads = resolved.percentage[1] + resolved.calc[1];
-        self.visit_lengths(|axis, l| reads += u32::from(axis == 1 && l.reads_basis(calc)));
+        let zero = self.zero_side_flags();
+        self.visit_lengths(zero, |axis, l| {
+            reads += u32::from(axis == 1 && l.reads_basis(calc))
+        });
         reads == u32::from(self.size[1].is_percentage())
     }
 
     /// Each length a parent's size can resolve, with the axis of that size.
     #[inline(always)]
-    fn visit_lengths(&self, mut read: impl FnMut(usize, LengthValue)) {
+    fn visit_lengths(&self, zero: u32, mut read: impl FnMut(usize, LengthValue)) {
         for axis in 0..2 {
             for pair in [self.size, self.min_size, self.max_size, self.gap] {
                 read(axis, pair[axis]);
@@ -772,8 +790,14 @@ impl BoxStyle {
             };
             read(usize::from(block), inset);
         }
-        for side in self.margin.into_iter().chain(self.padding) {
-            read(0, side);
+        // Most boxes have none of these, and `0px` depends on nothing.
+        for (sides, none) in [
+            (&self.margin, SubtreeHints::NODE_NO_MARGIN),
+            (&self.padding, SubtreeHints::NODE_NO_EDGES),
+        ] {
+            if zero & none == 0 {
+                sides.iter().for_each(|&side| read(0, side));
+            }
         }
         read(
             usize::from(self.flex_direction.is_column()),
@@ -815,7 +839,7 @@ impl BoxStyle {
                 read(id);
             }
         };
-        self.visit_lengths(|_, l| visit(l));
+        self.visit_lengths(self.zero_side_flags(), |_, l| visit(l));
         visit(self.column_style().gap);
     }
 }
@@ -990,6 +1014,25 @@ impl NodeInfo<'_> {
         self.keeps_plain_item() || self.style.is_plain_item()
     }
 
+    /// Whether each side of the padding is `0px`, and no side has a border. Only a yes is sure.
+    #[inline(always)]
+    pub fn has_no_edges(&self) -> bool {
+        let kept = self.hints.node_flags & SubtreeHints::NODE_NO_EDGES != 0;
+        debug_assert!(!kept || self.style.has_no_edges(), "a stale style flag");
+        kept
+    }
+
+    /// Whether each side of the margin is `0px`.
+    #[inline(always)]
+    pub fn has_no_margin(&self) -> bool {
+        let kept = self.hints.node_flags & SubtreeHints::NODE_NO_MARGIN != 0;
+        debug_assert!(
+            !kept || all_zero_edges(&self.style.margin),
+            "a stale style flag"
+        );
+        kept || all_zero_edges(&self.style.margin)
+    }
+
     /// `BoxStyle::needs_general_sizing`, which no plain item does.
     #[inline(always)]
     pub fn needs_general_sizing(&self) -> bool {
@@ -1036,6 +1079,10 @@ pub trait LayoutTree {
     #[inline]
     fn style_epoch(&self, node: NodeKey) -> Epoch {
         self.epoch(node)
+    }
+    /// The epoch of the boxes that this turn has changed, if the store changes.
+    fn turn_epoch(&self) -> Option<Epoch> {
+        None
     }
     /// Generation bumped on any style, structure, text, or leaf-contract change, but for one
     /// of a size from some pixels to others: an answer cached for it must not read how many.
@@ -1186,7 +1233,9 @@ fn blank_text(text: &[u8], newline: bool) -> bool {
 
 struct TreeNode {
     parent: Option<NodeKey>,
-    children: Vec<NodeKey>,
+    // Only the live suffix can be visited. Keys before it may have been recycled.
+    child_keys: Vec<NodeKey>,
+    first_child: u32,
     ordinal: order::Ordinal,
     /// Shared by every node handed the same style: the rows of a list hold one.
     style: alloc::rc::Rc<BoxStyle>,
@@ -1199,6 +1248,9 @@ struct TreeNode {
     deps: SubtreeDeps,
     hints: SubtreeHints,
     has_leaf: bool,
+    /// Whether an edit once stopped at a box in it whose baseline moved and that nobody read. The
+    /// layout of this box can then have baselines of before the edit.
+    has_old_baselines: core::cell::Cell<bool>,
     unsupported_boxes: u32,
     refusal: Option<Box<LayoutRefusal>>,
     refusing_children: RefusingChildren,
@@ -1210,6 +1262,10 @@ struct TreeNode {
     unread: core::cell::Cell<u64>,
 }
 impl TreeNode {
+    fn children(&self) -> &[NodeKey] {
+        &self.child_keys[self.first_child as usize..]
+    }
+
     fn text(&self) -> &str {
         self.text.as_deref().map_or("", |text| text.bytes.as_str())
     }
@@ -1263,8 +1319,12 @@ pub struct SimpleTree {
     natural_gen: u64,
     /// Changes with what a box can read of the boxes in it, or of which boxes.
     readers_gen: u64,
+    /// The boxes with old baselines that an edit makes readable. The turn lays them out anew.
+    pub(crate) read_anew: Vec<NodeKey>,
     /// Never taken back.
     holds_row_pictures: bool,
+    /// Whether any box has `has_old_baselines`, or one removed had.
+    any_old_baselines: core::cell::Cell<bool>,
     text_identity: core::cell::OnceCell<TextSourceId>,
     pub calc: CalcTable,
     /// Box-local summaries only. A weak key cannot alias a later style at the same address.
@@ -1298,7 +1358,7 @@ impl SimpleTree {
         self.detach_parent(k, None);
         let mut pending = vec![k];
         while let Some(key) = pending.pop() {
-            pending.extend(self.retire_node_slot(key).children);
+            pending.extend_from_slice(self.retire_node_slot(key).children());
         }
         self.bump_natural_gen();
     }

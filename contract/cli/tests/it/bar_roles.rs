@@ -4,7 +4,7 @@ use super::control_roles::app;
 #[test]
 fn rename_inline_title_is_an_ios_header_field() {
     let source = include_str!("../../../../apps/apple-navigation/title-editor/app.contract");
-    let path = app("title-editor", "", "", source);
+    let path = app("", "", source);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     check("ios").unwrap();
     for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
@@ -62,7 +62,7 @@ component App:
             h2 "Edit"
             button "Undo" -exact-visibility-priority="high" press=undo
 "#;
-    let path = app("bar-priority", "", "", view);
+    let path = app("", "", view);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     for &host in contract::MODULE_TARGETS {
         if matches!(host, "ios" | "macos") {
@@ -219,7 +219,7 @@ component App:
           row role="toolbar" toolbarPlacement="bottom":
             button "Play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred")
 "#;
-    let path = app("bar-axis", "", "", view);
+    let path = app("", "", view);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     let (plan, map) = contract::compile_path_source_mapped(&path, view).unwrap();
     for &host in contract::MODULE_TARGETS {
@@ -362,7 +362,7 @@ component App:
 #[test]
 fn customizable_tabs_require_stable_keys_and_ipad() {
     let source = include_str!("../../../../apps/apple-tabs/custom-v1.contract");
-    let path = app("editable-tabs", "", "", source);
+    let path = app("", "", source);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     check("ios").unwrap();
     for host in ["macos", "android", "linux", "windows", "web"] {
@@ -455,7 +455,7 @@ fn customizable_tabs_require_stable_keys_and_ipad() {
 #[test]
 fn compact_tabs_need_visible_sibling_ids_on_ios() {
     let source = include_str!("../../../../apps/duo-lab/compact.contract");
-    let path = app("compact-tabs", "", "", source);
+    let path = app("", "", source);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     check("ios").unwrap();
     let refused = |host| {
@@ -534,6 +534,7 @@ fn window_commands_require_stable_ids_and_appkit() {
 component App:
   resource page = exactPage() as shape Page
   state selected = false
+  state mode = "icons"
   action archive:
     selected = true
   view:
@@ -542,7 +543,7 @@ component App:
         button "Archive" id="archive" press=archive
         button "Share" id="share" press=archive
 "#;
-    let path = app("window-commands", "", "", view);
+    let path = app("", "", view);
     let check = |host| contract::compile_path_ported_for_target(&path, host);
     check("macos").unwrap();
     for host in ["ios", "windows", "linux", "android", "web"] {
@@ -554,10 +555,33 @@ component App:
             "{errors:?}"
         );
     }
+    for mode in ["both", "labels", "icons", "unknown"] {
+        let source = view.replace("id=\"mail\"", &format!(r#"id="mail" value="{mode}""#));
+        std::fs::write(&path, source).unwrap();
+        if mode == "unknown" {
+            let errors = check("macos").err().expect("unknown toolbar mode");
+            assert!(errors.iter().any(|e| e.message.contains("icons")));
+        } else {
+            check("macos").unwrap();
+        }
+    }
     let chosen = view.replace(
         r#"toolbarPlacement="window""#,
         r#"toolbarPlacement=(page.platform == "macos" ? "window" : "")"#,
     );
+    for source in [view, &chosen] {
+        let dynamic = source.replace(r#"id="mail""#, r#"id="mail" value=mode"#);
+        std::fs::write(&path, dynamic).unwrap();
+        if source == chosen {
+            // A host-neutral compile leaves the placement for platform selection.
+            contract::compile_path_ported(&path).unwrap();
+        }
+        let errors = check("macos").err().expect("dynamic toolbar mode");
+        assert!(
+            errors.iter().any(|e| e.message.contains("literal value")),
+            "{errors:?}"
+        );
+    }
     std::fs::write(&path, chosen).unwrap();
     for host in ["ios", "windows", "linux", "android", "web", "macos"] {
         let contract::PortCompiled::Ordinary(plan, _) = check(host).unwrap() else {
@@ -577,6 +601,7 @@ component App:
             r#"toolbarPlacement="window""#,
             r#"toolbarPlacement=(selected ? "window" : "")"#,
         ),
+        view.replace(r#"role="toolbar""#, ""),
         view.replace(" id=\"mail\"", ""),
         view.replace(" id=\"archive\"", ""),
         view.replace("id=\"share\"", "id=\"archive\""),
@@ -592,5 +617,23 @@ component App:
                 .any(|e| e.message.contains("toolbarPlacement")),
             "{errors:?}"
         );
+    }
+}
+
+#[test]
+fn aside_custom_sidebar_compiles_for_all_hosts() {
+    let view = r#"component App:
+  view:
+    row width="100%" height="100%":
+      aside toolbarPlacement="sidebar" aria-label="Sidebar":
+        text "Sidebar"
+      column flex=1:
+        text "Body"
+"#;
+    let path = app("", "", view);
+    for host in ["macos", "linux", "windows", "web", "ios"] {
+        if let Err(errors) = contract::compile_path_ported_for_target(&path, host) {
+            panic!("{host}: {errors:?}");
+        }
     }
 }

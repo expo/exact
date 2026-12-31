@@ -56,6 +56,8 @@ const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number o
 
 const ROTATION_CONDITION_HINT: &str = "The angles are fine, but this host cannot follow the condition that chooses between them. It follows a state, a field of `exactViewport()`, `trim()`, `isEmpty()`, comparisons of these and a `derive` of them. It does not follow another call such as `includes()`, a `length`, or a prop or an injected value of a component that is used outside a keyed `for`. Write `if` and `else` around two elements, each with a literal `rotate`.";
 
+const VISIBILITY_HINT: &str = "Set `visibility` on a page box or a whole button, link or paragraph. Keep fields, scrollers, separate surfaces, native bars and menu commands outside the box. Use an `if` to remove one text run.";
+
 const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, you can choose among literal lists with the same properties and delay per property. Vary only duration and supported easing, such as `linear` or `ease-out`.";
 
 const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a scale pivot on iOS or macOS, put `scale` and a literal `transform-origin` on a wrapper. Keep rotation, translation, gestures and layout transitions on the child.";
@@ -80,6 +82,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.view_timeline_inset", VIEW_TIMELINE_HINT),
         ("style.timeline_scope", TIMELINE_HINT),
         ("style.drag_timeline", TIMELINE_HINT),
+        ("value.style.visibility", VISIBILITY_HINT),
         ("value.style.transition", TRANSITION_HINT),
         ("value.style.rotate_axis", ROTATION_HINT),
         ("value.style.rotate", ROTATION_HINT),
@@ -112,10 +115,10 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.toggle-target", "Only the web and macOS report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
         ("handlers.scrolldragend-target", "attach `scrolldragend=` to a `scroll` or `list`"),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
-        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
+        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On iOS, macOS and Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only iOS, macOS and Linux keep a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
-        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
+        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
         ("handlers.seeked-target", "Put `seeked` on a `video` in a standalone iOS or macOS app."),
         ("handlers.ratechange-target", "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`."),
         ("handlers.audio-target", AUDIO_BUFFER_HINT),
@@ -169,16 +172,17 @@ fn transition_guidance(plan: &Plan, bindings: impl Iterator<Item = BindingsRow>)
     let names: BTreeSet<_> = bindings
         .flat_map(|b| exact_core_plan::presentation::refused_transitions(plan, &b))
         .collect();
+    if names.len() == 1 && names.contains("visibility") {
+        if exact_core_plan::uses_motion_results(plan) {
+            return "Set visibility on the same box and choose between visible and hidden. A motion(..., then=...) action cannot wait for a visibility deadline. Remove the wait or target a separate layer by its literal id.".into();
+        }
+        return "Set visibility on the same box and choose between visible and hidden. Use a literal transition list or a choice of lists. For example, use visibility 0s 600ms to delay a change.".into();
+    }
     if names.is_empty() {
         return TRANSITION_HINT.into();
     }
     let list = Vec::from_iter(names.iter().map(|name| format!("`{name}`"))).join(", ");
-    let instead = if names.contains("transform") {
-        " Instead of `transform`, set and transition `translate`, `scale` or `rotate`."
-    } else {
-        ""
-    };
-    format!("This host cannot transition {list}. It can transition `translate`, `scale`, `rotate`, `opacity`, `background-color` and a numeric `height`. Remove the other properties from the list.{instead}")
+    format!("This host cannot transition {list}. It can transition `transform`, `translate`, `scale`, `rotate`, `opacity`, `background-color` and a numeric `height`. Remove the other properties from the list.")
 }
 
 /// The iOS archive omits the scene colour table, even when the build host has one.
@@ -288,7 +292,8 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub const SPINBUTTON_REPAIR: &str = "Write the role on a `column`, `row` or `view` with `tabindex=0` and a `keydown` handler for `ArrowUp` and `ArrowDown`, and without `press`.";
-pub const OWN_SET_REPAIR: &str = "On iOS, use a plain `row` inside `role=\"grid\"` or `role=\"treegrid\"` and put `role=\"gridcell\"` on each cell.";
+pub const OWN_SET_REPAIR: &str =
+    "Put `role=\"row\"` on a layout row and `press` on a button inside it.";
 pub const DATE_TIME_REPAIR: &str =
     "Write literal values as YYYY-MM-DDTHH:mm and put min before max.";
 
@@ -429,9 +434,15 @@ pub(crate) enum Unlinked {
     AccountCollection,
 }
 
+fn links_incoming_calls(plan: &Plan) -> bool {
+    local::calls(plan)
+        .any(|row| modules::provider_interface(plan.str(row.package)) == modules::calls::PACKAGE_ID)
+}
+
 /// Use the same provider rows as `Selected::select_app_providers`, including
 /// standard packages that the compiler binds to a local Swift provider.
 fn unlinked_providers(
+    transport: Option<&str>,
     plan: &Plan,
     manifest: &contract::Manifest,
     session: Unlinked,
@@ -460,8 +471,19 @@ fn unlinked_providers(
             ..Default::default()
         }
     };
-    let answered = session == Unlinked::AccountCollection;
-    let calls = local::calls(plan).filter(|_| !answered);
+    // Resolving ExactCalls always selects a transport. Until then we cannot
+    // distinguish its operations from other local providers.
+    let unresolved = transport.is_none() && links_incoming_calls(plan);
+    let calls = local::calls(plan).filter(|row| {
+        let id = modules::provider_interface(plan.str(row.package));
+        match session {
+            Unlinked::AccountCollection => false,
+            Unlinked::Drawers => true,
+            Unlinked::Collection if unresolved => false,
+            Unlinked::Collection => transport
+                .is_none_or(|transport| id != modules::calls::PACKAGE_ID && id != transport),
+        }
+    });
     let calls = calls.map(|row| IosAdmissionRefusal {
         site: Some(AdmissionSite::ModuleSource(
             plan.sources[row.source.0 as usize].name,
@@ -768,7 +790,7 @@ struct SceneAdmission {
 }
 
 /// What to do about an `iframe` that iOS cannot show.
-const FRAME_HINT: &str = "iOS shows documents of the app without scripts. For scripts, messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
+const FRAME_HINT: &str = "iOS shows documents of the app. To run scripts, use sandbox=\"allow-scripts\" with `navigate=`. For messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
 
 /// A field reports a paste only where the app links its own editor for it.
 fn paste_refusals(
@@ -786,7 +808,10 @@ fn paste_refusals(
         }
         if canvas || is_origin {
             unlinked.push(id);
-        } else if !exact_core_plan::hears_paste(plan, &node) || alerts.contains(&id) {
+        } else if (!exact_core_plan::hears_paste(plan, &node)
+            && exact_core_plan::lists::selection(plan, &node).is_none())
+            || alerts.contains(&id)
+        {
             other.push(id);
         }
     }
@@ -802,8 +827,8 @@ fn paste_refusals(
         ),
         (
             other,
-            "`paste=` needs a `textarea` or a one-line text `input` on iOS",
-            "Move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs and the fields of an alert keep UIKit's paste.",
+            "`paste=` needs a bound `list`, a `textarea` or a one-line text `input` on iOS",
+            "Add `bind=` to the virtualized list or move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs and the fields of an alert keep UIKit's paste.",
         ),
     ]
     .into_iter()
@@ -1033,6 +1058,10 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
         }
         if let Some(ref rb) = role_binding {
             let presented = |role| match role {
+                Role::Row => {
+                    node.node_type == NodeType::View as u8
+                        && !exact_core_plan::has_press_action(plan, &node)
+                }
                 Role::Toolbar => {
                     last_prop(plan, &node, PropId::ToolbarPlacement)
                         .and_then(|b| single_constant_word(plan, &b))
@@ -1142,6 +1171,7 @@ pub(crate) fn check_product(
     app_dir: &Path,
     canvas: bool,
     has_world: bool,
+    intents: bool,
     unlinked: Option<(&contract::Manifest, Unlinked)>,
     other: Vec<String>,
     fix: &[&str],
@@ -1153,11 +1183,21 @@ pub(crate) fn check_product(
     }
     let mut scene = inspect_scene(plan, canvas, has_world);
     scene.refusals.extend(paste_refusals(plan, canvas, false));
+    if has_world && unlinked.is_none() {
+        scene
+            .refusals
+            .extend(unlinked_drawing(plan, DRAWING_LINKS, intents, false));
+    }
+    let packages = ios_packages(plan, app_dir);
     if let Some((manifest, session)) = unlinked {
-        let refusals = unlinked_providers(plan, manifest, session);
+        let transport = packages
+            .as_ref()
+            .ok()
+            .and_then(|p| p.call_transport.as_deref());
+        let refusals = unlinked_providers(transport, plan, manifest, session);
         scene.refusals.extend(refusals);
     }
-    match ios_packages(plan, app_dir) {
+    match packages {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {
             packages.warn_short_purposes();
             return Ok((scene.bar_menus, packages));

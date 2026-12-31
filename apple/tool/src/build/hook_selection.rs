@@ -51,6 +51,7 @@ impl SwiftHooks {
             self.delete_rows =
                 self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
             sources.swift(self.delete_rows, "swift/DeleteDismissal");
+            sources.swift(self.sidebar_lists(), "panes/SidebarSelection");
             sources.swift(self.sidebar_lists(), "panes/SidebarList");
             self.sidebar_counts = self.sidebar_lists()
                 && (dynamic || exact_core_plan::presentation::has_grouped_counts(plan));
@@ -83,10 +84,7 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
-        self.state_only_scene = !navigation
-            && !self.account_view
-            && !self.local_collection
-            && plan.has_restoration_state();
+        self.state_only_scene = (!navigation || self.account_view) && plan.has_restoration_state();
         self.handoff = plan.publishes_handoff();
         self.restoration_lookup = navigation
             && !self.account_view
@@ -134,6 +132,7 @@ impl SwiftHooks {
         self.route_split = !plan.route_splits.is_empty();
         self.modal_sheets = navigation && reloadable || sheets;
         self.page_grounds = navigation && (reloadable || selection::page_fills(plan));
+        self.inspector_widths = selection::inspector_widths(plan);
         self.route_splits = window_hooks::route_split_specs(plan);
         self.route_detents = window_hooks::route_detent_specs(plan);
         if sheets && !reloadable {
@@ -184,11 +183,18 @@ impl SwiftHooks {
             "restoration/SceneRecord",
         );
         sources.swift(
+            (self.local_collection || self.account_view) && self.state_only_scene,
+            "restoration/OriginRecord",
+        );
+        sources.swift(
             self.canvas && self.state_only_scene,
             "restoration/CanvasLaunch",
         );
         if self.window_host {
-            sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
+            sources.group(
+                "swift",
+                &["Navigation", "BackStack", "ModalPresent", "PageOrigin"],
+            );
             sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
             if self.restoration_lookup {
@@ -279,10 +285,11 @@ impl SwiftHooks {
             || self.native_tab_bar && selection::tab_menus(plan)
             || self.context_events && selection::context_menu_actions(plan);
         self.select_menus(out, sources, chrome, menus, contexts);
-        sources.swift(
-            menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan)),
-            "list-selection/ListMenu",
-        );
+        self.list_menus =
+            menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan));
+        if self.list_menus {
+            sources.group("list-selection", &["ListMenu", "ListActionRows"]);
+        }
         let previews = menus
             && contexts
             && self.hrefs
@@ -354,7 +361,7 @@ impl SwiftHooks {
         if self.accessibility_acceptance {
             sources.group(
                 "tool/tests/accessibility",
-                &["Checks", "Reading", "Reference", "Tree"],
+                &["Checks", "Reading", "Reference", "RotorChecks", "Tree"],
             );
         }
         Ok(())
@@ -434,8 +441,10 @@ impl SwiftHooks {
         self.hover = shared
             || exact_core_plan::hover_looks(plan)
             || selection::listens(plan, exact_plan::EventKind::Hover);
+        self.hover_pointer = shared || super::super::hover_look::pointer(plan);
         self.pointer_events = shared || exact_core_plan::pointer_events(plan);
         self.pointer_samples = shared || plan.names_samples();
+        self.touch_facts = shared || plan.reads_touch_facts();
         self.context_events = shared || selection::context_events(plan);
         self.group_opacity = appearance
             || own.config.box_edges
@@ -468,6 +477,14 @@ impl SwiftHooks {
         if self.appearance_acceptance {
             sources.group("tool/tests/appearance", &["Checks", "WindowPaint"]);
         }
+        sources.swift(
+            development && app == "list-menu",
+            "tool/tests/gestures/list-menu/ListActions",
+        );
+        sources.swift(
+            simulator && development && app == "keyboard-focus",
+            "tool/tests/accessibility/KeyboardFocus",
+        );
         let accessibility_fixture = matches!(
             app,
             "product-tabs"
@@ -477,9 +494,11 @@ impl SwiftHooks {
                 | "editor-hints"
                 | "disclosure-access"
                 | "sidebar-disclosure"
+                | "keyboard-focus"
                 | "collection-items"
                 | "radio-size"
                 | "system-actions"
+                | "list-menu"
                 | "page-turn"
                 | "page-turn-manual"
                 | "page-turn-delay"

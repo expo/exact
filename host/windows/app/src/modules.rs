@@ -2,15 +2,93 @@
 use crate::{App, Plan, Standard};
 #[cfg(feature = "queries")]
 pub use exact_linux::live::Queries;
+#[cfg(all(windows, feature = "clipboard-rgba"))]
+pub use exact_windows::clipboard::write_rgba;
 #[cfg(feature = "login-item")]
 pub use exact_windows::launched_at_login;
 pub use exact_windows::modules::{Context, Fields, Json, Package, Sender, Service};
 use exact_windows::modules::{Services, SessionGrants, Target};
+#[cfg(feature = "reminders")]
+pub use exact_windows::reminders;
 /// The app's own window, and the shape that its page keeps.
 #[cfg(windows)]
 pub use exact_windows::{app_window, copy_screenshot, hold_shape, shaped};
 pub use exact_windows_api::Runner;
 use std::path::PathBuf;
+
+#[cfg(feature = "query-files")]
+pub fn query_files(
+    app: &App,
+    grants: &'static str,
+    other: impl exact_engine_carrier::SourceHost + Send + 'static,
+) -> exact_engine_carrier::Files {
+    files(crate::file_roots(app), grants, other)
+}
+
+#[cfg(feature = "query-files")]
+fn files(
+    roots: Result<[PathBuf; 3], String>,
+    grants: &'static str,
+    other: impl exact_engine_carrier::SourceHost + Send + 'static,
+) -> exact_engine_carrier::Files {
+    use exact_engine_carrier::{Files, Folders};
+    Files::new(Box::new(other), move || {
+        let [data, cache, tmp] = roots.clone()?;
+        Ok(Folders {
+            grants: grants.into(),
+            data,
+            cache,
+            tmp,
+        })
+    })
+}
+
+#[cfg(all(windows, feature = "query-secrets"))]
+pub fn query_secrets(
+    app: &App,
+    grants: &'static str,
+) -> impl exact_engine_carrier::SourceHost + Send {
+    use exact_secrets::windows::WindowsCredentialBackend;
+    let space = if app.dev { "dev" } else { "apps" };
+    Secrets(
+        grants,
+        WindowsCredentialBackend::new(format!("Exact:{space}:{}:queries", app.id)),
+    )
+}
+
+#[cfg(feature = "query-secrets")]
+struct Secrets<S>(&'static str, S);
+
+#[cfg(feature = "query-secrets")]
+impl<S: exact_secrets::TypedBackend> exact_engine_carrier::SourceHost for Secrets<S> {
+    fn give(&mut self, need: exact_engine_carrier::Need) -> exact_engine_carrier::Given {
+        use exact_engine_carrier::{Given, Need, Nothing};
+        if let Err(why) = need.within(self.0) {
+            return Given::Refused(why);
+        }
+        let serve = || -> Result<Given, exact_secrets::SecretError> {
+            match need {
+                Need::Read(names) => {
+                    let mut values = std::collections::BTreeMap::new();
+                    for name in names {
+                        if let Some(value) = self.1.read_typed(&name)? {
+                            values.insert(name, value);
+                        }
+                    }
+                    Ok(Given::Secrets(values))
+                }
+                Need::Keep(writes) => {
+                    for (name, value) in writes {
+                        self.1.write_typed(&name, value.as_deref())?;
+                    }
+                    Ok(Given::Kept)
+                }
+                Need::Storage(_) => Ok(Nothing.give(need)),
+            }
+        };
+        serve().unwrap_or_else(|e| Given::Refused(e.to_string()))
+    }
+}
 
 #[cfg(feature = "queries")]
 pub(crate) struct Provider {
@@ -23,7 +101,7 @@ impl Provider {
     fn new(
         request: crate::Request,
         names: &'static [&'static str],
-        queries: fn() -> Result<Queries, String>,
+        queries: impl FnOnce() -> Result<Queries, String>,
     ) -> Result<Self, String> {
         let worker = (request != crate::Request::Verify)
             .then(queries)
@@ -55,7 +133,7 @@ pub use windows_sys;
 /// its files in a folder of its own under `folder`.
 pub fn link(
     identity: &'static str,
-    packages: fn() -> Result<Vec<Package>, String>,
+    packages: impl FnOnce() -> Result<Vec<Package>, String>,
     folder: impl FnOnce(&App) -> Option<PathBuf>,
 ) -> impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String> {
     link_page(identity, move |_| packages(), folder)
@@ -89,6 +167,20 @@ fn link_page(
         )?;
         page.modules = Some(services);
         Ok(())
+    }
+}
+
+/// Register only the providers whose compiled libraries supply a decoder.
+#[cfg(feature = "provider-images")]
+pub fn install_decoders(page: &mut Standard, names: &[&str]) {
+    let (Some(artwork), Some(services)) = (&mut page.artwork, &page.modules) else {
+        return;
+    };
+    let mut decoders = Default::default();
+    services.add_decoders(&mut decoders, |slug| names.contains(&slug));
+    if !decoders.is_empty() {
+        let art = std::sync::Arc::make_mut(artwork);
+        art.decoders.get_or_insert_with(Default::default).0 = decoders;
     }
 }
 
@@ -231,7 +323,7 @@ fn portable_cache_requires_absolute_local_app_data() {
 }
 
 #[cfg(feature = "portable")]
-fn embedded_library(
+pub(crate) fn embedded_library(
     name: &str,
     digest: [u8; 32],
     bytes: &[u8],
@@ -255,62 +347,104 @@ pub fn main(
     packages: fn() -> Result<Vec<Package>, String>,
     libraries: &[(&str, [u8; 32])],
     #[cfg(feature = "portable")] embedded: &[u8],
+    #[cfg(all(feature = "portable", feature = "app-code"))] app_code: &[u8],
+    #[cfg(feature = "provider-images")] decoders: &[&str],
     #[cfg(feature = "surfaces")] digest: [u8; 32],
     #[cfg(all(feature = "portable", feature = "surfaces"))] surface: &[u8],
-    #[cfg(feature = "clipboard-image")] clipboard: &'static [u8],
+    #[cfg(any(
+        feature = "clipboard-image",
+        feature = "clipboard-read-image",
+        feature = "clipboard-read-text",
+        feature = "clipboard-rich",
+        feature = "clipboard-kinds"
+    ))]
+    _clipboard: &'static [u8],
     #[cfg(feature = "queries")] names: &'static [&'static str],
-    #[cfg(feature = "queries")] queries: fn() -> Result<Queries, String>,
+    #[cfg(feature = "queries")] queries: fn(&App) -> Result<Queries, String>,
 ) {
     #[cfg(windows)]
     let folder = |app: &App| crate::folder(app).ok();
     #[cfg(not(windows))]
     let folder = |_: &App| None;
-    #[cfg(all(feature = "clipboard-image", windows))]
+    #[cfg(all(
+        any(
+            feature = "clipboard-image",
+            feature = "clipboard-read-image",
+            feature = "clipboard-read-text",
+            feature = "clipboard-rich",
+            feature = "clipboard-kinds"
+        ),
+        windows
+    ))]
     let load = link_page(
         identity,
-        move |page| {
+        move |_page| {
             let mut linked = packages()?;
-            let art = page.artwork.clone().ok_or("missing clipboard pictures")?;
-            linked.push(Package::linked(clipboard, move || {
-                Box::new(exact_windows::clipboard::Pictures(art))
+            #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
+            let art = _page.artwork.clone().ok_or("missing clipboard pictures")?;
+            linked.push(Package::linked(_clipboard, move || {
+                Box::new(exact_windows::clipboard::ClipboardService::new(
+                    #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
+                    art,
+                ))
             })?);
             Ok(linked)
         },
         folder,
     );
-    #[cfg(not(all(feature = "clipboard-image", windows)))]
+    #[cfg(not(all(
+        any(
+            feature = "clipboard-image",
+            feature = "clipboard-read-image",
+            feature = "clipboard-read-text",
+            feature = "clipboard-rich",
+            feature = "clipboard-kinds"
+        ),
+        windows
+    )))]
     let load = link(identity, packages, folder);
     #[cfg(feature = "portable")]
     let embedded = Some(embedded);
     #[cfg(not(feature = "portable"))]
     let embedded = None;
-    crate::start(runner, embedded, move |request, app, plan, page| {
-        if embedded.is_none() && request == crate::Request::Verify && !libraries.is_empty() {
-            let program = std::env::current_exe().map_err(|e| e.to_string())?;
-            verify_libraries(&program, libraries)?;
-        }
-        #[cfg(feature = "surfaces")]
-        {
-            #[cfg(feature = "portable")]
-            let library = embedded_library("surface.dll", digest, surface)?;
-            #[cfg(not(feature = "portable"))]
-            let library = {
-                let file = std::env::current_exe()
-                    .map_err(|e| e.to_string())?
-                    .with_file_name("surface.dll");
-                let held =
-                    verify_library(&file, digest).map_err(|e| format!("surface.dll: {e}"))?;
-                (file, held)
-            };
-            page.surface = Some(library.into());
-        }
-        load(app, plan, page)?;
-        #[cfg(feature = "queries")]
-        {
-            page.queries = Some(Box::new(Provider::new(request, names, queries)?));
-        }
-        Ok(())
-    });
+    #[cfg(all(feature = "portable", feature = "app-code"))]
+    let app_code = Some(app_code);
+    #[cfg(not(all(feature = "portable", feature = "app-code")))]
+    let app_code = None;
+    crate::start(
+        runner,
+        embedded,
+        app_code,
+        move |request, app, plan, page| {
+            if embedded.is_none() && request == crate::Request::Verify && !libraries.is_empty() {
+                let program = std::env::current_exe().map_err(|e| e.to_string())?;
+                verify_libraries(&program, libraries)?;
+            }
+            #[cfg(feature = "surfaces")]
+            {
+                #[cfg(feature = "portable")]
+                let library = embedded_library("surface.dll", digest, surface)?;
+                #[cfg(not(feature = "portable"))]
+                let library = {
+                    let file = std::env::current_exe()
+                        .map_err(|e| e.to_string())?
+                        .with_file_name("surface.dll");
+                    let held =
+                        verify_library(&file, digest).map_err(|e| format!("surface.dll: {e}"))?;
+                    (file, held)
+                };
+                page.surface = Some(library.into());
+            }
+            load(app, plan, page)?;
+            #[cfg(feature = "provider-images")]
+            install_decoders(page, decoders);
+            #[cfg(feature = "queries")]
+            {
+                page.queries = Some(Box::new(Provider::new(request, names, || queries(app))?));
+            }
+            Ok(())
+        },
+    );
 }
 
 #[cfg(feature = "surfaces")]
@@ -412,4 +546,48 @@ fn portable_cache_refuses_a_junction() {
     let digest = Sha256::digest(b"meter").into();
     assert!(unpack(&cache, "surface.dll", digest, b"meter").is_err());
     assert_eq!(std::fs::read_dir(other).unwrap().count(), 0);
+}
+
+#[cfg(all(test, feature = "query-files", feature = "query-secrets"))]
+#[test]
+fn queries_serve_only_declared_names_and_paths() {
+    use exact_engine_carrier::{Given, Need, SourceHost};
+    const GRANTS: &str = "secret.keep token\nfs.read app:/data/note.txt";
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::write(data.join("note.txt"), "note").unwrap();
+    let secrets = Secrets(GRANTS, exact_secrets::OAuthMemoryStore::new());
+    let mut host = files(
+        Ok([data, root.path().join("cache"), root.path().join("tmp")]),
+        GRANTS,
+        secrets,
+    );
+    let keep = |key: &str| Need::Keep(vec![(key.into(), Some("sample".into()))]);
+    assert!(matches!(host.give(keep("other")), Given::Refused(why) if why.contains("other")));
+    assert_eq!(host.give(keep("token")), Given::Kept);
+    assert_eq!(
+        host.give(Need::Read(vec!["token".into()])),
+        Given::Secrets([("token".into(), "sample".into())].into())
+    );
+    assert_eq!(
+        host.give(Need::Keep(vec![("token".into(), None)])),
+        Given::Kept
+    );
+    assert_eq!(
+        host.give(Need::Read(vec!["token".into()])),
+        Given::Secrets(Default::default())
+    );
+    let mut read = |path| {
+        let request = serde_json::json!({"op":"fs.readFile","args":{"path":path}});
+        let Given::Stored(text) = host.give(Need::Storage(request.to_string())) else {
+            panic!()
+        };
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()
+    };
+    assert_eq!(read("app:/data/note.txt")["base64"], "bm90ZQ==");
+    assert!(read("app:/data/private")["error"]
+        .as_str()
+        .unwrap()
+        .contains("not granted"));
 }

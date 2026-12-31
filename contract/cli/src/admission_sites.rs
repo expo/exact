@@ -593,7 +593,7 @@ fn check_templates(
     map: Option<&SourceMap>,
     errors: &mut Vec<CompileError>,
 ) {
-    if target != "ios" {
+    if !matches!(target, "ios" | "macos") {
         for (index, node) in plan.nodes.iter().enumerate() {
             if exact_core_plan::presentation::template_scale(plan, &node).is_none() {
                 continue;
@@ -602,7 +602,7 @@ fn check_templates(
             let mut error = CompileError::from(contract_lower::LowerError {
                 id: "lower-attr-tag",
                 span: site.map_or_else(Span::default, |(_, (span, _))| span),
-                message: format!("A share `template` needs standalone iOS. On `{target}`, use a visible `column` and share text where pictures are unavailable."),
+                message: format!("A share `template` needs a standalone iOS or macOS app. On `{target}`, use a visible `column` and share text where pictures are unavailable."),
             });
             error.file = site.map(|(file, _)| file.into());
             errors.push(error);
@@ -616,6 +616,32 @@ fn check_node_features(
     map: Option<&SourceMap>,
     errors: &mut Vec<CompileError>,
 ) {
+    if !matches!(target, "ios" | "macos")
+        && exact_core_plan::any_command(plan, |name, n| name == "setSelectionRange" && n == 5)
+    {
+        let sites = map.map(|map| {
+            let actions = (0..plan.actions.len() as u32).map(ActionsId);
+            map.call_sites(plan, actions, |op, id| {
+                op.op == Opcode::Command && op.args[1] == 5 && plan.str(id) == "setSelectionRange"
+            })
+        });
+        let mut sites = sites.into_iter().flatten();
+        let site = sites.next();
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "type-set-selection-range",
+            span: site.map_or(Span::default(), |(_, span)| span),
+            message: format!("Remove `affinity` from `setSelectionRange` on {target}. Only iOS and macOS can choose a line at a soft wrap."),
+        });
+        error.file = site.map(|(file, _)| file.into());
+        error.related = sites
+            .map(|(file, span)| RelatedLocation {
+                span,
+                file: Some(file.into()),
+                note: "this call too".into(),
+            })
+            .collect();
+        errors.push(error);
+    }
     if !matches!(target, "ios" | "macos") && exact_core_plan::native_tables::popover_range(plan) {
         let site = map.and_then(|map| {
             let actions = (0..plan.actions.len() as u32).map(ActionsId);
@@ -676,12 +702,26 @@ pub(crate) fn check_saved_host_support(
     input: &Path,
     target_result: Result<(), Vec<CompileError>>,
 ) -> Result<(), Vec<CompileError>> {
+    use exact_core_plan::{node_bindings, BindingKey};
     let mut errors = image_refusals(plan, target, None);
+    // Saved plans share TransferText between the url and text spellings.
+    if !matches!(target, "ios" | "macos")
+        && plan.nodes.iter().any(|node| {
+            let has = |key| node_bindings(plan, &node).any(|b| b.is_prop(key));
+            has(PropId::TransferFiles) && has(PropId::TransferText)
+        })
+    {
+        errors.push(contract_lower::LowerError {
+            id: "lower-attr-value",
+            span: Span::default(),
+            message: format!("`{target}` cannot drag `files` with `url` or `text`. Use this combination only in iOS and macOS entries."),
+        }.into());
+    }
     errors.extend(crate::dials::refusals(plan, target, None));
     check_layout_and_press(plan, target, None, &mut errors);
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(crate::share::refusals(plan, target, None));
-    errors.extend(crate::permission::refusals(plan, target, None));
+    errors.extend(crate::game_sends::refusals(plan, target, None));
     errors.extend(crate::frames::refusals(plan, target, None));
     errors.extend(crate::pictures::refusals(plan, target, None));
     errors.extend(crate::surface_colors::refusals(plan, target, None));
@@ -712,12 +752,7 @@ pub(crate) fn check_saved_host_support(
     }
     let animated = rules.iter().any(|rule| rule.transforms().next().is_some());
     if let Some(name) = saved_transform(plan, &rules, animated) {
-        errors.extend(transform_list_error(
-            animated,
-            target,
-            name,
-            Span::default(),
-        ));
+        errors.extend(transform_list_error(target, name, Span::default()));
     }
     for (span, message) in backdrops::refusals(target, plan, &backdrops::saved(plan)) {
         errors.push(
@@ -836,34 +871,22 @@ fn saved_transform(
     Some(lists.flatten().next())
 }
 
-fn transform_list_error(
-    animated: bool,
-    target: &str,
-    function: Option<&str>,
-    span: Span,
-) -> Option<CompileError> {
+fn transform_list_error(target: &str, function: Option<&str>, span: Span) -> Option<CompileError> {
     let drawn = match function {
         Some(name) => format!("`{name}()` in `transform`"),
         None => "this `transform` list".into(),
     };
-    if target == "android" {
-        return animated.then(|| contract_lower::LowerError {
-            id: "lower-keyframes",
-            message: format!("Android draws {drawn} only at rest. Animate the individual `translate`, `rotate` and `scale` properties."),
-            span,
-        }.into());
-    }
-    (!matches!(target, "web" | "linux" | "ios" | "macos")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "linux" | "ios" | "macos" | "android" | "windows")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
-        message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
+        message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS, Android, Linux and Windows. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
         span,
     }.into())
 }
 
 fn scale_pair_error(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "web" | "android" | "ios" | "macos" | "linux")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "android" | "ios" | "macos" | "linux" | "windows")).then(|| contract_lower::LowerError {
         id: "lower-keyframes",
-        message: format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android or Linux."),
+        message: format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android, Linux or Windows."),
         span,
     }.into())
 }

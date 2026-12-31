@@ -661,6 +661,11 @@ pub(super) fn parse(
         c => literal_pair(c),
     };
     Some(match f {
+        // The style row stores a float. Take whole milliseconds from the original number.
+        F::AnimationStart => PaintOp::animation_start(exact_core_plan::paint::session_ms(
+            v.as_number()
+                .unwrap_or(f64::from(patch.animation_start_time)),
+        )?),
         F::Tint => PaintOp::tint(match patch.tint_color {
             None => Tint::Current,
             Some(ColorValue::Role(id)) if allow_roles.keeps(p, id) => Tint::Role(id + 1),
@@ -770,6 +775,12 @@ fn parse_row(
         (F::SymbolRendering, RowValue::Enum(_)) => {
             Some(PaintOp::symbol_rendering(patch.symbol_rendering as u32))
         }
+        (F::SymbolVariableValueMode, RowValue::Enum(_)) => Some(
+            PaintOp::symbol_variable_value_mode(patch.symbol_variable_value_mode as u32),
+        ),
+        (F::SymbolColorRenderingMode, RowValue::Enum(_)) => Some(
+            PaintOp::symbol_color_rendering_mode(patch.symbol_color_rendering_mode as u32),
+        ),
         (F::SymbolScale, RowValue::Enum(_)) => {
             Some(PaintOp::symbol_scale(patch.symbol_scale as u32))
         }

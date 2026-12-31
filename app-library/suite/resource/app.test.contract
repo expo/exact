@@ -1,0 +1,30 @@
+test "answers a resource and follows new arguments":
+  expect text "greeting" == "hello:hi"
+  tap "bye"
+  expect text "greeting" == "hello:bye"
+  expect no failures
+
+test "refuses a bad argument with its code":
+  tap "bad"
+  expect tree has "greet-failed"
+  expect text "err-code" == "E_REFUSED"
+
+test "cancels a superseded or closed resource call":
+  defer call "greet"
+  tap "bye"
+  tap "hi"
+  release call "greet"
+  expect text "greeting" == "hello:hi"
+  tap "toggle"
+  expect text "greeting" == ""
+
+test "closes a waiting resource call when the account changes":
+  answer call "exactSignIn" with { "ok": true }
+  tap "sign-in"
+  expect text "acct" == "signed-in"
+  expect text "member" == "hello:hi"
+  defer call "greet"
+  tap "bye"
+  tap "sign-out"
+  expect text "acct" == "signed-out"
+  expect text "member" == ""

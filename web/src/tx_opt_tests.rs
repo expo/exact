@@ -518,6 +518,7 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         assert!(page.contains("node:document.activeElement"));
         assert!(chunks.contains("node:document.activeElement"));
         let all = page + &chunks;
+        assert!(!all.contains("traverseTo(){}"));
         // The browser goes to the part that a link names. The commit places the others, and
         // every page of an app with scroll boxes.
         assert_eq!(all.contains("focusReset:'manual',scroll:'manual'"), boxes);
@@ -664,7 +665,7 @@ fn a_split_page_that_keeps_its_panes_keeps_its_router() {
         .collect();
     let holds = |text: &str| files.iter().filter(|js| js.contains(text)).count();
     assert!(holds("routeScrollAdd(node)") > 0);
-    assert!(holds("node.matches('[data-route-pane]')") > 0);
+    assert!(holds("routeOwner=node=>node.closest('[data-route-pane]')") > 0);
     // A router in a file of its own would come after the boxes that register with it.
     assert_eq!(holds("async handleLink("), 0);
 }
@@ -1119,6 +1120,20 @@ component App:
     let pairs = crate::expr_tests::build(&indexed).unwrap();
     assert_eq!(pairs.matches("(v){return v[0][0]}").count(), 1);
     assert_eq!(pairs.matches("(v){return v[1]}").count(), 1);
+    let routed =
+        format!("routes nav:\n  tab home \"/\"\n  tab away \"/away\"\n  notfound\n{indexed}");
+    let indexed = routed.replace("text inner.id", "text `${outer.id}:${n}`");
+    let page = crate::expr_tests::build(&indexed).unwrap();
+    assert!(!page.contains(".map((v,i)=>[v,i])"));
+    assert_eq!(page.matches("(v){return v[0]}").count(), 1);
+    assert_eq!(page.matches("(v,s,i){return i}").count(), 1);
+    crate::component_factories::component_dom::run(
+        &crate::component_factories::component_dom::extract_scripts(&page),
+        r#"
+const expected = ['a:b', 'a:b', 'a"b'].flatMap(id => [0,1,2].map(i => id + ':' + i));
+require("node:assert/strict").deepEqual(walk(root).slice(-9), expected);
+"#,
+    );
     assert_eq!(js.matches("(v){return v[0]}").count(), 1);
     assert!(js.contains("return v[0]") && js.contains("JSON.stringify(key("));
     let js = js.replacen("function each(", "globalThis.loop=each;function each(", 1);
@@ -1235,6 +1250,10 @@ component App:
         let compiled = contract::compile(&source).unwrap();
         let helper = super::apply_write(&crate::plan::Plan::new(&compiled), false);
         assert_eq!(
+            helper.contains("writes[i]"),
+            cancel.starts_with("saved") || on_failed.starts_with("saved")
+        );
+        assert_eq!(
             helper.contains("ended.add"),
             refreshes,
             "{sent}, {on_failed}, {cancel}"
@@ -1341,14 +1360,14 @@ fn routed_key_uses_the_current_row_and_the_parent_frame() {
         .replace("\n            text `Item", "\n                text `Item");
     let page = crate::expr_tests::build(&source).unwrap();
     let body = page
-        .split("([v,x],[k,a]){return ")
+        .split("(v,[k,a],x){return ")
         .skip(1)
         .filter_map(|s| s.split_once('}').map(|(body, _)| body))
         .find(|s| s.contains("a[0]"))
         .expect("nested key reads its parent without copying frames");
     crate::tests::run_js(&format!(
-        "const key=([v,x],[k,a])=>{body};
-         if(key([7,2],['', ['b',1]])!=='b/1/7/2')throw Error('row key');"
+        "const key=(v,[k,a],x)=>{body};
+         if(key(7,['', ['b',1]],2)!=='b/1/7/2')throw Error('row key');"
     ));
 }
 
@@ -1365,6 +1384,7 @@ fn routed_lists_keep_only_observed_positions() {
         )
         .replace("            text `Item", "                text `Item ${g}");
     let page = crate::expr_tests::build(&source).unwrap();
-    assert_eq!(page.matches(".map((v,i)=>[v,i])").count(), 2);
+    assert!(!page.contains(".map((v,i)=>[v,i])"));
+    assert_eq!(page.matches("(v,key,[parentKey,a],x)").count(), 2);
     assert!(page.contains("const items=[v,0,...a]"));
 }

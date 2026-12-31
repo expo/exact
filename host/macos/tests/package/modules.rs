@@ -947,9 +947,11 @@ component App:
     visits = visits + 1
   view:
     column:
-      button press=visit aria-label="東京" appearance="none" width=150 height=60:
-        reading-text runs=runs revealed=["station"] singleLine=true width=150 height=40
-      reading-text runs=runs revealed=["station"] width=150 height=40
+      button testId="station" press=visit aria-label="東京" appearance="none" width=150 height=60:
+        reading-text runs=runs revealed=["station"] singleLine=true width=150 height=40 lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label"
+      reading-text runs=runs revealed=["station"] width=150 height=40 lang="ja" font-family="Missing Reading Face" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label"
+      text "東京" testId="face" width=150 lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label"
+      text "東京" testId="fallback" width=150 lang="ja" font-family="Missing Reading Face" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label"
       text `Visits: ${visits}` testId="visits"
 "#,
     )
@@ -959,6 +961,35 @@ component App:
         &workspace_root().join("target/macos-reading"),
         "Reading",
         include_str!("ReadingWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "resizes an action row in an AppKit window"]
+fn fit_actions_keeps_focus_and_changes_the_whole_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in exact_module_schema::local::install::files("fit-actions").unwrap() {
+        let file = app.join("modules/fit-actions").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.actions","name":"Actions"},"packages":["local/fit-actions"],"host":{"macos":{"keyboardNavigation":true}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../../modules/schema/src/local/install/fit-actions/row.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app,
+        &workspace_root().join("target/macos-fit-actions"),
+        "Actions",
+        include_str!("ActionsWindow.swift"),
         false,
     );
 }

@@ -337,7 +337,6 @@ fn linux_check_accepts_a_stopped_key_and_no_stopped_press() {
     }
 }
 
-/// Apple recorders can silence the microphone during a take.
 #[test]
 fn each_host_refuses_the_video_calls_and_options_that_it_lacks() {
     let clip = include_str!("../../../../modules/packages/media/tests/clip/app.contract");
@@ -352,9 +351,10 @@ fn each_host_refuses_the_video_calls_and_options_that_it_lacks() {
     check("android", clip, &[]);
     check("ios", clip, &[]);
     check("macos", clip, &[]);
+    check("web", clip, &[]);
     let (before, after) = clip.split_once("facingMode").unwrap();
     let plain = format!("{before}{}", &after[after.find(')').unwrap()..]);
-    for host in ["android", "ios", "macos"] {
+    for host in ["android", "ios", "macos", "web"] {
         check(host, &plain, &[]);
     }
     let muted = plain
@@ -365,18 +365,6 @@ fn each_host_refuses_the_video_calls_and_options_that_it_lacks() {
         );
     check("ios", &muted, &[]);
     check("macos", &muted, &[]);
-    check(
-        "android",
-        &muted,
-        &[&[
-            "`setVideoRecordingMuted`",
-            "not available on `android` yet",
-            "works on iOS and macOS",
-        ]],
-    );
-    check(
-        "web",
-        clip,
-        &[&["startVideoRecording and stopVideoRecording on iOS, macOS or Android"]],
-    );
+    check("web", &muted, &[]);
+    check("android", &muted, &[]);
 }

@@ -9,6 +9,7 @@ mod delivery;
 pub(crate) mod fields;
 #[cfg(any(
     all(exact_native, exact_android_frames),
+    exact_reader_links,
     exact_reader_lost,
     feature = "document-reader"
 ))]
@@ -46,7 +47,13 @@ pub(crate) use kinds::native_kind;
     feature = "contact-input",
     all(
         exact_native,
-        any(exact_host_appkit, exact_context_events, exact_pointer_events)
+        any(
+            exact_host_appkit,
+            exact_context_events,
+            exact_pointer_events,
+            exact_hover_pointer,
+            test
+        )
     )
 ))]
 pub(crate) use pointers::pointer_record;
@@ -343,6 +350,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             (node.flags & exact_scene::flag::DISABLED == 0 || kind == E::Toggle)
                 && (!scene.inert(t.node)
                     || chrome && scene.accepts_target(t)
+                    // The window toolbar reports its display mode under its own cover.
+                    || cfg!(all(exact_host_appkit, any(not(exact_core_product), exact_bar_placement)))
+                        && kind == E::ControlChange
+                        && scene.role(t.node) == Some(exact_scene::Role::Toolbar)
+                        && scene.row::<exact_scene::Covered>(t.node).is_some()
+                        && !scene.authored_inert(t.node)
+                        && scene.parent(t.node).is_some_and(|parent| {
+                            scene.row::<exact_scene::Chrome>(parent).is_some() && !scene.inert(parent)
+                        })
                     || matches!(kind, E::Load | E::Message)
                         && matches!(Kind::of(node.kind), Some(Kind::NativeView | Kind::WebView))
                         && !scene.authored_inert(t.node)
@@ -542,6 +558,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_engine_development)]
             Event::Touch(touch) => self.authored_touch(*touch, writes),
             #[cfg(exact_engine_development)]
+            Event::Capture(reply) => self.authored_capture(reply, writes),
+            #[cfg(exact_engine_development)]
             Event::View(sent) => self.authored_view_event(sent, writes),
             #[cfg(exact_engine_development)]
             Event::Module { event, payload } => self.authored_module_event(event, payload, writes),
@@ -552,6 +570,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | Event::Reveal { .. }
             | Event::Pan { .. }
             | Event::Touch(_)
+            | Event::Capture(_)
             | Event::View(_)
             | Event::Module { .. } => Verdict::AppRefused,
             Event::Clock { by_ms } => {
@@ -1220,13 +1239,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     self.view.sites.site(session.core(), id),
                     Some((Kind::File, _))
                 );
-                let finder = cfg!(all(exact_host_appkit, exact_mac_file_drops))
-                    && session.reader().get(id).is_some_and(|row| {
-                        crate::transfer::with_drop_policy(&row.properties, |policy, _| {
-                            exact_core_plan::file_drop_filter(policy)
-                        }) == Some(true)
-                    });
-                if !file && !finder {
+                let file_target = cfg!(any(
+                    all(exact_host_appkit, exact_mac_file_drops),
+                    exact_android_file_drops
+                )) && session.reader().get(id).is_some_and(|row| {
+                    crate::transfer::with_drop_policy(&row.properties, |policy, _| {
+                        exact_core_plan::file_drop_filter(policy)
+                    }) == Some(true)
+                });
+                if !file && !file_target {
                     return Verdict::Dropped;
                 }
                 if !file && !value.is_empty() {
@@ -1272,24 +1293,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
             #[cfg(exact_paste)]
             NativeEvent::Paste => {
-                #[cfg(not(exact_paste_html))]
-                let record =
-                    controls::clipboard_event(value, exact_core_plan::relative_paths(&self.plan))
-                        .filter(|_| request == 0);
-                #[cfg(exact_paste_html)]
-                let record = controls::clipboard_html_event(
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let generation = (cfg!(exact_paste_items)
+                    && exact_core_plan::paste_items_required(&self.plan))
+                .then(|| {
+                    self.receiver
+                        .epoch
+                        .construction(self.view.scene.session())
+                        .generation
+                });
+                let record = controls::clipboard_event(
                     value,
                     request,
-                    exact_core_plan::paste_html_required(&self.plan),
+                    cfg!(exact_paste_html) && exact_core_plan::paste_html_required(&self.plan),
+                    generation,
                     exact_core_plan::relative_paths(&self.plan),
                 );
                 let Some(record) = record else {
                     return Verdict::AppRefused;
                 };
-                match listener(event_kind) {
-                    Some(id) => self.deliver_action(id, event_kind, Some(record), writes),
-                    None => Verdict::Dropped,
-                }
+                self.deliver_action(id, event_kind, Some(record), writes)
             }
             NativeEvent::Key => self.dispatch_native_key(target, request, value, writes),
             NativeEvent::HoverEnter | NativeEvent::HoverLeave => {

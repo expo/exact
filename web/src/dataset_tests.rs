@@ -24,11 +24,10 @@ impl Helper {
             Helper::Units => ("$units", "formatDecimal(count, 2)"),
             Helper::Decimal => ("$decimal", r#"formatNumber(count, "decimal")"#),
             Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
-            // A development page alone reaches it.
-            Helper::ListSteps => return None,
+            // Only development pages count evaluations and list steps.
+            Helper::DeriveWork | Helper::ListSteps => return None,
             // Only an action or a development page that counts its list steps calls these.
-            Helper::ActionEach
-            | Helper::CountedRange
+            Helper::CountedRange
             | Helper::CountedJoin
             | Helper::CountedSum
             | Helper::CountedConcat
@@ -40,6 +39,8 @@ impl Helper {
             | Helper::CountedIndexOf => return None,
             // A component call in a page with qualified keys reaches it.
             Helper::UseKey => return None,
+            // Only a wide record update (6+ fields, 5+ unchanged) calls it.
+            Helper::RecordUpdate => return None,
             // `$graphemes` and `$segments` call its method.
             Helper::Clusters => return None,
             Helper::Range => ("$range", "range(count).length"),
@@ -89,12 +90,16 @@ impl Helper {
             Helper::Custom
             | Helper::PressRole
             | Helper::SelectIds
+            | Helper::ResourceField
             | Helper::StringExtent
             | Helper::CheckedConcat
             | Helper::CheckedText
             | Helper::CheckedJoin
+            | Helper::ListBudget
+            | Helper::ListMap
             | Helper::CheckedList
             | Helper::RangeLimit
+            | Helper::Membership
             | Helper::InvalidLength
             | Helper::Finite
             | Helper::FiniteParts => return None,

@@ -1,10 +1,11 @@
 use super::package::Control;
 use super::workspace_root;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod dials;
+mod steps;
 mod uniform;
 
 /// A picture as rows of blue, green and red.
@@ -65,8 +66,36 @@ fn window_snapshot_uses_filter_pixels_and_refuses_changed_windows() {
         .find("  @MainActor\n  private func handleRequest")
         .unwrap();
     let source = include_str!("WindowSnapshot.swift").replace("// CAPTURE", &server[start..end]);
+    run_snapshot_probe(source);
+}
+
+#[test]
+#[ignore = "runs the AppKit capture and WebKit navigation callbacks"]
+fn native_pictures_lifetime() {
+    let host = include_str!("../../swift/NativeViews.swift");
+    let guide = std::fs::read_to_string(workspace_root().join("modules/AUTHORING.md")).unwrap();
+    let page = &guide[guide.find("private final class NotePage:").unwrap()..];
+    let source = include_str!("NativePictures.swift")
+        .replace(
+            "// CAPTURE",
+            &host[host
+                .find("@MainActor private final class MacNativePictures")
+                .unwrap()..],
+        )
+        .replace(
+            "// NOTE",
+            &page.split_once("```").unwrap().0.replacen(
+                "NotePage: WKWebView",
+                "NotePage: SnapshotWebView",
+                1,
+            ),
+        );
+    run_snapshot_probe(source);
+}
+
+fn run_snapshot_probe(source: String) {
     let dir = tempfile::tempdir().unwrap();
-    let probe = dir.path().join("WindowSnapshot.swift");
+    let probe = dir.path().join("Snapshot.swift");
     let bin = dir.path().join("probe");
     std::fs::write(&probe, source).unwrap();
     let compiled = std::process::Command::new("xcrun")
@@ -85,6 +114,12 @@ fn window_snapshot_uses_filter_pixels_and_refuses_changed_windows() {
     assert!(run.success());
 }
 
+fn snapshot_target() -> PathBuf {
+    std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| workspace_root().join("target"))
+}
+
 #[test]
 #[ignore = "captures an AppKit toolbar on an unlocked display"]
 fn window_snapshot_includes_toolbar_search_and_first_row() {
@@ -95,7 +130,7 @@ fn window_snapshot_includes_toolbar_search_and_first_row() {
         include_str!("toolbar.contract").replace("SERVER", "127.0.0.1"),
     )
     .unwrap();
-    let cache = workspace_root().join("target/macos-control");
+    let cache = snapshot_target().join("macos-control");
     let host = exact_macos::build::build_or_stamp_dev_host(app.path(), &cache).unwrap();
     let window = Control::visible(&host.executable);
     let layout = window.send(r#"{"op":"layout"}"#);
@@ -361,7 +396,7 @@ fn a_picture_of_a_hidden_window_shows_its_open_dialog() {
     );
     let cache = workspace_root().join("target/macos-control");
     let host = exact_macos::build::build_or_stamp_dev_host(app.path(), &cache).unwrap();
-    let window = Control::start(&host.executable, &[]);
+    let window = Control::start(&host.executable, &["--exact-appearance", "light"]);
     assert_eq!(window.send(r#"{"op":"press","testId":"open"}"#)["ok"], true);
     let memo = until(
         &window,
@@ -373,6 +408,13 @@ fn a_picture_of_a_hidden_window_shows_its_open_dialog() {
     assert_eq!(window.send(&request)["ok"], true);
     let picture = Picture::read(&png);
     let scale = picture.width as f64 / memo["width"].as_f64().unwrap();
+    assert_eq!(
+        picture.height as f64,
+        scale * memo["height"].as_f64().unwrap(),
+        "expected the whole page, got {} × {}",
+        picture.width,
+        picture.height
+    );
     let middle = |at: &str, size: f64| {
         let start = memo["nodes"][0][at].as_f64().unwrap();
         ((start + size / 2.0) * scale) as usize
@@ -828,4 +870,63 @@ fn scaled_fonts_keep_the_authored_point_size_on_the_mac() {
 }"#;
     let out = workspace_root().join("target/macos-scaled");
     crate::exercise_window(app.path(), &out, "Scaled", check, false);
+}
+
+#[test]
+#[ignore = "builds the guide's WebKit module and captures a hidden AppKit window"]
+fn native_pictures_in_background_page_captures() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let module = app.join("modules/note");
+    std::fs::create_dir_all(module.join("apple")).unwrap();
+    let guide = std::fs::read_to_string(workspace_root().join("modules/AUTHORING.md")).unwrap();
+    let note = guide.split_once("### Fit a short HTML note").unwrap().1;
+    let block = |start: &str| {
+        note.split_once(start)
+            .unwrap()
+            .1
+            .split_once("```")
+            .unwrap()
+            .0
+    };
+    std::fs::write(module.join("module.contract"), block("```text\n")).unwrap();
+    std::fs::write(module.join("apple/Note.swift"), block("```swift\n")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"Note","app":{"id":"test.native.note","name":"Note"},"packages":["local/note"]}"#,
+    ).unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"use inline-note from "local/note"
+
+component App:
+  view:
+    column padding=24:
+      inline-note html="<div style='background:blue;height:30px'></div>" width=320 height=60
+"#,
+    )
+    .unwrap();
+    let cache = workspace_root().join("target/macos-native-pictures");
+    let host = exact_macos::build::build_or_stamp_dev_host(&app, &cache).unwrap();
+    let launch = dir.path().join("launch.png");
+    crate::run_with_probe_and_options(
+        &host.executable,
+        &dir.path().join("report.json"),
+        None,
+        &["--exact-snapshot-png", launch.to_str().unwrap()],
+    );
+    let control = Control::start(&host.executable, &[]);
+    let socket = dir.path().join("socket.png");
+    let reply = control.send(&json!({"op":"snapshot","path":socket}).to_string());
+    control.close();
+    assert_eq!(reply["ok"], true, "{reply}");
+    let colors = [launch, socket].map(|path| {
+        let picture = Picture::read(&path);
+        [36, 70].map(|y| {
+            let scale = picture.width / 900;
+            let [b, g, r] = picture.pixel(48 * scale, y * scale);
+            b > 200 && g < 80 && r < 80
+        })
+    });
+    assert_eq!(colors, [[true, false]; 2]);
 }

@@ -63,7 +63,7 @@ fn route(href: &Expr) -> bool {
 fn content<'a>(tag: &str, attrs: &[&'a Attr], first: Option<&'a Expr>) -> Option<&'static str> {
     let value = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
     if value("href").is_some_and(|href| !route(href)) {
-        return Some("a tap opens the app: write a path of one of its routes, such as `/stations`");
+        return Some("a tap opens the app: write one of its routes here, such as `/stations` or `path(\"station\", id)`. The widget's values can hold the ID, but not the address");
     }
     match tag {
         "image" if !value("src").or(first).is_some_and(bundled) => Some(
@@ -144,6 +144,8 @@ fn style(tag: &str, row: StyleId, value: &Expr, android: bool) -> Option<&'stati
         }
         "accent_color" => Some("the iPhone widget draws `progress` in the system's colour; a `view` with a width and a `background-color` takes your own"),
         "symbol_rendering" | "symbol_palette" => Some("the iPhone widget draws a symbol in one colour; remove it"),
+        "symbol_variable_value_mode" => Some("omit `-exact-symbol-variable-value-mode` from the widget"),
+        "symbol_color_rendering_mode" => Some("omit `-exact-symbol-color-rendering-mode` from the widget"),
         "symbol_scale" => Some("the iPhone widget draws a symbol at the scale of its font; remove it"),
         "font_family" => (!values::words(value, &FONTS)).then_some(
             "the iPhone widget has only the system's fonts: write system-ui, ui-serif, ui-rounded or ui-monospace",
@@ -442,6 +444,46 @@ component Card:
     }
 
     #[test]
+    fn a_widget_links_to_a_route_that_the_app_guards() {
+        let source = r#"routes nav:
+  home "/" Home:
+    when signedIn else redirect login
+    train "/trains/:id" Train
+  login "/login" Home
+type Props = { id: string }
+component App:
+  state signedIn = false
+  view:
+    outlet
+component Home:
+  view:
+    text "Home"
+component Train(id: string):
+  view:
+    text id
+component Card:
+  props:
+    id: string
+  view:
+    link id href=path("train", id)
+"#;
+        let manifest = serde_json::json!({
+            "app": {"id": "example.card", "name": "Card"},
+            "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
+                "props": "Props", "refresh": "card", "preview": {"id": "9"}}]
+        });
+        let app = crate::watch::tests::App::new(&[
+            ("app.contract", source),
+            ("app.json", &manifest.to_string()),
+        ]);
+        let manifest = Manifest::read(&app.0).unwrap();
+        for compile in [compile_drawn, compile_android] {
+            let result = compile(&app.0, &manifest);
+            assert!(result.is_ok(), "{:?}", result.err());
+        }
+    }
+
+    #[test]
     fn what_the_extension_draws_is_admitted() {
         for view in [
             "column gap=8 padding=6 border=\"1px solid red\" border-radius=8 background-color=\"light-dark(white, black)\"\n  text title font-weight=600 font-family=\"ui-rounded\" line-clamp=2",
@@ -531,6 +573,11 @@ component Card:
                 "link title href=\"https://example.com\"",
                 6,
                 "one of its routes",
+            ),
+            (
+                "link title href=title",
+                6,
+                "can hold the ID, but not the address",
             ),
             (
                 "column\n  text title\n    text \"bold\" font-weight=700",

@@ -2,8 +2,9 @@
 //! sender library, whose app keeps its files in `home`.
 use crate::url_session::tests::{accept, read_head};
 use crate::url_session::{upload::tests::footprint, HttpCalls, Sender};
-use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier};
-use exact_js_ibex::download::Download;
+use exact_service_authority::CapSecSession;
+use exact_service_http::download::Download;
+use exact_service_http::{CarrierError, ExactHttpCarrier};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -86,7 +87,7 @@ fn save(
     let mut policy = exact_grants::policy::AppGrantPolicy::empty();
     policy.app = exact_grants::GrantSet::parse(&grants).unwrap();
     let policy = Arc::new(policy.resolve(&Default::default()).unwrap());
-    let session = exact_js_ibex::CapSecSession::new(policy);
+    let session = CapSecSession::new(policy);
     let carrier = ExactHttpCarrier::new(session, Arc::new(sender.clone()));
     let to = Some(Download::new(path)?);
     std::thread::scope(|scope| {

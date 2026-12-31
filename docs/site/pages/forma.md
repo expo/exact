@@ -74,7 +74,7 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 | Number | `0.6`, or a ratio of two `px` lengths with its kind written out: `scale: number = calc(space.row / 4px)` | All, in `opacity`, `flex-grow`, `font-weight` and `line-height` |
 | Box shadow | `box-shadow` | All but Linux and Windows |
 | Text shadow | `text-shadow` | Web |
-| Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All but Windows (in transitions the host accepts) |
+| Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All (in transitions the host accepts) |
 | Type | A `font` shorthand, such as `-exact-body/1.35 system-ui` | Web |
 | Family | A font stack, such as `"Georgia", serif` | All. On Windows, start the list with a [bundled font](styles.md#bundled-fonts), `system-ui` or `sans-serif`. |
 
@@ -100,6 +100,23 @@ A token named for a colour role replaces the role in the app, as `AccentColor` d
 For `box-shadow` on the web, use a plain colour or a `light-dark()` pair. The web publisher refuses colour roles such as `AccentColor` in a `box-shadow`.
 
 `exact check` warns when `AccentColor` is below 3:1 under the white label of a prominent button.
+
+## Override a package token
+
+Use the full token name in the app's `app.forma`. For example, a package called `ui` might supply a button fill, its label and a corner radius.
+
+```forma
+forma shop
+
+theme
+  ui.primary = light-dark(#3050b0, #8090f0)
+  ui.primary-foreground = light-dark(#ffffff, #101020)  pair=ui.primary
+  ui.radius-md = 12px
+```
+
+The app replaces each whole declaration. Changing just the fill keeps the package label's contrast check. When changing the label colour too, repeat its `pair` to keep the check. Include any scheme annotation you still need. A separate hover colour keeps its own value until you change it.
+
+Remove an override to restore the package default. The installed files stay unchanged.
 
 ## Share a text field across hosts
 
@@ -312,7 +329,7 @@ For `<app>`, give an app directory, an `app.contract` or a `.forma` file.
 | Command | What it does |
 | --- | --- |
 | `contract forma check <app>` | Checks the design. |
-| `contract forma eval <app> [--mode axis=value]` | Prints each token's value, in a mode if you name one. |
+| `contract forma eval <app> [--mode axis=value] [--json]` | Prints each token's value, in a mode if you name one. `--json` prints an object for a build script. |
 | `contract forma ir <app> [-o file]` | Prints the design as JSON: axes, dials, tokens, icons and exports. |
 | `contract forma fmt <app> [--check]` | Formats `app.forma`. `--check` exits with status 1 when the file is not formatted. |
 | `contract forma gen ts\|rust\|swift\|kotlin <app> [-o dir]` | Writes token names for code in another language, in `.exact/forma/` by default. With an `exports` block, only the tokens it lists. |
@@ -321,7 +338,14 @@ For `<app>`, give an app directory, an `app.contract` or a `.forma` file.
 | `contract forma import shadcn\|tailwind <file>`, `dtcg <file or dir>`, `pen <file>`, `astryx <file>` (`[--app dir] [--prefix prefix]`) | Prints the tokens it would add as JSON, without writing the design. |
 | `contract forma serve --stdio <app dir>` | Serves the design to an editor as JSON lines on standard input and output. |
 
-`eval` prints the folded values:
+To read the tokens in a build script, run `contract forma eval . --json`. The result is an object keyed by token name. Each value has a `kind` and its `css` text. For icons, the sources `sf`, `material`, `svg` and `role` take the place of `css`. Warnings go to standard error.
+
+- Colors give light and dark `fallback` strings. For a color the design resolves without a host, `rgba` gives both sets of sRGB channels from 0 to 1, clipped to that range without rounding to bytes. For a color written as `rgb()`, `hsl()` or `hwb()`, a host draws the 8-bit value in `css`, and `rgba` has the channels before that rounding.
+- Shadows give a `fallback` string with each layer's fallback color.
+- A fixed pixel length gives its number in `px`. A type token gives `font-size`, `line-height`, `font-weight`, `font-family` and `font-style`.
+- A token that reads a dial set to `inherit` has only `kind` and the `css` text `inherit`.
+
+Without `--json`, `eval` prints the folded values:
 
 ```text
 AccentColor = light-dark(#c8102eff, #ff453aff)

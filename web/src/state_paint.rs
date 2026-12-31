@@ -47,6 +47,10 @@ fn state_selector<'a>(
         .worlds
         .admits(plan, &plan.node(exact_plan::NodesId(site as u32)));
     match selector {
+        // The hidden field of an input method has the focus in place of its canvas.
+        ":focus-visible" if plan.facts.worlds.types(site) => {
+            ":is(:focus-visible,:has(>canvas[data-exact-world]:is(:focus-visible,[data-world-focused])))"
+        }
         ":focus-visible" if world => {
             ":is(:focus-visible,:has(>canvas[data-exact-world]:focus-visible))"
         }
@@ -167,6 +171,15 @@ fn looks_at(plan: &exact_plan::Plan, site: usize) -> impl Iterator<Item = &exact
         .take_while(move |look| look.node.0 as usize == site)
 }
 
+pub(crate) fn press_styles(
+    plan: &exact_plan::Plan,
+    site: usize,
+) -> impl Iterator<Item = exact_plan::BindingsId> + '_ {
+    looks_at(plan, site)
+        .filter(|look| look.held() == 3)
+        .flat_map(|look| look.bindings.iter())
+}
+
 /// Whether every button that can be disabled takes this look, with no hover or focus look beside
 /// it, so that one default serves them all. An embedded view can stand beside buttons of the page
 /// around it, and a block menu disables buttons of its own.
@@ -243,7 +256,14 @@ pub(crate) fn control_paint(
                     .worlds
                     .admits(plan, &plan.node(exact_plan::NodesId(site as u32)))
             {
-                rule.push_str(&format!(r#"[data-exact-control="{site}"]>canvas[data-exact-world]:focus-visible{{outline:none}}"#));
+                let ring = if plan.facts.worlds.types(site) {
+                    ":is(:focus-visible,[data-world-focused]){outline:none}"
+                } else {
+                    ":focus-visible{outline:none}"
+                };
+                rule.push_str(&format!(
+                    r#"[data-exact-control="{site}"]>canvas[data-exact-world]{ring}"#
+                ));
             }
             if !css.text.is_empty() {
                 let css = match owner {
@@ -313,10 +333,7 @@ pub(crate) fn control_paint(
                 eased.push(row);
             }
         };
-        for id in looks_at(plan, site)
-            .filter(|l| l.held() == 3)
-            .flat_map(|l| l.bindings.iter())
-        {
+        for id in press_styles(plan, site) {
             ease(
                 &mut eased,
                 StyleId::from_bit(plan.binding(id).id.into()).expect("a validated style"),

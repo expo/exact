@@ -9,6 +9,7 @@ package = "exact-android"
 
 paths = [
     "android/hybrid",
+    "js/ts-build/src/exact-actor.mjs",
     "apple/glass/ButtonConfiguration.swift",
     "apple/glass/GlassHost.swift",
     "apple/tool/tests/navigation/visit_picker.contract",
@@ -20,6 +21,9 @@ paths = [
     "contract/types/src/url.rs",
     "docs/site/pages/data.md",
     "engine/api/tests/completions/bound-dialogs.contract",
+    "engine/core-engine/tests/fixtures/button-core-hierarchy.contract",
+    "engine/core-engine/tests/fixtures/button_core.rs",
+    "engine/core-engine/tests/fixtures/button_hierarchy.rs",
     "engine/core-engine/tests/fixtures/nested-reveal.contract",
     "engine/core-engine/tests/scroll_placement/shown.rs",
     "markdown/tests/commands/cases.rs",

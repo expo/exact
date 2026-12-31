@@ -1,14 +1,6 @@
 import UIKit
 
-final class FieldChecks {
-  weak var host: SessionView?
-  var stage = 0, comparisons = 0, failures: [String] = []
-  private weak var firstWord: UIView?
-  private weak var firstDefinition: UIView?
-  init(_ host: SessionView) {
-    self.host = host
-    DispatchQueue.main.async { self.next() }
-  }
+extension FieldChecks {
   @MainActor func next() {
     if let host, CommandLine.arguments.contains("--vertical-input") {
       Task { @MainActor in await checkVerticalInput(host) }
@@ -447,24 +439,14 @@ final class FieldChecks {
     }
   }
 
-  @MainActor private let system = [
-    UIAction(title: "Cut") { _ in }, UIAction(title: "Copy") { _ in },
-  ]
+  @MainActor private var system: [UIAction] {
+    [
+      UIAction(title: "Cut") { _ in }, UIAction(title: "Copy") { _ in },
+    ]
+  }
 
   @MainActor private func shows(_ text: String) -> Bool {
     host!.views.values.contains { ($0 as? UILabel)?.text == text }
-  }
-
-  @MainActor private func expect(_ name: String, _ ready: () -> Bool) async {
-    let deadline = Date().addingTimeInterval(5)
-    while host!.acknowledgement != nil || host!.postedRuns != 0 || !ready() {
-      guard Date() < deadline else {
-        let labels = host!.views.values.compactMap { ($0 as? UILabel)?.text }
-        return failures.append("\(name): \(labels)")
-      }
-      try? await Task.sleep(nanoseconds: 20_000_000)
-    }
-    comparisons += 1
   }
 
   @MainActor private func menu(_ input: TextInputView) -> [UIMenuElement] {
@@ -487,13 +469,6 @@ final class FieldChecks {
 
   @MainActor private func select(_ input: TextInputView, _ range: NSRange) {
     input.selectedTextRange = input.textInputRange(range)
-  }
-
-  @MainActor private func press(_ label: String) {
-    host!.press(
-      host!.views.values.compactMap { $0 as? UIButton }.first {
-        ($0.accessibilityLabel ?? $0.currentTitle) == label
-      }!)
   }
 
   @MainActor private func checkScan(_ host: SessionView) async {
@@ -1255,8 +1230,11 @@ final class FieldChecks {
     await expect("menu") { shows("saved 2:3:1:生") }
     guard rotor.actionHandler?(rotor) == true else { return failures.append("rotor") }
     await expect("Edit") { shows("saved 2:3:1:生2:3:1:生") }
-    view.selectedRange = NSRange()
-    await expect("collapse") { shows("0:0:0:") }
+    guard view.becomeFirstResponder() else { return failures.append("focus paragraph") }
+    press("Clear")
+    await expect("collapse") {
+      view.selectedRange.length == 0 && !view.isFirstResponder && shows("0:0:0:")
+    }
     if !menu().isEmpty || view.accessibilityCustomActions?.isEmpty == false
       || rotor.actionHandler?(rotor) == true
     {
@@ -1296,9 +1274,43 @@ final class FieldChecks {
     view.selectedRange = NSRange(location: 2, length: 1)
     view.delegate?.textViewDidChangeSelection?(view)
     await expect("retry selection") { shows("2:3:1:本") }
+    guard
+      let markdown = host.views.values.compactMap({ $0 as? UITextView }).first(where: {
+        $0.text.hasPrefix("Heading")
+      })
+    else { return failures.append("missing selectable Markdown") }
+    let storage = markdown.textStorage
+    func range(_ word: String) -> NSRange { (storage.string as NSString).range(of: word) }
+    guard storage.string == "Heading\n\nA bold word code gone link" else {
+      return failures.append("Markdown displayed \(storage.string.debugDescription)")
+    }
+    func font(_ word: String) -> UIFont? {
+      storage.attribute(.font, at: range(word).location, effectiveRange: nil) as? UIFont
+    }
+    if (font("Heading")?.pointSize ?? 0) <= (font("A")?.pointSize ?? 0) {
+      failures.append("Markdown heading size")
+    }
+    for (word, trait) in [
+      ("Heading", UIFontDescriptor.SymbolicTraits.traitBold), ("bold", .traitBold),
+      ("word", .traitItalic), ("code", .traitMonoSpace),
+    ] {
+      if font(word)?.fontDescriptor.symbolicTraits.contains(trait) != true {
+        failures.append("Markdown font for \(word)")
+      }
+    }
+    let strike = storage.attribute(
+      .strikethroughStyle, at: range("gone").location, effectiveRange: nil)
+    if (strike as? Int ?? 0) == 0 {
+      failures.append("Markdown strikethrough")
+    }
+    let link = storage.attribute(.link, at: range("link").location, effectiveRange: nil) as? URL
+    if link?.absoluteString != "https://example.test" { failures.append("Markdown link") }
+    markdown.selectedRange = range("bold")
+    markdown.delegate?.textViewDidChangeSelection?(markdown)
+    await expect("Markdown selection") { shows("11:15:1:bold") }
     var saved = "saved 2:3:1:生2:3:1:生"
     for (text, location, expected, action) in [
-      ("A B C", 4, "5:6:1:C", "Save phrase"),
+      ("🌊é B C", 7, "8:9:1:C", "Save phrase"),
       ("By \u{fffc} now", 3, "3:6:1:Red", "Save label"),
     ] {
       guard
@@ -1321,11 +1333,29 @@ final class FieldChecks {
       saved += expected
       await expect("saved \(action)") { shows(saved) }
     }
+    guard
+      let label = host.views.values.compactMap({ $0 as? UILabel }).first(where: {
+        $0.text == "Grouped"
+      }), let group = label.superview?.subviews.first(where: { $0 is UITextInteractionDelegate }),
+      let input = group as? UITextInput
+    else { return failures.append("missing group") }
+    _ = (group as? UITextInteractionDelegate)?.interactionShouldBegin?(
+      UITextInteraction(for: .nonEditable), at: label.convert(CGPoint(x: 4, y: 8), to: group))
+    group.selectAll(nil)
+    guard input.selectedTextRange?.isEmpty == false else { return failures.append("select group") }
+    press("Clear")
+    await expect("clear group") { input.selectedTextRange == nil && !group.isFirstResponder }
     guard let field = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first,
       field.becomeFirstResponder()
     else { return failures.append("missing field") }
     select(field, NSRange(location: 1, length: 2))
     await expect("field after paragraph") { shows("field 1:3") }
+
+    press("Clear")
+    await expect("keep field") {
+      shows("clears 3") && field.isFirstResponder
+        && field.selectedRange == NSRange(location: 1, length: 2)
+    }
 
     let fragments = FragmentView()
     fragments.text = view.text
@@ -1364,13 +1394,6 @@ final class FieldChecks {
     }
 
     override func convert(_ rect: CGRect, to view: UIView?) -> CGRect { rect }
-  }
-
-  private func finish() {
-    let row: [String: Any] = ["failures": failures, "comparisons": comparisons]
-    let path = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("fields.json")
-    try! JSONSerialization.data(withJSONObject: row).write(to: path, options: .atomic)
   }
 }
 

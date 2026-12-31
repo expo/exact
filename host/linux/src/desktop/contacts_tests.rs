@@ -75,6 +75,7 @@ const PAGE: &str = r#"component App:
 "#;
 
 const GRIP: f32 = 0.;
+const INNER: f32 = 40.;
 const INSIDE: f32 = 110.;
 const TALK: f32 = 180.;
 const HOLD: f32 = 210.;
@@ -149,7 +150,7 @@ async fn use_page() {
     logs(&hand, "inside:down 0 1 mouse true 5,5 0.5 false; ").await;
     cleared(&hand).await;
     // A button keeps its press, and the box around it hears the pointer.
-    hand.click("1", "Inner").await;
+    at(&hand, INNER, [50., 15.], &["click", "1"]).await;
     hand.shows(&status(0, 1)).await;
     logs(
         &hand,
@@ -214,6 +215,8 @@ async fn use_page() {
     hand.shows("Back").await;
     hand.click("1", "Back").await;
     hand.click("1", "Close").await;
+    hand.eventually(|w| labelled(w.upcast_ref(), "Close").is_none())
+        .await;
     at(&hand, HOLD, [20., 10.], &["click", "1"]).await;
     logs(
         &hand,
@@ -225,19 +228,35 @@ async fn use_page() {
 
 /// Wait for the log to be `text`.
 async fn logs(hand: &Hand, text: &str) {
+    logs_as(hand, text, str::to_owned).await;
+}
+
+/// Wait for the log of a finger. The worker joins the moves that wait together, so any number of
+/// moves over one element counts as one.
+async fn swiped(hand: &Hand, text: &str) {
+    logs_as(hand, text, |log| {
+        let mut steps: Vec<_> = log.split_inclusive("; ").collect();
+        steps.dedup_by(|step, last| step == last && step.starts_with("move:"));
+        steps.concat()
+    })
+    .await;
+}
+
+async fn logs_as(hand: &Hand, text: &str, read: impl Fn(&str) -> String) {
     fn log(widget: &Widget) -> Option<String> {
         let label = widget.downcast_ref::<Label>().map(|l| l.text());
         let children = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
         let said = label.and_then(|l| Some(l.strip_prefix("Log ")?.strip_suffix('.')?.to_owned()));
         said.or_else(|| children.into_iter().find_map(|child| log(&child)))
     }
+    let seen = || log(hand.0.upcast_ref()).map(|log| read(&log));
     for _ in 0..250 {
-        if log(hand.0.upcast_ref()).as_deref() == Some(text) {
+        if seen().as_deref() == Some(text) {
             return;
         }
         glib::timeout_future(std::time::Duration::from_millis(20)).await;
     }
-    assert_eq!(log(hand.0.upcast_ref()).as_deref(), Some(text));
+    assert_eq!(seen().as_deref(), Some(text));
 }
 
 #[test]
@@ -649,11 +668,7 @@ async fn use_places() {
     }
     // A finger keeps the target of its press until the rail takes the drag.
     swipes(&hand, [20., RAIL + 50.]).await;
-    logs(
-        &hand,
-        "down:thumb; move:thumb; move:thumb; move:rail; move:rail; move:rail; move:rail; up:rail; ",
-    )
-    .await;
+    swiped(&hand, "down:thumb; move:thumb; move:rail; up:rail; ").await;
     cleared(&hand).await;
     hand.click("1", "Ask").await;
     hand.shows("Grip").await;
@@ -721,16 +736,13 @@ async fn use_holds() {
         // The child is outside the box around it.
         ([100., 40.], "down:wide; up:wide; "),
         // Without an end the rail captures nothing.
-        (
-            [20., 120.],
-            "down:thumb; move:thumb; move:thumb; move:thumb; move:thumb; move:thumb; move:thumb; ",
-        ),
+        ([20., 120.], "down:thumb; move:thumb; "),
         // The row captures the finger before the scroller takes it.
-        ([20., 180.], "down:cell; move:cell; move:cell; cancel:row; "),
+        ([20., 180.], "down:cell; move:cell; cancel:row; "),
         ([20., 240.], "take:egg; up:nest; "),
     ] {
         swipes(&hand, from).await;
-        logs(&hand, log).await;
+        swiped(&hand, log).await;
         cleared(&hand).await;
     }
     hand.click("1", "More").await;

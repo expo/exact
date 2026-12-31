@@ -2,7 +2,10 @@ package exact.modules.exact_media
 
 import android.app.Activity
 import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.StreamConfigurationMap
 import android.media.MediaCodecList
 import android.media.MediaRecorder
 import android.os.Handler
@@ -18,7 +21,11 @@ import exact.android.ExactPermissionDenied
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
+import exact.modules.exact_media.photo.Preview
 import exact.modules.exact_media.photo.viewfinder
+import exact.modules.exact_media.photo.watchSettings
+import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicReference
@@ -55,9 +62,9 @@ private fun choices() {
     )) same(nearest(offered, 30.0, asked)?.second, size, "the size for $asked")
 }
 
-private class Clip(val width: Long?, val height: Long?, val rate: Double?, val bytes: Long?, val path: String?, val lasts: Long)
+internal class Clip(val width: Long?, val height: Long?, val rate: Double?, val bytes: Long?, val path: String?, val lasts: Long)
 
-private class App {
+internal class App {
     val activity = Activity()
     val context = ExactModuleContext(androidContext = activity)
     val calls = GeneratedLocalCalls()
@@ -160,10 +167,10 @@ private fun distanceSensor() {
     CameraManager.cameras = cameras
 }
 
-/** Waits for the sound recorder, which has a worker of its own. */
+/** The sound recorder and still photo encoder reply from their own workers. */
 private fun settled(reply: () -> Result<ByteArray>?) {
     val deadline = System.nanoTime() + 20_000_000_000
-    while (reply() == null) check(System.nanoTime() < deadline) { "the sound recorder did not answer" }
+    while (reply() == null) check(System.nanoTime() < deadline) { "the worker did not answer" }
     reply()!!.getOrThrow()
 }
 
@@ -186,7 +193,16 @@ private fun oneMicrophone() {
 }
 
 private class Screen(private val app: App) {
-    private val events = ExactNativeEvents({ _, _ -> }, { _, _, _ -> })
+    private val reports = java.util.concurrent.LinkedBlockingQueue<JSONObject>()
+    fun report(): JSONObject {
+        val event = checkNotNull(reports.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        return (event["args"] as JSONArray).items.single() as JSONObject
+    }
+
+    private val events = ExactNativeEvents({ _, _ ->
+        val event = JSONObject.sent.last()
+        if (event["exact:event"] == "settingschange") reports.add(event)
+    }, { _, _, _ -> })
     val finder = viewfinder(app.context).create(object : ExactModule(app.context) {}, emptyMap(), events)
     private val view = finder.view as FrameLayout
     lateinit var texture: SurfaceTexture
@@ -217,6 +233,93 @@ private class Screen(private val app: App) {
         app.calls.close()
         app.context.close()
     }
+}
+
+private fun incompleteCameraReports() {
+    val buffer = Size(320, 240)
+    val sizes = arrayOf(buffer, buffer, Size(0, 240), Size(320, -1))
+    val range = Range(30, 30)
+    fun limits(vararg ranges: Range<Int>, unreadable: Boolean = false): JSONObject {
+        val info = CameraCharacteristics(mapOf(
+            CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to StreamConfigurationMap(sizes, unreadable),
+            CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES to ranges,
+        ))
+        val preview = Preview(Activity(), "environment") { _, reason -> error(reason) }
+        val reply = java.util.concurrent.CompletableFuture<JSONObject>()
+        preview.report = { reply.complete(it) }
+        preview.watchSettings(info, buffer)(CaptureRequest(null, emptyList()))
+        val report = reply.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        same((report["settings"] as JSONObject)["frameRate"], JSONObject.NULL, "unknown preview rate")
+        return report["capabilities"] as JSONObject
+    }
+    same(limits()["frameRate"], JSONObject.NULL, "no recording formats")
+    same(limits(unreadable = true)["frameRate"], JSONObject.NULL, "failed capability query")
+    val offered = limits(Range(0, 0), range, range)
+    val format = (offered["formats"] as JSONArray).items.single() as JSONObject
+    same(format["width"] to format["height"], 320 to 240, "one usable size with unknown duration")
+    same((format["frameRate"] as JSONObject)["max"], 30, "the valid range beside a zero rate")
+}
+
+private fun previewRate() {
+    val app = App()
+    app.activity.granted.add(CAMERA)
+    val screen = Screen(app)
+    val cameras = CameraManager.cameras
+    fun ask(rate: String) = screen.finder.setProps(mapOf("frameRate" to rate))
+    fun reported() = (screen.report()["settings"] as JSONObject)["frameRate"]
+    try {
+        CameraManager.cameras = mapOf("0" to CameraManager.preview)
+        ask("60")
+        screen.open()
+        screen.picture()
+        val camera = app.camera
+        same(camera.rate, Range(60, 60), "fixed preview range")
+        same(reported(), 60, "initial rate")
+        camera.onConfigure = { error("rate change rebuilt the session") }
+        ask("24")
+        same(camera.rate, Range(15, 30), "nearest preview range")
+        same(reported(), 30, "fallback")
+        ask("60")
+        same(reported(), 60, "live change")
+        ask("90")
+        same(camera.rate, Range(60, 60), "texture timing excludes 90 fps")
+        screen.finder.setProps(emptyMap())
+        same(camera.rate, Range(30, 30), "clear restores the template")
+        camera.rejectRate = true
+        ask("60")
+        camera.rejectRate = false
+        screen.finder.setProps(emptyMap())
+        same(camera.rate, Range(30, 30), "rejected change keeps the preview")
+        same(camera.builder.build().rate, camera.rate, "builder matches the running preview")
+        check(app.camera === camera)
+    } finally {
+        screen.close()
+        CameraManager.cameras = cameras
+    }
+}
+
+private fun cameraReports() {
+    val app = App()
+    app.activity.granted.add(CAMERA)
+    val screen = Screen(app)
+    for (lens in listOf("environment", "user")) {
+        if (lens == "user") screen.turn()
+        screen.open()
+        screen.picture()
+        screen.picture()
+        val report = screen.report()
+        val settings = report["settings"] as JSONObject
+        same(settings["facingMode"], lens, "active lens")
+        same(settings["width"] to settings["height"], 1280 to 720, "preview buffer")
+        same(app.camera.rate, null, "no preview override")
+        same(settings["frameRate"], 30, "preview target")
+        val capabilities = report["capabilities"] as JSONObject
+        val formats = (capabilities["formats"] as JSONArray).items.map { it as JSONObject }
+        val fast = formats.filter { (it["frameRate"] as JSONObject)["max"] == 60 }
+        same(fast.map { it["width"] }.toSet(), if (lens == "user") emptySet() else setOf(1280), "60 fps sizes")
+        same((capabilities["frameRate"] as JSONObject)["max"], if (lens == "user") 30 else 60, "lens maximum")
+    }
+    screen.close()
 }
 
 private fun openingPreview() {
@@ -375,7 +478,15 @@ private fun behindPreview() {
         same(camera.rate, Range(60, 60), "the shared rate")
         same(camera.targets.toSet(), setOf(screen, app.recorder.surface), "the shared request")
     }
+    fun rate() = (preview.report()["settings"] as JSONObject)["frameRate"]
+    same(rate(), 30, "preview before recording")
+    listener.onSurfaceTextureSizeChanged(texture, 240, 320)
+    settled(app.call("takeStillPhoto"))
+    preview.picture()
     record()
+    same(rate(), 60, "preview during recording")
+    finder.setProps(mapOf("frameRate" to "24"))
+    same(camera.rate, Range(60, 60), "recording owns the rate")
     preview.picture()
     val failure = app.call("takeStillPhoto")()?.exceptionOrNull()
     check((failure as? ExactCallFailure)?.code == "CameraUnavailable") { "Still during recording: $failure" }
@@ -386,6 +497,8 @@ private fun behindPreview() {
     check(!camera.closed && camera.targets.single() === screen)
     preview.picture()
     check(app.stop().getOrThrow().bytes == 4096L)
+    same(rate(), 30, "restored preview")
+    same(camera.rate, Range(30, 30), "pending preview request")
     record()
     preview.stop()
     check(!camera.closed && camera.targets.single() === screen)
@@ -407,7 +520,7 @@ private fun behindPreview() {
     app.context.close()
 }
 
-fun main() {
+suspend fun main() {
     choices()
     val app = App()
     check(app.calls.presentation(ID, "startVideoRecording") == setOf(CAMERA, SOUND)) { "the call cannot ask for its permissions" }
@@ -443,6 +556,9 @@ fun main() {
         app.recorder.surface.events, listOf("pictures", "camera closed", "recorder stopped", "recorder released"),
         "the order of the end",
     )
+    app.start("environment", 640.0, 480.0, 60.0)()!!.getOrThrow()
+    same(app.recorder.size to app.recorder.rate, (640 to 480) to 30, "the nearest pair the sensor delivers")
+    app.stop().getOrThrow()
     app.start("environment", 1920.0, 1080.0, 60.0)()!!.getOrThrow()
     same(app.recorder.size to app.recorder.rate, (1920 to 1080) to 30, "the nearest pair that the encoder takes")
 
@@ -468,13 +584,17 @@ fun main() {
     brokenRecorder()
     distanceSensor()
     oneMicrophone()
+    previewRate()
     behindPreview()
     delayedSwitch()
+    cameraReports()
+    incompleteCameraReports()
     openingPreview()
     promptSwitch()
     delayedRestore(restart = false)
     delayedRestore(restart = true)
     refusedPair()
+    analyzeTake()
     missingPicture()
 
     val before = app.files
@@ -496,4 +616,82 @@ fun main() {
     app.start()()!!.getOrThrow()
     app.calls.close()
     check(app.recorder.state == "released" && app.camera.closed && app.files == 0) { "the session left a recording or a file" }
+}
+
+private suspend fun analyzeTake() {
+    val app = App()
+    app.activity.granted.add(CAMERA)
+    val starts = MediaRecorder.starts
+    val subscription = attachVideoAnalyzer(app.context) {}
+    val missing = app.start()()?.exceptionOrNull()
+    check((missing as ExactCallFailure).code == "CameraUnavailable")
+    subscription.close()
+    val screen = Screen(app)
+    screen.open()
+    screen.picture()
+    val camera = app.camera
+    exact.local.counter.countFrames(app.context)
+    val duplicate = runCatching { attachVideoAnalyzer(app.context) {} }.exceptionOrNull()
+    check((duplicate as ExactCallFailure).code == "AnalyzerBusy")
+    camera.maxAnalysisWidth = 0
+    fun refused(width: Double, height: Double, preparations: Int) {
+        val before = MediaRecorder.preparations
+        val error = app.start(width = width, height = height)()?.exceptionOrNull()
+        check((error as? ExactCallFailure)?.code == "UnsupportedVideoAnalysis") { "Unexpected refusal: $error" }
+        same(MediaRecorder.preparations - before, preparations, "recorders prepared")
+        check(MediaRecorder.starts == starts && app.files == 0 && app.recorder.state == "released")
+        screen.picture()
+    }
+    refused(1280.0, 720.0, 2)
+    refused(640.0, 480.0, 1)
+    MediaCodecList.minimumWidth = 1280
+    refused(1280.0, 720.0, 1)
+    MediaCodecList.minimumWidth = 0
+    camera.maxAnalysisWidth = 320
+    app.start(width = 1280.0, height = 720.0, lasts = 5000.0)()!!.getOrThrow()
+    val targets = camera.targets
+    check(targets.size == 3 && app.recorder.surface in targets)
+    val surface = targets.single { it.reader != null }
+    val pending = mutableListOf<Runnable>()
+    val images = checkNotNull(surface.reader)
+    Handler.pending = pending
+    surface.capture()
+    repeat(3) { surface.capture() }
+    check(images.acquired == 4 && images.closed == 3)
+    Handler.pending = null
+    pending.single().run()
+    check(images.closed == 4)
+    check(exact.local.counter.endCount(app.context) == 1.0)
+    repeat(3) { surface.capture() }
+    check(images.acquired == 7 && images.closed == 7)
+    check(exact.local.counter.endCount(app.context) == 1.0)
+    check(camera.targets === targets && app.recorder.state == "recording")
+    screen.stop()
+    exact.local.counter.countFrames(app.context)
+    camera.maxMovieWidth = 640
+    app.start(width = 1280.0, height = 720.0)()!!.getOrThrow()
+    check(app.recorder.size == 640 to 480)
+    screen.stop()
+    exact.local.counter.endCount(app.context)
+    camera.maxMovieWidth = Int.MAX_VALUE
+    camera.maxAnalysisWidth = Int.MAX_VALUE
+    camera.onConfigure = {
+        camera.onConfigure = {}
+        throw IllegalArgumentException("Unsupported surfaces")
+    }
+    var callbacks = 0
+    attachVideoAnalyzer(app.context) {
+        callbacks++
+        error("Analyzer failed")
+    }
+    app.start()()!!.getOrThrow()
+    val retry = camera.targets.single { it.reader != null }
+    check(retry.readerWidth == 320)
+    repeat(2) { retry.capture() }
+    check(callbacks == 1 && retry.reader?.closed == 2)
+    screen.stop()
+    app.start()()!!.getOrThrow()
+    check(camera.targets.size == 2)
+    screen.stop()
+    screen.close()
 }

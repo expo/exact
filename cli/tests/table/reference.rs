@@ -15,6 +15,7 @@ fn every_verb_is_in_one_section() {
         [
             "exact",
             "Build for the web",
+            "Agent preflight",
             "Terminal apps",
             "The Contract compiler",
             "Verbs by section",
@@ -99,7 +100,9 @@ fn page() -> String {
     ));
     out.push_str(
         "\n### Build for the web\n\nRun `exact --static-web build APP --out DIRECTORY` to publish a site. \
-         See the [website guide](../web/AUTHORING.md).\n\n",
+         Add `--dev` for a development build, `--embed` for an ES module that another page mounts, or \
+         `--fragment ID` for HTML to insert in an existing page. See the [website guide](../web/AUTHORING.md) \
+         and [all build flags](../web/REFERENCE.md#build-flags).\n\n",
     );
     out.push_str(TERMINAL_AND_COMPILER);
     out.push_str("\n### Verbs by section\n\n");
@@ -130,11 +133,20 @@ fn page() -> String {
 }
 
 const TERMINAL_AND_COMPILER: &str = "\
+### Agent preflight
+
+`exact dev-preflight [workspace_root]` starts `exact-agent-mcp`, the local MCP server that checks Contract, on \
+a directory (the current one by default). See \
+[Check Contract over MCP](../docs/site/pages/agents.md#check-contract-over-mcp).
+
 ### Terminal apps
 
 `exact tui dev terminal.contract app.ts` runs a terminal app with live reload, and \
 `exact tui build terminal.contract app.ts -o my-app` writes it as one executable. Follow the \
-[terminal guide](../docs/site/pages/platforms/terminal.md) to install `exact-tui-build`, the runner for `exact tui`.
+[terminal guide](../docs/site/pages/platforms/terminal.md) to install `exact-tui-build`, the runner for `exact tui`. \
+It lists the flags of [`exact tui dev`](../docs/site/pages/platforms/terminal.md#control-reloads) and \
+[`exact tui build`](../docs/site/pages/platforms/terminal.md#package-files-and-types), and the \
+[environment variables](../docs/site/pages/platforms/terminal.md#environment-variables).
 
 ### The Contract compiler
 
@@ -150,7 +162,7 @@ const TERMINAL_AND_COMPILER: &str = "\
 | `contract migrate <file.contract>` | Rewrites the Exact 2 spellings in one file in place. See [Migrate from Exact 2](../docs/site/pages/migrate.md#update-contract-files). |
 | `contract forma check <app>` | Checks the app's design tokens. See [Forma's commands](../docs/site/pages/forma.md#commands). |
 | `contract types <file.contract> [-o app.d.ts]` | Writes the TypeScript types of the file's data shapes. |
-| `contract rust <file.contract> [-o shapes.rs] [--sources]` | Writes the Rust structs of the file's data shapes. `--sources` adds a `Sources` trait with a method for each data source of the app, and `dispatch_source`, which calls them. The crate that includes that output depends on `exact-plan`. |
+| `contract rust <file.contract> [-o shapes.rs] [--sources [--source-dir <dir>]]` | Writes the Rust structs of the file's data shapes. `--sources` adds a `Sources` trait with a method for each data source of the app, and `dispatch_source`, which calls them. The crate that includes that output depends on `exact-plan`. `--source-dir` also writes two files for a worker that answers those calls without the app's view: `sources.json` lists the source names, and `sources.plan` holds their argument and result types. It creates the directory if needed and replaces both files on each run. |
 | `contract symbols <file.contract>` | Prints each definition and reference in the file and its imports, with its file, line and column, as JSON. |
 | `contract sources <file.contract>` | Lists the files the compiler reads, as JSON. |
 | `contract why <file.contract> <name>` | Prints what a state, derive or other name reads, what reads it and which actions write it, as JSON. |
@@ -288,6 +300,25 @@ fn migrate_labels_a_converted_position_without_claiming_a_source_range() {
 }
 
 #[test]
+fn module_help_lists_every_provider_once() {
+    let module = OPERATIONS.iter().find(|op| op.verb == "module").unwrap();
+    let (_, listed) = module.description.split_once("`install NAME`\n").unwrap();
+    let (listed, _) = listed.split_once("\n`").unwrap();
+    let mut listed: Vec<_> = listed
+        .lines()
+        .flat_map(|line| line.split_once(' ').unwrap().1.split(", "))
+        .collect();
+    listed.sort_unstable();
+    let refusal = exact_module_schema::local::install::files("").unwrap_err();
+    let names = refusal
+        .strip_prefix("Choose ")
+        .unwrap()
+        .trim_end_matches('.');
+    let names = names.replace(" or ", ", ");
+    assert_eq!(listed, names.split(", ").collect::<Vec<_>>());
+}
+
+#[test]
 fn migration_names_the_music_that_no_host_runs() {
     let music = b"shape Clock\n  bpm: number\ncomponent App\n  resource beat = exactTransport() as shape Clock\n  view\n    text beat.bpm\n";
     let (out, dir) = super::run(
@@ -320,13 +351,23 @@ component playSound:
     );
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     let steps = out.result["checklist"].as_array().unwrap();
+    let sounds = steps
+        .iter()
+        .filter_map(|s| s.as_str())
+        .find(|s| s.starts_with("sounds: "))
+        .unwrap();
+    assert!(
+        sounds
+            .contains("On standalone iOS, macOS, Android and web, run `exact module install midi`"),
+        "{sounds}"
+    );
     for (file, reason) in [
         ("beat", "no host runs `exactTransport()`"),
-        ("beat", "standalone iOS, Android and web"),
         (
             "beat",
             "standalone iOS, macOS, Android and web, run `exact module install audio`",
         ),
+        ("beat", "and `exact module install midi`"),
         ("app", "ready"),
         ("midi", "no host runs `requestMIDIAccess()`"),
         ("sequence", "no host runs `sequence`"),

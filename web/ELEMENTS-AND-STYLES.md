@@ -6,6 +6,8 @@ The [website guide](AUTHORING.md) shows how to publish an app. Each row below gi
 
 Use `clip-path="inset(50%)"` to clip a whole box while preserving its layout size. A binding such as `clip-path=(clipped ? "inset(50%)" : "none")` changes which points can receive pointer input. The button keeps its accessible name and keyboard focus behavior.
 
+iOS refuses that binding. Outside an SVG, it accepts only a literal `inset()` with square corners, or `none`, on a `button` or on a `text` that is not inside a button or another `text`. See [Clip a control and keep its name](../docs/site/pages/accessibility.md#clip-a-control-and-keep-its-name).
+
 To animate a sibling as a card scrolls into view, set `timeline-scope="--card"` on a common ancestor, `view-timeline="--card block 20px"` on the card and `animation-timeline="--card"` on the sibling with the animation. The inset moves both edges of the visible range inward by 20 CSS pixels.
 
 A `scale` can give separate horizontal and vertical factors, as in `scale="0.4 0.55"`, on a box and in a keyframe. A single factor applies to both axes. With `animation`, the browser runs the rule as CSS.
@@ -79,6 +81,8 @@ A symbol or file image inside a named control needs no `alt`, as in `button aria
 For a local image that changes, give the publisher each complete path. For example, `image(name == "red" ? "assets/red.png" : "assets/blue.png", alt="Swatch")` publishes both files. A template such as `` `./assets/${name}.png` `` can also publish the file selected by the initial state. The publisher treats `assets/`, `./assets/` and `/assets/` as the same app directory. It checks images and video posters in the initial HTML. A path first computed after a press can still be missing.
 
 The name of a symbol can come from a record or a state, as in `image tab.icon alt=""`. The page carries a drawing for each symbol that the app's source names. Any other symbol name leaves an empty square. If the source names no symbol at all, a name from a server is a missing picture, so give the image an `alt`.
+
+To show a format that the browser cannot read, such as HEIC outside Safari, give a module of the app [a decoder](../modules/AUTHORING.md#decode-pictures-on-the-web).
 
 To change the color of a local image, name the file in `app.json` with `"web_image_templates": {"badge": "assets/badge.svg"}`. Use a PNG, or an SVG with a pixel `width` and `height`. Then write `image "badge" alt="Verified" width=24 height=24 object-fit="contain" -exact-tint-color="currentColor"`. Omit the tint, or set it to `"unset"`, to show the original colors. A tinted image can choose among declared names, as in `image (done ? "check" : "badge")`. For a tint that comes from state, write `color=ink -exact-tint-color="currentColor"`. Without a tint the name can also come from data. These images do not take `loading`, `decoding` or `fetchpriority`.
 
@@ -243,8 +247,8 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `press_background_color`, `press_color`, `press_cursor`, `press_scale` | No direct style attribute |
 | `-exact-exit-animation` | Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover |
 | `-exact-layout-transition` | Plays when an ordinary element takes another place or size. A dialog or popover changes immediately |
-| `-exact-allows-tightening`, `-exact-content-transition`, `-exact-corner-style`, `-exact-hover-effect`, `-exact-max-text-size`, `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-scale`, `-exact-symbol-value`, `-exact-symbol-variant` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
-| `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
+| `-exact-allows-tightening`, `-exact-content-transition`, `-exact-corner-style`, `-exact-hover-effect`, `-exact-max-text-size`, `-exact-smart-invert`, `-exact-symbol-color-rendering-mode`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-scale`, `-exact-symbol-value` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
+| `-exact-symbol-variable-value-mode`, `-exact-symbol-variant`, `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-press-opacity` | Refused by the CSS projector (a pressed look the host applies while a press is held) |
 | `shape-outside` | Refused by the CSS projector (a structured value needing a dedicated CSS printer and browser cases) |
 | `wrap-flow` | Refused by the CSS projector (absolute exclusions need layout integration; Chrome does not implement wrap-flow) |
@@ -253,6 +257,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `-exact-animation-trigger` | Refused by the CSS projector (starting an animation when a virtualized row first appears requires tracking its visibility) |
 | `zoom` | Refused by the CSS projector (zoom needs a web preview size and zoom projection) |
 | `-exact-press-haptic` | Requests vibration on primary pointer-down on an enabled control when the browser supports it |
+| `-exact-animation-start-time` | Starts the element’s animations at a time of `performanceNow()` |
 | `line-clamp` | `-webkit-line-clamp` |
 | `animation-delay`, `animation-direction`, `animation-duration`, `animation-fill-mode`, `animation-iteration-count`, `animation-name`, `animation-play-state`, `animation-timing-function` | `animation` |
 | `-exact-tint-color` | `color` |

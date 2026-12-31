@@ -16,6 +16,7 @@ impl TxnUndo {
             | Self::Leaf { key, .. }
             | Self::Observed { key, .. }
             | Self::AcceptedRoot { key, .. } => [Some(*key), None],
+            Self::RootSize(before) => [Some(before.key), None],
             Self::Reparent(r) => [r.old_parent, Some(r.new_parent)],
             Self::Remove(rm) => [rm.removed.parent, None],
             _ => [None, None],
@@ -165,6 +166,9 @@ impl LayoutJob {
                         {
                             let first = self.state.txn.first_made;
                             self.state.txn.undone = Some(first..self.state.arena.next_id());
+                            let [forgotten, edited] = self.state.txn.notes;
+                            self.state.forgotten.truncate(forgotten);
+                            self.state.edited.truncate(edited);
                         }
                         self.clear_txn();
                         return Some(replayed);
@@ -335,6 +339,7 @@ impl LayoutJob {
                     self.restore_epoch_if_live(p, ep);
                 }
             }
+            TxnUndo::RootSize(before) => self.tree.restore_root_size(before),
             TxnUndo::TextField {
                 key,
                 field,
@@ -377,11 +382,7 @@ impl LayoutJob {
                     self.restore_root(key, rm.accepted_root);
                 }
             }
-            TxnUndo::Observed { key, old } => {
-                #[cfg(debug_assertions)]
-                self.state.forgotten.clear();
-                self.restore_observation(key, old);
-            }
+            TxnUndo::Observed { key, old } => self.restore_observation(key, old),
             TxnUndo::ObservedHeader {
                 key,
                 parent_epoch,

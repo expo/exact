@@ -583,22 +583,23 @@ fn seeded_a_photo_gets_more_pixels_when_its_box_grows() {
 
 #[test]
 fn seeded_a_photo_stays_when_its_file_is_evicted_and_cannot_load_again() {
-    // The window keeps 32 MiB, which is less than two of these files.
+    // The window keeps 64 MiB of files, which is less than three of these.
     const SECOND: &str = r#"
       button press=add testId="add":
         text "Add"
       if more:
         image "SOURCE?second" width=8 height=8 load=loaded
+        image "SOURCE?third" width=8 height=8 load=loaded
 "#;
     let source = PHOTO.replace(
         "  action grow:",
         "  state more = false\n  action add:\n    more = true\n  action grow:",
     ) + SECOND;
-    let photo = padded(&jpeg(4000, 3000), 20 << 20);
+    let photo = padded(&jpeg(4000, 3000), 25 << 20);
     let (asked, requests) = std::sync::mpsc::channel();
     let web = serve_each(move |turn| {
         asked.send(turn).unwrap();
-        if turn < 2 {
+        if turn < 3 {
             photo.clone()
         } else {
             b"gone".to_vec()
@@ -608,12 +609,12 @@ fn seeded_a_photo_stays_when_its_file_is_evicted_and_cannot_load_again() {
     page.says("told loaded.");
     show(&mut page.display);
     click(&mut page.display, "add");
-    page.says("told loaded.loaded.");
+    page.says("told loaded.loaded.loaded.");
     show(&mut page.display);
     while page.woken.try_recv().is_ok() {}
     click(&mut page.display, "grow");
     let limit = std::time::Duration::from_secs(20);
-    for turn in 0..3 {
+    for turn in 0..4 {
         assert_eq!(requests.recv_timeout(limit), Ok(turn));
     }
     page.woken.recv_timeout(limit).unwrap();
@@ -628,7 +629,7 @@ fn seeded_a_photo_stays_when_its_file_is_evicted_and_cannot_load_again() {
     assert!(near([r, g, b], TURNED[0][0]), "{r},{g},{b}");
     assert_eq!(
         page.display.host.text("told").unwrap(),
-        "told loaded.loaded."
+        "told loaded.loaded.loaded."
     );
 }
 
@@ -763,4 +764,143 @@ component App:
     click(&mut page.display, "leave");
     drop(page);
     drop(open("one", "first", TURNED[2], 1));
+}
+
+/// Photographs in rows of five, in a window that shows the first few rows.
+const GALLERY: &str = r##"component App:
+  state told = 0
+  action loaded:
+    told = told + 1
+  view:
+    column:
+      text `told ${told}.` testId="told"
+      scroll width=300 height=100 testId="page":
+        column gap=10:
+          for row in range(20) key=row:
+            row gap=10:
+              for column in range(5) key=column:
+                image `ORIGIN${row * 5 + column}` width=40 height=40 object-fit="cover" testId=`photo${row * 5 + column}` alt="" load=loaded
+"##;
+
+#[test]
+fn a_photo_far_from_the_view_reports_its_load_and_is_there_when_it_scrolls_in() {
+    let photo = jpeg(4000, 3000);
+    let (asked, requests) = std::sync::mpsc::channel();
+    let web = serve_each(move |turn| {
+        asked.send(turn).unwrap();
+        photo.clone()
+    });
+    let source = GALLERY.replace("ORIGIN", &format!("{web}?"));
+    let mut page = photo_app(&jpeg(8, 8), &source);
+    page.says("told 100.");
+    let [x, y, ..] = bounds(&page.display, "page");
+    send(
+        &mut page.display,
+        exact_windows::Input::Wheel(x + 20, y + 20, 5000.),
+    );
+    // The last row ends at the bottom of the scroller.
+    let start = std::time::Instant::now();
+    let limit = std::time::Duration::from_secs(20);
+    let shown = |page: &Page| {
+        (0..5).all(|column| {
+            let [_, r, g, b] = pixel(&page.display, x + column * 50, y + 60).to_be_bytes();
+            near([r, g, b], TURNED[0][0])
+        })
+    };
+    while !shown(&page) {
+        assert!(start.elapsed() < limit, "the last row has no photos");
+        let _ = page.woken.recv_timeout(limit / 100);
+        send(&mut page.display, exact_windows::Input::Tick);
+        show(&mut page.display);
+    }
+    assert_eq!(page.display.host.text("told").unwrap(), "told 100.");
+    assert_eq!(requests.try_iter().count(), 100);
+}
+
+#[cfg(feature = "video")]
+#[test]
+fn packaged_video_refreshes_beside_a_picture_and_an_icon() {
+    use exact_windows::AudioEvent;
+    let root = tempfile::tempdir().unwrap();
+    let assets = root.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(
+        assets.join("clip.mp4"),
+        include_bytes!("../../tests/player/lines.mp4"),
+    )
+    .unwrap();
+    std::fs::write(
+        assets.join("sample.png"),
+        include_bytes!("../../../../apps/apple-images/assets/sample.png"),
+    )
+    .unwrap();
+    let plan = contract::compile(
+        r#"component App:
+  state events = ""
+  state visible = false
+  action start:
+    visible = true
+    events = events + "play "
+  action run(seconds: number):
+    events = events + `playing ${seconds} `
+  action stop:
+    events = events + "pause "
+  action moved:
+    events = events + "seeked"
+  view:
+    column align-items="start":
+      video "assets/clip.mp4" width=40 height=40 play=start playing=run pause=stop seeked=moved
+      if visible:
+        image "assets/sample.png" alt="" testId="photo"
+      svg width=16 height=16 viewBox="0 0 16 16":
+        path d="M0 0H16V16H0Z" fill="green"
+      text events testId="events"
+"#,
+    )
+    .unwrap();
+    let mut app = launch(root.path(), Default::default(), plan, None, || {});
+    let next = std::rc::Rc::new(std::cell::Cell::new(Some(0x0000ffff)));
+    let frame = next.clone();
+    let movie = |key: &str| key == "assets/clip.mp4";
+    app.host.video_pictures_with(
+        movie,
+        Box::new(move |key| {
+            assert!(movie(key));
+            Some(exact_linux::Picture {
+                width: 1,
+                height: 1,
+                pixels: vec![frame.take()?],
+            })
+        }),
+    );
+    show(&mut app);
+    assert_eq!(pixel(&app, 20, 20), 0xff);
+    next.set(Some(0xff0000ff));
+    let track = app.host.companion().audio.values().next().unwrap().clone();
+    for event in [
+        AudioEvent::Play,
+        AudioEvent::Playing(2.5),
+        AudioEvent::Pause,
+        AudioEvent::Seeked,
+    ] {
+        app.host.audio_event(&track, event).unwrap();
+    }
+    show(&mut app);
+    assert_eq!(pixel(&app, 20, 20), RED);
+    assert_eq!(count(&app, "photo", RED), 400);
+    assert_eq!(pixel(&app, 8, 68), GREEN);
+    assert_eq!(
+        app.host.text("events").as_deref(),
+        Some("play playing 2.5 pause seeked")
+    );
+
+    let idle = std::rc::Rc::new(std::cell::Cell::new(false));
+    let checking = idle.clone();
+    app.host.pictures_with(Box::new(move |key| {
+        assert!(!checking.get() || key != "assets/clip.mp4");
+        None
+    }));
+    idle.set(true);
+    app.host.video_pictures_with(movie, Box::new(|_| None));
+    show(&mut app);
 }

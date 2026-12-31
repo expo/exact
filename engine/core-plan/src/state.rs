@@ -217,6 +217,8 @@ struct State {
     #[cfg(not(exact_core_no_std))]
     layout_reads: LayoutReads,
     #[cfg(not(exact_core_no_std))]
+    layout_actions: Box<[core::cell::OnceCell<bool>]>,
+    #[cfg(not(exact_core_no_std))]
     running_action: core::cell::Cell<Option<u32>>,
     #[cfg(not(exact_core_no_std))]
     last_write_pcs: core::cell::RefCell<Vec<(SlotsId, u64)>>,
@@ -357,17 +359,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     pub fn handler_row(&self, target: SlotId, kind: EventKind) -> Option<exact_plan::HandlersRow> {
-        let site = self
-            .occurrence(target)
-            .map(|(id, _)| exact_plan::NodesId(*id))
-            .or_else(|| self.core.declaration(target).map(exact_plan::NodesId));
+        // The row carries its declaration. Only invocation needs the enclosing context.
+        let site = self.core.declaration(target).map(exact_plan::NodesId);
         self.mounted.handler(&self.plan, target, site, kind).ok()
     }
     /// Return the authored plan node ID mounted at `slot`, whether static or inside a region.
     pub fn node_site(&self, slot: SlotId) -> Option<exact_plan::NodesId> {
-        self.occurrence(slot)
-            .map(|(id, _)| exact_plan::NodesId(*id))
-            .or_else(|| self.mounted.node(slot))
+        self.mounted
+            .node(slot)
             .or_else(|| self.core.declaration(slot).map(exact_plan::NodesId))
     }
 
@@ -441,6 +440,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             // Only the resolved action determines whether it takes a trailing record.
             let input = payload.is_some() && matches!(kind, EventKind::Input | EventKind::Change);
             let (action, mut args, context) = if kind == EventKind::Press {
+                #[cfg(exact_list_selection)]
+                if const { SELECT & crate::WINDOWS != 0 } {
+                    if let Some(result) = s.press_row::<{ cfg!(target_os = "ios") }>(target, |s| {
+                        payload.clone().or_else(|| mouse.map(|read| read(s)))
+                    }) {
+                        return result;
+                    }
+                }
                 s.press_invocation(target, || payload.or_else(|| mouse.map(|read| read(s))))?
             } else {
                 s.invocation(target, kind, payload)?
@@ -526,7 +533,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let held = snapshot
                         .slot(SlotsId((-1. - n) as u32), 0)
                         .map_err(|_| stale())?;
-                    args[1] = self.menu_arm(&held).ok_or_else(stale)?;
+                    let (event, arm) = self.menu_press(&held).ok_or_else(stale)?;
+                    args[0] = event;
+                    args[1] = arm;
                 }
             }
             args
@@ -678,6 +687,14 @@ fn refreshes(turn: &Turn<'_>, parts: Option<&mut Siblings<Value>>) -> Refreshes 
 fn restarts(scope: &mut dyn Scope) -> bool {
     exact_core::keyed::tree::REFRESHES
         && (scope.siblings()).is_some_and(|(parts, reads)| parts.restart(reads))
+}
+
+#[cfg(all(test, debug_assertions))]
+impl Session {
+    pub(crate) fn region_program(&self) -> &dyn core::any::Any {
+        let region = self.state.as_ref().unwrap().region.as_ref().unwrap();
+        crate::lists::cells::authored(region.program::<{ u32::MAX }>())
+    }
 }
 
 impl MountedRegion {

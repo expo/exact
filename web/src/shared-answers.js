@@ -26,7 +26,9 @@ function $takeAnswers(){
     const key=$answerKey(row,index);
     // The same request is still on its way.
     if(row.answer===key||was?.enabled/*keyed{*/&&was.key===row.key/*}else{*//*}keyed*/&&$answerKey(was,index)===key&&was.active===row.active/*esm{*/&&was.seq===row.seq/*}else{*//*}esm*/)continue;
-    const held=peers/*keyed{*/.flatMap(i=>$held[i]?.members||[i])/*}else{*//*}keyed*/.map(i=>$held[i])
+    const held=peers/*keyed{*/.flatMap(i=>$held[i]?.members||[i])/*}else{*//*}keyed*//*client{*/
+      // The value of an open iterator belongs to its own subscription.
+      .filter(i=>!$readers.has(i))/*}else{*//*}client*/.map(i=>$held[i])
       .find(r=>r?.enabled&&!r.failed&&r.answer===key);
     if(held){row.value=held.value;row.answer=key;took=true;}
   }

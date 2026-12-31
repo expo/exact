@@ -38,12 +38,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     #[cfg(any(not(exact_core_product), feature = "app-modules"))]
     events::check_emissions(p, host)?;
     let preview = links.preview(host);
-    let file_targets = matches!(host, AppKit | UIKit)
-        && cfg!(any(
+    let file_targets = match host {
+        AndroidCanvas => cfg!(any(not(exact_core_product), exact_android_file_drops)),
+        AppKit | UIKit | AdmissionHost::Gtk => cfg!(any(
             not(exact_core_product),
             exact_core_dynamic,
             exact_mac_file_drops
-        ));
+        )),
+        _ => false,
+    };
     let controls = || SELECT & links.property_mask & CONTROLS != 0;
     let styled = SELECT & STYLE_MASK != 0;
     let (styles, clips) = (links.styles.filter(|_| styled), links.clips);
@@ -64,7 +67,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         );
     };
     let mut a = Admission::default();
-    let text_only = cfg!(any(exact_text_root, exact_text_root_admission));
+    let text_only = cfg!(exact_text_root);
     let text_driver = links.property_mask & TEXT_ROOT != 0
         && (!const { links::positions(SELECT) } || styles.is_none());
     if (text_only || text_driver) && !plain_text_root(p) {
@@ -117,8 +120,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     // Candidate indices can outlive a page. Only a full match in the current
     // page permits reuse, including the property and any deferred refusal.
     let (facts, shared) = p.bindings.fact_slots();
-    // A host that shows the resting style reads no look but a pressed one, so another look's rows
-    // need no support. A resting row can hold the same facts, so check each row alone.
+    // The host draws hover and focus over the resting layout. A resting row can hold
+    // the same facts and still need its own readers, so check each row alone.
     let ignores_looks = !DOCUMENT && !p.looks.is_empty();
     let mut looks = p.looks.iter().flat_map(|l| l.bindings.iter()).peekable();
     let plays = ignores_looks && host.plays_press();
@@ -236,6 +239,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             && styles.and_then(|u| u.typography).is_none()
             && style_selection::typography_style(&b);
         missing_stacking |= !missing_stacking
+            && !look
             && SELECT & links.property_mask & PAINT_ORDER == 0
             && style_selection::stacking_style(&b);
         #[cfg(exact_native)]
@@ -464,8 +468,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     let chosen_transition = b.is_style(StyleId::Transition)
                         && match host {
                             AndroidCanvas => presentation::carries(p, &b),
-                            // This host reads the text that the mounted node has.
-                            AdmissionHost::Gtk => {
+                            // These hosts read the text that the mounted node has.
+                            _ if host == AdmissionHost::Gtk || links.windows_display() => {
                                 code::binding_closed_values(p, &b, |_| Some(())).is_some()
                             }
                             _ => false,
@@ -529,6 +533,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             styled && b.is_style(StyleId::FlexDirection) && sites::reverses_scroll(p, &b);
         c.node_check |= c.reverse_scroll
             || c.check_press_target
+            || (apple && cfg!(exact_visibility_motion) && visibility::timed_binding(p, &b))
             || c.refused_transition
             || c.svg_transition
             || c.refused_axis.is_some()
@@ -615,6 +620,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let mut opt_outs = StyleOptOuts::new(mounts, if uikit { UIKit } else { host });
     opt_outs.preview = preview;
     let leaf = |id: NodesId| is_leaf(id.0 as usize);
+    let apple_visibility = opt_outs.mounts.apple_visibility(uikit);
     let hidden_content = opt_outs.mounts.hidden_content(&leaf);
     let filters =
         filters.filter(|_| (styled || controls()) && matches!(host, UIKit | AndroidCanvas));
@@ -629,7 +635,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && links.property_mask & links::SURFACE_ERRORS != 0));
     let reports = AUDIO_REPORTS && (apple || host == AndroidCanvas);
     let no_images = host == AndroidCanvas
-        && (reports || surfaces)
+        && has_error
         && !IMAGE_NODES
         && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
@@ -654,9 +660,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         apple,
         preview,
         file_targets,
+        file_errors: host != AdmissionHost::Portable || preview || links.windows_forms(),
         reports,
         surfaces,
         no_images,
+        windows_hover: host == AdmissionHost::Portable && links.windows_display(),
+        #[cfg(feature = "windows-cursor")]
+        windows_pointer: links.columns.is_some_and(|c| c.windows_cursor),
         has_submit,
         has_error,
         has_drag_start,
@@ -690,7 +700,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(row, &key);
                 a.count_str(&key, 1, true);
             };
-            lists::inspect::<SELECT>(p, node_id, links, target, &fixed_children, &mut record);
+            lists::inspect(
+                &opt_outs.mounts,
+                node_id,
+                links,
+                target,
+                &fixed_children,
+                &mut record,
+            );
         }
         let opt_out = opt_outs.for_node(n);
         if computed_appearance
@@ -756,7 +773,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             name == Some("Video") && media.is_some_and(|t| native_tables::desktop_media(p, &n, t));
         #[cfg(not(feature = "desktop-audio"))]
         let listening = false;
-        let player = reports && name == Some("Video");
+        #[cfg(feature = "gtk-video")]
+        let plays = reports || links.native.is_some_and(|tables| tables.gtk_video);
+        #[cfg(not(feature = "gtk-video"))]
+        let plays = reports;
+        let player = plays && name == Some("Video");
         if name == Some("Video") && !listening {
             let sound = native_tables::is_audio(p, &n);
             #[cfg(feature = "desktop-audio")]
@@ -989,10 +1010,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(at, key);
                 a.count_str(key, usize::from(count), true);
             };
-            if let Some(reason) = selected::style_refusal::<
-                SELECT,
-                { cfg!(any(not(exact_core_product), exact_vector_clips)) },
-            >(p, &n, &b, rule.is_some(), host)
+            if let Some(reason) =
+                selected::style_refusal::<
+                    SELECT,
+                    { cfg!(any(not(exact_core_product), exact_vector_clips)) },
+                >(p, &n, &b, rule.is_some(), host, links.windows_forms())
             {
                 mark(location, reason, true);
             }
@@ -1064,7 +1086,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             #[cfg(not(exact_core_no_std))]
             if b.is_style(StyleId::TransformOrigin)
                 && !match host {
-                    // The window moves a box around any one point.
+                    _ if links.windows_forms() => styles.is_some_and(|unit| {
+                        crate::result_literals(p, b.expr).is_some_and(|values| {
+                            values.iter().all(|v| (unit.parse)(p, &b, v).is_some())
+                        })
+                    }),
                     AdmissionHost::Gtk => b.direct_text(p).is_some(),
                     _ if apple || host == AndroidCanvas => styles
                         .and_then(|unit| unit.paint?.scale_origin)
@@ -1098,6 +1124,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             | StyleId::SymbolPalette
                             | StyleId::SymbolEffect
                             | StyleId::SymbolScale
+                            | StyleId::SymbolColorRenderingMode
+                            | StyleId::SymbolVariableValueMode
                             | StyleId::SymbolValue
                     )
                 )
@@ -1146,8 +1174,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && rule.is_some()
                 && opt_out(&b) == Some(false)
                 && !((uikit
-                    || host == AppKit && literal_text(p, &n, PropId::SemanticTag) == Some("article")
-                    || host == AdmissionHost::AndroidCanvas && n.node_type == NodeType::View as u8)
+                    || matches!(host, AppKit | AdmissionHost::AndroidCanvas)
+                        && n.node_type == NodeType::View as u8)
                     && links.native.is_some_and(|n| n.selection_groups)
                     && selectable_group(p, node_id, &b, leaf)
                     && (p.node(node_id).node_type != NodeType::Text as u8
@@ -1222,9 +1250,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     });
                 }
             }
+            if apple && !visibility::apple_transition(p, &n, &b, || apple_visibility(node_id)) {
+                mark(location, "value.style.transition", true);
+            }
             if SELECT & links.property_mask & HIDDEN_TEXT != 0
                 && visibility::declaration(&b)
-                && !links.carries_visibility()
+                && (!links.carries_visibility()
+                    || links.columns.is_some_and(ColumnLink::projects_visibility)
+                        && !apple_visibility(node_id))
                 && !hidden_content(node_id)
             {
                 mark(

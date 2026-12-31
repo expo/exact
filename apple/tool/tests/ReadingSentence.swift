@@ -70,29 +70,100 @@ import ExactAppModules
     precondition(text.accessibilityHelp() == "東京 とうきょう")
     precondition(lines() == hidden && text.selectedRange() == tokyo)
     let store = text.textStorage!
+    props["lang"] = "ja"
+    props["fontFamily"] = "Hiragino Sans"
+    props["fontSize"] = "-exact-scaled(21px, -exact-headline)"
+    props["color"] = "-exact-secondary-label"
+    try instance.setProps(props)
+    page.layoutSubtreeIfNeeded()
+    func face() -> NSFont { store.attribute(.font, at: 3, effectiveRange: nil) as! NSFont }
+    precondition(face().pointSize == 21 && face().familyName == "Hiragino Sans")
+    precondition(
+      store.attribute(.foregroundColor, at: 3, effectiveRange: nil) as? NSColor
+        == .secondaryLabelColor)
+    let language = NSAttributedString.Key(kCTLanguageAttributeName as String)
+    precondition(store.attribute(language, at: 3, effectiveRange: nil) as? String == "ja")
+    precondition(text.selectedRange() == tokyo && sizes.last!.height > wide.height)
+    props["fontFamily"] = "Missing Reading Face"
+    try instance.setProps(props)
+    precondition(face() == NSFont.systemFont(ofSize: 21))
+    for key in ["lang", "fontFamily", "fontSize", "color"] { props[key] = nil }
+    let table = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent(
+        "../../../modules/schema/src/local/install/reading-text/ReadingStyles.json")
+    let cases = try JSONDecoder().decode([[String]].self, from: Data(contentsOf: table))
+    var failures: [String] = []
+    for row in cases {
+      let key = row[0]
+      let value = row[1]
+      let expected = row[2]
+      var sample = props
+      sample[key] = value
+      do {
+        try instance.setProps(sample)
+      } catch {
+        let field = ["fontSize": "font-size", "fontFamily": "font-family"][key] ?? key
+        if !expected.isEmpty || !String(describing: error).contains(field) {
+          failures.append("\(value) threw \(error)")
+        }
+        continue
+      }
+      let ink = store.attribute(.foregroundColor, at: 3, effectiveRange: nil) as! NSColor
+      func rgba(_ appearance: NSAppearance.Name) -> String {
+        var result = ""
+        NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+          let c = ink.usingColorSpace(.sRGB)!
+          result = [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent]
+            .map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
+        }
+        return result
+      }
+      let matches: Bool
+      switch key {
+      case "fontSize": matches = Double(expected) == face().pointSize
+      case "fontFamily": matches = face().familyName == expected
+      default:
+        switch expected {
+        case "label": matches = ink == .labelColor
+        case "secondary": matches = ink == .secondaryLabelColor
+        default:
+          let pair = expected.components(separatedBy: ",")
+          matches = rgba(.aqua) == pair.first && rgba(.darkAqua) == pair.last
+        }
+      }
+      if expected.isEmpty || !matches { failures.append(value) }
+    }
+    precondition(failures.isEmpty, "\(failures)")
+    try instance.setProps(props)
+    fit(75)
+    precondition(face() == page.bodyFont && text.selectedRange() == tokyo)
     var range = NSRange()
     let ruby =
       store.attribute(
         NSAttributedString.Key(kCTRubyAnnotationAttributeName as String),
         at: 4, effectiveRange: &range) as! CTRubyAnnotation
     precondition(range == tokyo && CTRubyAnnotationGetSizeFactor(ruby) == 0.45)
-    let a = manager.location(manager.documentRange.location, offsetBy: 4)!
-    let b = manager.location(a, offsetBy: 1)!
-    var capital = CGRect.zero
-    manager.enumerateTextSegments(
-      in: NSTextRange(location: a, end: b)!, type: .standard, options: []
-    ) { _, box, _, _ in
-      capital = box.offsetBy(dx: 0, dy: page.origin.y)
-      return false
+    func box(at offset: Int) -> CGRect {
+      let a = manager.location(manager.documentRange.location, offsetBy: offset)!
+      let b = manager.location(a, offsetBy: 1)!
+      var rect = CGRect.zero
+      manager.enumerateTextSegments(
+        in: NSTextRange(location: a, end: b)!, type: .standard, options: []
+      ) { _, box, _, _ in
+        rect = box.offsetBy(dx: page.origin.x, dy: page.origin.y)
+        return false
+      }
+      return rect
     }
+    let capital = box(at: 4)
     // Paint just the background so the selection cannot cover a missing highlight.
-    let bitmap = CGContext(
-      data: nil, width: Int(page.bounds.width), height: Int(page.bounds.height),
-      bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    bitmap.translateBy(x: 0, y: page.bounds.height)
-    bitmap.scaleBy(x: 1, y: -1)
     func paint(_ appearance: NSAppearance.Name) -> NSBitmapImageRep {
+      let bitmap = CGContext(
+        data: nil, width: Int(page.bounds.width), height: Int(page.bounds.height),
+        bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      bitmap.translateBy(x: 0, y: page.bounds.height)
+      bitmap.scaleBy(x: 1, y: -1)
       page.appearance = NSAppearance(named: appearance)
       page.effectiveAppearance.performAsCurrentDrawingAppearance {
         (instance as! Sentence).draw(bitmap, accent: .clear)
@@ -109,7 +180,7 @@ import ExactAppModules
     precondition(pixels.colorAt(x: Int(capital.minX) - 2, y: y)!.alphaComponent == 0)
     precondition(pixels.colorAt(x: x, y: Int(capital.minY) - 1)!.alphaComponent == 0)
 
-    let point = text.convert(CGPoint(x: capital.midX, y: capital.midY), to: nil)
+    var point = text.convert(CGPoint(x: capital.midX, y: capital.midY), to: nil)
     let number = window.windowNumber
     func event(_ type: NSEvent.EventType, clicks: Int = 1, dx: CGFloat = 0) -> NSEvent {
       NSEvent.mouseEvent(
@@ -135,10 +206,13 @@ import ExactAppModules
     precondition(messages.isEmpty)
     click()
     precondition(messages.isEmpty)
-    let deadline = Date().addingTimeInterval(NSEvent.doubleClickInterval + 1)
-    while messages.isEmpty && Date() < deadline {
-      RunLoop.main.run(mode: .default, before: deadline)
+    func awaitClick() {
+      let deadline = Date().addingTimeInterval(NSEvent.doubleClickInterval + 1)
+      while messages.isEmpty && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
     }
+    awaitClick()
     precondition(messages.count == 1 && messages[0].contains("capital"))
     let sentence = "明日は東京に行きます。"
     precondition(text.accessibilityValue() == sentence)
@@ -217,6 +291,84 @@ import ExactAppModules
         id: id, base: base, reading: nil,
         spans: [ReadingSpan(id: id + "-part", start: 0, end: end)])
     }
+    func city(_ id: String) -> ReadingRun {
+      ReadingRun(
+        id: id, base: "東京", reading: "とうきょう",
+        spans: [
+          ReadingSpan(id: id + "-east", start: 0, end: 1),
+          ReadingSpan(id: id + "-capital", start: 1, end: 2),
+        ])
+    }
+    messages.removeAll()
+    try replace([
+      city("first"), ReadingRun(id: "to", base: "に", reading: nil, spans: []), city("second"),
+    ])
+    let actions = text.accessibilityCustomActions() ?? []
+    precondition(actions.map(\.name) == ["東 1", "京 2", "東 3", "京 4"], "Lookup actions: \(actions)")
+    precondition(text.accessibilityHelp() == nil)
+    text.selectAll(nil)
+    board.clearContents()
+    precondition(text.writeSelection(to: board, types: text.writablePasteboardTypes))
+    precondition(board.string(forType: .string) == "東京に東京" && messages.isEmpty)
+    precondition(actions[3].handler?() == true)
+    precondition(messages.count == 1)
+    let payload = try JSONSerialization.jsonObject(with: Data(messages[0].utf8)) as! [String: Any]
+    precondition(payload["exact:event"] as? String == "activated")
+    precondition(payload["args"] as? [String] == ["second-capital"])
+    precondition(text.selectedRange() == NSRange(0..<5))
+    props["singleLine"] = "true"
+    try instance.setProps(props)
+    precondition(
+      text.accessibilityCustomActions()?.isEmpty != false && !text.isAccessibilityElement())
+    precondition(actions[3].handler?() == false && messages.count == 1)
+    props["singleLine"] = "false"
+    let first = "\u{304C}"
+    let second = "\u{304B}\u{3099}"
+    func eastRun(_ run: String, _ span: String) -> ReadingRun {
+      ReadingRun(
+        id: run, base: "東", reading: "とう",
+        spans: [ReadingSpan(id: span, start: 0, end: 1)])
+    }
+    try replace([
+      eastRun(first, "part"),
+      ReadingRun(id: second, base: "京", reading: "きょう", spans: []),
+    ])
+    for (offset, id, help) in [(0, first, "東 とう"), (1, second, "京 きょう")] {
+      props["revealed"] = "[\"\(id)\"]"
+      props["highlighted"] = props["revealed"]
+      try instance.setProps(props)
+      page.layoutSubtreeIfNeeded()
+      precondition(
+        text.accessibilityHelp() == help, "\(String(describing: text.accessibilityHelp()))")
+      let image = paint(.aqua)
+      for i in 0...1 {
+        let rect = box(at: i)
+        let alpha = image.colorAt(x: Int(rect.midX), y: Int(rect.midY))!.alphaComponent
+        precondition(alpha == (i == offset ? 1 : 0))
+      }
+    }
+    try replace([eastRun(second, "part")])
+    props["revealed"] = "[\"\(first)\"]"
+    try instance.setProps(props)
+    precondition(text.accessibilityHelp() == nil)
+    func updateEast(_ run: String, _ span: String) throws {
+      props["runs"] = String(
+        decoding: try JSONEncoder().encode([eastRun(run, span)]), as: UTF8.self)
+      try instance.setProps(props)
+      page.layoutSubtreeIfNeeded()
+    }
+    try updateEast(first, "part")
+    precondition(text.accessibilityHelp() == "東 とう")
+    try updateEast("east", first)
+    try updateEast("east", second)
+    let east = box(at: 0)
+    point = text.convert(CGPoint(x: east.midX, y: east.midY), to: nil)
+    messages.removeAll()
+    click()
+    awaitClick()
+    precondition(messages.count == 1)
+    let tap = try JSONSerialization.jsonObject(with: Data(messages[0].utf8)) as! [String: Any]
+    precondition((tap["args"] as! [String])[0].utf8.elementsEqual(second.utf8))
     try replace([kana("a", "が")])
     text.selectAll(nil)
     func refusal(_ runs: [ReadingRun]) throws -> String {
@@ -250,5 +402,75 @@ import ExactAppModules
     let rows = lines()
     precondition(rows[1].minY - rows[0].maxY == wrapped[1].minY - wrapped[0].maxY)
     precondition(rows.last!.maxY + page.origin.y <= page.bounds.height)
+    let quiz = [
+      ReadingRun(
+        id: "today", base: "今日", reading: "きょう",
+        spans: [
+          ReadingSpan(id: "first", start: 0, end: 1),
+          ReadingSpan(id: "second", start: 1, end: 2),
+        ]),
+      ReadingRun(
+        id: "read", base: "読む", reading: nil,
+        spans: [
+          ReadingSpan(id: "verb", start: 0, end: 1)
+        ]),
+      kana("other", "明"),
+    ]
+    try replace(quiz)
+    props["revealed"] = #"["today"]"#
+    try instance.setProps(props)
+    fit(60)
+    let places = (0..<5).map(box)
+    text.selectAll(nil)
+    props["placeholder"] = "空欄"
+    try instance.setProps(props)
+    precondition(text.selectedRange() == NSRange(0..<5))
+    for (ids, expected, name, help) in [
+      (#"["first","second","verb"]"#, "空欄空欄空欄む明", "空欄 1", "空欄空欄 きょう"),
+      (#"["second","verb"]"#, "今空欄空欄む明", "今 1", "今空欄 きょう"),
+      ("[]", "今日読む明", "今 1", "今日 きょう"),
+    ] {
+      props["hiddenSpans"] = ids
+      try instance.setProps(props)
+      fit(60)
+      precondition((0..<5).map(box) == places)
+      precondition(
+        text.accessibilityValue() == expected, "\(String(describing: text.accessibilityValue()))")
+      precondition(text.accessibilityHelp() == help)
+      precondition(text.accessibilityCustomActions()?.first?.name == name)
+      text.selectAll(nil)
+      board.clearContents()
+      precondition(text.writeSelection(to: board, types: text.writablePasteboardTypes))
+      precondition(board.string(forType: .string) == expected)
+      text.setSelectedRange(NSRange(0..<0))
+      if name == "空欄 1" {
+        messages.removeAll()
+        point = text.convert(CGPoint(x: places[0].midX, y: places[0].midY), to: nil)
+        click()
+        awaitClick()
+        precondition(messages.count == 1 && messages[0].contains("first"))
+        text.setSelectedRange(NSRange(0..<0))
+        precondition(!text.writeSelection(to: board, types: [.string]))
+        text.selectedRanges = [NSValue(range: NSRange(0..<1)), NSValue(range: NSRange(2..<4))]
+        props["hiddenSpans"] = #"["verb","first","second"]"#
+        try instance.setProps(props)
+        precondition(text.selectedRanges.count == 2)
+        precondition(!text.writeSelection(to: board, types: [.rtf]))
+        precondition(board.string(forType: .string) == expected)
+        precondition(text.writeSelection(to: board, types: text.writablePasteboardTypes))
+        precondition(board.string(forType: .string) == "空欄空欄む")
+      }
+    }
+    try replace([kana("word", "今日", end: 2), kana("end", "も")])
+    props["hiddenSpans"] = #"["word-part"]"#
+    for placeholder in [nil, ""] {
+      props["placeholder"] = placeholder
+      try instance.setProps(props)
+      text.selectAll(nil)
+      precondition(text.accessibilityValue() == "□も")
+      precondition(text.accessibilityCustomActions()?.first?.name == "□ 1")
+      precondition(text.writeSelection(to: board, types: [.string]))
+      precondition(board.string(forType: .string) == "□も")
+    }
   }
 }

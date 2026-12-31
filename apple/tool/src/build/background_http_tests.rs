@@ -60,6 +60,36 @@ fn a_handler_is_verified_with_what_a_wake_supplies() {
         let missing = verify(&bytes("renamed")).unwrap_err().to_string();
         assert!(missing.contains("refreshVehicle"), "{missing}");
     }
+    // 1.5: A Live Activity press cannot run an app.ts that imports `exact:app`.
+    let text = "function answer(a, n, v) { return a + n + v; }\nexport { answer };";
+    let range = text.rfind("export {").unwrap()..text.len();
+    let bindings = [("answer".into(), "answer".into())];
+    let input = exact_js_ibex_compile::BundleInput::admit(text, range.clone(), &bindings).unwrap();
+    let direct_trailer = exact_js_api::direct::DirectTrailer {
+        tables: Vec::new(),
+        functions: vec![exact_js_api::direct::DirectFunction {
+            name: "best".into(),
+            params: Vec::new(),
+            ret: exact_js_api::direct::DirectReturn::Number,
+        }],
+    };
+    let direct_ibc = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .with_direct_trailer(&direct_trailer)
+        .bytes;
+    let refused = prepare(
+        "com.example.dash",
+        &pressed_manifest("answer"),
+        &pressed_plan(),
+        Some(&direct_ibc),
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        refused.contains("Live Activity press") && refused.contains("exact:app"),
+        "{refused}"
+    );
 }
 
 /// The transport reaches each task of an app that imports `exact:http`, and no press.
@@ -231,7 +261,11 @@ func loadBundledPlan() throws -> Data { Data([1]) }
     let read = |path: &str| adapted(&fs::read_to_string(root().join(path)).unwrap());
     let hook = adapted(&hook);
     let transport = read("apple/background/WakeHTTP.swift");
-    let host = read("apple/background/BackgroundHost.swift");
+    let host = format!(
+        "{}\n{}",
+        read("apple/background/BackgroundHost.swift"),
+        read("apple/background/BackgroundIbex.swift")
+    );
     let store = read("modules/packages/background/swift/ExactBackgroundStore.swift");
     let run = |hook: &str, transport: &str| -> std::result::Result<(), String> {
         let dir = tempfile::tempdir().unwrap();

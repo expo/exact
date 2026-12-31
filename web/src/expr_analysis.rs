@@ -7,6 +7,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+pub(super) fn changes_inputs(op: Opcode, deferred: bool) -> bool {
+    use Opcode::*;
+    match op {
+        StoreSlot => !deferred,
+        Refresh | MoreResource | RetryResource | Send | SendKey | Command | CallActionProp => true,
+        _ => false,
+    }
+}
+
 // Root writes already go through the turn journal. Private rows and the router write directly,
 // so delay them when a later read (including an inlined let) can see the edit.
 pub(super) fn defer_writes(
@@ -16,9 +25,20 @@ pub(super) fn defer_writes(
     ordered: bool,
     transactional: bool,
 ) -> bool {
+    // The sole write can check its input in place when only the end
+    // of the branch or action follows it.
+    let Some(first) = ops.iter().position(|i| i.op == Opcode::StoreSlot) else {
+        return false;
+    };
+    if ops[first + 1..]
+        .iter()
+        .all(|i| matches!(i.op, Opcode::Jump | Opcode::DropLocal | Opcode::Return))
+    {
+        return false;
+    }
     let mut reads = false;
     let mut checked = false;
-    for i in ops.iter().rev() {
+    for i in ops[first..].iter().rev() {
         match i.op {
             Opcode::LoadSlot | Opcode::LoadDerive | Opcode::LoadLocal => reads = true,
             Opcode::StoreSlot => {
@@ -30,13 +50,15 @@ pub(super) fn defer_writes(
                 {
                     return true;
                 }
-                let site = finite_writes::Site::Store(code, i.pc);
-                checked |= finite_writes::store_checked(plan, slot.ty, site);
+                if ordered && !checked {
+                    let site = finite_writes::Site::Store(code, i.pc);
+                    checked = finite_writes::store_checked(plan, slot.ty, site);
+                }
             }
             _ => {}
         }
     }
-    ordered && checked && ops.iter().any(|i| super::printer::can_refuse(plan, i))
+    checked && ops.iter().any(|i| super::printer::can_refuse(plan, i))
 }
 
 pub(crate) fn capture_thunk(plan: &Plan, derive: &exact_plan::DerivesRow) -> bool {
@@ -45,18 +67,18 @@ pub(crate) fn capture_thunk(plan: &Plan, derive: &exact_plan::DerivesRow) -> boo
         && plan.str(derive.name).starts_with("@argument:")
 }
 
-/// Each region is a frame, including branches that bind no row index.
+/// A reply, timer or request can be the only reader of a position. Visit the bodies the
+/// plan names, since the pool can still contain discarded reads.
 pub(crate) fn indexed(plan: &Plan) -> bool {
     *plan.facts.indexed.get_or_init(|| {
-        let bindings = plan.bindings.iter().map(|b| b.expr);
-        let regions = plan.regions.iter().flat_map(|r| [r.subject, r.key]);
-        let handlers = plan
-            .handlers
-            .iter()
-            .flat_map(|h| crate::active::handler_codes(plan, &h));
-        let args = crate::active::component_args(plan);
-        let codes = bindings.chain(regions).chain(handlers).chain(args);
-        plan.any_instruction(codes.collect(), |i| i.op == Opcode::LoadIndex)
+        let mut found = false;
+        plan.each_code(&mut |body| {
+            found = found
+                || exact_plan::bytecode::instructions(&plan.code_at(body))
+                    .flatten()
+                    .any(|op| op.op == Opcode::LoadIndex);
+        });
+        found
     })
 }
 
@@ -64,6 +86,32 @@ pub(super) struct Navigation<'a> {
     pub(super) carried: u32,
     pub(super) hints: &'a mut BTreeSet<String>,
     pub(super) forwards: Option<bool>,
+}
+
+impl Navigation<'_> {
+    /// Follows the address into `target`. `plain` is false where the call may not run.
+    pub(super) fn call(
+        &mut self,
+        plan: &Plan,
+        target: exact_plan::ActionsId,
+        args: &[Entry],
+        plain: bool,
+    ) {
+        let body = plan.action(target).body;
+        let router = plan.router.map(|slot| u64::from(slot.0));
+        if !plan.any_instruction(vec![body], |op| {
+            op.op == Opcode::StoreSlot && Some(op.args[0]) == router
+        }) {
+            return;
+        }
+        let carried = args.iter().position(|arg| arg.carried);
+        let carried = carried.map_or(u32::MAX, |at| at as u32);
+        for arg in args {
+            hint_values(arg, self.hints);
+        }
+        let forwards = navigation_hints(plan, body, carried, self.hints);
+        self.forwards = Some(self.forwards.is_none() && plain && forwards);
+    }
 }
 
 pub(crate) fn navigation_hints(
@@ -364,14 +412,38 @@ impl Scope {
             .iter()
             .any(|frame| frame.3 == Some(region.0))
     }
-    // A direct field read has the same dependency through a declaration as
-    // it does inline. Other declarations can reach more rows through callees.
-    pub(crate) fn record_inherited_rows(&self, plan: &Plan, body: Code) {
-        if let Some([load, field]) = crate::plan::pair(plan, body) {
-            if load.op == Opcode::LoadItem && field.op == Opcode::Field {
-                self.record_outer_item_read(plan, load.args[0], Some(field.args[0]));
-                return;
+    // A computed label can combine fields named in several enclosing arms.
+    // Charge all callees to the same budget, including shared subexpressions.
+    fn inherited_fields(&self, plan: &Plan, body: Code, remaining: &mut usize) -> Option<()> {
+        use Opcode::{
+            Add, Bool, Concat, Div, Field, LoadDerive, LoadItem, Mul, Neg, Number, Rem, Return,
+            Str, Sub,
+        };
+        let mut ops = exact_plan::bytecode::instructions(plan.code(body)).map(Result::unwrap);
+        while let Some(op) = ops.next() {
+            *remaining = remaining.checked_sub(1)?;
+            match op.op {
+                LoadItem => {
+                    let field = ops.next().filter(|i| i.op == Field)?;
+                    *remaining = remaining.checked_sub(1)?;
+                    self.record_outer_item_read(plan, op.args[0], Some(field.args[0]));
+                }
+                LoadDerive => {
+                    let d = &plan.derives[op.args[0] as usize];
+                    self.owner(plan, d.owner)
+                        .ok()?
+                        .inherited_fields(plan, d.body, remaining)?;
+                }
+                Number | Str | Bool | Add | Sub | Mul | Div | Rem | Neg | Concat | Return => {}
+                _ => return None,
             }
+        }
+        Some(())
+    }
+
+    pub(crate) fn record_inherited_rows(&self, plan: &Plan, body: Code) {
+        if self.inherited_fields(plan, body, &mut 64).is_some() {
+            return;
         }
         let (outer, inner) = self.frames.split_at(self.visible_frames().len());
         let rows = |frame: &super::Frame| {
@@ -386,7 +458,7 @@ impl Scope {
         }
     }
 
-    pub(super) fn record_outer_item_read(&self, plan: &Plan, depth: u64, field: Option<u64>) {
+    pub(crate) fn record_outer_item_read(&self, plan: &Plan, depth: u64, field: Option<u64>) {
         if !plan.facts.flat_view.get() {
             return;
         }

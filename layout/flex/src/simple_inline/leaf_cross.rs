@@ -170,18 +170,18 @@ pub(super) fn unwrap_leaf(
     measure_leaf_cross(1, false, it, tree, env, leaf_memos)
 }
 
-/// The baseline of a leaf whose border height `height` is too short for its content. `None`
-/// where its lines show below the box, which only the general solver reports.
+/// The baseline of a leaf whose border height `height` is too short for its content.
 #[cold]
 #[inline(never)]
 pub(super) fn cut_leaf_baseline(
     tree: &dyn LayoutTree,
     it: &SimpleItem,
     height: U,
-) -> Option<Option<U>> {
+    cold: &mut ColdContext<'_>,
+) -> Option<U> {
     let src = tree.leaf_source(it.node).flatten()?;
     if shows_overflow(src.as_ref(), tree, it.node) {
-        return None;
+        cold.note_reach(it.node);
     }
     let mut baseline = it.baselines.first;
     if src.baseline_stays_in_box() {
@@ -191,7 +191,7 @@ pub(super) fn cut_leaf_baseline(
     if tree.style(it.node).is_scroll_container() {
         baseline = baseline.min(Some(height));
     }
-    Some(baseline)
+    baseline
 }
 
 /// Finds the baseline that items of each line share, and widens the lines to what reaches

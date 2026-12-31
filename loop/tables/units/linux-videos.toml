@@ -1,0 +1,29 @@
+check = '''
+set -e
+features="account,commands,origin,reads,videos"
+cargo test --locked -p exact-linux --lib --features "$features" -- video:: retry_only_opens
+xvfb-run -a cargo test --locked -p exact-linux --lib --features "$features" -- --ignored video::feed_tests
+'''
+
+builds = "Builds the Linux window with the player once for both runs of its tests."
+exclusive = ["build-directory"]
+gate = false
+platform = "linux"
+package = "exact-linux"
+paths = ["host/linux/src/desktop/video", "apple/tool/tests/video/1080.ts.gz", "apple/tool/tests/video/360.ts.gz", "web/tests/fixtures/video-part/assets/numbers.mp4"]
+requires = [
+    "command -v xvfb-run",
+    "command -v xauth",
+    "command -v xdotool",
+    "pkg-config --atleast-version=4.14 gtk4",
+    "pkg-config --exists libsecret-1",
+    "pkg-config --atleast-version=1.14 gstreamer-app-1.0",
+    "gst-inspect-1.0 avdec_h264 || gst-inspect-1.0 openh264dec",
+    "gst-inspect-1.0 vp8enc",
+    "gst-inspect-1.0 hlsdemux2",
+    "gst-inspect-1.0 tsdemux",
+    "gst-inspect-1.0 souphttpsrc",
+    "gst-inspect-1.0 scaletempo",
+]
+
+reason = "Plays a clip whose frames carry their numbers and reads them at both ends of a part, at a repeat, a jump, a pause and a move. Also plays HLS streams from a server on this computer and reads which rendition the player asks for first. A window on a display of its own plays the addresses of a feed. An account window with the player starts before its account opens. The other Linux units run no test with the player."

@@ -1,6 +1,7 @@
 package exact.android.images;
 
 import android.graphics.Bitmap;
+import exact.android.PictureBoxes;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -31,14 +32,23 @@ public final class ImageStore {
     public final Set<String> wanted = new HashSet<>();
 
     /** Has every scene walked. */
-    public boolean hasAll(long revision) {
+    public boolean hasAll(long revision, float scrolled) {
         return false;
     }
 
-    public void syncSceneNodes(List<ImageDemandSpec> specs, long revision) {
+    public boolean syncSceneNodes(List<ImageDemandSpec> specs, long revision, float scrolled) {
         wanted.clear();
         for (var spec : specs) wanted.add(spec.getUrl());
+        return false;
     }
+
+    public PictureBoxes getBoxes$main() {
+        return null;
+    }
+
+    public void setBoxes$main(PictureBoxes boxes) {}
+
+    public void follow(List<ImageDemandSpec> specs, long revision, float scrolled) {}
 
     public void drainReadyUrls(List<String> into) {
         into.addAll(ready);

@@ -204,7 +204,8 @@ Both `core_product` test commands compile the Contract CLI, whose target checks
 need `AndroidHybrid`. Keep `exact_android_placement` local to those commands.
 
 ```sh
-RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic --cfg exact_android_placement' \
+RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic --cfg exact_android_placement
+  --cfg exact_key_routes --cfg exact_app_library' \
   cargo test --locked -p exact-apple-session --features ibex-carrier --test core_product
 ```
 
@@ -269,6 +270,14 @@ touch-taking labels, content under the bar, hidden accessibility ancestry,
 a missing back item, a wrong title, reversed stack order and an extra controller
 after a pop.
 The successful `wrong-base` run uses the ordinary refusal/recovery path.
+
+To check bar clearance on the iOS simulator, run
+`cargo test -p exact-apple-tool --test s1_fold_host -- --nocapture --test-threads=1`.
+In `ShortPages.swift`, a 64-point bar appears over pages with 120 and 800 points
+of content. On both pages, `contentOffset.y` must equal `-adjustedContentInset.top`
+before and after the fitted sheet mounts. `S1_FOLD_HOST_SIM_PASSED` covers the
+unmodified host. Wait for the test result to confirm that each seeded fault
+failed at the expected check.
 
 `cargo test -p exact-apple-tool --test simulator -- --ignored applier_fixtures`
 runs the named boundary cases and actual renderer, input and Back mutations.

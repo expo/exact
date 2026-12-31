@@ -107,7 +107,7 @@ impl BoxStyle {
             && self.grid_item == other.grid_item
             && self.block == other.block
             && self.absolute_clearance == other.absolute_clearance
-            && self.inset_credit == other.inset_credit
+            && self.positioned_flags == other.positioned_flags
             && self.resolved_deps == other.resolved_deps
     }
 
@@ -619,8 +619,7 @@ impl SimpleTree {
         self.shared_deps.clear();
     }
 
-    // Only a scan that succeeded with an empty table can populate this cache.
-    // Every calculated length reads its entry, so adding entries cannot change a hit.
+    // Only styles independent of the calculation table can populate this cache.
     fn known_meta(&self, style: &alloc::rc::Rc<BoxStyle>) -> Option<&SharedStyleMeta> {
         let ptr = alloc::rc::Rc::as_ptr(style);
         self.shared_deps
@@ -633,17 +632,19 @@ impl SimpleTree {
         &mut self,
         style: &Rc<BoxStyle>,
     ) -> (SubtreeDeps, SubtreeHints, Option<LayoutRefusal>) {
-        let cacheable = Rc::strong_count(style) > 1 && self.calc.expressions.is_empty();
-        if cacheable {
+        let shared = Rc::strong_count(style) > 1;
+        if shared {
             if let Some(meta) = self.known_meta(style) {
                 return (meta.deps, meta.hints, meta.refusal);
             }
         }
-        let deps = style.dependencies(&self.calc);
+        let zero = style.zero_side_flags();
+        let (deps, calculated) = style.scan_dependencies(&self.calc, zero);
         let mut hints = Self::style_hints(style, &self.calc, &deps);
-        hints.node_flags = Self::compute_node_flags(style, &self.plain_text, &self.calc, &deps);
+        hints.node_flags =
+            zero | Self::compute_node_flags(style, &self.plain_text, &self.calc, &deps);
         let refusal = style.admission(&self.plain_text, None);
-        if cacheable {
+        if shared && !calculated {
             if self.shared_deps.len() == 8 {
                 self.shared_deps.remove(0);
             }
@@ -677,7 +678,8 @@ impl SimpleTree {
             refusing_children: Default::default(),
             parent,
             keyword_children: KeywordUses::default(),
-            children: vec![],
+            child_keys: vec![],
+            first_child: 0,
             ordinal: Default::default(),
             anonymous: core::cell::OnceCell::new(),
             unread: core::cell::Cell::new(Unread::NEVER_NOTED),
@@ -690,6 +692,7 @@ impl SimpleTree {
             deps,
             hints,
             has_leaf: false,
+            has_old_baselines: Default::default(),
         };
         let index = self.free.pop().unwrap_or_else(|| {
             let i = self.slots.len().try_into().expect("node table exhausted");
@@ -736,12 +739,13 @@ impl SimpleTree {
     }
     /// What the tree holds of `k`'s own style must not depend on the pixels of its size.
     #[cfg(debug_assertions)]
-    fn assert_same_summary(&self, k: NodeKey, next: &BoxStyle) {
+    pub(super) fn assert_same_summary(&self, k: NodeKey, next: &BoxStyle) {
         let node = self.node(k);
         let summary = |s: &BoxStyle| {
             let deps = s.dependencies(&self.calc);
             let mut hints = Self::style_hints(s, &self.calc, &deps);
-            hints.node_flags = Self::compute_node_flags(s, &node.text_style, &self.calc, &deps);
+            hints.node_flags = s.zero_side_flags()
+                | Self::compute_node_flags(s, &node.text_style, &self.calc, &deps);
             let refusal = s.admission(&node.text_style, node.text_class());
             (deps, hints, refusal, excuses(s), s.has_flex_item_keywords())
         };
@@ -802,9 +806,7 @@ impl SimpleTree {
             && is_flex_column(self.style(k)) != is_flex_column(&style)
             && self.direction_decides_readers(k);
         let old = self.previous_box_deps(k);
-        let cached_meta = (alloc::rc::Rc::strong_count(&style) > 1
-            && self.calc.expressions.is_empty())
-        .then(|| self.style_meta(&style));
+        let cached_meta = (Rc::strong_count(&style) > 1).then(|| self.style_meta(&style));
         let new = cached_meta.map_or_else(|| style.dependencies(&self.calc), |m| m.0);
         if old == new && !moved && self.place_only(k, &style, local) {
             return StyleChangeKind::PlacementOnly;
@@ -1038,7 +1040,9 @@ impl SimpleTree {
     /// walking ancestor epochs. Returns the removed node's former children.
     pub fn remove_one_local(&mut self, k: NodeKey, crossed: &mut Vec<NodeKey>) -> Vec<NodeKey> {
         self.detach_parent(k, Some(&mut |anc| crossed.push(anc)));
-        let children = self.retire_node_slot(k).children;
+        let mut node = self.retire_node_slot(k);
+        node.child_keys.drain(..node.first_child as usize);
+        let children = node.child_keys;
         for &c in &children {
             self.set_parent(c, None);
             self.touch_local(c);
@@ -1253,7 +1257,7 @@ impl SimpleTree {
     /// Read before a style edit, while the subtree totals still describe the old box.
     pub(super) fn previous_box_deps(&self, k: NodeKey) -> SubtreeDeps {
         let n = self.node(k);
-        if n.children.is_empty() && alloc::rc::Rc::ptr_eq(&n.text_style, &self.plain_text) {
+        if n.children().is_empty() && alloc::rc::Rc::ptr_eq(&n.text_style, &self.plain_text) {
             // A measured leaf contributes one block read. Plain text contributes none.
             let mut deps = n.deps;
             deps.available_block -= u32::from(n.has_leaf);
@@ -1270,7 +1274,8 @@ impl SimpleTree {
             let deps = known.unwrap_or_else(|| n.style.dependencies(&self.calc));
             Self::compute_node_flags(&n.style, &n.text_style, &self.calc, &deps)
         };
-        self.node_mut(k).hints.node_flags = flags;
+        let zero = n.style.zero_side_flags();
+        self.node_mut(k).hints.node_flags = flags | zero;
     }
 
     pub(crate) fn style_hints(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDeps) -> SubtreeHints {
@@ -1397,7 +1402,7 @@ impl SimpleTree {
         let has_leaf = save_leaf && self.leaves.as_mut().is_some_and(|table| table.save(k));
         let mut node = self.retire_node_slot(k);
         // Its children keep it for a parent until `orphan_children` has taken each.
-        let child_epochs = Vec::with_capacity(node.children.len());
+        let child_epochs = Vec::with_capacity(node.children().len());
         node.parent = parent;
         self.bump_natural_gen();
         RemovedNode {
@@ -1414,7 +1419,7 @@ impl SimpleTree {
     /// turn's epoch, and returns them.
     pub(crate) fn orphan_children<'a>(&mut self, removed: &'a mut RemovedNode) -> &'a [NodeKey] {
         let from = removed.child_epochs.len();
-        let children = &removed.node.children[from..];
+        let children = &removed.node.children()[from..];
         let children = &children[..children.len().min(64)];
         for &c in children {
             let child = self.node(c);
@@ -1477,7 +1482,7 @@ pub(crate) struct NodeFieldsSnapshot {
 impl RemovedNode {
     /// Whether `orphan_children` has taken every child.
     pub(crate) fn orphaned(&self) -> bool {
-        self.child_epochs.len() == self.node.children.len()
+        self.child_epochs.len() == self.node.children().len()
     }
 }
 

@@ -1,22 +1,23 @@
 //! Compiled app code loaded by an Android session (LLP 1279).
 //! Uses the shared [`exact_library_session::Libraries`] carrier and routes requests through
-//! Android's [`crate::app_http`] client when the app has a `net.fetch` grant.
+//! Android's per-opening pooled HTTP client ([`crate::library_http`]) when the app holds a
+//! `net.fetch` grant.
 
 #[cfg(exact_rust_sources)]
 compile_error!("exact_app_library and exact_rust_sources cannot both be enabled");
 
-#[cfg(exact_app_http)]
-use crate::app_http::HttpClient;
 use crate::Session;
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, Engine};
 #[cfg(not(exact_local_calls))]
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
+#[cfg(exact_app_http)]
+use exact_library_session::network::MakeClient;
 use exact_library_session::Libraries;
 pub use exact_library_session::{abi, AppLibraries};
 use std::sync::Arc;
 #[cfg(exact_app_http)]
-use std::sync::{atomic::AtomicU64, OnceLock};
+use std::sync::OnceLock;
 
 enum State {
     /// Initial calls released while the window opened, before `install_app_libraries` ran.
@@ -30,9 +31,25 @@ enum State {
 pub(crate) struct AppLibraryState {
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
     #[cfg(exact_app_http)]
-    http: Arc<OnceLock<HttpClient>>,
-    #[cfg(exact_app_http)]
-    http_next: Arc<AtomicU64>,
+    http: Arc<OnceLock<Arc<MakeClient>>>,
+    #[cfg(any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
+    services: Arc<std::sync::OnceLock<crate::library_services::AndroidServiceConfig>>,
+    #[cfg(any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
+    life_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>>,
+    epoch: u64,
+    account: Option<String>,
     state: State,
 }
 
@@ -42,22 +59,62 @@ impl Default for AppLibraryState {
             wake: None,
             #[cfg(exact_app_http)]
             http: Arc::new(OnceLock::new()),
-            #[cfg(exact_app_http)]
-            http_next: Arc::new(AtomicU64::new(1)),
+            #[cfg(any(
+                exact_app_timers,
+                exact_app_life,
+                exact_app_library_secrets,
+                exact_app_files,
+                exact_app_background
+            ))]
+            services: Arc::default(),
+            #[cfg(any(
+                exact_app_timers,
+                exact_app_life,
+                exact_app_library_secrets,
+                exact_app_files,
+                exact_app_background
+            ))]
+            life_targets: Arc::default(),
+            epoch: 0,
+            account: None,
             state: State::Pending(Vec::new()),
         }
     }
 }
 
+impl Drop for AppLibraryState {
+    fn drop(&mut self) {
+        #[cfg(any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        ))]
+        self.life_targets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+}
+
 impl AppLibraryState {
     #[cfg(exact_app_http)]
-    pub(crate) fn set_http(&self, client: HttpClient) {
-        let _ = self.http.set(client);
+    pub(crate) fn set_http(&self, make_client: Arc<MakeClient>) {
+        let _ = self.http.set(make_client);
     }
 
-    #[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
-    pub(crate) fn http_next(&self) -> Arc<AtomicU64> {
-        self.http_next.clone()
+    #[cfg(all(
+        exact_app_http,
+        exact_app_direct,
+        feature = "ibex-carrier",
+        exact_local_calls
+    ))]
+    pub(crate) fn direct_libraries(&self) -> Vec<exact_library_session::Library> {
+        match &self.state {
+            State::Ready(libraries) => libraries.libraries(),
+            State::Pending(_) => Vec::new(),
+        }
     }
 }
 
@@ -70,6 +127,28 @@ fn unavailable_reply() -> Reply {
 }
 
 impl Session {
+    /// Installs the per-opening pooled HTTP client factory for compiled app libraries.
+    #[cfg(exact_app_http)]
+    pub fn install_library_http(&mut self, make_client: Arc<MakeClient>) {
+        self.app_libraries.set_http(make_client);
+    }
+
+    /// Installs per-session Android Step 5a services and returns a thread-safe lifecycle pusher.
+    #[cfg(any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
+    pub fn install_library_services(
+        &mut self,
+        config: crate::library_services::AndroidServiceConfig,
+    ) -> crate::library_services::LifePusher {
+        let _ = self.app_libraries.services.set(config);
+        crate::library_services::LifePusher::new(self.app_libraries.life_targets.clone())
+    }
+
     /// Opens the compiled libraries of `app` with `platform`, waking the owner through `wake`
     /// whenever an answer arrives, and dispatches any calls queued during window open.
     ///
@@ -89,38 +168,118 @@ impl Session {
                 wake();
             }
         });
-        #[cfg(exact_app_http)]
+        #[cfg(any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        ))]
         {
+            #[cfg(exact_app_http)]
             let http = self.app_libraries.http.clone();
-            let next = self.app_libraries.http_next.clone();
-            let transport: Arc<exact_library_session::network::MakeTransport> =
-                Arc::new(move |call| {
-                    let client = http
-                        .get()
-                        .ok_or_else(|| "the Android HTTP client is not installed".to_owned())?;
-                    Ok(crate::app_http::library_transport(
-                        client.clone(),
-                        call,
-                        next.clone(),
-                    ))
-                });
+            let config = self
+                .app_libraries
+                .services
+                .get()
+                .cloned()
+                .unwrap_or_default();
+            let staged_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>> =
+                Arc::default();
             libraries.install(app, platform, |grants| {
-                exact_library_session::network::Network::new(grants, transport.clone())
+                #[cfg(exact_app_http)]
+                let (make_http, closes) = {
+                    let http = http.clone();
+                    let make_client: Arc<MakeClient> = Arc::new(move || {
+                        let make = http
+                            .get()
+                            .ok_or_else(|| "the Android HTTP pool is not installed".to_owned())?;
+                        make()
+                    });
+                    exact_library_session::network::Network::new(grants, make_client)?
+                };
+                #[cfg(not(exact_app_http))]
+                let (make_http, closes) = (exact_library_session::NoNetwork, ());
+                let prepared =
+                    crate::library_services::PreparedAndroidServices::new(grants, &config)?;
+                let targets = staged_targets.clone();
+                let make = move |replies: exact_library_session::Replies| {
+                    targets
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(replies.clone());
+                    let base = make_http(replies.clone());
+                    prepared.compose(base, replies)
+                };
+                Ok((make, closes))
+            })?;
+            let new_targets =
+                std::mem::take(&mut *staged_targets.lock().unwrap_or_else(|e| e.into_inner()));
+            *self
+                .app_libraries
+                .life_targets
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = new_targets;
+        }
+        #[cfg(not(any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        )))]
+        {
+            #[cfg(exact_app_http)]
+            {
+                let http = self.app_libraries.http.clone();
+                let make_client: Arc<MakeClient> = Arc::new(move || {
+                    let make = http
+                        .get()
+                        .ok_or_else(|| "the Android HTTP pool is not installed".to_owned())?;
+                    make()
+                });
+                libraries.install(app, platform, |grants| {
+                    exact_library_session::network::Network::new(grants, make_client.clone())
+                })?;
+            }
+            #[cfg(not(exact_app_http))]
+            libraries.install(app, platform, |_| {
+                Ok((exact_library_session::NoNetwork, ()))
             })?;
         }
-        #[cfg(not(exact_app_http))]
-        libraries.install(app, platform, |_| {
-            Ok((exact_library_session::NoNetwork, ()))
-        })?;
+        libraries.set_plan(self.engine.plan());
+        #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
+        if let Some(ibex) = self.ibex.take() {
+            self.ibex = Some(ibex.with_direct_libraries(libraries.libraries())?);
+        }
 
         let queued = match std::mem::replace(&mut self.app_libraries.state, State::Ready(libraries))
         {
             State::Pending(queued) => queued,
             State::Ready(_) => Vec::new(),
         };
+        self.app_libraries.epoch = self.engine.navigation_epoch();
+        self.app_libraries.account = self.engine.account_seal().map(str::to_owned);
         self.app_libraries.wake = Some(wake);
         self.dispatch_parked_app_calls(queued, now_ms);
         Ok(())
+    }
+
+    /// Closes open compiled libraries (stopping their requests and failing waiting calls) when
+    /// an auth fence, navigation reset, or account change occurs.
+    pub(crate) fn sync_app_libraries_account(&mut self, fenced: bool) {
+        let epoch = self.engine.navigation_epoch();
+        let account = self.engine.account_seal();
+        let changed = fenced
+            || epoch != self.app_libraries.epoch
+            || self.app_libraries.account.as_deref() != account;
+        self.app_libraries.epoch = epoch;
+        self.app_libraries.account = account.map(str::to_owned);
+        if changed {
+            if let State::Ready(libraries) = &mut self.app_libraries.state {
+                libraries.reset("the account changed");
+            }
+        }
     }
 
     /// Marks the session as having no compiled app libraries and delivers any parked calls to
@@ -153,7 +312,16 @@ impl Session {
         }
     }
 
+    /// Broadcasts an Android Activity/process lifecycle transition (`onStart`, `onStop`,
+    /// `onTrimMemory`) to installed compiled libraries.
+    pub fn push_app_libraries_life(&self, event: exact_library_session::LifeEvent) {
+        if let State::Ready(libraries) = &self.app_libraries.state {
+            libraries.push_life(event);
+        }
+    }
+
     pub(crate) fn drain_app_libraries(&mut self) -> bool {
+        self.sync_app_libraries_account(false);
         let State::Ready(libraries) = &mut self.app_libraries.state else {
             return false;
         };
@@ -164,7 +332,9 @@ impl Session {
             return false;
         }
         for (cap, reply) in answers {
-            if !self.engine.sync_auth_fence() {
+            let fenced = self.engine.sync_auth_fence();
+            self.sync_app_libraries_account(fenced);
+            if !fenced {
                 let _ = self.engine.deliver(&cap, reply);
             }
         }
@@ -184,13 +354,9 @@ impl Session {
                 None
             }
             State::Ready(libraries) => {
-                let ticket = call.capability.info().ticket;
-                if libraries.owner(&call.source).is_some() {
-                    let _ = libraries.ask(ticket, call.capability, &call.source, call.args);
-                    None
-                } else {
-                    Some(call)
-                }
+                let mut one = vec![call];
+                libraries.take(&mut one, |cap| cap.info().ticket);
+                one.pop()
             }
         }
     }
@@ -244,7 +410,8 @@ impl Session {
     #[cfg(not(exact_local_calls))]
     pub(crate) fn pump_with_app_libraries(&mut self, now_ms: u64) {
         for _ in 0..16 {
-            self.engine.sync_auth_fence();
+            let fenced = self.engine.sync_auth_fence();
+            self.sync_app_libraries_account(fenced);
             let mut progressed = self.drain_app_libraries();
             let _ = self.loader.pump(
                 crate::core_engine::core(&mut self.engine),
@@ -254,6 +421,7 @@ impl Session {
             let calls = self.engine.released_calls();
             for call in calls {
                 if self.engine.sync_auth_fence() {
+                    self.sync_app_libraries_account(true);
                     progressed = true;
                     break;
                 }
@@ -266,6 +434,8 @@ impl Session {
                 let reply = self.answer_non_library_call(&call);
                 if !self.engine.sync_auth_fence() {
                     let _ = self.engine.deliver(&call.capability, reply);
+                } else {
+                    self.sync_app_libraries_account(true);
                 }
                 progressed = true;
             }

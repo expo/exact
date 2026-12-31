@@ -23,7 +23,13 @@ use crate::sites::{node_bindings, BindingKey};
 use crate::state::rows::{self, Failure, Patch, Program, Rows};
 use crate::vocab::PropId;
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::{borrow::ToOwned, boxed::Box, string::String, vec, vec::Vec};
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 use core::any::Any;
 use core::cell::RefCell;
 use exact_core::keyed::instances::{Instances, LocalWrites};
@@ -244,6 +250,8 @@ struct Mounted {
 
 /// The region's program with the plan's panels.
 struct Tabbed {
+    #[cfg(test)]
+    passes: core::cell::Cell<usize>,
     forest: Box<dyn Any>,
     /// The panels' declarations, sorted.
     panels: Vec<u32>,
@@ -391,6 +399,8 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
                 || (p.node(NodesId(n)).bindings.iter()).any(|id| informs_tabs(p, id))
         });
     Ok(Box::new(Tabbed {
+        #[cfg(test)]
+        passes: Default::default(),
         read,
         forest: program,
         panels,
@@ -513,6 +523,8 @@ fn render(
     let (mut asked, mut seen) = (BTreeSet::new(), BTreeSet::new());
     let mut selects = !previous.made(ALL_MADE);
     loop {
+        #[cfg(test)]
+        tabbed.passes.set(tabbed.passes.get() + 1);
         if let Some(hook) = hook.as_deref_mut() {
             hook.begin();
         }
@@ -623,7 +635,13 @@ fn occurrence(
         sites.extend(waiting);
         let facts = facts_of(&r.nodes, tabbed, sites, &holes);
         let mut seen = tabbed.seen.borrow_mut();
-        let entry = |facts| (input.at.1.to_owned(), input.keyed.identity.clone(), facts);
+        let entry = |facts| {
+            (
+                input.at.1.to_owned(),
+                input.keyed.identity.to_string(),
+                facts,
+            )
+        };
         match (seen.as_mut(), hook.as_deref_mut().filter(|_| row)) {
             (Some(seen), Some(hook)) => {
                 seen.push(entry(facts.clone()));
@@ -1298,7 +1316,6 @@ impl Tree {
     }
 }
 
-/// The boot passes are read from the rows' description, which development builds keep.
 #[cfg(test)]
 #[path = "tabs_tests.rs"]
 mod tests;

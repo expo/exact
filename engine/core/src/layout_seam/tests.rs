@@ -8,6 +8,7 @@ mod moves;
 /// by its layout border.
 #[derive(Default)]
 pub(crate) struct MockDriver {
+    paragraphs: Vec<alloc::string::String>,
     staged: Vec<(SlotId, i32, Option<i32>)>,
     committed: Vec<(SlotId, i32, Option<i32>)>,
 }
@@ -65,6 +66,20 @@ impl LayoutDriver for MockDriver {
     fn set_text(&mut self, _: SlotId, _: &str) -> Result<bool, CoreFault> {
         Ok(true)
     }
+    fn set_text_runs(
+        &mut self,
+        _: SlotId,
+        runs: Option<Box<[OwnedTextRun]>>,
+    ) -> Result<(), CoreFault> {
+        self.paragraphs.push(
+            runs.as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect(),
+        );
+        Ok(())
+    }
     fn set_kind(&mut self, _: SlotId, _: LayoutKind) -> Result<(), CoreFault> {
         Ok(())
     }
@@ -108,6 +123,27 @@ impl LayoutDriver for MockDriver {
             Ok(DriverStats::default())
         })
     }
+}
+
+#[test]
+fn a_paragraph_reaches_the_driver_once_per_layout_read() {
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(Box::<MockDriver>::default()));
+    s.turn(|t| {
+        let kind = LayoutKind::Text;
+        let space = Constraints::default();
+        let root = t.layout_node("", None, kind, space, StyleSite::default())?;
+        let a = t.layout_node("a", Some(root), kind, space, StyleSite::default())?;
+        let b = t.layout_node("b", Some(root), kind, space, StyleSite::default())?;
+        t.layout_rect(root)?;
+        t.set_text(a, "c")?;
+        t.set_text(b, "d")?;
+        t.set_text_runs(root, None)
+    })
+    .unwrap();
+    let driver: &dyn core::any::Any = s.layout_driver().unwrap();
+    let sent = &driver.downcast_ref::<MockDriver>().unwrap().paragraphs;
+    assert_eq!(sent, &["ab", "cd", ""]);
 }
 
 #[test]
@@ -181,6 +217,12 @@ fn refusal_observer_rejects_skipped_layout_replay() {
     }
 }
 
+impl LayoutSeam {
+    fn kept_styles(&self) -> impl Iterator<Item = &KeptStyle> {
+        self.styles.iter().flat_map(|s| s.iter().flatten())
+    }
+}
+
 /// A refused turn leaves the styles last shared as the turn before left them: its own
 /// are gone and none it replaced is lost, so the next box styled like a kept one holds
 /// that one's allocation. Seed: a rollback that skips the kept styles' records keeps the
@@ -210,7 +252,10 @@ fn a_refused_turn_restores_the_kept_styles() {
                 (1024..).take(KEPT).map(mount).collect()
             })
             .unwrap();
-        let (kept, oldest) = (s.layout.styles.clone(), s.layout.oldest);
+        let (kept, oldest) = (
+            s.layout.kept_styles().cloned().collect::<Vec<_>>(),
+            s.layout.oldest,
+        );
         assert_eq!(kept.len(), KEPT);
         s.limits().committed_effects = 0;
         let verdict = s.turn(|t| {
@@ -223,8 +268,7 @@ fn a_refused_turn_restores_the_kept_styles() {
             t.into_view(|q| {
                 let seam = &mut q.turn.session.layout;
                 assert!(seam
-                    .styles
-                    .iter()
+                    .kept_styles()
                     .zip(&kept)
                     .all(|(a, b)| !a.style.0.identical(&b.style.0)));
                 if skip {
@@ -240,8 +284,8 @@ fn a_refused_turn_restores_the_kept_styles() {
             )))
         );
         let restored = s.layout.oldest == oldest
-            && s.layout.styles.len() == kept.len()
-            && (s.layout.styles.iter().zip(&kept)).all(|(a, b)| a.style.0.identical(&b.style.0));
+            && s.layout.kept_styles().count() == kept.len()
+            && (s.layout.kept_styles().zip(&kept)).all(|(a, b)| a.style.0.identical(&b.style.0));
         assert_eq!(restored, !skip);
         let like_first = s
             .turn(|t| t.layout_node("b", None, LayoutKind::Text, space, site(1024)))
@@ -850,8 +894,8 @@ fn a_resize_keeps_the_mount_memo_where_no_style_reads_the_viewport() {
                 Default::default(),
             )?;
             let kept = |t: &crate::Turn<'_>| {
-                let styles = &t.session.layout.styles;
-                styles.iter().filter(|entry| entry.memo.is_some()).count()
+                let styles = t.session.layout.kept_styles();
+                styles.filter(|entry| entry.memo.is_some()).count()
             };
             assert_eq!(kept(t), 1);
             t.set_font_viewport([400., 500.])?;
@@ -908,7 +952,7 @@ fn mount_memo_tracks_insets_and_invalidates_on_env_change_and_rollback() {
                 Constraints::default(),
                 inset_site.clone(),
             )?;
-            assert!(t.session.layout.styles.iter().any(|entry| {
+            assert!(t.session.layout.kept_styles().any(|entry| {
                 entry
                     .memo
                     .is_some_and(|key| key.site == inset_site.ptr_key())
@@ -1012,6 +1056,7 @@ fn check_prepared_mounts(prepend: bool) {
                 vec![
                     node("inner".into(), 2, height(at), vec![]),
                     node("tail".into(), 3, 9, vec![]),
+                    node("copy".into(), 2, height(at), vec![]),
                 ],
             ),
         })
@@ -1041,6 +1086,11 @@ fn check_prepared_mounts(prepend: bool) {
         let mut children = s.collection(id).unwrap().iter();
         let child = children.next().unwrap();
         let tail = children.next().unwrap();
+        let copy = children.next().unwrap();
+        assert_eq!(
+            s.layout.row(copy).unwrap().rect.height,
+            height(i as u32) * 64
+        );
         assert_eq!(s.layout.row(tail).unwrap().rect.height, 9 * 64);
         assert_eq!(s.layout.row(id).unwrap().rect.height, 40 * 64);
         assert_eq!(
@@ -1048,7 +1098,7 @@ fn check_prepared_mounts(prepend: bool) {
             height(i as u32) * 64
         );
     }
-    // One wrapper, two children, the different height and its reversal.
+    // One wrapper, two child styles, the different height and its reversal.
     assert_eq!(s.layout.mount_cascades - before, 5);
     assert_eq!(reads.get(), 5);
 

@@ -933,3 +933,49 @@ fn box_list_wire_and_boot() {
     absent[marker..marker + 4].fill(0);
     assert!(decode_transform_tail(&absent).unwrap().lists.is_empty());
 }
+
+#[test]
+fn box_list_transition_wire_and_boot() {
+    for (off, flags) in [(false, 1024), (true, 1024 | 512)] {
+        let plan = compile_plan(&format!(
+            r#"component App:
+  state off = {off}
+  view:
+    box width=40 height=20 transform="skewX(45deg)" transition=(off ? "none" : "transform 1s linear")
+"#
+        ));
+        let boot = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        );
+        if !cfg!(exact_list_transitions) {
+            assert!(boot
+                .err()
+                .is_some_and(|e| e.to_string().contains("exact_list_transitions")));
+            return;
+        }
+        let bytes = boot.unwrap().take_and_acknowledge_delta().unwrap();
+        let start = bytes.windows(4).position(|w| w == b"MOTN").unwrap();
+        let row = &bytes[start + 40..];
+        let word = |at: usize| u32::from_le_bytes(row[at..at + 4].try_into().unwrap());
+        if cfg!(exact_no_gestures) {
+            assert_eq!(word(0), 0);
+            continue;
+        }
+        assert_eq!(word(0), flags);
+        let mut at = 28;
+        if !off {
+            assert_eq!(word(at), 0);
+            assert_eq!(f32::from_bits(word(at + 4)), 1.);
+            at += 24;
+        }
+        let n = word(at) as usize;
+        assert_eq!(
+            std::str::from_utf8(&row[at + 4..at + 4 + n]).unwrap(),
+            "skewX(45deg)"
+        );
+    }
+}

@@ -41,6 +41,7 @@ impl Window {
             streams: String::new(),
             settings,
             seen: Default::default(),
+            turns: None,
             entry: LaunchUrl::default(),
             #[cfg(feature = "commands")]
             commands: false,
@@ -50,7 +51,8 @@ impl Window {
             input: input.clone(),
             events,
         };
-        let symbols = api::Images::symbols(&plan).unwrap();
+        // A page with other pictures shows none of them here.
+        let symbols = api::Images::symbols(&plan).unwrap_or_default();
         let start = worker::work::<false, (), ()>(plan, false, Default::default(), |_| {
             Ok((symbols, (), ()))
         });
@@ -114,6 +116,36 @@ impl Window {
         self.host.press(x, y, false);
         self.paint();
         self.next();
+    }
+
+    /// The control that says `words`.
+    fn find(&self, words: &str) -> Option<Hit> {
+        let mut controls = self.host.frame.controls.iter();
+        let control = controls.find(|c| c.interactive() && (c.title == words || c.name == words));
+        control.map(|c| Hit::Control(c.target))
+    }
+
+    /// Press a key by the name that xdotool gives it.
+    fn key(&mut self, name: &str) {
+        let (held, name) = name.split_once('+').unwrap_or(("", name));
+        let symbol = match name {
+            "Tab" => 0xff09,
+            "Home" => 0xff50,
+            "Left" => 0xff51,
+            "Up" => 0xff52,
+            "Right" => 0xff53,
+            "Down" => 0xff54,
+            "End" => 0xff57,
+            _ => 0x20,
+        };
+        let key = keyboard::Key {
+            symbol,
+            text: None,
+            shift: held == "shift",
+            control: held == "ctrl",
+            reserved: false,
+        };
+        self.host.stroke(key, 0, false);
     }
 
     fn pixel(&self, x: usize, y: usize) -> u32 {
@@ -258,6 +290,29 @@ fn seeded_partial_painting_leaves_the_pixels_of_a_full_repaint() {
         window.host.resize(280, 200, scale).unwrap();
         window.next();
     }
+}
+
+#[test]
+fn seeded_a_touchpad_moves_and_flings_the_page_as_gtk_does() {
+    let mut window = Window::open(CARDS, ONE);
+    let mut swipe = |pixels, time, ended| {
+        let travel = Travel {
+            pixels,
+            time,
+            ended,
+            finger: true,
+            ..Travel::default()
+        };
+        window.host.wheel(100., 150., travel);
+        window.host.offsets.values().copied().sum::<f64>()
+    };
+    let moved = [0, 10, 20].map(|time| swipe(4., time, false));
+    assert_eq!(moved, [10., 20., 30.]);
+    // A finger on the display holds the page.
+    swipe(0., 20, true);
+    assert!(window.host.fling.is_some());
+    window.host.drag(100., 150., 4., 30);
+    assert_eq!(window.host.offsets.values().copied().sum::<f64>(), 34.);
 }
 
 #[test]
@@ -516,6 +571,56 @@ fn seeded_a_click_lands_on_what_the_page_showed_before_it_scrolled() {
     window.host.scroll_by(10., 100., Amount::Pixels(60.));
     window.click(10., 70.);
     assert_eq!(window.pixel(300, 10), 0x0000aa);
+}
+
+/// The pictures of a page wait until they are near what shows, so the worker needs to know where the
+/// page and each scroller are.
+#[test]
+fn seeded_a_page_with_pictures_tells_each_quarter_of_the_window_that_it_scrolls() {
+    for picture in [true, false] {
+        let source = r##"component App
+  view
+    column
+      scroll height=200 flex-shrink=0
+        view height=900 flex-shrink=0
+        PICTURE
+      view height=900 flex-shrink=0
+"##;
+        let image = "image \"https://photos.example/a.jpg\" width=40 height=40 flex-shrink=0";
+        let view = "view width=40 height=40 flex-shrink=0";
+        let source = source.replace("PICTURE", if picture { image } else { view });
+        let mut window = Window::open(&source, 1);
+        assert_eq!(window.host.frame.pictured, picture);
+        let (input, sent) = mpsc::channel();
+        let worker = std::mem::replace(&mut window.host.input, input);
+        let mut told = |window: &mut Window, y, by| {
+            window.host.scroll_by(20., y, Amount::Pixels(by));
+            let mut told = Vec::new();
+            for action in sent.try_iter() {
+                match action {
+                    Action::Page(at) => told.push(("page", at[1])),
+                    Action::Scrolled(_, at) => told.push(("scroller", at.unwrap()[1])),
+                    _ => {}
+                }
+            }
+            told
+        };
+        // A quarter of the window is 60 pixels.
+        let steps = [
+            told(&mut window, 20., 50.),
+            told(&mut window, 20., 20.),
+            told(&mut window, 20., 50.),
+            told(&mut window, 220., 100.),
+        ];
+        let all = [
+            vec![],
+            vec![("scroller", 70.)],
+            vec![],
+            vec![("page", 100.)],
+        ];
+        assert_eq!(steps, if picture { all } else { Default::default() });
+        window.host.input = worker;
+    }
 }
 
 #[test]
@@ -1045,4 +1150,149 @@ fn a_hidden_control_outside_a_group_keeps_the_focus() {
     window.next();
     assert!(window.host.frame.controls.iter().any(|c| c.hidden));
     assert_eq!(window.host.focused, Some(hit));
+}
+
+#[test]
+fn radio_arrows_press_once_and_leave_other_buttons_their_keys_on_wayland() {
+    let mut window = Window::open(crate::desktop::groups::RADIOS, 1);
+    window.host.window_focus(true);
+    window.host.focus(window.find("Before"));
+    let pressed = |window: &mut Window, log: &str| {
+        while !window.host.frame.controls.iter().any(|c| c.title == log) {
+            window.next();
+        }
+    };
+    window.key("Tab");
+    assert_eq!(window.host.focused, window.find("B"));
+    window.key("Right");
+    pressed(&mut window, "Picked A");
+    assert_eq!(window.host.focused, window.find("A"));
+    for (key, label) in [
+        ("Tab", "More"),
+        ("shift+Tab", "A"),
+        ("Tab", "More"),
+        ("Down", "C"),
+    ] {
+        window.key(key);
+        assert_eq!(window.host.focused, window.find(label), "{key}");
+    }
+    window.key("Right");
+    pressed(&mut window, "Picked A D");
+    assert_eq!(window.host.focused, window.find("D"));
+}
+
+#[test]
+fn keys_move_in_groups_on_wayland() {
+    let mut window = Window::open(crate::desktop::groups::EXAMPLE, 1);
+    window.host.window_focus(true);
+    let mut shown = access::Shown::default();
+    let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
+    let side = update.nodes.iter().find(|(_, n)| n.label() == Some("Side"));
+    let upright = Some(accesskit::Orientation::Vertical);
+    assert_eq!(side.unwrap().1.orientation(), upright);
+    let mut links = update.nodes.iter();
+    let link = links.find(|(_, n)| n.label() == Some("Left page"));
+    assert_eq!(link.unwrap().1.role(), accesskit::Role::Link);
+    window.host.focus(window.find("Before"));
+    for (at, &(name, words)) in crate::desktop::groups::KEYS.iter().enumerate() {
+        window.key(name);
+        while name == "space" && window.find("Beta").is_some() {
+            window.next();
+        }
+        let focused = window.host.focused;
+        assert_eq!(focused, window.find(words), "{name} to {words}, step {at}");
+    }
+}
+
+#[test]
+fn a_toolbar_that_turns_has_the_other_arrows_on_wayland() {
+    let mut window = Window::open(crate::desktop::groups::TURNS, 1);
+    window.host.window_focus(true);
+    window.key("Tab");
+    window.key("Down");
+    assert_eq!(window.host.focused, window.find("Two"));
+    window.host.hover(20., 20.);
+    window.next();
+    for (key, name) in [("Down", "Two"), ("Right", "One")] {
+        window.key(key);
+        assert_eq!(window.host.focused, window.find(name), "{key} to {name}");
+    }
+}
+
+#[test]
+fn an_app_without_a_group_searches_for_none_on_wayland() {
+    let source = r#"component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+      button "Add" press=add
+      row role="ROLE":
+        button "Other"
+      text n
+"#;
+    for (role, searches) in [("group", false), ("toolbar", true)] {
+        let mut window = Window::open(&source.replace("ROLE", role), 1);
+        window.host.window_focus(true);
+        for key in ["Tab", "space", "Tab", "Left", "Down", "Tab"] {
+            window.key(key);
+            if key == "space" {
+                window.next();
+            }
+        }
+        assert_eq!(window.host.scans.get() > 0, searches, "{role}");
+    }
+}
+
+#[test]
+fn a_root_list_with_built_in_keys_moves_by_its_controls_on_wayland() {
+    let source = r##"component App
+  state picked = -1
+  action choose(n: number)
+    picked = n
+  view
+    list virtualized=true role="ROLE" listStyle="none" estimated-item-height=48 width="100%" height="100%"
+      for year, i in ["Year 0", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6", "Year 7"] key=i
+        button display="flex" press=choose(i) width="100%" height=48 flex-shrink=0 appearance="none" align-items="center" justify-content="center" background-color=(picked == i ? "#ff0000" : "#445566")
+          text year color="#fff" font-size=14 text-align="center"
+"##;
+    // The buttons of the grid are in no cell, so each is a Tab stop and the arrows stay.
+    let toolbar = ["Year 0", "Year 1", "Year 2", "Year 2", "Year 1"];
+    let grid = ["Year 0", "Year 0", "Year 0", "Year 0", "Year 0"];
+    for (role, years) in [("toolbar", toolbar), ("grid", grid)] {
+        let mut window = Window::open(&source.replace("ROLE", role), 1);
+        window.host.window_focus(true);
+        for (key, year) in ["Tab", "Right", "Right", "Down", "Left"].iter().zip(years) {
+            window.key(key);
+            let focused = window.host.focused;
+            assert_eq!(focused, window.find(year), "{role}: {key} to {year}");
+        }
+    }
+}
+
+#[test]
+fn a_toolbar_whose_controls_were_all_off_starts_again_on_wayland() {
+    let source = r#"component App:
+  state busy = false
+  action turn:
+    busy = !busy
+  view:
+    column:
+      row role="toolbar" aria-label="Format":
+        button "Bold" disabled=busy
+        button "Italic" disabled=busy
+      button "Turn" press=turn
+"#;
+    let mut window = Window::open(source, 1);
+    window.host.window_focus(true);
+    window.host.focus(window.find("Italic"));
+    window.key("Tab");
+    assert_eq!(window.host.focused, window.find("Turn"));
+    for _ in 0..2 {
+        window.key("space");
+        window.next();
+    }
+    window.key("shift+Tab");
+    assert_eq!(window.host.focused, window.find("Bold"));
 }

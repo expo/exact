@@ -386,15 +386,18 @@ impl crate::SyncState<'_> {
             .and_then(|layers| layers.shelf())
             .is_some_and(|(shelf, _)| shelf.ready())
     }
-    pub(crate) fn wait_for_shelf(&self, out: &mut exact_game_render_core::Records<'_>) {
-        if let Some((shelf, key)) = self
-            .layers
-            .and_then(|layers| layers.shelf())
-            .filter(|(shelf, _)| !shelf.ready())
-        {
-            let shelf = shelf.clone();
-            out.wait_for_ready(key, move || shelf.ready());
-        }
+}
+
+pub(crate) fn wait(layers: &dyn layers::Pictures, out: &mut exact_game_render_core::Records<'_>) {
+    if let Some((shelf, key)) = layers.shelf() {
+        let shelf = shelf.clone();
+        out.wait_for_ready(key, move || shelf.ready());
+    }
+}
+
+pub(crate) fn cancel(layers: &dyn layers::Pictures, out: &mut exact_game_render_core::Records<'_>) {
+    if let Some((_, key)) = layers.shelf() {
+        out.cancel_wait(key);
     }
 }
 

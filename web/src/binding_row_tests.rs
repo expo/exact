@@ -1,0 +1,128 @@
+use super::*;
+
+#[test]
+fn identical_rows_share_the_reader_and_keep_distinct_keys() {
+    let compiled = contract::compile(
+        r#"component App:
+  state label = "Quantity"
+  view:
+    column:
+      text "Available"
+      text "Available"
+      text label
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.release_single_session = true;
+    plan.facts.flat_view.set(true);
+    plan.facts.binding_graph.set(true);
+    assert!(!cache_runtime(&plan, false, false, false, false).contains("??id"));
+    let mut census = Default::default();
+    let view = crate::resource::children(&plan, None, None, &mut census).unwrap();
+    let functions = census.view_functions.take();
+    assert_eq!(functions.matches("Available").count(), 1, "{functions}");
+    for scoped in [false, true] {
+        let runtime = cache_runtime(&plan, scoped, false, false, scoped);
+        let scopes = if scoped {
+            scope_runtime(&plan, "", None)
+        } else {
+            String::new()
+        };
+        crate::tests::run_js(&format!(
+            r#"import assert from 'node:assert/strict';
+{EQUALITY}{scopes}{runtime}{functions}
+const s0='Quantity',rows=k=>{view};
+const [a,b]=rows(':a')[0].children;
+assert.deepEqual([a.key,b.key,rows(':b')[0].children[0].key],['n1:a','n2:a','n1:b']);
+assert.strictEqual(a,rows(':a')[0].children[0]);
+"#
+        ));
+    }
+}
+
+#[test]
+fn a_derived_record_can_keep_its_rows_while_the_caption_changes() {
+    let compiled = contract::compile(
+        r#"type Report = { rows: string[], label: string }
+source read() -> Report:
+  url "https://example.org/report"
+component App:
+  state name = "April"
+  resource report = read() as shape Report
+  derive display = report with { label: name + " report" }
+  action rename:
+    name = "May"
+  view:
+    column:
+      button "Rename" press=rename
+      text display.label
+      for item in display.rows key=item:
+        text item
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope::default();
+    let rows = vec![plan.regions[0].subject];
+    let (both, _) = codes(&plan, None, None);
+    let view = inputs(&plan, both, &scope).unwrap();
+    assert_eq!(view, ["d0('')"]);
+    assert_eq!(
+        inputs(&plan, rows.clone(), &scope).unwrap(),
+        ["d0('')?.[0]"]
+    );
+    let members = version_inputs(&plan, rows, &scope, Version::Membership(&view), false).unwrap();
+    assert_eq!(members.values, view);
+}
+
+#[test]
+fn checking_for_none_needs_no_structural_comparison() {
+    let compiled = contract::compile(
+        r#"type Pick = { name: string }
+component App:
+  state first: Pick? = none
+  state second: Pick? = none
+  derive empty = first == none
+  derive present = second != none
+  derive same = first == second
+  action choose:
+    first = some(Pick(name="One"))
+    second = some(Pick(name="Two"))
+  view:
+    button `${empty} ${present} ${same}` press=choose
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |i: usize| crate::expr::expr(&plan, plan.derives[i].body).unwrap();
+    assert_eq!(read(0), "(s0===null)");
+    assert_eq!(read(1), "(s1!==null)");
+    assert!(read(2).contains("equal("));
+    let keys =
+        |i: usize| crate::derive::inputs(&plan, plan.derives[i].body, &Scope::default()).unwrap();
+    assert_eq!(keys(0), ["s0===null"]);
+    assert_eq!(keys(1), ["s1===null"]);
+    assert_eq!(keys(2), ["s0", "s1"]);
+    let scope = Scope::default();
+    let view = |ids: &[usize]| {
+        let reads = ids.iter().map(|&i| plan.derives[i].body).collect();
+        inputs(&plan, reads, &scope).unwrap()
+    };
+    assert_eq!(view(&[0, 1]), ["s0===null", "s1===null"]);
+    let both = view(&[0, 2, 1]);
+    assert_eq!(both, ["s0", "s1"]);
+    let guard = vec![plan.derives[0].body];
+    let covered = version_inputs(&plan, guard, &scope, Version::Membership(&both), false).unwrap();
+    assert_eq!(covered.values, ["s0"]);
+    plan.facts.derive_cache.set(true);
+    for id in 0..3 {
+        crate::derive::call(&plan, id, &scope).unwrap();
+        assert_eq!(
+            plan.facts.derive_functions.borrow()[&id]
+                .render_raw(id)
+                .contains("derived("),
+            id == 2
+        );
+    }
+}

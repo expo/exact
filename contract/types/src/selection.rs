@@ -50,7 +50,7 @@ pub(super) fn selection_range_args(
     let usage = || {
         err(
             ID,
-            "`setSelectionRange(\"id\", start, end)` or `setSelectionRange(\"id\", start, end, \"backward\")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`. `then=action` comes last",
+            r#"Use `setSelectionRange("id", start, end)` with UTF-16 offsets. An optional direction is `"forward"`, `"backward"` or `"none"`. For a textarea caret on iOS and macOS, give equal offsets and use `affinity="upstream"` or `affinity="downstream"` in place of the direction. Put `then=action` last."#,
             span,
         )
     };
@@ -58,6 +58,23 @@ pub(super) fn selection_range_args(
         [args @ .., Expr::NamedArg(name, value, at)] if name == "then" => {
             crate::checks::commands::then_option(ID, value, *at, scope, shapes)?;
             args
+        }
+        _ => args,
+    };
+    let args = match args {
+        [positional @ .., Expr::NamedArg(name, side, at)] if name == "affinity" => {
+            if positional.len() != 3
+                || matches!(positional, [_, Expr::Number(a, _), Expr::Number(b, _)] if a != b)
+                || matches!(side.as_ref(), Expr::Str(s, _) if !matches!(s.as_str(), "upstream" | "downstream"))
+                || !infer(side, scope, shapes)?.is_string()
+            {
+                return err(
+                    ID,
+                    r#"Use `affinity="upstream"` or `affinity="downstream"` with equal offsets and no direction. Omit affinity for automatic placement."#,
+                    *at,
+                );
+            }
+            positional
         }
         _ => args,
     };
@@ -374,8 +391,28 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("data".into(), Ty::Option(Box::new(Ty::String))),
             ("cancelable".into(), Ty::Bool),
             ("isComposing".into(), Ty::Bool),
+            ("selectionAffinity".into(), Ty::String),
         ],
     );
+    // Reuse the package record when imported. A reader alone needs no clipboard grant.
+    let fields = ["data", "text", "type"];
+    let item = match file.shapes.iter().find(|s| s.name == "ClipboardItem") {
+        Some(shape)
+            if shape.fields.len() == fields.len()
+                && shape.fields.iter().zip(fields).all(|(f, name)| {
+                    f.name == name && matches!(&f.ty, TypeExpr::Named(t, _) if t == "string")
+                }) =>
+        {
+            "ClipboardItem"
+        }
+        _ => {
+            shapes.map.insert(
+                "@ClipboardItem".into(),
+                fields.map(|name| (name.into(), Ty::String)).into(),
+            );
+            "@ClipboardItem"
+        }
+    };
     // Paste carries plain text and the same records as a file input. Copy and cut
     // start empty because the action provides the contents with `copyText`.
     // `html` is `getData("text/html")`. It stays last: lowering leaves it out
@@ -387,6 +424,10 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             (
                 "files".into(),
                 Ty::List(Box::new(Ty::Record("Picked".into()))),
+            ),
+            (
+                "items".into(),
+                Ty::BoundedList(Box::new(Ty::Record(item.into())), 256),
             ),
             ("html".into(), Ty::Option(Box::new(Ty::String))),
         ],
@@ -682,7 +723,8 @@ const CHARACTER_FIELD: &str = "characterRange";
 const PRIMARY_FIELD: &str = "isPrimary";
 /// The event fields that only an app that reads them has, in the order of each record.
 /// `getModifierState` of a lock key is one field for each name (`contract_syntax`'s parser).
-pub const OPTIONAL_EVENT_FIELDS: [&str; 19] = [
+pub const OPTIONAL_EVENT_FIELDS: [&str; 20] = [
+    "ClipboardEvent.items",
     "PointerEvent.isPrimary",
     "PointerEvent.characterRange",
     "PointerEvent.samples",
@@ -729,7 +771,10 @@ pub(super) fn is_character(shape: &str, field: &str) -> bool {
 /// The place in [`OPTIONAL_EVENT_FIELDS`] of a field of an event.
 pub fn optional_field(shape: &str, field: &str) -> Option<usize> {
     // Every read of a record comes here, and few are of an event.
-    if !matches!(shape, "KeyboardEvent" | "MouseEvent" | "PointerEvent") {
+    if !matches!(
+        shape,
+        "KeyboardEvent" | "MouseEvent" | "PointerEvent" | "ClipboardEvent"
+    ) {
         return None;
     }
     OPTIONAL_EVENT_FIELDS

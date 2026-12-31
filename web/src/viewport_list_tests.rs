@@ -34,17 +34,16 @@ component App:
         let render = |s| dom(&plan, s, "");
         let generated = render(source.clone()).unwrap();
         assert_eq!(generated.contains("!viewportHolds("), stable_focus);
-        for &(anchor, _) in DOM_HOOKS {
+        for anchor in DOM_HOOKS.iter().map(|h| h.0).chain(["if(node===cursor||"]) {
             check_anchor(&source, anchor, render);
         }
-        for anchor in ORDERED_HOOKS
-            .iter()
-            .map(|h| h.0)
-            .chain(["if(node===cursor||"])
-        {
-            check_anchor(&generated, anchor, ordered);
+        for &(anchor, _) in CHANGES_HOOKS {
+            check_anchor(&generated, anchor, |mut source| {
+                source.patch_all(CHANGES_HOOKS)?;
+                Ok(source)
+            });
         }
-        let cursor = "let cursor=viewportCursor(parent,parent.firstChild)";
+        let cursor = "let cursor=ordered?null:viewportCursor(parent,parent.firstChild)";
         check_anchor(&generated, cursor, |s| preserve(&plan, s, &hooks));
     }
     for source in [include_str!("mutation.js"), include_str!("region-turn.js")] {
@@ -124,7 +123,7 @@ if(art.dataset.k!=='svg:n3:a'||field.dataset.k!=='n4:a')throw Error('lost row');
 #[test]
 fn viewport_retains_keys_without_staging_row_arrays() {
     let compiled = contained_plan();
-    let cursor = "let cursor=viewportCursor(parent,parent.firstChild);";
+    let cursor = "let cursor=ordered?null:viewportCursor(parent,parent.firstChild);";
     let prune = preserve(
         &Plan::new(&compiled),
         cursor.to_owned(),
@@ -132,7 +131,7 @@ fn viewport_retains_keys_without_staging_row_arrays() {
     )
     .unwrap();
     let fixture = r#"
-const parent={firstChild:null},removed=[];
+const parent={firstChild:null},removed=[],ordered=false;
 const old=new Map(['kept','existing','nested','gone'].map(key=>[key,{remove(){removed.push(key)}}]));
 const rows=[
   {key:'kept'},
@@ -406,6 +405,7 @@ fn navigation_lists_compare_a_shared_version_only_at_the_outer_list() {
         (r#"(shown ? t.name : "alternate")"#, true),
     ] {
         let source = r#"type Screen = { width: number }
+type Group = { rows: number[] }
 routes nav:
   tab home "/" render=client:
     next "/next" render=client
@@ -425,8 +425,18 @@ component App:
         for visit in t.stack key=visit.id:
           column navigationKey=visit.url:
             text `${visit.id} ${screen.width}`
+      for i in range(48) key=INDEX:
+        button press=toggle:
+          text `${i} of ${screen.width}`
+      for group in [Group(rows=range(shown ? 2 : 1))] key=0:
+        column:
+          text `${shown}`
+          for i in group.rows key=i:
+            button press=toggle:
+              text `${i} of ${screen.width}`
 "#
-        .replace("KEY", key);
+        .replace("KEY", key)
+        .replace("INDEX", if extra { "(shown ? i : i + 1)" } else { "i" });
         let (_dir, mut request) = crate::regressions_tests::fixture(&source);
         request.development = false;
         let site = crate::prepare(&request).unwrap();
@@ -439,6 +449,11 @@ component App:
         assert!(scripts.contains("viewport-list:1"));
         assert!(scripts.contains("viewportList(0,"));
         assert_eq!(scripts.contains("viewportList(1,"), extra);
+        // A change to the key alone can leave each button unchanged.
+        assert!(scripts.contains("viewportList(2,"));
+        assert_eq!(scripts.contains("kept('n7',"), extra);
+        // A group can change size while a surviving button keeps the same inputs.
+        assert!(scripts.contains("kept('n11',"));
     }
 }
 

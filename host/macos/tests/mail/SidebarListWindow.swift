@@ -1,5 +1,9 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
+    let defaults = UserDefaults.standard
+    let keyName = "NSTableViewDefaultSizeMode"
+    defaults.set(2, forKey: keyName)
+    defer { defaults.removeObject(forKey: keyName) }
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
       fatalError("missing window or wrong engine")
@@ -44,13 +48,20 @@ extension ExactMacAppDelegate {
       }
     }
     func key(_ special: NSEvent.SpecialKey, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
-      let characters = String(special.unicodeScalar)
-      window.sendEvent(
-        NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: flags,
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, characters: characters, charactersIgnoringModifiers: characters,
-          isARepeat: false, keyCode: code)!)
+      send(String(special.unicodeScalar), code, flags)
+    }
+    var stamp = ProcessInfo.processInfo.systemUptime
+    func send(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: stamp, windowNumber: window.windowNumber,
+        context: nil, characters: characters, charactersIgnoringModifiers: characters,
+        isARepeat: false, keyCode: code)!
+      if flags.contains(.command) {
+        check(window.performKeyEquivalent(with: event), "Command shortcut")
+      } else {
+        window.sendEvent(event)
+      }
     }
     func press(_ name: String) {
       check(host.performAccessiblePress((view(name) as! SceneControlView).nodeId), name)
@@ -66,6 +77,18 @@ extension ExactMacAppDelegate {
     let list = view("decks") as! SceneScrollView
     until("the split") { list.frame.width == 260 }
 
+    func checkEditor() {
+      check(window.makeFirstResponder(list.flippedDoc), "focus the sidebar")
+      press("compose")
+      until("editor") { view("done") != nil }
+      check(selects(2), "selection under the editor")
+      press("done")
+      until("dismiss editor") { view("done") == nil && host.routeSheets.front == nil }
+      check(selects(2), "editor lost the selected deck")
+      down()
+      until("Down from cards") { selects(3) }
+    }
+
     // The look of a source list.
     let backing = effects(host, .sidebar)
     check(backing.count == 1 && backing[0].frame.width == 260, "the material of the column")
@@ -76,10 +99,73 @@ extension ExactMacAppDelegate {
       column.setFrameSize(NSSize(width: size.width, height: size.height + delta))
       check(backing[0].frame == column.bounds, "material \(backing[0].frame) in \(column.bounds)")
     }
-    check(effects(host, .selection).isEmpty, "a selection without a page beside the list")
     let frame = row(0).convert(row(0).bounds, to: list)
     check(frame.height == 32 && frame.minX == 10 && frame.width == 240, "a row at \(frame)")
     check(view("chevron-0") == nil, "a disclosure in a sidebar")
+
+    func darkScheme() -> Bool {
+      let scope: ExactSceneColourScope? = host.snapshot?.row(row(2).nodeId, .colourscope)
+      return scope.map { $0.scheme & 3 == 2 } == true
+    }
+    func checkCounts(folded: Bool = false) {
+      let scene = host.snapshot!
+      for i in 1...3 {
+        let link = row(i)
+        let name = link.accessibilityLabel()
+        check(name == "Deck \(i) 42", "count in \(String(describing: name))")
+        let id = scene.children(link.nodeId).first { scene.text($0) == "42" }!
+        let digits = host.views[id]!
+        digits.displayIfNeeded()
+        digits.layer?.displayIfNeeded()
+        let bitmap = digits.bitmapImageRepForCachingDisplay(in: digits.bounds)!
+        digits.cacheDisplay(in: digits.bounds, to: bitmap)
+        // A glyph can reach either edge. Only the fill spans the whole middle of the pill.
+        let middle = (1..<(bitmap.pixelsWide - 1)).map {
+          bitmap.colorAt(x: $0, y: bitmap.pixelsHigh / 2)!.usingColorSpace(.sRGB)!
+        }
+        let filled = middle.allSatisfy { $0.alphaComponent > 0 }
+        let red = middle.contains { $0.redComponent > $0.greenComponent + 0.3 }
+        let site: ExactSceneSite? = scene.row(id, .site)
+        let context =
+          "row \(i), key \(host.isWindowKey), edges \(site?.grouped_edges ?? 0), pixel \(middle[0])"
+        check(filled == (i == 2), "count backing for \(context)")
+        let vivid = host.isWindowKey || folded
+        if i == 2 {
+          let pixels = (0..<bitmap.pixelsHigh).flatMap { y in
+            (0..<bitmap.pixelsWide).map { x in
+              bitmap.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+            }
+          }
+          let bright = vivid || darkScheme()
+          check(
+            pixels.contains {
+              $0.alphaComponent > 0.45
+                && (bright ? $0.greenComponent > 0.8 : $0.greenComponent < 0.2)
+            }, "count ink for \(context)")
+        }
+        check(red == (i == 2 && vivid), "count colour for \(context)")
+      }
+    }
+
+    if expectsWorker {
+      until("direct cards URL") { view("cards-page") != nil }
+      check(selects(2), "no selection on direct open")
+      checkEditor()
+    } else {
+      check(effects(host, .selection).isEmpty, "a selection without a page beside the list")
+      // With no detail page the list stays visible when the split folds.
+      window.resignKey()
+      window.setContentSize(NSSize(width: 500, height: 480))
+      until("folded list") { list.frame.width > 260 && effects(host, .sidebar).isEmpty }
+      checkCounts(folded: true)
+      window.becomeKey()
+      window.resignKey()
+      checkCounts(folded: true)
+      window.setContentSize(NSSize(width: 900, height: 480))
+      until("expanded list") { list.frame.width == 260 && !effects(host, .sidebar).isEmpty }
+      checkCounts()
+      window.becomeKey()
+    }
 
     // Clicks and window activation both affect the selected row.
     click(row(2))
@@ -90,19 +176,21 @@ extension ExactMacAppDelegate {
       plate.isEmphasized == active && row(2).appearance?.name == (active ? .darkAqua : .aqua)
         && macViewIsDark(view("title-2")!) == active
     }
+    checkCounts()
     check(emphasized(true), "the accent of a list with the keys")
     window.resignKey()
+    checkCounts()
     check(emphasized(false), "inactive row restores its light colour scheme")
     window.becomeKey()
     check(emphasized(true), "active row has light text")
 
     // Reapply the authored light scheme without changing focus or selection.
-    func darkScheme() -> Bool {
-      let scope: ExactSceneColourScope? = host.snapshot?.row(row(2).nodeId, .colourscope)
-      return scope.map { $0.scheme & 3 == 2 } == true
-    }
     press("scheme")
     until("dark scheme") { darkScheme() }
+    checkCounts()
+    window.resignKey()
+    checkCounts()
+    window.becomeKey()
     press("scheme")
     until("light scheme") { !darkScheme() }
     check(emphasized(true), "light text on the accent after a change of scheme")
@@ -119,6 +207,13 @@ extension ExactMacAppDelegate {
     check(row(2).isAccessibilitySelected(), "a push changed the selected deck")
     press("return")
     until("back to the deck") { view("return") == nil && selects(2) }
+
+    press("cards")
+    until("cards URL") { view("cards-page") != nil }
+    check(selects(2), "cards lost the selected deck")
+    checkEditor()
+    up()
+    until("original destination") { selects(2) && view("card") != nil }
 
     // External links have their own stops even if only the URLs changed.
     let compose = view("compose")!
@@ -171,7 +266,143 @@ extension ExactMacAppDelegate {
     let first = row(0).convert(row(0).bounds, to: clip)
     check(
       first.minY >= clip.bounds.minY + clip.contentInsets.top, "the first row is under the toolbar")
-    down(.option)
+    check(row(22).convert(row(22).bounds, to: clip).minY >= clip.bounds.maxY, "Travel in sight")
+    func typeName() {
+      send("t", 17)
+      send("r", 15)
+      send("e", 14)
+    }
+    check(window.makeFirstResponder(macFocusTargetView(view("search")!)), "detail search")
+    typeName()
+    guard let editor = window.firstResponder as? NSTextView else { fatalError("no editor") }
+    check(editor.string == "tre" && selects(0), "typing in search")
+    send("k", 40, .command)
+    until("shortcut from search") { darkScheme() }
+    check(window.makeFirstResponder(list.flippedDoc), "return to Birds")
+    send("k", 40, .command)
+    until("shortcut from sidebar") { !darkScheme() }
+    key(.end, 119)
+    check(first.maxY < clip.bounds.minY, "End left Birds visible")
+    send("b", 11)
+    check(first.minY >= clip.bounds.minY + clip.contentInsets.top, "reveal selected Birds")
+
+    stamp += 2
+    send(" ", 49)
+    send("T", 17, .shift)
+    until("Travel after a pause and Space") { selects(22) }
+    send("r", 15)
+    send("x", 7)
+    send("e", 14)
+    up()
+    until("trxe leaves Travel selected before Up") { selects(21) }
+    send("b", 11)
+    until("arrow clears the prefix") { selects(0) }
+    check(window.makeFirstResponder(compose), "leave the list")
+    check(window.makeFirstResponder(list.flippedDoc), "refocus the list")
+    send("t", 17)
+    until("focus clears the prefix") { selects(22) }
+    stamp += 2
+    send("4", 21)
+    up()
+    until("the count is not a title") { selects(21) }
+    send("d", 2)
+    send("é", 14)
+    send("c", 8)
+    send("k", 40)
+    send(" ", 49)
+    send("2", 19)
+    until("case, accents and a space inside a title") { selects(2) }
+    stamp += 2
+    send("b", 11)
+    until("a pause clears the prefix") { selects(0) }
+    stamp += 2
+    typeName()
+    until("tre opens Trees") { selects(23) }
+    check(
+      row(23).convert(row(23).bounds, to: clip).maxY <= clip.bounds.maxY
+        - clip.contentInsets.bottom,
+      "Trees below the fold")
+
+    func gestures() -> String {
+      let id = host.testIds.first { $0.value == "gestures" }?.key
+      return id.flatMap { host.snapshot?.text($0) } ?? ""
+    }
+    // Wait for the worker to finish the keyboard scroll before counting its events.
+    press("scheme")
+    until("keyboard scroll delivered") { darkScheme() }
+    let before = gestures()
+    check(before.contains("SE"), "missing keyboard scroll")
+    for (mode, height, icon, font): (Int, CGFloat, CGFloat, CGFloat) in [
+      (1, 25, 14, 11), (3, 40, 20, 15), (2, 32, 16, 13),
+    ] {
+      defaults.set(mode, forKey: keyName)
+      until("sidebar size \(mode)") {
+        let box = row(23).convert(row(23).bounds, to: clip)
+        return selects(23) && box.height == height
+          && box.minY >= clip.bounds.minY + clip.contentInsets.top
+          && box.maxY <= clip.bounds.maxY - clip.contentInsets.bottom
+      }
+      check(view("icon-23")?.bounds.height == icon, "symbol at size \(mode)")
+      let title = view("title-23") as? SceneTextView
+      check(title?.label?.font.pointSize == font, "title at size \(mode)")
+    }
+
+    press("scheme")
+    until("light again") { !darkScheme() }
+    check(gestures() == before, "resize sent a drag: \(before) to \(gestures())")
+
+    func travel() -> NSRect { row(22).convert(row(22).bounds, to: clip) }
+    func sample(_ mode: Int) {
+      defaults.set(mode, forKey: keyName)
+      host.needsLayout = true
+      host.layoutSubtreeIfNeeded()
+    }
+    func settle() {
+      var settled = false
+      DispatchQueue.main.async { settled = true }
+      until("queued reveals") { settled }
+    }
+    // Place the fixed-height link at the bottom, then grow the rows above it. The window must
+    // sample the new size while the worker still offers the scene of an action at the old size.
+    // A slow worker gets a longer head start on the next attempt.
+    var older = false
+    var lead = 0.01
+    while !older && lead < 10 {
+      key(.home, 115)
+      stamp += 2
+      send("t", 17)
+      until("Travel at the lower inset") {
+        selects(22) && travel().height == 52
+          && travel().maxY == clip.bounds.maxY - clip.contentInsets.bottom
+      }
+      let dark = darkScheme()
+      press("scheme")
+      if macCoreOffMain { Thread.sleep(forTimeInterval: lead) }
+      sample(3)
+      older = !macCoreOffMain || (darkScheme() != dark && row(23).frame.height == 32)
+      until("Travel after the rows above it grow") {
+        darkScheme() != dark && selects(22) && row(23).frame.height == 40
+          && travel().height == 52
+          && travel().maxY <= clip.bounds.maxY - clip.contentInsets.bottom
+      }
+      defaults.set(2, forKey: keyName)
+      until("medium again") { row(23).frame.height == 32 }
+      settle()
+      lead *= 4
+    }
+    check(older, "no scene at the old size after the window sampled the new one")
+
+    // An unset preference is Medium too.
+    key(.home, 115)
+    let top = clip.bounds.minY
+    let dark = darkScheme()
+    sample(0)
+    press("scheme")
+    until("an update at the default size") { darkScheme() != dark }
+    settle()
+    check(
+      clip.bounds.minY == top, "the default size moved the list from \(top) to \(clip.bounds.minY)")
+    down()
     until("last row again") { selects(23) }
 
     // The action opens a sheet and leaves the destination in place.
@@ -227,5 +458,11 @@ extension ExactMacAppDelegate {
     host.teardownForTermination()
     check(effects(host, .sidebar).isEmpty && effects(host, .selection).isEmpty, "retired list")
     check(!row(23).isAccessibilitySelected(), "retired selection")
+    host.needsLayout = false
+    defaults.set(1, forKey: keyName)
+    var woke: Bool?
+    DispatchQueue.main.async { woke = host.needsLayout }
+    until("retired preference") { woke != nil }
+    check(woke == false, "a sidebar preference woke the retired view")
   }
 }

@@ -49,8 +49,39 @@ inside the PushKit callback. In a standalone app, the first valid call
 starts a session at `/` if no window has opened. The first window takes
 over that session and its subscription. If the session fails to open, the
 host logs the failure and ends the call as failed once CallKit accepts it.
-Apps with local or account collections and Canvas apps open their session
-with the first scene. Their events stay queued until then.
+
+With a local collection, the host opens the database after reporting the
+call. The subscription waits for the initial read so the first event can
+write a row, even if a scene connects without laying out its window.
+The first window uses the same database and reader. Keep signalling in
+the Swift module that requires `device.calls`. Other local providers
+still require a standalone app. If file protection
+prevents the open, the call fails and the app receives no actions from it.
+
+On iOS, an account collection restores the login when the scene becomes
+active. It cannot verify the recipient of a call before a window opens,
+so it cannot use `callEvents`. Adding `storage.files` does not enable calls.
+Canvas apps still need a scene.
+
+To keep a local call history, add this declaration above `component App`
+and write the event in `forward`. The [complete example](tests/ios/history.contract)
+shows the rows in a virtualized list.
+
+```contract
+type Entry = {
+  id: string,
+  kind: string,
+}
+
+collection history: Entry key id origin:
+  order (id)
+```
+
+```contract
+  action forward:
+    write history.add(Entry(kind=event.kind))
+    signalCall(id=event.id, kind=event.kind)
+```
 
 Before the first scene, use a Contract action that calls the Swift module
 directly, as above. Make any network request in that module. The carriers
@@ -63,7 +94,10 @@ Each call event carries `id`, `displayName` and `video`.
 An `incoming` event is followed by `decline` or by `answer` and then `end`.
 A report failure or provider reset can also end a call before answer.
 An invalid UUID, blank name, missing field, nonboolean video value or
-duplicate active call produces a separate failed report and no app event.
+duplicate UUID produces a separate failed report and no app event.
+A UUID stays in use while the call is active or any of its events remain
+unread. For example, if Answer and End arrive while the database opens,
+a retry with the same UUID cannot start a second call.
 
 Only one window can read `callEvents`. Another window or a second
 subscription gets `busy`. After cancellation, the first window can

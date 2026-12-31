@@ -4,91 +4,13 @@
 //! not a comment's. Two same-typed fields swapped in a hand-written
 //! `Value::record` pass the runner's shape check; a named field cannot swap.
 
+pub(crate) use exact_library_build::rust_naming::{
+    binding_name, check_fields, field_name, reach, rust_type, type_name,
+};
 use exact_plan::{Plan, TypeKind, TypesId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
-
-const KEYWORDS: &[&str] = &[
-    "as", "async", "await", "box", "break", "const", "continue", "dyn", "else", "enum", "extern",
-    "false", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut",
-    "pub", "ref", "return", "static", "struct", "trait", "true", "try", "type", "unsafe", "use",
-    "where", "while", "yield", "abstract", "become", "do", "final", "macro", "override", "priv",
-    "typeof", "unsized", "virtual", "union",
-];
-
-/// `camelCase` or `kebab-case` as a snake_case field name, escaped where it
-/// is a Rust keyword.
-pub(crate) fn field_name(name: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in name.chars().enumerate() {
-        if c.is_ascii_uppercase() {
-            if i != 0 && !out.ends_with('_') {
-                out.push('_');
-            }
-            out.push(c.to_ascii_lowercase());
-        } else if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.ends_with('_') {
-            out.push('_');
-        }
-    }
-    match out.as_str() {
-        "self" | "super" | "crate" | "Self" => format!("{out}_"),
-        k if KEYWORDS.contains(&k) => format!("r#{out}"),
-        _ if out.is_empty() || out.starts_with(|c: char| c.is_ascii_digit()) || out == "_" => {
-            format!("_{out}_")
-        }
-        _ => out,
-    }
-}
-
-pub(crate) fn type_name(name: &str) -> String {
-    // The loader scopes shapes with `__<file>`; module calls use the same
-    // separator for their options and platform records.
-    if name.contains("__") {
-        let name: String = name
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|part| !part.is_empty())
-            .map(|part| part[..1].to_ascii_uppercase() + &part[1..])
-            .collect();
-        return type_name(&name);
-    }
-    let mut out: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if out.is_empty() || out.starts_with(|c: char| c.is_ascii_digit()) || out == "_" {
-        out = format!("_{out}_");
-    }
-    match out.as_str() {
-        "self" | "Self" | "super" | "crate" => format!("{out}_"),
-        k if KEYWORDS.contains(&k) => format!("r#{out}"),
-        _ => out,
-    }
-}
-
-pub(crate) fn check_fields<'a>(
-    shape: &str,
-    names: impl Iterator<Item = &'a str>,
-) -> Result<(), String> {
-    let mut mapped = BTreeMap::new();
-    for name in names {
-        let rust = field_name(name);
-        if let Some(previous) = mapped.insert(rust.clone(), name) {
-            return Err(format!(
-                "shape `{shape}`: fields `{previous}` and `{name}` both become Rust `{rust}`"
-            ));
-        }
-    }
-    Ok(())
-}
 
 /// Compile the data seam's plan and its generated call-record names. The names
 /// stay beside the plan: its module signatures do not distinguish authored
@@ -211,27 +133,16 @@ pub fn rust_with_options(
     let mut named = BTreeMap::new();
     for (i, row) in plan.types.iter().enumerate() {
         let name = plan.str(row.name);
-        if row.kind == TypeKind::Record
-            && crate::typescript::binding_name(name)
-            && !call_records.contains(name)
-        {
+        if row.kind == TypeKind::Record && binding_name(name) && !call_records.contains(name) {
             reach(plan, TypesId(i as u32), &mut named)?;
         }
     }
-    let mut app_sources = Vec::new();
-    for row in &plan.sources {
-        let name = plan.str(row.name);
-        if exact_plan::runner_owned_source(name)
-            || plan.module_named(name).is_some()
-            || plan.fetch_named(name).is_some()
-        {
-            continue;
-        }
+    let app_sources: Vec<_> = plan.app_sources().collect();
+    for row in &app_sources {
         reach(plan, row.ty, &mut named)?;
         for param in row.params.iter() {
             reach(plan, plan.source_params[param.0 as usize].ty, &mut named)?;
         }
-        app_sources.push(row);
     }
     let mut reserved = Vec::new();
     if opts.emit_value {
@@ -355,14 +266,24 @@ pub fn rust_with_options(
             writeln!(
                 out,
                 "        let {v}::Record(fields) = value else {{ return None }};\n        \
-                 if fields.len() != {} {{ return None; }}\n        Some(Self {{",
+                 if fields.len() != {} {{ return None; }}",
                 fields.len()
             )
             .unwrap();
+            // A fallible struct initializer needs a cleanup path for each prefix
+            // of initialized fields. Locals let Rust share those paths on wide records.
+            for k in 0..fields.len() {
+                writeln!(
+                    out,
+                    "        let field{k} = ContractValue::from_value(&fields[{k}])?;"
+                )
+                .unwrap();
+            }
+            out.push_str("        Some(Self {\n");
             for (k, f) in fields.iter().enumerate() {
                 writeln!(
                     out,
-                    "            {}: ContractValue::from_value(&fields[{k}])?,",
+                    "            {}: field{k},",
                     field_name(plan.str(f.name))
                 )
                 .unwrap();
@@ -552,62 +473,343 @@ fn emit_sources_trait(
     Ok(())
 }
 
-/// Every record `ty` holds, by its Rust name.
-pub(crate) fn reach(
-    plan: &Plan,
-    ty: TypesId,
-    out: &mut BTreeMap<String, TypesId>,
-) -> Result<(), String> {
-    let row = plan.types.get(ty.0 as usize).ok_or("a type out of range")?;
-    match row.kind {
-        TypeKind::Option | TypeKind::List => {
-            reach(plan, row.elem.ok_or("a type with no element")?, out)
+/// Compiles the whole Contract and optional host-selected plan needed to generate `exact_types`
+/// for `app.rs` (`LLP 1279.000` D2). When `host_plan` is supplied and the Contract has no
+/// platform-conditioned arms pruned for `target`, reuses `host_plan` directly without recompiling.
+pub fn app_code_plans(
+    app: &Path,
+    host_plan: Option<&Plan>,
+    target: Option<&str>,
+) -> Result<exact_library_build::ContractPlans, String> {
+    let path = app.join("app.contract");
+    let format_errs = |errs: Vec<crate::CompileError>| {
+        errs.into_iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let src = crate::read_source(&path).map_err(|e| e.to_string())?;
+    let app_root = crate::app_root(&path).map_err(format_errs)?;
+    let watch_target = target == Some("watchos");
+    let mut cx = crate::cx::CompileCx::empty();
+    // `app.contract` is the main app; platform-conditioned `by platform` imports do not target
+    // `watchos`, whose entry is `watch.contract`.
+    cx.page_target = (!watch_target).then(|| target.map(str::to_owned)).flatten();
+    let (file, mut sources) =
+        crate::sources::load_in(&mut cx, &path, &src, &app_root).map_err(format_errs)?;
+    let mut contract_files = sources.paths().to_vec();
+    let call_records = file
+        .modules
+        .iter()
+        .flat_map(crate::modules::records)
+        .map(|shape| shape.name)
+        .collect();
+    let string_enums = file
+        .names
+        .vnext()
+        .map(|v| {
+            v.enum_vocabs
+                .iter()
+                .map(|(name, vocab)| exact_library_build::StringEnumDecl {
+                    name: name.clone(),
+                    values: vocab.values.clone(),
+                    default: vocab.default.clone(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let tagged_enums = file
+        .enums
+        .iter()
+        .map(|decl| exact_library_build::TaggedEnumDecl {
+            name: decl.name.clone(),
+            variants: decl
+                .variants
+                .iter()
+                .map(|v| exact_library_build::TaggedVariantDecl {
+                    name: v.name.clone(),
+                    fields: v.fields.iter().map(|f| f.name.clone()).collect(),
+                })
+                .collect(),
+        })
+        .collect();
+    let manifest = sources.manifest.clone();
+    let mut whole_sources = sources.clone();
+    whole_sources.selected = None;
+    whole_sources.allow_web_options = true;
+    let has_selection = sources.selected.is_some();
+    let (mut whole, mut host) = if watch_target {
+        let whole = crate::compile_loaded(
+            &path,
+            &app_root,
+            file.clone(),
+            whole_sources.clone(),
+            contract_lower::CaptureSites::None,
+            false,
+            contract_lower::Profile::Web,
+            None,
+        )
+        .map_err(format_errs)?
+        .0;
+        let host = match host_plan {
+            Some(plan) => Some(plan.clone()),
+            None => match manifest.as_ref().and_then(|m| m.watch().ok().flatten()) {
+                Some(entry) => Some(crate::watch::compile_watch(app, &entry).map_err(format_errs)?),
+                None => None,
+            },
+        };
+        (whole, host)
+    } else if !has_selection {
+        let whole = match host_plan {
+            Some(plan) => plan.clone(),
+            None => {
+                crate::compile_loaded(
+                    &path,
+                    &app_root,
+                    file.clone(),
+                    whole_sources.clone(),
+                    contract_lower::CaptureSites::None,
+                    false,
+                    contract_lower::Profile::Web,
+                    None,
+                )
+                .map_err(format_errs)?
+                .0
+            }
+        };
+        (whole, None)
+    } else {
+        let whole = crate::compile_loaded(
+            &path,
+            &app_root,
+            file.clone(),
+            whole_sources.clone(),
+            contract_lower::CaptureSites::None,
+            false,
+            contract_lower::Profile::Web,
+            None,
+        )
+        .map_err(format_errs)?
+        .0;
+        let host = match host_plan {
+            Some(plan) => plan.clone(),
+            None => {
+                sources.allow_web_options = target == Some("web");
+                crate::lowered::compile_loaded_for_target(
+                    &path,
+                    &app_root,
+                    file.clone(),
+                    sources,
+                    target,
+                )
+                .map_err(format_errs)?
+            }
+        };
+        (whole, Some(host))
+    };
+
+    if let Some(manifest) = manifest.as_ref() {
+        // Include any watch-only sources and types in `whole` so `app.rs` compiles one type set
+        // across phone, watch, desktop and web.
+        if let Ok(Some(watch_entry)) = manifest.watch() {
+            let watch_path = app.join(&watch_entry.source);
+            if watch_path.is_file() && !contract_files.contains(&watch_path) {
+                contract_files.push(watch_path);
+            }
+            if watch_target {
+                if let Some(wp) = host.as_ref() {
+                    whole = crate::snapshot::merge_app_sources(whole, wp, None, true)?;
+                }
+            } else if let Ok(wp) = crate::watch::compile_watch(app, &watch_entry) {
+                whole = crate::snapshot::merge_app_sources(whole, &wp, None, true)?;
+            }
         }
-        TypeKind::Record => {
-            let name = plan.str(row.name);
-            let rust = type_name(name);
-            if let Some(previous) = out.get(&rust) {
-                let previous = plan.str(plan.types[previous.0 as usize].name);
-                return if previous == name {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "shapes `{previous}` and `{name}` both become Rust `{rust}`"
-                    ))
+        // Include widget refresh sources (keeping `app.contract`'s authored record names when
+        // already declared there) and ensure the host dispatch plan covers its target's widgets.
+        if manifest.json["widgets"].get(0).is_some() {
+            let widgets =
+                crate::snapshot::compile_loaded_widgets(app, &file, &whole_sources, manifest)?;
+            for (widget, entry) in &widgets {
+                let Some(refresh_id) = entry.plan.snapshot_refresh else {
+                    continue;
                 };
+                let refresh_name = entry.plan.str(entry.plan.source(refresh_id).name);
+                let has_source = whole
+                    .sources
+                    .iter()
+                    .any(|s| whole.str(s.name) == refresh_name);
+                if has_source || !crate::snapshot::names_value(&whole, entry) {
+                    whole = crate::snapshot::merge_app_sources(
+                        whole,
+                        &entry.plan,
+                        Some(&[refresh_name]),
+                        false,
+                    )?;
+                }
+                let widget_for_target = match target {
+                    Some("watchos") => !widget.watch_families.is_empty(),
+                    Some("ios") => !widget.families.is_empty(),
+                    Some("macos") => widget.families.iter().any(|f| f.starts_with("system")),
+                    _ => false,
+                };
+                if widget_for_target
+                    && whole
+                        .sources
+                        .iter()
+                        .any(|s| whole.str(s.name) == refresh_name)
+                {
+                    if let Some(host_plan) = host.take() {
+                        host = Some(crate::snapshot::merge_app_sources(
+                            host_plan,
+                            &whole,
+                            Some(&[refresh_name]),
+                            false,
+                        )?);
+                    }
+                }
             }
-            out.insert(rust, ty);
-            for f in row.fields.iter().map(|id| &plan.fields[id.0 as usize]) {
-                reach(plan, f.ty, out)?;
-            }
-            Ok(())
         }
-        _ => Ok(()),
     }
+
+    Ok(exact_library_build::ContractPlans {
+        whole,
+        host,
+        string_enums,
+        tagged_enums,
+        call_records,
+        contract_files,
+    })
 }
 
-fn rust_type(plan: &Plan, i: TypesId) -> Result<String, String> {
-    let row = plan
-        .types
-        .get(i.0 as usize)
-        .ok_or_else(|| format!("type {} out of range", i.0))?;
-    let elem = || {
-        row.elem
-            .ok_or_else(|| format!("type {} has no element", i.0))
-    };
-    Ok(match row.kind {
-        TypeKind::Number => "::core::primitive::f64".into(),
-        TypeKind::Bool => "::core::primitive::bool".into(),
-        TypeKind::String => "::std::string::String".into(),
-        TypeKind::Unit => "()".into(),
-        TypeKind::Option => format!("::core::option::Option<{}>", rust_type(plan, elem()?)?),
-        TypeKind::List => format!("::std::vec::Vec<{}>", rust_type(plan, elem()?)?),
-        TypeKind::Record => {
-            let name = plan.str(row.name);
-            if name.is_empty() {
-                return Err(format!("type {} is a record with no shape name", i.0));
-            }
-            type_name(name)
+#[cfg(test)]
+mod app_code_plans_tests {
+    use super::app_code_plans;
+    use std::fs;
+    use std::path::PathBuf;
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
         }
-    })
+    }
+
+    #[test]
+    fn merges_watch_and_widget_refresh_sources_preserving_authored_record_names() {
+        let dir = TempDir(std::env::temp_dir().join(format!(
+            "exact-contract-app-code-plans-{}",
+            std::process::id()
+        )));
+        let _ = fs::remove_dir_all(&dir.0);
+        fs::create_dir_all(&dir.0).unwrap();
+        let app = dir.0.as_path();
+        fs::write(
+            app.join("app.json"),
+            r#"{
+                "app": {"id": "org.example.cal", "name": "Cal"},
+                "watch": {"component": "WatchCal", "source": "watch.contract"},
+                "widgets": [
+                    {
+                        "kind": "next-trains",
+                        "title": "Next Trains",
+                        "families": ["systemSmall"],
+                        "watchFamilies": ["accessoryRectangular"],
+                        "component": "NextTrains",
+                        "props": "NextTrainsProps",
+                        "refresh": "nextTrains",
+                        "preview": {"station": "MV"}
+                    },
+                    {
+                        "kind": "standalone",
+                        "title": "Standalone",
+                        "families": ["systemSmall"],
+                        "component": "NextTrains",
+                        "props": "NextTrainsProps",
+                        "refresh": "onlyWidget",
+                        "preview": {"station": "MV"}
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            app.join("deck.contract"),
+            "component Deck:\n  view:\n    text \"web\"\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("deck.ios.contract"),
+            "component Deck:\n  view:\n    text \"ios\"\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("app.contract"),
+            r#"use Deck from "./deck.contract" by platform
+type NextTrainsProps = { station: string }
+type NextTrainsEntry = { date: number, props: NextTrainsProps }
+component App:
+  resource timeline = nextTrains(0) as shape NextTrainsEntry[]
+  view:
+    column:
+      Deck()
+      text `${timeline.length}`
+component NextTrains(station: string):
+  view:
+    text station
+"#,
+        )
+        .unwrap();
+        fs::write(
+            app.join("watch.contract"),
+            r#"type WatchRow = { label: string }
+component WatchCal:
+  resource row = watchOnly() as shape WatchRow
+  view:
+    text row.label
+"#,
+        )
+        .unwrap();
+
+        let watch = app_code_plans(app, None, Some("watchos")).unwrap();
+        assert!(watch
+            .contract_files
+            .iter()
+            .any(|p| p.ends_with("watch.contract")));
+        let whole_sources: Vec<_> = watch
+            .whole
+            .sources
+            .iter()
+            .map(|s| watch.whole.str(s.name))
+            .collect();
+        assert!(whole_sources.contains(&"nextTrains"), "{whole_sources:?}");
+        assert!(whole_sources.contains(&"watchOnly"), "{whole_sources:?}");
+        assert!(whole_sources.contains(&"onlyWidget"), "{whole_sources:?}");
+        let whole_types: Vec<_> = watch
+            .whole
+            .types
+            .iter()
+            .map(|t| watch.whole.str(t.name))
+            .collect();
+        assert!(whole_types.contains(&"NextTrainsEntry"), "{whole_types:?}");
+        assert!(whole_types.contains(&"WatchRow"), "{whole_types:?}");
+
+        let host = watch.host.as_ref().expect("watchos host plan");
+        let host_sources: Vec<_> = host.sources.iter().map(|s| host.str(s.name)).collect();
+        assert!(host_sources.contains(&"watchOnly"), "{host_sources:?}");
+        assert!(host_sources.contains(&"nextTrains"), "{host_sources:?}");
+        assert!(
+            !host_sources.contains(&"onlyWidget"),
+            "iOS-only widget refresh should not enter watchos dispatch: {host_sources:?}"
+        );
+
+        let ios = app_code_plans(app, None, Some("ios")).unwrap();
+        let ios_host = ios.host.as_ref().unwrap_or(&ios.whole);
+        let ios_sources: Vec<_> = ios_host
+            .sources
+            .iter()
+            .map(|s| ios_host.str(s.name))
+            .collect();
+        assert!(ios_sources.contains(&"nextTrains"), "{ios_sources:?}");
+        assert!(ios_sources.contains(&"onlyWidget"), "{ios_sources:?}");
+    }
 }

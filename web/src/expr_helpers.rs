@@ -70,6 +70,7 @@ macro_rules! helpers {
 
 helpers! {
     Equal => "const equal=(a,b)=>a===b||(Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>equal(v,b[i])));",
+    DeriveWork => "const $wd=(i,d=$work.derives)=>d[i]=(d[i]||0)+1;",
     CountScalars => "const $scalars=s=>{let n=0;for(const c of s)n++;return n};",
     // Unicode's grapheme boundaries are the same in every locale.
     Clusters => "const $clusters=new Intl.Segmenter('en');",
@@ -127,13 +128,17 @@ helpers! {
     ),
     Range => range_source(false, false),
     RangeLimit => range_source(false, true),
+    // Short lists and infrequent probes cost less to scan than to hash.
+    Membership => concat!(
+        "function $membership(a){let n=0,s;",
+        "return x=>a.length<64||n++<16?a.includes(x):(s??=new Set(a)).has(x)}"
+    ),
     // A development page stops where the native hosts stop. It counts each outermost
     // list call with what its callback does, so it never stops at work that they accept.
     ListSteps => include_str!("list-steps.js"),
-    // Maps or filters a list in an action that counts its steps. `s` is the action's `$step`.
-    ActionEach => "function $ae(s,a,f,g){const r=[];for(let i=0;i<a.length;i++){s(1);const v=g(a[i],i);if(f&&!v)continue;r.push(f?a[i]:v)}return r}",
     // A component call appends its step to the parent's key, a JSON array. The first step has no comma.
     UseKey => "function $uk(k,u){return(k?.length>2?k.slice(0,-1)+',':'[')+'[\"u\",'+u+']]'}",
+    RecordUpdate => "function $ru(b,n,...p){const r=b.slice(0,n);for(let i=0;i<p.length;i+=2)r[p[i]]=p[i+1];return r}",
     // Each takes the counter of its turn, charges the steps of one list call and answers as the call does.
     CountedRange => "function $cr(s,a){if(Number.isInteger(a)&&a>=0)s(a);return $range(a)}",
     CountedJoin => "function $cj(s,a,b,l){s(a.length);return $checkedJoin(a,b,l)}",
@@ -154,6 +159,12 @@ helpers! {
     CountedIndexOf => concat!(
         "function $cx(s,a,b){if(typeof a==='string')return a.indexOf(b);",
         "for(let i=0;i<a.length;i++){s(1);if(a[i]===b)return i}return -1}"
+    ),
+    ListBudget => "function $budget(left){return n=>{if((left-=n)<0)throw Error('IterationLimit')}}",
+    ListMap => concat!(
+        "function $map(step,items,filter,fn){const kept=[];",
+        "for(let i=0;i<items.length;i++){step(1);const v=fn(items[i],i);",
+        "if(!filter||v)kept.push(filter?items[i]:v)}return kept}"
     ),
     // Adding a day to a positive remainder can round a fractional offset up to the next minute.
     Time => "const $time=(t,o,s)=>{const w=Math.trunc(t)+o*6e4;if(!(Math.abs(o)<=1080&&w>=-621355968e5&&w<=253402300799999))return'';const m=(w%864e5+(w<0?864e5:0))%864e5/6e4|0,h=m/60|0,d=h%12||12;return(s=='2-digit'&&d<10?'0':'')+d+':'+String(m%60).padStart(2,'0')+(h<12?' AM':' PM')};",
@@ -268,6 +279,7 @@ helpers! {
     ),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
+    ResourceField => "function $rf(i,j){return resources[i].value?.[j]}",
 }
 
 impl Helper {
@@ -277,6 +289,10 @@ impl Helper {
             Trig | High | ExpKernel | Cbrt | Atan2 | Exp | Log | Pow => {
                 crate::events::compact_script(self.source()).into()
             }
+            StringExtent => self
+                .source()
+                .replace("MAX_STRING", &exact_plan::strings::MAX_STRING.to_string())
+                .into(),
             _ => self.source().into(),
         }
     }
@@ -416,6 +432,7 @@ pub(crate) fn call_form(
 pub(crate) struct Helpers {
     bits: u128,
     mapped: bool,
+    uncounted: bool,
 }
 
 impl Helpers {
@@ -458,6 +475,11 @@ impl Helpers {
         self.with(Helper::Range)
     }
 
+    pub(crate) fn with_uncounted_steps(mut self) -> Self {
+        self.uncounted = true;
+        self.with(Helper::ListSteps)
+    }
+
     pub(crate) fn has(self, helper: Helper) -> bool {
         self.bits & (1 << helper as u32) != 0
     }
@@ -466,6 +488,7 @@ impl Helpers {
         Self {
             bits: self.bits | other.bits,
             mapped: self.mapped || other.mapped,
+            uncounted: self.uncounted || other.uncounted,
         }
     }
 
@@ -523,6 +546,11 @@ impl Helpers {
                     definitions.push_str(range_source(self.mapped, limited));
                 }
                 RangeLimit => (),
+                ListSteps => definitions.push_str(&crate::control_emission::select_template(
+                    helper.source(),
+                    "uncounted",
+                    self.uncounted,
+                )),
                 EscapeHtml => definitions.push_str(&format!(
                     "const $htmlLimit={};{}",
                     exact_plan::strings::MAX_STRING,
@@ -541,7 +569,7 @@ impl Helpers {
 
 fn concat_limit() -> &'static str {
     concat!(
-        "const $fits=(a,b,limit)=>{const length=a.length+b.length;",
+        "const $fits=(a,b,limit=MAX_STRING)=>{const length=a.length+b.length;",
         "if(length*3<=limit)return true;if(length>limit)return false;",
         "let bytes=0;for(const s of [a,b])for(const c of s){const n=c.codePointAt(0);",
         "bytes+=n<128?1:n<2048?2:n<65536?3:4;if(bytes>limit)return false}return true};",
@@ -549,12 +577,9 @@ fn concat_limit() -> &'static str {
 }
 
 pub(crate) fn concat_fits(left: &str, right: &str) -> String {
-    format!("$fits({left},{right},{})", exact_plan::strings::MAX_STRING)
+    format!("$fits({left},{right})")
 }
 
 pub(crate) fn checked_concat(left: &str, right: &str) -> String {
-    format!(
-        "$concat({left},{right},{})",
-        exact_plan::strings::MAX_STRING
-    )
+    format!("$concat({left},{right})")
 }

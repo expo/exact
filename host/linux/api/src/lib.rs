@@ -3,10 +3,12 @@
 pub mod account;
 #[cfg(feature = "activities")]
 pub mod activity;
+#[cfg(feature = "app-code")]
+pub mod app_code;
 mod artwork;
 #[cfg(feature = "facts")]
 pub mod delivery;
-#[cfg(feature = "script")]
+#[cfg(feature = "documents")]
 pub mod documents;
 mod format;
 mod frames;
@@ -16,6 +18,7 @@ mod images;
 mod local;
 mod metadata;
 mod motion;
+pub use motion::unplayed;
 #[cfg(feature = "bundled-page")]
 pub mod page;
 #[cfg(feature = "photos")]
@@ -39,6 +42,7 @@ pub mod regions;
 pub mod script;
 #[cfg(feature = "transfers")]
 mod transfers;
+pub mod videos;
 pub mod workspace;
 mod world;
 pub use world::{Descriptor, World};
@@ -57,13 +61,14 @@ pub use images::pasted;
 pub use images::{copied_png, copied_raster};
 pub use images::{
     large_jpeg, open_window, origin as http_origin, own_dimensions, own_file, own_raster,
-    own_still, packaged_sources, png, png_pixels, raster, sources as image_sources, still,
-    still_size, svg, Images, Raster, Still, SOURCE_PICTURE, STILL_BYTES,
+    own_still, packaged_sources, plain_size, png, png_pixels, raster, sources as image_sources,
+    stand_in, still, still_size, svg, Images, Raster, Still, SOURCE_PICTURE, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 pub use remote::{
-    asks_by_post, invalid_socket_url, loopback_client, names_client, picture_headers, read_url,
-    request_headers, socket_url, web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
+    asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, reads_with_headers,
+    request_headers, socket_url, transport, web_link, Transport, HEADERS_REPAIR,
+    LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
 use serde::{Deserialize, Serialize};
@@ -84,6 +89,9 @@ pub struct App {
     pub world: Option<World>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surfaces: Option<surfaces::Surfaces>,
+    #[cfg(feature = "app-code")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_code: Option<app_code::AppCode>,
     /// A line for each stream that `event_streams` declares. It starts with the resource. The build
     /// replaces it with the row that the engine reads (LLP 1016.000 D11).
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -124,7 +132,7 @@ pub enum Payload {
     Queries(live::Receipt),
     #[cfg(feature = "script")]
     Script(Vec<u8>),
-    #[cfg(feature = "script")]
+    #[cfg(feature = "documents")]
     Documents(Box<documents::Binding>, Vec<u8>),
     #[cfg(feature = "script")]
     DeviceScript(Vec<u8>, Vec<u8>),
@@ -155,6 +163,9 @@ pub enum Provider {
     Queries,
     #[cfg(feature = "query-clock")]
     TimedQueries,
+    /// Rust queries in the windows of `Commands`, with the clock.
+    #[cfg(feature = "query-clock")]
+    QueryCommands,
     #[cfg(feature = "account")]
     Account,
     #[cfg(all(feature = "account", feature = "script"))]
@@ -166,7 +177,15 @@ pub enum Provider {
     /// As `Script`, for an app.ts that sends requests.
     #[cfg(feature = "script")]
     ScriptHttp,
-    #[cfg(feature = "script")]
+    #[cfg(feature = "app-code")]
+    AppCode,
+    #[cfg(feature = "app-code")]
+    AppCodeHttp,
+    #[cfg(all(feature = "script", feature = "app-code"))]
+    ScriptAppCode,
+    #[cfg(all(feature = "script", feature = "app-code"))]
+    ScriptAppCodeHttp,
+    #[cfg(feature = "documents")]
     Documents,
     Regions,
     Plain,
@@ -200,28 +219,41 @@ pub use window::{
     before_unload, desktop_links, keydown, opens_browser, reads_page, status_item, window_links,
     without_browser,
 };
-use window::{command_control, interactions, Interactions};
+use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
-    unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, READER, READER_REPAIR, TRAY,
-    TRAY_REPAIR, VIDEO_REFUSAL,
+    sidebar, unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
+    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
+    READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
+
+/// The folder for an installed app or development session below the Exact data root.
+pub fn app_dir(root: &Path, id: &str, dev: bool) -> std::path::PathBuf {
+    root.join(if dev { "dev" } else { "apps" }).join(id)
+}
 
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, Refusals> {
     describe_inner(root, plan, dev, None)
 }
 
-fn manifest(root: &Path) -> Result<serde_json::Value, String> {
+/// The app's `app.json`, or null without one. The command line, which links the compiler, reads the
+/// chosen variant.
+pub fn manifest(root: &Path) -> Result<serde_json::Value, String> {
     let path = root.join("app.json");
     let json = match fs::read(&path) {
         Ok(raw) => serde_json::from_slice::<serde_json::Value>(&raw)
             .map_err(|e| format!("app.json: {e}"))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
         Err(e) => return Err(format!("app.json: {e}")),
+    };
+    #[cfg(feature = "activity-compiler")]
+    let json = {
+        let mut json = json;
+        contract::apply_variant(&mut json)?;
+        json
     };
     Ok(json)
 }
@@ -232,19 +264,46 @@ fn describe_inner(
     dev: bool,
     payload: Option<Payload>,
 ) -> Result<App, Refusals> {
+    #[cfg(feature = "app-code")]
+    return describe_with_app_code(root, plan, dev, payload, None);
+    #[cfg(not(feature = "app-code"))]
+    describe_build(root, plan, dev, payload)
+}
+
+#[cfg(feature = "app-code")]
+fn describe_with_app_code(
+    root: &Path,
+    plan: &Plan,
+    dev: bool,
+    payload: Option<Payload>,
+    app_code: Option<app_code::AppCode>,
+) -> Result<App, Refusals> {
+    describe_build(root, plan, dev, payload, app_code)
+}
+
+fn describe_build(
+    root: &Path,
+    plan: &Plan,
+    dev: bool,
+    payload: Option<Payload>,
+    #[cfg(feature = "app-code")] app_code: Option<app_code::AppCode>,
+) -> Result<App, Refusals> {
     let mut documents = std::collections::BTreeMap::new();
     if iframe(plan) && !metadata::has_page(payload.as_ref()) {
         documents = frames::documents(plan, root)?;
     }
     let json = manifest(root)?;
-    #[cfg(feature = "script")]
+    #[cfg(feature = "documents")]
     {
         let expected = match &payload {
             Some(Payload::Documents(binding, _)) => Some(binding.as_ref()),
             _ => None,
         };
         if documents::declared(root, plan, &json)?.as_ref() != expected {
-            return Err("Use the Linux document presenter for host.linux.store with app.ts".into());
+            return Err(
+                "Use the Linux document presenter for host.linux.store with app code or app.ts"
+                    .into(),
+            );
         }
     }
     let app = json.get("app").unwrap_or(&json);
@@ -279,6 +338,8 @@ fn describe_inner(
     let mut app = App {
         world: world::binding(&json)?,
         surfaces: surfaces::Surfaces::declared(&json, plan),
+        #[cfg(feature = "app-code")]
+        app_code,
         streams: streams::names(&json, plan),
         drag_reads: String::new(),
         regions: regions::request(&json)?,
@@ -305,6 +366,7 @@ fn describe_inner(
         profile.validate(&app, plan)?;
     }
     admit::<true, true>(&mut app, plan)?;
+    videos::held(root, plan)?;
     Ok(app)
 }
 
@@ -340,15 +402,28 @@ pub enum Gesture {
 }
 
 mod refusal;
-use refusal::{
-    desktop_cursor, plain_border, BORDER_REPAIR, CURSOR_REPAIR, SPLIT_PANE_REPAIR, SPLIT_REPAIR,
-};
-pub use refusal::{Refusal, Refusals};
+use refusal::{desktop_cursor, plain_border, BORDER_REPAIR, CURSOR_REPAIR};
+pub use refusal::{navigation_split, Refusal, Refusals};
 
 mod gestures;
 use gestures::gesture_kind;
 use gestures::sheet_transitions;
 pub use gestures::*;
+
+/// A window without commands has already refused an app with `decorations`.
+#[cfg(feature = "commands")]
+fn decorations(p: &Plan) -> Result<(), Refusals> {
+    use exact_core_plan::AdmissionHost::Gtk;
+    if !exact_core_plan::field_decorations(p) {
+        return Ok(());
+    }
+    let mut refusals = Refusals::default();
+    for (i, n) in p.nodes.iter().enumerate() {
+        let site = AdmissionSite::Node(exact_plan::NodesId(i as u32));
+        refusals.check(site, exact_core_link::check_node_decorations(p, &n, Gtk));
+    }
+    refusals.finish()
+}
 
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
     presenter::check_geometry(p)?;
@@ -423,10 +498,14 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         collection_commands,
         other_commands,
     } = interactions(p, drawing);
+    #[cfg(feature = "query-clock")]
+    if cfg!(not(feature = "query-motion")) && motion && presenter.query_window() {
+        return Err(live::MOTION_REPAIR.into());
+    }
     if MOTION {
         motion::owned(app, p, presenter, drags)?;
     }
-    if motion && (!MOTION || !matches!(presenter, Provider::Motion | Provider::MotionWindow(_))) {
+    if motion && (!MOTION || !presenter.supports_motion()) {
         return Err("wrong Linux host or launch mode".into());
     }
     if !DATA
@@ -481,8 +560,19 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "wall-clock")]
             _ if presenter == Provider::TimedCommands => {}
+            #[cfg(feature = "query-clock")]
+            _ if presenter == Provider::QueryCommands => {}
             #[cfg(feature = "script")]
-            Provider::Script | Provider::Documents => {}
+            Provider::Script => {}
+            #[cfg(feature = "documents")]
+            Provider::Documents => {}
+            #[cfg(feature = "app-code")]
+            Provider::AppCode => {}
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Provider::ScriptAppCode => {}
+            _ if exact_core_plan::field_decorations(p) => {
+                return Err(presenter::DECORATIONS_REFUSAL.into())
+            }
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
         }
         if let Some(workspace) = &app.workspace {
@@ -491,7 +581,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     if let Some(world) = app.world {
         if keydown(p) {
-            return Err(presenter::KEYDOWN_REFUSAL.into());
+            return Err(presenter::GAME_KEYS_REFUSAL.into());
         }
         if exact_core_plan::host_facts::reads_frames(p) {
             return Err(
@@ -506,8 +596,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             || app.images.remote()
             || images.keys().any(|key| !key.starts_with("symbol:"))
             || !app.vectors.is_empty()
-            || p.sources.len() != 1
-            || p.str(p.sources[0].name) != "exactSurface"
+            || p.sources.is_empty()
+            || p.sources
+                .iter()
+                .any(|s| !["exactSurface", exact_plan::PERMISSION_SEND].contains(&p.str(s.name)))
             || !p.fetches.is_empty()
         {
             return Err("a Linux game needs a self-contained Contract HUD".into());
@@ -519,8 +611,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let linked = presenter == Provider::Providers;
     #[cfg(not(feature = "providers"))]
     let linked = false;
+    let shows_remote = linked || presenter.query_window();
     if app.payload.is_some()
-        && (app.id != p.app_id || app.binding.is_some() || (!linked && app.images.remote()))
+        && (app.id != p.app_id || app.binding.is_some() || (!shows_remote && app.images.remote()))
     {
         return Err(
             "Linux bundled providers require the declared app identity and no other provider"
@@ -548,8 +641,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     };
     let missing = links.admit(p)?.missing;
     if !missing.is_empty() {
-        return Err(unsupported(p, &missing).into());
+        return Err(unsupported(&missing).into());
     }
+    #[cfg(feature = "commands")]
+    decorations(p)?;
+    videos::admit(app, p)?;
     #[cfg(feature = "transfers")]
     if presenter.transfers() {
         transfers::validate(p)?;
@@ -714,6 +810,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if has(PropId::NavigationKey) && !has(PropId::NavigationBack) {
             panes.extend(n.bindings.iter().map(|id| id.0));
         }
+        if exact_core_plan::lists::follows_unwindowed_end(p, exact_plan::NodesId(site as u32)) {
+            return Err("Linux follows the end of a virtualized list only. Put the rows in a `list virtualized=true`, or remove `scrollFollowEnd` from the Linux entry.".into());
+        }
         for id in n.bindings.iter() {
             let prop = p.binding(id);
             if prop.kind != BindingKind::Prop {
@@ -798,7 +897,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             };
             checked_bindings.extend(n.bindings.iter().filter(list).map(|id| id.0));
         }
-        let ignored = |id: &exact_plan::BindingsId| surfaces::ignores(app, kind, &p.binding(*id));
+        let ignored = |id: &exact_plan::BindingsId| {
+            let b = p.binding(*id);
+            surfaces::ignores(app, kind, &b)
+                || videos::takes(p, &n, &b)
+                || exact_core_plan::presentation::optional_sidebar(p, &n, &b)
+        };
         checked_bindings.extend(n.bindings.iter().filter(ignored).map(|id| id.0));
         if kind == NodeType::Control
             && !control
@@ -855,7 +959,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 && kind == NodeType::Canvas)
         {
             if kind == NodeType::Video && !exact_core_plan::native_tables::is_audio(p, &n) {
-                return Err(VIDEO_REFUSAL.into());
+                return Ok(());
             }
             return Err(format!("Linux alpha does not support {}", kind.name()));
         }
@@ -916,7 +1020,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 }
                 let gesture = gestured.contains(&(index as u32));
                 if gesture && matches!(style, Translate | TranslatePercent | TranslateZ)
-                    || MOTION && !gesture && motion::moves(style)
+                    || MOTION && (!gesture || style == Visibility) && motion::moves(style)
                     || MOTION && motion::names_drag(style)
                 {
                     return Ok(());
@@ -1084,9 +1188,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 {
                     return Ok(());
                 }
-                if exact_core_plan::presentation::optional_sidebar(p, &b) {
-                    return Ok(());
-                }
                 if prop == BackgroundMaterial {
                     if exact_core_plan::binding_closed_values(p, &b, |v| {
                         matches!(v.as_str(), Some("glass" | "glass-clear" | "none")).then_some(())
@@ -1115,15 +1216,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     return Ok(());
                 }
                 if prop == NavigationSplit {
-                    let value = exact_core_plan::literal_value(p, &b);
-                    let word = value.as_ref().and_then(|v| v.as_str());
-                    return match (p.route_splits.is_empty(), word) {
-                        // Without a split route there is one pane, which `none` asks for.
-                        (true, Some("none")) | (false, Some("placeholder")) => Ok(()),
-                        (false, _) if panes.contains(&(index as u32)) => Ok(()),
-                        (true, _) => Err(SPLIT_REPAIR.into()),
-                        (false, _) => Err(SPLIT_PANE_REPAIR.into()),
-                    };
+                    return navigation_split(p, &b, panes.contains(&(index as u32)))
+                        .map_err(Into::into);
                 }
                 if linked && matches!(prop, NativeViewModuleName | NativeViewProps) {
                     return Ok(());
@@ -1168,6 +1262,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ContextPopover
                         | AccessibilityHasPopup
                         | AccessibilityDescribedBy
+                        | AccessibilityActions
                         | AccessibilityDetails
                         | Interestfor
                         | AccessibilityHeadingLevel
@@ -1207,6 +1302,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | AccessibilityBusy
                         | AccessibilityControls
                         | AccessibilityElementsHidden
+                        | AccessibilityOrientation
                         | Command
                         | Commandfor
                         | Closedby
@@ -1221,6 +1317,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Autocapitalize
                         | Autocomplete
                         | Maxlength
+                        | Decorations
+                        | DecorationStyles
                         | InputMode
                         | EnterKeyHint
                         | HidesNavigationBar
@@ -1230,7 +1328,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | KeyboardDismissMode
                         | ScrollDocument
                         | EstimatedItemHeight
+                        | EstimatedItemWidth
+                        | ScrollStart
+                        | ScrollFollowEnd
                         | Virtualized
+                        | KeepMounted
                         | ListRows
                         | ListItemKey
                         | ReachMargin
@@ -1297,6 +1399,17 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         {
             return Err("use only local controls in an activity app".into());
         }
+        #[cfg(feature = "app-code")]
+        if let Some(code) = &app.app_code {
+            if let Some(missing) = exact_core_plan::app_source_names(p)
+                .find(|name| !code.sources.iter().any(|s| s == name))
+            {
+                return Err(format!(
+                    "Linux compiled app code package does not list declared source `{missing}`"
+                )
+                .into());
+            }
+        }
         return Ok(());
     }
     #[cfg(feature = "signed-live")]
@@ -1323,6 +1436,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     if !DATA {
         return Ok(());
+    }
+    #[cfg(feature = "app-code")]
+    if app.app_code.is_some() {
+        return Ok(app_code::validate(app, p)?);
     }
     #[cfg(feature = "script")]
     match &app.payload {

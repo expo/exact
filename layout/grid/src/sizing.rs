@@ -873,7 +873,7 @@ impl AxisSizing {
                     .table
                     .as_mut()
                     .unwrap()
-                    .step(&self.fit, &mut self.tracks)
+                    .step(&mut self.fit, &mut self.tracks)
                 {
                     self.index = 0;
                     self.phase = Phase::Fit;
@@ -1047,6 +1047,20 @@ impl TrackFit {
             fraction: Fraction::new(0, ONE_FR),
             ..Default::default()
         }
+    }
+
+    /// Replaces the height that the container of a table gives it.
+    pub fn set_height(&mut self, height: LayoutUnit) {
+        self.basis = self.basis.map(|_| height);
+        (self.min, self.max) = (height, height);
+    }
+
+    /// Leaves what the tracks do not fill free below them. The container's own height comes on
+    /// top of `extent`, the height of its captions (CSS Tables 3 §3.2).
+    pub fn keep_below(&mut self, extent: LayoutUnit) {
+        self.align = ContentAlign::Start;
+        self.basis = self.basis.map(|basis| basis + extent);
+        (self.min, self.max) = (self.min + extent, self.max + extent);
     }
 
     fn gap_sum(&self) -> i64 {

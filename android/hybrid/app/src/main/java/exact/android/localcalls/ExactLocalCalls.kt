@@ -33,7 +33,12 @@ private fun failure(error: Throwable?) = when {
 
 /** Implemented by the generated, isolated Kotlin library. */
 interface ExactOperationEntry {
-    fun authorization(name: String, url: String): String? = null
+    interface Bearer {
+        fun value(): String?
+        fun refresh(done: (signedOut: Boolean) -> Unit)
+    }
+
+    fun authorization(name: String, url: String): Bearer? = null
 
     /** A null entry runs on the worker and has no presenter. */
     fun presentation(packageId: String, operation: String): Set<String>?
@@ -85,6 +90,8 @@ internal class LocalCalls(context: Activity) {
     private var published: CommandTargets = emptyMap()
     private val deferred = ArrayList<(CommandTargets?) -> Unit>()
 
+    fun notifySignedOut(handle: Long, now: Long) = signedOut(handle, now)
+    private external fun signedOut(handle: Long, now: Long): Boolean
     private external fun take(handle: Long): ByteArray?
     private external fun complete(handle: Long, id: Long, reply: ByteArray?, failure: Int, now: Long): Boolean
 
@@ -324,6 +331,7 @@ internal class LocalCalls(context: Activity) {
                             // An answer can already wait here when its screen goes.
                             val gone = lease.orphaned && lease.orphan != null
                             val error = if (gone) null else result.exceptionOrNull()
+                            if (error is ExactTargetGone) android.util.Log.w("Exact", "$op: ${error.message}")
                             val answer = when {
                                 gone -> ByteArray(0)
                                 error is ExactCallFailure -> "${error.code} ${error.reason}".encodeToByteArray()

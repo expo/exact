@@ -1454,3 +1454,29 @@ published('a password field shows its text and keeps its value and selection',
     await field.press('Enter');
     await page.getByText('Signed in').waitFor();
   });
+
+published('each call of a component draws its own shapes and redraws them alone', 'shared-drawing', `component App:
+  view:
+    column:
+      Dial(name="First", size=4)
+      Dial(name="Second", size=8)
+component Dial(name: string, size: number):
+  state n = 0
+  action more:
+    n = n + 1
+  view:
+    row:
+      button name press=more
+      svg width=20 height=20 viewBox="0 0 20 20" aria-hidden=true:
+        circle cx=10 cy=10 r=size + n
+        if n > 0:
+          rect x=0 y=0 width=size height=2
+`, '/', async page => {
+  const shapes = () => page.evaluate(() => [...document.querySelectorAll('svg')].map(drawing =>
+    [...drawing.children].map(shape => [shape.localName, shape.getBoundingClientRect().width])));
+  expect(await shapes()).toEqual([[['circle', 8]], [['circle', 16]]]);
+  await press(page, 'Second');
+  expect(await shapes()).toEqual([[['circle', 8]], [['circle', 18], ['rect', 8]]]);
+  await press(page, 'First');
+  expect(await shapes()).toEqual([[['circle', 10], ['rect', 4]], [['circle', 18], ['rect', 8]]]);
+});

@@ -1,7 +1,9 @@
-//! Read group membership and cell positions from the previous Linux presentation.
+//! Read the members and the cell positions of toolbars and grids from a Linux presentation.
 use super::*;
-use exact_core_engine::recovery::{recovery_order, FocusCell};
+use crate::focus_group::{boundary, radio_button, Place};
+use exact_core_engine::recovery::recovery_order;
 use exact_scene::Role;
+use std::collections::HashSet;
 
 /// A `focus` of the action has priority when its element can take the focus.
 pub(super) fn allowed(
@@ -16,11 +18,32 @@ pub(super) fn allowed(
             .any(|(node, action)| matches!(action, crate::host::Aimed::Focus) && takes(*node))
 }
 
-fn boundary(role: Role) -> bool {
-    matches!(
-        role,
-        Role::Toolbar | Role::Grid | Role::Tablist | Role::Radiogroup | Role::Menu | Role::Dialog
-    )
+/// The toolbars and grids whose own actions hear the keys. The keys of a text field are its own.
+pub(super) fn keyed(
+    scene: &exact_scene::Snapshot,
+    companion: &exact_core_engine::TerminalCompanion,
+) -> HashSet<u32> {
+    let role = |id: u32| {
+        if companion.modal_box(id) {
+            return Role::Dialog;
+        }
+        scene.role(id).unwrap_or(Role::None)
+    };
+    let listens = |id: &u32| {
+        let kind = scene.item(*id).and_then(|item| Kind::of(item.node.kind));
+        kind != Some(Kind::Field)
+    };
+    let heard = companion
+        .nodes
+        .iter()
+        .filter(|(_, meta)| meta.supplies_keys);
+    heard
+        .map(|(&id, _)| id)
+        .filter(listens)
+        .filter_map(|id| {
+            std::iter::successors(Some(id), |&id| scene.parent(id)).find(|&id| boundary(role(id)))
+        })
+        .collect()
 }
 
 pub(super) fn member(kind: Kind) -> bool {
@@ -30,44 +53,30 @@ pub(super) fn member(kind: Kind) -> bool {
     )
 }
 
+pub(super) fn selected(c: &Control) -> bool {
+    use exact_scene::state;
+    let mask = if c.written == Role::Radio {
+        state::CHECKED
+    } else {
+        state::SELECTED
+    };
+    c.state & mask != 0
+}
+
 fn eligible(c: &Control) -> bool {
     c.enabled && !c.hidden && member(c.kind)
 }
 
-#[derive(Clone, Copy, Default)]
-struct Place {
-    row: Option<u32>,
-    cell: Option<(u32, f64, f64)>,
-}
-
-#[derive(Default)]
-struct Group {
-    cells: Vec<FocusCell>,
-    stops: Vec<Target>,
-    last: Option<u32>,
-}
+/// The controls of a toolbar or a grid on this page.
+pub(super) type Group = crate::focus_group::Group<Target>;
 
 impl Group {
-    fn add(&mut self, place: Place, target: Target, grid: bool) {
-        let (row, cell, left, right) = if grid {
-            let (Some(row), Some((cell, left, right))) = (place.row, place.cell) else {
-                return;
-            };
-            (row, cell, left, right)
+    fn accepts(&self, role: Role, kind: Kind) -> bool {
+        if self.radio() {
+            radio_button(role, kind)
         } else {
-            (0, target.node, 0., 0.)
-        };
-        if self.last != Some(cell) {
-            self.cells.push(FocusCell {
-                row,
-                count: 0,
-                left,
-                right,
-            });
-            self.last = Some(cell);
+            member(kind)
         }
-        self.cells.last_mut().unwrap().count += 1;
-        self.stops.push(target);
     }
 
     fn candidates(
@@ -76,7 +85,7 @@ impl Group {
         controls: &[Control],
     ) -> Option<impl Iterator<Item = Target>> {
         let at = self.stops.iter().position(|&t| t == focused)?;
-        let live: std::collections::HashSet<_> = controls
+        let live: HashSet<_> = controls
             .iter()
             .filter(|c| eligible(c))
             .map(|c| c.target)
@@ -90,23 +99,46 @@ impl Group {
     }
 }
 
-impl Place {
-    fn child(mut self, id: u32, role: Role, bounds: impl FnOnce() -> (f64, f64)) -> Self {
-        match role {
-            Role::Row => {
-                self.row = Some(id);
-                self.cell = None;
+/// The mounted elements by widget.
+pub(super) type Mounted<'a> = HashMap<Widget, (Target, &'a Native)>;
+
+pub(super) fn mounted(widgets: &HashMap<Target, Native>) -> Mounted<'_> {
+    let natives = widgets.iter();
+    natives.map(|(&t, n)| (n.widget.clone(), (t, n))).collect()
+}
+
+/// Reads a group from the widgets. The siblings of the last mounted tree keep their order until
+/// the first widget is rebound.
+pub(super) fn read(
+    owner: &Native,
+    nodes: &Mounted<'_>,
+    selected: impl Fn(Target) -> bool,
+    sides: impl Fn(Target, &Widget) -> (f64, f64),
+) -> Group {
+    let mut group = Group::new(owner.written);
+    let mut stack = vec![(owner.widget.clone(), Place::default(), false)];
+    while let Some((widget, mut place, mut hidden)) = stack.pop() {
+        if widget != owner.widget {
+            if let Some(&(target, native)) = nodes.get(&widget) {
+                if boundary(native.written) || !widget.is_sensitive() {
+                    continue;
+                }
+                hidden |= native.hidden();
+                place = place.child(
+                    target.node,
+                    native.written,
+                    (!group.radio() || native.written == Role::Radio) && selected(target),
+                    || sides(target, &widget),
+                );
+                if group.accepts(native.written, native.kind) {
+                    group.add(place, target.node, target, hidden);
+                }
             }
-            Role::Gridcell | Role::Columnheader | Role::Rowheader
-                if self.row.is_some() && self.cell.is_none() =>
-            {
-                let (left, right) = bounds();
-                self.cell = Some((id, left, right));
-            }
-            _ => (),
         }
-        self
+        let children = std::iter::successors(widget.last_child(), WidgetExt::prev_sibling);
+        stack.extend(children.map(|child| (child, place, hidden)));
     }
+    group
 }
 
 pub(super) fn replacements(
@@ -119,74 +151,64 @@ pub(super) fn replacements(
         return None;
     }
     let owner = std::iter::successors(current.parent, |p| old.get(p)?.parent)
-        .find_map(|p| old.get(&p).filter(|n| boundary(n.role)))?;
-    if !matches!(owner.role, Role::Grid | Role::Toolbar)
+        .find_map(|p| old.get(&p).filter(|n| boundary(n.written)))?;
+    if !matches!(owner.written, Role::Grid | Role::Toolbar | Role::Radiogroup)
         || controls.iter().any(|c| c.target == focused && eligible(c))
     {
         return None;
     }
-    // Sibling order in the last mounted tree survives until the first widget is rebound.
-    let nodes: HashMap<_, _> = old
-        .iter()
-        .map(|(&t, n)| (n.widget.clone(), (t, n)))
-        .collect();
-    let mut group = Group::default();
-    let mut stack = vec![(owner.widget.clone(), Place::default())];
-    while let Some((widget, mut place)) = stack.pop() {
-        if widget != owner.widget {
-            if let Some(&(target, native)) = nodes.get(&widget) {
-                if boundary(native.role) || native.hidden() || !widget.is_sensitive() {
-                    continue;
-                }
-                place = place.child(target.node, native.role, || {
-                    widget
-                        .compute_bounds(&owner.widget)
-                        .map_or((f64::NAN, f64::NAN), |b| {
-                            (b.x() as f64, (b.x() + b.width()) as f64)
-                        })
-                });
-                if member(native.kind) {
-                    group.add(place, target, owner.role == Role::Grid);
-                }
-            }
+    let sides = |_, cell: &Widget| {
+        cell.compute_bounds(&owner.widget)
+            .map_or((f64::NAN, f64::NAN), |b| {
+                (b.x() as f64, (b.x() + b.width()) as f64)
+            })
+    };
+    read(owner, &mounted(old), |_| false, sides).candidates(focused, controls)
+}
+
+/// The keyboard group around a control of the direct presenter.
+#[cfg(feature = "wayland-desktop")]
+pub(super) fn owner(controls: &[Control], member_of: Target) -> Option<&Control> {
+    let find = |t: Target| controls.iter().find(|c| c.target == t);
+    let current = find(member_of).filter(|c| member(c.kind))?;
+    std::iter::successors(current.parent, |p| find(*p)?.parent)
+        .find_map(|p| find(p).filter(|c| boundary(c.written)))
+        .filter(|c| match c.written {
+            Role::Radiogroup => radio_button(current.written, current.kind),
+            Role::Grid | Role::Toolbar => true,
+            _ => false,
+        })
+}
+
+#[cfg(feature = "wayland-desktop")]
+pub(super) fn read_direct(controls: &[Control], owner: &Control) -> Group {
+    let mut places = HashMap::from([(owner.target, (Place::default(), 0))]);
+    let mut group = Group::new(owner.written);
+    for c in controls {
+        let Some((parent, origin)) = c.parent.as_ref().and_then(|p| places.get(p)) else {
+            continue;
+        };
+        if boundary(c.written) || !c.enabled {
+            continue;
         }
-        let children = std::iter::successors(widget.last_child(), WidgetExt::prev_sibling);
-        stack.extend(children.map(|child| (child, place)));
+        let x = origin + c.rect.x;
+        let selected = (!group.radio() || c.written == Role::Radio) && selected(c);
+        let place = parent.child(c.target.node, c.written, selected, || {
+            (x as f64, x as f64 + c.rect.w as f64)
+        });
+        if group.accepts(c.written, c.kind) {
+            group.add(place, c.target.node, c.target, c.hidden);
+        }
+        places.insert(c.target, (place, c.content_left(x)));
     }
-    group.candidates(focused, controls)
+    group
 }
 
 #[cfg(feature = "wayland-desktop")]
 pub(super) fn direct(old: &[Control], focused: Target, controls: &[Control]) -> Option<Target> {
-    let by_id: HashMap<_, _> = old.iter().map(|c| (c.target, c)).collect();
-    let current = by_id.get(&focused)?;
-    if !member(current.kind) {
-        return None;
-    }
-    let owner = std::iter::successors(current.parent, |p| by_id.get(p)?.parent)
-        .find_map(|p| by_id.get(&p).filter(|c| boundary(c.role)))?;
-    if !matches!(owner.role, Role::Grid | Role::Toolbar) {
-        return None;
-    }
-    let mut places = HashMap::from([(owner.target, (Place::default(), 0))]);
-    let mut group = Group::default();
-    for c in old {
-        let Some(&(parent, origin)) = c.parent.as_ref().and_then(|p| places.get(p)) else {
-            continue;
-        };
-        if boundary(c.role) || c.hidden || !c.enabled {
-            continue;
-        }
-        let x = origin + c.rect.x;
-        let place = parent.child(c.target.node, c.role, || {
-            (x as f64, x as f64 + c.rect.w as f64)
-        });
-        places.insert(c.target, (place, c.content_left(x)));
-        if member(c.kind) {
-            group.add(place, c.target, owner.role == Role::Grid);
-        }
-    }
-    group.candidates(focused, controls)?.next()
+    let group = read_direct(old, owner(old, focused)?);
+    let next = group.candidates(focused, controls)?.next();
+    next
 }
 
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
@@ -282,6 +304,10 @@ fn group_recovery_on_gtk() {
                 .unwrap()
                 .vadjustment()
         };
+        // GTK scrolls to what gets the focus, in later frames.
+        let passed = Rc::new(Cell::new(false));
+        let far = passed.clone();
+        button("Far").connect_has_focus_notify(move |_| far.set(true));
         for (from, to) in MOVES {
             if from == "File 6" {
                 let axis = scroll(from);
@@ -293,6 +319,7 @@ fn group_recovery_on_gtk() {
             hand.key("space").await;
             hand.focused(to).await;
         }
+        assert!(!passed.get(), "the focus went by way of Far");
         assert_eq!(scroll("Far").value(), 0.);
         hand.0.close();
     });
@@ -306,13 +333,18 @@ fn focus_outside_a_group_on_gtk() {
     let source = r#"routes nav:
   home "/":
     note "/note"
+    other "/other"
 
 component App:
   state swapped = false
+  state left = false
   state unread = false
   action hide:
     unread = true
     nav = push(nav, "/note")
+  action leave:
+    left = true
+    nav = push(nav, "/other")
   action swap:
     swapped = true
     focus("off")
@@ -322,6 +354,9 @@ component App:
       if !swapped:
         button "Swap" press=swap
       button "Off" id="off" disabled=true
+      if !left:
+        button "Leave" press=leave
+      button "Below"
 "#;
     let name = "recovery::focus_outside_a_group_on_gtk";
     in_window(name, contract::compile(source).unwrap(), async {
@@ -338,8 +373,15 @@ component App:
         press("Hide").await;
         hand.shows("Back").await;
         hand.focused("Hide").await;
-        press("Swap").await;
+        // Another page gives the focus to Back. On the same page Tab goes on from the place.
+        press("Leave").await;
         hand.focused("Back").await;
+        press("Swap").await;
+        while labelled(hand.0.upcast_ref(), "Swap").is_some() {
+            glib::timeout_future(std::time::Duration::from_millis(20)).await;
+        }
+        hand.key("Tab").await;
+        hand.focused("Below").await;
         hand.0.close();
     });
 }

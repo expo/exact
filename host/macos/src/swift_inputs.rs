@@ -152,6 +152,14 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (s.surfaces, "apple/surface/swift/SurfaceView.swift"),
+        (
+            s.surfaces && s.surface_editor,
+            "apple/surface/swift/SurfaceDraft.swift",
+        ),
+        (
+            s.surfaces && s.surface_editor,
+            "apple/surface/swift/MouseEditor.swift",
+        ),
         (s.surfaces, "apple/surface/swift/MouseInput.swift"),
         (s.surfaces, "apple/surface/swift/MouseReader.swift"),
         (
@@ -181,8 +189,14 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
             sources.push(ws.join(path));
         }
     }
+    let ibex_http =
+        s.archive_plan.app_http && (s.archive_plan.ibex_carrier || !s.archive_plan.app_code);
+    let library_http = s.archive_plan.app_http && s.archive_plan.app_code;
+    let library_services = s.archive_plan.app_code && s.archive_plan.app_services.any();
     for (enabled, name) in [
-        (s.archive_plan.app_http, "HttpSender"),
+        (ibex_http, "HttpSender"),
+        (library_http, "LibraryHttp"),
+        (library_services, "LibraryServices"),
         (s.archive_plan.app_upload, "HttpUpload"),
         (s.archive_plan.app_download, "HttpDownload"),
     ] {
@@ -304,4 +318,25 @@ fn only_a_poster_links_the_video_image_and_its_overlay() {
             assert_eq!(emit_links(&selected).1.contains("vid.showPoster("), poster);
         }
     }
+}
+
+#[test]
+fn macos_library_services_emits_declared_app_group() {
+    use crate::{build::emit_links, select::select_for_plan, MacosAppConfig};
+
+    let manifest = serde_json::json!({
+        "app": { "id": "com.example.shared", "name": "Shared" },
+        "host": { "macos": { "appGroups": ["TEAM123456.shared"] } }
+    });
+    let mut config = MacosAppConfig::parse_json(&manifest.to_string(), "Shared").unwrap();
+    config.app_code = true;
+    let plan = contract::compile("component App:\n  view:\n    text \"hi\"\n").unwrap();
+    let mut selected = select_for_plan(&plan, &config, true);
+    selected.archive_plan.app_code = true;
+    selected.archive_plan.app_services.files = true;
+    let (_, swift) = emit_links(&selected);
+    assert!(
+        swift.contains(r#"func exactLibraryAppGroupId() -> String? { "TEAM123456.shared" }"#),
+        "expected declared macOS app group in Links.swift:\n{swift}"
+    );
 }

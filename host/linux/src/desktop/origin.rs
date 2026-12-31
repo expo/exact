@@ -270,21 +270,46 @@ pub(super) fn run<const MOTION: bool>(
     let Some(size) = first_size(&channels.events, &mut channels.seen)? else {
         return Ok(());
     };
+    channels.follow_turns(envelope.plan());
     let symbol = font.row;
     let path = directory.join("Origin");
     let mut startup = startup::Startup::new(&channels, size);
-    let Some(mut session) = startup.connect(&app, envelope, path, font, dev)? else {
+    let Some(session) = startup.connect(&app, envelope, path, font, dev)? else {
         return Ok(());
     };
     #[cfg(any(feature = "script", feature = "providers"))]
     let calls = calls
         .map(|open| open(session.engine.0.engine().plan(), channels.input.clone()))
         .transpose()?;
-    let wall = WallPoll::start(wall::read)?;
-    let zero = wall.origin;
-    let timed = startup.open(&mut session.engine.0, &wall)?;
     let size = startup.size;
     channels.seen = startup.seen;
+    serve::<MOTION, _>(
+        session,
+        size,
+        catalogue,
+        app.images,
+        symbol,
+        channels,
+        #[cfg(any(feature = "script", feature = "providers"))]
+        calls,
+    )
+}
+
+/// Open the app over its started store and show it until the window closes.
+fn serve<const MOTION: bool, D: Store>(
+    mut session: Started<Local, D>,
+    size: (u32, u32),
+    catalogue: vector::Catalogue,
+    images: api::Images,
+    symbol: f32,
+    mut channels: worker::Channels,
+    #[cfg(any(feature = "script", feature = "providers"))] calls: Option<
+        script::CollectionCalls<exact_engine_origin::Capability>,
+    >,
+) -> Result<(), String> {
+    let wall = WallPoll::start(wall::read)?;
+    let zero = wall.origin;
+    let timed = startup::Startup::new(&channels, size).open(&mut session.engine.0, &wall)?;
     let mut host = Device {
         wall: timed.then_some(wall),
         #[cfg(any(feature = "script", feature = "providers"))]
@@ -293,16 +318,30 @@ pub(super) fn run<const MOTION: bool>(
         input: channels.input.clone(),
         size,
         view: Display {
-            media: (!catalogue.is_empty() || !app.images.empty()).then(Box::default),
+            media: (!catalogue.is_empty() || !images.empty()).then(Box::default),
             ..Default::default()
         },
     };
     host.settle()?;
+    // The engine refuses a write until its first read is answered, so no control shows before.
+    while host.awaits_records() {
+        let action = channels.events.recv().unwrap_or(Action::End);
+        if matches!(action, Action::End) {
+            return host.finish(
+                &channels.events,
+                #[cfg(feature = "commands")]
+                &windows::Ticket::for_port(channels.port.as_ref()),
+            );
+        }
+        channels.seen.hear(&action);
+        host.input(action)?;
+    }
+    host.follow_hours(channels.seen.system.hours)?;
     worker::drive::<MOTION, _>(
         host,
         Default::default(),
         catalogue,
-        app.images,
+        images,
         symbol,
         zero,
         channels,
@@ -358,6 +397,9 @@ pub(super) struct Display {
     /// The texts of `postMessage` from the turns up to the scene's revision.
     #[cfg(feature = "surfaces")]
     messages: Vec<exact_core_engine::SurfaceMessage>,
+    /// Where the turns up to the scene's revision moved videos with `fastSeek`.
+    #[cfg(feature = "videos")]
+    pub(super) seeks: Vec<(u32, f64)>,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -367,17 +409,24 @@ pub(super) struct Display {
     pub(super) held: bool,
 }
 
-struct Device {
+/// Where a window posts the work of its collection.
+trait Store: exact_origin_start::Door<CollectionCapability> + exact_origin_start::AsyncClose {}
+impl<D: exact_origin_start::Door<CollectionCapability> + exact_origin_start::AsyncClose> Store
+    for D
+{
+}
+
+struct Device<D> {
     wall: Option<WallPoll>,
     #[cfg(any(feature = "script", feature = "providers"))]
     calls: Option<script::CollectionCalls<exact_engine_origin::Capability>>,
-    session: Started<Local>,
+    session: Started<Local, D>,
     input: Sender<Action>,
     size: (u32, u32),
     view: Display,
 }
 
-impl Backend for Device {
+impl<D: Store> Backend for Device<D> {
     fn surface(&self) -> Surface<'_> {
         self.view.surface(&self.session.engine.0, self.size)
     }
@@ -407,6 +456,10 @@ impl Backend for Device {
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         std::mem::take(&mut self.view.messages)
+    }
+    #[cfg(feature = "videos")]
+    fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        std::mem::take(&mut self.view.seeks)
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
@@ -464,6 +517,10 @@ impl Backend for Device {
         turn(&mut self.session);
         #[cfg(any(feature = "script", feature = "providers"))]
         self.dispatch(false);
+        // The view keeps the first scene that it reads until the window shows it.
+        if self.awaits_records() {
+            return Ok(());
+        }
         self.view.update(&mut self.session.engine.0)
     }
 
@@ -517,10 +574,16 @@ impl Backend for Device {
     }
 }
 
-#[cfg(any(feature = "script", feature = "providers"))]
-impl Device {
+impl<D: Store> Device<D> {
+    /// Whether the first read of the records has no answer yet. An answer that the app cannot show
+    /// leaves the collection `opening` with nothing outstanding.
+    fn awaits_records(&self) -> bool {
+        self.session.outstanding > 0 && self.session.engine.0.collection_opening()
+    }
+
     /// Send the calls that the engine released. Only those of a `press` can read the clipboard,
     /// and only its texts are written.
+    #[cfg(any(feature = "script", feature = "providers"))]
     fn dispatch(&mut self, press: bool) {
         use exact_engine_api::Calls;
         let Some(calls) = &mut self.calls else {
@@ -546,7 +609,7 @@ impl Device {
 }
 
 /// Deliver the store's answers, run the engine, and post the edits and reads that it released.
-fn turn(session: &mut Started<Local>) {
+fn turn(session: &mut Started<Local, impl Store>) {
     session.pump();
     while session.engine.0.run() != Verdict::Idle {}
     session.post_released();
@@ -638,6 +701,8 @@ impl Display {
                 focus: None,
                 caret: None,
                 size,
+                #[cfg(feature = "custom-sidebar")]
+                sidebar_host: None,
             },
             nav: &self.nav,
             media: self.media.as_deref(),
@@ -844,6 +909,11 @@ impl Display {
             // stay in the engine until then.
             #[cfg(feature = "surfaces")]
             self.messages.extend(engine.take_surface_messages());
+            #[cfg(feature = "videos")]
+            for (id, second) in engine.take_video_seeks() {
+                let node = crate::host::editor_node(&self.companion, &id);
+                self.seeks.extend(node.map(|node| (node, second)));
+            }
             let open = self.menus.hint.is_some();
             #[cfg(feature = "context-menus")]
             let open = open || !self.menus.stack.is_empty();
@@ -873,8 +943,7 @@ impl Display {
                     if menu.anchor.is_some() {
                         self.menus.dismiss(0);
                     }
-                    self.menus.activate(menu);
-                    self.dirty = true;
+                    self.dirty |= self.menus.activate(menu);
                 }
             }
             #[cfg(feature = "commands")]
@@ -1038,12 +1107,21 @@ impl Display {
                 return self.shown(engine, generation, Event::Press { node });
             }
             #[cfg(feature = "notifications")]
-            Action::Reminder(url) => {
-                reminders::open(engine, &url);
+            Action::Reminder(tap) => {
+                match tap {
+                    reminders::Tap::Open(url) => reminders::open(engine, &url),
+                    reminders::Tap::Run(event) => {
+                        reminders::run(&event, |package, name, decode| {
+                            engine.module_activation(package, name, decode)
+                        })
+                    }
+                }
                 return Ok(());
             }
             #[cfg(feature = "surfaces")]
             Action::Drawn(event) => return event.apply(engine),
+            #[cfg(feature = "videos")]
+            Action::Played(event) => return event.collect(engine),
             Action::Moved(ended) => {
                 engine.post(ended.event());
                 return Ok(());

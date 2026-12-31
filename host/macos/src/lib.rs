@@ -203,6 +203,9 @@ pub struct MacosAppConfig {
     /// Custom URL schemes declared via `protocol_handlers` in `app.json` (`CFBundleURLTypes`).
     #[serde(default)]
     pub url_schemes: Vec<String>,
+    /// Primary macOS App Group identifier from `host.macos.appGroups[0]`, if declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_group: Option<String>,
 }
 
 // A client_mode list uses the first recognized preference.
@@ -223,18 +226,11 @@ fn enabled() -> bool {
     true
 }
 
-fn sanitized_name(raw: &str, extra: char, fallback: &str) -> String {
-    let mut name: String = raw
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == extra)
-        .collect();
-    if name.is_empty() {
-        name.push_str(fallback);
-    }
-    name
-}
-
 impl MacosAppConfig {
+    fn uses_uniform(value: &serde_json::Value) -> bool {
+        value["renderer"] == "uniform"
+    }
+
     /// Load and validate macOS app configuration from `app_dir/app.json`, falling back to
     /// deterministic defaults derived from the directory name when `app.json` is absent.
     pub fn load(app_dir: &Path) -> Result<Self, String> {
@@ -264,7 +260,7 @@ impl MacosAppConfig {
         }
         let manifest_path = app_dir.join("app.json");
         if !manifest_path.is_file() {
-            return Ok(Self::defaults_for(fallback_slug));
+            return Self::parse_manifest("{}", fallback_slug);
         }
         let text = std::fs::read_to_string(&manifest_path).map_err(|e| {
             admit::keyed(
@@ -281,8 +277,9 @@ impl MacosAppConfig {
     }
 
     fn parse_manifest(text: &str, fallback_slug: &str) -> Result<Self, MacosAdmissionRefusal> {
-        let value = serde_json::from_str(text)
+        let mut value = serde_json::from_str(text)
             .map_err(|e| admit::keyed("host.macos.manifest", format!("parse app.json: {e}")))?;
+        contract::apply_variant(&mut value).map_err(|e| admit::keyed("host.macos.manifest", e))?;
         Self::from_value(&value, fallback_slug)
     }
 
@@ -306,7 +303,7 @@ impl MacosAppConfig {
         let tips = contract::TooltipSettings::from_manifest(value)
             .map_err(|why| format!("Check web_tooltips in app.json. {why}"))?;
         config.tooltip_delays = [tips.hover_delay_ms, tips.focus_delay_ms];
-        config.uniform = value["renderer"] == "uniform";
+        config.uniform = Self::uses_uniform(value);
         // The build refuses an invalid `worlds`.
         let worlds = exact_apple_tool::build::worlds(value).unwrap_or_default();
         config.default_world = exact_apple_tool::build::default_world(&worlds).map(str::to_owned);
@@ -447,12 +444,22 @@ impl MacosAppConfig {
             }
             w.background = win.get("background").map(window_background).transpose()?;
         }
+        config.app_group = macos
+            .get("appGroups")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|entry| {
+                entry
+                    .as_str()
+                    .or_else(|| entry.get("id").and_then(|id| id.as_str()))
+            })
+            .map(str::to_owned);
         config.validate()?;
         Ok(config)
     }
 
     pub fn defaults_for(slug: &str) -> Self {
-        let clean = sanitized_name(slug, '.', "app");
+        let clean = contract::macos_name(slug, '.', "app");
         Self {
             name: slug.to_owned(),
             bundle_id: format!("com.exact.{clean}"),
@@ -485,12 +492,13 @@ impl MacosAppConfig {
             prewarm_reader: false,
             explicit_otp_autofill: true,
             url_schemes: Vec::new(),
+            app_group: None,
         }
     }
 
     /// Executable filename inside `Contents/MacOS/` (ASCII alphanumeric/dash/underscore only).
     pub fn executable_name(&self) -> String {
-        sanitized_name(&self.name, '_', "ExactApp")
+        contract::macos_name(&self.name, '_', "ExactApp")
     }
 
     /// Refuse an iCloud container in `infoPlist` that the signed app would not have.
@@ -566,7 +574,7 @@ pub struct MacosBuildOptions {
     pub build_number_override: Option<String>,
     /// Optional code-signing identity for hardened-runtime `--release` signing (`LLP 1258.002` D3).
     pub signing_identity: Option<String>,
-    pub provisioning_profile: Option<PathBuf>,
+    pub provisioning_profiles: Vec<PathBuf>,
 }
 
 /// Output record of a completed macOS `.app` build.

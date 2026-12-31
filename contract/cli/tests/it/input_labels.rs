@@ -108,7 +108,7 @@ fn apple_offers_a_rotor_on_mounted_keyed_rows() {
 }
 
 #[test]
-fn only_ios_seeks_a_virtualized_rotor() {
+fn apple_seeks_a_virtualized_rotor() {
     let path = std::path::Path::new("app.contract");
     let source = include_str!("../../../../apps/apple-list/a-rotor.contract").replace(
         "list id",
@@ -121,17 +121,13 @@ fn only_ios_seeks_a_virtualized_rotor() {
         let checked = session.check_target(path, Some(host), &mut Default::default());
         for map in [Some(&map), None] {
             let result = contract::check_plan_target(&plan, host, map, path);
-            if host == "ios" {
+            if matches!(host, "ios" | "macos") {
                 result.unwrap();
                 assert!(checked.is_ok());
             } else {
                 let refusal = &result.unwrap_err()[0].message;
                 assert!(refusal.contains("-exact-rotor"), "{refusal}");
                 assert_eq!(checked.as_ref().err().unwrap()[0].message, *refusal);
-                if host == "macos" {
-                    assert!(refusal.contains("virtualized=true"), "{refusal}");
-                    assert!(refusal.contains("estimated-item-height"), "{refusal}");
-                }
             }
         }
     }

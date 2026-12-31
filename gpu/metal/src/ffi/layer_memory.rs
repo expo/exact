@@ -56,6 +56,10 @@ impl LayerMemory {
         Ok(memory)
     }
 
+    pub(crate) fn surface(&self) -> &IOSurfaceRef {
+        &self.0
+    }
+
     pub(crate) fn is_written(&self) -> bool {
         self.1 == Holds::Written
     }

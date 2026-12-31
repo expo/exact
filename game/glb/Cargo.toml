@@ -1,0 +1,16 @@
+[package]
+name = "exact-game-glb"
+description = "Models from glTF: the checked readers the bake uses, and a converter that turns one untrusted GLB into model records within a budget. No GPU, no file system."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+exact-game-asset.workspace = true
+exact-game-clips.workspace = true
+exact-game-core.workspace = true
+zune-jpeg = { version = "0.5.15", default-features = false }
+
+[dev-dependencies]
+exact-game-asset-bake.workspace = true
+exact-game-clips-indexed.workspace = true

@@ -55,6 +55,7 @@ open class ExactActivity : SourcePictureActivity() {
     }
 
     internal val owner = PressOwner("ExactOwner")
+    @Volatile private var libraryServices: Any? = null
     private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(
         this, owner, { sessionHandle }, { nowMs() }, { window.fastestRefreshRate() },
@@ -67,7 +68,7 @@ open class ExactActivity : SourcePictureActivity() {
     @Volatile internal var activityDestroyed: Boolean = false
     private lateinit var httpTransport: HttpTransport
     internal lateinit var httpCoordinator: OwnerHttpCoordinator
-    private lateinit var keptStore: ExactKeptStore
+    internal lateinit var keptStore: ExactKeptStore
     internal lateinit var preloadCache: ExactPreloadCache
     internal val quietScratch = FloatArray(2)
     private val readyImageUrls = ArrayList<String>(32)
@@ -129,6 +130,8 @@ open class ExactActivity : SourcePictureActivity() {
                 if (INLINE_ATOMS) it.fields.redrawPills(readyImageUrls)
             }
             if (INLINE_ATOMS && ::fieldHost.isInitialized) fieldHost.redrawPills(readyImageUrls)
+            // How much room these take is known only now.
+            syncSceneImages()
         }
     }
 
@@ -149,6 +152,7 @@ open class ExactActivity : SourcePictureActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (UNIFORM) scene.uniform.prepare(codeCacheDir)
         val appHost = application as? ExactAppHost
         if (OWNS_APP && appHost == null) {
             check(!ROOT_SETTINGS) { "Persisted state requires a shared Android app session" }
@@ -292,6 +296,10 @@ open class ExactActivity : SourcePictureActivity() {
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
+                if (LIBRARY_HTTP) installLibraryHttp(h, applicationContext)
+                if (LIBRARY_SERVICES && !owner.isClosed()) {
+                    libraryServices = installLibraryServices(h, this@ExactActivity)
+                }
                 if (APP_CODE && !owner.isClosed()) installAppCode(h, this@ExactActivity, waker, nowMs())
                 if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }
@@ -300,6 +308,8 @@ open class ExactActivity : SourcePictureActivity() {
             }
             h != 0L
         }
+
+        if (REMINDER_CLICKS) queueReminder(intent, savedInstanceState != null)
 
         images = ImageStore(this, assets, httpTransport, preloadCache::rewriteOrigin) {
             canvasView.postOnAnimation(flushImagesRunnable)
@@ -332,7 +342,7 @@ open class ExactActivity : SourcePictureActivity() {
             onGestureCommit = { rev, node, gen, wireKind, payload ->
                 dispatchGestureCommitOnOwner(canvasView, rev, node, gen, wireKind, payload)
             },
-            onLocalScroll = { syncOverlays() },
+            onLocalScroll = { syncOverlays(scrolled = true) },
         )
         if (TRACK_OVERFLOW) scene.trackScrollMotion { node ->
             val canvas = canvasOf(node)
@@ -553,7 +563,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (NATIVE_CONTROLS) scene.controls = mountControls(rootLayout, scene, canvasView, this::dispatchPressOnOwner)
         val page = if (NATIVE_CONTROLS) scene.controls ?: rootLayout else rootLayout
         setContentView(page)
-        if (VIDEO_PICTURE) bindPicture(videoHost, scene, page, { windowInsets.hold(rootLayout, it) }) { node, gen, event, value ->
+        if (VIDEO_PICTURE) bindPicture(videoHost, scene, page, ::isPageActive, { windowInsets.hold(rootLayout, it) }) { node, gen, event, value ->
             dispatchGestureCommitOnOwner(canvasView, scene.revision, node, gen, event, value)
         }
         canvasView.requestFocus()
@@ -638,6 +648,7 @@ open class ExactActivity : SourcePictureActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (LIBRARY_SERVICES) libraryServicesLife(libraryServices, 1)
         if (EXACT_LOCAL_CALLS) localCalls?.stopCalls(false)
         worldHost.onStart()
         if (EVENT_STREAMS) owner.execute { streams?.wake() }
@@ -645,12 +656,14 @@ open class ExactActivity : SourcePictureActivity() {
     }
 
     override fun onStop() {
+        if (LIBRARY_SERVICES) libraryServicesLife(libraryServices, 2)
         worldHost.onStop()
         if (EXACT_LOCAL_CALLS) localCalls?.stopCalls(true)
         super.onStop()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (LIBRARY_SERVICES && libraryServicesActivityResult(libraryServices, requestCode, resultCode, data)) return
         if (EXACT_LOCAL_CALLS && localCalls?.activityResult(requestCode, resultCode, data) == true) return
         super.onActivityResult(requestCode, resultCode, data)
     }
@@ -725,9 +738,11 @@ open class ExactActivity : SourcePictureActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        if (LIBRARY_SERVICES) libraryServicesTrimMemory(libraryServices, level)
         if (::images.isInitialized) {
             images.onTrimMemory(level)
         }
+        if (UNIFORM && level >= TRIM_MEMORY_RUNNING_LOW) scene.uniform.trim()
         worldHost.onTrimMemory(level)
     }
 
@@ -779,6 +794,7 @@ open class ExactActivity : SourcePictureActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (REMINDER_CLICKS && queueReminder(intent, false)) return
         val appHost = application as? ExactAppHost
         val url = resolveNewIntentUrl(intent, appHost) ?: return
         deliverReuseUrl(url)
@@ -996,6 +1012,7 @@ open class ExactActivity : SourcePictureActivity() {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
         if (EVENT_STREAMS) streams?.drain(h, nowMs())
+        if (worldHost.answerMotion(h)) owner.scheduleDrain { drainOwner() }
         val delta = themeState.drainScheme({ themeState.setDark(h, it, nowMs()) }) {
             if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
         }
@@ -1172,9 +1189,12 @@ open class ExactActivity : SourcePictureActivity() {
                                         fields(id).moveFocus(own ?: if (sheet) sheetCanvas else canvasView, id, blur)
                                         // Without an id it takes the focus from any element.
                                         if (NATIVE_SLOTS && id == 0) scene.eachSlot { it.fields.moveFocus(it.canvas, id, blur) }
-                                    }) { id, words ->
+                                    }, { id, words ->
                                         val fields = fields(id)
                                         fields.inOrder(id) { fields?.formatField(id, words) }
+                                    }) { id, text, start, end, mode ->
+                                        val fields = fields(id)
+                                        fields.inOrder(id) { fields?.replaceRange(id, text, start, end, mode) }
                                     }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }
@@ -1303,8 +1323,8 @@ open class ExactActivity : SourcePictureActivity() {
     private fun syncSceneImages() =
         syncSceneImages(images, windowInsets.current, openSheets())
 
-    private fun syncOverlays() {
-        syncNativeFields()
+    private fun syncOverlays(scrolled: Boolean = false) {
+        syncNativeFields(scrolled)
         syncSceneImages()
         syncMedia()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
@@ -1323,8 +1343,8 @@ open class ExactActivity : SourcePictureActivity() {
     }
 
     /** Synchronize only live editable nodes, in `O(#editable * depth)` (`LLP 1246.000` D4). */
-    private fun syncNativeFields() {
-        if (::fieldHost.isInitialized) {
+    private fun syncNativeFields(scrolled: Boolean = false) {
+        if (::fieldHost.isInitialized && !(UNIFORM && scrolled && fieldHost.staysBehind())) {
             fieldHost.sync(darkMode)
         }
         if (NATIVE_SLOTS) scene.eachSlot { it.fields.sync(it.canvas.isDarkMode) }
@@ -1341,6 +1361,7 @@ open class ExactActivity : SourcePictureActivity() {
         presentations.removeCallbacks(restOwner)
         if (DATE_PICKERS) scene.dismissPicker()
         if (SELECT_MENUS) scene.dismissMenu()
+        if (FILE_DROPS) scene.releaseDroppedFiles()
         scene.layoutMotion.clear()
         if (SHARED_ELEMENTS) {
             scene.shared.clear()
@@ -1383,7 +1404,15 @@ open class ExactActivity : SourcePictureActivity() {
             canvasView.destroyGestures()
         }
         if (::fieldHost.isInitialized) fieldHost.clearPredictiveBackTransform()
+        if (LIBRARY_SERVICES) {
+            closeLibraryServices(libraryServices)
+            libraryServices = null
+        }
         owner.close {
+            if (LIBRARY_SERVICES) {
+                closeLibraryServices(libraryServices)
+                libraryServices = null
+            }
             ownerSettleWaiters?.clear()
             if (EVENT_STREAMS) streams?.close()
             if (::preloadCache.isInitialized) preloadCache.finishLaunch()

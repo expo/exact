@@ -130,8 +130,7 @@ func measureStyledTextMac(
           as CFDictionary
       let content = CFAttributedStringCreate(nil, text as CFString, attrs)! as NSAttributedString
       let label = strutted(
-        inLanguage(content, run, arena), font as CTFont, field: p.field == 1,
-        editorWidth: p.field >= 2 ? offer : nil)
+        inLanguage(content, run, arena), font as CTFont, field: p.field == 1)
       if let metrics = verticalMetrics(p, label, runFont(p.strut), lineHeight, offer) {
         out.pointee = metrics
         return
@@ -362,7 +361,7 @@ private func macLineOverflows(_ line: CTLine, width: CGFloat, text: NSString) ->
 // An app with fonts of its own links the concrete overloads. The system fonts have no line gap.
 @inline(__always) func normalBox<T>(_: T) -> (above: CGFloat, below: CGFloat)? { nil }
 @inline(__always) func strutted<T>(
-  _ text: T, _: @autoclosure () -> CTFont, field: Bool = false, editorWidth: Float? = nil
+  _ text: T, _: @autoclosure () -> CTFont, field: Bool = false
 ) -> T { text }
 @inline(__always) func normalLine(_: some NSFont) -> (height: CGFloat, offset: CGFloat)? { nil }
 @inline(__always) func omitsLineGap(_: some NSTextView, _: Bool) {}
@@ -1038,6 +1037,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
             attr, from: start, to: end, label: label, ink: ink, baseline: baseline, in: ctx)
         } else {
           ctx.textPosition = CGPoint(x: origins[i].x, y: baseline)
+          drawHighlights(label.runs, line, in: ctx)
           drawAtoms(line, rect, ctx)
           CTLineDraw(line, ctx)
         }
@@ -1183,6 +1183,8 @@ func macAppearanceIsDark(_ appearance: NSAppearance) -> Bool {
 
 func macViewIsDark(_ view: NSView) -> Bool { macAppearanceIsDark(macViewAppearance(view)) }
 
+@inline(__always) func macTemplateSpace<T>(_: T) -> CGColorSpace? { nil }
+
 class SceneDrawingView: SceneIdentifiedView {
   override var wantsUpdateLayer: Bool { true }
   func clearDisplay() { layer?.contents = nil }
@@ -1246,7 +1248,7 @@ class SceneBitmapView: SceneDrawingView {
       bounds.height > 0.5
     else { return clearDisplay() }
     let scale = backingScale
-    let space = space ?? macWindowRGBSpace(window)
+    let space = macTemplateSpace(self) ?? space ?? macWindowRGBSpace(window)
     let key = (bounds.size, scale, appearance, space)
     if let bitmap, bitmap == key, layer.contents != nil { return }
     guard let image = draw(scale, space) else { return clearDisplay() }
@@ -1291,3 +1293,5 @@ class SceneBitmapView: SceneDrawingView {
 @MainActor @inline(__always) private func hoverHit<T>(_: T, _: NSPoint) -> Bool { false }
 
 @inline(__always) private func hasSpacedRun<T>(_: T) -> Bool { false }
+
+@inline(__always) private func drawHighlights<T>(_: T, _: CTLine, in _: CGContext) {}

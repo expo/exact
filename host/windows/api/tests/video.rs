@@ -1,0 +1,117 @@
+//! The CLI and the installed program agree on the movie inside app.exact.
+#![cfg(feature = "video")]
+use exact_windows_api::{admit, decode, encode, App, Art};
+
+const MOVIE: &[u8] = include_bytes!("../../tests/player/lines.mp4");
+
+fn page(leaf: &str) -> exact_plan::Plan {
+    contract::compile(&format!(
+        "component App:\n  state a = 1\n  action next:\n    a = 0\n  view:\n    column:\n      {leaf}\n"
+    )).unwrap()
+}
+
+#[test]
+fn seeded_a_local_video_travels_with_the_plan() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("assets/clip.mp4");
+    std::fs::create_dir(file.parent().unwrap()).unwrap();
+    let plan = page(
+        r#"video "assets/clip.mp4" startTime=a endTime=2 muted=true autoplay=true loop=false ended=next"#,
+    );
+    let app = App::default();
+    let runner = admit(&plan, &app).unwrap();
+    assert_eq!(runner.name(), "video");
+    assert!(Art::collect(root.path(), &plan).is_err());
+    assert!(encode(&app, &plan, &Art::default()).is_err());
+    std::fs::write(&file, MOVIE).unwrap();
+    let art = Art::collect(root.path(), &plan).unwrap();
+    let package = encode(&app, &plan, &art).unwrap();
+    std::fs::remove_file(file).unwrap();
+    let (_, _, copy) = decode(&package, runner).unwrap();
+    assert_eq!(art, copy);
+    assert_eq!(copy.video, MOVIE);
+}
+
+#[test]
+fn seeded_a_clip_needs_one_packaged_mp4() {
+    for leaf in [
+        r#"video "https://example.com/film.mp4" startTime=0"#,
+        r#"video "assets/../secret.mp4" endTime=3"#,
+        r#"video "assets/sound.wav" startTime=2"#,
+        r#"video " assets/clip.mp4" startTime=2"#,
+        r#"video "assets/clip.mp4" controls=true"#,
+        r#"audio "assets/clip.mp4" endTime=3"#,
+        "video \"assets/a.mp4\"\n      video \"assets/b.mp4\"",
+    ] {
+        assert!(admit(&page(leaf), &App::default()).is_err(), "{leaf}");
+    }
+}
+
+#[test]
+fn seeded_audio_after_video_names_the_audio() {
+    let plan = page("video \"assets/a.mp4\"\n      audio \"assets/b.mp4\"");
+    let errors = admit(&plan, &App::default()).unwrap_err();
+    assert!(errors[0].message.contains("`audio`"), "{errors:?}");
+}
+
+#[test]
+fn seeded_invalid_video_does_not_hide_an_unsupported_handler() {
+    let plan = page("video \"assets/a.wav\" ended=next");
+    let errors = admit(&plan, &App::default()).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains("MP4")),
+        "{errors:?}"
+    );
+    assert!(
+        errors.iter().any(|e| e.message.contains("Ended")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn seeded_a_video_stays_out_of_what_the_player_cannot_follow() {
+    let refused = |plan: &exact_plan::Plan, app: &App| {
+        let errors = admit(plan, app).unwrap_err();
+        errors.into_iter().map(|e| e.message).collect::<String>()
+    };
+    let turned = page("row rotate=5:\n        video \"assets/a.mp4\"");
+    assert!(refused(&turned, &App::default()).contains("a `video`"));
+
+    let clip = page("video \"assets/a.mp4\"");
+    let mut app = App::default();
+    assert!(admit(&clip, &app).is_ok());
+    app.uniform = true;
+    assert!(refused(&clip, &app).contains("Remove `renderer`"));
+}
+
+#[test]
+fn seeded_a_media_event_belongs_on_the_video() {
+    let plan = page("video \"assets/a.mp4\" ended=next\n      button \"Go\" ended=next");
+    let errors = admit(&plan, &App::default()).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0]
+            .message
+            .contains("`ended` only from the app's `video`"),
+        "{errors:?}"
+    );
+    assert_eq!(errors[0].sites.len(), 1);
+}
+
+#[test]
+fn video_with_pictures_and_playback_handlers() {
+    let app = App::default();
+    let photo = r#"image "assets/a.png" alt="""#;
+    assert_eq!(admit(&page(photo), &app).unwrap().name(), "standard");
+    for extra in [
+        "\n      image \"assets/a.png\" alt=\"\"",
+        "\n      svg viewBox=\"0 0 16 16\":\n        path d=\"M2 2H14V10H2Z\"",
+        " play=next",
+        " playing=next",
+        " pause=next",
+        " seeked=next",
+    ] {
+        let plan = page(&format!("video \"assets/clip.mp4\"{extra}"));
+        assert_eq!(admit(&plan, &app).unwrap().name(), "video", "{extra}");
+    }
+}

@@ -50,16 +50,19 @@ component App:
   numeric `height`, `font-weight`, `font-stretch`, `font-variation-settings`. Other layout
   properties are refused; use `-exact-layout-transition`. A native `button` animates
   only opacity and transforms.
+- On iOS and the web, `-exact-animation-start-time=(start + note.atMs)` starts the element's
+  animations at that time of `performanceNow()`, so notes keep time with a sound. A start in the past
+  begins part way through. Other hosts refuse it.
 - On the web, use `transition="filter 200ms ease"` to animate a change from
   `blur(2px)` to `blur(6px)`. For a list, keep the functions in the same order
   at both ends. Native hosts do not animate filters.
-- The web, iOS, macOS and Linux draw a 2D list such as
-  `transform="skewX(-3deg) scaleY(1.06)"` at rest and in `keyframes`. Give each
+- The web, iOS, macOS, Android canvas boxes and Linux draw a 2D list such as
+  `transform="skewX(-3deg) scaleY(1.06)"` at rest, in `keyframes` and with
+  `transition="transform 300ms ease"`. Give each
   stop the same functions in the same order, or `none`. On iOS and macOS, animate
   a separate `translate`, `rotate` or `scale` on a surrounding `box`. On macOS,
   put the list on a `box` around a field, image, label or scroll view.
-  The web and Linux also play `transition="transform 300ms ease"`.
-  On other hosts, transition `translate`, `rotate` and `scale` by name.
+  On Android, keep native controls outside the moving box.
 - **Spring:** `-exact-spring(stiffness, damping, mass)` is transition timing without
   duration; `animation` refuses it.
 - **Hover/focus scale:** `:hover` and `:focus-visible` accept `scale=1.08`. Set

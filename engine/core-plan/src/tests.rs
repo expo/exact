@@ -802,12 +802,14 @@ component App:
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.screencapture".into()));
         }
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
+            assert!(expected.insert("prop.decorations".into()));
+        }
         if matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit) {
             assert!(expected.insert("prop.screenbrightness".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.textAxis".into()));
-            assert!(expected.insert("prop.decorations".into()));
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
@@ -817,12 +819,17 @@ component App:
         assert!(offset || expected.remove("style.text_underline_offset"));
         assert_eq!(lookup("style.max_text_size").is_some(), apple);
         assert!(apple || expected.remove("style.max_text_size"));
+        let start = "style.animation_start_time";
+        assert_eq!(lookup(start).is_some(), host == AdmissionHost::UIKit);
+        assert!(host == AdmissionHost::UIKit || expected.remove(start));
         for key in [
             "style.content_transition",
             "style.font_variant_caps",
             "style.symbol_variant",
             "style.symbol_effect",
             "style.symbol_scale",
+            "style.symbol_color_rendering_mode",
+            "style.symbol_variable_value_mode",
             "style.symbol_value",
             "style.allows_tightening",
         ] {
@@ -898,7 +905,7 @@ component App:
         }
         assert!(expected.insert("table.restoration_state".into()));
         assert!(expected.insert("table.dials".into()));
-        if apple || host == AdmissionHost::AndroidCanvas {
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
             assert!(expected.insert("table.surface_colors".into()));
         }
         if host == AdmissionHost::Portable {
@@ -1015,6 +1022,20 @@ fn image_errors_require_a_provider_and_an_image_target() {
     ] {
         let refused = links.admit_on(host, &image, |_, _| {}).unwrap();
         assert_eq!(refused.missing.get("handlers.event.error"), Some(&1));
+    }
+    #[cfg(exact_file_error)]
+    {
+        let target = source.replace(
+            "image \"https://example.com/photo.png\" error=failed",
+            "column dropAccept=\"image/*\" drop=receive error=failed:\n        text \"Drop here\"",
+        ).replace("  view:", "  action receive(e: DragEvent):\n    result = e.files.length.toString()\n  view:");
+        let drop = contract::compile(&target).unwrap();
+        for plan in [&file, &drop] {
+            let android = DYNAMIC
+                .admit_on(AdmissionHost::AndroidCanvas, plan, |_, _| {})
+                .unwrap();
+            assert!(!android.missing.contains_key("handlers.event.error"));
+        }
     }
     // A player brings the event to an app without images.
     let player = contract::compile(&source.replace("image \"", "video \"")).unwrap();
@@ -1459,4 +1480,22 @@ component Editor:
     let session = boot(&plan, 1, Constraints::new(20480, 40960)).unwrap();
     let (routes, _) = session.route().unwrap();
     assert!(session.split_panes(routes).requests.is_none());
+}
+
+#[test]
+fn input_keeps_caret_affinity_separate_from_selection_direction() {
+    for (wire, direction, affinity) in [
+        ("upstream", "none", "upstream"),
+        ("downstream", "none", "downstream"),
+        ("none", "none", "automatic"),
+        ("backward", "backward", "automatic"),
+    ] {
+        let Value::Record(fields) =
+            input_record(&Value::str("a"), false, [1, 1], wire, "", None, false)
+        else {
+            panic!()
+        };
+        assert_eq!(fields[4].as_str(), Some(direction));
+        assert_eq!(fields[9].as_str(), Some(affinity));
+    }
 }

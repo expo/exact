@@ -55,7 +55,18 @@ pub mod shadow {
 ))]
 pub mod motion {
     include!(concat!(env!("OUT_DIR"), "/motion.rs"));
+
+    /// Host tests can exercise the list wire without rebuilding the workspace with product flags.
+    #[cfg(all(not(exact_core_product), not(exact_box_transforms)))]
+    pub mod with_lists {
+        include!(concat!(env!("OUT_DIR"), "/list_motion.rs"));
+    }
 }
+
+#[cfg(feature = "native_headers")]
+pub const HOVER_HEADER: &str = include_str!(concat!(env!("OUT_DIR"), "/HoverFeedback.h"));
+#[cfg(feature = "native_headers")]
+pub const FOCUS_HEADER: &str = include_str!(concat!(env!("OUT_DIR"), "/FocusFeedback.h"));
 
 #[cfg(feature = "native_headers")]
 pub const EXGL_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.swift"));

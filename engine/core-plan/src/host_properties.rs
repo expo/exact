@@ -5,6 +5,19 @@ pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
+/// Whether one of those elements has a press or a link of its own.
+pub fn pressed_access_actions(plan: &Plan) -> bool {
+    use crate::vocab::{NodeType, PropId};
+    let pressed = [NodeType::Pressable as u8, NodeType::Control as u8];
+    plan.nodes.iter().any(|node| {
+        let binds = |prop| node_bindings(plan, &node).any(|b| b.is_prop(prop));
+        binds(PropId::AccessibilityActions)
+            && (pressed.contains(&node.node_type)
+                || handles(plan, &node, exact_plan::EventKind::Press)
+                || binds(PropId::Href))
+    })
+}
+
 /// Whether an app has a table, builds its own list box, tree or grid, or describes the place of an
 /// element in one. A role that the plan does not close can be one of them.
 pub fn access_sets(plan: &Plan) -> bool {
@@ -45,6 +58,21 @@ pub fn two_states(plan: &Plan) -> bool {
                     });
                 }) || found)
         })
+}
+
+/// Whether an element can be a group whose keys a desktop host supplies.
+pub fn key_groups(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        let mut found = false;
+        b.is_prop(crate::vocab::PropId::AccessibilityRole)
+            && (!closed_words(plan, &b, |words| {
+                found |= words.split_ascii_whitespace().any(|word| {
+                    ["toolbar", "grid", "radiogroup"]
+                        .iter()
+                        .any(|role| word.eq_ignore_ascii_case(role))
+                });
+            }) || found)
+    })
 }
 
 /// Whether a button or link opens a hint.
@@ -90,6 +118,21 @@ pub fn hover_looks(plan: &Plan) -> bool {
 /// Whether a `:focus-visible` block writes something that a native host draws.
 pub fn focus_looks(plan: &Plan) -> bool {
     draws_look(plan, 2)
+}
+
+/// The focus properties UIKit paints on the control itself.
+pub fn uikit_focus_looks(plan: &Plan) -> bool {
+    use crate::vocab::StyleId as S;
+    plan.looks.iter().any(|look| {
+        look.held() == 2
+            && look.up() == 0
+            && look.bindings.iter().any(|id| {
+                matches!(
+                    plan.binding(id).style_id(),
+                    Some(S::BackgroundColor | S::Opacity | S::Scale | S::OutlineStyle)
+                )
+            })
+    })
 }
 
 /// Whether a block of the state `held` writes something that a native host draws. It draws no
@@ -155,6 +198,16 @@ pub fn button_value(plan: &Plan) -> bool {
 /// Whether an element says where VoiceOver's touch starts.
 pub fn activation_point(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActivationPoint)
+}
+
+/// A bottom bar is a literal declaration. Computed margins belong to the port.
+pub fn has_bottom_bar(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(crate::vocab::PropId::ScrollContentInset)
+            && b.direct_text(plan)
+                .and_then(exact_schema::safe_area::bottom_bar)
+                .is_some()
+    })
 }
 
 pub fn scroller_style(plan: &Plan) -> bool {

@@ -121,7 +121,7 @@ fn text_calls_leave_the_scripts_of_other_pages_alone() {
         format!("{BUILD_ROUTE}{}", count(&format!("{derive}{add}{field}"))),
     ] {
         let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
-        assert!(html.contains("67108864"), "{html}");
+        assert_eq!(html.matches("67108864").count(), 1, "{html}");
     }
 }
 
@@ -136,10 +136,13 @@ fn a_derive_that_can_lengthen_text_carries_the_size_check() {
     ] {
         for route in ["", BUILD_ROUTE] {
             let source = format!(
-                "{route}component App:\n  state word = \"a b\"\n  derive caption = {call}\n  action edit(v: string):\n    word = v\n  view:\n    column:\n      input value=word input=edit aria-label=\"Word\"\n      text caption\n"
+                "{route}component App:\n  state word = \"a b\"\n  derive caption = {call}\n  action edit(v: string):\n    word = v\n  view:\n    column:\n      input value=word input=edit aria-label=\"Word\"\n      text `Preview of your item description: ${{caption}}`\n"
             );
             let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
-            assert_eq!(html.contains(",67108864)"), measured, "{call}: {html}");
+            assert_eq!(html.contains("limit=67108864"), measured, "{call}: {html}");
+            if call == "word.trim()" {
+                assert_eq!(html.matches(".trim(").count(), 1, "{html}");
+            }
         }
     }
 }
@@ -166,7 +169,7 @@ fn only_stored_text_carries_the_size_check() {
         ("name.length.toFixed(2)", false),
     ] {
         let stored = build(&source.replace("\"b\"", call)).unwrap();
-        let check = stored.contains("=$concat(") && stored.contains(r#","",67108864);"#);
+        let check = stored.contains("=$concat(") && stored.contains(r#","");"#);
         assert_eq!(check, measured, "{call}: {stored}");
     }
 }
@@ -305,6 +308,46 @@ component App:
     .unwrap();
     assert!(html.contains(">M<"), "{html}");
     assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn web_input_supplies_automatic_affinity_only_to_readers() {
+    use crate::events::{admit, parameters};
+    let source = r#"component App:
+  state last = ""
+  action moved(e: InputEvent):
+    last = e.selectionAffinity
+  action edit(value: string, e: InputEvent):
+    last = e.selectionAffinity
+  view:
+    column:
+      textarea aria-label="Direct" selectionchange=moved input=edit
+      Editor(label="Child", onSelect=moved, onEdit=edit)
+      Editor(label="Other", onSelect=moved, onEdit=edit)
+      text last
+component Editor(label: string, onSelect: action(InputEvent), onEdit: action(string, InputEvent)):
+  view:
+    column:
+      input aria-label=label selectionchange=onSelect input=onEdit
+"#;
+    for field in ["selectionDirection", "selectionAffinity"] {
+        let plan = contract::compile_at_tier(
+            &source.replace("selectionAffinity", field),
+            contract::ComponentTier::Frames,
+        )
+        .unwrap();
+        assert_eq!(plan.component_use_frames.len(), 2);
+        assert_eq!(plan.handlers.len(), 4);
+        for handler in plan.handlers.iter() {
+            let row = admit(handler.event).unwrap();
+            let (args, _) = parameters(&plan, &handler, row, false, None).unwrap();
+            assert_eq!(
+                args.contains(",'automatic']"),
+                field == "selectionAffinity",
+                "{handler:?} {args}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -515,4 +558,109 @@ fn witness_reuses_a_refused_input_only_at_the_same_depth() {
         super::lower_at(&plan, other, None, 1, &mut ctx).err(),
         Some(first)
     );
+}
+
+#[test]
+fn scroll_binding_cannot_fold_a_component_argument() {
+    use exact_kernel_style::PropId;
+    let raw = contract::compile_at_tier(
+        r#"component App:
+  view:
+    column:
+      Pane(offset=10)
+      Pane(offset=20)
+component Pane(offset: number):
+  view:
+    scroll height=80 scrollTop=offset:
+      view height=200
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let binding = plan
+        .view_bindings()
+        .find(|b| crate::grouped::is_prop(b, PropId::ScrollTop))
+        .unwrap();
+    assert!(super::lower(&plan, binding.expr).is_err());
+}
+
+#[test]
+fn scroll_binding_omits_empty_offsets_and_keeps_zero() {
+    use exact_kernel_style::PropId;
+    let raw =
+        contract::compile("component App:\n  view:\n    scroll height=80 scrollTop=0\n").unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let code = plan
+        .view_bindings()
+        .find(|b| crate::grouped::is_prop(b, PropId::ScrollTop))
+        .unwrap()
+        .expr;
+    for prop in [PropId::ScrollTop, PropId::ScrollLeft] {
+        let emit = |value, kept: &str| {
+            crate::projection::props::expression_scoped(
+                &plan,
+                0,
+                prop,
+                code,
+                value,
+                "div",
+                crate::projection::nodes::HTML,
+                &Default::default(),
+                &mut Default::default(),
+                |_, _| Ok(kept.into()),
+            )
+            .unwrap()
+        };
+        assert_eq!(emit("", "wrapped()"), "...{}");
+        assert_eq!(emit("0", ""), "...{}");
+        assert_eq!(emit("0", "0"), format!("'{}':0", prop.name()));
+    }
+}
+
+#[test]
+fn labels_share_the_same_derive_only_in_the_same_script() {
+    use super::{live, lower, Expr};
+    let compiled = contract::compile(
+        r#"component App:
+  state word = "rose"
+  derive name = word.toUpperCase()
+  derive first = name
+  derive second = name
+  view:
+    column:
+      text first
+      text second
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let [first, second] = [1, 2].map(|i| plan.derives[i].body);
+    let label = |code| {
+        let Expr::Function(_, inputs) = live(&plan, code, None).unwrap().value else {
+            panic!("expected the uppercase call")
+        };
+        inputs[0].clone()
+    };
+    assert!(std::rc::Rc::ptr_eq(&label(first), &label(second)));
+    assert!(lower(&plan, second).is_err());
+}
+
+#[test]
+fn a_derive_that_prints_a_function_stays_with_its_caller() {
+    let compiled = contract::compile(
+        r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state n = 1
+  derive total = score(n, 5)
+  derive label = total + 1
+  view:
+    text `${label} ${score(n, 6)} ${score(n, 7)}`
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    assert_eq!(plan.functions.len(), 1);
+    super::lower(&plan, plan.derives[1].body).unwrap();
+    assert!(plan.facts.scalar_derives[0].take().is_empty());
 }

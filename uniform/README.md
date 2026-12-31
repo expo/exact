@@ -5,7 +5,7 @@ chooses it; the platform's own drawing is the default (LLP 1172.023.007).
 
 `lower` turns the list into a page of quads, glyphs and vector parts in device pixels. `Renderer` keeps the page
 and draws it at any scroll position, and keeps each glyph and vector part it has drawn in an atlas. The host owns
-the device and submits the frames. The renderer draws boxes, solid borders, clips, text, pictures
+the device and submits the frames. The renderer draws boxes, borders, clips, text, pictures
 and vectors, and refuses a page with anything else.
 
 The host says in `Pictures` which pictures it has and how large they are, and keeps the pictures
@@ -34,6 +34,9 @@ what it asks of UIKit beside it and what it asks of AppKit in `host/macos/swift/
 `android/hybrid/uniform.sh` builds it. The engine's side is `android/hybrid/src/flight/uniform.rs`,
 and the host's is `uniform/Uniform.kt`, which gives it pictures and draws its tiles on the page's canvas.
 `uniform/UniformScreen.kt` shows whole frames beneath that canvas, and says when it has to draw the page.
+`uniform/FieldPictures.kt` gives those frames the text fields in scrollers, as pictures.
+`uniform/KnownPictures.kt` keeps the pictures of rows that a list has scrolled away.
+`uniform/PictureDecoder.kt` decodes pictures into bitmaps that are used again, with `uniform/android/src/decode.rs`.
 
 `linux/` is the part of a Linux app with the setting that reads scenes and draws tiles (D18). The
 app's program links it, by the feature `uniform` of `host/linux`. The host's side is

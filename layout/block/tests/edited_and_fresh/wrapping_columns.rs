@@ -794,6 +794,54 @@ fn an_item_of_a_wrapping_column_takes_its_width_from_its_height_after_an_edit() 
     }
 }
 
+/// A drawing with a ratio and no size takes its height from its width. A wrapping column that looks
+/// for its own width breaks its lines with that height (CSS Flexbox 1 §9.9.2), whether or not the
+/// box around the drawing has an inset. The widths are Chromium's. Firefox has 25 for each.
+#[test]
+fn a_wrapping_column_is_as_wide_as_its_lines_with_the_height_of_a_drawing() {
+    let auto = || LengthValue::Auto;
+    let drawing = |shape| {
+        let mut s = style(Display::Block);
+        let ratio_from_host = true;
+        s.leaf_sizing = LeafSizing::Replaced { ratio_from_host };
+        Node(s, shape, vec![])
+    };
+    let around = [
+        as_wide_as_its_content(FlexWrap::Wrap),
+        column(),
+        style(Display::Flex),
+        style(Display::Block),
+        style(Display::Grid),
+    ];
+    for around in around {
+        let wide = BoxStyle {
+            min_size: [px(25.), auto()],
+            padding: [px(0.), px(0.), px(6.), px(0.)],
+            position: Position::Relative,
+            ..around
+        };
+        let moved = |inset| BoxStyle {
+            inset: [auto(), inset, auto(), auto()],
+            ..wide.clone()
+        };
+        let wraps = BoxStyle {
+            gap: [px(5.); 2],
+            size: [auto(), px(60.)],
+            ..as_wide_as_its_content(FlexWrap::Wrap)
+        };
+        let holder = node(wide.clone(), vec![drawing(images::drawing(1, 1))]);
+        let lines = node(wraps, vec![holder, node(sized(auto(), px(30.)), vec![])]);
+        let page = node(style(Display::Flex), vec![lines]);
+        let edits = [
+            Edit::Style(2, moved(LengthValue::Percent(0.1))),
+            Edit::Style(2, moved(px(3.))),
+            Edit::Text(3, images::drawing(1, 2)),
+            Edit::Style(2, wide.clone()),
+        ];
+        assert_widths(&page, &edits, 1, &[30.; 5]);
+    }
+}
+
 /// Beside a box with a ratio, an edit still ends in a wrapping column that had its width when it was
 /// asked, and in a column that cannot wrap: it costs the same beside no box and beside six.
 #[test]

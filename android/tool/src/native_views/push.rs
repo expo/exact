@@ -3,7 +3,8 @@
 
 use super::protocol::literal;
 use super::{
-    language_model, libraries::Libraries, library, maps, scanner, sharing, webkit, write, Result,
+    language_model, libraries::Libraries, library, maps, scanner, sharing, vision, webkit, write,
+    Result,
 };
 use exact_module_schema::{local, ModuleKind, ModuleSchema, Target};
 use exact_pkg_clipboard as clipboard;
@@ -129,6 +130,7 @@ pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     ids.extend(exact_core_plan::show_file_required(plan).then_some(sharing::SHOWN_ID));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids.extend(language_model::provider(plan).map(|_| language_model::ID));
+    ids.extend(vision::provider(plan).map(|_| vision::ID));
     ids.extend(scanner::used(plan).then_some(scanner::ID));
     ids.extend(passkey_manager(plan).map(|_| passkeys::PACKAGE_ID));
     ids.extend(maps::used(plan).then_some(maps::ID));
@@ -140,6 +142,15 @@ pub(crate) fn record(app: &Path, plan: &exact_plan::Plan) -> Result<Option<Vec<u
     let record = release(app, plan)?;
     let bytes = record.map(|record| serde_json::to_vec_pretty(&record));
     bytes.transpose().map_err(|e| e.to_string())
+}
+
+/// The module whose files differ between the release record of a build and the one of `now`.
+pub(crate) fn changed<'a>(was: &'a local::Release, now: Option<&[u8]>) -> &'a str {
+    let now = now.and_then(|now| serde_json::from_slice::<local::Release>(now).ok());
+    let now = now.map_or_else(BTreeMap::new, |now| now.implementations);
+    let mut was = was.implementations.iter();
+    let module = was.find(|(id, digest)| now.get(*id) != Some(digest));
+    module.map_or("app.json or a module.contract", |(id, _)| id)
 }
 
 pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<local::Release>> {
@@ -251,6 +262,21 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
     }
     if let (Some(id), Some(project)) = (model, shared) {
         linked.push(language_model::record(plan, id, project)?);
+    }
+    if let Some(id) = vision::provider(plan) {
+        let sources = vision::sources(app, plan)?;
+        let faces = vision::faces(plan);
+        let inputs = shared
+            .unwrap_or(&vision::PROJECT)
+            .iter()
+            .map(|(_, text)| *text)
+            .chain([vision::MANIFEST])
+            .filter(|_| faces)
+            .chain(sources.iter().map(|(_, text)| text.as_str()));
+        linked.push((
+            local::vision::linked(plan, id)?,
+            host_record(vision::ID, inputs).1,
+        ));
     }
     if scanner::used(plan) {
         linked.push(scanner::record(plan)?);

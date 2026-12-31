@@ -1,6 +1,7 @@
 //! One standalone Mac refresh with the app's kept secrets and HTTPS grants (LLP 1126.001 WP16).
-use exact_js_ibex::{capsec_carriers::HttpTransport, capsec_secrets::SecretStore, IbexAppCarrier};
+use exact_js_ibex::{IbexAppCarrier, JsHttpTransport};
 use exact_plan::Value;
+use exact_service_secrets::SecretStore;
 use std::sync::Arc;
 
 #[path = "widget_grants.rs"]
@@ -11,7 +12,7 @@ pub(super) fn signed_refresh(
     ibc: &[u8],
     now_ms: f64,
     store: Arc<dyn SecretStore>,
-    transport: Arc<dyn HttpTransport>,
+    transport: Arc<dyn JsHttpTransport>,
 ) -> Option<String> {
     let plan = super::refresh_plan(plan)?;
     let name = plan
@@ -40,7 +41,7 @@ mod mac {
     use super::*;
     use crate::url_session::{Control, Sender, Start};
     use exact_apple_keychain::{KeptStore, Security};
-    use exact_js_ibex::capsec_carriers::HttpCalls;
+    use exact_service_http::HttpCalls;
 
     struct ReadOnly(KeptStore<Security>);
 

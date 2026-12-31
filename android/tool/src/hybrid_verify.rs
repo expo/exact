@@ -37,8 +37,8 @@ use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, GrantSpec, Target};
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, check_vulkan, component_tree, rtl_locale, rtl_tree, television_tree, xml_file,
-    PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
+    check_cleartext, check_vulkan, component_tree, library_background_tree, rtl_locale, rtl_tree,
+    television_tree, xml_file, PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
 };
 pub(crate) use options::{app_config, app_manifest, resolve_expectations, HybridExpectation};
 pub use options::{minimum_sdk, parse_verify_hybrid_args, HybridVerifyOptions};
@@ -169,7 +169,17 @@ fn check_host_library(
     library: &[u8],
     tools: &dyn HybridTools,
 ) -> Result<()> {
-    check_needed(name, &tools.needed(name, library)?, &native::PLATFORM)?;
+    let section = tools.needed(name, library)?;
+    if name == uniform::LIB {
+        let engine = "libexact_android.so";
+        reject_if!(!game::needed(&section).any(|lib| lib == engine) =>
+            "{name} needs {engine} for its fonts. Rebuild the APK.");
+        let mut provided = native::PLATFORM.to_vec();
+        provided.push(engine);
+        check_needed(name, &section, &provided)?;
+    } else {
+        check_needed(name, &section, &native::PLATFORM)?;
+    }
     let exports = tools.exported(name, library)?;
     let mut exports: Vec<_> = verify::export_names(&exports).collect();
     exports.sort_unstable();
@@ -373,7 +383,7 @@ impl HybridTools for ApkTools<'_, Option<&Path>> {
             .transpose()?;
         let mut cmd = crate::build::cargo(workspace, self.sdk);
         world.verify_command(&mut cmd, &path, assets.as_deref());
-        run(&mut cmd, "verify Vulkan shader bundle and SPIR-V modules").map(drop)
+        run(&mut cmd, "verify the game shader bundle").map(drop)
     }
 }
 
@@ -382,11 +392,16 @@ pub(crate) fn build_package() -> Result<String> {
     normalize_package(&raw)
 }
 
-pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
-    include_str!("../../hybrid/app/src/main/AndroidManifest.xml").replace(
-        r#"android:minSdkVersion="29""#,
-        &format!(r#"android:minSdkVersion="{min_sdk}""#),
-    )
+pub(crate) fn hybrid_manifest(min_sdk: u32, target: u32) -> String {
+    include_str!("../../hybrid/app/src/main/AndroidManifest.xml")
+        .replace(
+            r#"android:minSdkVersion="29""#,
+            &format!(r#"android:minSdkVersion="{min_sdk}""#),
+        )
+        .replace(
+            r#"android:targetSdkVersion="36""#,
+            &format!(r#"android:targetSdkVersion="{target}""#),
+        )
 }
 
 pub(crate) fn with_rtl(manifest: &str) -> String {
@@ -593,6 +608,13 @@ fn verify_folder(
         (Some(manifest), Some(app)) => manifest.assets(app, "android")?,
         _ => Default::default(),
     };
+    let allow_app_code_assets = match (&expected.manifest, &options.app_dir) {
+        (Some(manifest), Some(app)) => {
+            crate::app_code::present(app)
+                && exact_library_build::services_need(app, &manifest.json).files
+        }
+        _ => false,
+    };
     let mut entries = HashMap::with_capacity(dir.count);
     let mut contents = HashMap::new();
     let mut core_entries = 0usize;
@@ -610,6 +632,11 @@ fn verify_folder(
     let mut services = native_views::Services::new();
     let mut natives = BTreeMap::new();
     let mut library_assets = BTreeMap::new();
+    let fallback = expected
+        .world
+        .as_ref()
+        .is_some_and(|w| w.spec.gles_fallback);
+    let mut gles_entry = None;
     let mut shader_entry = None;
     let mut asset_entry = None;
     // Keep real paths in the signed content index. The host checks use one set of keys per ABI.
@@ -784,7 +811,9 @@ fn verify_folder(
             name if name.starts_with("assets/")
                 && (name.ends_with(".shaders") || name.ends_with(".assets")) =>
             {
-                let (kind, ext, slot) = if name.ends_with(".shaders") {
+                let (kind, ext, slot) = if fallback && name.ends_with(".gles.shaders") {
+                    ("OpenGL ES shader", "gles.shaders", &mut gles_entry)
+                } else if name.ends_with(".shaders") {
                     ("shader", "shaders", &mut shader_entry)
                 } else {
                     ("asset", "assets", &mut asset_entry)
@@ -801,6 +830,13 @@ fn verify_folder(
             }
             name if name.starts_with("assets/") && !assets::is_host_asset(name) => {
                 library_assets.insert(name, item);
+                sizes.resources += len;
+                continue;
+            }
+            name if allow_app_code_assets
+                && name.starts_with(BUNDLED_ASSET_PREFIX)
+                && !name.contains("..") =>
+            {
                 sizes.resources += len;
                 continue;
             }
@@ -914,9 +950,10 @@ fn verify_folder(
         reject_if!(recorded.is_empty() || !ids.eq(recorded) || release.target != Target::Android =>
             "{MODULES} disagrees with the linked Android providers");
         if let Some(app) = options.app_dir.as_deref() {
-            let expected = native_views::push::record(app, &decoded_plan)?;
-            reject_if!(expected.as_deref() != Some(bytes) =>
-                "{MODULES} disagrees with current Android provider inputs");
+            let now = native_views::push::record(app, &decoded_plan)?;
+            reject_if!(now.as_deref() != Some(bytes) =>
+                "{} changed while the app was built. Build again, and edit its files after the build has ended",
+                native_views::push::changed(&release, now.as_deref()));
         }
         routes = release.protocol_routes;
     } else {
@@ -990,14 +1027,20 @@ fn verify_folder(
             let keeps = !exact_js_ibex::secret_grants(ibc)
                 .map_err(|e| format!("{HYBRID_IBC} grants: {e}"))?
                 .is_empty();
-            let verify = if keeps {
-                exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping
-            } else {
-                exact_js_ibex::IbexAppCarrier::verify_sending
-            };
             let native_sources = app_code_sources.as_deref().unwrap_or(&[]);
-            verify(plan, ibc, native_sources)
-                .map_err(|e| format!("{HYBRID_IBC} export parity failed: {e}"))?;
+            let parity = if app_code_sources.is_some() {
+                exact_js_ibex::IbexAppCarrier::verify_sending_with_direct(
+                    plan,
+                    ibc,
+                    native_sources,
+                    keeps,
+                )
+            } else if keeps {
+                exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping(plan, ibc, native_sources)
+            } else {
+                exact_js_ibex::IbexAppCarrier::verify_sending(plan, ibc, native_sources)
+            };
+            parity.map_err(|e| format!("{HYBRID_IBC} export parity failed: {e}"))?;
             // The bytecode and the Keystore store must agree on secret grants (P9).
             reject_if!(keeps != android_exports.contains(KEPT_SECRETS_EXPORT) =>
                 "{HYBRID_IBC} {} secrets but {HYBRID_LIB} {} JNI export {KEPT_SECRETS_EXPORT}",
@@ -1239,6 +1282,14 @@ fn verify_folder(
         tools
             .verify_shader_bundle(source, shader_name, shader_bytes, asset_entry)
             .map_err(|e| format!("{package}: {e}"))?;
+        if fallback {
+            let (name, bytes) = gles_entry
+                .ok_or_else(|| format!("{package} is missing assets/{world}.gles.shaders"))?;
+            game::shader_bundle(name, bytes).map_err(|e| format!("{package}: {e}"))?;
+            tools
+                .verify_shader_bundle(source, name, bytes, asset_entry)
+                .map_err(|e| format!("{package} OpenGL ES: {e}"))?;
+        }
     } else if let Some(leaked) = [WORLD_SURFACE_CLASS, WORLD_GLYPHS_CLASS]
         .into_iter()
         .find(|class| !surfaces && defined(class))
@@ -1259,7 +1310,9 @@ fn verify_folder(
         &badge,
         &expected.package,
         expected.min_sdk,
-        TARGET_SDK,
+        expected.manifest.as_ref().map_or(Ok(TARGET_SDK), |m| {
+            contract::Manifest::android_target(&m.json)
+        })?,
         activity,
     )?;
     verify::debuggable(&badge, options.expect_app_code_dev)?;
@@ -1270,7 +1323,10 @@ fn verify_folder(
     check_cleartext(&tree, expected.allow_cleartext)?;
     if draws {
         // An app whose library draws only shaders runs without Vulkan too.
-        check_vulkan(&tree, expected.world.is_some() || expected.surfaces)?;
+        check_vulkan(
+            &tree,
+            (expected.world.is_some() && !fallback) || expected.surfaces,
+        )?;
     }
     manifest::check_languages(
         &decoded_plan,
@@ -1278,9 +1334,11 @@ fn verify_folder(
         entries.contains_key(crate::activity::LOCALES),
         tools,
     )?;
-    native_views::car::verify(
+    native_views::wear::verify(&tree, expected.manifest.as_ref())?;
+    let messaging = native_views::car::verify(
         &tree,
         entries.contains_key(native_views::car::FILE),
+        resource_inventory.is_some(),
         expected.manifest.as_ref(),
         || {
             Ok((
@@ -1289,15 +1347,25 @@ fn verify_folder(
             ))
         },
     )?;
+    reject_if!(dex_classes.contains(native_views::car::MESSAGING) != messaging.is_some() =>
+        "The Android Auto messaging service must match the DEX. Rebuild the APK.");
+    let tree = if modules.is_none() {
+        messaging.unwrap_or(tree)
+    } else {
+        tree
+    };
     let app_code_plain_http = match (options.app_dir.as_deref(), expected.manifest.as_ref()) {
         (Some(app), Some(manifest)) => crate::app_code::plain_http(app, &manifest.json)?,
-        _ => false,
+        _ => exact_grants::PlainHttp::NONE,
     };
     native_views::network::verify_with_app_code(
         &tree,
         &entries,
         ibc_bytes,
-        app_code_plain_http,
+        &native_views::network::with_video(
+            app_code_plain_http,
+            exact_core_plan::native_tables::video_start(&decoded_plan),
+        ),
         expected.allow_cleartext,
         |file| tools.compiled_xml(file),
     )?;
@@ -1313,7 +1381,12 @@ fn verify_folder(
         tree: &tree,
     };
     delivery::check(&apk, tools)?;
-    uniform::check(expected.manifest.as_ref(), &entries, tools)?;
+    uniform::check(
+        expected.manifest.as_ref(),
+        &entries,
+        &android_exports,
+        tools,
+    )?;
     if !options.all_features || exact_core_plan::sounds_required(&decoded_plan) {
         sounds::check(&decoded_plan, &entries, tools)?;
     }
@@ -1337,6 +1410,18 @@ fn verify_folder(
     } else {
         tree
     };
+    let lib_bg = dex_classes.contains("exact.android.LibraryBackgroundService");
+    if let (Some(manifest), Some(app)) = (&expected.manifest, &options.app_dir) {
+        let expected_bg = crate::app_code::present(app)
+            && exact_library_build::services_need(app, &manifest.json).background;
+        reject_if!(lib_bg != expected_bg =>
+            "LibraryBackgroundService in DEX disagrees with compiled app-code background tasks. Rebuild the APK.");
+    }
+    let tree = if lib_bg {
+        library_background_tree(&tree)?
+    } else {
+        tree
+    };
     let tree = if rtl_locale(&decoded_plan) {
         rtl_tree(&tree)?
     } else {
@@ -1349,7 +1434,9 @@ fn verify_folder(
         expected.manifest.as_ref(),
         tools,
     )?;
-    let (components, host) = component_tree(&tree);
+    let (components, host, aliases) = component_tree(&tree);
+    reject_if!(aliases != usize::from(local::notification_clicks(&decoded_plan)) =>
+        "The private reminder tap entry must match notificationclick. Rebuild the APK.");
     native_views::check_release_class(
         &dex_classes,
         modules,

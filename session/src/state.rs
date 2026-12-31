@@ -289,6 +289,9 @@ pub(crate) struct State<E: Engine> {
     /// Where an authored test keeps the `restore` states between its launches.
     pub(crate) test_window: Option<std::sync::Arc<crate::test_driver::Settings>>,
     streams: BTreeMap<Ticket, streams::Subscription>,
+    /// Each stream that a function of `app.ts` read: the call of the function, the source of the
+    /// stream and its arguments.
+    reads: Vec<(Ticket, String, Vec<u8>)>,
     /// A test's time, and the subscriptions that started at it.
     stream_starts: (f64, u32),
     reminders: Option<Box<reminders::Queue>>,
@@ -312,6 +315,10 @@ pub(crate) struct State<E: Engine> {
     /// Whether the last sign-in or sign-out that landed left somebody signed in, until the
     /// test's credentials follow it.
     account_change: Option<bool>,
+    /// Incremented whenever sign-in, sign-out, or a changed `exactAccount` answer changes the
+    /// active account so compiled libraries close and reopen fresh.
+    account_epoch: u64,
+    last_account: Option<(String, String)>,
     /// Replies that a test released and the session has not delivered yet.
     released: std::collections::VecDeque<crate::test_faults::Ready>,
     /// Held until the next data wait after `before data` or `burst`.
@@ -405,6 +412,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             test_work: None,
             test_window: None,
             streams: BTreeMap::new(),
+            reads: Vec::new(),
             stream_starts: (0., 0),
             reminders: None,
             browsers: BTreeSet::new(),
@@ -419,6 +427,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             sends: Default::default(),
             held_replies: Default::default(),
             account_change: None,
+            account_epoch: 0,
+            last_account: None,
             released: Default::default(),
             deferred: None,
             pending_failures: None,

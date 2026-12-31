@@ -545,10 +545,15 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let search = include_str!("../../search/HeaderSearch.swift");
     let start_place = search.find("@MainActor\nfunc searchToolbarItem(").unwrap();
     let end_place = start_place + search[start_place..].find("\n}").unwrap() + 2;
-    let commands = include_str!("../../keyboard/Shortcuts.swift").replace(
-        "UIDevice.current.userInterfaceIdiom",
-        "UIUserInterfaceIdiom.pad",
-    );
+    let commands = include_str!("../../keyboard/Shortcuts.swift")
+        .replace(
+            "UIDevice.current.userInterfaceIdiom",
+            "UIUserInterfaceIdiom.pad",
+        )
+        .replace(
+            "UIWindow.didBecomeKeyNotification",
+            "MenuWindow.didBecomeKey",
+        );
     let chrome_src = format!(
         "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
@@ -636,6 +641,9 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     );
     let badge_src = fs::read_to_string(&badge_path).unwrap();
     let mut seeds = bar_item_seeds::SEEDS.to_vec();
+    if stdout.contains("CHROME_SHEET") {
+        seeds.extend_from_slice(bar_item_seeds::SHEET_SEEDS);
+    }
     if !stdout.contains("CHROME_PRIORITY") {
         seeds.retain(|(_, _, failure)| *failure != "stale bar priority");
     }
@@ -710,7 +718,8 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let start = navigation
         .find("  private func isInteractiveTransition(")
         .unwrap();
-    let detach = navigation.split_once("extension SessionView:").unwrap().0;
+    let detach = &navigation[navigation.find("@MainActor func detachStack(").unwrap()
+        ..navigation.find("extension SessionView:").unwrap()];
     let bars = navigation.find("  func barsMoving(").unwrap();
     let end = bars + navigation[bars..].find("\n  }").unwrap() + 4;
     let applier = fs::read_to_string(root.join("apple/swift/ApplierApply.swift")).unwrap();
@@ -881,6 +890,16 @@ extension SessionView {{
             "the search lost its editor on the way",
         ),
         ("search?.isActive != true", "true", "an open search moved"),
+        (
+            "placement = .integratedButton",
+            "placement = .automatic",
+            "dismissal lost the button request",
+        ),
+        (
+            "search?.isActive != true",
+            "search?.isActive != true || row.flags & (1 << 28) != 0",
+            "an open button search moved",
+        ),
         (
             "    cancelled = true\n    controller.isActive = false\n",
             "",
@@ -1057,6 +1076,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         "list-placement/GroupedTitle",
         "list-placement/ReadableLines",
         "panes/SidebarCount",
+        "panes/SidebarSelection",
     ]
     .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
     .concat();
@@ -1114,10 +1134,20 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ),
         ("section", "frame.origin.x += node.frame.minX", "_ = frame"),
         ("guide", "lines.draw(host, scene, Set(cards))", "_ = cards"),
-        ("site", "for site in sites { changed(site.node) }", ""),
+        (
+            "site",
+            "for site in revision.sites { changed(site.node) }",
+            "",
+        ),
         ("retire", "old?.removeFromSuperlayer()", "_ = old"),
         ("offset", "force: descendants", "force: true"),
-        ("ambiguous", "matches.count == 1", "!matches.isEmpty"),
+        ("source", "if source == id", "if false"),
+        (
+            "remount",
+            "revision.route_sources.contains(where: { $0.node == node })",
+            "false",
+        ),
+        ("ambiguous", "matches == 1", "matches > 0"),
         (
             "restore",
             "content?.isOpaque = saved.1",

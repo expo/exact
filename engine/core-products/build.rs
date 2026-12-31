@@ -101,6 +101,12 @@ fn main() {
         let links = match (name, native) {
             ("box-math" | "row-math", _) => exact_core_link::emit_android(&plan),
             ("compact-top", _) => emit_appkit(&plan, false, false, true, false),
+            // AppKit groups link a reader for each paragraph. UIKit groups select labels.
+            ("selection-group" | "selection-transition", _)
+                if env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_some() =>
+            {
+                emit_appkit(&plan, false, false, true, false)
+            }
             ("live-font", _) => emit_uikit_development(&plan, false, false, true, false),
             (_, true) => emit_uikit(&plan, false, false, true, false),
             _ => emit(&plan),
@@ -296,6 +302,7 @@ fn any_expression(output: &Path) {
         ("text", lone),
         ("every", &every),
         ("plain", &plain),
+        ("region", include_str!("fixtures/any-region.contract")),
     ] {
         let app = contract::compile(source).unwrap();
         for (name, reach) in [("own", Reach::Plan), ("any", Reach::Expressions)] {

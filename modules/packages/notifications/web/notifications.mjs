@@ -23,7 +23,7 @@ export function actionStreamItem({ notificationId, actionId, foreground = true, 
   return JSON.stringify({ notificationId, actionId, foreground, navigate, data });
 }
 
-function hasDotSegmentTraversal(rawPath) {
+export function hasDotSegmentTraversal(rawPath) {
   for (const rawSeg of rawPath.split("/")) {
     if (rawSeg === "." || rawSeg === "..") return true;
     let decoded = rawSeg;
@@ -98,6 +98,19 @@ export function validateTapUrl(raw, { allowedSchemes = ["https", "exact-notes"],
   return parsed.toString();
 }
 
+export function validateReminder(reminder) {
+  if (!reminder || typeof reminder.id !== "string" || reminder.id.length === 0 || reminder.id.length > 128) {
+    throw new Error("invalid id: reminder id must be 1..=128 chars");
+  }
+  if (typeof reminder.title !== "string" || reminder.title.length > 512) {
+    throw new Error("invalid title: title must be <= 512 chars");
+  }
+  if (reminder.body != null &&
+      (typeof reminder.body !== "string" || new TextEncoder().encode(reminder.body).length > 4096)) {
+    throw new Error("invalid body: expected at most 4096 UTF-8 bytes");
+  }
+}
+
 export function createNotificationsSession({
   sessionId,
   generation = 1,
@@ -106,6 +119,7 @@ export function createNotificationsSession({
   serviceWorker = null,
   notificationCtor = typeof Notification === "function" ? Notification : null,
   onTapUrl = null,
+  /*click{*/onClick = null,/*}else{*//*}click*/
   /*show{*/onShow = null,/*}else{*//*}show*/
   now = () => Date.now(),
 } = {}) {
@@ -220,7 +234,15 @@ export function createNotificationsSession({
       };
       /*}else{*//*}show*/
       handle.onclick = () => {
-        dispatchTap(reminder.id, "default");
+        if (!isCurrentOp(reminder.id, op)) return;
+        /*click{*/if (!reminder.tapUrl && onClick) {
+          onClick({
+            id: reminder.id, title: reminder.title, body: reminder.body ?? "",
+            action: "", reply: "", data: JSON.stringify(reminder.data ?? {}),
+          });
+          return;
+        }
+        /*}else{*//*}click*/dispatchTap(reminder.id, "default");
       };
       active.set(reminder.id, { reminder, handle, via: "notification", op });
     }
@@ -247,12 +269,7 @@ export function createNotificationsSession({
 
   const scheduleLocal = async (reminder, signal) => {
     ensureAlive();
-    if (!reminder || typeof reminder.id !== "string" || reminder.id.length === 0 || reminder.id.length > 128) {
-      throw new Error("invalid id: reminder id must be 1..=128 chars");
-    }
-    if (typeof reminder.title !== "string" || reminder.title.length > 512) {
-      throw new Error("invalid title: title must be <= 512 chars");
-    }
+    validateReminder(reminder);
     if (reminder.repeats && (reminder.delayMs ?? 0) < 60_000) {
       throw new Error("invalid trigger: repeating reminder requires delayMs >= 60000");
     }
@@ -263,10 +280,6 @@ export function createNotificationsSession({
       reminder.tapUrl != null
         ? validateTapUrl(reminder.tapUrl, { allowedSchemes, allowedOrigins })
         : null;
-    if (reminder.body != null &&
-        (typeof reminder.body !== "string" || new TextEncoder().encode(reminder.body).length > 4096)) {
-      throw new Error("invalid body: expected at most 4096 UTF-8 bytes");
-    }
     const normalized = { ...reminder, tapUrl };
     requireShowable();
     if (normalized.requestPermission === true && notificationCtor?.permission === "default" &&
@@ -403,6 +416,7 @@ export function implementation(context = {}) {
     allowedSchemes: Array.isArray(cfg.allowedSchemes) ? cfg.allowedSchemes : ["https", "exact-notes"],
     allowedOrigins: Array.isArray(cfg.allowedOrigins) ? cfg.allowedOrigins : [],
     serviceWorker: cfg.serviceWorker ?? null,
+    /*click{*/onClick: (event) => context.emit?.("notificationclick", [event]),/*}else{*//*}click*/
     /*show{*/onShow: (event) => context.emit?.("notificationshow", [event]),/*}else{*//*}show*/
     onTapUrl: (event) => {
       if (typeof context.emit === "function") {

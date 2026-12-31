@@ -416,6 +416,20 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
         &[],
     );
     // 7D: pause / resume preserving elapsed progress
+    let mut step = anim_op("step", 400., 0., 1., 0, 3, false, 0., 1.);
+    step.easing = WireEasing::Steps {
+        count: 2,
+        position: 0,
+    };
+    let step_wire = wire(&[step], &[]);
+    let toggled = |name: &str, duration, delay| {
+        [false, true].map(|paused| {
+            let anim = anim_op(name, duration, delay, 1., 0, 1, paused, 0., 1.);
+            wire(&[anim], &[])
+        })
+    };
+    let long_wires = toggled("long", 10_000., 0.);
+    let early_wires = toggled("early", 1000., -500.);
     let pause_toggle_running_wire = wire(
         &[anim_op(
             "pauseToggle",
@@ -478,6 +492,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     let axis_scale = include_str!("AxisScale.swift");
     let axis_scale_checks = axis_scale::checks();
 
+    let midpoints = super::list_midpoints();
     let harness = format!(
         r#"import Foundation
 import QuartzCore
@@ -620,6 +635,7 @@ func runProbe() {{
   let host = MotionHost.attached(to: session)!
   checkListPixels()
   checkListMotion(session, host)
+  checkListTransition(session, snap, [{midpoints}])
 
   for (id, wire, suffix, path) in [
     (UInt32(301), enterWire, "opacity", "opacity"),
@@ -1283,6 +1299,8 @@ func runProbe() {{
   checkExitSnapshots(session, snap, exitWire, exitBgWire)
   {axis_scale_checks}
   checkContrastBackground(session, snap, r4ElapsedOpBgWire)
+  checkAnimationStart(session, snap, pauseToggleRunningWire, pauseTogglePausedWire, {step_wire:?})
+  checkStartAfterSleep(session, snap, {long_wires:?}, {early_wires:?})
   checkNamedChild(session, snap)
   checkSharedBackground(session, snap)
 
@@ -1371,7 +1389,23 @@ MainActor.assumeIsolated {{ runProbe() }}
                 env!("CARGO_MANIFEST_DIR"),
                 "/../controls/LinkFeedbackControl.swift"
             ),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../transform/TransformHost.swift"
+            ),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../transform/TransitionTiming.swift"
+            ),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../transform/PanDirections.swift"
+            ),
             concat!(env!("CARGO_MANIFEST_DIR"), "/../transform/BoxList.swift"),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../transform/ListTransition.swift"
+            ),
             concat!(env!("CARGO_MANIFEST_DIR"), "/../transform/ListHit.swift"),
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -1386,6 +1420,14 @@ MainActor.assumeIsolated {{ runProbe() }}
             shadows.to_str().unwrap(),
             motion_keyframes.to_str().unwrap(),
             concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/SharedPress.swift"),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../motion/AnimationStart.swift"
+            ),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/motion_ios/StartTimes.swift"
+            ),
             repo_root()
                 .join("apple/motion/GroupedMotion.swift")
                 .to_str()

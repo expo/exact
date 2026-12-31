@@ -10,6 +10,17 @@ use exact_plan::{
     ArmsId, BindingKind, BindingsId, Code, EventKind, NodesId, Opcode, RegionKind, Stdlib,
 };
 
+/// The field that a row key reads from the item, if it reads nothing else.
+pub(crate) fn simple_key<'a>(key: &'a str, item: &str) -> Option<&'a str> {
+    key.strip_prefix(item).filter(|path| {
+        path.is_empty()
+            || path
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .is_some_and(|field| field.parse::<u32>().is_ok())
+    })
+}
+
 fn single_read(plan: &Plan) -> bool {
     // A single always-enabled read can start only on first use or refresh.
     // One newest-write row has at most one active entry, already in send order.
@@ -66,6 +77,12 @@ fn plain_key(plan: &Plan, row: &exact_plan::RegionsRow) -> bool {
         || ops(plan, row.subject).is_some_and(|ops| matches!(ops.as_slice(), [values @ .., list, _] if list.op == Opcode::List && values.iter().all(|i| matches!(i.op, Opcode::Number | Opcode::Bool)))))
 }
 
+// A routed list can also skip copying its enclosing frames for simple keys.
+// Keep the compact traversal used by standalone pages.
+pub(crate) fn pass_index(plan: &Plan) -> bool {
+    plan.router.is_some() && !plan.facts.development && crate::expr::indexed(plan)
+}
+
 pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<String> {
     let scoped = crate::projection::nodes::scoped_ids(plan);
     let mut rows = plan
@@ -77,14 +94,20 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
         && plan.router.is_none()
         && rows.peek().is_some()
         && rows.all(|row| plain_key(plan, row));
+    let indexed = flat && pass_index(plan);
     if flat && !scoped {
-        if !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
-            let (counts, out, id) = if primitive {
-                ("c", "a", "key(v,site)")
+        if indexed || !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
+            let index = pick(indexed, ",i");
+            let (counts, out) = if primitive {
+                ("c", "a")
             } else {
-                ("counts", "out", "JSON.stringify(key(v,site))")
+                ("counts", "out")
             };
-            return Ok(format!("function each(rows,key,emit,site){{const {counts}=new Map(),{out}=[];for(let i=0;i<rows.length;i++){{const v=rows[i],id={id},o={counts}.get(id)||0;{counts}.set(id,o+1);const r=emit(v,id+':'+o,site);for(let j=0;j<r.length;j++){out}.push(r[j]);}}return {out};}}"));
+            let mut id = format!("key(v,site{index})");
+            if !primitive {
+                id = format!("JSON.stringify({id})");
+            }
+            return Ok(format!("function each(rows,key,emit,site){{const {counts}=new Map(),{out}=[];for(let i=0;i<rows.length;i++){{const v=rows[i],id={id},o={counts}.get(id)||0;{counts}.set(id,o+1);const r=emit(v,id+':'+o,site{index});for(let j=0;j<r.length;j++){out}.push(r[j]);}}return {out};}}"));
         }
         if primitive {
             return Ok("function each(rows,key,emit,s){const c=new Map();return rows.flatMap(v=>{const id=key(v,s),o=c.get(id)||0;c.set(id,o+1);return emit(v,id+':'+o,s);});}".into());
@@ -97,8 +120,14 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
     }
     if flat {
         each.patch("rows,key,emit)", "rows,key,emit,site)")?;
-        each.patch("key(v)", "key(v,site)")?;
-        let named = "return emit(v,id+':'+ordinal,site);";
+        let named = if indexed {
+            each.patch("flatMap(v=>", "flatMap((v,i)=>")?;
+            each.patch("key(v)", "key(v,site,i)")?;
+            "return emit(v,id+':'+ordinal,site,i);"
+        } else {
+            each.patch("key(v)", "key(v,site)")?;
+            "return emit(v,id+':'+ordinal,site);"
+        };
         each.patch(emit, named)?;
         emit = named;
     } else if plan.facts.each_prefix.get() {
@@ -281,6 +310,7 @@ fn compared(plan: &Plan, arm: ArmsId) -> Option<Rows> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct ButtonLabel {
+    pub(crate) node: NodesId,
     pub(crate) text: BindingsId,
     pub(crate) native_display: bool,
     pub(crate) fixed: bool,
@@ -365,13 +395,14 @@ pub(crate) fn plain_label(plan: &Plan, site: NodesId, tag: &str) -> Option<Butto
             };
             for (index, node) in plan.view_nodes().filter(|(_, n)| n.arm == Some(arm)) {
                 let button = NodesId(index as u32);
-                if let Some(text) = sole_text(plan, button, &node) {
+                if let Some((text_node, text)) = sole_text(plan, button, &node) {
                     if fixed && fixed_label(plan, &node, text).is_none() {
                         continue;
                     }
                     labels.insert(
                         button,
                         ButtonLabel {
+                            node: text_node,
                             text,
                             fixed,
                             native_display: native_display(plan, &node),
@@ -389,7 +420,7 @@ pub(crate) fn sole_text(
     plan: &Plan,
     site: NodesId,
     node: &exact_plan::NodesRow,
-) -> Option<BindingsId> {
+) -> Option<(NodesId, BindingsId)> {
     let text = |id| {
         let b = plan.binding(id);
         b.kind == BindingKind::Prop && b.id == exact_kernel_style::PropId::Text as u16
@@ -407,7 +438,11 @@ pub(crate) fn sole_text(
         && label.bindings.len == 1
         && plan.sole_children(Some(child), node.arm) == Some((&[], &[])))
     .then_some(())?;
-    label.bindings.iter().find(|&id| text(id))
+    label
+        .bindings
+        .iter()
+        .find(|&id| text(id))
+        .map(|id| (child, id))
 }
 
 // A fixed range under conditions has no enclosing item. The viewport
@@ -516,6 +551,11 @@ fn root_data(plan: &Plan) -> bool {
             .all(|r| matches!(r.kind, RegionKind::Each | RegionKind::When))
         && plan.slots.iter().all(|s| s.owner.is_none())
         && plan.derives.iter().all(|d| d.owner.is_none())
+}
+
+/// Whether [`emit`] prints the rows of this list.
+pub(crate) fn admits(plan: &Plan, id: usize) -> bool {
+    eligible(plan, id).is_some()
 }
 
 fn eligible(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
@@ -700,14 +740,35 @@ fn fixed_fields(plan: &Plan, arm: ArmsId) -> bool {
     })
 }
 
+/// Whether a flat row can take its ID from the cache. Joined routes pass the frame there,
+/// shells move the row to another function and inline children share a site.
+pub(super) fn own_site(
+    plan: &Plan,
+    scope: &Scope,
+    row: Option<&crate::binding_elide::RowPlan>,
+) -> bool {
+    let own = scope.flat
+        && !crate::routes::joined(plan)
+        && matches!(row, Some(crate::binding_elide::RowPlan::Shared(..)));
+    if own {
+        plan.facts.kept_site.set(true);
+    }
+    own
+}
+
 pub(super) fn fields(
     census: &mut Census,
     scope: &Scope,
     id: usize,
     level: Option<usize>,
+    own_site: bool,
     attrs: &[String],
 ) -> String {
-    let key = level.map_or_else(|| format!("'n{id}'+k"), |i| format!("'n'+s[{i}]+k"));
+    let key = match level {
+        Some(i) => format!("'n'+s[{i}]+k"),
+        None if own_site => "_+k".to_owned(),
+        None => format!("'n{id}'+k"),
+    };
     let attrs = attrs.join(",");
     if scope.shared_press && attrs.is_empty() {
         let empty = census.view_functions.constant("Object.freeze({})", None);

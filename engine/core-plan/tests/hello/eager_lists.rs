@@ -318,9 +318,8 @@ fn eager_percentage_height_checks_implied_and_themed_limits() {
 }
 
 #[test]
-fn eager_percentage_height_needs_a_known_layout_parent_in_a_slot() {
-    let plan = contract::compile_at_tier(
-        r#"component App:
+fn eager_percentage_height_reads_the_same_list_in_a_slot_and_in_a_copy() {
+    let source = r#"component App:
   view:
     view:
       Wrapper():
@@ -333,17 +332,26 @@ component Wrapper:
   view:
     column height=32:
       children
-"#,
+"#;
+    for tier in [
         contract::ComponentTier::Frames,
-    )
-    .unwrap();
-    let wire = exact_plan::Plan::decode(&plan.encode()).unwrap();
-    assert!(wire
-        .component_use_frames
-        .iter()
-        .any(|f| f.slot_arm.is_some()));
-    let gaps = admit(&wire).unwrap().missing;
-    assert_eq!(gaps.get("list.row-percentage-height"), Some(&1), "{gaps:?}");
+        contract::ComponentTier::Inline,
+    ] {
+        let plan = contract::compile_at_tier(source, tier).unwrap();
+        let wire = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        let fills = wire.component_use_frames.iter();
+        let filled = fills.filter(|f| f.slot_arm.is_some()).count();
+        assert_eq!(
+            filled,
+            if tier == contract::ComponentTier::Frames {
+                2
+            } else {
+                0
+            }
+        );
+        let gaps = admit(&wire).unwrap().missing;
+        assert!(gaps.is_empty(), "{gaps:?}");
+    }
 }
 
 #[test]
@@ -888,5 +896,23 @@ fn windowed_half_height_rows_track_a_resized_port() {
             let frame = reader.node_at(i).unwrap().layout.unwrap().rect;
             assert_eq!(frame.height, height * 32, "wrapper or child {i}");
         }
+    }
+}
+
+#[test]
+fn a_height_check_finds_the_list_of_a_distant_parent() {
+    // 256 siblings put the last view out of reach of the answers kept for nearby parents.
+    let views = |n: usize| format!("{:n$}view height=1\n", "").repeat(256);
+    for (rows, indent, expected) in [
+        (views(8), 8, Some(&1)),
+        (views(8), 6, None),
+        (format!("        view:\n{}", views(10)), 10, Some(&1)),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      list:\n{rows}{:indent$}view min-height=\"50%\"\n",
+            ""
+        );
+        let gaps = admit(&compile(&source)).unwrap().missing;
+        assert_eq!(gaps.get("list.row-percentage-height"), expected, "{gaps:?}");
     }
 }

@@ -118,6 +118,7 @@ impl Painter {
             links: &links.collect::<Vec<_>>(),
             faded: &[],
             looks: &looks(scene, companion, palette),
+            role: &roles(palette),
         };
         let pops = |c: &&Control| {
             let popover = c.meta.popover.as_ref();
@@ -138,6 +139,14 @@ impl Painter {
     }
 }
 
+/// The light and the dark form of a colour of the platform's, which this palette has for one of them.
+fn roles(palette: crate::paint::Palette) -> impl Fn(u32) -> Option<[u32; 2]> + Copy {
+    move |role| {
+        let role = exact_scene::ColourRole::of(role)?;
+        palette.role(role).map(|colour| [colour; 2])
+    }
+}
+
 /// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
 fn looks(
     scene: &exact_scene::Snapshot,
@@ -152,10 +161,7 @@ fn looks(
             (State::Held, node, held.press),
         ]
     });
-    let role = |role| {
-        let role = exact_scene::ColourRole::of(role)?;
-        palette.role(role).map(|colour| [colour; 2])
-    };
+    let role = roles(palette);
     let mut looks = hovered(scene, role);
     looks.extend(held.flat_map(|(state, node, row)| Look::of(scene, state, node, &row, role)));
     if palette.contrast().is_some() {
@@ -698,6 +704,31 @@ impl Stages {
         Self {
             page,
             over: Default::default(),
+        }
+    }
+
+    /// Has GTK put the tiles together with Vulkan too, where a GPU draws them. GTK's renderer for
+    /// OpenGL compiles its shaders at each start, but is the faster one without a GPU. The window
+    /// takes its renderer as it opens. GTK reads this name before `GSK_RENDERER`, which would also
+    /// pass to the programs that the app starts, and takes another renderer if this one fails.
+    pub fn prefer_vulkan(&self) {
+        use glib::object::ObjectType;
+        let shared = self.page.imp().shared.borrow();
+        let mut shared = shared.borrow_mut();
+        let gpu = shared.as_mut().is_ok_and(|shared| shared.view.has_gpu());
+        if !gpu || std::env::var_os("GSK_RENDERER").is_some() {
+            return;
+        }
+        let Some(display) = gdk::Display::default() else {
+            return;
+        };
+        // SAFETY: The display is alive, and GTK only reads the name, which is a constant.
+        unsafe {
+            glib::gobject_ffi::g_object_set_data(
+                display.as_ptr().cast(),
+                c"gsk-renderer".as_ptr(),
+                c"vulkan".as_ptr().cast_mut().cast(),
+            );
         }
     }
 

@@ -82,10 +82,15 @@ pub(in super::super) fn exercise_list_fixture(
     }
     let mut manifest = serde_json::json!({
         "lang": language,
-        "data": if matches!(case, "Atoms" | "Collection") { vec!["markdown-links"] } else { vec![] },
+        "data": if matches!(case, "Atoms" | "Collection" | "SelectionGroup") { vec!["markdown-links"] } else { vec![] },
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio"), "compactToolbar":compact_toolbar}}}
     });
+    if case == "Paste" {
+        manifest["packages"] =
+            serde_json::json!([exact_module_schema::local::clipboard::PACKAGE_ID]);
+        manifest["grants"] = serde_json::json!(["clipboard.write"]);
+    }
     if case == "OpenURL" {
         manifest["open_url"] = serde_json::json!({"schemes":["reader"]});
     }
@@ -110,6 +115,15 @@ pub(in super::super) fn exercise_list_fixture(
             "documentField":"draft", "documentTitle":"find"
         });
     }
+    if case == "Sidebar" && worker {
+        manifest["start_url"] = "/deck/2/cards?q=owl".into();
+    }
+    if case == "Restore" {
+        manifest["start_url"] = "/library".into();
+        manifest["protocol_handlers"] = serde_json::json!([
+            {"protocol":"books-demo","url":"/book?source=%s"}
+        ]);
+    }
     if case == "Protocol" {
         manifest["protocol_handlers"] = serde_json::json!([
             {"protocol":"orders-demo","url":"/open?source=%s"},
@@ -121,6 +135,9 @@ pub(in super::super) fn exercise_list_fixture(
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     let suffix = if worker { "" } else { "-direct" };
     let out = format!("target/macos-{}{suffix}", case.to_lowercase());
+    // The hourly run requests an offscreen window. Otherwise check the live editor in a key window.
+    let active_editor =
+        case == "KeepMounted" && std::env::var("EXACT_MAIL_VISIBLE").as_deref() != Ok("0");
     exercise_window(
         dir,
         &workspace_root().join(out),
@@ -135,7 +152,7 @@ pub(in super::super) fn exercise_list_fixture(
                 | "TitleSegments"
                 | "Closing"
                 | "WorkerRestart"
-        ),
+        ) || active_editor,
     )
 }
 

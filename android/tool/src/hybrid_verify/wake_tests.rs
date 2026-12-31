@@ -53,6 +53,11 @@ fn a_screen_request_needs_both_sides_of_its_reader_only_when_selected() {
     let window: &[_] = &["capture", "brightness"];
     for (request, class, methods) in [
         (
+            r#"transform="skewX(10deg)" transition="transform 1s""#,
+            "ListNative",
+            &["observe"][..],
+        ),
+        (
             "wakelock=\"screen\"",
             "power.WakeNative",
             &["takeDelta"][..],
@@ -230,6 +235,8 @@ fn only_apps_with_a_date_a_file_input_or_a_select_ship_its_picker() {
     let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";
     let (none, date): (&[_], &[_]) = (&[], &["ExactPickerHost"]);
     let files: &[_] = &["FileInputHost"];
+    let folders: &[_] = &["FileInputHost", "FileFoldersKt"];
+    let drops: &[_] = &["DropHost"];
     let (time, menu): (&[_], &[_]) = (&["ExactPickerHost", "TimePickerKt"], &["SelectHost"]);
     for (control, picker) in [
         ("text \"Hello\"", none),
@@ -238,19 +245,29 @@ fn only_apps_with_a_date_a_file_input_or_a_select_ship_its_picker() {
         ("input type=\"time\" aria-label=\"Time\"", time),
         ("input type=\"datetime-local\" aria-label=\"At\"", time),
         ("input type=\"file\" aria-label=\"Import\"", files),
+        (
+            r#"input type="file" webkitdirectory=true aria-label="Album""#,
+            folders,
+        ),
         (select, menu),
+        (
+            "column dropAccept=\"image/*\" drop=take:\n      text \"Drop here\"",
+            drops,
+        ),
     ] {
-        let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
+        let plan = contract::compile(&format!("component App:\n  state seen = false\n  action take:\n    seen = true\n  view:\n    {control}\n")).unwrap();
         let ships = |classes: &[&str]| {
             let dex = classes.iter().map(|c| format!("exact.android.{c}"));
             verify(&plan, false, &dex.collect(), "").is_ok()
         };
-        for present in [none, date, time, files, menu] {
+        for present in [none, date, time, files, folders, menu, drops] {
             assert_eq!(ships(present), picker == present, "{control}, {present:?}");
         }
         for stub in [
+            "FileFoldersStubKt",
             "ExactPickerHostStubKt",
             "FilePickerStubKt",
+            "FileDropsStubKt",
             "TimePickerStubKt",
             "SelectMenuStubKt",
         ] {
@@ -735,4 +752,11 @@ fn only_an_app_that_shows_a_file_has_the_viewer_and_its_provider() {
             );
         }
     }
+}
+
+#[test]
+fn the_list_transition_stub_never_ships() {
+    let plan = contract::compile("component App:\n  view:\n    box\n").unwrap();
+    let dex = ["exact.android.ListTransitionsStubKt".to_owned()].into();
+    assert!(verify(&plan, false, &dex, "").is_err());
 }

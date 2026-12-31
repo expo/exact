@@ -12,6 +12,8 @@ mod android_pointer;
 mod android_streams;
 #[path = "table/authored.rs"]
 mod authored;
+#[path = "table/capture.rs"]
+mod capture;
 #[path = "table/clipboard.rs"]
 mod clipboard;
 #[path = "../../contract/cli/tests/it/docs/examples.rs"]
@@ -58,6 +60,8 @@ mod states;
 #[path = "table/streams.rs"]
 mod streams;
 mod support;
+#[path = "table/swift.rs"]
+mod swift_inputs;
 #[path = "table/text_selection.rs"]
 mod text_selection;
 #[path = "table/undescribed.rs"]
@@ -65,6 +69,8 @@ mod undescribed;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "table/updates.rs"]
 mod updates;
+#[path = "table/variants.rs"]
+mod variants;
 #[path = "table/vectors.rs"]
 mod vectors;
 #[path = "table/video.rs"]
@@ -596,6 +602,10 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
         ("exact module new barcode", &[("app.json", b"{}")]),
         ("exact setup --check", &[]),
         (
+            "exact swift ios --out host",
+            &[("app.contract", b"component App:\n  view:\n    text \"Hi\"\n")],
+        ),
+        (
             "exact build web --release --profile direct",
             &[
                 (
@@ -939,13 +949,10 @@ fn a_host_that_cannot_skip_transitions_names_the_command_and_what_works_there() 
         let out = check(host);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    for (host, works) in [
-        ("linux", "bind `transition` to a state"),
-        ("windows", "each change already shows at once"),
-    ] {
+    for host in ["linux", "windows"] {
         let findings = format!("{:?}", check(host).findings);
         assert!(
-            findings.contains("motion") && findings.contains(works),
+            findings.contains("motion") && findings.contains("bind `transition` to a state"),
             "{host}: {findings}"
         );
     }
@@ -966,26 +973,25 @@ fn a_host_that_cannot_report_the_end_of_a_motion_names_what_works_there() {
       button "Next" id="next" press=grade
       box id="card" width=48 height=48 opacity=(away ? 0 : 1) transition="opacity 200ms ease"
 "#;
-    let app = br#"{"app":{"id":"com.example.deck","name":"Deck"}}"#;
-    for (host, works) in [
-        ("web", None),
-        ("ios", None),
-        ("macos", None),
-        ("android", None),
-        ("linux", None),
-        ("windows", Some("do what `next` does in this action")),
-    ] {
-        let files: [(&str, &[u8]); 2] = [("app.contract", source.as_bytes()), ("app.json", app)];
-        let out = run(&format!("exact check {host} app.contract"), &files).0;
-        let findings = format!("{:?}", out.findings);
-        assert_eq!(out.exit_code == 0, works.is_none(), "{host}: {findings}");
-        if let Some(works) = works {
-            assert!(
-                findings.contains("motion") && findings.contains(works),
-                "{host}: {findings}"
-            );
-        }
+    let check = |host: &str, renderer: &str| {
+        let app = format!(
+            r#"{{"app":{{"id":"com.example.deck","name":"Deck"}},"renderer":"{renderer}"}}"#
+        );
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", app.as_bytes()),
+        ];
+        run(&format!("exact check {host} app.contract"), &files).0
+    };
+    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
+        let out = check(host, "platform");
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
+    let findings = format!("{:?}", check("windows", "uniform").findings);
+    assert!(
+        findings.contains("do what `next` does in this action"),
+        "{findings}"
+    );
 }
 
 #[test]

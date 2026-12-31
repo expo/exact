@@ -25,6 +25,8 @@ const PAGE: &str = r##"component App:
     openURL("https://enter.example/")
   action pick(value: string):
     openURL("https://choice.example/")
+  action tint(value: string):
+    copyText(value)
   action save:
     saveFile("save", text="hello", suggestedName="Notes.txt")
   view:
@@ -50,6 +52,7 @@ const PAGE: &str = r##"component App:
       select value="a" change=pick testId="choice" aria-label="Choice":
         option "A" value="a"
         option "B" value="b"
+      input type="color" value="#336699" change=tint testId="tint" aria-label="Tint"
 "##;
 
 fn app(grants: &[&str]) -> App {
@@ -144,6 +147,9 @@ fn seeded_enter_in_a_field_and_a_choice_count_as_a_press() {
             "open https://choice.example/"
         ]
     );
+    let tint = display.host.find("tint").unwrap();
+    display.host.pick_colour(tint, "#cc3366".into()).unwrap();
+    assert_eq!(said.take(), ["copy #cc3366"]);
 }
 
 #[test]
@@ -276,4 +282,45 @@ fn a_press_offers_the_granted_file_and_title_to_the_viewer() {
         *shown.borrow(),
         [("app:/data/sent.pdf".to_owned(), "Plan.pdf".to_owned())]
     );
+}
+
+#[test]
+fn clipboard_package_uses_the_standard_windows_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("app.contract");
+    use exact_core_plan::clipboard_identity::PACKAGE_ID;
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.copy", "name": "Copy"},
+        "packages": [PACKAGE_ID],
+        "grants": ["clipboard.write"]
+    });
+    std::fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    let source = format!(
+        r#"use writeText as put from "{PACKAGE_ID}"
+component App:
+  action copy:
+    put(text="Tea")
+  view:
+    button "Copy" press=copy testId="copy"
+"#
+    );
+    std::fs::write(&path, source).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&path, "windows").unwrap()
+    else {
+        panic!()
+    };
+    assert!(admit(&plan, &app(&[]))
+        .unwrap_err()
+        .iter()
+        .any(|r| r.message.contains("clipboard.write")));
+    let mut display = launch(root, app(&["clipboard.write"]), plan, None, || {});
+    let copies = Rc::new(RefCell::new(Vec::new()));
+    let output = copies.clone();
+    display
+        .host
+        .on_copy(move |text| output.borrow_mut().push(text.to_owned()));
+    click(&mut display, "copy");
+    assert_eq!(copies.take(), ["Tea"]);
 }

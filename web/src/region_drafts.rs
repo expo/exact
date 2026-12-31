@@ -1,9 +1,9 @@
 //! Build the route templates and install their cold documents.
 use super::press::{press_rows, PressRows};
 use super::{
-    chunk, codes_for, cold, cold_timers, continuation, included, literal, loader, navigation,
-    needs_router, quote_rows, refusable, route_name, scalar, selection, stack_views,
-    template_selection, writes_router, Document, Files, Handoff, GUARD,
+    chunk, codes_for, cold, cold_timers, continuation, included, literal, loader,
+    native_navigation, needs_router, quote_rows, refusable, route_name, scalar, selection,
+    stack_views, template_selection, writes_router, Document, Files, Handoff, GUARD,
 };
 use crate::control_emission::optional;
 use crate::events::Template;
@@ -95,7 +95,7 @@ pub(super) fn split_drafts(
         if !local.refusals.is_empty() {
             return Err(format!("Route {name} region: {:?}", local.refusals));
         }
-        outcome.file_mask |= page.boot.rows.file_mask;
+        outcome.file_mask = outcome.file_mask.max(page.boot.rows.file_mask);
         let view = &page.activation[page.activation_view.ok_or("selected route view")?];
         // The continuation's transaction already defines equal. The chunk
         // context binds it only for templates that compare structured values.
@@ -110,15 +110,14 @@ pub(super) fn split_drafts(
         }
         let rules = projection::props::install_rules(&selected_plan);
         let login = crate::control::submit::split_guard(&selected_plan);
-        let fns = crate::expr::fns::definitions(&selected_plan, &[&helpers, code, view]);
-        let view = format!(
-            "(()=>{{{rules}{login}{tables}{row_tables}{helpers}{fns}{code}return ({view});}})()"
-        );
+        let mut view = format!("{helpers}{code}return ({view});");
+        let fns = crate::expr::fns::definitions(&selected_plan, &mut view, |_| {});
+        let view = format!("(()=>{{{rules}{login}{tables}{row_tables}{fns}{view}}})()");
         raw_templates.insert(name.clone(), view);
         selections.insert(name, selected);
     }
     let mut hints = BTreeSet::new();
-    let redirects = navigation(plan, &mut hints);
+    let redirects = !native_navigation(plan, &mut hints);
     let hints = if hints.is_empty() {
         BTreeSet::new()
     } else {

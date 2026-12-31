@@ -50,6 +50,7 @@ internal class Shutter : CameraShutter() {
         private var restoring: ((Boolean) -> Unit)? = null
         private var retired: SurfaceTexture? = null
         override val available get() = super.available && end == null
+        /*rate*/ override val controlsPreview get() = super.controlsPreview && end == null
 
         override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
             if (retiring) {
@@ -68,7 +69,12 @@ internal class Shutter : CameraShutter() {
             val surface = target ?: unavailable()
             if (!available) unavailable()
             end = lost
-            return PreviewLease(camera, surface) { restored ->
+            val started = onRequest?.let { notify ->
+                { request: android.hardware.camera2.CaptureRequest ->
+                    activity.mainExecutor.execute { if (end === lost) notify(request) }
+                }
+            }
+            return PreviewLease(camera, surface, started) { restored ->
                 activity.mainExecutor.execute {
                     end = null
                     if (surface === target) {

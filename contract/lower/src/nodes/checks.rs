@@ -38,17 +38,11 @@ impl Lowerer<'_> {
         span: &Span,
         t: &tags::Tag,
     ) -> Result<(), LowerError> {
-        decorations::check_field(tag, expanded)?;
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
                 sites.atoms.get_or_insert(atoms);
                 if !expanded.iter().any(|a| a.name == "atomFaces") {
                     sites.undrawn_atoms.get_or_insert(atoms);
-                }
-                let has = |name| expanded.iter().any(|a| a.name == name);
-                let styled = atoms::is_markdown(expanded) || has("atompress");
-                if tag == "textarea" && styled {
-                    sites.apple_atoms.get_or_insert(atoms);
                 }
             }
         }
@@ -94,9 +88,17 @@ impl Lowerer<'_> {
         // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
         if let Some(a) = expanded.iter().find(|a| a.name == "-exact-video-start") {
-            if tag != "video" || !matches!(self.cx.shortcut_platform, None | Some("ios" | "macos"))
+            if tag != "video"
+                || !matches!(
+                    self.cx.shortcut_platform,
+                    None | Some("ios" | "macos" | "android" | "linux")
+                )
             {
-                return err("lower-attr-tag", "Remove `-exact-video-start`. It belongs on a video in a standalone iOS or macOS app.", a.span);
+                let why = match self.cx.shortcut_platform {
+                    Some("web") => "Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream.",
+                    _ => "Remove `-exact-video-start`. It belongs on a video in an Android, Linux or standalone iOS or macOS app.",
+                };
+                return err("lower-attr-tag", why, a.span);
             }
             if !matches!(&a.value, Expr::Str(word, _) if word == "best") {
                 return err(
@@ -155,7 +157,7 @@ impl Lowerer<'_> {
             }
         }
         search::check_header(tag, parent_tag, expanded)?;
-        search::check_placement(tag, self.in_header, expanded)?;
+        search::check_placement(tag, self.in_header, self.bottom_toolbar_parent, expanded)?;
         if let Some(attr) = expanded.iter().find(|a| a.name == "toolbarPlacement") {
             let mut words = Vec::new();
             crate::values::string_leaves(&attr.value, &mut words);

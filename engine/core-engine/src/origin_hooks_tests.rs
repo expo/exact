@@ -320,6 +320,8 @@ fn timers_read_published_frames_and_live_scroll_offsets() {
     scroll height=80 testId="port"
       column height=(tall ? 50 : 20)
       column id="item" height=200
+      for i in range(64) key=i
+        text `Item ${i}`
 "#,
     );
     let mut h = Host::new(&plan);
@@ -339,6 +341,11 @@ fn timers_read_published_frames_and_live_scroll_offsets() {
     #[cfg(debug_assertions)]
     assert_eq!(row_reads(&h.engine), before, "no firing");
     read(&mut h.engine, 20., 320.);
+    #[cfg(debug_assertions)]
+    assert!(
+        row_reads(&h.engine) - before < 20,
+        "measuring one box read unrelated rows"
+    );
     #[cfg(debug_assertions)]
     let before = row_reads(&h.engine);
     read(&mut h.engine, 20., 320.);
@@ -431,4 +438,55 @@ component App
 
     h.engine.act_by_name("lock", &[]).unwrap();
     assert_eq!(check(&h.engine), (false, 2));
+}
+
+#[test]
+fn an_unrelated_input_does_not_project_layout() {
+    let plan = contract::compile_at_tier(
+        r#"component App:
+  state width = 60
+  state seen = 0
+  action grow():
+    width = width + 10
+  action inspect():
+    seen = frame("sample").width
+  view:
+    column:
+      column id="sample" width=width height=20
+      Tools(id="one", bump=grow, check=inspect)
+      Tools(id="two", bump=grow, check=inspect)
+      text (`Width ${seen}`)
+component Tools(id: string, bump: action(), check: action()):
+  action read():
+    check()
+  view:
+    column:
+      button "Grow" testId=(id + "grow") press=bump
+      button "Inspect" testId=(id + "inspect") press=read
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    assert!(!plan.component_use_frames.is_empty());
+    let mut engine = CoreEngine::new(&plan, 1, host()).unwrap();
+    engine.open("/").unwrap();
+    for id in ["grow", "inspect"] {
+        let h = engine.take_revision().unwrap().unwrap().header;
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let Answered::Node(Some(node)) = engine
+            .sync(Question::Find {
+                test_id: format!("one{id}"),
+            })
+            .unwrap()
+        else {
+            panic!("missing {id}")
+        };
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        if id == "grow" {
+            assert!(engine.view.frame_epoch.is_none());
+        }
+    }
+    assert_eq!(engine.slot_by_name("seen"), Some(&Value::Number(70.)));
 }

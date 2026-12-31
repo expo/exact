@@ -11,6 +11,7 @@ const MEMBER_TARGET: &str = "hostTargets[0][e.resource]";
 pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
     use exact_plan::{bytecode::instructions, SlotsId, StrId};
     let (module, mut any_send, mut app_send) = (&plan.facts.app_module, false, false);
+    let results: BTreeSet<_> = plan.mutations.iter().map(|row| row.slot).collect();
     for action in &plan.actions {
         // What each path has done with each result slot. Branches that exclude each other
         // may each do one of the two. Jumps only go forward.
@@ -27,8 +28,9 @@ pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
                 used = Some(mutation.slot);
                 app_send |=
                     module.enabled() && module.has_source(plan.str(StrId(op.args[1] as u32)));
-            } else if op.op == Opcode::StoreSlot && !plan.mutations.is_empty() {
-                used = Some(SlotsId(op.args[0] as u32));
+            } else if op.op == Opcode::StoreSlot {
+                let slot = SlotsId(op.args[0] as u32);
+                used = results.contains(&slot).then_some(slot);
             }
             if let Some(slot) = used {
                 let sends = op.op == Opcode::Send;
@@ -107,7 +109,16 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         format!("  if(stamp!==hostStamp){{hostStamp=stamp;hostAdvance();}}\n{finish}}};\n");
     let panes = crate::routes::joined(plan)
         && (crate::output::plan_has_tabpanel(plan) || crate::resource::outlet_key(plan).is_some());
-    let host = select_template(include_str!("host-dev.js"), "panes", panes);
+    let host = select(
+        include_str!("host-dev.js"),
+        &[
+            ("panes", panes),
+            (
+                "frame",
+                plan.facts.flat_view.get() && crate::routes::joined(plan),
+            ),
+        ],
+    );
     let mut runtime = String::with_capacity(32 * 1024);
     for part in [
         include_str!("host-dev-start.js"),
@@ -174,8 +185,9 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         "instances",
         plan.repeated_mutations(),
     );
-    let asks = crate::commands::selected(plan).permission_send;
-    let end = select_template(&end, "permission", asks);
+    let selected = crate::commands::selected(plan);
+    let end = select_template(&end, "permission", selected.permission_send);
+    let end = select_template(&end, "models", selected.model_send);
     let end = select_template(&end, "snaps", census.list_windows.snaps);
     let end = select_template(&end, "across", census.list_windows.across);
     let end = select_template(&end, "windows", census.list_windows.enabled());
@@ -284,30 +296,24 @@ pub(super) fn checkpoint(
     instances: Option<&crate::routes::InstanceSlots<'_>>,
 ) -> Checked<String> {
     let (save, restore) = pick(late, ("initialized,", "initialized=saved.initialized;"));
-    let (locals, rollback) = match instances {
-        Some(slots) if slots.keeps() => (
-            ",kept:keptBegin(),instances:structuredClone(routeLocals)",
-            "routeLocals=saved.instances;keptFinish(saved.kept,true);",
-        ),
-        Some(_) => (
-            ",instances:structuredClone(routeLocals)",
-            "routeLocals=saved.instances;",
-        ),
-        None => ("", ""),
-    };
-    // Without the request fields the preceding slot or control already ends in a comma.
-    let locals = if local {
-        locals.trim_start_matches(',')
-    } else {
-        locals
-    };
+    // Like root slots, Contract values are immutable. Only their cells change
+    // during a turn, including the mutation owner and its current arguments.
+    let mut locals = String::new();
+    let mut rollback = String::new();
+    if let Some(slots) = instances {
+        locals.push_if(!local, ",");
+        locals.push_if(slots.keeps(), "kept:keptBegin(),");
+        locals.push_str("instances:[...routeLocals].map(([k,v])=>[k,{...v}])");
+        rollback.push_str("routeLocals=new Map(saved.instances);");
+        rollback.push_if(slots.keeps(), "keptFinish(saved.kept,true);");
+    }
     crate::control_emission::parts(
         template,
         &[
             ("late-save", save),
             ("late-restore", restore),
-            ("instance-save", locals),
-            ("instance-restore", rollback),
+            ("instance-save", &locals),
+            ("instance-restore", &rollback),
         ],
     )
 }
@@ -340,6 +346,7 @@ pub(super) fn page_request_template(
         "finite-args" => numeric && crate::resource::guarded(plan, None),
         "forced" => development || delivery && !bare,
         "draft" => draft,
+        "batch" => !plan.mutations.is_empty(),
         "decode-scalar" => decodes(&plan.facts.scalar_decoder),
         "decode-array" => decodes(&plan.facts.array_decoder),
         "resources" => !bare,
@@ -405,6 +412,7 @@ pub(super) fn page_request_template(
 fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
     let choices = [
         "instances",
+        "batch",
         "hydrate",
         "trace",
         "finite-args",
@@ -439,7 +447,7 @@ fn whole_template(source: &str, writes: bool) -> String {
     request_template(source, |choice| match choice {
         "draft" | "hydrate" | "live" | "instances" | "owners" | "keys" | "replies" | "handlers"
         | "preparation" => false,
-        "mixed" | "scheduled" | "writes" => writes,
+        "batch" | "mixed" | "scheduled" | "writes" => writes,
         _ => true,
     })
 }
@@ -748,17 +756,21 @@ pub(super) fn route_turn(
         runtime.before("turn.error=error;", "mediaBatch=priorMedia;")?;
     }
     if !plan.facts.embed_non_doc.get() && crate::regions::redirects(plan) {
-        // The address already changed. Give it a fresh turn while the failed
-        // handler still returns refusal to the queue that owns its commands.
-        runtime.patch(
-            "turn.error=error;",
-            concat!(
-                "if(traversing==='refused'){",
-                "traversing='arrived';console.error(error);",
-                "routeInput(routeAddress()+location.hash,null);verdict='CommitRefused';}",
-                "turn.error=error;",
-            ),
-        )?;
+        // The browser changed the address before the action ran. If the action failed, an empty
+        // turn puts back the address of the page that stays. A turn that only waits for a file of
+        // the app runs again and keeps the address. If the history refused the action's address,
+        // the page at the changed address opens. Either way the failed handler still returns
+        // refusal to the queue that owns its commands.
+        let own = pick(blur, "&&!routeBlur.field&&!routeBlur.arrival?.redirected");
+        let patch = format!(
+            "if(traversing==='link'&&!error?.regionPending{own}){{\
+             traversing='arrived';turn(()=>{{}});verdict='CommitRefused';}}\
+             else if(traversing==='refused'){{\
+             traversing='arrived';console.error(error);\
+             routeInput(routeAddress()+location.hash,null);verdict='CommitRefused';}}\
+             turn.error=error;"
+        );
+        runtime.patch("turn.error=error;", &patch)?;
     }
     if runtime.matches("commitView();").count() != 1 {
         return Err("a routed turn must call commitView(); exactly once".into());
@@ -886,6 +898,10 @@ pub(super) fn guarded_turn(
         enforce.push_str(&note_answers(plan, fence, forgets)?);
     }
     enforce.push_if(guards, "routeGuardEnforce();");
+    enforce.push_if(
+        crate::app_data::client::resets(plan) && crate::app_data::client::restarts(plan),
+        "$clientGates(saved);",
+    );
     // A guard can refuse a tab and start a reset itself.
     enforce.push_if(forgets && fence, "saved.forget||=routeFenceNext;");
     // One fact decides whether the page hears of a `reset` and whether a turn acts on it.
@@ -1012,7 +1028,7 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
                     .rfind(|(s, ..)| *s == id && !crate::provenance::site_css(*s))
                     .map(|&(_, c, _)| {
                         if name.replace('_', "-") == c {
-                            "true".into()
+                            "!0".into()
                         } else {
                             quote(c)
                         }

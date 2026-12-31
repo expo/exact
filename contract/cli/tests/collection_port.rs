@@ -3,6 +3,7 @@
 //! Apple tool call refuses an app that declares a collection with `lower-collection-port`.
 //! The seed admits the port on `compile_path_mapped`.
 
+use crate::folder::Folder;
 use contract::{CompileError, CompiledCollection};
 use exact_plan::collection::{Admission, CollectionPlan};
 use std::path::{Path, PathBuf};
@@ -30,25 +31,17 @@ component Notes:
 "#;
 
 /// An app directory holding `source`, removed when dropped.
-struct App(PathBuf);
+struct App(Folder);
 
 impl App {
-    fn new(name: &str, source: &str) -> Self {
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("contract-collection-port-{name}-{id}"));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn new(source: &str) -> Self {
+        let dir = Folder::new();
         std::fs::write(dir.join("app.contract"), source).unwrap();
         Self(dir)
     }
 
     fn path(&self) -> PathBuf {
         self.0.join("app.contract")
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -90,13 +83,13 @@ fn admitting(app: &Path, entries: &[(&'static str, Entry)]) -> Vec<String> {
 
 #[test]
 fn every_web_and_apple_entry_refuses_the_collection_port() {
-    let app = App::new("refused", NOTES);
+    let app = App::new(NOTES);
     assert_eq!(admitting(&app.path(), &entries()), Vec::<String>::new());
 }
 
 #[test]
 fn the_port_admitted_on_compile_path_mapped_is_refused() {
-    let app = App::new("seed", NOTES);
+    let app = App::new(NOTES);
     let mut seeded = entries();
     seeded[1].1 = |p| contract::compile_path_collection_mapped(p).map(drop);
     let found = admitting(&app.path(), &seeded);
@@ -105,7 +98,7 @@ fn the_port_admitted_on_compile_path_mapped_is_refused() {
 
 #[test]
 fn the_development_entry_admits_the_port_with_its_source_map() {
-    let app = App::new("admitted", NOTES);
+    let app = App::new(NOTES);
     let CompiledCollection {
         envelope,
         plan,
@@ -129,7 +122,7 @@ fn manifest_finalization_keeps_collection_paging() {
     let url = "  url \"https://products.example/items\"\n";
     assert_eq!(fixture.matches(url).count(), 1);
     let source = fixture.replacen(url, &format!("{url}  next link\n  max-pages 25\n"), 1);
-    let app = App::new("paged", &source);
+    let app = App::new(&source);
     let path = app.path();
     let original = contract::compile_path_collection_mapped(&path).unwrap();
     assert!(original.plan.plan().app_id.is_empty());
@@ -170,7 +163,7 @@ fn the_development_entry_refuses_an_app_with_no_collection() {
             "        for n in notes:\n",
             "        for n in [Note(id=\"a\", title=\"a\")] key=n.id:\n",
         );
-    let app = App::new("plain", &plain);
+    let app = App::new(&plain);
     contract::compile_path_mapped(&app.path()).expect("an ordinary app compiles");
     let refused = contract::compile_path_collection_mapped(&app.path()).err();
     assert_eq!(refused.map(|e| e.id), Some("lower-no-collection".into()));

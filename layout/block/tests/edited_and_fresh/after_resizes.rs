@@ -659,6 +659,90 @@ fn a_box_keeps_the_question_that_placed_it_when_an_older_resize_is_recorded_afte
     assert_fresh(root, &edits);
 }
 
+/// The first resize lays out the clipped column twice: at its height, where the column around it is
+/// measured, and then lower. The second one finds the first of these layouts again.
+#[test]
+fn an_edit_reaches_a_layout_that_measured_a_box_before_the_one_that_placed_it() {
+    let auto = LengthValue::Auto;
+    let percent = LengthValue::Percent;
+    let least = BoxStyle {
+        min_size: [auto, percent(0.9)],
+        ..column()
+    };
+    let high = |width, height| BoxStyle {
+        size: [width, px(height)],
+        ..column()
+    };
+    let clipped = BoxStyle {
+        overflow: [Overflow::Hidden; 2],
+        ..high(auto, 120.)
+    };
+    let at_most = |height| BoxStyle {
+        max_size: [auto, px(height)],
+        ..sized(px(20.), percent(1.))
+    };
+    let half = node(sized(auto, percent(0.5)), vec![node(at_most(45.), vec![])]);
+    let tall = node(sized(auto, px(200.)), vec![]);
+    let low = block(vec![node(sized(px(20.), px(100.)), vec![])]);
+    let low = node(sized(auto, px(15.)), vec![low]);
+    let page = node(least, vec![node(clipped, vec![tall, half]), low]);
+    let root = |width, height| high(px(width), height);
+    let low = |width| Edit::Style(8, sized(px(width), px(100.)));
+    let edits = [
+        low(30.),
+        Edit::Style(0, root(90., 100.)),
+        low(20.),
+        Edit::Style(0, root(90., 200.)),
+        Edit::Style(5, at_most(50.)),
+    ];
+    assert_fresh(node(root(300., 200.), vec![page]), &edits);
+}
+
+/// In the last turn but one, a run of the clipped column joins one from before that turn. It takes the
+/// place of what a run between the two asked of the table, whose record is then incomplete. When a
+/// later run asks more, it still is: a debug build asserts that.
+#[test]
+fn a_record_that_lost_a_question_to_an_older_run_stays_incomplete() {
+    let auto = LengthValue::Auto;
+    let percent = LengthValue::Percent;
+    let least = BoxStyle {
+        min_size: [auto, percent(0.9)],
+        ..column()
+    };
+    let high = |width, height| BoxStyle {
+        size: [width, px(height)],
+        ..column()
+    };
+    let clipped = BoxStyle {
+        overflow: [Overflow::Hidden; 2],
+        ..high(auto, 120.)
+    };
+    let as_high = sized(px(20.), percent(1.));
+    let table = node(style(Display::Table), vec![node(as_high.clone(), vec![])]);
+    let tall = node(sized(auto, px(200.)), vec![]);
+    let low = node(sized(auto, px(15.)), vec![block(vec![block(vec![])])]);
+    let page = node(least, vec![node(clipped, vec![tall, table]), low]);
+    let resized = |width, height| Edit::Style(0, high(px(width), height));
+    let mut padded = sized(auto, px(15.));
+    padded.padding[0] = px(6.);
+    let capped = BoxStyle {
+        max_size: [auto, px(45.)],
+        ..as_high
+    };
+    let edits = [
+        Edit::Style(7, sized(px(45.), auto)),
+        resized(90., 60.),
+        Edit::Style(3, sized(px(30.), px(200.))),
+        Edit::Together(vec![
+            resized(150., 80.),
+            Edit::Style(6, padded),
+            resized(150., 200.),
+        ]),
+        Edit::Style(5, capped),
+    ];
+    assert_fresh(node(high(px(300.), 200.), vec![page]), &edits);
+}
+
 /// 0 grid > 1 block > { 2 box, 3 lanes, 4 text }
 /// The resize forgets what the block had asked of the text, and the text is then taken out.
 #[test]
@@ -779,4 +863,229 @@ fn a_grid_measures_its_items_by_the_layouts_that_a_resize_left() {
     let edits = [page(300.), Edit::Text(5, 9), page(280.), Edit::Text(5, 2)];
     let [work, _] = assert_fresh(tree, &edits);
     assert!(work[2].max(work[4]) < work[0], "{work:?}");
+}
+
+/// Two pictures share a row, and what is in them is as high as they are, so a height that is given
+/// to the row could change them. The columns around it keep heights that are not definite, and a
+/// resize lays each out once, as around a box that reads no height.
+#[test]
+fn columns_of_indefinite_height_are_laid_out_once_around_pictures() {
+    let full = || node(sized(LengthValue::Auto, LengthValue::Percent(1.)), vec![]);
+    let picture = || BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Percent(0.),
+        min_size: [px(0.); 2],
+        aspect_ratio: Some(AspectRatio::new(3., 2.)),
+        ..flex(FlexDirection::Column)
+    };
+    let pictures = || {
+        row(vec![
+            node(picture(), vec![full()]),
+            node(picture(), vec![full()]),
+        ])
+    };
+    let plain = || node(sized(LengthValue::Auto, px(40.)), vec![]);
+    let column = || BoxStyle {
+        flex_shrink: 0.,
+        ..flex(FlexDirection::Column)
+    };
+    let resize = |feed: Node, columns: usize| {
+        let narrow = BoxStyle {
+            size: [px(100.), LengthValue::Auto],
+            ..column()
+        };
+        let mut page = node(narrow, vec![feed]);
+        for _ in 0..columns {
+            page = node(column(), vec![page]);
+        }
+        let page = node(wide_column(300.), vec![page]);
+        let widths = [290., 280.].map(|width| Edit::Style(0, wide_column(width)));
+        let [work, _] = assert_fresh(page, &widths);
+        work[2]
+    };
+    let around = |feed: &dyn Fn() -> Node| resize(feed(), 8) - resize(feed(), 4);
+    assert_eq!(around(&pictures), around(&plain));
+}
+
+/// So is a block around an image that reads a height, as if the image read none.
+#[test]
+fn blocks_in_a_column_of_indefinite_height_are_laid_out_once_around_images() {
+    let resize = |height, items: usize| {
+        let image = BoxStyle {
+            leaf_sizing: LeafSizing::Replaced {
+                ratio_from_host: true,
+            },
+            ..sized(LengthValue::Auto, height)
+        };
+        let item = || block(vec![Node(image.clone(), images::loaded(4, 2), vec![])]);
+        let list = node(column(), (0..items).map(|_| item()).collect());
+        let widths = [290., 280.].map(|width| Edit::Style(0, wide_column(width)));
+        let [work, _] = assert_fresh(node(wide_column(300.), vec![list]), &widths);
+        work[2]
+    };
+    let around = |height| resize(height, 8) - resize(height, 4);
+    assert_eq!(around(LengthValue::Percent(1.)), around(LengthValue::Auto));
+}
+
+/// The item is higher than its ratio makes it, and the row stretches it. Its percentage takes the
+/// height that this gives, but only once the row is laid out again at the height it has.
+#[test]
+fn a_resize_lays_out_a_row_again_around_an_item_higher_than_its_ratio() {
+    let item = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: px(0.),
+        min_size: [px(0.), LengthValue::Auto],
+        aspect_ratio: Some(AspectRatio::new(2., 1.)),
+        ..style(Display::Block)
+    };
+    let half = node(sized(px(20.), LengthValue::Percent(0.5)), vec![]);
+    let high = node(sized(px(20.), px(60.)), vec![]);
+    let feed = node(column(), vec![row(vec![node(item, vec![half, high])])]);
+    let page = block(vec![node(sized(LengthValue::Auto, px(200.)), vec![feed])]);
+    let widths = [150., 320.].map(|width| Edit::Style(0, sized(px(width), LengthValue::Auto)));
+    assert_fresh(page, &widths);
+}
+
+/// A row lays out its column twice, first to measure it. That run keeps the item's first layout, and
+/// the next run lays the item out again at a definite height, for the box in it that reads one. An
+/// edit in the item stops there, as the records of both layouts are joined.
+#[test]
+fn an_edit_after_a_resize_stops_in_an_item_that_two_runs_of_its_column_laid_out() {
+    let words = |n| text(style(Display::Block), n);
+    let rigid = || BoxStyle {
+        flex_shrink: 0.,
+        ..flex(FlexDirection::Column)
+    };
+    let half = node(sized(LengthValue::Auto, LengthValue::Percent(0.5)), vec![]);
+    let item = node(rigid(), vec![words(9), half]);
+    let growing = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: px(0.),
+        ..rigid()
+    };
+    let rows = (0..20).map(|_| words(4));
+    let feed = node(growing, [item].into_iter().chain(rows).collect());
+    let page = node(wide_column(480.), vec![row(vec![feed])]);
+    let edits = [
+        Edit::Style(0, wide_column(300.)),
+        Edit::Text(4, 1),
+        Edit::Text(4, 3),
+    ];
+    let [work, _] = assert_fresh(page, &edits);
+    assert!(work[3] * 4 < work[0], "{work:?}");
+}
+
+/// Two resizes in one turn. After them one box has a layout from the first of the two, and the
+/// other one from the resize before the turn. The next resize replaces only the latter, and the
+/// edit after it must not read the records of the layout that is gone.
+#[test]
+fn an_edit_after_two_resizes_in_one_turn_reads_no_record_of_a_layout_that_is_gone() {
+    let window = |width, height| sized(px(width), px(height));
+    let words = || vec![text(style(Display::Block), 3)];
+    // Its width is the same in each window that is wide enough for it.
+    let wide = BoxStyle {
+        min_size: [px(0.), LengthValue::Auto],
+        ..sized(px(110.), LengthValue::Auto)
+    };
+    let high = sized(px(50.), LengthValue::Percent(0.5));
+    let page = node(
+        window(80., 100.),
+        vec![
+            node(style(Display::Flex), vec![node(wide, words())]),
+            node(high, words()),
+        ],
+    );
+    let resize = |width, height| Edit::Style(0, window(width, height));
+    let edits = [
+        resize(90., 200.),
+        Edit::Together(vec![resize(110., 200.), resize(130., 200.)]),
+        resize(170., 300.),
+        Edit::Text(3, 1),
+    ];
+    assert_fresh_in(in_width(600), page, &edits);
+}
+
+/// An edit records part of a resize, and a turn that is undone records the rest: it lays a box out
+/// on the general solver at its width and edits a text. The records left then wait again. The next
+/// resize keeps the same layouts as the one that waits, and must find their records.
+#[test]
+fn a_resize_after_an_undone_turn_finds_the_records_that_wait_again() {
+    let window = |width| sized(px(width), px(300.));
+    // As wide in each window from 240 on.
+    let limited = BoxStyle {
+        max_size: [px(120.), LengthValue::Auto],
+        ..sized(LengthValue::Percent(0.5), LengthValue::Auto)
+    };
+    let words = || text(style(Display::Block), 3);
+    let reverse = BoxStyle {
+        flex_wrap: FlexWrap::WrapReverse,
+        ..flex(FlexDirection::Row)
+    };
+    let mut rows = vec![node(limited.clone(), vec![node(reverse, vec![words()])])];
+    // Enough records for an edit to leave most of them waiting.
+    rows.extend((0..12).map(|n| {
+        let inside = vec![block(vec![words(), words()]), words(), words()];
+        let limited = Some(limited.clone()).filter(|_| n % 2 == 0);
+        node(limited.unwrap_or_else(|| style(Display::Block)), inside)
+    }));
+    let resize = |width| Edit::Style(0, window(width));
+    let [middle, last] = [39, 75];
+    let edits = [
+        resize(250.),
+        resize(261.),
+        Edit::Text(middle, 1),
+        Edit::Undone(vec![resize(200.), Edit::Text(last, 2)]),
+        resize(270.),
+        resize(290.),
+        Edit::Text(last, 1),
+    ];
+    assert_fresh_in(in_width(600), node(window(100.), rows), &edits);
+}
+
+/// A resize forgets why the layout of the page at the width before was right. An edit below then
+/// takes that layout out, but not one that was dropped halfway and undone.
+#[test]
+fn an_older_layout_answers_again_after_an_edit_that_was_dropped_and_undone() {
+    let mut item = style(Display::Block);
+    item.margin[3] = px(-15.);
+    let text_in_grid = node(style(Display::Grid), vec![text(item, -1)]);
+    let page = block(vec![row(vec![row(vec![text_in_grid])])]);
+    let (mut job, all, ..) = job_after(&in_width(320), &page, &[], Lay::Edited);
+    let mut turn = |width, words: Option<i32>, polls: Option<usize>| {
+        job.begin_txn();
+        if let Some(words) = words {
+            job.txn_set_leaf(all[4], images::source(words));
+        }
+        let roots = [(all[0], in_width(width), Solver::Block)];
+        let slices = LayoutCheckpoints::default();
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        if let Some(polls) = polls {
+            for _ in 0..polls {
+                assert!(slices.poll(task.as_mut(), &mut Budget::new(1)).is_pending());
+            }
+            drop(task);
+            while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+        } else {
+            let done = slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX));
+            drop(task);
+            done.unwrap();
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        }
+        let (mut now, accepted) = (vec![], job.accepted_fragment(all[0]).unwrap());
+        boxes(
+            &job,
+            accepted,
+            LayoutPoint::default(),
+            &mut now,
+            &mut vec![],
+        );
+        now.into_iter().map(|b| (b.1, b.2)).collect::<Vec<_>>()
+    };
+    turn(340, None, None);
+    turn(340, Some(9), Some(3));
+    turn(320, None, None);
+    let now = turn(320, Some(3), None);
+    let (fresh, _) = turns(&in_width(320), &page, &[Edit::Text(4, 3)], Lay::Fresh);
+    let fresh: Vec<_> = fresh[0].iter().map(|b| (b.1, b.2)).collect();
+    assert_eq!(now, fresh);
 }

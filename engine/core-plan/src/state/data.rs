@@ -82,7 +82,7 @@ impl State {
         &self.graph.slots[index].value
     }
 
-    // Rendering cells beyond the clock stand for record fields. Two resources of the
+    // Rendering cells beyond the clock stand for record fields. Two records of the
     // same type can wake one another's field readers.
     pub(super) fn changed_fields(
         &self,
@@ -93,12 +93,23 @@ impl State {
     ) {
         let base = self.graph.clock_source() + 1;
         for (&cell, current) in changes {
-            let Some(row) = exact_core_data::projection::resource_at(p.slots.len(), cell)
+            let Some(ty) = exact_core_data::projection::resource_at(p.slots.len(), cell)
                 .and_then(|id| p.resources.get(id))
+                .map(|row| row.ty)
+                .or_else(|| {
+                    if cell < self.mutation_start + p.mutations.len() * 2 {
+                        return None;
+                    }
+                    let (id, _) = self
+                        .data
+                        .as_ref()?
+                        .derive_binding(cell, &|i| root_reads(&self.graph, None, i))?;
+                    Some(p.derives[id].ty)
+                })
             else {
                 continue;
             };
-            let fields = p.type_(row.ty).fields;
+            let fields = p.type_(ty).fields;
             if fields.len <= 1 {
                 continue;
             }
@@ -125,13 +136,28 @@ impl State {
 }
 
 impl<const DATA: bool, const SELECT: u32> Image<'_, DATA, SELECT> {
+    pub(super) fn read_derived_projection(
+        &mut self,
+        id: u32,
+        field: u16,
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        if DATA && self.project_fields {
+            if let Some(Some(Derived { slot, alias: None })) = self.state.derives.get(id as usize) {
+                let p = self.state.plan.as_ref().expect("mounted plan");
+                let fields = p.type_(p.derives[id as usize].ty).fields;
+                return self.project_field(slot.0 as usize, fields, field, |s| s.derive(id, pc));
+            }
+        }
+        self.derive(id, pc)
+    }
+
     pub(super) fn read_projection(
         &mut self,
         id: u32,
         field: u16,
         pc: usize,
     ) -> Result<Value, Trap> {
-        // Whole reads in the same scope must keep their subscription.
         let Some(p) = self
             .state
             .plan
@@ -141,18 +167,32 @@ impl<const DATA: bool, const SELECT: u32> Image<'_, DATA, SELECT> {
             return self.resource(id, ResourcePart::Value, pc);
         };
         let source = cell(p, id as usize, ResourcePart::Value);
+        let fields = p.type_(p.resources[id as usize].ty).fields;
+        self.project_field(source, fields, field, |s| {
+            s.resource(id, ResourcePart::Value, pc)
+        })
+    }
+
+    fn project_field(
+        &mut self,
+        source: usize,
+        fields: exact_plan::FieldsRange,
+        field: u16,
+        read: impl FnOnce(&mut Self) -> Result<Value, Trap>,
+    ) -> Result<Value, Trap> {
+        // Whole reads in the same scope must keep their subscription.
         let whole = self.reads.contains(&source);
-        let value = self.resource(id, ResourcePart::Value, pc)?;
-        if !whole && matches!(value, Value::Record(_)) {
-            let fields = p.type_(p.resources[id as usize].ty).fields;
-            // A sole field changes with its resource. Keep the resource cell so a
-            // second resource of the same type cannot wake this reader.
-            if fields.len > 1 && u32::from(field) < fields.len {
-                self.reads.remove(&source);
-                self.reads.insert(
-                    self.state.graph.clock_source() + 1 + fields.start as usize + field as usize,
-                );
-            }
+        let value = read(self)?;
+        // A sole field changes with its record and keeps that record's subscription.
+        if !whole
+            && matches!(value, Value::Record(_))
+            && fields.len > 1
+            && u32::from(field) < fields.len
+        {
+            self.reads.remove(&source);
+            self.reads.insert(
+                self.state.graph.clock_source() + 1 + fields.start as usize + field as usize,
+            );
         }
         Ok(value)
     }
@@ -386,8 +426,12 @@ impl Staging<'_> {
     ) -> Result<(), CoreFault> {
         if let Some(data) = &self.state.data {
             for resource in data.resources().actor_reads() {
-                demands.entry(resource).or_insert(Demand::Refresh);
                 self.affected.insert(data.binding(resource));
+                if data.resources().is_family(resource) {
+                    demands.insert(resource, Demand::Restart);
+                    continue;
+                }
+                demands.entry(resource).or_insert(Demand::Refresh);
                 // A reset can change accounts even when the gate closes in this turn.
                 self.value(turn, resource, data.stand_in(resource).clone())?;
             }
@@ -558,7 +602,7 @@ impl Staging<'_> {
     }
 
     #[cfg(feature = "app-modules")]
-    pub(super) fn sample(
+    pub(super) fn sample<const SELECT: u32>(
         &mut self,
         turn: &mut Turn<'_>,
         resource: usize,
@@ -578,6 +622,14 @@ impl Staging<'_> {
                     _settled.resources.insert(resource);
                 }
                 self.reply(turn, resource, Ok(value))
+            }
+            // A guard cannot read a resource with members.
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+            Sample::Member(id, value) => {
+                let data = data.ok_or(CoreFault::InvalidPlan)?;
+                let prior = self.questions.remove(&resource);
+                let question = data.member_answer(resource, id, Ok(value), prior);
+                self.question::<SELECT>(turn, resource, question)
             }
             #[cfg(any(not(exact_core_product), exact_event_streams))]
             Sample::Clear => {
@@ -641,11 +693,18 @@ impl Staging<'_> {
     }
 }
 
+/// What takes a sample, its request and the number of the sample.
+#[cfg(feature = "app-modules")]
+type Reader = (crate::WorkTarget, Capability, u64);
+
 /// What a turn commits to a subscription that it does not spend.
 #[cfg(feature = "app-modules")]
 #[derive(Clone)]
 pub(super) enum Sample {
     Value(Value),
+    /// A value of one member.
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    Member(usize, Value),
     /// Show the placeholder. The request stays pending.
     #[cfg(any(not(exact_core_product), exact_event_streams))]
     Clear,
@@ -748,6 +807,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         Ok(changed)
     }
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub fn send_count(&self) -> u64 {
+        self.data().map_or(0, |book| book.send_count())
+    }
+
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub fn sends_pending(&self, after: u64, through: u64) -> bool {
+        self.data()
+            .is_some_and(|book| book.sends_pending(after, through))
+    }
+
     /// The ticket of the next request. Tickets count up.
     pub fn next_ticket(&self) -> u64 {
         self.data().map_or(0, |data| data.next_ticket())
@@ -923,10 +993,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     #[cfg(feature = "app-modules")]
     pub fn finish_actor_read(&mut self, cap: Capability) -> Result<(), ActionError> {
         use exact_core::door::{CapabilityClass, Completion};
-        let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
-            return Err(ActionError::MissingRouter);
-        };
-        if self.next_module_sequence(index).is_none_or(|n| n <= 1) {
+        if self.next_sample(cap).is_none_or(|n| n <= 1) {
             return Err(ActionError::MissingRouter);
         }
         let completion = Completion {
@@ -940,9 +1007,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Ok(())
     }
 
+    /// The number of the next value for the resource or the member that `cap` belongs to.
     #[cfg(feature = "app-modules")]
-    pub fn next_module_sequence(&self, index: usize) -> Option<u64> {
-        self.data()?.stream_sequence(index)?.checked_add(1)
+    pub fn next_sample(&self, cap: Capability) -> Option<u64> {
+        self.data()?.sample_sequence(cap)?.checked_add(1)
     }
 
     /// Commit one subscription value without spending the resource's end token.
@@ -973,34 +1041,41 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.commit_sample(&readers, value, now)
     }
 
-    /// The resource that takes `value`, with the position the value gets there.
+    /// The resource or the member that takes `value`, with the position the value gets there.
     #[cfg(feature = "app-modules")]
-    fn sample_reader(
-        &self,
-        cap: Capability,
-        value: &Value,
-    ) -> Result<(usize, Capability, u64), ActionError> {
-        let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
+    fn sample_reader(&self, cap: Capability, value: &Value) -> Result<Reader, ActionError> {
+        let (Some(target), Some(sequence)) = (self.work_target(cap), self.next_sample(cap)) else {
             return Err(ActionError::MissingRouter);
         };
-        let sequence = self
-            .next_module_sequence(index)
-            .ok_or(ActionError::MissingRouter)?;
-        if !value.conforms(&self.plan, self.plan.resources[index].ty) {
+        let conforms = self
+            .call_type(cap)
+            .is_some_and(|ty| value.conforms(&self.plan, ty));
+        if !conforms {
             return Err(ActionError::MissingRouter);
         }
-        Ok((index, cap, sequence))
+        Ok((target, cap, sequence))
     }
 
     #[cfg(feature = "app-modules")]
     fn commit_sample(
         &mut self,
-        readers: &[(usize, Capability, u64)],
+        readers: &[Reader],
         value: Value,
         now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         // The last reader takes the value itself, so a single one costs no copy.
-        let values = core::iter::repeat_n(value, readers.len()).map(Sample::Value);
+        let values = core::iter::repeat_n(value, readers.len());
+        let mut samples = readers
+            .iter()
+            .zip(values)
+            .filter_map(|((target, ..), value)| {
+                Some(match *target {
+                    crate::WorkTarget::Resource(index) => (index, Sample::Value(value)),
+                    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                    crate::WorkTarget::Member { family, id } => (family, Sample::Member(id, value)),
+                    _ => return None,
+                })
+            });
         let writes = self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle_with_reply(
                 &Context::default(),
@@ -1009,12 +1084,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 None,
                 false,
                 [],
-                &mut readers.iter().map(|reader| reader.0).zip(values),
+                &mut samples,
             )
         })?;
         if let Some(data) = self.data_mut() {
-            for &(index, cap, sequence) in readers {
-                data.confirm_sample(index, cap, sequence);
+            // A member counts its values as they land.
+            for &(target, cap, sequence) in readers {
+                if let crate::WorkTarget::Resource(index) = target {
+                    data.confirm_sample(index, cap, sequence);
+                }
             }
         }
         Ok(writes)
@@ -1078,6 +1156,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Whether root resource `index` currently holds a live-confirmed answer (`current(r)`).
     pub fn is_resource_current(&self, index: usize) -> bool {
         self.data().is_some_and(|d| d.is_current(index))
+    }
+
+    /// The current request, including one the host has yet to take.
+    pub fn resource_ticket(&self, index: usize) -> Option<u64> {
+        self.data()?.resources().active_ticket(index)
     }
 
     pub fn resource_value(&self, index: usize) -> Option<&Value> {

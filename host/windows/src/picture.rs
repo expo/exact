@@ -1,3 +1,5 @@
+#[cfg(feature = "web-pictures")]
+use crate::detail::{Cover, Held, Limit};
 use display::Picture;
 #[cfg(any(feature = "local-photos", feature = "web-pictures"))]
 use exact_linux_api::heif;
@@ -7,7 +9,7 @@ use exact_plan::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 #[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
-use std::{thread::JoinHandle, time::Duration};
+use std::{sync::Condvar, thread::JoinHandle, time::Duration};
 
 #[cfg(all(windows, feature = "system-codecs"))]
 mod wic;
@@ -69,24 +71,56 @@ pub(crate) struct Shown {
     /// The size of its file.
     #[cfg_attr(not(feature = "artwork"), expect(dead_code))]
     pub natural: (f32, f32),
-    /// Its own size, while a larger box would get more pixels.
-    pub held: Option<(u32, u32)>,
+    /// When the page can get more detail from the file.
+    pub limit: Option<Limit>,
     /// What the uniform renderer decodes, which then has the pixels.
     #[cfg(all(windows, feature = "uniform"))]
     pub file: Option<crate::uniform::File>,
 }
 
+#[cfg(feature = "web-pictures")]
+impl Shown {
+    /// A picture whose pixels wait for the view.
+    #[cfg_attr(all(windows, feature = "uniform"), expect(dead_code))]
+    fn later((width, height): (u32, u32)) -> Self {
+        Self {
+            picture: NONE,
+            natural: (width as f32, height as f32),
+            limit: Some(Limit::Pixels((width, height))),
+            #[cfg(all(windows, feature = "uniform"))]
+            file: None,
+        }
+    }
+
+    /// What the page then has of it, for a picture that can have more.
+    pub(crate) fn held(&self) -> Option<Held> {
+        self.limit.map(|limit| Held {
+            pixels: (self.picture.width, self.picture.height),
+            natural: (self.natural.0 as u32, self.natural.1 as u32),
+            limit,
+        })
+    }
+}
+
+/// A picture without pixels.
+#[cfg(feature = "web-pictures")]
+pub(crate) const NONE: Picture = Picture {
+    width: 0,
+    height: 0,
+    pixels: Vec::new(),
+};
+
 /// The bytes of a file, wherever they are kept.
 #[cfg(feature = "web-pictures")]
 pub(crate) type FileBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
-/// A picture for the page, which draws it in a box of `cover` device pixels.
+/// A picture for the page.
 #[cfg(feature = "web-pictures")]
 pub(crate) fn shown(
     bytes: FileBytes,
     file: File,
     codec: &Codec,
-    cover: Option<(u32, u32)>,
+    cover: &Cover,
 ) -> Result<Shown, String> {
     #[cfg(all(windows, feature = "uniform"))]
     {
@@ -108,7 +142,7 @@ pub(crate) fn shown(
                 pixels: vec![0],
             },
             natural: (width as f32, height as f32),
-            held: None,
+            limit: None,
             file: Some(crate::uniform::File::new(bytes, (width, height), codec)),
         });
     }
@@ -116,21 +150,42 @@ pub(crate) fn shown(
     still((*bytes).as_ref(), file, codec, cover)
 }
 
-/// Large JPEGs of the package that threads decode, `None` until one is done.
+/// How many files may decode at once, beside those that arrive.
+#[cfg(feature = "web-pictures")]
+pub(crate) fn decodes() -> usize {
+    static MOST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        let threads = std::thread::available_parallelism().map_or(4, usize::from);
+        (threads / 2).clamp(2, 8)
+    })
+}
+
+#[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
+type Results = HashMap<String, Option<Result<Shown, String>>>;
+
+/// Pictures of the package that threads decode, `None` until one is done.
 #[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
 #[derive(Clone, Default)]
-pub(crate) struct Decodes(Arc<Mutex<HashMap<String, Option<Result<Shown, String>>>>>);
+pub(crate) struct Decodes(Arc<(Mutex<Results>, Condvar)>);
 
 #[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
 impl Decodes {
     /// What became of `source`, if a thread has it. A result is given once.
     pub(crate) fn take(&self, source: &str) -> Option<Option<Result<Shown, String>>> {
         // The thread can finish between two locks.
-        let mut all = self.0.lock().unwrap();
+        let mut all = self.0 .0.lock().unwrap();
         if all.get(source)?.is_none() {
             return Some(None);
         }
-        all.remove(source)
+        let taken = all.remove(source);
+        self.0 .1.notify_all();
+        taken
+    }
+
+    /// Whether as many threads as there may be are at work.
+    pub(crate) fn full(&self) -> bool {
+        let all = self.0 .0.lock().unwrap();
+        all.values().filter(|result| result.is_none()).count() >= decodes()
     }
 
     /// Decode `source` on a thread, then `wake` the page. A page that has moved on takes
@@ -148,16 +203,20 @@ impl Decodes {
             let shown = decode(&source);
             decodes.set(source.clone(), Some(shown));
             wake();
-            std::thread::sleep(kept);
-            let mut all = decodes.0.lock().unwrap();
-            if matches!(all.get(&source), Some(Some(_))) {
+            let waits = |all: &mut Results| matches!(all.get(&source), Some(Some(_)));
+            let (all, taken) = &*decodes.0;
+            let all = all.lock().unwrap();
+            let (mut all, late) = taken
+                .wait_timeout_while(all, kept, |all| waits(all))
+                .unwrap();
+            if late.timed_out() && waits(&mut all) {
                 all.remove(&source);
             }
         })
     }
 
     pub(crate) fn set(&self, source: String, shown: Option<Result<Shown, String>>) {
-        self.0.lock().unwrap().insert(source, shown);
+        self.0 .0.lock().unwrap().insert(source, shown);
     }
 }
 
@@ -173,15 +232,15 @@ pub(crate) enum File {
     Saved,
 }
 
-/// Decode a still for a box of `cover` device pixels, or bound its longer side to `EDGE`.
-/// Only a large JPEG follows the box.
+/// Decode a still into the pixels that its box takes, each the average of its part of the file.
+/// Without a box, bound the longer side to `EDGE`. A HEIC or AVIF never follows its box.
 #[cfg(feature = "web-pictures")]
 #[cfg_attr(all(windows, feature = "uniform"), expect(dead_code))]
 pub(crate) fn still(
     bytes: &[u8],
     file: File,
     codec: &Codec,
-    cover: Option<(u32, u32)>,
+    cover: &Cover,
 ) -> Result<Shown, String> {
     let limit = if file == File::Saved { u16::MAX } else { EDGE };
     if heif(bytes) {
@@ -192,7 +251,7 @@ pub(crate) fn still(
         return Ok(Shown {
             picture: fit(raster, limit)?,
             natural: (width as f32, height as f32),
-            held: None,
+            limit: None,
             #[cfg(all(windows, feature = "uniform"))]
             file: None,
         });
@@ -202,18 +261,41 @@ pub(crate) fn still(
     } else {
         exact_linux_api::own_still
     };
-    let still = decode(bytes, cover.unwrap_or((EDGE.into(), EDGE.into())))?;
+    if let (Cover::Later, Some(size)) = (cover, exact_linux_api::plain_size(bytes)) {
+        return Ok(Shown::later(size));
+    }
+    // Only a large JPEG is reduced while it decodes, for a size that its header gives.
+    let ahead = match cover {
+        Cover::Boxes(boxes) => exact_linux_api::still_size(bytes)
+            .ok()
+            .map(|n| boxes.needs(n)),
+        _ => None,
+    };
+    let mut still = decode(bytes, ahead.unwrap_or((EDGE.into(), EDGE.into())))?;
     let (width, height) = still.natural;
     let decoded = (still.raster.width, still.raster.height);
-    let limit = if still.large && cover.is_some() {
+    let target = match cover {
+        Cover::Boxes(boxes) => Some(boxes.needs(still.natural)),
+        _ => None,
+    };
+    let limit = if let Some((w, h)) = target {
+        let (w, h) = (w.min(decoded.0), h.min(decoded.1));
+        if (w, h) != decoded {
+            still.raster = still.raster.reduced(w, h);
+        }
         u16::MAX
     } else {
         limit
     };
     let picture = fit(still.raster, limit)?;
-    let less = still.more || (still.large && decoded != (picture.width, picture.height));
+    let less = (picture.width, picture.height) != decoded && (still.large || target.is_some());
+    let most = if still.more {
+        Some(still.natural)
+    } else {
+        less.then_some(decoded)
+    };
     Ok(Shown {
-        held: less.then_some((picture.width, picture.height)),
+        limit: most.map(Limit::Pixels),
         natural: (width as f32, height as f32),
         picture,
         #[cfg(all(windows, feature = "uniform"))]
