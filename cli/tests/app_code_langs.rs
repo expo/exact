@@ -647,6 +647,214 @@ export function summary(least: number): string {
 }
 
 #[test]
+#[ignore = "compiles app.aln and app.rs for hostless and Chrome exact test"]
+fn alien_guide_example_and_mixed_rust_alien_ts_pass_hostless_and_web() {
+    if !exact_library_build::test_compiler(exact_library_build::Language::Alien) {
+        return;
+    }
+    // 1. Checked example from `docs/site/pages/alien.md` (Trips app with IBSL TripTable).
+    let guide = tempfile::tempdir().unwrap();
+    fs::write(
+        guide.path().join("app.json"),
+        r#"{"name":"Trips","app":{"id":"com.example.trips.alien","name":"Trips"}}"#,
+    )
+    .unwrap();
+    fs::write(guide.path().join("app.contract"), TRIPS_CONTRACT).unwrap();
+    fs::write(
+        guide.path().join("app.aln"),
+        r#"(import exact_app)
+(import exact_types)
+
+(def exact-sources () -> str "trips, summarize, addTrip")
+
+(def- push-added ((b TripBuilder) (xs (list Trip))) -> bool !ffi
+  (if (null xs)
+    t
+    (if (Trip-builder-push b (car xs))
+      (push-added b (cdr xs))
+      nil)))
+
+(def trips () -> Task (!ffi !dyn)
+  (task-do
+    (added <- (state-get))
+    (let b (Trip-builder-new))
+    (if (and (Trip-builder-push b (make-Trip "Harbor" 4.0 14.0))
+             (Trip-builder-push b (make-Trip "Forest" 18.0 52.0))
+             (push-added b (reverse added)))
+      (let ((tbl (Trip-builder-finish b)))
+        (if (null tbl)
+          (task-fail "E_TABLE" "build failed")
+          (task-ok tbl)))
+      (task-fail "E_TABLE" "push failed"))))
+
+(def- summarize-loop ((r TripRows) (least f64) (i i64) (n i64)
+                      (cnt f64) (km f64) (best f64) (fastest str)) -> Summary !ffi
+  (if (>= i n)
+    (make-Summary cnt km fastest)
+    (let ((d (Trip-rows-km r i)))
+      (if (f64>= d least)
+        (let ((speed (f64/ d (Trip-rows-minutes r i))))
+          (if (f64> speed best)
+            (summarize-loop r least (+ i 1) n (f64+ cnt 1.0) (f64+ km d) speed (Trip-rows-name r i))
+            (summarize-loop r least (+ i 1) n (f64+ cnt 1.0) (f64+ km d) best fastest)))
+        (summarize-loop r least (+ i 1) n cnt km best fastest)))))
+
+(def summarize ((table TripTable) (least f64)) -> Task !ffi
+  (let ((r (Trip-table-open table)))
+    (task-ok (summarize-loop r least 0 (Trip-rows-len r) 0.0 0.0 0.0 "none"))))
+
+(def add-trip ((name str) (km f64)) -> Task
+  (let ((clean (str-trim name)))
+    (if (= (len clean) 0)
+      (task-fail "E_EMPTY" "A name is required")
+      (task-do
+        (added <- (state-get))
+        (state-set (cons (make-Trip clean km 30.0) added))
+        (task-ok (make-Saved clean))))))
+"#,
+    )
+    .unwrap();
+    fs::write(guide.path().join("app.test.contract"), TRIPS_TEST).unwrap();
+    let hostless = exact(&["test"], guide.path());
+    assert_all_tests_passed(&hostless, "Alien guide hostless");
+    let web = exact(&["test", "web"], guide.path());
+    assert_all_tests_passed(&web, "Alien guide web");
+
+    // 2. Mixed Rust + Alien + TS in one app sharing an IBSL table across direct functions.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.mix.rustalien","name":"MixRustAlien"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"type Order = { price: number, active: bool }
+type Total = { orders: number, amount: number }
+
+component App:
+  state least = 10
+  resource fromRust = rustTag() as shape string else empty()
+  resource fromAlien = alienTag() as shape string else empty()
+  resource summary = summary(least) as shape string else empty()
+  view:
+    column:
+      text fromRust testId="rust"
+      text fromAlien testId="alien"
+      text summary testId="summary"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{Error, Rows};
+use exact_types::Order;
+
+#[derive(Default)]
+struct R;
+exact_app::export!(R: rustTag; rust_count);
+
+impl R {
+    async fn rust_tag(&self) -> Result<String, Error> {
+        Ok("rust-ok".into())
+    }
+}
+
+fn rust_count(rows: Rows<'_, Order>) -> f64 {
+    rows.iter().filter(|r| r.active()).count() as f64
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.aln"),
+        r#"(import exact_app)
+(import exact_types)
+
+(def exact-sources () -> str "alienTag")
+(def exact-direct () -> str "alienTotal")
+
+(def alien-tag () -> Task (task-ok "alien-ok"))
+
+(def- total-loop ((r OrderRows) (least f64) (i i64) (n i64) (cnt f64) (amt f64)) -> Total !ffi
+  (if (>= i n)
+    (make-Total cnt amt)
+    (let ((p (Order-rows-price r i)))
+      (if (and (Order-rows-active r i) (f64>= p least))
+        (total-loop r least (+ i 1) n (f64+ cnt 1.0) (f64+ amt p))
+        (total-loop r least (+ i 1) n cnt amt)))))
+
+(def alien-total ((rows OrderRows) (least f64)) -> Total !ffi
+  (total-loop rows least 0 (Order-rows-len rows) 0.0 0.0))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.ts"),
+        r#"import { rust_count, alienTotal } from "exact:app";
+import { table } from "exact:table";
+
+export function summary(least: number): string {
+  const orders = table.Order([
+    { price: 25, active: true },
+    { price: 5, active: true },
+    { price: 40, active: false },
+    { price: 30, active: true },
+  ]);
+  const n = rust_count(orders);
+  const t = alienTotal(orders, least);
+  return `${n}:${t.orders}:${t.amount}`;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "mixed Rust + Alien + TS sources and shared table direct calls":
+  expect text "rust" == "rust-ok"
+  expect text "alien" == "alien-ok"
+  expect text "summary" == "3:2:55"
+"#,
+    )
+    .unwrap();
+
+    let hostless = exact(&["test"], dir.path());
+    assert_all_tests_passed(&hostless, "mixed Rust+Alien+TS hostless");
+    let web = exact(&["test", "web"], dir.path());
+    assert_all_tests_passed(&web, "mixed Rust+Alien+TS web");
+
+    // 3. Mixing two large-runtime languages (`app.kt` + `app.aln`) is refused by name (LLP 1279 D6).
+    let clash = tempfile::tempdir().unwrap();
+    fs::write(
+        clash.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.mix.clash","name":"Clash"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        clash.path().join("app.contract"),
+        "component App:\n  resource a = a() as shape string\n  resource b = b() as shape string\n  view:\n    text a\n",
+    )
+    .unwrap();
+    fs::write(
+        clash.path().join("app.kt"),
+        "class K { suspend fun a(): String = \"k\" }\nval exactApp = exactExport(::K, \"a\")\n",
+    )
+    .unwrap();
+    fs::write(
+        clash.path().join("app.aln"),
+        "(import exact_app)\n(def exact-sources () -> str \"b\")\n(def b () -> Task (task-ok \"a\"))\n",
+    )
+    .unwrap();
+    let refused = exact(&["check"], clash.path());
+    assert_ne!(refused.exit_code, 0, "app.kt + app.aln must be refused");
+    let msg = serde_json::to_string(&refused).unwrap_or_default();
+    assert!(
+        msg.contains("app.kt") && msg.contains("app.aln"),
+        "refusal should name both files: {msg}"
+    );
+}
+
+#[test]
 #[ignore = "compiles app.cpp and app.rs for hostless and Chrome exact test"]
 fn cpp_guide_example_and_mixed_rust_cpp_ts_pass_hostless_and_web() {
     let guide = tempfile::tempdir().unwrap();
@@ -935,6 +1143,21 @@ pub fn banner(mut app: App, call: exact.Call, step: f64) needs { exact.Host } {
     exact_types.answer_banner(call, "blood#${app.calls}@${s}")
 }
 pub fn scale(value: f64) -> f64 { value * 10.0 }
+"#,
+        ),
+        (
+            Language::Alien,
+            r#"(import exact_app)
+(def exact-sources () -> str "banner")
+(def exact-direct () -> str "scale")
+(def app-init () -> i64 0)
+(def banner ((step f64)) -> Task
+  (task-do
+    (n0 <- (state-get))
+    (let n (+ n0 1))
+    (state-set n)
+    (task-ok (cat "alien#" (number-to-string n) "@" (f64-int-str step)))))
+(def scale ((value f64)) -> f64 (f64* value 10.0))
 "#,
         ),
     ];

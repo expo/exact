@@ -1,0 +1,1416 @@
+;; Exact turn-loop runtime & Wasm32 entry helpers for ordinary Alien (`app.aln`)
+;; (LLP 1279 D1, D2, D4, D6; LLP 1279.000 D3).
+;;
+;; Stores per-opening state in a per-thread GC-rooted `ffi-handle` (zero mutable globals, P12).
+;; Identical code runs on macOS, iOS, Android, Linux, Windows, and WebAssembly via `exact_plat`.
+(module exact_turn
+  (export InView InView-handle InView-ptr InView-len
+          rt-open rt-turn rt-release rt-close
+          rt-wasm-library rt-wasm-reserve rt-wasm-alloc rt-wasm-free rt-wasm-drop-view
+          rt-direct-read-str)
+
+  (import exact_plat :only (plat-is-wasm plat-ptr-size plat-view-size plat-batch-size
+                            plat-read-usize plat-write-usize plat-read-ptr plat-write-ptr
+                            plat-buf-alloc plat-buf-free
+                            plat-slab-retain plat-slab-release plat-slab-ptr plat-slab-len
+                            plat-read-view-str plat-wake))
+  (import exact_pv :only (pv-w-num pv-w-bool pv-w-str pv-w-unit pv-w-none pv-w-some
+                          pv-w-list pv-w-val pv-r-num pv-r-bool pv-r-str pv-r-opt
+                          pv-r-list pv-r-skip pv-r-val PvVal PvUnit))
+  (import exact_slab :only (Table Table-kind Table-slab-h Table-exact-h Table-ptr Table-len
+                            make-Table Table-schema-id Table-stride Table-has-null
+                            Table-row-count Table-rows-off Table-pool-off Table-pool-len
+                            slab-table-release slab-ptr-utf8-valid?))
+  (import exact_app :only (AppError make-AppError AppError-code AppError-message
+                           Ok Err Header make-Header Header-name Header-value
+                           HttpReq HttpReq-method HttpReq-url HttpReq-headers
+                           HttpReq-body HttpReq-has-body HttpReq-timeout-ms HttpReq-has-timeout
+                           HttpReq-body-kind HttpReq-file-path HttpReq-file-start
+                           HttpReq-file-len HttpReq-has-file-len HttpReq-progress
+                           HttpReply make-HttpReply HttpStream make-HttpStream
+                           HttpChunk make-HttpChunk HttpChunk-done
+                           WsSocket make-WsSocket WsMsg make-WsMsg WsClose make-WsClose
+                           WsError make-WsError
+                           Clock make-Clock LifeEvent make-LifeEvent LifeTask make-LifeTask
+                           SvcReply make-SvcReply TransferEv make-TransferEv TransferEv-id
+                           Task TaskOk TaskFail TaskBind TaskCatch TaskJoinAll TaskRace
+                           TaskSpawn TaskOnDrop TaskGetState TaskSetState TaskAfterFailure
+                           TaskReopen TaskKeepTable TaskReleaseTable
+                           TaskHttpSend TaskHttpOpen TaskHttpReadChunk TaskHttpSendBodyChunk
+                           TaskHttpCancel TaskHttpSaveFile
+                           TaskTransfer TaskTransferWait
+                           TaskWsConnect TaskWsSend TaskWsRecv TaskWsClose
+                           TaskSleep TaskClock TaskLifeState TaskLifeNext
+                           TaskLifeBegin TaskLifeEnd
+                           TaskSecret TaskFile TaskBg))
+
+  ;; Incoming view decoded from `events->views[i]`.
+  (struct InView
+    (handle int)
+    (ptr int)
+    (len int))
+
+  ;; Outgoing work item queued for the current turn (or spilled to next turn via EXACT_AGAIN).
+  ;; view-kind: 0=none, 1=raw-copy (str bytes, handle 0), 2=owned-slab (native handle!=0, wasm handle 0)
+  (struct WorkRec
+    (prefix str)
+    (suffix str)
+    (view-kind i64)
+    (view-str str)
+    (slab-h int)
+    (slab-ptr int)
+    (slab-len int))
+
+  ;; Active call metadata.
+  (struct CallInfo
+    (id i64)
+    (encode-fn fn)
+    (is-table bool)
+    (dropped bool)
+    (drop-cbs (list Task))
+    (temp-slabs (list int)))
+
+  ;; Stream state per active `EXACT_HTTP_OPEN` request.
+  (struct StreamSt
+    (req-id i64)
+    (call-id i64)
+    (on-want any)
+    (head-k any)
+    (chunk-k any)
+    (file-k any)
+    (queued-chunks (list any))
+    (failed (? AppError)))
+
+  ;; WebSocket state per active `EXACT_WS_CONNECT` socket.
+  (struct WsSt
+    (sid i64)
+    (call-id i64)
+    (open-k any)
+    (recv-k any)
+    (close-k any)
+    (send-ks (map i64 any))
+    (next-seq i64)
+    (queued-msgs (list any))
+    (closed (? WsClose)))
+
+  ;; Per-join-all fan-out state stored inside `Rt`.
+  (struct JoinState
+    (rem i64)
+    (failed bool)
+    (results (map i64 any)))
+
+  ;; Active mutable-via-functional-update per-opening runtime state held inside one `ffi-handle`.
+  (struct Rt
+    (opening int)
+    (wake-ctx int)
+    (wake-fn int)
+    (after-failure bool)
+    (user-app any)
+    (dispatch-fn fn)
+    (next-req i64)
+    (next-timer i64)
+    (next-sock i64)
+    (next-join i64)
+    (clock Clock)
+    (life-state i64)
+    (calls (map i64 CallInfo))
+    (joins (map i64 JoinState))
+    (races (map i64 bool))
+    (http-waiters (map i64 any))
+    (streams (map i64 StreamSt))
+    (timers (map i64 any))
+    (svc-waiters (map i64 any))
+    (ws-map (map i64 WsSt))
+    (life-waiters (list fn))
+    (life-queue (list LifeEvent))
+    (transfer-waiters (list any))
+    (transfer-queue (list TransferEv))
+    (kept-exact (map int i64))
+    (owned-slabs (list int))
+    (turn-views (map i64 InView))
+    (work (list WorkRec))
+    (spilled (list WorkRec))
+    (work-bufs (list any))
+    (work-slabs (list int)))
+
+  ;; --- Small box helpers (`void *app` holds an 8-byte raw cell containing the 64-bit ffi-handle) ---
+  (def- rt-load ((app-box int)) -> (? Rt) !ffi
+    (if (= app-box 0)
+      nil
+      (let ((h (ffi-read-u64 app-box 0)))
+        (if (= h 0) nil (ffi-handle-get h)))))
+
+  (def- rt-save ((app-box int) (rt Rt)) -> i64 !ffi
+    (let ((h (ffi-read-u64 app-box 0)))
+      (ffi-handle-set h rt)
+      0))
+
+  ;; --- Queueing work records ---
+  (def- push-work ((rt Rt) (w WorkRec)) -> Rt
+    (Rt-with-work rt (cons w (Rt-work rt))))
+
+  (def- push-simple-work ((rt Rt) (rec str)) -> Rt
+    (push-work rt (make-WorkRec rec "" 0 "" 0 0 0)))
+
+  (def- alloc-req-id ((rt Rt)) -> (pair i64 Rt)
+    (let ((id (+ (Rt-next-req rt) 1)))
+      (cons id (Rt-with-next-req rt id))))
+
+  (def- alloc-timer-id ((rt Rt)) -> (pair i64 Rt)
+    (let ((id (+ (Rt-next-timer rt) 1)))
+      (cons id (Rt-with-next-timer rt id))))
+
+  (def- alloc-join-id ((rt Rt)) -> (pair i64 Rt)
+    (let ((id (+ (Rt-next-join rt) 1)))
+      (cons id (Rt-with-next-join rt id))))
+
+  (def- alloc-sock-id ((rt Rt)) -> (pair i64 Rt)
+    (let ((id (+ (Rt-next-sock rt) 1)))
+      (cons id (Rt-with-next-sock rt id))))
+
+  ;; --- Encoding common wire fragments ---
+  (def- w-headers ((sb strbuf) (hs (list Header))) -> strbuf
+    (let ((sb1 (pv-w-list sb (len hs))))
+      (w-headers-loop sb1 hs)))
+
+  (def- w-headers-loop ((sb strbuf) (hs (list Header))) -> strbuf
+    (if (null hs)
+      sb
+      (let* ((h (car hs))
+             (sb1 (pv-w-list sb 2))
+             (sb2 (pv-w-str sb1 (Header-name h)))
+             (sb3 (pv-w-str sb2 (Header-value h))))
+        (w-headers-loop sb3 (cdr hs)))))
+
+  (def- w-str-list ((sb strbuf) (xs (list str))) -> strbuf
+    (w-str-list-loop (pv-w-list sb (len xs)) xs))
+
+  (def- w-str-list-loop ((sb strbuf) (xs (list str))) -> strbuf
+    (if (null xs)
+      sb
+      (w-str-list-loop (pv-w-str sb (car xs)) (cdr xs))))
+
+  (def- r-headers-loop ((buf str) (pos i64) (rem i64) (acc (list Header))) -> any
+    (if (<= rem 0)
+      (cons (reverse acc) pos)
+      (let ((rl (pv-r-list buf pos)))
+        (if (or (and (pairp rl) (eq (car rl) 'err)) (not (= (car rl) 2)))
+          (cons 'err "bad header pair")
+          (let ((rn (pv-r-str buf (cdr rl))))
+            (if (and (pairp rn) (eq (car rn) 'err))
+              rn
+              (let ((rv (pv-r-str buf (cdr rn))))
+                (if (and (pairp rv) (eq (car rv) 'err))
+                  rv
+                  (r-headers-loop buf (cdr rv) (- rem 1)
+                                  (cons (make-Header (car rn) (car rv)) acc))))))))))
+
+  (def- r-headers ((buf str) (pos i64)) -> any
+    (let ((rl (pv-r-list buf pos)))
+      (if (and (pairp rl) (eq (car rl) 'err))
+        rl
+        (r-headers-loop buf (cdr rl) (car rl) nil))))
+
+  (def- r-int-list-loop ((buf str) (pos i64) (rem i64) (acc (list i64))) -> any
+    (if (<= rem 0)
+      (cons (reverse acc) pos)
+      (let ((rn (pv-r-num buf pos)))
+        (if (and (pairp rn) (eq (car rn) 'err))
+          rn
+          (r-int-list-loop buf (cdr rn) (- rem 1) (cons (f64->int (car rn)) acc))))))
+
+  ;; --- Answering or failing a top-level call ---
+  (def- finish-call-ok ((rt Rt) (call-id i64) (val any)) -> Rt (!ffi !dyn)
+    (if (= call-id 0)
+      rt
+      (let ((ci (map-get (Rt-calls rt) call-id)))
+        (if (or (null ci) (CallInfo-dropped ci))
+          (progn
+            (if (not (null ci)) (free-slab-list (CallInfo-temp-slabs ci)) nil)
+            (Rt-with-calls rt (map-del (Rt-calls rt) call-id)))
+          (let ((rt1 (Rt-with-calls rt (map-del (Rt-calls rt) call-id))))
+            (free-slab-list (CallInfo-temp-slabs ci))
+            (if (CallInfo-is-table ci)
+              ;; Table return: zero-copy ANSWER_VIEW (owned slab) or ANSWER_HANDLE (borrowed/kept Exact view).
+              (let* ((tbl val)
+                     (k (Table-kind tbl)))
+                (if (= k 1)
+                  ;; Owned slab: transfer ownership to Exact (native handle!=0 -> drop_view;
+                  ;; wasm handle 0 -> carrier copies out before release, rt-release frees).
+                  (let* ((sh (Table-slab-h tbl))
+                         (p (Table-ptr tbl))
+                         (n (Table-len tbl))
+                         (sb0 (strbuf-new 32))
+                         (sb1 (pv-w-list sb0 3))
+                         (sb2 (pv-w-num sb1 8.0))
+                         (sb3 (pv-w-num sb2 (f64 call-id))))
+                    (push-work rt1 (make-WorkRec (strbuf-to-str sb3) "" 2 "" sh p n)))
+                  ;; Borrowed, Wasm32-copied, or kept Exact handle: ANSWER_HANDLE with zero copy!
+                  (let* ((eh (Table-exact-h tbl))
+                         (sb0 (strbuf-new 32))
+                         (sb1 (pv-w-list sb0 3))
+                         (sb2 (pv-w-num sb1 9.0))
+                         (sb3 (pv-w-num sb2 (f64 call-id)))
+                         (sb4 (pv-w-num sb3 (f64 eh))))
+                    (push-simple-work rt1 (strbuf-to-str sb4)))))
+              ;; Ordinary Plan Value return: ANSWER.
+              (let* ((enc-fn (CallInfo-encode-fn ci))
+                     (sb0 (strbuf-new 64))
+                     (sb1 (pv-w-list sb0 3))
+                     (sb2 (pv-w-num sb1 1.0))
+                     (sb3 (pv-w-num sb2 (f64 call-id)))
+                     (sb4 (enc-fn sb3 val)))
+                (push-simple-work rt1 (strbuf-to-str sb4)))))))))
+
+  (def- finish-call-fail ((rt Rt) (call-id i64) (code str) (msg str)) -> Rt !ffi
+    (if (= call-id 0)
+      rt
+      (let ((ci (map-get (Rt-calls rt) call-id)))
+        (if (or (null ci) (CallInfo-dropped ci))
+          (progn
+            (if (not (null ci)) (free-slab-list (CallInfo-temp-slabs ci)) nil)
+            (Rt-with-calls rt (map-del (Rt-calls rt) call-id)))
+          (let* ((_ (free-slab-list (CallInfo-temp-slabs ci)))
+                 (rt1 (Rt-with-calls rt (map-del (Rt-calls rt) call-id)))
+                 (sb0 (strbuf-new 64))
+                 (sb1 (pv-w-list sb0 4))
+                 (sb2 (pv-w-num sb1 2.0))
+                 (sb3 (pv-w-num sb2 (f64 call-id)))
+                 (sb4 (pv-w-str sb3 code))
+                 (sb5 (pv-w-str sb4 msg)))
+            (push-simple-work rt1 (strbuf-to-str sb5)))))))
+
+  ;; --- Cooperative Task stepper ---
+  ;; `on-ok`: (lambda (rt val) -> Rt), `on-err`: (lambda (rt code msg) -> Rt)
+  (def- step-task ((rt Rt) (call-id i64) (task Task) (on-ok fn) (on-err fn)) -> Rt (!ffi !dyn)
+    (match task
+      ((TaskOk v) (on-ok rt v))
+      ((TaskFail c m) (on-err rt c m))
+      ((TaskBind inner k)
+       (step-task rt call-id inner
+                  (lambda (rt1 v) (step-task rt1 call-id (k v) on-ok on-err))
+                  on-err))
+      ((TaskCatch inner k)
+       (step-task rt call-id inner
+                  on-ok
+                  (lambda (rt1 c m) (step-task rt1 call-id (k (make-AppError c m)) on-ok on-err))))
+      ((TaskJoinAll tasks)
+       (if (null tasks)
+         (on-ok rt nil)
+         (start-join-all rt call-id tasks on-ok on-err)))
+      ((TaskRace a b)
+       (start-race rt call-id a b on-ok on-err))
+      ((TaskSpawn bg)
+       (let ((rt1 (step-task rt 0 bg (lambda (r _) r) (lambda (r _ __) r))))
+         (on-ok rt1 nil)))
+      ((TaskOnDrop cleanup inner)
+       (let ((rt1 (register-drop-cb rt call-id cleanup)))
+         (step-task rt1 call-id inner on-ok on-err)))
+      ((TaskGetState)
+       (on-ok rt (Rt-user-app rt)))
+      ((TaskSetState v)
+       (on-ok (Rt-with-user-app rt v) nil))
+      ((TaskAfterFailure)
+       (on-ok rt (Rt-after-failure rt)))
+      ((TaskReopen)
+       (let* ((sb (pv-w-num (pv-w-list (strbuf-new 16) 1) 7.0))
+              (rt1 (push-simple-work rt (strbuf-to-str sb))))
+         (on-ok rt1 nil)))
+      ((TaskKeepTable tbl)
+       (keep-table-step rt tbl on-ok))
+      ((TaskReleaseTable tbl)
+       (release-table-step rt tbl on-ok))
+      ((TaskHttpSend req)
+       (start-http-send rt call-id req on-ok))
+      ((TaskHttpOpen req on-want)
+       (start-http-open rt call-id req on-want on-ok on-err))
+      ((TaskHttpReadChunk req-id)
+       (start-http-read-chunk rt call-id req-id on-ok on-err))
+      ((TaskHttpSendBodyChunk req-id data has-data eof)
+       (send-http-body-chunk rt call-id req-id data has-data eof on-ok))
+      ((TaskHttpCancel req-id)
+       (let* ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) 33.0) (f64 req-id)))
+              (rt1 (push-simple-work rt (strbuf-to-str sb))))
+         (on-ok rt1 nil)))
+      ((TaskHttpSaveFile req dest)
+       (start-http-save-file rt call-id req dest on-ok on-err))
+      ((TaskTransfer action tid extra)
+       (start-transfer-op rt call-id action tid extra on-ok))
+      ((TaskTransferWait tid)
+       (wait-transfer-ev rt tid on-ok))
+      ((TaskWsConnect url headers protocols)
+       (start-ws-connect rt call-id url headers protocols on-ok))
+      ((TaskWsSend sid kind payload)
+       (start-ws-send rt sid kind payload on-ok on-err))
+      ((TaskWsRecv sid)
+       (start-ws-recv rt sid on-ok))
+      ((TaskWsClose sid code reason)
+       (start-ws-close rt sid code reason on-ok))
+      ((TaskSleep ms)
+       (start-sleep rt call-id ms on-ok))
+      ((TaskClock)
+       (on-ok rt (Rt-clock rt)))
+      ((TaskLifeState)
+       (on-ok rt (Rt-life-state rt)))
+      ((TaskLifeNext)
+       (wait-life-ev rt on-ok))
+      ((TaskLifeBegin name)
+       (start-life-begin rt call-id name on-ok))
+      ((TaskLifeEnd tid)
+       (let* ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) 23.0) (f64 tid)))
+              (rt1 (push-simple-work rt (strbuf-to-str sb))))
+         (on-ok rt1 nil)))
+      ((TaskSecret action key data has-data opts)
+       (start-svc-view-op rt call-id 24 action key data has-data opts on-ok))
+      ((TaskFile action arg data has-data extra)
+       (start-svc-view-op rt call-id 25 action arg data has-data extra on-ok))
+      ((TaskBg action tid extra)
+       (start-bg-op rt call-id action tid extra on-ok))))
+
+  ;; --- Concurrent JoinAll (launches all N tasks in ONE turn; preserves exact order) ---
+  ;; State lives inside `Rt-joins` so concurrent fan-outs never consume `ffi-handle` slots.
+  (def- join-collect ((m (map i64 any)) (i i64) (n i64) (acc (list any))) -> (list any)
+    (if (>= i n)
+      (reverse acc)
+      (join-collect m (+ i 1) n (cons (map-get m i) acc))))
+
+  (def- start-join-loop ((rt Rt) (call-id i64) (tasks (list Task)) (idx i64) (total i64) (jid i64) (on-ok fn) (on-err fn)) -> Rt (!ffi !dyn)
+    (if (null tasks)
+      rt
+      (let* ((t (car tasks))
+             (rt1 (step-task rt call-id t
+                    (lambda (r v)
+                      (let ((js (map-get (Rt-joins r) jid)))
+                        (if (or (null js) (JoinState-failed js))
+                          r
+                          (let* ((m2 (map-put (JoinState-results js) idx v))
+                                 (rem2 (- (JoinState-rem js) 1)))
+                            (if (= rem2 0)
+                              (let ((r2 (Rt-with-joins r (map-del (Rt-joins r) jid))))
+                                (on-ok r2 (join-collect m2 0 total nil)))
+                              (Rt-with-joins r (map-put (Rt-joins r) jid (make-JoinState rem2 nil m2))))))))
+                    (lambda (r c m)
+                      (let ((js (map-get (Rt-joins r) jid)))
+                        (if (or (null js) (JoinState-failed js))
+                          r
+                          (let ((r2 (Rt-with-joins r (map-del (Rt-joins r) jid))))
+                            (on-err r2 c m))))))))
+        (start-join-loop rt1 call-id (cdr tasks) (+ idx 1) total jid on-ok on-err))))
+
+  (def- start-join-all ((rt Rt) (call-id i64) (tasks (list Task)) (on-ok fn) (on-err fn)) -> Rt (!ffi !dyn)
+    (let* ((total (len tasks))
+           (pr (alloc-join-id rt))
+           (jid (car pr))
+           (rt1 (cdr pr))
+           (rt2 (Rt-with-joins rt1 (map-put (Rt-joins rt1) jid (make-JoinState total nil (make-map))))))
+      (start-join-loop rt2 call-id tasks 0 total jid on-ok on-err)))
+
+  ;; --- Concurrent Race (first branch to settle wins) ---
+  (def- start-race ((rt Rt) (call-id i64) (a Task) (b Task) (on-ok fn) (on-err fn)) -> Rt (!ffi !dyn)
+    (let* ((pr (alloc-join-id rt))
+           (rid (car pr))
+           (rt0 (cdr pr))
+           (rt1 (Rt-with-races rt0 (map-put (Rt-races rt0) rid t)))
+           (win-ok (lambda (r v)
+                     (if (null (map-get (Rt-races r) rid))
+                       r
+                       (on-ok (Rt-with-races r (map-del (Rt-races r) rid)) v))))
+           (win-err (lambda (r c m)
+                      (if (null (map-get (Rt-races r) rid))
+                        r
+                        (on-err (Rt-with-races r (map-del (Rt-races r) rid)) c m))))
+           (rt2 (step-task rt1 call-id a win-ok win-err)))
+      (if (not (null (map-get (Rt-races rt2) rid)))
+        (step-task rt2 call-id b win-ok win-err)
+        rt2)))
+
+  (def- register-drop-cb ((rt Rt) (call-id i64) (cb Task)) -> Rt
+    (if (= call-id 0)
+      rt
+      (let ((ci (map-get (Rt-calls rt) call-id)))
+        (if (null ci)
+          rt
+          (Rt-with-calls rt
+            (map-put (Rt-calls rt) call-id
+              (CallInfo-with-drop-cbs ci (cons cb (CallInfo-drop-cbs ci)))))))))
+
+  ;; --- Keeping & releasing tables across turns ---
+  (def- keep-table-step ((rt Rt) (tbl Table) (on-ok fn)) -> Rt (!ffi !dyn)
+    (let ((k (Table-kind tbl)))
+      (if (= k 1)
+        ;; Owned slab: retain refcount so it survives past the call.
+        (progn
+          (plat-slab-retain (Table-slab-h tbl))
+          (on-ok rt tbl))
+        (let ((eh (Table-exact-h tbl)))
+          (if (= eh 0)
+            (on-ok rt tbl)
+            (let* ((sh (Table-slab-h tbl))
+                   (cur (map-get (Rt-kept-exact rt) eh))
+                   (kept-tbl (make-Table 3 sh eh (Table-ptr tbl) (Table-len tbl)
+                                         (Table-schema-id tbl) (Table-stride tbl)
+                                         (Table-has-null tbl) (Table-row-count tbl)
+                                         (Table-rows-off tbl) (Table-pool-off tbl)
+                                         (Table-pool-len tbl))))
+              (if (not (= sh 0)) (plat-slab-retain sh) nil)
+              (if (null cur)
+                (let* ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) 4.0) (f64 eh)))
+                       (rt1 (push-simple-work (Rt-with-kept-exact rt (map-put (Rt-kept-exact rt) eh 1))
+                                              (strbuf-to-str sb))))
+                  (on-ok rt1 kept-tbl))
+                (on-ok (Rt-with-kept-exact rt (map-put (Rt-kept-exact rt) eh (+ cur 1)))
+                       kept-tbl))))))))
+
+  (def- release-table-step ((rt Rt) (tbl Table) (on-ok fn)) -> Rt (!ffi !dyn)
+    (let ((k (Table-kind tbl)))
+      (cond
+        ((= k 1)
+         (slab-table-release tbl)
+         (on-ok rt nil))
+        ((= k 3)
+         (let* ((eh (Table-exact-h tbl))
+                (sh (Table-slab-h tbl))
+                (cur (map-get (Rt-kept-exact rt) eh)))
+           (if (not (= sh 0)) (plat-slab-release sh) nil)
+           (if (or (null cur) (<= cur 1))
+             (let* ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) 5.0) (f64 eh)))
+                    (rt1 (push-simple-work (Rt-with-kept-exact rt (map-del (Rt-kept-exact rt) eh))
+                                           (strbuf-to-str sb))))
+               (on-ok rt1 nil))
+             (on-ok (Rt-with-kept-exact rt (map-put (Rt-kept-exact rt) eh (- cur 1))) nil))))
+        (t (on-ok rt nil)))))
+
+  ;; --- HTTP Send ---
+  (def- start-http-send ((rt Rt) (call-id i64) (req HttpReq) (on-ok fn)) -> Rt
+    (let* ((pr (alloc-req-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (has-body (HttpReq-has-body req))
+           (sb0 (strbuf-new 128))
+           (sb1 (pv-w-list sb0 8))
+           (sb2 (pv-w-num sb1 3.0))
+           (sb3 (pv-w-num sb2 (f64 call-id)))
+           (sb4 (pv-w-num sb3 (f64 req-id)))
+           (sb5 (pv-w-str sb4 (HttpReq-method req)))
+           (sb6 (pv-w-str sb5 (HttpReq-url req)))
+           (sb7 (w-headers sb6 (HttpReq-headers req)))
+           (sb-pfx (if has-body (pv-w-some sb7) (pv-w-none sb7)))
+           (sb-sfx (if (HttpReq-has-timeout req)
+                     (pv-w-num (pv-w-some (strbuf-new 16)) (f64 (HttpReq-timeout-ms req)))
+                     (pv-w-none (strbuf-new 4))))
+           (w (if has-body
+                (make-WorkRec (strbuf-to-str sb-pfx) (strbuf-to-str sb-sfx) 1 (HttpReq-body req) 0 0 0)
+                (make-WorkRec (cat (strbuf-to-str sb-pfx) (strbuf-to-str sb-sfx)) "" 0 "" 0 0 0)))
+           (rt2 (push-work rt1 w)))
+      (Rt-with-http-waiters rt2 (map-put (Rt-http-waiters rt2) req-id (cons call-id on-ok)))))
+
+  ;; --- HTTP Streaming Open / File Upload / File Download ---
+  (def- encode-http-open ((call-id i64) (req-id i64) (req HttpReq) (resp-file (? str))) -> WorkRec
+    (let* ((bk (HttpReq-body-kind req))
+           (sb0 (strbuf-new 160))
+           (sb1 (pv-w-list sb0 10))
+           (sb2 (pv-w-num sb1 30.0))
+           (sb3 (pv-w-num sb2 (f64 call-id)))
+           (sb4 (pv-w-num sb3 (f64 req-id)))
+           (sb5 (pv-w-str sb4 (HttpReq-method req)))
+           (sb6 (pv-w-str sb5 (HttpReq-url req)))
+           (sb7 (w-headers sb6 (HttpReq-headers req)))
+           (sb-tail0 (strbuf-new 64))
+           (sb-tail1 (if (null resp-file)
+                       (pv-w-num (pv-w-list sb-tail0 1) 0.0)
+                       (pv-w-str (pv-w-num (pv-w-list sb-tail0 2) 1.0) resp-file)))
+           (sb-tail2 (if (HttpReq-has-timeout req)
+                       (pv-w-num (pv-w-some sb-tail1) (f64 (HttpReq-timeout-ms req)))
+                       (pv-w-none sb-tail1)))
+           (sb-tail3 (pv-w-bool sb-tail2 (HttpReq-progress req)))
+           (tail (strbuf-to-str sb-tail3)))
+      (cond
+        ((= bk 1)
+         (let ((pfx (strbuf-to-str (pv-w-num (pv-w-list sb7 2) 1.0))))
+           (make-WorkRec pfx tail 1 (HttpReq-body req) 0 0 0)))
+        ((= bk 2)
+         (let ((sb8 (pv-w-none (pv-w-num (pv-w-list sb7 2) 2.0))))
+           (make-WorkRec (cat (strbuf-to-str sb8) tail) "" 0 "" 0 0 0)))
+        ((= bk 3)
+         (let* ((sb8 (pv-w-num (pv-w-list sb7 4) 3.0))
+                (sb9 (pv-w-str sb8 (HttpReq-file-path req)))
+                (sb10 (pv-w-num sb9 (f64 (HttpReq-file-start req))))
+                (sb11 (if (HttpReq-has-file-len req)
+                        (pv-w-num (pv-w-some sb10) (f64 (HttpReq-file-len req)))
+                        (pv-w-none sb10))))
+           (make-WorkRec (cat (strbuf-to-str sb11) tail) "" 0 "" 0 0 0)))
+        (t
+         (let ((sb8 (pv-w-num (pv-w-list sb7 1) 0.0)))
+           (make-WorkRec (cat (strbuf-to-str sb8) tail) "" 0 "" 0 0 0))))))
+
+  (def- start-http-open ((rt Rt) (call-id i64) (req HttpReq) (on-want (? fn)) (on-ok fn) (on-err fn)) -> Rt
+    (let* ((pr (alloc-req-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (w (encode-http-open call-id req-id req nil))
+           (st (make-StreamSt req-id call-id on-want (cons on-ok on-err) nil nil nil nil))
+           (rt2 (push-work rt1 w)))
+      (Rt-with-streams rt2 (map-put (Rt-streams rt2) req-id st))))
+
+  (def- start-http-save-file ((rt Rt) (call-id i64) (req HttpReq) (dest str) (on-ok fn) (on-err fn)) -> Rt
+    (let* ((pr (alloc-req-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (w (encode-http-open call-id req-id req dest))
+           (st (make-StreamSt req-id call-id nil nil nil (cons on-ok on-err) nil nil))
+           (rt2 (push-work rt1 w)))
+      (Rt-with-streams rt2 (map-put (Rt-streams rt2) req-id st))))
+
+  (def- start-http-read-chunk ((rt Rt) (call-id i64) (req-id i64) (on-ok fn) (on-err fn)) -> Rt (!ffi !dyn)
+    (let ((st (map-get (Rt-streams rt) req-id)))
+      (if (null st)
+        (on-ok rt (make-HttpChunk "" nil t))
+        (let ((q (StreamSt-queued-chunks st)))
+          (if (not (null q))
+            (let* ((item (car q))
+                   (st2 (StreamSt-with-queued-chunks st (cdr q)))
+                   (rt1 (Rt-with-streams rt (map-put (Rt-streams rt) req-id st2))))
+              (if (and (pairp item) (eq (car item) 'err))
+                (let ((e (cdr item)))
+                  (on-err (Rt-with-streams rt1 (map-del (Rt-streams rt1) req-id)) (AppError-code e) (AppError-message e)))
+                (let ((rt2 (if (HttpChunk-done item) (Rt-with-streams rt1 (map-del (Rt-streams rt1) req-id)) rt1)))
+                  (on-ok rt2 item))))
+            (let ((fe (StreamSt-failed st)))
+              (if (not (null fe))
+                (on-err (Rt-with-streams rt (map-del (Rt-streams rt) req-id)) (AppError-code fe) (AppError-message fe))
+                (let* ((st2 (StreamSt-with-chunk-k st (cons on-ok on-err)))
+                       (rt1 (Rt-with-streams rt (map-put (Rt-streams rt) req-id st2)))
+                       (sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) 31.0) (f64 req-id))))
+                  (push-simple-work rt1 (strbuf-to-str sb))))))))))
+
+  (def- send-http-body-chunk ((rt Rt) (call-id i64) (req-id i64) (data str) (has-data bool) (eof bool) (on-ok fn)) -> Rt (!ffi !dyn)
+    (let* ((_ call-id)
+           (sb0 (pv-w-num (pv-w-num (pv-w-list (strbuf-new 32) 4) 32.0) (f64 req-id)))
+           (pfx (strbuf-to-str (if has-data (pv-w-some sb0) (pv-w-none sb0))))
+           (sfx (strbuf-to-str (pv-w-bool (strbuf-new 4) eof)))
+           (w (if has-data
+                (make-WorkRec pfx sfx 1 data 0 0 0)
+                (make-WorkRec (cat pfx sfx) "" 0 "" 0 0 0)))
+           (rt1 (push-work rt w)))
+      (on-ok rt1 nil)))
+
+  ;; --- Background Transfers ---
+  (def- start-transfer-op ((rt Rt) (call-id i64) (action i64) (tid str) (extra PvVal) (on-ok fn)) -> Rt
+    (let* ((pr (alloc-req-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 96) 6))
+           (sb1 (pv-w-num sb0 34.0))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 req-id)))
+           (sb4 (pv-w-num sb3 (f64 action)))
+           (sb5 (pv-w-str sb4 tid))
+           (sb6 (pv-w-val sb5 extra))
+           (rt2 (push-simple-work rt1 (strbuf-to-str sb6))))
+      (Rt-with-svc-waiters rt2 (map-put (Rt-svc-waiters rt2) req-id (cons call-id on-ok)))))
+
+  (def- take-matching-transfer ((q (list TransferEv)) (tid str) (acc (list TransferEv))) -> any
+    (if (null q)
+      nil
+      (let ((ev (car q)))
+        (if (or (= (len tid) 0) (equal (TransferEv-id ev) tid))
+          (cons ev (append (reverse acc) (cdr q)))
+          (take-matching-transfer (cdr q) tid (cons ev acc))))))
+
+  (def- wait-transfer-ev ((rt Rt) (tid str) (on-ok fn)) -> Rt (!ffi !dyn)
+    (let ((hit (take-matching-transfer (Rt-transfer-queue rt) tid nil)))
+      (if (not (null hit))
+        (on-ok (Rt-with-transfer-queue rt (cdr hit)) (car hit))
+        (Rt-with-transfer-waiters rt (append (Rt-transfer-waiters rt) (list (cons tid on-ok)))))))
+
+  ;; --- WebSockets ---
+  (def- start-ws-connect ((rt Rt) (call-id i64) (url str) (headers (list Header)) (protocols (list str)) (on-ok fn)) -> Rt
+    (let* ((pr (alloc-sock-id rt))
+           (sid (car pr))
+           (rt1 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 128) 6))
+           (sb1 (pv-w-num sb0 40.0))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 sid)))
+           (sb4 (pv-w-str sb3 url))
+           (sb5 (w-headers sb4 headers))
+           (sb6 (w-str-list sb5 protocols))
+           (ws (make-WsSt sid call-id on-ok nil nil (make-map) 0 nil nil))
+           (rt2 (push-simple-work rt1 (strbuf-to-str sb6))))
+      (Rt-with-ws-map rt2 (map-put (Rt-ws-map rt2) sid ws))))
+
+  (def- start-ws-send ((rt Rt) (sid i64) (kind i64) (payload str) (on-ok fn) (on-err fn)) -> Rt (!ffi !dyn)
+    (let ((ws (map-get (Rt-ws-map rt) sid)))
+      (if (null ws)
+        (on-err rt "E_WS" "socket closed")
+        (let* ((seq (+ (WsSt-next-seq ws) 1))
+               (ws2 (WsSt-with-send-ks (WsSt-with-next-seq ws seq)
+                      (map-put (WsSt-send-ks ws) seq (cons on-ok on-err))))
+               (has-p (> (len payload) 0))
+               (sb0 (pv-w-list (strbuf-new 48) 5))
+               (sb1 (pv-w-num sb0 41.0))
+               (sb2 (pv-w-num sb1 (f64 sid)))
+               (sb3 (pv-w-num sb2 (f64 seq)))
+               (sb4 (pv-w-num sb3 (f64 kind)))
+               (pfx (strbuf-to-str (if has-p (pv-w-some sb4) (pv-w-none sb4))))
+               (w (if has-p (make-WorkRec pfx "" 1 payload 0 0 0) (make-WorkRec pfx "" 0 "" 0 0 0)))
+               (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2))))
+          (push-work rt1 w)))))
+
+  (def- start-ws-recv ((rt Rt) (sid i64) (on-ok fn)) -> Rt (!ffi !dyn)
+    (let ((ws (map-get (Rt-ws-map rt) sid)))
+      (if (null ws)
+        (on-ok rt (Err (make-WsClose 1006 "socket closed" nil)))
+        (let ((q (WsSt-queued-msgs ws)))
+          (if (not (null q))
+            (let* ((item (car q))
+                   (ws2 (WsSt-with-queued-msgs ws (cdr q)))
+                   (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2))))
+              (on-ok rt1 (Ok item)))
+            (let ((cl (WsSt-closed ws)))
+              (if (not (null cl))
+                (on-ok rt (Err cl))
+                (let* ((ws2 (WsSt-with-recv-k ws on-ok))
+                       (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
+                       (sb (pv-w-num (pv-w-num (pv-w-num (pv-w-list (strbuf-new 32) 3) 42.0) (f64 sid)) 1.0)))
+                  (push-simple-work rt1 (strbuf-to-str sb))))))))))
+
+  (def- start-ws-close ((rt Rt) (sid i64) (code i64) (reason str) (on-ok fn)) -> Rt (!ffi !dyn)
+    (let ((ws (map-get (Rt-ws-map rt) sid)))
+      (if (null ws)
+        (on-ok rt (make-WsClose code reason nil))
+        (let ((cl (WsSt-closed ws)))
+          (if (not (null cl))
+            (on-ok rt cl)
+            (let* ((ws2 (WsSt-with-close-k ws on-ok))
+                   (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
+                   (sb0 (pv-w-list (strbuf-new 48) 4))
+                   (sb1 (pv-w-num sb0 43.0))
+                   (sb2 (pv-w-num sb1 (f64 sid)))
+                   (sb3 (pv-w-num sb2 (f64 code)))
+                   (sb4 (pv-w-str sb3 reason)))
+              (push-simple-work rt1 (strbuf-to-str sb4))))))))
+
+  ;; --- Timers, Life, Secrets, Files, Background ---
+  (def- start-sleep ((rt Rt) (call-id i64) (ms i64) (on-ok fn)) -> Rt
+    (let* ((pr (alloc-timer-id rt))
+           (tid (car pr))
+           (rt1 (cdr pr))
+           (m (if (< ms 0) 0 ms))
+           (secs (/ m 1000))
+           (nanos (* (mod m 1000) 1000000))
+           (sb0 (pv-w-list (strbuf-new 48) 5))
+           (sb1 (pv-w-num sb0 20.0))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 tid)))
+           (sb4 (pv-w-num sb3 (f64 secs)))
+           (sb5 (pv-w-num sb4 (f64 nanos)))
+           (rt2 (push-simple-work rt1 (strbuf-to-str sb5))))
+      (Rt-with-timers rt2 (map-put (Rt-timers rt2) tid (cons call-id on-ok)))))
+
+  (def- wait-life-ev ((rt Rt) (on-ok fn)) -> Rt (!ffi !dyn)
+    (let ((q (Rt-life-queue rt)))
+      (if (not (null q))
+        (on-ok (Rt-with-life-queue rt (cdr q)) (car q))
+        (Rt-with-life-waiters rt (append (Rt-life-waiters rt) (list on-ok))))))
+
+  (def- start-life-begin ((rt Rt) (call-id i64) (name str) (on-ok fn)) -> Rt
+    (let* ((pr (alloc-req-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 48) 4))
+           (sb1 (pv-w-num sb0 22.0))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 req-id)))
+           (sb4 (pv-w-str sb3 name))
+           (rt2 (push-simple-work rt1 (strbuf-to-str sb4))))
+      (Rt-with-svc-waiters rt2 (map-put (Rt-svc-waiters rt2) req-id (cons call-id on-ok)))))
+
+  (def- start-svc-view-op ((rt Rt) (call-id i64) (work-kind i64) (action i64) (arg str)
+                           (data str) (has-data bool) (tail-val PvVal) (on-ok fn)) -> Rt
+    (let* ((pr (alloc-req-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 96) 7))
+           (sb1 (pv-w-num sb0 (f64 work-kind)))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 req-id)))
+           (sb4 (pv-w-num sb3 (f64 action)))
+           (sb5 (pv-w-str sb4 arg))
+           (pfx (strbuf-to-str (if has-data (pv-w-some sb5) (pv-w-none sb5))))
+           (sfx (strbuf-to-str (pv-w-val (strbuf-new 32) tail-val)))
+           (w (if has-data
+                (make-WorkRec pfx sfx 1 data 0 0 0)
+                (make-WorkRec (cat pfx sfx) "" 0 "" 0 0 0)))
+           (rt2 (push-work rt1 w)))
+      (Rt-with-svc-waiters rt2 (map-put (Rt-svc-waiters rt2) req-id (cons call-id on-ok)))))
+
+  (def- start-bg-op ((rt Rt) (call-id i64) (action i64) (tid str) (extra PvVal) (on-ok fn)) -> Rt
+    (let* ((pr (alloc-req-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 96) 6))
+           (sb1 (pv-w-num sb0 27.0))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 req-id)))
+           (sb4 (pv-w-num sb3 (f64 action)))
+           (sb5 (pv-w-str sb4 tid))
+           (sb6 (pv-w-val sb5 extra))
+           (rt2 (push-simple-work rt1 (strbuf-to-str sb6))))
+      (Rt-with-svc-waiters rt2 (map-put (Rt-svc-waiters rt2) req-id (cons call-id on-ok)))))
+
+  ;; --- Event batch decoding & dispatching ---
+  (def- read-in-views ((views-ptr int) (i i64) (n int) (acc (map i64 InView))) -> (map i64 InView) !ffi
+    (if (>= i n)
+      acc
+      (let* ((vsz (plat-view-size))
+             (off (* i vsz))
+             (h (ffi-read-u64 views-ptr off))
+             (p (plat-read-ptr views-ptr (+ off 8)))
+             (l (plat-read-usize views-ptr (+ off 8 (plat-ptr-size)))))
+        (read-in-views views-ptr (+ i 1) n (map-put acc i (make-InView h p l))))))
+
+  (def- view-bytes-str ((rt Rt) (place i64)) -> str !ffi
+    (let ((iv (map-get (Rt-turn-views rt) place)))
+      (if (null iv)
+        ""
+        (plat-read-view-str (InView-handle iv) (InView-ptr iv) (InView-len iv)))))
+
+  (def- run-drop-cbs ((rt Rt) (cbs (list Task))) -> Rt (!ffi !dyn)
+    (if (null cbs)
+      rt
+      (let ((rt1 (step-task rt 0 (car cbs) (lambda (r _) r) (lambda (r _ __) r))))
+        (run-drop-cbs rt1 (cdr cbs)))))
+
+  (def- handle-event ((rt Rt) (buf str) (pos i64) (kind i64) (fields i64)) -> (pair Rt i64) (!ffi !dyn)
+    (cond
+      ;; EXACT_OPENED = 1: [1, after_failure]
+      ((and (= kind 1) (= fields 2))
+       (let ((rb (pv-r-bool buf pos)))
+         (cons (Rt-with-after-failure rt (car rb)) (cdr rb))))
+
+      ;; EXACT_CALL = 2: [2, call_id, source_name, args_list, view_places_list]
+      ((and (= kind 2) (= fields 5))
+       (let* ((rc (pv-r-num buf pos))
+              (call-id (f64->int (car rc)))
+              (rs (pv-r-str buf (cdr rc)))
+              (src-name (car rs))
+              (args-pos (cdr rs))
+              (rskip (pv-r-skip buf args-pos 0))
+              (vp-pos (cdr rskip))
+              (rvl (pv-r-list buf vp-pos))
+              (rvp (r-int-list-loop buf (cdr rvl) (car rvl) nil))
+              (places (car rvp))
+              (next-pos (cdr rvp))
+              (call-views (map-places-to-views (Rt-turn-views rt) places nil))
+              (disp (Rt-dispatch-fn rt))
+              ;; dispatch returns (list task encode-fn is-table temp-slabs) or (cons 'err msg)
+              (res (disp (Rt-user-app rt) src-name buf args-pos call-views)))
+         (if (and (pairp res) (eq (car res) 'err))
+           (cons (finish-call-fail-direct rt call-id "E_BAD_CALL" (cdr res)) next-pos)
+           (let* ((task (car res))
+                  (enc-fn (car (cdr res)))
+                  (is-tbl (car (cdr (cdr res))))
+                  (tslabs (car (cdr (cdr (cdr res)))))
+                  (ci (make-CallInfo call-id enc-fn is-tbl nil nil tslabs))
+                  (rt1 (Rt-with-calls rt (map-put (Rt-calls rt) call-id ci)))
+                  (rt2 (step-task rt1 call-id task
+                                  (lambda (r v) (finish-call-ok r call-id v))
+                                  (lambda (r c m) (finish-call-fail r call-id c m)))))
+             (cons rt2 next-pos)))))
+
+      ;; EXACT_DROPPED = 3: [3, call_id]
+      ((and (= kind 3) (= fields 2))
+       (let* ((rc (pv-r-num buf pos))
+              (call-id (f64->int (car rc)))
+              (ci (map-get (Rt-calls rt) call-id)))
+         (if (null ci)
+           (cons rt (cdr rc))
+           (let* ((_ (free-slab-list (CallInfo-temp-slabs ci)))
+                  (ci2 (CallInfo-with-temp-slabs (CallInfo-with-dropped ci t) nil))
+                  (rt1 (Rt-with-calls rt (map-put (Rt-calls rt) call-id ci2)))
+                  (rt2 (run-drop-cbs rt1 (CallInfo-drop-cbs ci))))
+             (cons rt2 (cdr rc))))))
+
+      ;; EXACT_REPLY = 4: [4, req_id, status, headers, body_place]
+      ((and (= kind 4) (= fields 5))
+       (let* ((rr (pv-r-num buf pos))
+              (req-id (f64->int (car rr)))
+              (rst (pv-r-num buf (cdr rr)))
+              (status (f64->int (car rst)))
+              (rh (r-headers buf (cdr rst)))
+              (rp (pv-r-num buf (cdr rh)))
+              (body (view-bytes-str rt (f64->int (car rp))))
+              (entry (map-get (Rt-http-waiters rt) req-id)))
+         (if (null entry)
+           (cons rt (cdr rp))
+           (let* ((rt1 (Rt-with-http-waiters rt (map-del (Rt-http-waiters rt) req-id)))
+                  (k (cdr entry))
+                  (rep (make-HttpReply t status (car rh) body "")))
+             (cons (k rt1 rep) (cdr rp))))))
+
+      ;; EXACT_REPLY_FAILED = 5: [5, req_id, reason]
+      ((and (= kind 5) (= fields 3))
+       (let* ((rr (pv-r-num buf pos))
+              (req-id (f64->int (car rr)))
+              (rm (pv-r-str buf (cdr rr)))
+              (entry (map-get (Rt-http-waiters rt) req-id)))
+         (if (null entry)
+           (cons rt (cdr rm))
+           (let* ((rt1 (Rt-with-http-waiters rt (map-del (Rt-http-waiters rt) req-id)))
+                  (k (cdr entry))
+                  (rep (make-HttpReply nil 0 nil "" (car rm))))
+             (cons (k rt1 rep) (cdr rm))))))
+
+      ;; EXACT_KEPT = 6: [6, handle, ok]
+      ((and (= kind 6) (= fields 3))
+       (let* ((rh (pv-r-num buf pos))
+              (rb (pv-r-bool buf (cdr rh))))
+         (cons rt (cdr rb))))
+
+      ;; EXACT_CLOCK = 20: [20, wall_s, wall_ns, mono_s, mono_ns, [8 u32]]
+      ((and (= kind 20) (= fields 6))
+       (let* ((r1 (pv-r-num buf pos))
+              (r2 (pv-r-num buf (cdr r1)))
+              (r3 (pv-r-num buf (cdr r2)))
+              (r4 (pv-r-num buf (cdr r3)))
+              (rl (pv-r-list buf (cdr r4)))
+              (re (r-int-list-loop buf (cdr rl) (car rl) nil))
+              (clk (make-Clock (car r1) (car r2) (car r3) (car r4) (car re))))
+         (cons (Rt-with-clock rt clk) (cdr re))))
+
+      ;; EXACT_TIMER_FIRED = 21: [21, timer_id]
+      ((and (= kind 21) (= fields 2))
+       (let* ((rtid (pv-r-num buf pos))
+              (tid (f64->int (car rtid)))
+              (entry (map-get (Rt-timers rt) tid)))
+         (if (null entry)
+           (cons rt (cdr rtid))
+           (let* ((rt1 (Rt-with-timers rt (map-del (Rt-timers rt) tid)))
+                  (k (cdr entry)))
+             (cons (k rt1 nil) (cdr rtid))))))
+
+      ;; EXACT_LIFE = 22: [22, kind, task_id]
+      ((and (= kind 22) (= fields 3))
+       (let* ((rk (pv-r-num buf pos))
+              (lk (f64->int (car rk)))
+              (rtid (pv-r-num buf (cdr rk)))
+              (tid (f64->int (car rtid)))
+              (rt1 (if (or (= lk 1) (= lk 2)) (Rt-with-life-state rt lk) rt))
+              (ev (make-LifeEvent lk tid))
+              (ws (Rt-life-waiters rt1)))
+         (if (not (null ws))
+           (cons ((car ws) (Rt-with-life-waiters rt1 (cdr ws)) ev) (cdr rtid))
+           (cons (Rt-with-life-queue rt1 (append (Rt-life-queue rt1) (list ev))) (cdr rtid)))))
+
+      ;; EXACT_LIFE_TASK_RESULT = 23: [23, req, ok, task_id, opt_rem_ms, code, msg]
+      ((and (= kind 23) (= fields 7))
+       (let* ((rr (pv-r-num buf pos))
+              (req-id (f64->int (car rr)))
+              (rok (pv-r-bool buf (cdr rr)))
+              (rtid (pv-r-num buf (cdr rok)))
+              (ropt (pv-r-opt buf (cdr rtid)))
+              (rrem (if (car ropt) (pv-r-num buf (cdr ropt)) (cons 0.0 (cdr ropt))))
+              (rc (pv-r-str buf (cdr rrem)))
+              (rm (pv-r-str buf (cdr rc)))
+              (entry (map-get (Rt-svc-waiters rt) req-id)))
+         (if (null entry)
+           (cons rt (cdr rm))
+           (let* ((rt1 (Rt-with-svc-waiters rt (map-del (Rt-svc-waiters rt) req-id)))
+                  (k (cdr entry))
+                  (val (if (car rok)
+                         (Ok (make-LifeTask (f64->int (car rtid)) (car ropt) (car rrem)))
+                         (Err (make-AppError (car rc) (car rm))))))
+             (cons (k rt1 val) (cdr rm))))))
+
+      ;; EXACT_SECRET_RESULT = 24, EXACT_FILE_RESULT = 25: [k, req, ok, opt_view, meta, code, msg]
+      ((and (or (= kind 24) (= kind 25)) (= fields 7))
+       (let* ((rr (pv-r-num buf pos))
+              (req-id (f64->int (car rr)))
+              (rok (pv-r-bool buf (cdr rr)))
+              (ropt (pv-r-opt buf (cdr rok)))
+              (rpl (if (car ropt) (pv-r-num buf (cdr ropt)) (cons -1.0 (cdr ropt))))
+              (rmeta (pv-r-val buf (cdr rpl) 0))
+              (rc (pv-r-str buf (cdr rmeta)))
+              (rm (pv-r-str buf (cdr rc)))
+              (entry (map-get (Rt-svc-waiters rt) req-id)))
+         (if (null entry)
+           (cons rt (cdr rm))
+           (let* ((rt1 (Rt-with-svc-waiters rt (map-del (Rt-svc-waiters rt) req-id)))
+                  (k (cdr entry))
+                  (data (if (car ropt) (view-bytes-str rt1 (f64->int (car rpl))) ""))
+                  (rep (make-SvcReply (car rok) (car ropt) data (car rmeta) (car rc) (car rm))))
+             (cons (k rt1 rep) (cdr rm))))))
+
+      ;; EXACT_BG_RESULT = 27, EXACT_TRANSFER_RESULT = 35: [k, req, ok, val, code, msg]
+      ((and (or (= kind 27) (= kind 35)) (= fields 6))
+       (let* ((rr (pv-r-num buf pos))
+              (req-id (f64->int (car rr)))
+              (rok (pv-r-bool buf (cdr rr)))
+              (rv (pv-r-val buf (cdr rok) 0))
+              (rc (pv-r-str buf (cdr rv)))
+              (rm (pv-r-str buf (cdr rc)))
+              (entry (map-get (Rt-svc-waiters rt) req-id)))
+         (if (null entry)
+           (cons rt (cdr rm))
+           (let* ((rt1 (Rt-with-svc-waiters rt (map-del (Rt-svc-waiters rt) req-id)))
+                  (k (cdr entry))
+                  (rep (make-SvcReply (car rok) nil "" (car rv) (car rc) (car rm))))
+             (cons (k rt1 rep) (cdr rm))))))
+
+      ;; EXACT_HTTP_HEAD = 30: [30, req, status, headers]
+      ((and (= kind 30) (= fields 4))
+       (let* ((rr (pv-r-num buf pos))
+              (req-id (f64->int (car rr)))
+              (rst (pv-r-num buf (cdr rr)))
+              (rh (r-headers buf (cdr rst)))
+              (st (map-get (Rt-streams rt) req-id)))
+         (if (or (null st) (null (StreamSt-head-k st)))
+           (cons rt (cdr rh))
+           (let* ((hk (StreamSt-head-k st))
+                  (st2 (StreamSt-with-head-k st nil))
+                  (rt1 (Rt-with-streams rt (map-put (Rt-streams rt) req-id st2)))
+                  (stream (make-HttpStream req-id (f64->int (car rst)) (car rh))))
+             (cons ((car hk) rt1 stream) (cdr rh))))))
+
+      ;; EXACT_HTTP_CHUNK = 31: [31, req, opt_view, done]
+      ((and (= kind 31) (= fields 4))
+       (let* ((rr (pv-r-num buf pos))
+              (req-id (f64->int (car rr)))
+              (ropt (pv-r-opt buf (cdr rr)))
+              (rpl (if (car ropt) (pv-r-num buf (cdr ropt)) (cons -1.0 (cdr ropt))))
+              (rdone (pv-r-bool buf (cdr rpl)))
+              (st (map-get (Rt-streams rt) req-id)))
+         (if (null st)
+           (cons rt (cdr rdone))
+           (let* ((data (if (car ropt) (view-bytes-str rt (f64->int (car rpl))) ""))
+                  (chunk (make-HttpChunk data (car ropt) (car rdone)))
+                  (ck (StreamSt-chunk-k st)))
+             (if (not (null ck))
+               (let* ((rt1 (if (car rdone)
+                             (Rt-with-streams rt (map-del (Rt-streams rt) req-id))
+                             (Rt-with-streams rt (map-put (Rt-streams rt) req-id (StreamSt-with-chunk-k st nil))))))
+                 (cons ((car ck) rt1 chunk) (cdr rdone)))
+               (let ((st2 (StreamSt-with-queued-chunks st (append (StreamSt-queued-chunks st) (list chunk)))))
+                 (cons (Rt-with-streams rt (map-put (Rt-streams rt) req-id st2)) (cdr rdone))))))))
+
+      ;; EXACT_HTTP_BODY_WANT = 32: [32, req, max_bytes]
+      ((and (= kind 32) (= fields 3))
+       (let* ((rr (pv-r-num buf pos))
+              (req-id (f64->int (car rr)))
+              (rmax (pv-r-num buf (cdr rr)))
+              (st (map-get (Rt-streams rt) req-id)))
+         (if (or (null st) (null (StreamSt-on-want st)))
+           (cons rt (cdr rmax))
+           (let* ((cb (StreamSt-on-want st))
+                  (t-send (cb req-id (f64->int (car rmax))))
+                  (rt1 (step-task rt (StreamSt-call-id st) t-send (lambda (r _) r) (lambda (r _ __) r))))
+             (cons rt1 (cdr rmax))))))
+
+      ;; EXACT_HTTP_FAILED = 33: [33, req, kind, reason]
+      ((and (= kind 33) (= fields 4))
+       (let* ((rr (pv-r-num buf pos))
+              (req-id (f64->int (car rr)))
+              (rk (pv-r-num buf (cdr rr)))
+              (rm (pv-r-str buf (cdr rk)))
+              (st (map-get (Rt-streams rt) req-id)))
+         (if (null st)
+           (cons rt (cdr rm))
+           (let* ((rt1 (Rt-with-streams rt (map-del (Rt-streams rt) req-id)))
+                  (hk (StreamSt-head-k st))
+                  (ck (StreamSt-chunk-k st))
+                  (fk (StreamSt-file-k st)))
+             (cond
+               ((not (null hk)) (cons ((cdr hk) rt1 "E_NETWORK" (car rm)) (cdr rm)))
+               ((not (null fk)) (cons ((cdr fk) rt1 "E_NETWORK" (car rm)) (cdr rm)))
+               ((not (null ck)) (cons ((cdr ck) rt1 "E_NETWORK" (car rm)) (cdr rm)))
+               (t (cons (Rt-with-streams rt (map-put (Rt-streams rt) req-id
+                          (StreamSt-with-failed st (make-AppError "E_NETWORK" (car rm)))))
+                        (cdr rm))))))))
+
+      ;; EXACT_HTTP_FILE_DONE = 34: [34, req, bytes_written]
+      ((and (= kind 34) (= fields 3))
+       (let* ((rr (pv-r-num buf pos))
+              (req-id (f64->int (car rr)))
+              (rw (pv-r-num buf (cdr rr)))
+              (st (map-get (Rt-streams rt) req-id)))
+         (if (or (null st) (null (StreamSt-file-k st)))
+           (cons rt (cdr rw))
+           (let* ((fk (StreamSt-file-k st))
+                  (rt1 (Rt-with-streams rt (map-del (Rt-streams rt) req-id))))
+             (cons ((car fk) rt1 (f64->int (car rw))) (cdr rw))))))
+
+      ;; EXACT_TRANSFER_EVENT = 36: [36, tid, ek, done, opt_tot, opt_st, opt_err, hdrs, opt_body]
+      ((and (= kind 36) (= fields 9))
+       (let* ((rtid (pv-r-str buf pos))
+              (rek (pv-r-num buf (cdr rtid)))
+              (rdone (pv-r-num buf (cdr rek)))
+              (rtot (pv-r-skip buf (cdr rdone) 0))
+              (rost (pv-r-opt buf (cdr rtot)))
+              (rst (if (car rost) (pv-r-num buf (cdr rost)) (cons 0.0 (cdr rost))))
+              (roer (pv-r-opt buf (cdr rst)))
+              (rer (if (car roer) (pv-r-str buf (cdr roer)) (cons "" (cdr roer))))
+              (rhdr (pv-r-skip buf (cdr rer) 0))
+              (rbod (pv-r-skip buf (cdr rhdr) 0))
+              (ev (make-TransferEv (car rtid) (f64->int (car rek)) (f64->int (car rdone))
+                                   (car rost) (f64->int (car rst)) (car rer))))
+         (cons (deliver-transfer-ev rt ev) (cdr rbod))))
+
+      ;; EXACT_WS_OPENED = 40: [40, sid, proto, headers]
+      ((and (= kind 40) (= fields 4))
+       (let* ((rs (pv-r-num buf pos))
+              (sid (f64->int (car rs)))
+              (rp (pv-r-str buf (cdr rs)))
+              (rh (r-headers buf (cdr rp)))
+              (ws (map-get (Rt-ws-map rt) sid)))
+         (if (or (null ws) (null (WsSt-open-k ws)))
+           (cons rt (cdr rh))
+           (let* ((k (WsSt-open-k ws))
+                  (ws2 (WsSt-with-open-k ws nil))
+                  (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2))))
+             (cons (k rt1 (Ok (make-WsSocket sid (car rp) (car rh)))) (cdr rh))))))
+
+      ;; EXACT_WS_MESSAGE = 41: [41, sid, mk, opt_view]
+      ((and (= kind 41) (= fields 4))
+       (let* ((rs (pv-r-num buf pos))
+              (sid (f64->int (car rs)))
+              (rmk (pv-r-num buf (cdr rs)))
+              (ropt (pv-r-opt buf (cdr rmk)))
+              (rpl (if (car ropt) (pv-r-num buf (cdr ropt)) (cons -1.0 (cdr ropt))))
+              (ws (map-get (Rt-ws-map rt) sid)))
+         (if (null ws)
+           (cons rt (cdr rpl))
+           (let* ((data (if (car ropt) (view-bytes-str rt (f64->int (car rpl))) ""))
+                  (msg (make-WsMsg (f64->int (car rmk)) data (car ropt)))
+                  (rk (WsSt-recv-k ws)))
+             (if (not (null rk))
+               (let* ((ws2 (WsSt-with-recv-k ws nil))
+                      (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2))))
+                 (cons (rk rt1 (Ok msg)) (cdr rpl)))
+               (let ((ws2 (WsSt-with-queued-msgs ws (append (WsSt-queued-msgs ws) (list msg)))))
+                 (cons (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)) (cdr rpl))))))))
+
+      ;; EXACT_WS_SENT = 42: [42, sid, seq, ok, reason]
+      ((and (= kind 42) (= fields 5))
+       (let* ((rs (pv-r-num buf pos))
+              (sid (f64->int (car rs)))
+              (rseq (pv-r-num buf (cdr rs)))
+              (seq (f64->int (car rseq)))
+              (rok (pv-r-bool buf (cdr rseq)))
+              (rm (pv-r-str buf (cdr rok)))
+              (ws (map-get (Rt-ws-map rt) sid)))
+         (if (null ws)
+           (cons rt (cdr rm))
+           (let ((sk (map-get (WsSt-send-ks ws) seq)))
+             (if (null sk)
+               (cons rt (cdr rm))
+               (let* ((ws2 (WsSt-with-send-ks ws (map-del (WsSt-send-ks ws) seq)))
+                      (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2))))
+                 (if (car rok)
+                   (cons ((car sk) rt1 nil) (cdr rm))
+                   (cons ((cdr sk) rt1 "E_WS" (car rm)) (cdr rm)))))))))
+
+      ;; EXACT_WS_CLOSED = 43: [43, sid, code, reason, clean]
+      ((and (= kind 43) (= fields 5))
+       (let* ((rs (pv-r-num buf pos))
+              (sid (f64->int (car rs)))
+              (rc (pv-r-num buf (cdr rs)))
+              (rm (pv-r-str buf (cdr rc)))
+              (rcl (pv-r-bool buf (cdr rm)))
+              (ws (map-get (Rt-ws-map rt) sid)))
+         (if (null ws)
+           (cons rt (cdr rcl))
+           (let* ((cl (make-WsClose (f64->int (car rc)) (car rm) (car rcl)))
+                  (ws2 (WsSt-with-closed (WsSt-with-close-k (WsSt-with-recv-k ws nil) nil) cl))
+                  (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
+                  (rt2 (if (not (null (WsSt-close-k ws))) ((WsSt-close-k ws) rt1 cl) rt1))
+                  (rt3 (if (not (null (WsSt-recv-k ws))) ((WsSt-recv-k ws) rt2 (Err cl)) rt2)))
+             (cons rt3 (cdr rcl))))))
+
+      ;; EXACT_WS_FAILED = 44: [44, sid, kind, reason, opt_status, headers]
+      ((and (= kind 44) (= fields 6))
+       (let* ((rs (pv-r-num buf pos))
+              (sid (f64->int (car rs)))
+              (rk (pv-r-num buf (cdr rs)))
+              (rm (pv-r-str buf (cdr rk)))
+              (rost (pv-r-opt buf (cdr rm)))
+              (rst (if (car rost) (pv-r-num buf (cdr rost)) (cons 0.0 (cdr rost))))
+              (rh (r-headers buf (cdr rst)))
+              (ws (map-get (Rt-ws-map rt) sid)))
+         (if (or (null ws) (null (WsSt-open-k ws)))
+           (cons rt (cdr rh))
+           (let* ((k (WsSt-open-k ws))
+                  (rt1 (Rt-with-ws-map rt (map-del (Rt-ws-map rt) sid)))
+                  (wserr (make-WsError (f64->int (car rk)) (car rm) (car rost) (f64->int (car rst)) (car rh))))
+             (cons (k rt1 (Err wserr)) (cdr rh))))))
+
+      ;; Safely skip any unknown future host event (e.g. FILE_CHANGED, HTTP_PROGRESS).
+      (t (skip-rest-fields rt buf pos (- fields 1)))))
+
+  (def- finish-call-fail-direct ((rt Rt) (call-id i64) (code str) (msg str)) -> Rt
+    (let* ((sb0 (strbuf-new 64))
+           (sb1 (pv-w-list sb0 4))
+           (sb2 (pv-w-num sb1 2.0))
+           (sb3 (pv-w-num sb2 (f64 call-id)))
+           (sb4 (pv-w-str sb3 code))
+           (sb5 (pv-w-str sb4 msg)))
+      (push-simple-work rt (strbuf-to-str sb5))))
+
+  (def- map-places-to-views ((vs (map i64 InView)) (places (list i64)) (acc (list InView))) -> (list InView)
+    (if (null places)
+      (reverse acc)
+      (let ((iv (map-get vs (car places))))
+        (map-places-to-views vs (cdr places) (cons (if (null iv) (make-InView 0 0 0) iv) acc)))))
+
+  (def- deliver-transfer-ev ((rt Rt) (ev TransferEv)) -> Rt (!ffi !dyn)
+    (deliver-transfer-loop rt ev (Rt-transfer-waiters rt) nil))
+
+  (def- deliver-transfer-loop ((rt Rt) (ev TransferEv) (ws (list any)) (kept (list any))) -> Rt (!ffi !dyn)
+    (if (null ws)
+      (Rt-with-transfer-queue rt (append (Rt-transfer-queue rt) (list ev)))
+      (let* ((w (car ws))
+             (tid (car w))
+             (k (cdr w)))
+        (if (or (= (len tid) 0) (equal (TransferEv-id ev) tid))
+          (let ((rt1 (Rt-with-transfer-waiters rt (append (reverse kept) (cdr ws)))))
+            (k rt1 ev))
+          (deliver-transfer-loop rt ev (cdr ws) (cons w kept))))))
+
+  (def- skip-rest-fields ((rt Rt) (buf str) (pos i64) (rem i64)) -> (pair Rt i64)
+    (if (<= rem 0)
+      (cons rt pos)
+      (let ((r (pv-r-skip buf pos 0)))
+        (skip-rest-fields rt buf (cdr r) (- rem 1)))))
+
+  (def- process-events-loop ((rt Rt) (buf str) (pos i64) (rem i64)) -> Rt (!ffi !dyn)
+    (if (<= rem 0)
+      rt
+      (let* ((rl (pv-r-list buf pos))
+             (fields (car rl))
+             (rk (pv-r-num buf (cdr rl)))
+             (kind (f64->int (car rk)))
+             (res (handle-event rt buf (cdr rk) kind fields)))
+        (process-events-loop (car res) buf (cdr res) (- rem 1)))))
+
+  ;; --- Materialize work batch into raw `exact_batch *work` ---
+  (def- split-list ((xs (list WorkRec)) (limit i64) (acc (list WorkRec))) -> (pair (list WorkRec) (list WorkRec))
+    (if (or (null xs) (<= limit 0))
+      (cons (reverse acc) xs)
+      (split-list (cdr xs) (- limit 1) (cons (car xs) acc))))
+
+  (def- count-views ((ws (list WorkRec)) (acc i64)) -> i64
+    (if (null ws)
+      acc
+      (count-views (cdr ws) (+ acc (if (= (WorkRec-view-kind (car ws)) 0) 0 1)))))
+
+  (def- emit-work-items ((ws (list WorkRec)) (sb strbuf) (vptr int) (vidx i64) (bufs (list any)) (slabs (list int))) -> any !ffi
+    (if (null ws)
+      (list (strbuf-to-str sb) bufs slabs)
+      (let* ((w (car ws))
+             (vk (WorkRec-view-kind w))
+             (sb1 (strbuf-push-str! sb (WorkRec-prefix w))))
+        (cond
+          ((= vk 0)
+           (emit-work-items (cdr ws) (strbuf-push-str! sb1 (WorkRec-suffix w)) vptr vidx bufs slabs))
+          ((= vk 1)
+           (let* ((s (WorkRec-view-str w))
+                  (slen (len s))
+                  (p (if (> slen 0) (plat-buf-alloc slen) 0))
+                  (voff (* vidx (plat-view-size))))
+             (if (> slen 0) (ffi-write-bytes p slen s) nil)
+             (ffi-write-u64 vptr voff 0)
+             (plat-write-ptr vptr (+ voff 8) p)
+             (plat-write-usize vptr (+ voff 8 (plat-ptr-size)) slen)
+             (let* ((sb2 (pv-w-num sb1 (f64 vidx)))
+                    (sb3 (strbuf-push-str! sb2 (WorkRec-suffix w)))
+                    (bufs2 (if (> slen 0) (cons (cons p slen) bufs) bufs)))
+               (emit-work-items (cdr ws) sb3 vptr (+ vidx 1) bufs2 slabs))))
+          (t
+           ;; Owned slab: native uses handle=slab-h (transferred to Exact -> drop_view),
+           ;; Wasm32 uses handle=0 (Exact copies out before release, we release in `rt-release`).
+           (let* ((sh (WorkRec-slab-h w))
+                  (sp (WorkRec-slab-ptr w))
+                  (sl (WorkRec-slab-len w))
+                  (voff (* vidx (plat-view-size)))
+                  (out-h (if (plat-is-wasm) 0 sh))
+                  (slabs2 (if (plat-is-wasm) (cons sh slabs) slabs)))
+             (ffi-write-u64 vptr voff out-h)
+             (plat-write-ptr vptr (+ voff 8) sp)
+             (plat-write-usize vptr (+ voff 8 (plat-ptr-size)) sl)
+             (let* ((sb2 (pv-w-num sb1 (f64 vidx)))
+                    (sb3 (strbuf-push-str! sb2 (WorkRec-suffix w))))
+               (emit-work-items (cdr ws) sb3 vptr (+ vidx 1) bufs slabs2))))))))
+
+  (def- free-buf-list ((bs (list any))) -> i64 !ffi
+    (if (null bs)
+      0
+      (let ((pair (car bs)))
+        (plat-buf-free (car pair) (cdr pair))
+        (free-buf-list (cdr bs)))))
+
+  (def- free-slab-list ((hs (list int))) -> i64 !ffi
+    (if (null hs)
+      0
+      (progn
+        (plat-slab-release (car hs))
+        (free-slab-list (cdr hs)))))
+
+  (def- write-work-batch ((rt Rt) (work-ptr int)) -> Rt !ffi
+    (let* ((all-work (append (Rt-spilled rt) (reverse (Rt-work rt))))
+           (limit (if (plat-is-wasm) 4095 1000000000))
+           (sp (split-list all-work limit nil))
+           (head (car sp))
+           (tail (cdr sp))
+           (batch-ws (if (not (null tail))
+                       (append head (list (make-WorkRec (strbuf-to-str (pv-w-num (pv-w-list (strbuf-new 16) 1) 6.0)) "" 0 "" 0 0 0)))
+                       head))
+           (rec-count (len batch-ws))
+           (view-count (count-views batch-ws 0))
+           (vsz (plat-view-size))
+           (vbytes (* view-count vsz))
+           (vptr (if (> view-count 0) (plat-buf-alloc vbytes) 0))
+           (init-bufs (if (> view-count 0) (list (cons vptr vbytes)) nil)))
+      (if (= rec-count 0)
+        (progn
+          (plat-write-ptr work-ptr 0 0)
+          (plat-write-usize work-ptr (plat-ptr-size) 0)
+          (plat-write-ptr work-ptr (* 2 (plat-ptr-size)) 0)
+          (plat-write-usize work-ptr (* 3 (plat-ptr-size)) 0)
+          (Rt-with-work (Rt-with-spilled rt nil) nil))
+        (let* ((sb0 (pv-w-list (strbuf-new 256) rec-count))
+               (em (emit-work-items batch-ws sb0 vptr 0 init-bufs nil))
+               (rec-str (car em))
+               (bufs1 (car (cdr em)))
+               (slabs1 (car (cdr (cdr em))))
+               (rlen (len rec-str))
+               (rptr (plat-buf-alloc rlen)))
+          (ffi-write-bytes rptr rlen rec-str)
+          (plat-write-ptr work-ptr 0 rptr)
+          (plat-write-usize work-ptr (plat-ptr-size) rlen)
+          (plat-write-ptr work-ptr (* 2 (plat-ptr-size)) vptr)
+          (plat-write-usize work-ptr (* 3 (plat-ptr-size)) view-count)
+          (let* ((rt1 (Rt-with-work rt nil))
+                 (rt2 (Rt-with-spilled rt1 tail))
+                 (rt3 (Rt-with-work-bufs rt2 (cons (cons rptr rlen) bufs1))))
+            (Rt-with-work-slabs rt3 slabs1))))))
+
+  ;; --- Public lifecycle entry points called from generated `exact_entry.aln` ---
+  (def rt-open ((host-ptr int) (init-app any) (dispatch-fn fn)) -> int !ffi
+    (let* ((opening (if (= host-ptr 0) 0 (ffi-read-u64 host-ptr 0)))
+           (wake-ctx (if (= host-ptr 0) 0 (plat-read-ptr host-ptr 8)))
+           (wake-fn (if (= host-ptr 0) 0 (plat-read-ptr host-ptr (+ 8 (plat-ptr-size)))))
+           (clk0 (make-Clock 0.0 0.0 0.0 0.0 (list 0 0 0 0 0 0 0 0)))
+           (rt (make-Rt opening wake-ctx wake-fn nil init-app dispatch-fn
+                        0 0 0 0 clk0 1
+                        (make-map) (make-map) (make-map)
+                        (make-map) (make-map) (make-map) (make-map) (make-map)
+                        nil nil nil nil (make-map) nil (make-map) nil nil nil nil))
+           (h (ffi-handle-new rt)))
+      (if (= h 0)
+        0
+        (let ((box (plat-buf-alloc 8)))
+          (if (= box 0)
+            (progn (ffi-handle-free h) 0)
+            (progn (ffi-write-u64 box 0 h) box))))))
+
+  (def rt-turn ((app-box int) (events-ptr int) (work-ptr int)) -> i64 (!ffi !dyn)
+    (let ((rt0 (rt-load app-box)))
+      (if (null rt0)
+        -1
+        (let* ((ps (plat-ptr-size))
+               (rec-ptr (plat-read-ptr events-ptr 0))
+               (rec-len (plat-read-usize events-ptr ps))
+               (views-ptr (plat-read-ptr events-ptr (* 2 ps)))
+               (view-count (plat-read-usize events-ptr (* 3 ps)))
+               (views (read-in-views views-ptr 0 view-count (make-map)))
+               (rt1 (Rt-with-turn-views rt0 views))
+               (rt2 (if (= rec-len 0)
+                      rt1
+                      (let* ((ebuf (ffi-read-str rec-ptr rec-len))
+                             (rl (pv-r-list ebuf 0)))
+                        (if (and (pairp rl) (eq (car rl) 'err))
+                          (error (cat "bad events batch: " (cdr rl)))
+                          (process-events-loop rt1 ebuf (cdr rl) (car rl))))))
+               (rt3 (write-work-batch (Rt-with-turn-views rt2 (make-map)) work-ptr)))
+          (rt-save app-box rt3)
+          0))))
+
+  (def rt-release ((app-box int)) -> i64 !ffi
+    (let ((rt (rt-load app-box)))
+      (if (null rt)
+        0
+        (progn
+          (free-buf-list (Rt-work-bufs rt))
+          (free-slab-list (Rt-work-slabs rt))
+          (rt-save app-box (Rt-with-work-slabs (Rt-with-work-bufs rt nil) nil))
+          0))))
+
+  (def rt-close ((app-box int)) -> i64 !ffi
+    (if (= app-box 0)
+      0
+      (let ((h (ffi-read-u64 app-box 0)))
+        (let ((rt (if (= h 0) nil (ffi-handle-get h))))
+          (if (not (null rt))
+            (progn
+              (free-buf-list (Rt-work-bufs rt))
+              (free-slab-list (Rt-work-slabs rt))
+              (free-slab-list (Rt-owned-slabs rt)))
+            nil)
+          (if (not (= h 0)) (ffi-handle-free h) nil)
+          (plat-buf-free app-box 8)
+          0))))
+
+  ;; --- Direct-function string helper (strict UTF-8 check) ---
+  ;; Returns `(cons 'ok str)` or `(cons 'err -4)`.
+  (def rt-direct-read-str ((ptr int) (n int)) -> any !ffi
+    (if (= n 0)
+      (cons 'ok "")
+      (if (or (= ptr 0) (not (slab-ptr-utf8-valid? ptr n)))
+        (cons 'err -4)
+        (cons 'ok (ffi-read-str ptr n)))))
+
+  ;; --- Wasm32 entry helpers (use single per-instance `ffi-state-get`/`ffi-state-set`) ---
+  ;; State tuple: (list lib-ptr reserve-ptr reserve-cap)
+  (def rt-wasm-library ((exports-bytes str) (fn-count i64)) -> int !ffi
+    (let ((st (ffi-state-get)))
+      (if (and (pairp st) (not (= (car st) 0)))
+        (car st)
+        (let* ((elen (len exports-bytes))
+               (ep (plat-buf-alloc (if (= elen 0) 8 elen)))
+               (lp (plat-buf-alloc 44)))
+          (if (> elen 0) (ffi-write-bytes ep elen exports-bytes) nil)
+          (ffi-write-i32 lp 0 1)
+          (ffi-write-i32 lp 4 44)
+          (ffi-write-i32 lp 8 ep)
+          (ffi-write-i32 lp 12 elen)
+          (ffi-write-i32 lp 16 0)
+          (ffi-write-i32 lp 20 fn-count)
+          (let ((rptr (if (pairp st) (car (cdr st)) 0))
+                (rcap (if (pairp st) (car (cdr (cdr st))) 0)))
+            (ffi-state-set (list lp rptr rcap))
+            lp)))))
+
+  (def rt-wasm-reserve ((need i64)) -> int !ffi
+    (let* ((st (ffi-state-get))
+           (lp (if (pairp st) (car st) 0))
+           (rptr (if (pairp st) (car (cdr st)) 0))
+           (rcap (if (pairp st) (car (cdr (cdr st))) 0)))
+      (if (and (not (= rptr 0)) (>= rcap need))
+        rptr
+        (let* ((cap (if (< need 64) 64 need))
+               (np (plat-buf-alloc cap)))
+          (if (= np 0)
+            0
+            (progn
+              (if (not (= rptr 0)) (plat-buf-free rptr rcap) nil)
+              (ffi-state-set (list lp np cap))
+              np))))))
+
+  (def rt-wasm-alloc ((n i64)) -> int !ffi
+    (plat-buf-alloc (if (<= n 0) 8 n)))
+
+  (def rt-wasm-free ((p int) (n i64)) -> i64 !ffi
+    (plat-buf-free p (if (<= n 0) 8 n)))
+
+  (def rt-wasm-drop-view ((h int)) -> i64 !ffi
+    (plat-slab-release h)))

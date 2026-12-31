@@ -1022,6 +1022,13 @@ label = "Kotlin"
 file = "app.kt"
 compiled = true
 
+[[language]]
+id = "alien"
+variant = "Alien"
+label = "Alien"
+file = "app.aln"
+compiled = true
+
 # Minimum OS requirements enforced by `exact check` and builds.
 [[host_minimum]]
 language = "swift"
@@ -1216,6 +1223,16 @@ web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "action"
 name = "Answer an action"
@@ -1317,6 +1334,16 @@ web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "concurrent"
 name = "Several calls waiting"
@@ -1417,6 +1444,16 @@ android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a reply runs only the one call that waits for it"] }
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
 
 [[capability]]
 id = "http"
@@ -1531,6 +1568,16 @@ web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "direct"
 name = "Direct functions"
@@ -1635,6 +1682,16 @@ android = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests
 web = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_check_catches_signature_errors_and_builds_wasm_direct"] }
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.alien]
+hostless = { status = "works", tests = ["app-library/build/src/typed_alien_tests.rs::alien_table_builder_matches_golden_bytes_json_paths_direct_and_trap_barrier"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["cli/tests/app_code_langs.rs::alien_guide_example_and_mixed_rust_alien_ts_pass_hostless_and_web"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
 
 [[capability]]
 id = "tables"
@@ -1745,6 +1802,16 @@ web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "keep_table"
 name = "Keep a table past a turn"
@@ -1845,6 +1912,16 @@ android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a table that is kept twice stays until both are released"] }
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
 
 [[capability]]
 id = "large_table"
@@ -1951,6 +2028,16 @@ web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 M
 linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
 windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "timers"
 name = "Timers, clock, and random"
@@ -2056,6 +2143,16 @@ web = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK 
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "life"
 name = "App life"
@@ -2156,6 +2253,16 @@ android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services 
 web = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
 
 [[capability]]
 id = "secrets"
@@ -2266,6 +2373,16 @@ web = { status = "refused", sentence = "A web page has no hardware-backed system
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "files"
 name = "App folders, picked files, assets, and watch"
@@ -2375,6 +2492,16 @@ web = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK 
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "background"
 name = "Background work"
@@ -2480,6 +2607,16 @@ web = { status = "refused", sentence = "A web page cannot wake an app in the bac
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "http_stream"
 name = "HTTP replies in parts"
@@ -2584,6 +2721,16 @@ android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for str
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
 
 [[capability]]
 id = "http_upload"
@@ -2693,6 +2840,16 @@ android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for str
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
 
 [[capability]]
 id = "http_transfer"
@@ -2807,6 +2964,16 @@ web = { status = "refused", sentence = "A web page cannot continue an HTTP trans
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "websocket"
 name = "WebSockets"
@@ -2916,6 +3083,16 @@ web = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for WebSock
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "tcp_udp"
 name = "TCP and UDP sockets"
@@ -3021,6 +3198,16 @@ web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP so
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "collections"
 name = "Collections beside app code"
@@ -3122,6 +3309,16 @@ web = { status = "refused", sentence = "Static web apps do not support Contract 
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support Contract collections." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Windows does not support Contract collections." }
+
 [[capability]]
 id = "canvas"
 name = "Canvas and drawings"
@@ -3222,6 +3419,16 @@ android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies 
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside canvases and shaders on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.alien]
+hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support custom canvas surfaces." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
 
 [[capability]]
 id = "signed_updates"
@@ -3328,6 +3535,16 @@ web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support signed over-the-air updates." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Windows does not support delivery.json signed updates." }
+
 [[capability]]
 id = "background_tasks"
 name = "Background tasks and live activities"
@@ -3428,6 +3645,16 @@ android = { status = "refused", sentence = "Android does not declare iOS BGTaskS
 web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.alien]
+hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
+macos = { status = "refused", sentence = "macOS does not declare iOS BGTaskScheduler background_tasks." }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not declare iOS BGTaskScheduler background_tasks." }
+android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
+web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
+linux = { status = "refused", sentence = "Linux does not declare iOS BGTaskScheduler background_tasks." }
+windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskScheduler background_tasks." }
 
 [[capability]]
 id = "modules"
@@ -3530,6 +3757,16 @@ web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works", tests = ["app-library/build/src/typed_alien_tests.rs::alien_table_builder_matches_golden_bytes_json_paths_direct_and_trap_barrier"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS." }
+android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language." }
+
 [[capability]]
 id = "data_actor"
 name = "Data actor beside app code"
@@ -3631,6 +3868,16 @@ web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
+[capability.cells.alien]
+hostless = { status = "works", tests = ["cli/tests/app_code_langs.rs::hostless_data_actor_in_app_ts_beside_multi_language_compiled_apps"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::app_alien_links_and_bundles_on_macos_and_ios"] }
+watchos = { status = "refused", sentence = "Apple Watch entries do not support dataActor." }
+android = { status = "refused", sentence = "Android does not support dataActor." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "refused", sentence = "Linux does not support dataActor." }
+windows = { status = "refused", sentence = "Windows does not support dataActor." }
+
 [[capability]]
 id = "build_render"
 name = "Build-time web rendering"
@@ -3731,3 +3978,14 @@ android = { status = "refused", sentence = "render=build static HTML rendering i
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane adds native build-time evaluation for app.kt on render=build web pages." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.alien]
+hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+macos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+ios = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+watchos = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render"] }
+linux = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+windows = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
+

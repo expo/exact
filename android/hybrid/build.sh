@@ -332,7 +332,7 @@ app_code_files=0
 app_code_background=0
 app_code_sockets=0
 app_code_transfers=0
-if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
+if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ] || [ -f "$app_dir/app.aln" ]; then
     app_code_pack=0
     if [ -n "$export_kit" ] && [ "$profile" != host-dev ]; then
         app_code_pack=1
