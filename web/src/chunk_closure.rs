@@ -231,11 +231,11 @@ pub(crate) fn action_call(
     body: &str,
     required: &[&str],
     large: bool,
-    mut converters: Option<&mut crate::shapes::ViewFunctions>,
+    converters: Option<&mut crate::shapes::ViewFunctions>,
 ) -> Result<(String, String, String), String> {
     use oxc_ast::ast::Argument;
     module(body, |semantic| {
-        let mut params = missing(semantic, |name| required.contains(&name));
+        let params = missing(semantic, |name| required.contains(&name));
         let unchanged = || {
             let params = params.join(",");
             (params.clone(), params, body.to_owned())
@@ -281,46 +281,83 @@ pub(crate) fn action_call(
             }
         }
 
-        // Values saved for deferred writes are also named $0, $1 and so on. A parameter
-        // takes a name that no scope of the action declares and that the action does not
-        // read from outside, so nothing can replace or hide an address.
-        let taken = |name: &str| {
-            scope.symbol_names().any(|declared| declared == name)
-                || scope.root_unresolved_references().contains_key(name)
-        };
-        // Use first occurrence order so the same pattern shares one body. A name this
-        // short rarely costs a handler without a twin any bytes.
-        sites.sort_unstable();
-        let mut args = params.clone();
-        let mut slots = BTreeMap::new();
-        let mut out = String::with_capacity(body.len());
-        let mut from = 0;
-        for (start, end, converter) in sites {
-            let value = &body[start..end];
-            if let (true, Some(functions)) = (converter, converters.as_deref_mut()) {
-                out.push_str(&body[from..start]);
-                out.push_str(&functions.literal(value));
-                from = end;
-                continue;
-            }
-            if slots.len() >= 8 && !slots.contains_key(value) {
-                continue;
-            }
-            let at = slots.len();
-            let name = slots.entry(value).or_insert_with(|| {
-                let mut name = format!("${at}");
-                while taken(&name) {
-                    name.insert(0, '$');
-                }
-                params.push(name.clone());
-                args.push(value.to_owned());
-                name
-            });
-            out.push_str(&body[from..start]);
-            out.push_str(name);
-            from = end;
-        }
-        out.push_str(&body[from..]);
-        (params.join(","), args.join(","), out)
+        lifted_sites(semantic, body, params, sites, converters)
     })
+}
+
+/// Pass derive functions, leaving their calls under the original guards.
+pub(crate) fn reader_call(source: &str, params: &str) -> Option<(String, String, String)> {
+    module(source, |semantic| {
+        let scope = semantic.scoping();
+        let nodes = semantic.nodes();
+        let mut sites = Vec::new();
+        for (name, refs) in scope.root_unresolved_references() {
+            if crate::derive::derive_id(name.as_str()).is_none() {
+                continue;
+            }
+            for &id in refs {
+                let node = scope.get_reference(id).node_id();
+                let AstKind::CallExpression(call) = nodes.parent_kind(node) else {
+                    continue;
+                };
+                let span = nodes.kind(node).span();
+                if call.callee.span() == span {
+                    sites.push((span.start as usize, span.end as usize, false));
+                }
+            }
+        }
+        let params = vec![params.to_owned()];
+        (!sites.is_empty()).then(|| lifted_sites(semantic, source, params, sites, None))
+    })
+    .ok()?
+}
+
+/// Lift each site into an argument. A site marked as a converter becomes a shared literal.
+fn lifted_sites(
+    semantic: &oxc_semantic::Semantic,
+    body: &str,
+    mut params: Vec<String>,
+    mut sites: Vec<(usize, usize, bool)>,
+    mut converters: Option<&mut crate::shapes::ViewFunctions>,
+) -> (String, String, String) {
+    let scope = semantic.scoping();
+    // Deferred writes also use $0, $1 and so on. Avoid both free names and
+    // names in nested scopes so no local can shadow the new parameter.
+    let taken = |name: &str| {
+        scope.symbol_names().any(|declared| declared == name)
+            || scope.root_unresolved_references().contains_key(name)
+    };
+    // Use first occurrence order so the same pattern shares one body.
+    sites.sort_unstable();
+    let mut args = params.clone();
+    let mut slots = BTreeMap::new();
+    let mut out = String::with_capacity(body.len());
+    let mut from = 0;
+    for (start, end, converter) in sites {
+        let value = &body[start..end];
+        if let (true, Some(functions)) = (converter, converters.as_deref_mut()) {
+            out.push_str(&body[from..start]);
+            out.push_str(&functions.literal(value));
+            from = end;
+            continue;
+        }
+        if slots.len() >= 8 && !slots.contains_key(value) {
+            continue;
+        }
+        let at = slots.len();
+        let name = slots.entry(value).or_insert_with(|| {
+            let mut name = format!("${at}");
+            while taken(&name) {
+                name.insert(0, '$');
+            }
+            params.push(name.clone());
+            args.push(value.to_owned());
+            name
+        });
+        out.push_str(&body[from..start]);
+        out.push_str(name);
+        from = end;
+    }
+    out.push_str(&body[from..]);
+    (params.join(","), args.join(","), out)
 }

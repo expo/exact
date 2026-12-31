@@ -242,6 +242,55 @@ pub unsafe extern "C" fn exact_actor_socket_install(
         Some(exact_apple_session::actor_sockets::Transport { open, control });
 }
 
+/// Installs the app's compiled code libraries on the live account origin.
+///
+/// # Safety
+/// `raw` is a live origin from [`exact_account_origin_begin`] and `libraries` is the app's
+/// linked or loaded `AppLibraries` table valid for the lifetime of the process.
+#[cfg(exact_app_library)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_account_origin_install_app_libraries(
+    raw: *mut c_void,
+    libraries: *const crate::app_code::AppLibraries,
+) -> bool {
+    let Some(app) = libraries.as_ref() else {
+        return true;
+    };
+    match product(raw).origin.libraries.install(app) {
+        Ok(()) => true,
+        Err(why) => {
+            eprintln!("exact: this app's compiled code did not open: {why}");
+            false
+        }
+    }
+}
+
+/// Installs the pooled `URLSession` transport for compiled app code on the live account origin.
+///
+/// # Safety
+/// `raw` is a live origin from [`exact_account_origin_begin`] and the four callbacks follow
+/// `LibraryHttpPool`'s ownership contract for the lifetime of the process.
+#[cfg(all(exact_app_library, exact_app_http))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_account_origin_install_library_http(
+    raw: *mut c_void,
+    open: exact_apple_session::library_http::OpenPool,
+    start: exact_apple_session::library_http::StartHop,
+    cancel: exact_apple_session::library_http::CancelHop,
+    close: exact_apple_session::library_http::ClosePool,
+) -> bool {
+    product(raw)
+        .origin
+        .libraries
+        .send_with(exact_apple_session::library_http::Hooks {
+            open,
+            start,
+            cancel,
+            close,
+        });
+    true
+}
+
 unsafe fn product<'a>(raw: *mut c_void) -> &'a mut Product {
     &mut *raw.cast::<Product>()
 }

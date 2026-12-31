@@ -7,51 +7,84 @@ use exact_plan::{Code, Opcode, Stdlib, TypeKind};
 // A present item must not read the fallback to build a cache key. A derive
 // tracks its own inputs. A resource holds its value unless a read joins pages.
 pub(super) fn item_or_fallback(plan: &Plan, body: Code, joined: bool) -> bool {
-    use Opcode::{
-        BindLocal, DropLocal, Jump, JumpIfNone, LoadDerive, LoadItem, LoadLocal, LoadResource, Pop,
-        Return, Unwrap,
-    };
-    let mut ops = instructions(plan.code(body)).map(Result::unwrap);
-    for op in [
-        LoadItem, JumpIfNone, Unwrap, BindLocal, LoadLocal, DropLocal, Jump, Pop,
-    ] {
-        if !ops.next().is_some_and(|i| i.op == op) {
-            return false;
-        }
-    }
-    let Some(next) = ops.next() else {
+    let Some((_, next)) = item_fallback(plan, body) else {
         return false;
     };
-    let fallback = match next.op {
-        LoadResource => plan
+    match next.op {
+        Opcode::LoadResource => plan
             .pagination(exact_plan::ResourcesId(next.args[0] as u32))
             .is_none(),
-        LoadDerive => {
+        Opcode::LoadDerive => {
             let d = &plan.derives[next.args[0] as usize];
             joined
                 || d.owner.is_none()
-                    && crate::plan::direct(plan, d.body).is_some_and(|i| i.op == LoadResource)
+                    && crate::plan::direct(plan, d.body)
+                        .is_some_and(|i| i.op == Opcode::LoadResource)
         }
         _ => false,
-    };
-    fallback && ops.map(|i| i.op).eq([Return])
+    }
 }
 
-// A short status test reads the same flags as its cache key.
-pub(super) fn status_test(plan: &Plan, body: Code) -> bool {
+pub(super) fn fallback_resource(plan: &Plan, body: Code) -> Option<(u64, u32)> {
+    let (depth, mut read) = item_fallback(plan, body)?;
+    if read.op == Opcode::LoadDerive {
+        read = crate::plan::direct(plan, plan.derives[read.args[0] as usize].body)?;
+    }
+    (read.op == Opcode::LoadResource).then_some((depth, read.args[0] as u32))
+}
+
+fn item_fallback(plan: &Plan, body: Code) -> Option<(u64, Instruction)> {
     use Opcode::*;
-    let mut flag = false;
+    let mut ops = instructions(plan.code(body)).map(Result::unwrap);
+    let mut take = |op| ops.next().filter(|i| i.op == op);
+    let item = take(LoadItem)?;
+    let missing = take(JumpIfNone)?;
+    take(Unwrap)?;
+    take(BindLocal)?;
+    take(LoadLocal).filter(|i| i.args[0] == 0)?;
+    take(DropLocal)?;
+    let done = take(Jump)?;
+    take(Pop).filter(|i| i.pc as u64 == missing.args[0])?;
+    let read = ops.next()?;
+    let end = ops.next()?;
+    (end.op == Return && end.pc as u64 == done.args[0] && ops.next().is_none())
+        .then_some((item.args[0], read))
+}
+
+// A short status test can read its flags directly. A combined cache input
+// can also run outside the selected branch, so every flag must be global.
+pub(super) fn status_test(plan: &Plan, body: Code, combined: bool) -> bool {
+    use Opcode::*;
+    let mut flags = 0;
     for (i, op) in instructions(plan.code(body)).enumerate() {
         if i >= 16 {
             return false;
         }
-        match op.unwrap().op {
-            PendingResource | FailedResource | PendingMutation | FailedMutation => flag = true,
-            Bool | Not | JumpIfFalse | Jump | BindLocal | LoadLocal | DropLocal | Return => {}
+        let op = op.unwrap();
+        let id = op.args[0] as usize;
+        match op.op {
+            PendingResource | FailedResource => {
+                if combined && !plan.resources[id].each.is_empty() {
+                    return false;
+                }
+            }
+            PendingMutation | FailedMutation => {
+                if combined
+                    && plan.slots[plan.mutations[id].slot.0 as usize]
+                        .owner
+                        .is_some()
+                {
+                    return false;
+                }
+            }
+            Bool | Not | JumpIfFalse | Jump | BindLocal | LoadLocal | DropLocal | Return => {
+                continue
+            }
             _ => return false,
         }
+        flags += 1;
     }
-    flag
+    flags >= if combined { 2 } else { 1 }
 }
 
 // A short scalar expression can cost less than comparing its enclosing list.
@@ -81,6 +114,10 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
                     && !effects(plan, body).instance
             }
             Neg | Add | Sub | Mul => !effects(plan, body).instance,
+            // A record that holds only the literal compares like the literal.
+            Record => {
+                short_text && plan.type_(exact_plan::TypesId(i.args[0] as u32)).fields.len == 1
+            }
             Eq | Ne => numeric || short_text,
             Lt | Gt | Le | Ge => numeric,
             Call => {
@@ -91,8 +128,17 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
                     )
             }
             LoadDerive => {
-                let child = &plan.derives[i.args[0] as usize];
-                child.owner.is_some()
+                let id = i.args[0] as usize;
+                let child = &plan.derives[id];
+                // The switch already has a direct reader. Count the field
+                // against this row's budget and leave the other arm lazy.
+                let switch = i.pc == 0
+                    && super::settled_root(plan, id)
+                    && super::eager_input(plan, id as u32)
+                    && plan.type_(child.ty).kind == TypeKind::Bool
+                    && matches!(crate::plan::pair(plan, child.body), Option::Some([load, field])
+                        if matches!(load.op, LoadSlot | LoadResource) && field.op == Field);
+                (child.owner.is_some() || switch)
                     && (matches!(plan.type_(child.ty).kind, TypeKind::Bool | TypeKind::String)
                         || plan.type_(child.ty).kind == TypeKind::Number
                             && !effects(plan, child.body).instance)
@@ -104,9 +150,34 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
             joins.push(i.args[0]);
         }
         numeric = matches!(i.op, Number | LoadIndex);
-        short_text = i.op == Str && plan.str(exact_plan::StrId(i.args[0] as u32)).len() <= 32;
+        short_text = i.op == Record && cheap
+            || i.op == Str && plan.str(exact_plan::StrId(i.args[0] as u32)).len() <= 32;
         cheap
     })
+}
+
+// Matching an optional record reads it once from its own cache. One arm is a
+// field of it and the other a literal, so neither adds an input.
+pub(super) fn optional_field(plan: &Plan, body: Code) -> bool {
+    use Opcode::*;
+    let ops: Vec<_> = instructions(plan.code(body))
+        .map(|i| i.unwrap().op)
+        .collect();
+    // `item?.field ?? literal` wraps the field and unwraps it again.
+    let through = [
+        Some, DropLocal, Jump, Pop, None, JumpIfNone, Unwrap, BindLocal, LoadLocal,
+    ];
+    let Option::Some(rest) =
+        ops.strip_prefix(&[LoadDerive, JumpIfNone, Unwrap, BindLocal, LoadLocal, Field])
+    else {
+        return false;
+    };
+    plan.facts.derive_cache.get()
+        && matches!(
+            rest.strip_prefix(&through).unwrap_or(rest),
+            [DropLocal, Jump, Pop, Str | Number | Bool, Return]
+        )
+        && !effects(plan, body).instance
 }
 
 // A single source checks its own inputs. A projection or comparison
@@ -156,4 +227,54 @@ pub(super) fn row_field(plan: &Plan, body: Code) -> bool {
         return super::eager_input(plan, source.args[0] as u32);
     }
     !local
+}
+
+// A direct list gives the exact record layout for this frame. A map
+// can change that layout, and an option frame has no list subject.
+fn item_width(plan: &Plan, scope: &super::Scope, depth: u64) -> Option<usize> {
+    let region = plan.region(scope.frame_region(depth)?);
+    if region.kind != exact_plan::RegionKind::Each {
+        return None;
+    }
+    let read = crate::plan::direct(plan, region.subject)?;
+    let id = read.args[0] as usize;
+    let list = match read.op {
+        Opcode::LoadSlot => plan.slots[id].ty,
+        Opcode::LoadDerive => plan.derives[id].ty,
+        Opcode::LoadResource => plan.resources[id].ty,
+        _ => return None,
+    };
+    let item = plan.type_(plan.type_(list).elem?);
+    (item.kind == TypeKind::Record && item.fields.len > 1).then_some(item.fields.len as usize)
+}
+
+impl super::Projection {
+    pub(super) fn record_width(
+        &self,
+        plan: &Plan,
+        scope: &super::Scope,
+        op: Opcode,
+        operand: u64,
+        offset: u32,
+    ) -> Option<usize> {
+        if plan.facts.development || plan.facts.test_hooks || self.row_index.is_some() {
+            return None;
+        }
+        // A nested path, a length or a comparison can ignore part of a field.
+        self.suffix
+            .strip_prefix("?.[")?
+            .strip_suffix(']')?
+            .parse::<u32>()
+            .ok()?;
+        match op {
+            Opcode::LoadItem => item_width(plan, scope, operand + u64::from(offset)),
+            Opcode::LoadDerive
+                if scope.component_def.is_none() && super::settled_root(plan, operand as usize) =>
+            {
+                let ty = plan.type_(plan.derives[operand as usize].ty);
+                (ty.kind == TypeKind::Record && ty.fields.len > 1).then_some(ty.fields.len as usize)
+            }
+            _ => None,
+        }
+    }
 }

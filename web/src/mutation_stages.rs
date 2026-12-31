@@ -120,8 +120,8 @@ pub(super) fn adopted_row(
         let page = crate::page_scroll::selected(plan);
         adopt_site.push_str(choose(
             page,
-            "scrollOffsets(node,row.attrs,true);",
-            "scrollOffsets(node,row.attrs);",
+            "if(row.offsets)scrollOffsets(node,row.attrs,true);",
+            "if(row.offsets)scrollOffsets(node,row.attrs);",
         ));
     }
     adopt_site.push_if(focus, "rememberFocusRow(node,row);");

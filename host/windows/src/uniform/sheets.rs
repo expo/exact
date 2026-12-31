@@ -1,6 +1,6 @@
 //! What the host paints itself: a clear sheet of pixels over the page, and one over each dialog and
 //! popover. The window gets only the parts of a sheet that differ from the one it shows.
-use display::{frame::Drawn, Frame};
+use display::{frame::Drawn, Frame, Rect};
 use exact_uniform_windows::Patch;
 
 type Boxes = Vec<(u32, (f32, f32))>;
@@ -24,6 +24,8 @@ pub(super) struct Storey {
     /// The boxes below the sheet, each with the place of its left top corner. The page has none.
     pub boxes: Boxes,
     pub changes: Vec<Patch>,
+    /// The nodes of those boxes that are over something on the sheet, and where each is.
+    pub raised: Vec<(u32, Rect)>,
 }
 
 #[derive(Default)]
@@ -31,6 +33,8 @@ pub(super) struct Sheets {
     /// The lowest first.
     sheets: Vec<Sheet>,
     storeys: Vec<Storey>,
+    /// Where the host has painted something on the sheet that the walk is at.
+    painted: Vec<Rect>,
 }
 
 impl Sheets {
@@ -65,7 +69,32 @@ impl Sheets {
         self.storeys.push(Storey {
             boxes: boxes.to_vec(),
             changes: Vec::new(),
+            raised: Vec::new(),
         });
+        self.painted.clear();
+    }
+
+    /// The host paints something in a part of the sheet.
+    pub fn paint(&mut self, seen: Rect) {
+        if !seen.is_empty() {
+            self.painted.push(seen);
+        }
+    }
+
+    /// A node that the renderer draws shows in a part of the page. `hides` is whether it hides all that is under it
+    /// there, which the walk then takes from the sheet.
+    pub fn show(&mut self, node: u32, seen: Rect, hides: bool) {
+        let Some(storey) = self.storeys.last_mut().filter(|_| !seen.is_empty()) else {
+            return;
+        };
+        let meets = |other: &Rect| !other.intersect(seen).is_empty();
+        if storey.raised.iter().any(|(_, other)| meets(other)) {
+            storey.raised.push((node, seen));
+        } else if hides {
+            self.painted.retain(|other| other.intersect(seen) != *other);
+        } else if self.painted.iter().any(meets) {
+            storey.raised.push((node, seen));
+        }
     }
 
     /// The storeys of the walk, which is over. The frame shows nothing then.
@@ -163,5 +192,30 @@ mod tests {
         assert_eq!(walk(&mut sheets, both), [vec![red_there], vec![blue_there]]);
         sheets.forget();
         assert_eq!(walk(&mut sheets, both), [vec![red_there], vec![blue_there]]);
+    }
+
+    #[test]
+    fn a_node_over_what_the_host_paints_is_raised_with_what_is_over_it() {
+        let mut frame = Frame::new(128, 64, 0);
+        let mut sheets = Sheets::default();
+        let at = |x: i32| Rect::snap(x as f32, 0., 10., 10.);
+        sheets.begin();
+        sheets.lift(&mut frame, &[]);
+        sheets.show(1, at(0), false);
+        sheets.paint(at(0));
+        sheets.paint(at(40));
+        sheets.show(2, at(10), false);
+        sheets.show(3, at(5), false);
+        // This hides what the host painted under it.
+        sheets.show(4, at(40), true);
+        sheets.show(5, at(45), false);
+        // This is over a node that is raised.
+        sheets.show(6, at(12), true);
+        // A dialog is over all of them.
+        sheets.lift(&mut frame, &[]);
+        sheets.show(7, at(0), false);
+        let storeys = sheets.end(&mut frame).into_iter();
+        let raised = storeys.map(|it| it.raised.iter().map(|(node, _)| *node).collect::<Vec<_>>());
+        assert_eq!(raised.collect::<Vec<_>>(), [vec![3, 6], vec![]]);
     }
 }

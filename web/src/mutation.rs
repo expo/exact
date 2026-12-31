@@ -522,6 +522,9 @@ pub(crate) fn script(
     let adopt_windows = page.window_baked || continued;
     let component_keys = !census.emitted_component_defs.is_empty();
     census.emitted_component_defs.clear();
+    if crate::shapes::shares_literals(plan) {
+        census.view_functions.share_reads();
+    }
     let view_functions = census.view_functions.take();
     let mut view = view?;
     let direct_ranges = plan.facts.range_selection.get()
@@ -1009,7 +1012,7 @@ pub(crate) fn script(
                 let guard = crate::tx_patch::repeated_key_guard(plan);
                 (guard, crate::tx_patch::frame_step(plan))
             }),
-            plan.facts.live_rows.borrow().has_artwork(),
+            (plan.facts.live_rows.borrow().has_artwork(), offsets),
             plan.facts.fixed_buttons.get(),
             row_hooks.mount,
             row_hooks.placement(),

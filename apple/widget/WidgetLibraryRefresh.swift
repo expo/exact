@@ -1,7 +1,13 @@
 // Run a widget's refresh source in the app's linked compiled library (LLP 1279 step 4).
 import Foundation
 
-func refreshWidget(_ kind: String, at date: Date) -> String? {
+#if !EXACT_WIDGET_MIXED_REFRESH
+  func refreshWidget(_ kind: String, at date: Date) -> String? {
+    refreshLibraryWidget(kind, at: date)
+  }
+#endif
+
+func refreshLibraryWidget(_ kind: String, at date: Date) -> String? {
   let bundle = Bundle.main
   guard let source = bundle.url(forResource: kind, withExtension: "refresh"),
     let plan = try? Data(contentsOf: source)

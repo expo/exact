@@ -7,8 +7,8 @@ use contract_syntax::RouteParamKindAst;
 mod reserved;
 use reserved::Pattern;
 pub use reserved::{
-    capture_admits, check_reserved_paths, conflict, listed_table, reservations, shared_urls,
-    shares_pages, Reservation,
+    capture_admits, check_reserved_paths, conflict, listed_table, origin, reservations,
+    shared_urls, shares_pages, Reservation,
 };
 #[path = "routes_guards.rs"]
 mod guards;

@@ -183,3 +183,15 @@ fn window(
     }
     glib::MainContext::default().block_on(session(name, options, launch))
 }
+
+impl WindowState {
+    fn set_background(&self, pixels: Vec<u8>, size: (u32, u32)) -> Result<(), String> {
+        #[cfg(feature = "world-trial")]
+        if let Some(output) = &self.game_output {
+            return output.paint(&self.ground, pixels, size);
+        }
+        let node = Ground::background(pixels, size);
+        self.ground.imp().node.replace(Some(node));
+        Ok(())
+    }
+}

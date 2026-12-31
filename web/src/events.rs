@@ -708,6 +708,7 @@ pub(crate) fn direct_form_runtime() -> String {
 pub(crate) struct Mount {
     pub(crate) hosted: bool,
     pub(crate) embedded: bool,
+    pub(crate) styled_markdown: bool,
     pub(crate) pointer_fields: String,
 }
 
@@ -744,6 +745,7 @@ pub(crate) fn runtime_for_plan(
             source_selection: selects_source(plan),
             hosted: mount.hosted,
             embedded: mount.embedded,
+            styled_markdown: mount.styled_markdown,
             formats: selects_formats(plan),
             choices: chooses_several(plan),
             field_press: presses_field(plan),
@@ -1363,8 +1365,16 @@ fn runtime_for(
     out.push_str("n.addEventListener(row.event[0],");
     // A short key handler stops propagation implicitly. A stopped key still
     // gets its default action unless the handler canceled it.
-    if hooks.press_keys && (kinds.contains(&Key) || kinds.contains(&EventKind::Keycapture)) {
-        out.push_str("e=>{run(e);if(e.cancelBubble&&e.type==='keydown')(n.closest('[data-exact-tabs],[data-exact-inst]')??n.getRootNode())._exactPress?.(e)}");
+    if (hooks.press_keys || hooks.styled_markdown)
+        && (kinds.contains(&Key) || kinds.contains(&EventKind::Keycapture))
+    {
+        out.push_str("e=>{run(e);");
+        out.push_if(
+            hooks.styled_markdown,
+            "if(e.cancelBubble&&e.type==='keydown')e.target._styled?.backspace(e);",
+        );
+        out.push_if(hooks.press_keys, "if(e.cancelBubble&&e.type==='keydown')(n.closest('[data-exact-tabs],[data-exact-inst]')??n.getRootNode())._exactPress?.(e)");
+        out.push('}');
     } else {
         out.push_str(choose(hooks.text_input, "run", "e=>{run(e)}"));
     }

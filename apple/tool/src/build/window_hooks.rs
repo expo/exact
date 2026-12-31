@@ -1048,9 +1048,13 @@ impl super::SwiftHooks {
         self.chrome_prominence = chrome
             && self.button
             && self.native_hints
-            && (reloadable || selection::prominent_header_button(plan));
+            && (reloadable || selection::prominent_bar_button(plan));
         self.chrome_readouts = chrome && (reloadable || selection::has_role(plan, &["status"]));
         sources.swift(self.chrome_readouts, "swift/ChromeReadout");
+        sources.swift(
+            chrome && (reloadable || selection::headers::bottom_action_title(plan)),
+            "toolbar/BottomAction",
+        );
     }
 
     pub(super) fn emit_scroll_base(&self, out: &mut String, scroll: &str) {
