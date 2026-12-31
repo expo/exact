@@ -753,11 +753,8 @@ pub(super) fn build(request: &Request) -> Outcome {
 
 fn build_inner(request: &Request) -> Result<Outcome, String> {
     let release = request.flag("release");
-    let output = request.cwd.join(
-        request
-            .string("out")
-            .unwrap_or("target/exact-windows/build"),
-    );
+    let default = format!("target/exact-windows/{}", contract::for_variant("build"));
+    let output = request.cwd.join(request.string("out").unwrap_or(&default));
     let portable = output
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("exe"));

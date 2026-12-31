@@ -2,10 +2,12 @@
 # An app without one takes none of these steps, and its APK holds nothing of them (P9).
 
 has_delivery=0
-if [ -f "$app_dir/delivery.json" ]; then
+# A variant of the app has an update stream of its own.
+delivery_json="$app_dir/delivery${EXACT_VARIANT:+.$EXACT_VARIANT}.json"
+if [ -f "$delivery_json" ]; then
     # An app has one file, which can be for its iOS build. `stage-delivery` refuses an unreadable one.
     delivery_target=$(python3 -I -c 'import json, sys; print("" + json.load(open(sys.argv[1]))["target"])' \
-        "$app_dir/delivery.json" 2>/dev/null) || delivery_target=android-arm64
+        "$delivery_json" 2>/dev/null) || delivery_target=android-arm64
     if [ "$delivery_target" != android-arm64 ]; then
         no_delivery="it is for $delivery_target, not android-arm64"
     elif [ "$installed" = 1 ]; then

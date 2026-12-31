@@ -289,6 +289,9 @@ pub(crate) struct State<E: Engine> {
     /// Where an authored test keeps the `restore` states between its launches.
     pub(crate) test_window: Option<std::sync::Arc<crate::test_driver::Settings>>,
     streams: BTreeMap<Ticket, streams::Subscription>,
+    /// Each stream that a function of `app.ts` read: the call of the function, the source of the
+    /// stream and its arguments.
+    reads: Vec<(Ticket, String, Vec<u8>)>,
     /// A test's time, and the subscriptions that started at it.
     stream_starts: (f64, u32),
     reminders: Option<Box<reminders::Queue>>,
@@ -409,6 +412,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             test_work: None,
             test_window: None,
             streams: BTreeMap::new(),
+            reads: Vec::new(),
             stream_starts: (0., 0),
             reminders: None,
             browsers: BTreeSet::new(),

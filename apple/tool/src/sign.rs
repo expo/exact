@@ -131,7 +131,12 @@ pub fn ios_output(request: &Request, sdk: SdkTarget) -> PathBuf {
     request
         .string("out")
         .map(|p| request.cwd.join(p))
-        .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(destination))
+        .unwrap_or_else(|| default_output(request).join(destination))
+}
+
+fn default_output(request: &Request) -> PathBuf {
+    let folder = request.cwd.join(".exact/build");
+    folder.join(contract::for_variant("ios"))
 }
 
 #[derive(serde::Serialize)]
@@ -162,7 +167,7 @@ pub fn prepare(
         "device": request.string("device"),
         "required": entitlements,
         "out": out,
-        "unsigned": request.cwd.join(".exact/build/ios/device"),
+        "unsigned": default_output(request).join("device"),
     }))?;
     Ok(Box::new(move |bundle, executable| {
         let frameworks = if module_link {

@@ -2,8 +2,8 @@
 //! apps) into one browser ES module (LLP 1279 D1, D2, D4).
 
 use super::{
-    direct_pool_js, direct_runtime_js, hash12, verify_esm, Language, CARRIER_JS, CLOSE,
-    SERVICES_JS, WITH,
+    direct_pool_js, direct_runtime_js, hash12, stage_kotlin_browser_assets, verify_esm,
+    CompiledCode, Language, CARRIER_JS, CLOSE, SERVICES_JS, WITH,
 };
 use crate::app_data::esm::AppModule;
 use crate::resource::quote;
@@ -17,7 +17,7 @@ pub(crate) fn build_direct_module(
     owners: &BTreeMap<String, Language>,
     imported_fns: &BTreeSet<String>,
     uses_table: bool,
-    wasm_by_lang: &[(Language, &[u8])],
+    wasm_by_lang: &[(Language, &CompiledCode)],
 ) -> Result<(String, BTreeMap<String, Vec<u8>>, Vec<String>), String> {
     let services_hash = hash12(SERVICES_JS);
     let services_file = format!("exact-services.{services_hash}.mjs");
@@ -55,14 +55,32 @@ pub(crate) fn build_direct_module(
     }
 
     let mut assets = BTreeMap::new();
+    let mut extra_modules = Vec::new();
     let mut wasm_paths = Vec::with_capacity(used_langs.len());
     let mut lang_to_idx: BTreeMap<Language, usize> = BTreeMap::new();
-    let mut wasm_files = Vec::with_capacity(used_langs.len());
+    let mut mod_entries: Vec<(String, Option<(String, String)>)> =
+        Vec::with_capacity(used_langs.len());
     for (idx, &lang) in used_langs.iter().enumerate() {
-        let bytes = wasm_by_lang
+        let compiled_code = wasm_by_lang
             .iter()
-            .find_map(|(l, b)| (*l == lang).then_some(*b))
+            .find_map(|(l, c)| (*l == lang).then_some(*c))
             .ok_or_else(|| format!("missing compiled WebAssembly for {}", lang.file_name()))?;
+        let (bytes, kotlin_pair) = match compiled_code {
+            CompiledCode::Plain(b) => (b.as_slice(), None),
+            CompiledCode::KotlinBrowser {
+                wasm,
+                import_object,
+                js_builtins,
+            } => {
+                let pair = stage_kotlin_browser_assets(
+                    import_object,
+                    js_builtins,
+                    &mut assets,
+                    &mut extra_modules,
+                )?;
+                (wasm.as_slice(), Some(pair))
+            }
+        };
         let h = hash12(bytes);
         let file = if used_langs.len() == 1 {
             format!("app.{h}.wasm")
@@ -72,7 +90,7 @@ pub(crate) fn build_direct_module(
         let path = format!("assets/{file}");
         assets.insert(path.clone(), bytes.to_vec());
         wasm_paths.push(path);
-        wasm_files.push(file);
+        mod_entries.push((file, kotlin_pair));
         lang_to_idx.insert(lang, idx);
     }
 
@@ -157,6 +175,39 @@ pub(crate) fn build_direct_module(
 
     let mut js = String::new();
     let mut pool_asset: Option<(String, Vec<u8>)> = None;
+    let mut kotlin_adapter_imported = false;
+    for (i, (_, kt)) in mod_entries.iter().enumerate() {
+        if let Some((adapter_file, imports_file)) = kt {
+            if !kotlin_adapter_imported {
+                writeln!(
+                    js,
+                    "import {{adaptKotlinWasm,KOTLIN_WASM_OPTIONS}} from {};",
+                    quote(&format!("./{adapter_file}"))
+                )
+                .unwrap();
+                kotlin_adapter_imported = true;
+            }
+            writeln!(
+                js,
+                "import {{importObject as $ki{i}}} from {};",
+                quote(&format!("./{imports_file}"))
+            )
+            .unwrap();
+        }
+    }
+    let compile_expr = |i: usize, file: &str, kt: &Option<(String, String)>| -> String {
+        if kt.is_some() {
+            format!(
+                "WebAssembly.compileStreaming(fetch(new URL({},import.meta.url)),KOTLIN_WASM_OPTIONS).then(w=>adaptKotlinWasm(w,$ki{i}))",
+                quote(&format!("./{file}"))
+            )
+        } else {
+            format!(
+                "WebAssembly.compileStreaming(fetch(new URL({},import.meta.url)))",
+                quote(&format!("./{file}"))
+            )
+        }
+    };
     if multi {
         let pool_js = direct_pool_js(&runtime_file);
         let pool_hash = hash12(pool_js.as_bytes());
@@ -168,14 +219,10 @@ pub(crate) fn build_direct_module(
         )
         .unwrap();
         pool_asset = Some((format!("assets/{pool_file}"), pool_js.into_bytes()));
-        let fetches: Vec<String> = wasm_files
+        let fetches: Vec<String> = mod_entries
             .iter()
-            .map(|f| {
-                format!(
-                    "WebAssembly.compileStreaming(fetch(new URL({},import.meta.url)))",
-                    quote(&format!("./{f}"))
-                )
-            })
+            .enumerate()
+            .map(|(i, (f, kt))| compile_expr(i, f, kt))
             .collect();
         writeln!(js, "const $ms=await Promise.all([{}]);", fetches.join(",")).unwrap();
         let entries: Vec<String> = per_mod_imports
@@ -191,10 +238,11 @@ pub(crate) fn build_direct_module(
             quote(&format!("./{runtime_file}"))
         )
         .unwrap();
+        let (ref f0, ref kt0) = mod_entries[0];
         writeln!(
             js,
-            "const $W=new URL({},import.meta.url),$m=await WebAssembly.compileStreaming(fetch($W)),$d=openDirect($m,[{}]);",
-            quote(&format!("./{}", wasm_files[0])),
+            "const $m=await {},$d=openDirect($m,[{}]);",
+            compile_expr(0, f0, kt0),
             per_mod_imports[0].join(","),
         )
         .unwrap();

@@ -315,12 +315,12 @@ pub fn prepare(
 }
 
 fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
-    let path = app_dir.join("delivery.json");
+    let path = contract::delivery_file(app_dir);
     return_if!(!path.is_file() => Ok(None));
     let file = path.display();
     let raw = fs::read(&path)
         .map_err(|e| format!("read {file}: {e}; supply a readable delivery.json"))?;
-    let (cfg, _) = exact_delivery::DeliveryBootstrap::parse_and_validate(&raw)
+    let cfg = contract::delivery_bootstrap(app_dir, &raw)
         .map_err(|e| format!("invalid {file}: {e}; fix the signed root or delivery.json fields"))?;
     use exact_module_schema::local::Release;
     reject_if!(cfg

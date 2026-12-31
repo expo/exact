@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub use crate::boot::STABILITY_MS;
+use crate::store::StoreScope;
 use crate::{
     decode_hex, encode_hex, ActiveRelease, BinaryEnvelope, Blob, BlobDigest, BootId,
     BundleManifest, CrashMarker, Delivery, DeliveryBootstrap, EmbeddedBundle, Error, Generation,
@@ -165,7 +166,7 @@ impl HostSession {
     /// Opens the delivery store, resolves the active release (demoting after crash loops),
     /// and pins the active generation for verified on-demand asset reads.
     pub fn launch(config: HostConfig, prior: PriorTermination) -> Result<Self> {
-        Self::launch_inner(config, prior, None)
+        Self::launch_inner(config, prior, None, StoreScope::Fixed)
     }
 
     /// Check caller input on the pinned selection before recording a boot
@@ -176,13 +177,14 @@ impl HostSession {
         prior: PriorTermination,
         mut accepts: impl FnMut(&Generation) -> bool,
     ) -> Result<Self> {
-        Self::launch_inner(config, prior, Some(&mut accepts))
+        Self::launch_inner(config, prior, Some(&mut accepts), StoreScope::Fixed)
     }
 
     fn launch_inner(
         config: HostConfig,
         prior: PriorTermination,
         accepts: Option<&mut dyn FnMut(&Generation) -> bool>,
+        scope: StoreScope,
     ) -> Result<Self> {
         let embedded = EmbeddedBundle {
             directory: config.embedded_dir,
@@ -194,6 +196,7 @@ impl HostSession {
             config.envelope,
             embedded,
             config.bootstrap.into_trust_state(),
+            scope,
         )?;
         let version = config.schema_version;
         let mut pinned = None;
@@ -218,6 +221,7 @@ impl HostSession {
                 launch
             }
         };
+        let _ = store.update_history(None);
         let generation = pinned.unwrap_or_else(|| store.open_generation(launch.active))?;
         let marker = CrashMarkerSlot::default();
         if let Some(id) = launch.boot_id {
@@ -280,7 +284,7 @@ impl HostSession {
             writes: sv,
         };
         let config = bootstrap.into_host_config(store_root, embedded_dir, schema, assets);
-        Self::launch(config, prior)
+        Self::launch_inner(config, prior, None, StoreScope::Bundled)
     }
 
     /// Formats `stage_metadata_json` output as compact JSON for platform bridges.
@@ -357,6 +361,14 @@ impl HostSession {
         }
         self.healthy = true;
         self.marker.set(None);
+        // Maintenance must not turn a healthy launch into a failed one.
+        if (self.launch.boot_id.is_some() || self.launch.active == ActiveRelease::Embedded)
+            && self
+                .first_pixel_ms
+                .is_some_and(|first| now_ms.saturating_sub(first) >= STABILITY_MS)
+        {
+            let _ = self.store.maintain_bundle(self.launch.active);
+        }
         Ok(())
     }
 
@@ -717,46 +729,5 @@ impl HostSession {
     /// Read the verified stage before activation or inspect a recorded refusal.
     pub fn store(&self) -> &Delivery {
         &self.store
-    }
-
-    /// Reads and verifies `name` from the store's selected active release (an installed staged
-    /// update when active and compatible with this binary, otherwise the embedded bundle) without
-    /// recording a UI boot attempt or arming a crash marker (`LLP 1266.003` D2).
-    pub fn read_active_bootstrap_asset_json(
-        bootstrap_json: &[u8],
-        store_root: PathBuf,
-        embedded_dir: PathBuf,
-        embedded_assets_json: &[u8],
-        name: &str,
-    ) -> Result<Vec<u8>> {
-        let assets: BTreeMap<String, Blob> =
-            serde_json::from_slice(if embedded_assets_json.is_empty() {
-                b"{}"
-            } else {
-                embedded_assets_json
-            })?;
-        let (bootstrap, _) = DeliveryBootstrap::parse_for_launch(bootstrap_json)?;
-        let sv = bootstrap.schema_version;
-        let schema = Schema {
-            min_read: bootstrap.min_schema_version.unwrap_or(sv),
-            max_read: sv,
-            writes: sv,
-        };
-        let config = bootstrap.into_host_config(store_root, embedded_dir, schema, assets);
-        let embedded = EmbeddedBundle {
-            directory: config.embedded_dir,
-            schema: config.embedded_schema,
-            assets: Arc::new(config.embedded_assets),
-        };
-        let (mut store, lock, before) = Delivery::open_locked(
-            &config.store_root,
-            config.envelope,
-            embedded,
-            config.bootstrap.into_trust_state(),
-        )?;
-        let (lock, boot, binary) = store.check_binary(lock, before, Some(config.schema_version))?;
-        let active = store.launch_selection(&boot, &binary);
-        drop(lock);
-        store.open_generation(active)?.asset_bytes(name)
     }
 }

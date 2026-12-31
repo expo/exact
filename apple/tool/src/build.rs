@@ -70,7 +70,7 @@ fn build_at(
         .map_err(Failure::check)?;
     // Only a release that takes signed updates pays for them.
     own.config.any_expression =
-        any && !options.development && app_dir.join("delivery.json").is_file();
+        any && !options.development && contract::delivery_file(app_dir).is_file();
     let shared_host = resident.is_some() || options.reference || own.is_shared_host();
     let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;

@@ -770,3 +770,6 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
 
 #[cfg(all(feature = "refusals", not(target_arch = "wasm32")))]
 pub use store::{Refusal, RefusedReason};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod host_read;

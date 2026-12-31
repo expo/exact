@@ -378,7 +378,7 @@ fn field_command(name: &str, n: u64) -> bool {
     matches!(
         name,
         "focus" | "blur" | "selectText" | "setRangeText" | "format"
-    ) || (name == "setSelectionRange" && matches!(n, 3 | 4))
+    ) || (name == "setSelectionRange" && matches!(n, 3..=5))
 }
 
 pub fn plan_uses_set_range_text(p: &Plan) -> bool {

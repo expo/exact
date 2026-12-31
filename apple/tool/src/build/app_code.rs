@@ -197,8 +197,7 @@ pub fn check_ios(
     }
     for (lang, _) in &langs {
         if let Some(req) = capabilities::minimum_os(lang.id(), Host::Ios) {
-            let below = manifest.json.pointer("/host/ios/minimumOS").is_none()
-                || exact_apple_stamp::plist::minimum_os(manifest, Some(req.version)).is_err();
+            let below = exact_apple_stamp::plist::minimum_os(manifest, Some(req.version)).is_err();
             reject_if!(below => req.refusal.into());
         }
     }

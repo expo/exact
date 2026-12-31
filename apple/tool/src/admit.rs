@@ -172,6 +172,12 @@ fn transition_guidance(plan: &Plan, bindings: impl Iterator<Item = BindingsRow>)
     let names: BTreeSet<_> = bindings
         .flat_map(|b| exact_core_plan::presentation::refused_transitions(plan, &b))
         .collect();
+    if names.len() == 1 && names.contains("visibility") {
+        if exact_core_plan::uses_motion_results(plan) {
+            return "Set visibility on the same box and choose between visible and hidden. A motion(..., then=...) action cannot wait for a visibility deadline. Remove the wait or target a separate layer by its literal id.".into();
+        }
+        return "Set visibility on the same box and choose between visible and hidden. Use a literal transition list or a choice of lists. For example, use visibility 0s 600ms to delay a change.".into();
+    }
     if names.is_empty() {
         return TRANSITION_HINT.into();
     }

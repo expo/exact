@@ -2776,7 +2776,7 @@
             1,
             6
           ],
-          "1 title, 2 message, 3 actions, 4 one action of the dialog `owner`. 5: the popover `node` opens beside the box `owner`, which `position-anchor` names. 6 is a checkable menu action that keeps its owner open"
+          "1 title, 2 message, 3 actions, 4 one action of the dialog `owner`. 5: the popover `node` opens beside the box `owner`, which `position-anchor` names. 6 is a menu action that keeps its owner open"
         ],
         [
           "style",
@@ -5830,6 +5830,7 @@
       "touch_callout",
       "content_visibility",
       "contain_intrinsic_height",
+      "view_that_fits",
       "direction",
       "mode"
     ],
