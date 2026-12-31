@@ -1,6 +1,6 @@
 // Reads pictures with the app's `IMAGE_DECODER` (LLP 1172.008.003 D3), in the worker that shows what
 // `decode` gives.
-import address from "./decoder.wasm";
+import address from "./rust-decoder.wasm";
 let module;
 const load = () => module ??= fetch(new URL(address, import.meta.url)).then(reply => {
   if (!reply.ok) throw Error("HTTP " + reply.status + " for the decoder");

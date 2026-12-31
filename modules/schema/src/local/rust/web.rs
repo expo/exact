@@ -2,11 +2,7 @@
 //! (LLP 1172.008.003 D3).
 use super::build::{self, Provider};
 use crate::{codegen, local, ModuleSchema, Target};
-use std::{
-    collections::BTreeSet,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeSet, fs, path::Path};
 
 const WASM: &str = include_str!("../../../../rust-runtime/wasm.rs");
 const DECODER: &str = include_str!("../../../../rust-runtime/decoder.rs");
@@ -95,26 +91,20 @@ extern "C" fn exact_mark() -> *const [u8; MarkLength] {
 /// The build finds it in a module that has a decoder, so it need not run the module.
 const MARK: &str = "exact: this module sets IMAGE_DECODER";
 
-/// The scripts in `web/` of the module under `root` that name [`IMPORT`].
-pub fn importers(root: &Path) -> Result<Vec<PathBuf>, String> {
+/// Whether a script in `web/` of the module under `root` names [`IMPORT`].
+pub fn imported(root: &Path) -> Result<bool, String> {
     let mut files = BTreeSet::new();
     let folder = root.join(Target::Web.as_str());
     if root.join(super::ENTRY).is_file() && folder.is_dir() {
         super::tree(&folder, &mut files, 0, &super::generated)?;
     }
-    let mut importers = Vec::new();
-    for file in files.into_iter().filter(|file| file.is_file()) {
-        let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    for file in files.iter().filter(|file| file.is_file()) {
+        let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
         if String::from_utf8_lossy(&bytes).contains(IMPORT) {
-            importers.push(file);
+            return Ok(true);
         }
     }
-    Ok(importers)
-}
-
-/// Whether a script in `web/` of the module under `root` names [`IMPORT`].
-pub fn imported(root: &Path) -> Result<bool, String> {
-    Ok(!importers(root)?.is_empty())
+    Ok(false)
 }
 
 /// Compile the provider of `app` that `schema` declares. `cache` belongs to the app.

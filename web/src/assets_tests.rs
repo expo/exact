@@ -736,7 +736,7 @@ fn images_keep_their_own_choices() {
     .unwrap();
     let mut plan = Plan::new(&compiled);
     plan.facts.data_symbols = true;
-    let badge = template("assets/badge.svg", (8, 8));
+    let badge = template("/assets/badge.svg", (8, 8));
     let names = ["stamp", "seal"].map(|name| (name.to_owned(), badge.clone()));
     plan.facts.templates = std::sync::Arc::new(names.into());
     let images: Vec<_> = plan

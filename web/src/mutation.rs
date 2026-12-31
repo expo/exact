@@ -577,7 +577,6 @@ pub(crate) fn script(
         models: commands.model_send,
         timeouts: plan.has_timeouts(),
         pictures: plan.has_pictures(),
-        decodes: crate::image_decoder::reads_sources(plan),
         split_reads: &split_reads,
     };
     if transport.mutations {
@@ -648,8 +647,11 @@ pub(crate) fn script(
         )?;
         let mut template = plan.facts.replies.transport(plan, template, launch)?;
         if transport.pictures {
-            let forget = pick(transport.decodes, "r._pictures?.forget(src);");
-            let pictures = include_str!("pictures.js").replace("/*decoder*/", forget);
+            let pictures = crate::control_emission::select_template(
+                include_str!("pictures.js"),
+                "decoder",
+                crate::image_decoder::selected(plan),
+            );
             template.before("function release(){", &pictures)?;
             template.after("function release(){", "dropPictures();")?;
         }
@@ -663,7 +665,7 @@ pub(crate) fn script(
             plan.facts
                 .drawings
                 .enabled()
-                .then(|| crate::drawing::runtime(&plan.facts.drawings))
+                .then(|| crate::drawing::runtime(plan))
                 .as_deref()
                 .map(|runtime| (runtime, crate::viewport_list::enabled(plan))),
         )?;

@@ -17,9 +17,12 @@ const GOLD: [u8; 3] = [255, 204, 0];
 const FIELD: &str = "        row height=40 flex-shrink=0 background-color=\"#ffcc00\":
           input value=\"Ada\" readonly=true width=120 aria-label=\"Name\" color=\"#000000\" \
     background-color=\"#ffcc00\"\n";
-/// What the host shows with views beneath the canvas.
-const BENEATH: &str =
-    "      iframe src=\"data:text/html,<body bgcolor=orange><span>Orange</span>\" \
+/// What the host shows with views beneath the canvas, and more boxes that have a surface of their own
+/// than the renderer keeps once they are gone.
+const BENEATH: &str = "      row height=1:
+        for at in range(6) key=at:
+          row width=1 height=1 background-color=\"#808080\" transform=\"rotate(8deg)\"
+      iframe src=\"data:text/html,<body bgcolor=orange><span>Orange</span>\" \
     title=\"Web\" sandbox=\"\" width=\"100%\" height=100
       tone-box words=\"Teal\" width=\"100%\" height=60\n";
 const TAN: [u8; 3] = [180, 140, 100];
@@ -35,6 +38,11 @@ const PLAIN: &str = "component App:
     background-color=\"transparent\" border=\"none\"
       button press=swap appearance=\"none\" testId=\"swap\":
         text \"Swap\"
+      row:
+        text \"Line\"
+        svg width=100 height=20 viewBox=\"0 0 100 20\":
+          line x1=0 y1=10 x2=100 y2=10 stroke=\"#ff0000\" stroke-width=20 stroke-dasharray=100 \
+    stroke-dashoffset=(away ? 0 : 100) transition=\"stroke-dashoffset 20s linear\"
       if away:
         text \"Away\"
       else:
@@ -273,6 +281,16 @@ fn page_for_android(mut page: String) -> String {
         let end = "      row:\n".len() + inner.map(str::len).sum::<usize>();
         page.replace_range(from..from + end, "");
     }
+    // Android copies no picture of an element.
+    for (from, to) in [
+        ("use readImage", "routes nav:"),
+        ("  mutation pasted", "  view:"),
+        ("      row id=\"card\"", "      list listStyle"),
+    ] {
+        let from = page.find(from).unwrap();
+        let end = from + page[from..].find(to).unwrap();
+        page.replace_range(from..end, "");
+    }
     page
 }
 
@@ -385,6 +403,9 @@ fn the_drawing_is_where_the_host_says() {
         tap(serial, "back");
         check(serial, [yellow, ("Purple", PURPLE)]);
     }
+    // The dialog takes the surface of a box of that page.
+    tap(serial, "ask-button");
+    check(serial, [("Cyan", [0, 255, 255])]);
     drop(opened);
 
     // Such a page is in whole frames, also when the device is turned and turned back. They show through the field.
@@ -407,7 +428,24 @@ fn the_drawing_is_where_the_host_says() {
     // At rest only the renderer has the pixels of a picture, until the picture leaves the page.
     check(serial, [("Tan", TAN)]);
     std::thread::sleep(Duration::from_secs(3));
+    // The dashes of a line go through all between.
+    let [[_, top, right, bottom]] = find(serial, ["text=\"Line\""]);
+    let reds = |screen: &Screen| {
+        let row = right + 1..screen.width as i32;
+        let red = |x: &i32| screen.at(*x, (top + bottom) / 2) == [255, 0, 0];
+        row.filter(red).count()
+    };
     tap(serial, "swap");
+    let (mut seen, end) = (vec![], Instant::now() + Duration::from_secs(90));
+    while Instant::now() < end && !matches!(seen[..], [.., last, now] if last == now && now > 0) {
+        seen.push(reds(&Screen::take(serial)));
+        // The line has grown by the next one, unless it is whole.
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let whole = *seen.last().unwrap();
+    assert!(seen.is_sorted() && whole > 100, "{seen:?}");
+    let is_between = |reds: &usize| (1..whole).contains(reds);
+    assert!(seen.iter().any(is_between), "{seen:?}");
     check(serial, [("Away", PURPLE)]);
     tap(serial, "swap");
     check(serial, [("Tan", TAN)]);

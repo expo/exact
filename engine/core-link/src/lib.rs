@@ -339,6 +339,13 @@ fn link_product<const EMIT: bool>(
             &NativeTables::UIKIT_WINDOW
         });
         base_links = split_readers(base_links, false);
+    } else if host == AdmissionHost::AndroidCanvas
+        && exact_core_plan::host_facts::navigation_reader(p).is_some()
+    {
+        return Err(format!(
+            "Android {}",
+            exact_core_plan::host_facts::NAVIGATION_REMEDY
+        ));
     } else if p.reads_split() {
         return Err(Plan::SPLIT_REMEDY.into());
     } else if p.visits_follow_split() {
@@ -380,9 +387,13 @@ fn link_product<const EMIT: bool>(
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
     }
-    let timed_panel = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+    let apple_panel = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
         && exact_core_plan::visibility::timed(p);
-    if any || timed_panel && exact_core_plan::visibility::fades(p) {
+    let timed_panel = apple_panel
+        || host == AdmissionHost::AndroidCanvas
+            && visible
+            && exact_core_plan::visibility::has_changing_panel(p);
+    if any || apple_panel && exact_core_plan::visibility::fades(p) {
         out.push_str(exact_plan::code_links::VISIBILITY_KEYFRAMES);
     }
     if any || timed_panel {

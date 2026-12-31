@@ -7,7 +7,7 @@ use wasmparser::{Parser, Payload, Validator};
 
 const WORKER: &str = include_str!("rust-worker.js");
 const PROVIDER: &str = include_str!("rust-provider.js");
-/// It imports the module as `decoder.wasm` beside it.
+/// It imports the module as `rust-decoder.wasm` beside it.
 pub(super) const DECODER: &str = include_str!("rust-decoder.js");
 /// Cargo's folder, beside those of the other hosts' providers.
 const CACHE: &str = "target/exact-web/modules/rust";

@@ -271,13 +271,7 @@ pub(crate) fn document(
         plan.facts.development,
     );
     let send = if eager {
-        let response = response_body(
-            RESPONSE,
-            true,
-            keep_headers,
-            plan.has_pictures(),
-            crate::image_decoder::reads_sources(plan).then_some("controller"),
-        )?;
+        let response = response_body(RESPONSE, true, keep_headers, plan.has_pictures())?;
         let response = crate::live_reads::tagged(plan, response);
         format!("return fetch(request.url,options){response};")
     } else {
@@ -563,8 +557,6 @@ pub(crate) struct Transport<'a> {
     pub timeouts: bool,
     /// Whether a source answers an `Image`.
     pub pictures: bool,
-    /// Whether a module of the app can read a picture that the browser cannot.
-    pub decodes: bool,
     /// The resources whose reads leave while their view's script loads (`split_reads`).
     pub split_reads: &'a [usize],
 }
@@ -1099,14 +1091,7 @@ pub(crate) fn wire_transport(
     let mut response = if transport.eager {
         String::new()
     } else {
-        let controller = pick(transport.startup, "entry.").to_owned() + "controller";
-        response_body(
-            RESPONSE,
-            normalized,
-            keep_headers,
-            transport.pictures,
-            transport.decodes.then_some(&controller),
-        )?
+        response_body(RESPONSE, normalized, keep_headers, transport.pictures)?
     };
     let settle = if transport.pictures {
         "settlePicture"
@@ -1162,13 +1147,6 @@ pub(crate) fn wire_transport(
             format!("{READ_REQUEST}{trace}carry(capability,request,controller,forced);")
         }
     };
-    // The launch script can hold the transport, and it does not know the session's root.
-    let send = pick(
-        transport.decodes,
-        "if(entry.request.picture)entry.request.picture=r._pictures??true;",
-    )
-    .to_owned()
-        + &send;
     // A synchronous dispatch error must settle like a rejected fetch after history commits.
     let send = if transport.after_history {
         format!("try{{{send}}}catch(error){{queueMicrotask(()=>complete(capability,{{kind:'Network',message:error?.message}}));}}")
@@ -1271,14 +1249,6 @@ const TIME_LIMIT: &str = concat!(
     "setTimeout(()=>Date.now()-at>100?setTimeout(end,1000):end(),request.timeout);}",
 );
 
-/// Asks the app's decoders for a picture that the browser cannot read. The resource then has the
-/// file as it came, and an image asks them again for the pixels of its box.
-const DECODER: &str = concat!(
-    "const size=await request.picture.size?.(src,request.url,controller.signal)",
-    ".catch(error=>{URL.revokeObjectURL(src);throw error;});",
-    "if(size)return {status:response.status,picture:src,body:JSON.stringify({src,...size})};",
-);
-
 /// WebKit's `fetch` rejects with an `AbortError`, whatever the reason of the abort.
 const OWN_LIMIT: &str = "const why=entry.controller?.signal.reason;if(reply.kind==='Refused'&&why?.name==='TimeoutError')Object.assign(reply,{kind:'Timeout',message:why.message});";
 
@@ -1300,7 +1270,6 @@ fn response_body(
     normalized: bool,
     keep_headers: bool,
     pictures: bool,
-    decoder: Option<&str>,
 ) -> Result<String, String> {
     for (marker, count) in [
         ("/*reply{*/", 4),
@@ -1309,7 +1278,6 @@ fn response_body(
         ("/*}keep-headers*/", 1),
         ("/*picture{*/", 1),
         ("/*}picture*/", 1),
-        ("/*decoder*/", 1),
         ("/*}else{*/", 6),
     ] {
         if template.matches(marker).count() != count {
@@ -1320,10 +1288,6 @@ fn response_body(
     }
     let body = super::select_template(template.trim_end(), "keep-headers", keep_headers);
     let body = super::select_template(&body, "picture", pictures);
-    let body = body.replace(
-        "/*decoder*/",
-        &decoder.map_or_else(String::new, |name| DECODER.replace("controller", name)),
-    );
     Ok(super::select_template(&body, "reply", !normalized))
 }
 
