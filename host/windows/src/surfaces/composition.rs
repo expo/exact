@@ -18,8 +18,9 @@ pub(super) struct Text {
 }
 
 impl Text {
-    pub(super) fn place(&mut self, x: i32, y: i32, scale: f32) {
-        let [left, top, height] = self.caret.map(|v| (v * scale).round() as i32);
+    pub(super) fn place(&mut self, x: i32, y: i32, (sx, sy): (f32, f32)) {
+        let [x0, y0, h] = self.caret;
+        let [left, top, height] = [x0 * sx, y0 * sy, h * sy].map(|v| v.round() as i32);
         self.area = [x.saturating_add(left), y.saturating_add(top), height.max(1)];
     }
 }
@@ -48,7 +49,7 @@ impl Live {
             return;
         };
         // A single conversion can commit a prefix and leave a new draft.
-        if let Some(result) = update.result {
+        if let Some(result) = update.result.filter(|s| !s.is_empty() || text.drafting) {
             text.drafting = false;
             self.inbox.push(Pass::Commit(result));
         }
@@ -71,15 +72,21 @@ fn mark(draft: String, attributes: &[u8], cursor: usize) -> Pass {
         for run in attributes.chunk_by(|a, b| a == b) {
             let end = start + run.len();
             if matches!(run[0], 1 | 3) {
-                selected = Some([start as u32, end as u32]);
-                if cursor < end {
+                selected = Some([start, end]);
+                if cursor <= end {
                     break;
                 }
             }
             start = end;
         }
-        if let Some(range) = selected.filter(|r| *r != [0, len as u32]) {
-            return Pass::Marked(draft, range);
+        if let Some(range) = selected {
+            let range = range.map(|offset| {
+                let trailing = matches!(draft.encode_utf16().nth(offset), Some(0xdc00..=0xdfff));
+                (offset - usize::from(trailing)) as u32
+            });
+            if range != [0, len as u32] {
+                return Pass::Marked(draft, range);
+            }
         }
     }
     Pass::Draft(draft)
@@ -89,6 +96,15 @@ fn mark(draft: String, attributes: &[u8], cursor: usize) -> Pass {
 pub(crate) struct Target {
     pub focus: Arc<()>,
     pub area: [i32; 3],
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn changed(old: Option<&Target>, next: Option<&Target>) -> bool {
+    match (old, next) {
+        (Some(a), Some(b)) => !Arc::ptr_eq(&a.focus, &b.focus),
+        (None, None) => false,
+        _ => true,
+    }
 }
 
 impl PartialEq for Target {
@@ -116,4 +132,23 @@ impl Canvases {
             live.compose(update);
         }
     }
+}
+
+#[test]
+fn marks_start_at_utf16_boundaries() {
+    let marked = mark("🗾本".into(), &[2, 1, 2], 1);
+    assert!(matches!(marked, Pass::Marked(_, [0, 2])), "{marked:?}");
+    let marked = mark("日🗾".into(), &[1, 1, 2], 1);
+    assert!(matches!(marked, Pass::Marked(_, [0, 1])), "{marked:?}");
+}
+
+#[test]
+fn caret_at_the_end_of_a_target_keeps_that_clause() {
+    let marked = mark("日本語".into(), &[1, 2, 3], 1);
+    assert!(matches!(marked, Pass::Marked(_, [0, 1])), "{marked:?}");
+}
+
+#[test]
+fn repeated_detach_does_no_work() {
+    assert!(!changed(None, None));
 }

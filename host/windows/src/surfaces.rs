@@ -1,5 +1,7 @@
 //! The app's Vulkan canvases. Each generation owns its thread and its return channel (LLP 1009).
 pub(crate) mod composition;
+#[cfg(any(windows, test))]
+pub(crate) mod imm;
 use super::{Host, Input, Sources};
 use display::surface_worker as thread;
 use display::{frame::Grid, keymap::Value, Picture};
@@ -266,6 +268,7 @@ impl Canvases {
         &mut self,
         host: &mut Host<C>,
         pixels: (u32, u32),
+        client: (u32, u32),
     ) -> Result<(), String> {
         let shown = host.surface_engine().shown_surfaces();
         self.live.retain(|live| {
@@ -343,7 +346,10 @@ impl Canvases {
             if let Some(place) = visible {
                 let rect = grid.rect(place.rect);
                 if let Some(text) = &mut live.text {
-                    text.place(rect.x, rect.y, grid.scale().0);
+                    // The software frame can be stretched to fit the client.
+                    let client = Grid::new(host.size(), client);
+                    let origin = client.rect(place.rect);
+                    text.place(origin.x, origin.y, client.scale());
                 }
                 if rect.w > 0 && rect.h > 0 {
                     live.inbox
@@ -639,6 +645,51 @@ mod tests {
     }
 
     #[test]
+    fn candidate_tracks_client_pixels_without_a_redraw() {
+        let (mut page, out) = focused("text");
+        let tick = page.targets().capture(Input::Tick);
+        send(&mut page, Input::Resize((150, 150), 144));
+        out[0].caret([8., 4., 10.]);
+        let input = page.receive(tick).unwrap().unwrap();
+        assert!(matches!(input, Input::Tick));
+        page.dispatch(input, |_, _| panic!("unexpected redraw"))
+            .unwrap();
+        assert_eq!(page.view.surfaces.target().unwrap().area, [12, 6, 15]);
+    }
+
+    #[test]
+    fn minimizing_retires_the_candidate_target() {
+        let (mut page, out) = focused("text");
+        assert!(page.view.surfaces.target().is_some());
+        send(&mut page, Input::Size(0, 0));
+        out[0].caret([8., 4., 10.]);
+        send(&mut page, Input::Tick);
+        assert!(page.view.surfaces.target().is_none());
+    }
+
+    #[test]
+    fn empty_results_cancel_only_one_open_draft() {
+        use composition::Update;
+        let (mut page, _out) = focused("text");
+        let live = &mut page.view.surfaces.live[0];
+        use windows_sys::Win32::UI::Input::Ime::{GCS_COMPSTR, GCS_RESULTSTR};
+        let empty = || imm::decode(GCS_RESULTSTR, |_, _| 0);
+        live.compose(empty());
+        live.compose(Update {
+            draft: Some("に".into()),
+            ..Default::default()
+        });
+        live.compose(empty());
+        live.compose(imm::decode(GCS_COMPSTR, |_, _| 0));
+        live.compose(empty());
+        let heard = live.inbox.inputs();
+        assert!(
+            matches!(&heard[..], [Pass::Draft(_), Pass::Commit(s)] if s.is_empty()),
+            "{heard:?}"
+        );
+    }
+
+    #[test]
     fn canvas_composition() {
         use composition::Update;
         for mode in ["text", "none"] {
@@ -716,7 +767,11 @@ mod tests {
         inbox.inputs();
         let target = canvases.target().unwrap();
         assert_eq!(target.area, [8, 4, 10]);
-        canvases.live[0].text.as_mut().unwrap().place(12, 30, 1.5);
+        canvases.live[0]
+            .text
+            .as_mut()
+            .unwrap()
+            .place(12, 30, (1.5, 1.5));
         assert_eq!(canvases.target().unwrap().area, [24, 36, 15]);
         canvases.edit(
             &target.focus,
@@ -768,7 +823,7 @@ mod tests {
         let canvases = &mut page.view.surfaces;
         let text = canvases.live[0].text.as_mut().unwrap();
         text.caret = [8., 4., 10.];
-        text.place(12, 30, 1.5);
+        text.place(12, 30, (1.5, 1.5));
         for (focus, update) in crate::win32::ime::replay(canvases.target().unwrap()) {
             canvases.edit(&focus, update);
         }

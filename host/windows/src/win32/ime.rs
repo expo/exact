@@ -1,6 +1,7 @@
 //! Only the top-level window lends its input context to a canvas. Field children own theirs.
 use super::*;
-use crate::surfaces::composition::{Target, Update};
+use crate::surfaces::composition::{changed, Target, Update};
+use crate::surfaces::imm::{action, decode, Action};
 use std::{cell::RefCell, sync::Arc};
 use windows_sys::Win32::UI::Input::Ime::*;
 
@@ -49,10 +50,14 @@ unsafe fn place(hwnd: HWND, [left, top, height]: [i32; 3]) {
     });
 }
 
+pub(super) unsafe fn detach(hwnd: HWND) {
+    ImmAssociateContextEx(hwnd, null_mut(), 0);
+}
+
 impl Ime {
     pub(super) unsafe fn attach(&self, hwnd: HWND, next: Option<Target>) {
         let old = self.0.take();
-        let changed = !matches!((&old,&next), (Some(a),Some(b)) if Arc::ptr_eq(&a.focus,&b.focus));
+        let changed = changed(old.as_ref(), next.as_ref());
         if changed && old.is_some() {
             // Cancellation can send another composition message synchronously.
             context(hwnd, |im| {
@@ -62,11 +67,11 @@ impl Ime {
         let area = next.as_ref().map(|t| t.area);
         self.0.replace(next);
         if changed {
-            ImmAssociateContextEx(
-                hwnd,
-                null_mut(),
-                if area.is_some() { IACE_DEFAULT } else { 0 },
-            );
+            if area.is_some() {
+                ImmAssociateContextEx(hwnd, null_mut(), IACE_DEFAULT);
+            } else {
+                detach(hwnd);
+            }
         }
         if let Some(area) = area {
             place(hwnd, area);
@@ -82,45 +87,26 @@ impl Ime {
         read: impl FnOnce(HIMC, u32) -> Update,
         send: impl FnOnce(Arc<()>, Update),
     ) -> Option<LRESULT> {
-        if !matches!(
-            msg,
-            WM_IME_STARTCOMPOSITION
-                | WM_IME_ENDCOMPOSITION
-                | WM_IME_COMPOSITION
-                | WM_IME_CHAR
-                | WM_IME_SETCONTEXT
-                | WM_KEYDOWN
-                | WM_SYSKEYDOWN
-                | WM_KEYUP
-                | WM_SYSKEYUP
-        ) {
-            return None;
-        }
+        let action = action(msg, w, l)?;
         let target = self.0.borrow().clone()?;
-        match msg {
-            WM_IME_SETCONTEXT => {
-                return Some(DefWindowProcW(
-                    hwnd,
-                    msg,
-                    w,
-                    l & !(ISC_SHOWUICOMPOSITIONWINDOW as isize),
-                ))
+        match action {
+            Action::Detach => {
+                self.attach(hwnd, None);
+                return None;
             }
-            WM_IME_STARTCOMPOSITION => place(hwnd, target.area),
-            WM_IME_ENDCOMPOSITION => send(
+            Action::Context(flags) => return Some(DefWindowProcW(hwnd, msg, w, flags)),
+            Action::Start => place(hwnd, target.area),
+            Action::End => send(
                 target.focus,
                 Update {
                     end: true,
                     ..Default::default()
                 },
             ),
-            WM_IME_COMPOSITION => {
+            Action::Compose => {
                 context(hwnd, |im| send(target.focus, read(im, l as u32)));
             }
-            // DefWindowProc would translate the result a second time into WM_CHAR.
-            WM_IME_CHAR => (),
-            _ if w == VK_PROCESSKEY as usize => (),
-            _ => return None,
+            Action::Consume => (),
         }
         Some(0)
     }
@@ -132,9 +118,6 @@ impl Port {
             let next = self.targets.canvas.lock().unwrap().clone();
             self.ime.attach(self.hwnd, next);
             return Some(0);
-        }
-        if msg == WM_KILLFOCUS {
-            self.ime.attach(self.hwnd, None);
         }
         self.ime.message(
             self.hwnd,
@@ -154,38 +137,14 @@ impl Port {
 }
 
 unsafe fn read(im: HIMC, flags: u32) -> Update {
-    let bytes = |kind| {
-        let size = ImmGetCompositionStringW(im, kind, null_mut(), 0);
-        if size <= 0 {
-            return Vec::new();
-        }
-        let mut data = vec![0u8; size as usize];
-        let count = ImmGetCompositionStringW(im, kind, data.as_mut_ptr().cast(), size as u32);
-        data.truncate(count.max(0) as usize);
-        data
-    };
-    let string = |kind| {
-        let data = bytes(kind);
-        char::decode_utf16(
-            data.chunks_exact(2)
-                .map(|u| u16::from_le_bytes([u[0], u[1]])),
-        )
-        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect::<String>()
-    };
-    let mut update = Update {
-        result: (flags & GCS_RESULTSTR != 0).then(|| string(GCS_RESULTSTR)),
-        end: flags == 0,
-        ..Default::default()
-    };
-    if flags & (GCS_COMPSTR | GCS_COMPATTR | GCS_COMPCLAUSE | GCS_CURSORPOS) != 0 {
-        let draft = string(GCS_COMPSTR);
-        update.end = draft.is_empty();
-        update.draft = Some(draft);
-        update.attributes = bytes(GCS_COMPATTR);
-        update.cursor = ImmGetCompositionStringW(im, GCS_CURSORPOS, null_mut(), 0).max(0) as usize;
-    }
-    update
+    decode(flags, |kind, data| {
+        let ptr = if data.is_empty() {
+            null_mut()
+        } else {
+            data.as_mut_ptr().cast()
+        };
+        ImmGetCompositionStringW(im, kind, ptr, data.len() as u32)
+    })
 }
 
 #[cfg(test)]

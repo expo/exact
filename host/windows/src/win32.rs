@@ -593,7 +593,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         port.targets.look.kept.hide(maximized);
     }
     #[cfg(feature = "surfaces")]
-    port.ime.attach(hwnd, None);
+    ime::detach(hwnd);
     SetLastError(0);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*port as *const Port as isize);
     if GetLastError() != 0 {
