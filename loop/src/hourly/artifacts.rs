@@ -680,6 +680,8 @@ owns_output() {
  esac
  # The builder of compiled app code holds a lock on each app's folder here.
  case "$resolved" in "$guard_root/target/app-code-check/"?*/cargo/) return 0;; esac
+ # Outside the checkout an app belongs to the test that wrote it.
+ case "$resolved" in "$guard_root/"*) ;; */.exact/*app-code*/cargo/) return 0;; esac
  [ "${EXACT_HOURLY_NATIVE_CACHE-}" = 1 ] || return 1
  case "$resolved" in
   "$guard_root/target/skelios/"?*|"$guard_root/target/carrier/host/"*|\

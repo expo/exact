@@ -751,6 +751,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-visibility-priority" => Prop(VisibilityPriority),
         "-exact-bar-axis" => Prop(BarAxis),
         "-exact-button-role" => Prop(ButtonRole),
+        "-exact-prevents-app-termination" => Prop(PreventsAppTermination),
         "-exact-severity" => Prop(Severity),
         "aria-keyshortcuts" => Prop(AccessibilityKeyShortcuts),
         "aria-description" => Prop(AccessibilityHint),

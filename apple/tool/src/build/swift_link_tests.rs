@@ -1406,6 +1406,14 @@ fn activity_press_parameters_keep_reflection_in_release() {
 
 #[test]
 fn label_ink_has_one_provider_for_each_unguarded_reader() {
+    for appearance in [false, true] {
+        let hooks = SwiftHooks {
+            accessibility: true,
+            appearance,
+            ..Default::default()
+        };
+        assert_ne!(appearance, emitted(hooks).contains("func labelInk("));
+    }
     for (attributes, reader) in [
         (r#"text-wrap-style="balance""#, "GlyphTextView.swift"),
         (

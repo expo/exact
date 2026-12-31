@@ -268,6 +268,12 @@ extension SessionView {
         notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view, size)
       }
     }
+    #if UNIFORM
+      // The view keeps its last picture until the new source has loaded.
+      if let last = view.uniformPicture {
+        UniformPages.of(self)?.give(last.source, last.image, standsIn: true)
+      }
+    #endif
   }
   #if RESIDENT
     func releaseHeldImageReport() -> String? {

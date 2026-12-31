@@ -60,6 +60,49 @@ pub fn run<const MOTION: bool, const TRANSFER: bool, S: Requests + Default>() ->
     windows::run::<MOTION, _>(app, plan, entry, dev, open)
 }
 
+/// The window of an app whose `dataActor` keeps a client.
+#[cfg(feature = "script-actor")]
+pub fn run_actor() -> Result<(), String> {
+    use crate::data_actor::{Kept, Network, Script};
+    let provider = api::Provider::ScriptActor;
+    let Some((bundle, dev, entry)) = entry::package_for::<true>(provider)? else {
+        return Ok(());
+    };
+    let (mut app, plan) = bundle.decode(api::script::decode_actor)?;
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--verify")
+    {
+        return entry::check_surfaces(&app);
+    }
+    if dev && !app.dev {
+        return Err("Use a development build for --dev".into());
+    }
+    entry.admit(&plan)?;
+    let Some(entry) = entry.first(&plan, dev)? else {
+        return Ok(());
+    };
+    let Some(api::Payload::Script(module)) = app.payload.take() else {
+        return Err("Missing app.ts module".into());
+    };
+    let sources = std::mem::take(&mut app.data_actor);
+    let development = app.dev;
+    let space = if development { "dev" } else { "apps" };
+    let (root, id) = (data_root()?.join("secrets").join(space), app.id.clone());
+    let secrets = std::sync::Arc::new(Kept::new(move || {
+        exact_secrets::LinuxStore::open_service(&root, &id)
+    }));
+    let folder = data_dir(&app);
+    let open = move |plan: &Plan| {
+        let files = std::sync::Arc::<crate::app_files::AppFiles>::default();
+        files.keep(folder.clone());
+        let (module, sources) = (module.clone(), sources.clone());
+        let network = Network::new(development);
+        Script::open(plan, module, sources, files, Some(secrets.clone()), network)
+    };
+    windows::run::<true, _>(app, plan, entry, dev, open)
+}
+
 /// Starts the worker of each window. The windows share the app's folder, and each has its own
 /// picked files.
 #[cfg(feature = "script")]

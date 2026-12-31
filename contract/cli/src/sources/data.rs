@@ -607,6 +607,7 @@ fn secret_refusal(
     reserved: &exact_js_admit::secrets::Reservations,
     host: Option<&str>,
     collection: bool,
+    actor: bool,
 ) -> Option<crate::CompileError> {
     use exact_js_admit::secrets::{self, Forwarded, Links};
     // `exact:secrets` is module 0, and the file at `i` is module `i + 1`.
@@ -679,7 +680,7 @@ fn secret_refusal(
         ));
     }
     let host = host?;
-    if matches!(host, "ios" | "macos" | "android") {
+    if matches!(host, "ios" | "macos" | "android") || host == "linux" && actor && !collection {
         let store = secrets::secret_store(host, collection);
         let message = secrets::unapplied_policy(store, &kept)?;
         return Some(refuse("contract-module-target-unsupported", message, site));
@@ -687,6 +688,10 @@ fn secret_refusal(
     let message = if host == "web" {
         "The web cannot load `exact:secrets`, because every script of a page can read what the page \
          stores. Remove the import. Let your server keep the login in an HttpOnly cookie."
+            .into()
+    } else if host == "linux" && !collection {
+        "linux loads `exact:secrets` only in an app with `dataActor`. Remove the import from this \
+         target's entry, or name the sources that use the secret in `dataActor` in app.json."
             .into()
     } else {
         format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.")
@@ -841,9 +846,16 @@ fn imported(
             .units
             .iter()
             .any(|u| !u.file.collections().is_empty());
-        if let Some(error) =
-            secret_refusal(module, &walked, &secret_lines, &reserved, host, collection)
-        {
+        let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
+        if let Some(error) = secret_refusal(
+            module,
+            &walked,
+            &secret_lines,
+            &reserved,
+            host,
+            collection,
+            actor,
+        ) {
             return Err(vec![error]);
         }
     }
