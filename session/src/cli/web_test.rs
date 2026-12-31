@@ -1171,6 +1171,7 @@ impl<'a> Action<'a> {
                 requests.faults.lock().arm(step);
                 if matches!(step, Step::AnswerSocket { .. }) {
                     requests.socket_replies(browser)?;
+                    requests.serve(browser, journal, true)?;
                 }
             }
             Self::Defer(step) => requests.defer(browser, journal, step)?,

@@ -345,7 +345,7 @@ export function holdRequests(){
     }
     send(data){
       if(this.readyState!==1)return;
-      if(this.#forward)this.#forward('SEND',typeof data==='string'?data:'');
+      if(this.#forward)this.#forward(...typeof data==='string'?['SEND',data]:['SEND BINARY']);
       if(typeof data==='string'){
         socketSent.push({url:this.#url,text:data,bytes:null});
       }else{

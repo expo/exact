@@ -13,10 +13,14 @@ impl Requests {
         let mut table = self.faults.lock();
         let ticket = work.capability.ticket;
         match work.method.as_str() {
-            "SEND" => {
-                let text =
-                    String::from_utf8(work.body).map_err(|e| Problem::Failed(e.to_string()))?;
-                let frame = SocketMessage::Text(text);
+            method @ ("SEND" | "SEND BINARY") => {
+                // A deployment refuses every binary frame, so the page leaves out the bytes.
+                let frame = if method == "SEND" {
+                    let text = String::from_utf8(work.body);
+                    SocketMessage::Text(text.map_err(|e| Problem::Failed(e.to_string()))?)
+                } else {
+                    SocketMessage::Binary(Vec::new())
+                };
                 table
                     .servers
                     .send(ticket, &frame)

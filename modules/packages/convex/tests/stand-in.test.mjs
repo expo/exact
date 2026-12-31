@@ -32,7 +32,8 @@ export const api = anyApi as unknown as {
 }
 `;
 
-function run(heading, sources, cases, files = {}) {
+// `refusal` is what a test that must fail reports.
+function run(heading, sources, cases, files = {}, { hosts = [[], ['web']], refusal } = {}) {
   const app = mkdtempSync(join(tmpdir(), 'exact-stand-in-'));
   try {
     const manifest = JSON.parse(block('Use Convex', 'json'));
@@ -45,11 +46,13 @@ function run(heading, sources, cases, files = {}) {
       'app.test.contract': cases, ...files,
     };
     for (const [path, content] of Object.entries(contents)) writeFileSync(join(app, path), content);
-    for (const args of [[], ['web']]) {
+    for (const args of hosts) {
       const result = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), 'test', ...args], {
         cwd: app, env: { ...process.env, CONVEX_URL: 'https://' + address },
       });
-      expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+      const report = result.stdout.toString() + result.stderr.toString();
+      expect(result.exitCode, report).toBe(refusal ? 1 : 0);
+      if (refusal) expect(report).toContain(refusal);
     }
   } finally {
     rmSync(app, { recursive: true, force: true });
@@ -154,4 +157,44 @@ test "Each client writes once":
       button "Second" press=two testId="second"
 `,
   });
+});
+
+const sending = body => block('Use Convex', 'ts app.ts').replace(/export async function send[\s\S]*?\n}/, `export async function send(channel: string) {
+${body}
+}`);
+
+test('a browser step waits for what the app does after another client writes', () => {
+  // Only the page has `crypto.subtle`, which takes longer than the two frames that deliver a reply.
+  run('Use Convex', null, `
+test "Answer the first message":
+  ${answer} {
+    "queries":{"messages:list":{"table":"messages","field":"channel"}},
+    "mutations":{"messages:send":{"insert":"messages"}}
+  }
+  tap "send"
+  expect state sent == none
+  ${answer} {"mutation":"messages:send","args":{"channel":"general"}}
+  expect state sent == "ok"
+  expect state list == ["general","general"]
+`, {
+    'app.ts': sending(`  const live = client.live(api.messages.list, { channel }) as AsyncIterator<string[]>
+  while ((await live.next()).value.length === 0);
+  void live.return?.()
+  const key = await crypto.subtle.importKey("raw", new Uint8Array(8), "PBKDF2", false, ["deriveBits"])
+  await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-512", salt: new Uint8Array(8), iterations: 1000000 }, key, 256)
+  await client.mutation(api.messages.send, { channel })
+  return "ok"`),
+  }, { hosts: [['web']] });
+});
+
+test('a binary frame is refused by name', () => {
+  run('Use Convex', null, `
+test "Send bytes":
+  ${answer} {"queries":{"messages:list":{"table":"messages"}}}
+  tap "send"
+`, {
+    'app.ts': sending(`  const socket = new WebSocket("wss://${address}/")
+  socket.onopen = () => socket.send(new Uint8Array([1]))
+  return channel`),
+  }, { refusal: 'Convex expects a text frame' });
 });
