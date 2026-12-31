@@ -65,7 +65,7 @@ pub mod pointers;
 pub mod pool;
 pub mod units;
 mod unsettled;
-pub use code_pool::CodeSlice;
+pub use code_pool::{CodeSlice, CODE_SHAPES};
 pub use entry::entry_identifier;
 pub use family_name::is_css_family_name;
 #[cfg(exact_functions)]
@@ -347,6 +347,23 @@ pub mod generated {
         validated: [u64; 512],
         #[cfg(not(any(exact_flat_code, exact_text_root)))]
         wide: Vec<u64>,
+    }
+
+    impl JumpChecks {
+        /// The ranges that passed, by the slots of the table in use.
+        #[inline]
+        fn validated(&mut self) -> &mut [u64] {
+            #[cfg(not(any(exact_flat_code, exact_text_root)))]
+            if !self.wide.is_empty() {
+                return &mut self.wide;
+            }
+            &mut self.validated
+        }
+
+        #[inline]
+        fn remember(&mut self, slot: usize, key: u64) {
+            self.validated()[slot] = key;
+        }
     }
 
     impl Default for JumpChecks {

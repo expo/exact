@@ -290,6 +290,7 @@ mod properties;
 mod child_derive_costs;
 
 mod shared_derives;
+mod shared_shapes;
 mod shared_then;
 
 mod followed_advice;
