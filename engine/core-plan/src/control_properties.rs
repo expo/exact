@@ -79,11 +79,16 @@ pub fn computed_accept(plan: &Plan) -> bool {
     })
 }
 
-/// Only a wildcard returned by a computed list selects the optional system photo picker.
+/// Whether `accept` can be `image/*` or `video/*` alone, which selects the system photo picker.
+/// AppKit opens files for a `literal`, because a Mac keeps pictures in folders.
 /// A string used to test a condition says nothing about the files offered.
-pub fn photo_input(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+pub fn photo_input(plan: &Plan, node: &exact_plan::NodesRow, literal: bool) -> bool {
     use crate::vocab::PropId;
     use exact_plan::{bytecode, Opcode, StrId};
+    let media = |token: &str| {
+        let token = token.trim();
+        token.eq_ignore_ascii_case("image/*") || token.eq_ignore_ascii_case("video/*")
+    };
     let mut photo = false;
     for binding in node_bindings(plan, node) {
         if binding.is_prop(PropId::Webkitdirectory)
@@ -91,14 +96,17 @@ pub fn photo_input(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
         {
             return false;
         }
-        if binding.is_prop(PropId::Accept) && binding.direct_text(plan).is_none() {
+        if !binding.is_prop(PropId::Accept) {
+            continue;
+        }
+        if let Some(text) = binding.direct_text(plan) {
+            photo |= literal && media(text);
+        } else {
             let code = plan.code_at(binding.expr);
             let mut ops = bytecode::instructions(&code).flatten().peekable();
             while let Some(op) = ops.next() {
                 if op.op == Opcode::Str {
-                    let token = plan.str(StrId(op.args[0] as u32)).trim();
-                    photo |= (token.eq_ignore_ascii_case("image/*")
-                        || token.eq_ignore_ascii_case("video/*"))
+                    photo |= media(plan.str(StrId(op.args[0] as u32)))
                         && ops.peek().is_some_and(|next| {
                             bytecode::returns_value(&code, next.pc) == Some(true)
                         });
@@ -109,8 +117,8 @@ pub fn photo_input(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     photo
 }
 
-pub fn photo_inputs(plan: &Plan) -> bool {
-    file_inputs(plan).any(|id| photo_input(plan, &plan.node(id)))
+pub fn photo_inputs(plan: &Plan, literal: bool) -> bool {
+    file_inputs(plan).any(|id| photo_input(plan, &plan.node(id), literal))
 }
 
 /// Whether a date picker limits selection to the listed days.

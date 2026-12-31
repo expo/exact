@@ -2962,6 +2962,9 @@ must be listed. An import used only for its type brings in no provider.
   iOS and macOS refuse it from a timer, a `focus`, a `blur` or the `input`
   of a `range` during a drag. A development build logs the refused call and
   the name of its action.
+  Android also refuses it from an event of a module's own view. There, use a
+  Contract button, or `async` for work that opens no screen, such as reading
+  the clipboard.
   Exact also refuses the call with `busy` while its window is hidden, the app
   is not active, or a sheet or another call's screen is in the way. The app's
   log says which.
@@ -3249,10 +3252,11 @@ fun appFile(app: Context, path: String): File? {
 }
 ```
 
-Pass `context.androidContext` as `app`. The file may not exist yet, so handle a
-failed read. On iOS and macOS, the path of a
-[picked file](#read-a-picked-file-in-place) starts with `app:/tmp/picked/` and
-needs `withFile` instead.
+Pass `checkNotNull(context.androidContext)` as `app`. The value becomes `null`
+when the call or the screen ends, so read it before the function first suspends.
+The file may not exist yet, so handle a failed read. On iOS and macOS, the path
+of a [picked file](#read-a-picked-file-in-place) starts with `app:/tmp/picked/`
+and needs `withFile` instead.
 
 ### Read a picked file in place
 

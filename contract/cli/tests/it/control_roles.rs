@@ -1042,3 +1042,56 @@ fn a_selection_action_follows_the_editor_it_names() {
         );
     }
 }
+
+#[test]
+fn shortcut_only_needs_an_ios_button_with_a_binding() {
+    let source = r#"component App:
+  state changed = true
+  action undo:
+    changed = false
+  view:
+    column:
+      button "Undo" -exact-menu="shortcut only" aria-keyshortcuts="Meta+z" disabled=(!changed) press=undo
+      text (changed ? "Changed" : "Restored")
+"#;
+    let path = app("", "", source);
+    contract::compile_path_ported_for_target(&path, "ios").unwrap();
+    let refused = |host: &str, fix: &str| {
+        let errors = contract::compile_path_ported_for_target(&path, host)
+            .err()
+            .unwrap();
+        assert!(
+            errors.iter().any(|e| e.id == "lower-menu-placement"
+                && e.message.contains("shortcut only")
+                && e.message.contains(fix)),
+            "{host}: {errors:?}"
+        );
+    };
+    for host in ["android", "linux", "macos", "web", "windows"] {
+        refused(host, "requires iOS");
+    }
+    for (attr, replacement, fix) in [
+        (r#"aria-keyshortcuts="Meta+z""#, "", "aria-keyshortcuts"),
+        ("Meta+z", "", "aria-keyshortcuts"),
+        ("Meta+z", "   ", "aria-keyshortcuts"),
+        ("press=undo", "", "press="),
+        ("disabled=(!changed)", r#"display="none""#, "display"),
+        (
+            "disabled=(!changed)",
+            r#"popovertarget="tip""#,
+            "popovertarget",
+        ),
+        ("disabled=(!changed)", r#"command="close""#, "command"),
+        ("disabled=(!changed)", r#"commandfor="tip""#, "commandfor"),
+        (
+            "disabled=(!changed)",
+            r#"toolbarPlacement="bottom""#,
+            "toolbarPlacement",
+        ),
+        ("shortcut only", " shortcut only ", "shortcut only"),
+        ("shortcut only", "unknown", "shortcut only"),
+    ] {
+        std::fs::write(&path, source.replace(attr, replacement)).unwrap();
+        refused("ios", fix);
+    }
+}
