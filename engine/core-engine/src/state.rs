@@ -865,6 +865,11 @@ impl<const SELECT: u32> PublicationState<SELECT> {
                 publication::rotors::refresh(core, numbers, last, &mut change.updated);
             }
         }
+        if self.sites.projects_visibility() {
+            if let Some((last, change)) = self.last.as_ref().zip(change.as_mut()) {
+                publication::visibility::inherit(core, last, &mut change.updated);
+            }
+        }
         let keyed = |row: &exact_core::scene_delta::TextNode| {
             let held = numbers.held(row.id);
             let last = self.last.as_ref();
