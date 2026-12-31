@@ -4,7 +4,7 @@ import AppKit
 extension MacMarkdownArea {
   private static let token = NSObject()
 
-  private var atoms: FieldAtoms {
+  fileprivate var atoms: FieldAtoms {
     let owner = UnsafeRawPointer(Unmanaged.passUnretained(Self.token).toOpaque())
     if let held = objc_getAssociatedObject(self, owner) as? FieldAtoms { return held }
     let made = FieldAtoms()
@@ -110,3 +110,83 @@ extension MacMarkdownArea {
 ) {}
 
 @MainActor func markAtoms(_ area: SceneTextAreaView) { (area as? MacMarkdownArea)?.markAtoms() }
+
+/// The same pasteboard methods serve Copy, Cut, drags and services.
+class MacAtomArea: MacAtomBase {
+  private var selectedPills: Bool {
+    guard atoms.enabled, let textStorage else { return false }
+    return selectedRanges.contains { FieldAtoms.hasPill(textStorage, $0.rangeValue) }
+  }
+
+  override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+    guard selectedPills else { return super.writablePasteboardTypes }
+    return [AtomTransfer.sourceType] + super.writablePasteboardTypes
+  }
+
+  override func writeSelection(to board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+    let source = type == AtomTransfer.sourceType
+    guard source || type == .string || type.rawValue == "NSStringPboardType",
+      selectedPills, let textStorage
+    else { return super.writeSelection(to: board, type: type) }
+    let words = selectedRanges.map { value in
+      let range = value.rangeValue
+      let labels = source ? nil : FieldAtoms.replacingPills(textStorage, range)
+      return copiedWords(self, labels ?? textStorage.attributedSubstring(from: range))
+    }
+    return board.setString(words.joined(), forType: type)
+  }
+
+  override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+    guard atoms.enabled else { return super.readablePasteboardTypes }
+    return [AtomTransfer.sourceType] + super.readablePasteboardTypes
+  }
+
+  override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+    guard type == AtomTransfer.sourceType, atoms.enabled else {
+      return super.readSelection(from: board, type: type)
+    }
+    guard isEditable, !hasMarkedText(), !writingValue, let source = board.string(forType: type)
+    else {
+      return false
+    }
+    breakUndoCoalescing()
+    if selectedRanges.count > 1, let textStorage {
+      paste(source, over: selectedRanges.map(\.rangeValue), in: textStorage)
+    } else {
+      insertText(source, replacementRange: selectedRange())
+    }
+    breakUndoCoalescing()
+    return true
+  }
+
+  // AppKit inserts once and removes every selected range. Keep the gaps in
+  // the same edit so Undo restores them and the limit counts only one paste.
+  private func paste(_ text: String, over ranges: [NSRange], in storage: NSTextStorage) {
+    let span = NSUnionRange(ranges[0], ranges.last!)
+    var kept = ""
+    for (left, right) in zip(ranges, ranges.dropFirst()) {
+      let gap = NSRange(NSMaxRange(left)..<right.location)
+      kept += copiedWords(self, storage.attributedSubstring(from: gap))
+    }
+    var removed = span
+    let source = sourceForSelection(&removed)
+    removed.length -= kept.utf16.count
+    let inserted = fittingText(self, text, source, removed)
+    insertAppText(self, inserted + kept, span)
+    let caret = NSRange(location: removed.location + inserted.utf16.count, length: 0)
+    if let place = editorRange(forSourceRange: caret) { setSelectedRange(place) }
+  }
+}
+
+@MainActor func copySource(_ text: NSTextStorage, _ range: NSRange) -> String {
+  FieldAtoms.copySource(text, range)
+}
+
+// A Markdown editor expands each picture into its source.
+@inline(__always) private func copiedWords<T>(_: T, _ text: NSAttributedString) -> String {
+  text.string
+}
+
+@MainActor func copiedLabels(_ text: NSAttributedString) -> NSAttributedString {
+  FieldAtoms.replacingPills(text, NSRange(0..<text.length)) ?? text
+}

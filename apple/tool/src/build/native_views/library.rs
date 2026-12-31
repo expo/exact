@@ -178,6 +178,7 @@ impl Library {
             .replace("moduleName", module)
             .replace("module-folder", &self.provider.package());
         if self.has_streams() {
+            source = source.replace("(Data) -> Bool", "(Data) async -> Bool");
             let mut cases = String::from("switch name {\n");
             let mut latest = false;
             for (name, contract) in &self.streams {

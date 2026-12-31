@@ -634,6 +634,7 @@ fn main() {
         "inset_clip",
         "apple_backdrop",
         "backdrop_colour",
+        "platform_paint",
         "mac_meter",
         "shared_labels",
         "route_motion",
@@ -743,6 +744,9 @@ fn main() {
     }
     if !optional::named("focus_look") {
         omit(&mut table, &["tables"], "focus_look");
+    }
+    if !optional::named("platform_paint") {
+        omit(&mut table, &["tables"], "platform_paint");
     }
     if !optional::named("backdrop_colour") {
         omit(&mut table, &["tables"], "backdrop_colour");

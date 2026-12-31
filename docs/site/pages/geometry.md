@@ -165,7 +165,7 @@ component App:
           text "Placed under the button"
 ```
 
-This example passes `exact check` on all six hosts. The panel is an ordinary element, so a press outside does not close it, as it closes a [popover](interactions.md#popovers). Measure only for a layout that a popover cannot give you, or for Linux, which has menus but no other popovers.
+This example passes `exact check` on all six hosts. The panel is an ordinary element, so a press outside does not close it, as it closes a [popover](interactions.md#popovers). Measure only for a layout that a popover cannot give you.
 
 ## Put a toolbar over selected text
 

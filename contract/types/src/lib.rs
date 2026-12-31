@@ -268,8 +268,8 @@ pub struct Shapes {
     pub(crate) record_updates: Arc<std::sync::Mutex<records::RecordUpdateShapes>>,
     /// Which `?.` reads an option (`optional_chain::OptionalReads`).
     pub(crate) optional_reads: Arc<std::sync::Mutex<optional_chain::OptionalReads>>,
-    /// Set while the expanded root is checked: a comparison a substituted
-    /// child body makes is flagged here, and judged as written
+    /// Set while the expanded root is checked: a comparison or route value in a
+    /// substituted child body is flagged here, and judged as written
     /// (`enums::check_authored_root`).
     pub(crate) expanded_comparison: Option<Arc<AtomicBool>>,
     /// Expression spans where a number-carried `Id<T, number>` widens to string.

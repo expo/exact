@@ -1187,8 +1187,16 @@ impl Native {
             }
         }
         if c.menu.as_ref().is_some_and(|m| m.opens()) {
-            w.update_property(&[Property::HasPopup(true)]);
+            if c.menu.as_ref().is_some_and(|m| m.opens_menu()) {
+                w.update_property(&[Property::HasPopup(true)]);
+            }
             w.update_state(&[State::Expanded(Some(false))]);
+        }
+        let panel = || c.meta.popover.as_ref()?.panel.as_ref();
+        if cfg!(feature = "context-menus") && panel().is_some_and(|p| p.default_surface) {
+            properties.push_str(
+                "background-color: @theme_bg_color; border-radius: 8px; box-shadow: 0 4px 12px #0003, 0 0 0 1px #0002;",
+            );
         }
         if c.role == Role::Menu {
             properties.push_str(

@@ -925,11 +925,14 @@ let models = worker.expect("a made world ran its preparation")?;
 
 Give the worker `models` once the mount is ready. The preview game reserves a rigid model. For a skinned model like Fox, use `animated_models` as above and return the animation state from the reservation. To load the converted file, call `let shown = models.read_model("stage", file, 96 << 20)?;` on the worker. This allows a file of up to 96 MiB. Dropping the world stops the stream before the next read. Set a timeout on the source so a read already in progress can finish.
 
-The [Android adapter check](../android/tests/models.rs) encodes frames without opening a display. Run it from the repository root.
+The [Android adapter check](../android/tests/models.rs) uses the preview’s own constructors. It loads a converted triangle into `stage`, waits for the frame that draws it and clears it. Run it from the repository root. The second command also exercises the Android worker channel.
 
 ```sh
 cargo test --manifest-path game/Cargo.toml -p exact-game-android --test models
+cargo test --manifest-path game/Cargo.toml -p exact-game-android --features models --test models
 ```
+
+To use the [preview](../fixtures/model-preview/src/hosted.rs) in your own Android host, register `exact_game_model_preview::hosted_world` and set `hosted_with_assets` to `Some(exact_game_model_preview::hosted_world_with_assets)`. Call `make_with_assets` with the device’s capabilities. Pass `exact_game_model_preview::places` to `reserve_models` once, during preparation. The shader bake uses the same producers and reservation.
 
 **A Java worker with an embedded Android world.** For a custom host with one game, enable the `models` feature on `exact-game-android`. In the game's `impl Library`, set `const PLACES: Option<exact_game_android::Places> = Some(places);`. Compile [WorldModels.java](../../android/shell/models/dev/exact/shell/WorldModels.java) with the shell. Keep its class name and native methods when shrinking the app.
 

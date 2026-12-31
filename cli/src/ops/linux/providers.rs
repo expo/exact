@@ -1127,7 +1127,7 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
         features.push_str(r#"", "login-item"#);
     }
     let menus = collection && api::menus(plan);
-    if api::context_menus(plan) || menus {
+    if api::context_presenter(plan) || menus {
         features.push_str(r#"", "context-menus"#);
     }
     if api::status_item(plan) {

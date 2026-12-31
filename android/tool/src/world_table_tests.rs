@@ -23,6 +23,7 @@ fn seeded_app_world_without_a_baker_names_the_package_and_fix() {
         ("", "renderer"),
         ("renderer = \"baked\"\nassets = 1", "assets"),
         ("renderer = \"baked\"\ncapabilities = 1", "capabilities"),
+        ("renderer = \"baked\"\nmodels = 1", "models"),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let app = tmp.path();

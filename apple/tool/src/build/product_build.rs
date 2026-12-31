@@ -1025,7 +1025,8 @@ pub(super) fn link(
         );
         if hooks.field {
             sources.swift(own.config.field_length, "controls/FieldLength");
-            let refuses = own.config.field_length || enabled(selection::field_refuses);
+            let refuses =
+                hooks.field_atoms || own.config.field_length || enabled(selection::field_refuses);
             sources.swift(refuses, "controls/FieldPaste");
             sources.swift(refuses, "controls/FieldLimit");
             sources.swift(own.config.field_graphemes, "controls/FieldGraphemes");

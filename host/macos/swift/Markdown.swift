@@ -24,6 +24,10 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
   view.selectedRanges.map(\.rangeValue)
 }
 
+@inline(__always) private func copySource(_ text: NSAttributedString, _: NSRange) -> String {
+  text.string
+}
+
 @inline(__always) private func markAtoms<T>(_: T) {}
 
 @MainActor final class MacMarkdownEditor: NSObject, SceneAreaFormatting {
@@ -141,7 +145,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
 
   func renderedSelection(_ range: NSRange) -> NSAttributedString? {
     guard let storage = area?.textStorage,
-      let style = MarkdownStyle(storage.string, nil)
+      let style = MarkdownStyle(copySource(storage, range), nil)
     else { return nil }
     let copy = NSMutableAttributedString(attributedString: storage)
     paint(style, copy: copy)
