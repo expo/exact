@@ -208,15 +208,7 @@ fn envelope(root: &std::path::Path, manifest: serde_json::Value, source: &str) -
 fn compiled_code(root: &std::path::Path) -> Opened {
     let manifest = serde_json::json!({"app": {"id": "org.example.notes", "name": "Notes"}});
     let bytes = envelope(root, manifest, COUNTED);
-    let (app, plan) = api::origin::describe_app_code(
-        root,
-        bytes,
-        false,
-        counted(),
-        #[cfg(feature = "script")]
-        None,
-    )
-    .unwrap();
+    let (app, plan) = api::origin::describe_app_code(root, bytes, false, counted(), None).unwrap();
     api::origin::decode_app_code::<false>(&api::encode(&app, &plan).unwrap(), false).unwrap()
 }
 
