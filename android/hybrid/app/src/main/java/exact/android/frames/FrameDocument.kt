@@ -131,6 +131,9 @@ internal data class FrameDocument(
         const val WINDOW = 5
         // Sent as NAVIGATE with bit 3 set in the state.
         const val FORM = 6
+        const val REDIRECT = 7
+        const val AUTOMATIC = 8
+        const val PRESS = 9
 
         fun link(scheme: String?) = scheme.equals("http", true) || scheme.equals("https", true)
     }

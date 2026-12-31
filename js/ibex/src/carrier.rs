@@ -84,7 +84,7 @@ type LocalAllowedMap = BTreeMap<String, (String, Option<Shape>, Shape)>;
 
 /// Session-owned precompiled `.ibc` carrier answering typed [`Plan`] app calls.
 pub struct IbexAppCarrier {
-    plan: Plan,
+    plan: exact_plan::input::PlanRef,
     pub(crate) bytecode: Rc<CompiledModule>,
     sources: BTreeMap<String, SourceSpec>,
     engine: IbexEngine,
@@ -188,6 +188,15 @@ impl IbexAppCarrier {
 
     /// Open a carrier from a decoded [`Plan`] and precompiled `ibc_bytes`.
     pub fn from_plan(plan: Plan, ibc_bytes: Vec<u8>, config: EngineConfig) -> Result<Self, String> {
+        Self::from_shared_plan(plan.into(), ibc_bytes, config)
+    }
+
+    /// Bind a fresh runtime to the same immutable plan as its window.
+    pub fn from_shared_plan(
+        plan: exact_plan::input::PlanRef,
+        ibc_bytes: Vec<u8>,
+        config: EngineConfig,
+    ) -> Result<Self, String> {
         crate::check_profile(&ibc_bytes, Some(&config)).map_err(|e| e.to_string())?;
         verify_ibc_bytes(&ibc_bytes).map_err(|e| e.to_string())?;
         let mut sources = BTreeMap::new();

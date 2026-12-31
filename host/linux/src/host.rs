@@ -1204,14 +1204,19 @@ impl<
         self.navigation.hidden.contains(&node)
     }
 
-    /// The tops of what the page itself does not show: dialogs, popovers, other pages and tabs, and buttons that
-    /// the system shows.
+    /// The tops of what the page itself does not show: dialogs, popovers, other pages and tabs, buttons that
+    /// the system shows, and the sidebar.
     pub fn apart(&self) -> Vec<u32> {
+        #[cfg(feature = "custom-sidebar")]
+        let sidebar = self.sidebar.as_ref().and(self.companion.custom_sidebar());
+        #[cfg(not(feature = "custom-sidebar"))]
+        let sidebar = None;
         let nodes = self.companion.nodes.iter().filter(|(&node, meta)| {
             // The button of a menu has the facts of a popover too, and belongs to the page.
             meta.popover.is_some() && self.companion.menu_root(node)
                 || meta.semantic_tag.as_deref() == Some("dialog")
                 || self.hides(node)
+                || sidebar == Some(node)
         });
         nodes.map(|(&node, _)| node).collect()
     }

@@ -64,6 +64,17 @@ pub(super) fn menu_groups(plan: &Plan, page: bool) -> bool {
         && role_inside(plan, "group", "menu")
 }
 
+pub(super) fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
+    use exact_apple_stamp::popovers::last_prop;
+    last_prop(plan, node, PropId::AccessibilityRole).is_some_and(|binding| {
+        let mut found = false;
+        let closed = exact_core_plan::closed_string_words(plan, &binding, |name| {
+            found |= matches!(Role::authored(name), Ok(Some(r)) if r.name() == role);
+        });
+        found || !closed
+    })
+}
+
 pub(super) fn role_inside(plan: &Plan, child: &str, parent: &str) -> bool {
     if !selection::has_role(plan, &[child]) || !selection::has_role(plan, &[parent]) {
         return false;

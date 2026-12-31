@@ -367,8 +367,7 @@ fn on_desktop(host: AdmissionHost, links: &crate::Links) -> bool {
 
 /// Whether a list can keep the rows that it names mounted outside its window.
 fn has_pins(host: AdmissionHost, links: &crate::Links) -> bool {
-    cfg!(exact_list_pins)
-        && (matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || on_desktop(host, links))
+    cfg!(exact_list_pins) && (has_placement(host) || on_desktop(host, links))
 }
 
 /// Whether this build can window a horizontal list.

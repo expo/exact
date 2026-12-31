@@ -70,6 +70,15 @@ thread_local! {
 }
 
 fn open(service: Box<dyn Service>, start: &str, source: &str) -> Page {
+    open_with(service, start, source, |package| package)
+}
+
+fn open_with(
+    service: Box<dyn Service>,
+    start: &str,
+    source: &str,
+    wrap: impl FnOnce(Package) -> Package,
+) -> Page {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let package = exact_pkg_notifications::PACKAGE_ID;
@@ -99,7 +108,7 @@ fn open(service: Box<dyn Service>, start: &str, source: &str) -> Page {
     NEXT.set(Some((serde_json::to_vec(&schema).unwrap(), service)));
     let packages = || {
         let (schema, service) = NEXT.take().expect("one provider for each page");
-        Ok(vec![Package::linked(&schema, || service)?])
+        Ok(vec![wrap(Package::linked(&schema, || service)?)])
     };
     let linked = check_linked(&bytes, runner, link("this build", packages, |_| None));
     let (app, plan, page) = linked.unwrap();
@@ -353,4 +362,78 @@ fn badges_forward_posts_and_cancellations_to_the_toast_provider() {
     assert_eq!(counts.recv_timeout(Duration::from_secs(20)).unwrap(), 1);
     assert!(app.press("clear").is_empty());
     assert_eq!(counts.recv_timeout(Duration::from_secs(20)).unwrap(), 0);
+}
+
+const ASKING: &str = r#"use notificationStatus, NotificationStatus, setAppBadge from "PACKAGE"
+type Page = { hasFocus: bool }
+component App:
+  resource page = exactPage() as shape Page
+  resource permission = notificationStatus() as shape NotificationStatus
+  action count:
+    setAppBadge(count=3)
+    refresh permission
+  action checkAgain:
+    refresh permission
+  task returned when page.hasFocus key=page.hasFocus:
+    change(checkAgain)
+  view:
+    column:
+      text `Reminders ${permission.state}`
+      text (permission.available ? "Service" : "No service")
+      button "Count" id="count" press=count
+"#;
+
+#[test]
+fn seeded_an_app_reads_the_choice_again_when_its_window_is_in_front() {
+    let choice = Arc::new(Mutex::new(Some(true)));
+    let read = choice.clone();
+    let (put, counts) = mpsc::channel();
+    let badges = badge::Badges(
+        move |count| put.send(count).map_err(|e| e.to_string()),
+        None,
+    );
+    let mut page = open_with(Box::new(badges), "/", ASKING, |package| {
+        package.with_permission(move |_| *read.lock().unwrap())
+    });
+    page.says("Reminders granted");
+    page.says("Service");
+    // The window's loop runs the tasks that are due.
+    let clock = std::rc::Rc::new(std::cell::Cell::new(0.));
+    let time = clock.clone();
+    let lent = Box::new(move || time.get());
+    page.display.host.lend_clock(lent).unwrap();
+    for (now, state, service) in [
+        (Some(false), "denied", "Service"),
+        (None, "denied", "No service"),
+        (Some(true), "granted", "Service"),
+    ] {
+        page.display.host.follow_kept(false, false, 0).unwrap();
+        *choice.lock().unwrap() = now;
+        page.display.host.follow_kept(true, false, 0).unwrap();
+        clock.set(clock.get() + 1000.);
+        page.display.host.wake(clock.get()).unwrap();
+        page.says(&format!("Reminders {state}"));
+        page.says(service);
+    }
+    *choice.lock().unwrap() = Some(false);
+    click(&mut page.display, "count");
+    page.says("Reminders denied");
+    // The question leaves the other call of its turn in place.
+    assert_eq!(counts.recv_timeout(Duration::from_secs(20)).unwrap(), 3);
+}
+
+/// The program of an app that only asks has no toasts (`cli/src/ops/windows/providers.rs`).
+#[test]
+fn an_app_that_only_asks_gets_its_answers_without_a_toast_provider() {
+    let source = r#"use notificationStatus, NotificationStatus from "PACKAGE"
+component App:
+  resource permission = notificationStatus() as shape NotificationStatus
+  view:
+    text `Reminders ${permission.state}`
+"#;
+    let unused = badge::Badges(|_: u32| Ok(()), None);
+    let mut page = open_with(Box::new(unused), "/", source, |package| {
+        package.with_permission(|_| Some(false))
+    });
+    page.says("Reminders denied");
 }
