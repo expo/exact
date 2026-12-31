@@ -10,6 +10,23 @@ use exact_schema::PropId;
 /// request itself changes.
 pub(super) type Requests = BTreeMap<exact_core::SlotId, [Option<u64>; 2]>;
 
+#[derive(Clone)]
+pub(crate) struct Drag {
+    horizontal: bool,
+    /// At the bottom, remember the document limit so that a change of inset
+    /// follows the edge while an append leaves the reader in place.
+    pinned: Option<f64>,
+}
+
+impl Drag {
+    pub(crate) fn new(horizontal: bool, document: f64, at: f64, maximum: f64) -> Self {
+        Self {
+            horizontal,
+            pinned: (!horizontal && at > 0. && at == maximum).then_some(document),
+        }
+    }
+}
+
 /// A reveal that names an action, until the action runs.
 pub(super) struct Followed {
     ticket: u32,
@@ -42,6 +59,29 @@ pub(super) fn bound(plan: &Plan) -> bool {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    pub(crate) fn authored_bottom(
+        session: &Session<DATA, SELECT>,
+        id: SlotId,
+        document: f64,
+    ) -> f64 {
+        use exact_schema::safe_area::{inset_value, InsetValue};
+        let reader = session.reader();
+        reader
+            .with_row(id, |row| {
+                let key = PropId::ScrollContentInset;
+                let explicit = row.properties.carried().and_then(|set| {
+                    carried::column_text(set.as_ref(), key)?.with_str(|s| inset_value(key, s))
+                });
+                let bottom = match explicit {
+                    Some(InsetValue::Edges(edges)) => edges[2],
+                    _ => 0.,
+                };
+                let (bar, _) = publication::bottom_bar::reservation(&reader, row);
+                (document + f64::from(bottom + bar)).max(0.)
+            })
+            .unwrap_or(document)
+    }
+
     pub(super) fn apply_authored_offsets(&mut self) {
         let Some(dev) = self.inspect.dev.as_mut() else {
             return;
@@ -178,7 +218,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         held: Requests,
         session: &Session<DATA, SELECT>,
         view: &mut PublicationState<SELECT>,
-        axes: &mut BTreeMap<SlotId, bool>,
+        axes: &mut BTreeMap<SlotId, Drag>,
     ) -> (Requests, bool) {
         let (core, reader) = (session.core(), session.reader());
         let (mut requests, mut moved) = (Requests::new(), false);
@@ -215,7 +255,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let (axis, maximum) = match (horizontal, bounds.travel()) {
                 (true, (across, _)) => (0, across),
-                (false, (_, down)) => (1, down),
+                (false, (_, down)) => (1, Self::authored_bottom(session, id, down)),
             };
             let offset = view.numbers.scroll_offset(id);
             let requested = asked[axis]
@@ -232,7 +272,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 });
             let next = requested.unwrap_or(offset).clamp(0., maximum);
             if next != offset {
-                axes.insert(id, horizontal);
+                axes.insert(id, Drag::new(horizontal, bounds.travel().1, next, maximum));
                 view.numbers.remember_offset(id, next);
                 moved = true;
             }
@@ -245,7 +285,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     fn settle_drags(
         session: &Session<DATA, SELECT>,
         view: &mut PublicationState<SELECT>,
-        axes: &mut BTreeMap<SlotId, bool>,
+        axes: &mut BTreeMap<SlotId, Drag>,
     ) -> bool {
         let core = session.core();
         let mut moved = false;
@@ -262,14 +302,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let (x, y) = bounds.map_or((0., 0.), |bounds| bounds.travel());
             let horizontal = style.report_across((x, y));
-            let (along, across) = if horizontal { (x, y) } else { (y, x) };
+            let end = Self::authored_bottom(session, id, y);
+            let (along, across) = if horizontal { (x, end) } else { (end, x) };
             let offset = view.numbers.scroll_offset(id);
             let cross = view.numbers.crossed(id);
             // On a change of reporting axis, keep each distance on its physical axis.
-            let swapped = axes
-                .insert(id, horizontal)
-                .is_some_and(|old| old != horizontal);
-            let next = if swapped { cross } else { offset }.min(along);
+            let prior = axes.get(&id);
+            let swapped = prior.is_some_and(|old| old.horizontal != horizontal);
+            let next = if swapped {
+                cross.min(along)
+            } else if prior.and_then(|old| old.pinned) == Some(y) {
+                end
+            } else {
+                offset.min(along)
+            };
+            axes.insert(id, Drag::new(horizontal, y, next, along));
             let other = if swapped { offset } else { cross }.min(across);
             if offset != next {
                 view.numbers.remember_offset(id, next);

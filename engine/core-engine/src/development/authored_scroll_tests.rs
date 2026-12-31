@@ -1315,3 +1315,59 @@ fn report_axis_keeps_authored_offsets_on_resize() {
     press(&mut engine, "resize");
     assert_eq!(travelled(&mut engine, "strip"), [40., 0.]);
 }
+
+#[test]
+fn bottom_content_insets_extend_travel_and_keep_the_reader_at_the_end() {
+    let source = r##"component App:
+  state step = 0
+  action next:
+    step = step + 1
+  view:
+    column:
+      button "Change" testId="next" press=next
+      column height=300 position="relative":
+        scroll id="books" testId="books" height=300 scrollTop=0 -exact-scroll-content-inset="0 0 80px" -exact-scroll-vertical-indicator-insets="0 0 90px":
+          column height=500 flex-shrink=0
+        if step < 2:
+          column position="absolute" bottom=0 height=(step == 0 ? 40 : 60) -exact-scroll-content-inset="bottom #books 8px"
+"##;
+    let (_dir, mut engine) = open(source, true);
+    assert_eq!(scroll(&mut engine, "books", ScrollMotion::By(600.)), 328.);
+    assert_eq!(travelled(&mut engine, "books"), [0., 328.]);
+    press(&mut engine, "next");
+    assert_eq!(travelled(&mut engine, "books"), [0., 348.]);
+    press(&mut engine, "next");
+    assert_eq!(travelled(&mut engine, "books"), [0., 280.]);
+}
+
+#[test]
+fn indicator_insets_leave_the_document_end_alone() {
+    let source = r#"component App:
+  view:
+    column height=300:
+      scroll testId="books" height=300 -exact-scroll-vertical-indicator-insets="0 0 80px":
+        column height=500 flex-shrink=0
+"#;
+    let (_dir, mut engine) = open(source, true);
+    assert_eq!(scroll(&mut engine, "books", ScrollMotion::End), 200.);
+}
+
+#[test]
+fn a_changed_bottom_margin_preserves_an_interior_offset_and_clamps_a_request() {
+    let source = r#"component App:
+  state inset = false
+  action toggle:
+    inset = !inset
+  view:
+    column:
+      button "Change" testId="toggle" press=toggle
+      scroll testId="books" height=300 scrollTop=500 -exact-scroll-content-inset=(inset ? "0 0 -20px" : "0 0 80px"):
+        column height=500 flex-shrink=0
+"#;
+    let (_dir, mut engine) = open(source, true);
+    assert_eq!(travelled(&mut engine, "books"), [0., 280.]);
+    scroll(&mut engine, "books", ScrollMotion::Offset(120.));
+    press(&mut engine, "toggle");
+    assert_eq!(travelled(&mut engine, "books"), [0., 120.]);
+    assert_eq!(scroll(&mut engine, "books", ScrollMotion::End), 180.);
+}

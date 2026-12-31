@@ -888,6 +888,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let extent = Self::children_end(session, id, &port, horizontal);
             (extent + padding - f64::from(client)).max(0.)
         };
+        #[cfg(exact_engine_development)]
+        let maximum = if self.authored_test() && native_maximum.is_none() && !horizontal {
+            Self::authored_bottom(session, id, maximum)
+        } else {
+            maximum
+        };
         // Hosts count from the left edge of the content. The engine keeps the distance from the
         // start, which is the right edge where the content continues to the left.
         let left = horizontal && style.scrolls_left();
@@ -914,7 +920,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_engine_development)]
         if let Some(dev) = self.inspect.dev.as_mut().filter(|d| d.authored) {
             // The action can resize the content before the next layout.
-            dev.drag_axes.insert(id, horizontal);
+            dev.drag_axes.insert(
+                id,
+                crate::development::authored_scroll::Drag::new(
+                    horizontal,
+                    port.maximum,
+                    offset,
+                    maximum,
+                ),
+            );
         }
         self.view.numbers.remember_offsets(id, offset, reported);
         if previous != offset {
