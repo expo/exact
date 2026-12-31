@@ -287,7 +287,7 @@ component App:
 ${each(i => `  state n${i} = ${i}`)}
 ${record ? `  state detail = -1
   action hear(e: MouseEvent):
-    detail = ${record === 'pointer' ? 'e.pointerType == "touch" ? 1 : 0' : nested ? 'round(e.offsetX)' : 'e.detail + (e.offsetX > 0 && e.offsetY > 0 ? 0 : 100)'}` : '  action hear:'}
+    detail = ${record === 'pointer' ? 'e.pointerType == "touch" ? 1 : 0' : nested ? 'round(e.offsetX)' : 'e.detail + (e.isTrusted && e.offsetX > 0 && e.offsetY > 0 ? 0 : 100)'}` : '  action hear:'}
     heard = heard + 1
   action follow(url: string):
     nav = go(nav, url)

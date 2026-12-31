@@ -952,7 +952,7 @@ fn movement_starts_again_on_entry_and_a_new_press() {
         r#"component App:
   state log = ""
   action hear(e: PointerEvent):
-    log = `${log}${e.target}:${e.movementX},${e.movementY};`
+    log = `${log}${e.target}:${e.movementX},${e.movementY}:${e.getModifierState("ScrollLock")};`
   view:
     column:
       box id="a" width=100 height=40 pointermove=hear pointercancel=hear
@@ -961,6 +961,10 @@ fn movement_starts_again_on_entry_and_a_new_press() {
 "#,
     );
     let over = |x, y| MouseMove(x, y, NONE, Button::Up);
+    let scroll = Held {
+        locks: exact_core_plan::POINTER_SCROLL_LOCK,
+        ..NONE
+    };
     send(
         &mut display,
         [
@@ -970,13 +974,13 @@ fn movement_starts_again_on_entry_and_a_new_press() {
             Leave,
             over(12, 52),
             MouseDown(20, 20, NONE),
-            drag(27, 17, NONE),
+            drag(27, 17, scroll),
             Cancel,
         ],
     );
     assert_eq!(
         display.host.text("log").unwrap(),
-        "a:0,0;a:4,-5;b:0,0;b:0,0;a:7,-3;a:0,0;"
+        "a:0,0:false;a:4,-5:false;b:0,0:false;b:0,0:false;a:7,-3:true;a:0,0:true;"
     );
 }
 

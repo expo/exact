@@ -1153,6 +1153,7 @@ test('a key, a press and a pointer say what they were meant for and what sent th
     });
     await seen('press [] false');
   }, undefined, [
+    [',(e._source??e).isTrusted', ',true'],
     ['!!e.isPrimary', 'true'],
     ['if(every&&!e.isPrimary', 'if(false'],
     ["pointerType??(e.detail?'mouse':'')", "pointerType||'mouse'"],
