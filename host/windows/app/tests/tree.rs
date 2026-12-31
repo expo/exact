@@ -960,6 +960,7 @@ fn a_combobox_gives_the_focus_to_its_active_option() {
         ask(&mut display, Action::Unfold(true)),
         is("Apple", &["Apple"])
     );
+    assert_eq!(ask(&mut display, Action::Unfold(false)), is("Fruit", &[]));
 }
 
 /// A field that stays as it is can control another list.

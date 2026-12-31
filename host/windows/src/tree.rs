@@ -154,6 +154,11 @@ impl Tree {
         self.keeper == Some(id)
     }
 
+    /// Whether the element with the focus names another as the active one.
+    pub fn has_keeper(&self) -> bool {
+        self.keeper.is_some()
+    }
+
     /// The elements that this one controls.
     pub fn controls(&self, id: Id) -> impl Iterator<Item = &Element> {
         let named = self.at(id).and_then(|e| self.controls.get(&e.id.node));

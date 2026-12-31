@@ -31,6 +31,16 @@ pub(crate) fn changed(window: usize) {
     unsafe { PostMessageW(window as _, UPDATED, 0, 0) };
 }
 
+/// The editor of a field has the keyboard now, which Windows reports as the focus of the field.
+/// When the field names an active option, tell of the option again after that report.
+#[cfg(feature = "forms")]
+pub(super) fn entered(port: &Port) {
+    let root = port.tree.as_ref().and_then(Provider::root);
+    if root.is_some_and(|root| root.watch.tree().has_keeper()) {
+        unsafe { PostMessageW(port.hwnd, UPDATED, 1, 0) };
+    }
+}
+
 /// The tree is built only while a client reads or listens.
 pub(super) struct Provider {
     /// UI Automation holds the root while a client has an element of it.
@@ -91,7 +101,7 @@ pub(super) fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<is
             if let Some(root) = provider.root() {
                 root.editor.replace(editor(port));
                 let listening = unsafe { UiaClientsAreListening() }.as_bool();
-                raise(&root, message == WM_SETFOCUS, listening);
+                raise(&root, message == WM_SETFOCUS || w == 1, listening);
                 provider.heard.replace(listening.then_some(root));
             }
             (message == UPDATED).then_some(0)

@@ -118,7 +118,8 @@ fn number_from_row(
     }
 }
 
-/// The elements in a dialog in reading order, those with `autofocus` before the others.
+/// The elements in a dialog in reading order, those with `autofocus` before the others. One with
+/// `tabindex=-1` counts only with `autofocus`, as in a browser.
 pub(super) fn stops(host: &Surface<'_>, dialog: Target) -> Vec<Target> {
     let (scene, companion) = (host.view.snapshot, host.view.companion);
     let mut inside = Vec::new();
@@ -131,10 +132,16 @@ pub(super) fn stops(host: &Surface<'_>, dialog: Target) -> Vec<Target> {
         });
         next.extend(item.children.iter().rev());
     }
-    inside.sort_by_key(|t| {
+    let asks = |t: &Target| {
         let asks = companion.node(t.node).and_then(|m| m.preferences.as_ref());
-        !asks.is_some_and(|p| p.autofocus)
-    });
+        asks.is_some_and(|p| p.autofocus)
+    };
+    let passed = |t: &Target| {
+        let meta = companion.node(t.node);
+        meta.is_some_and(|m| m.negative_tab_index())
+    };
+    inside.retain(|t| asks(t) || !passed(t));
+    inside.sort_by_key(|t| !asks(t));
     inside
 }
 

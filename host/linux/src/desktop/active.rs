@@ -177,10 +177,12 @@ impl Held {
         let same = |old: &Named, new: &Named| {
             old.target == new.target && old.widget.upgrade() == new.widget.upgrade()
         };
+        // A field that gets or loses the focus tells of its option then.
+        let focused = keeper.has_focus();
         let mut held = self.option.borrow_mut();
         let old = match (held.take(), &next) {
             (Some(old), Some(new)) if same(&old, new) => {
-                if old.name != new.name {
+                if focused && old.name != new.name {
                     new.tell(&keeper);
                 }
                 *held = next;
@@ -194,7 +196,9 @@ impl Held {
         let spoken = native::spoken(&widget);
         if let Some(old) = old.and_then(|old| old.widget.upgrade()) {
             mark(&old, None);
-            focus_changed(&old);
+            if focused {
+                focus_changed(&old);
+            }
         }
         match &next {
             Some(new) => {
@@ -203,11 +207,13 @@ impl Held {
                     let option = native::spoken(&option);
                     spoken.update_relation(&[Relation::ActiveDescendant(option.upcast_ref())]);
                 }
-                new.tell(&keeper);
+                if focused {
+                    new.tell(&keeper);
+                }
             }
             None => {
                 spoken.reset_relation(AccessibleRelation::ActiveDescendant);
-                if keeper.has_focus() {
+                if focused {
                     focus_changed(&spoken);
                 }
             }
