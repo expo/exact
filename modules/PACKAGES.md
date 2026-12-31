@@ -595,6 +595,10 @@ scope a standard package grant to an origin.
 
 ### `@exact/vision`
 
+For live avatar animation on iOS, macOS or Android, install
+[`face-tracking`](AUTHORING.md#install-a-device-module). It delivers expression
+weights and head and eye rotations directly to a native renderer.
+
 Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
 five calls. The web supports `cropImage` and `resizeImage`. Android supports
 those two and `detectFaces`. Only `detectFaces` bundles the offline ML Kit detector.

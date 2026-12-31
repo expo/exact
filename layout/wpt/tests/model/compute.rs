@@ -314,8 +314,12 @@ pub(super) fn compute(
             Display::Block | Display::FlowRoot | Display::InlineBlock
         );
         let in_flow_flex_item = flex_parent && !positioned && display != Display::None;
-        let size_containment =
-            containment::resolve(&rules, display, in_flow_flex_item, intrinsic_box)?;
+        let column_part = columns::part(parent, &rules)?;
+        let size_containment = if column_part.is_some() {
+            (get("contain") == Some("size")).then(SizeContainment::default)
+        } else {
+            containment::resolve(&rules, display, in_flow_flex_item, intrinsic_box)?
+        };
         let flex_column = matches!(get("flex-direction"), Some("column" | "column-reverse"));
         for (name, value) in &rules {
             if name == "anchor-name" || value.starts_with("anchor-size(") {
@@ -693,6 +697,7 @@ pub(super) fn compute(
             hypothetical_inline: hypothetical_inline.is_some(),
             margin_trim,
             size_containment,
+            column_part,
             flex_item_keywords,
             basis_keyword,
             size_keywords,

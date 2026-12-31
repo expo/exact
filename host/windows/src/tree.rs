@@ -44,6 +44,8 @@ pub enum Kind {
     /// A checkbox or a switch.
     Toggle,
     Slider,
+    /// A spinbutton that the app draws itself.
+    Spin,
     /// A select.
     Choice,
     Image,
@@ -72,13 +74,14 @@ pub struct Element {
     pub id: Id,
     pub kind: Kind,
     pub name: String,
-    /// A field's text or a select's option. A password has none.
+    /// A field's text, a select's option or the words for a spinbutton's number. A password has none.
     pub value: Option<String>,
     /// A file button’s selection or a colour, and the text that `aria-describedby` names.
     pub description: String,
     /// The keys that press it, as `aria-keyshortcuts` spells them.
     pub keys: Option<String>,
-    /// Value, minimum, maximum and two steps. Progress has no steps.
+    /// Value, minimum, maximum and two steps. Progress has no steps. A spinbutton can have infinite
+    /// limits.
     pub range: Option<[f64; 5]>,
     /// Horizontal and vertical scroll percentages and visible shares.
     pub scroll: Option<[Scroll; 2]>,
@@ -187,6 +190,7 @@ pub enum Action {
     Show,
     Write(String),
     Slide(f64),
+    Spin(f64),
     Scroll([Option<Movement>; 2]),
     #[cfg(feature = "toggles")]
     Choose(Choice),
@@ -323,6 +327,7 @@ impl Viewport {
                     }
                 }
             }
+            Action::Spin(value) => host.spin(node, value)?,
             Action::Focus => {
                 host.set_focus(Some(node));
                 host.show_node(node);
@@ -468,7 +473,10 @@ fn build<C: Sources>(
                     id = *top;
                 }
             }
+            let facts = companion.node(node);
+            let spin = facts.and_then(|m| m.widget.as_ref()?.spin.as_ref());
             let value = match kind {
+                Kind::Spin => spin.map(|s| s.words()),
                 Kind::Field { secure: false } => Some(written(node).unwrap_or_default()),
                 #[cfg(feature = "toggles")]
                 Kind::Choice => host
@@ -481,6 +489,14 @@ fn build<C: Sources>(
                 (Kind::Slider, _) => host
                     .slider_value(node)
                     .map(|s| [s.value, s.min, s.max, s.small_change, s.large_change]),
+                // ARIA has no word for the step of a spinbutton, so this is HTML's for a number.
+                (Kind::Spin, _) => spin.and_then(|s| {
+                    let (min, max) = (
+                        s.min.unwrap_or(-f64::INFINITY),
+                        s.max.unwrap_or(f64::INFINITY),
+                    );
+                    Some([s.now?, min, max, 1., 1.])
+                }),
                 // The frame carries the filled fraction in millionths.
                 (Kind::Progress, Some(row)) if states & state::VALUED != 0 => {
                     Some([f64::from(row.value) / 10_000., 0., 100., 0., 0.])
@@ -495,7 +511,6 @@ fn build<C: Sources>(
             let flags = item.node.flags;
             let usable = host.usable(node);
             let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
-            let facts = host.companion().nodes.get(&node);
             let mut description = String::new();
             if cfg!(feature = "controls") && SceneKind::of(item.node.kind) == Some(SceneKind::File)
             {
@@ -628,6 +643,7 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         Role::Checkbox | Role::Switch => Kind::Toggle,
         Role::Radio => Kind::Radio,
         Role::Slider => Kind::Slider,
+        Role::Spinbutton => Kind::Spin,
         Role::Button | Role::Menuitem => Kind::Button,
         Role::Image | Role::GraphicsDocument | Role::GraphicsSymbol => Kind::Image,
         Role::Progressbar | Role::Meter => Kind::Progress,

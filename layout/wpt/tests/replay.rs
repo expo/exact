@@ -267,6 +267,9 @@ mod seeds {
         );
         let empty_grid = scripted(crate::findings::grid_position::EMPTY);
         let lists = scripted(crate::findings::containment::LISTS);
+        let padded_columns = simple("", crate::findings::containment::BALANCED);
+        let single_block = simple("", crate::findings::containment::SINGLE);
+        let forced_columns = simple("", crate::findings::containment::FORCED);
         let copies = scripted(crate::findings::containment_copies::COPIES);
         let graphic = simple(
             "",
@@ -548,6 +551,25 @@ mod seeds {
                 ..same("stale-select-rows", lists, "reading-differs")
             },
             same("empty-columns", simple("", crate::findings::containment::COLUMNS), "pass"),
+            same("balanced-columns", padded_columns.clone(), "pass"),
+            Seed {
+                edit: Some(("padding-top:9px;", "padding-top:0px;")),
+                ..same("detached-column-padding", padded_columns, "reading-differs")
+            },
+            same("forced-columns", forced_columns.clone(), "pass"),
+            Seed {
+                edit: Some(("column-width:auto;", "column-width:78px;")),
+                ..same("stale-column-width", forced_columns.clone(), "reading-differs")
+            },
+            Seed {
+                edit: Some(("break-after:column;height:6px;", "break-after:auto;height:6px;")),
+                ..same("unforced-column", forced_columns, "reading-differs")
+            },
+            same("single-column-block", single_block.clone(), "pass"),
+            Seed {
+                edit: Some(("contain:size;", "contain:none;")),
+                ..same("breakable-column", single_block, "reading-differs")
+            },
             Seed {
                 edit: Some(("column-count:3;", "column-count:2;")),
                 ..same(
