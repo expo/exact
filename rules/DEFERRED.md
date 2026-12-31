@@ -260,8 +260,8 @@ than the beta still needs that reason answered.
   pending owner ratification, for the session client port. It covers one
   actor in ordinary standalone iOS and macOS development apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
-  `exact test` runs it. The owner also released the Android session worker
-  for development. APK builds still refuse `dataActor`.
+  `exact test` runs it. The owner also released it in Android development
+  APKs, with secrets in the Keystore store. Release APKs refuse it by name.
   In single-window iOS and macOS account development apps, the owner
   released shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
@@ -272,8 +272,9 @@ than the beta still needs that reason answered.
   navigation on every account change. Changing only the user in state
   or following a guard redirect to login leaves the client intact.
   Neither `exact check` nor `exact build` can detect a missing reset.
-  Release for iOS and macOS stays closed until the owner decides whether this
-  contract protects users and the client passes qualification on a physical iPhone.
+  Release for Android, iOS and macOS stays closed until the owner decides whether
+  this contract protects users and the client passes qualification on a physical
+  phone of that system.
   The owner waiver of 2026-12-23 covers eight asynchronous requests at
   a time under the actor’s `net.fetch` grants. In standalone Apple development
   apps the owner also released incremental response reads for chat replies.
@@ -286,11 +287,11 @@ than the beta still needs that reason answered.
   builds, with the same limits. The owner waiver of 2026-12-23 releases it on
   Linux too, in development and release builds, with secrets in the desktop
   keyring. The owner also released computed package
-  keys in confined actors on iOS, macOS and Linux and in `exact test` under the
-  waiver of 2026-12-23 (LLP 1192.001 D2). Android remains closed.
+  keys in confined actors on iOS, macOS, Linux and Android and in `exact test` under
+  the waiver of 2026-12-23 (LLP 1192.001 D2).
   Under that waiver the owner also released streaming source results.
-  Actor resources can return async iterators on the web, on Linux, in standalone iOS
-  and macOS development apps and in `exact test` (LLP 1209.001 D1).
+  Actor resources can return async iterators on the web, on Linux, in Android
+  development apps, in standalone iOS and macOS development apps and in `exact test` (LLP 1209.001 D1).
   Other new globals, durable state and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,

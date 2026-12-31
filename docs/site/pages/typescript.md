@@ -169,7 +169,7 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Use [`exact:fetch`](#read-a-reply-as-it-arrives) to read an HTTP response in parts.
 
-The web, Linux, iOS and macOS support this declaration. **On iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). For Linux, [install one more presenter](#keep-a-client-on-linux), then run `exact dev linux`, or `exact build linux --release` for a package. With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
+The web, Linux, Android, iOS and macOS support this declaration. **On Android, iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). For Linux, [install one more presenter](#keep-a-client-on-linux), then run `exact dev linux`, or `exact build linux --release` for a package. For Android, run `exact dev android` or `exact build android` from a clone of the Exact repository, and read [how the client lives there](#keep-a-client-on-android). With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
 Add this field to `app.json` to keep one TypeScript client in memory between calls. List every Contract app source that uses the client. The list takes 1 to 32 distinct names. Export each one from `app.ts`.
 
@@ -344,7 +344,7 @@ In the root component, read the list while the account is signed in.
 resource list = messages("general") when account.state == "signed-in" as shape string[] else empty()
 ```
 
-**Without a host login, reset navigation on sign-out and every account switch.** Run `nav = reset(nav, path("home"))` with your own route name. Changing only the user ID in state leaves the previous user’s client in memory. A guard can redirect to the login page without resetting navigation. Neither `exact check` nor `exact build` can detect an account change without a reset. For that reason, iOS and macOS release builds stay closed until the owner decides whether this contract protects users.
+**Without a host login, reset navigation on sign-out and every account switch.** Run `nav = reset(nav, path("home"))` with your own route name. Changing only the user ID in state leaves the previous user’s client in memory. A guard can redirect to the login page without resetting navigation. Neither `exact check` nor `exact build` can detect an account change without a reset. For that reason, Android, iOS and macOS release builds stay closed until the owner decides whether this contract protects users.
 
 Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
 
@@ -356,7 +356,7 @@ A single answer that has arrived, and the last value of an iterator that has fin
 
 In a standalone iOS or macOS window, use [`restartSession(path("login"))`](platforms/macos.md#check-the-window-lifetimes) after revoking the account to discard pending replies and replace the Swift providers. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
 
-Run `exact check linux`, `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, Canvas products, Android, Windows and `render=build` refuse this declaration.
+Run `exact check linux`, `exact check android`, `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, installed Android hosts, Canvas products, Windows and `render=build` refuse this declaration.
 
 ### Keep a client on Linux
 
@@ -451,6 +451,22 @@ After a restart, the app reads the token from the keyring and connects again. Th
 - The release package names `libsecret-1-0` as a dependency. On a desktop without a running keyring, `read`, `write` and `remove` fail with the code `SecretUnavailable`. The rest of the client works.
 - `exact check linux` refuses `dataActor` in an app with a collection, compiled code (`app.rs` or `app.c`), `rust.module`, a document store, an operation of a package such as `local/<slug>` or `@exact/local-network`, reminders, live activities, drag and drop, `host.linux.updates`, `host.linux.drawing` or the uniform renderer. The message names the one to remove.
 
+### Keep a client on Android
+
+The [app for Linux](#keep-a-client-on-linux) runs unchanged in a development APK. Connect a device or start an emulator, and run `exact dev android` in the app's folder. The token stays in the app's private files under a key of the Android Keystore, so after a restart the app connects again without a new sign-in.
+
+To use a server on your computer, grant its loopback address, as in `net.fetch http://127.0.0.1:8787` and `net.websocket ws://127.0.0.1:8787`, and forward the port to the device:
+
+```sh
+adb reverse tcp:8787 tcp:8787
+```
+
+- Rotating the device, going to another app and coming back keep the client and its open sockets. The system can end the process in the background. The next launch then starts a new client.
+- Android can cut the network of an app in the background, for example in [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby). The host sends a ping on a socket after 60 seconds of silence. Without a sign of life in the next 60 seconds, the socket fires `error` and `close` with code 1006. Connect again in `onclose`, as the example does.
+- Each `new WebSocket` follows the [address rules of requests](#what-a-function-can-use), with `net.websocket` grants. It dials an address that passed the check, and uses no proxy.
+- A source that `dataActor` names cannot call an operation of an app-owned `local/<slug>` module. The call fails and names the operation. Call it from Contract or from a function that `dataActor` does not name.
+- `exact check android` refuses `dataActor` with `--release` and beside `auth`, a collection, compiled code such as `app.rs`, or `rust.module`. The message names the one to remove.
+
 ### Keep a client on the web
 
 A page starts the client at the first call to a source that `dataActor` names. Push and back keep it. A reset, a reload and leaving the page end it. Tabs do not share a client. A guarded reset ends the client in every tab.
@@ -466,7 +482,7 @@ In the browser, `app.ts` cannot import npm packages or send HTTP requests unless
 
 Those instances also run the top level of `app.ts`, but they have no timers and no `WebSocket`: `new WebSocket` or `setTimeout` at the top level makes their functions fail with a `ReferenceError`. If `app.ts` has such functions, open the connection in the first call of a source that `dataActor` names.
 
-On the web, on Linux, in standalone iOS and macOS development apps and in `exact test`, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation or page of results takes one answer.
+On the web, on Linux, in Android development apps, in standalone iOS and macOS development apps and in `exact test`, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation or page of results takes one answer.
 
 A resource in a [route's screen](#follow-a-list-in-each-screen) has an iterator for each open screen. A resource with `for` has one for each item. When a screen or an item goes away, Exact calls `return()` on its iterator alone.
 
@@ -990,7 +1006,7 @@ Any script on the page can read the refresh token in `localStorage`. An app that
 
 ### Read a reply as it arrives
 
-On Linux and in a standalone iOS or macOS development app, a source that `dataActor` names can import `fetch` from `exact:fetch`. Its promise settles when the headers of the final response arrive, and the source then reads the body in parts. Use it for a chat reply that a server sends word by word.
+On Linux, in an Android development app and in a standalone iOS or macOS development app, a source that `dataActor` names can import `fetch` from `exact:fetch`. Its promise settles when the headers of the final response arrive, and the source then reads the body in parts. Use it for a chat reply that a server sends word by word.
 
 Name `answer` in `dataActor.sources`. This source sends the question once and returns the text so far after each read. Each conversation has its own reader.
 
@@ -1175,7 +1191,7 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 - Without `app-sources`, the web refuses packages from `node_modules`, default exports, re-exports and `import()`. Native builds can bundle pure packages from `node_modules` and accept default exports and re-exports inside imported files.
 - If a package's default entry point cannot be bundled for iOS, macOS, Android, `exact open`, `exact test` or `exact verify`, for example because it imports `node:path`, the build tries again with the `browser` condition in the `exports` of every package. If that fails too, the error describes the default entry point. A package that bundles but uses a refused global, such as `window`, gets no second try.
 - With [`app-sources`](#keep-a-client-on-the-web), the web build bundles packages for the browser, with or without `dataActor`. It uses the `browser` condition and accepts a package that writes a key it computes, as `table[key] = value` does. `exact test web` runs this build.
-- A package in a Linux app or a standalone iOS or macOS development app with `dataActor` can read and write computed keys, such as `table[key] = value`. This also works in `exact test`. The rules for the app's own files stay the same.
+- A package in a Linux app, an Android development app or a standalone iOS or macOS development app with `dataActor` can read and write computed keys, such as `table[key] = value`. This also works in `exact test`. The rules for the app's own files stay the same.
 - Linux and Windows builds never try the `browser` condition. Windows builds, and Linux builds without `dataActor`, refuse a package that writes a key it computes, as Zod 4 does. Such a package can run in `exact test` and still fail there.
 - A file that `app.ts` imports only for its types, with `import type`, is checked but not published.
 - Without `app-sources`, each file can be at most 256 KiB on the web.
@@ -1210,7 +1226,7 @@ export async function addKey(key: string): Promise<number> {
 - To let one prompt serve the reads of a list that refreshes, end the line with `hold=` and a time of at most 5 minutes, after `apple.accessible=whenUnlockedThisDeviceOnly` or `apple.accessible=whenPasscodeSetThisDeviceOnly`, as in `secret.keep totp.entries user-presence apple.accessible=whenUnlockedThisDeviceOnly hold=5m`. Call `authenticate` with `secret` and `hold="foreground"`. Each `read` then uses the unlock until the time passes, the screen goes to the background or the device locks. A `write` or `remove` still needs its own prompt. Adding a hold or making it longer needs approval in an update.
 - iOS refuses `optional`, `apple.orWatch` and `apple.orCompanion`. macOS and Android builds refuse every presence policy. Under `exact test`, a call on a protected name fails with `PresenceRequired` before the store is read.
 - An answer, a console line or an error that holds a string the call read or wrote fails instead, and the failure names the secret but not the value. In development the failure also says where the string lies in the value, as `[0].key`, with `*` for an object key of 8 or more characters. The console lines of a call that fails are dropped. The check looks for the last eight values of each name, and a session actor remembers them in later calls. An error that belongs to no call is checked too. The console lines of a session actor are not checked, because no host shows them.
-- A [session actor](#share-typescript-state-across-calls) can keep a secret on Linux, in a standalone iOS or macOS development app without a collection, and in `exact test`. Linux keeps it in the desktop keyring and refuses every presence policy. In an [account app](sign-in.md#keep-records-per-account), the host keeps the login and adds it to requests, and the build refuses the import beside `dataActor`. [Keep the Convex sign-in](#keep-the-convex-sign-in-on-linux-ios-and-macos) is a complete example.
+- A [session actor](#share-typescript-state-across-calls) can keep a secret on Linux, in an Android development app, in a standalone iOS or macOS development app without a collection, and in `exact test`. Linux keeps it in the desktop keyring and refuses every presence policy. In an [account app](sign-in.md#keep-records-per-account), the host keeps the login and adds it to requests, and the build refuses the import beside `dataActor`. [Keep the Convex sign-in](#keep-the-convex-sign-in-on-linux-ios-and-macos) is a complete example.
 
 Keep what the screen shows outside the secret. An authenticator app keeps issuer and account names in ordinary storage and only the keys in `totp.entries`, because an answer that held a name from the secret is refused.
 
@@ -1272,7 +1288,7 @@ On Windows, an `app.ts` that imports `exact:http` cannot also call a native modu
 | Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
 | Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
 
-The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. On Linux and in standalone iOS and macOS development builds, the sources that `dataActor` names can send one on any one-shot call. In an app without a collection, any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
+The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. On Linux, in Android development builds and in standalone iOS and macOS development builds, the sources that `dataActor` names can send one on any one-shot call. In an app without a collection, any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
 
 With `exact:http`, use `fetch(url, method?, body?)` to send text and read the response as text. To set headers, send bytes or read the status, pass an options object. An app with `dataActor` has only the options form of `exact:http`, and every function in its `app.ts` must `await` the result.
 
@@ -1416,7 +1432,7 @@ The native build admits one use of a forbidden global: a single property read di
 
 A package from `node_modules` gets one more allowance. Inside its functions the native build replaces each read it would refuse with a throw, so the package builds. It does the same for `typeof navigator.userAgent` anywhere in a package, including outside a function, where a package may keep it behind a test the build does not recognize, such as an `if` block. Code that reaches such a throw fails with a `ReferenceError` whose message names the global. If a line in `grants` would admit the call, as `clock` does for `Date.now()`, the message names that grant too. The build still refuses a read that is certain to run while the package loads, such as `(() => window.name)()` outside other functions, and gives its place in the package.
 
-A package can call `Math.random()` directly when `app.ts` declares `crypto.random`. With `dataActor`, this works on Linux, in standalone iOS and macOS development apps and in `exact test`. Without `dataActor`, it works in iOS, macOS and Android builds and in `exact open`, `exact test` and `exact verify`. Some packages, such as `bignumber.js`, make this call while they load, so they need the grant even if your code uses no random numbers. Windows builds, and Linux builds without `dataActor`, do not allow the call, and they refuse `bignumber.js`. With [`app-sources`](#keep-a-client-on-the-web), the web build lets a package make the call with or without the grant.
+A package can call `Math.random()` directly when `app.ts` declares `crypto.random`. With `dataActor`, this works on Linux, in Android development apps, in standalone iOS and macOS development apps and in `exact test`. Without `dataActor`, it works in iOS, macOS and Android builds and in `exact open`, `exact test` and `exact verify`. Some packages, such as `bignumber.js`, make this call while they load, so they need the grant even if your code uses no random numbers. Windows builds, and Linux builds without `dataActor`, do not allow the call, and they refuse `bignumber.js`. With [`app-sources`](#keep-a-client-on-the-web), the web build lets a package make the call with or without the grant.
 
 `app.ts` declares grants in one export, one grant on each line:
 

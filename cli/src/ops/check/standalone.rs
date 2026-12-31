@@ -240,8 +240,15 @@ pub(super) fn check_standalone(
             return Err(format!("The watch app `{watch}` needs its own provisioning profile, and local signing covers only iOS bundles. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
         }
     }
-    if host != "linux" {
-        manifest.admit_data_actor(standalone, !release && direct)?;
+    match host {
+        "linux" => {}
+        "android" => {
+            let packed =
+                arg("host-pack").is_some() || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
+            manifest.admit_data_actor(!packed, !release)?;
+            exact_android_tool::data_actor::sources(root, !release)?;
+        }
+        _ => manifest.admit_data_actor(standalone, !release && direct)?,
     }
     manifest
         .admit_frame_health_host(host == "ios" && direct_source_ios)

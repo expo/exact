@@ -101,10 +101,27 @@ impl JsHttpTransport for NoRequests {
     }
 }
 
-struct Sender<T: Send + Sync + 'static> {
+pub(crate) struct Sender<T: Send + Sync + 'static> {
     calls: Weak<HttpCalls<T>>,
     client: HttpClient,
     next: Arc<AtomicU64>,
+}
+
+#[cfg(feature = "data-actor")]
+impl<T: Send + Sync + 'static> Sender<T> {
+    /// `next` numbers the requests of the client.
+    pub(crate) fn new(
+        calls: Weak<HttpCalls<T>>,
+        client: &HttpClient,
+        next: &Arc<AtomicU64>,
+    ) -> Self {
+        let (client, next) = (client.clone(), next.clone());
+        Self {
+            calls,
+            client,
+            next,
+        }
+    }
 }
 
 /// Dropping it closes the request, also while the worker waits for the server.

@@ -8,6 +8,9 @@ use super::{
     FN_CALL_VOID_METHOD_A, FN_GET_JAVA_VM, FN_GET_METHOD_ID, FN_GET_OBJECT_CLASS,
     FN_NEW_DIRECT_BYTE_BUFFER, JNI_OK,
 };
+#[cfg(feature = "data-actor")]
+use crate::data_actor::ActorRoute;
+#[cfg(exact_app_library)]
 use crate::Session;
 use exact_service_sockets::{
     AsyncWebSocketClient, OnWsEvent, SocketOpenRequest, WsErrorKind, WsEvent, WsFailure, WsFrame,
@@ -30,7 +33,9 @@ const WS_BINARY: i32 = 2;
 const WS_PING: i32 = 3;
 const WS_PONG: i32 = 4;
 
-struct WsPoolState {
+pub(super) struct WsPoolState {
+    #[cfg(feature = "data-actor")]
+    pub(super) route: Option<ActorRoute>,
     sockets: Mutex<BTreeMap<u64, OnWsEvent>>,
 }
 
@@ -102,11 +107,16 @@ unsafe fn call_close_on_local(env: JNIEnv, obj: JObject, close_method: Option<JM
 }
 
 impl JniSocketsFactory {
-    fn open_client(&self) -> Result<Arc<dyn AsyncWebSocketClient>, String> {
+    fn open_client(
+        &self,
+        #[cfg(feature = "data-actor")] route: Option<ActorRoute>,
+    ) -> Result<Arc<dyn AsyncWebSocketClient>, String> {
         let guard = unsafe { ScopedEnv::attach(self.vm) }
             .ok_or("could not attach JVM thread for WebSocket pool")?;
         let env = guard.raw();
         let state = Arc::new(WsPoolState {
+            #[cfg(feature = "data-actor")]
+            route,
             sockets: Mutex::default(),
         });
         let ctx_ptr = Arc::into_raw(state.clone());
@@ -486,17 +496,20 @@ impl Drop for JniSocketsClient {
     }
 }
 
-session_jni!(Java_exact_android_LibrarySocketsNative_install(
-    env, session: &mut Session, factory: JObject,
-) -> (), fallback(()) {
+/// The factory of an opened library or of `dataActor`. Throws when `factory` is not one.
+unsafe fn socket_factory(env: JNIEnv, factory: JObject) -> Option<JniSocketsFactory> {
+    let refused = |why: &str| {
+        throw_refusal(env, why);
+        None
+    };
     if factory.is_null() {
-        return throw_refusal(env, "provide an Android LibrarySocketsFactory");
+        return refused("provide an Android LibrarySocketsFactory");
     }
     let mut vm: JavaVM = ptr::null();
     let get_vm: extern "C" fn(JNIEnv, *mut JavaVM) -> JInt =
         std::mem::transmute(env_fn(env, FN_GET_JAVA_VM));
     if get_vm(env, &mut vm) != JNI_OK || vm.is_null() {
-        return throw_refusal(env, "could not read JavaVM for LibrarySocketsFactory");
+        return refused("could not read JavaVM for LibrarySocketsFactory");
     }
     let Some(open_method) = get_method(
         env,
@@ -504,7 +517,7 @@ session_jni!(Java_exact_android_LibrarySocketsNative_install(
         b"open\0",
         b"(J)Lexact/android/LibrarySocketsPool;\0",
     ) else {
-        return throw_refusal(env, "LibrarySocketsFactory is missing open(long)");
+        return refused("LibrarySocketsFactory is missing open(long)");
     };
     let factory_ref = new_global_ref(env, factory);
     if factory_ref.is_null() || exception_pending(env) {
@@ -514,15 +527,36 @@ session_jni!(Java_exact_android_LibrarySocketsNative_install(
         if !factory_ref.is_null() {
             delete_global_ref(env, factory_ref);
         }
-        return throw_refusal(env, "could not retain LibrarySocketsFactory");
+        return refused("could not retain LibrarySocketsFactory");
     }
-    let factory = Arc::new(JniSocketsFactory {
+    Some(JniSocketsFactory {
         vm,
         factory_ref,
         open_method,
-    });
-    session.install_library_sockets(Arc::new(move || factory.open_client()));
+    })
+}
+
+#[cfg(exact_app_library)]
+session_jni!(Java_exact_android_LibrarySocketsNative_install(
+    env, session: &mut Session, factory: JObject,
+) -> (), fallback(()) {
+    let Some(factory) = socket_factory(env, factory) else {
+        return;
+    };
+    session.install_library_sockets(Arc::new(move || {
+        factory.open_client(#[cfg(feature = "data-actor")] None)
+    }));
 });
+
+/// Opens a client whose pool asks [`WsPoolState::route`] for the addresses that it may dial.
+#[cfg(feature = "data-actor")]
+pub(super) unsafe fn routed_sockets(
+    env: JNIEnv,
+    factory: JObject,
+) -> Option<impl Fn(ActorRoute) -> Result<Arc<dyn AsyncWebSocketClient>, String> + Send + Sync> {
+    let factory = socket_factory(env, factory)?;
+    Some(move |route| factory.open_client(Some(route)))
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_LibrarySocketsNative_onEvent(

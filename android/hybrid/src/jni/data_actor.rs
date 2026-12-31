@@ -1,0 +1,87 @@
+//! The network of `dataActor` is Kotlin (LLP 1192 D1).
+use super::app_http::http_client;
+use super::app_library_sockets::{routed_sockets, WsPoolState};
+use super::raw::{new_byte_array, throw_refusal};
+use super::window::owner_wake;
+use super::{try_read_jstring, JBoolean, JByteArray, JClass, JLong, JNIEnv, JObject, JString};
+use crate::data_actor::ActorNetwork;
+use crate::Session;
+use std::net::{IpAddr, ToSocketAddrs};
+use std::ptr;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The sources that `app.json` lists, which `build.sh` gives to this build of the host.
+pub(super) fn sources() -> Option<Vec<String>> {
+    let names = option_env!("EXACT_DATA_ACTOR")?;
+    Some(names.split(',').map(str::to_owned).collect())
+}
+
+fn resolve(host: &str) -> Result<Vec<IpAddr>, String> {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let found = (host, 0).to_socket_addrs().map_err(|e| e.to_string())?;
+    Ok(found.map(|address| address.ip()).collect())
+}
+
+session_jni!(Java_exact_android_DataActorNative_install(
+    env, session: &mut Session, http: JObject, sockets: JObject, waker: JObject,
+) -> (), fallback(()) {
+    let (Some(http), Some(sockets)) = (http_client(env, http), routed_sockets(env, sockets)) else {
+        return;
+    };
+    let Some(wake) = owner_wake(env, waker) else {
+        return;
+    };
+    let network = ActorNetwork {
+        http,
+        resolve: Arc::new(resolve),
+        sockets: Arc::new(sockets),
+        silence: Duration::from_secs(60),
+    };
+    session.install_data_actor(network, wake);
+});
+
+session_jni!(Java_exact_android_DataActorNative_wake(
+    _env, session: &mut Session, now_ms: JLong,
+) -> JBoolean, fallback(0) {
+    u8::from(session.wake_data_actor(now_ms.max(0) as u64))
+});
+
+/// The addresses that a WebSocket to `url` may dial, each after its length. Throws the reason when
+/// there are none. The pool calls this on a thread of its own and holds `pool` meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_DataActorNative_addresses(
+    env: JNIEnv,
+    _class: JClass,
+    pool: JLong,
+    url: JString,
+) -> JByteArray {
+    let state = &*(pool as usize as *const WsPoolState);
+    let url = try_read_jstring(env, url).unwrap_or_default();
+    let found = match &state.route {
+        Some(route) => route(&url),
+        None => Err("This socket has no grants".into()),
+    };
+    match found {
+        Ok(addresses) => {
+            let mut bytes = Vec::new();
+            for address in addresses {
+                match address.ip() {
+                    IpAddr::V4(ip) => {
+                        bytes.push(4);
+                        bytes.extend(ip.octets());
+                    }
+                    IpAddr::V6(ip) => {
+                        bytes.push(16);
+                        bytes.extend(ip.octets());
+                    }
+                }
+            }
+            new_byte_array(env, &bytes)
+        }
+        Err(why) => {
+            throw_refusal(env, &why);
+            ptr::null_mut()
+        }
+    }
+}

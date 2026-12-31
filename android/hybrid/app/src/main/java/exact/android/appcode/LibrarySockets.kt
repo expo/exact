@@ -487,7 +487,7 @@ internal class NioLibrarySocketsPool(
                         }
                         commands.offer(Cmd.Resolved(cmd.id, listOf(resolvedProxy), resolvedProxy, 0, null))
                     } else {
-                        val all = InetAddress.getAllByName(host)
+                        val all = if (DATA_ACTOR) actorAddresses(poolCtx, cmd.url, ::acquireRef, ::releaseRef) else InetAddress.getAllByName(host)
                         val ordered = interleaveHappyEyeballs(all).map { InetSocketAddress(it, port) }
                         if (ordered.isEmpty()) {
                             commands.offer(

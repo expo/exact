@@ -289,6 +289,7 @@ for f in "$host_dir"/*.kt; do
         "$rust_queries:sources/RustSources.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_ibex_http:ibex/AppHttp.kt" \
+        "$has_data_actor:ibex/DataActor.kt" \
         "$has_event_streams:streams/EventStreams.kt" \
         "$has_collection:collection/Collection.kt" \
         "$has_frames:ExactFrameHostStub.kt" \

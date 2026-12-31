@@ -1,26 +1,53 @@
-//! One retained TypeScript module on the Android session worker (LLP 1192 D1).
+//! The app.ts module that `dataActor` keeps for a session (LLP 1192 D1). It runs on a worker of its
+//! own, which also carries its timers, requests and WebSockets. A reset gives the worker a new
+//! [`Scope`] and a new channel for its answers, so nothing of the old one can arrive.
+use crate::app_http::{HttpClient, OwnerWake};
 use crate::{core_engine::CoreEngine, Session};
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Verdict};
-use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
-use exact_js_ibex::{
-    actor::{ActorRead, ActorTicket},
-    IbexActorRuntime, IbexAppCarrier,
-};
-use sha2::{Digest, Sha256};
+use exact_js_ibex::actor::{http::FetchReply, ActorOperation, ActorRead, ActorTicket};
+use exact_js_ibex::IbexAppCarrier;
+use exact_service_http::HttpCalls;
+use exact_service_sockets::{AsyncWebSocketClient, WsEvent};
 use std::collections::BTreeMap;
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    mpsc, Arc,
-};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::time::Duration;
 
-type Wake = Arc<dyn Fn() + Send + Sync>;
+mod work;
+
+/// The addresses that a WebSocket to this URL may dial. The client dials these and does not look
+/// the name up again. A lookup can block.
+pub type ActorRoute = Arc<dyn Fn(&str) -> Result<Vec<SocketAddr>, String> + Send + Sync>;
+
+/// How the module reaches the network.
+pub struct ActorNetwork {
+    pub http: HttpClient,
+    /// The addresses of a host name.
+    pub resolve: Arc<dyn Fn(&str) -> Result<Vec<IpAddr>, String> + Send + Sync>,
+    /// Opens the client that carries the WebSockets, for the first of them.
+    pub sockets: Arc<MakeSockets>,
+    /// A connection that is silent for this long is asked for a sign of life, and has as long
+    /// again to give one.
+    pub silence: Duration,
+}
+
+type MakeSockets =
+    dyn Fn(ActorRoute) -> Result<Arc<dyn AsyncWebSocketClient>, String> + Send + Sync;
 
 enum Job {
-    Reset(u64, mpsc::Sender<Vec<Event>>),
+    /// Start over in this scope, and answer here.
+    Reset(Arc<Scope>, mpsc::Sender<Vec<Event>>),
     Call(Call<Capability>),
+    /// Ask an iterator for its next value, or end it.
     Pull(ActorTicket, bool),
+    Socket(u64, WsEvent),
+    Fetched(FetchReply),
+    /// A call that this host does not carry, and why.
+    Refused(ActorOperation, String),
+    /// Close the sockets and stop.
+    End,
 }
 
 enum Event {
@@ -34,23 +61,85 @@ struct Pending {
     sequence: u64,
 }
 
+/// What runs between two resets.
+#[derive(Default)]
+struct Scope {
+    over: AtomicBool,
+    requests: Mutex<Vec<Weak<HttpCalls<()>>>>,
+}
+
+impl Scope {
+    /// Cancel the requests, even while the worker is busy.
+    fn end(&self) {
+        let mut requests = self.requests.lock().unwrap();
+        self.over.store(true, Ordering::Release);
+        for request in requests.drain(..).filter_map(|r| r.upgrade()) {
+            request.retain(|_| false);
+        }
+    }
+
+    fn over(&self) -> bool {
+        self.over.load(Ordering::Acquire)
+    }
+
+    /// The owner of one more request, or nothing after the end.
+    fn request(&self) -> Option<Arc<HttpCalls<()>>> {
+        let mut requests = self.requests.lock().unwrap();
+        if self.over() {
+            return None;
+        }
+        let owner = Arc::new(HttpCalls::default());
+        owner.issue(0, ());
+        requests.retain(|request| request.strong_count() > 0);
+        requests.push(Arc::downgrade(&owner));
+        Some(owner)
+    }
+}
+
+/// The session's end of a worker. Dropping it ends the module.
 struct Worker {
     epoch: u64,
+    scope: Arc<Scope>,
     jobs: mpsc::Sender<Job>,
     events: mpsc::Receiver<Vec<Event>>,
     pending: BTreeMap<u64, Pending>,
-    current: Arc<AtomicU64>,
+    /// What the thread takes when it starts. A launch can call before the host has a network.
+    idle: Option<(mpsc::Receiver<Job>, mpsc::Sender<Vec<Event>>)>,
+}
+
+impl Worker {
+    fn new(epoch: u64) -> Self {
+        let (jobs, asked) = mpsc::channel();
+        let (answers, events) = mpsc::channel();
+        Self {
+            epoch,
+            scope: Arc::default(),
+            jobs,
+            events,
+            pending: BTreeMap::new(),
+            idle: Some((asked, answers)),
+        }
+    }
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.current.fetch_add(1, Ordering::Release);
+        self.scope.end();
+        let _ = self.jobs.send(Job::End);
     }
+}
+
+/// What every worker of the session shares.
+struct Host {
+    network: ActorNetwork,
+    wake: OwnerWake,
+    /// The worker posted something since the last wake.
+    posted: Arc<AtomicBool>,
 }
 
 pub(crate) struct Actor {
     sources: Vec<String>,
-    wake: Wake,
+    host: Option<Host>,
     worker: Option<Worker>,
 }
 
@@ -63,10 +152,10 @@ fn failed(message: &str) -> Reply {
 }
 
 impl Actor {
-    pub fn new((sources, wake): (Vec<String>, Wake)) -> Box<Self> {
+    pub fn new(sources: Vec<String>) -> Box<Self> {
         Box::new(Self {
             sources,
-            wake,
+            host: None,
             worker: None,
         })
     }
@@ -83,14 +172,9 @@ impl Actor {
     ) -> bool {
         let progressed = self.reconcile(engine);
         if self.worker.is_none() {
-            match Worker::open(engine.navigation_epoch(), app, self.wake.clone()) {
-                Ok(worker) => self.worker = Some(worker),
-                Err(error) => {
-                    engine.deliver(&call.capability, failed(&error.to_string()));
-                    return true;
-                }
-            }
+            self.worker = Some(Worker::new(engine.navigation_epoch()));
         }
+        self.start(app);
         let worker = self.worker.as_mut().unwrap();
         let cap = call.capability.clone();
         if worker.jobs.send(Job::Call(call)).is_err() {
@@ -107,6 +191,17 @@ impl Actor {
             },
         );
         progressed
+    }
+
+    /// Start the worker once a call waits and the host has a network.
+    fn start(&mut self, app: &IbexAppCarrier) {
+        let (Some(host), Some(worker)) = (&self.host, &mut self.worker) else {
+            return;
+        };
+        if let Some((asked, answers)) = worker.idle.take() {
+            // Without a thread the session finds the channel closed.
+            let _ = work::spawn(host, app, worker, asked, answers);
+        }
     }
 
     fn close(&mut self, engine: &mut CoreEngine) {
@@ -127,11 +222,16 @@ impl Actor {
             return false;
         };
         worker.epoch = engine.navigation_epoch();
-        worker.current.store(worker.epoch, Ordering::Release);
+        worker.scope.end();
+        worker.scope = Arc::default();
         let (tx, rx) = mpsc::channel();
         worker.events = rx;
         let pending = std::mem::take(&mut worker.pending);
-        if worker.jobs.send(Job::Reset(worker.epoch, tx)).is_err() {
+        if worker
+            .jobs
+            .send(Job::Reset(worker.scope.clone(), tx))
+            .is_err()
+        {
             self.worker = None;
         }
         for Pending { cap, .. } in pending.into_values() {
@@ -250,249 +350,31 @@ impl Actor {
 }
 
 impl Session {
-    /// Call on the session owner after the worker posts a wake.
-    pub fn wake_data_actor(&mut self, now_ms: u64) {
-        self.pump_loader(now_ms);
+    /// Give the module of `dataActor` its network. `wake` runs on its worker, and the host then
+    /// calls [`Session::wake_data_actor`] on the owner thread.
+    pub fn install_data_actor(&mut self, network: ActorNetwork, wake: OwnerWake) {
+        if let Some(actor) = &mut self.data_actor {
+            actor.host = Some(Host {
+                network,
+                wake,
+                posted: Arc::default(),
+            });
+            if let Some(app) = &self.ibex {
+                actor.start(app);
+            }
+        }
     }
-}
 
-fn retire(vm: &mut IbexActorRuntime) {
-    vm.retire();
-    vm.take_replies();
-    vm.take_reads();
-    vm.take_diagnostics();
-    vm.take_requests();
-    vm.take_sockets();
-}
-
-impl Worker {
-    fn open(epoch: u64, app: &IbexAppCarrier, wake: Wake) -> std::io::Result<Self> {
-        let (jobs, rx) = mpsc::channel();
-        let (tx, events) = mpsc::channel();
-        let plan = app.plan().clone();
-        let code = app.bytecode().to_vec();
-        let current = Arc::new(AtomicU64::new(epoch));
-        let active = current.clone();
-        std::thread::Builder::new()
-            .name("exact-data-actor".into())
-            .spawn(move || {
-                let digest = Sha256::digest(&code).into();
-                let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default())
-                    .map(IbexAppCarrier::with_local_arrays);
-                let vm = IbexActorRuntime::new(
-                    EngineConfig::default(),
-                    epoch,
-                    ExecutionMode::StatefulActor,
-                    [],
-                );
-                let (Ok(app), Ok(mut vm)) = (app, vm) else {
-                    drop(tx);
-                    wake();
-                    return;
-                };
-                let mut calls = BTreeMap::new();
-                let mut epoch = epoch;
-                let mut tx = tx;
-                loop {
-                    let job = match vm.next_timer_ms() {
-                        Some(ms) if active.load(Ordering::Acquire) == epoch => {
-                            match rx.recv_timeout(Duration::from_secs_f64(ms / 1000.)) {
-                                Ok(job) => Some(job),
-                                Err(mpsc::RecvTimeoutError::Timeout) => None,
-                                Err(_) => break,
-                            }
-                        }
-                        _ => match rx.recv() {
-                            Ok(job) => Some(job),
-                            Err(_) => break,
-                        },
-                    };
-                    let mut batch = Vec::new();
-                    match job {
-                        Some(Job::Reset(next, events)) => {
-                            retire(&mut vm);
-                            calls.clear();
-                            epoch = next;
-                            tx = events;
-                            continue;
-                        }
-                        _ if active.load(Ordering::Acquire) != epoch => continue,
-                        Some(Job::Call(call)) => {
-                            let info = call.capability.info();
-                            vm.bind(ActorIdentity {
-                                session: info.session,
-                                account_partition_epoch: epoch,
-                                bytecode_digest: digest,
-                                runtime_generation: info.generation,
-                            });
-                            match vm.start_local_call(
-                                &vm.instance(),
-                                &app,
-                                &call.source,
-                                &call.args,
-                            ) {
-                                Ok(ticket) => {
-                                    calls.insert(ticket.id, call.capability.ticket());
-                                }
-                                Err(e) => batch.push(Event::Answer(
-                                    call.capability.ticket(),
-                                    Reply::Called(Err(e.to_call_failure(&call.source))),
-                                )),
-                            }
-                        }
-                        Some(Job::Pull(ticket, cancel)) => {
-                            vm.resume_read(&ticket, cancel);
-                            if cancel {
-                                calls.remove(&ticket.id);
-                            }
-                        }
-                        None => {
-                            vm.run_timer();
-                        }
-                    }
-                    if !vm.take_requests().is_empty() || !vm.take_sockets().is_empty() {
-                        vm.retire();
-                    }
-                    for (_, fault) in vm.take_diagnostics() {
-                        eprintln!("dataActor: {fault}");
-                    }
-                    for (ticket, reply) in vm.take_replies() {
-                        if let Some(id) = calls.remove(&ticket.id) {
-                            batch.push(Event::Answer(id, reply));
-                        }
-                    }
-                    for (ticket, read) in vm.take_reads() {
-                        if let Some(&id) = calls.get(&ticket.id) {
-                            if matches!(read, ActorRead::End) {
-                                calls.remove(&ticket.id);
-                            }
-                            batch.push(Event::Read(id, ticket, read));
-                        }
-                    }
-                    if !batch.is_empty() && tx.send(batch).is_ok() {
-                        wake();
-                    }
-                }
-                vm.begin_shutdown();
-            })?;
-        Ok(Self {
-            epoch,
-            jobs,
-            events,
-            pending: BTreeMap::new(),
-            current,
-        })
+    /// Take what the worker posted. When this is true, the host takes the next revision.
+    pub fn wake_data_actor(&mut self, now_ms: u64) -> bool {
+        let host = self.data_actor.as_ref().and_then(|a| a.host.as_ref());
+        let posted = host.is_some_and(|host| host.posted.swap(false, Ordering::AcqRel));
+        if posted {
+            self.pump_loader(now_ms);
+        }
+        posted
     }
 }
 
 #[cfg(test)]
-#[test]
-fn rejected_value_cancels_once_and_reset_forgets_a_closed_worker() {
-    intercept(false);
-}
-
-#[cfg(test)]
-#[test]
-fn failed_pull_closes_the_worker() {
-    intercept(true);
-}
-
-#[cfg(test)]
-fn reader_fixture() -> (exact_plan::Plan, Vec<u8>) {
-    let plan = contract::compile(
-        r#"
-component App:
-  resource line = notes() as shape string else empty()
-  view:
-    text line
-"#,
-    )
-    .unwrap();
-    let code = exact_js_ibex_compile::compile_module(
-        "app.ts",
-        r#"
-export function notes() {
-  return {
-    next() { return {value: "row"}; },
-    return() { throw Error("cleanup"); }
-  };
-}
-"#,
-    )
-    .unwrap();
-    (plan, code.bytes)
-}
-
-#[cfg(test)]
-fn intercept(disconnect: bool) {
-    use exact_engine_api::{SafeAreaInsets, Viewport};
-    let (plan, code) = reader_fixture();
-    let mut session = Session::boot_with_inputs(
-        &plan.encode(),
-        1,
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 16.,
-        },
-        SafeAreaInsets::default(),
-        crate::FixedMeasure,
-        crate::BootInputs {
-            ibc: Some(code),
-            data_actor: Some((vec!["notes".into()], Arc::new(|| {}))),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let actor = session.data_actor.as_mut().unwrap();
-    let worker = actor.worker.as_mut().unwrap();
-    let mut batch = worker.events.recv_timeout(Duration::from_secs(10)).unwrap();
-    let Event::Read(id, ticket, ActorRead::Open) = batch.pop().unwrap() else {
-        panic!("expected an iterator");
-    };
-    // Intercept the pulls and supply a malformed sample after the open.
-    let (jobs, pulls) = mpsc::channel();
-    worker.jobs = jobs;
-    let (tx, events) = mpsc::channel();
-    worker.events = events;
-    tx.send(vec![Event::Read(id, ticket.clone(), ActorRead::Open)])
-        .unwrap();
-    if disconnect {
-        drop(pulls);
-        actor.drain(&mut session.engine);
-        assert!(actor.worker.is_none());
-        return;
-    }
-    actor.drain(&mut session.engine);
-    assert!(matches!(pulls.try_recv(), Ok(Job::Pull(_, false))));
-    tx.send(vec![Event::Read(id, ticket, ActorRead::Value(vec![]))])
-        .unwrap();
-    actor.drain(&mut session.engine);
-    assert!(matches!(pulls.try_recv(), Ok(Job::Pull(_, true))));
-    actor.drain(&mut session.engine);
-    assert!(pulls.try_recv().is_err());
-
-    drop(pulls);
-    actor.worker.as_mut().unwrap().epoch ^= 1;
-    assert!(actor.reset(&mut session.engine));
-    assert!(actor.worker.is_none());
-}
-
-#[cfg(test)]
-#[test]
-fn reset_drains_reader_cleanup_faults() {
-    let (plan, code) = reader_fixture();
-    let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default()).unwrap();
-    let mut vm =
-        IbexActorRuntime::new(EngineConfig::default(), 1, ExecutionMode::StatefulActor, [])
-            .unwrap();
-    let args = exact_plan::Value::list(vec![]).to_bytes();
-    vm.start_local_call(&vm.instance(), &app, "notes", &args)
-        .unwrap();
-    assert!(matches!(vm.take_reads().as_slice(), [(_, ActorRead::Open)]));
-    assert!(vm.take_diagnostics().is_empty());
-    retire(&mut vm);
-    assert!(vm.take_requests().is_empty());
-    assert!(vm.take_sockets().is_empty());
-    assert!(vm.take_diagnostics().is_empty());
-}
+mod tests;

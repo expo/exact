@@ -237,7 +237,17 @@ fn seeded_data_actor_admission() {
     manifest(json!({"scope":"session-reset","sources":["count","count"]}));
     refused(dir, "ios", "duplicate");
     manifest(actor.clone());
-    refused(dir, "android", "standalone");
+    for verb in ["check", "build"] {
+        let release = findings(dir, &[verb, "android", "--release"]);
+        let named =
+            |why: &String| why.contains("dataActor") && why.contains("Release builds for Android");
+        assert!(release.iter().any(named), "{verb}: {release:?}");
+    }
+    let android = findings(dir, &["check", "android"]);
+    assert!(
+        !android.iter().any(|s| s.contains("dataActor")),
+        "{android:?}"
+    );
     assert_eq!(findings(dir, &["check", "linux"]), [""; 0]);
     // Another system refuses a release build before it reads the app.
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {

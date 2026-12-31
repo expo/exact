@@ -1,0 +1,419 @@
+//! The worker of one session's `dataActor`.
+use super::{Event, Host, Job, Scope, Worker};
+use crate::app_http::{HttpClient, OwnerWake, Sender};
+use exact_core_engine::Capability;
+use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply};
+use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
+use exact_js_ibex::actor::sockets::{SocketEvent, SocketMessage, SocketRequest, MESSAGE_LIMIT};
+use exact_js_ibex::actor::{http::Fetch, ActorRead};
+use exact_js_ibex::{socket_grants, IbexActorRuntime, IbexAppCarrier};
+use exact_service_http::SocketGrants;
+use exact_service_sockets::{
+    AsyncWebSocketClient, SocketOpenRequest, WsEvent, WsFrame, WsMessageKind,
+};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Weak};
+use std::thread::Builder;
+use std::time::{Duration, Instant};
+
+/// How long the connections of a session that ends wait for their closing handshake.
+const GOODBYE: Duration = Duration::from_secs(1);
+
+struct Socket {
+    open: bool,
+    /// The last sign of life, or the ping that asked for one.
+    heard: Instant,
+    pinged: bool,
+}
+
+struct Work {
+    app: IbexAppCarrier,
+    vm: IbexActorRuntime,
+    digest: [u8; 32],
+    http: HttpClient,
+    /// The number of the next request.
+    next: Arc<AtomicU64>,
+    dial: Box<dyn Fn() -> Result<Arc<dyn AsyncWebSocketClient>, String> + Send>,
+    client: Option<Arc<dyn AsyncWebSocketClient>>,
+    silence: Duration,
+    wake: OwnerWake,
+    posted: Arc<AtomicBool>,
+    /// What happens outside the worker comes back to it here.
+    jobs: mpsc::Sender<Job>,
+    scope: Arc<Scope>,
+    answers: mpsc::Sender<Vec<Event>>,
+    /// The engine's ticket for each call of the module.
+    calls: BTreeMap<u64, u64>,
+    sockets: BTreeMap<u64, Socket>,
+}
+
+pub(super) fn spawn(
+    host: &Host,
+    app: &IbexAppCarrier,
+    worker: &Worker,
+    asked: mpsc::Receiver<Job>,
+    answers: mpsc::Sender<Vec<Event>>,
+) -> std::io::Result<()> {
+    let (plan, code) = (app.plan().clone(), app.bytecode().to_vec());
+    let (http, wake) = (host.network.http.clone(), host.wake.clone());
+    let (resolve, make) = (host.network.resolve.clone(), host.network.sockets.clone());
+    let (jobs, scope) = (worker.jobs.clone(), worker.scope.clone());
+    let (posted, silence) = (host.posted.clone(), host.network.silence);
+    let run = move || {
+        let next = Arc::new(AtomicU64::new(1));
+        let open = || -> Result<_, String> {
+            let digest = Sha256::digest(&code).into();
+            let grants = SocketGrants::parse(&socket_grants(&code).map_err(|e| e.to_string())?)?;
+            let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default())?;
+            // Each request gets an owner of its own when it leaves.
+            let sender = Sender::new(
+                Weak::<exact_service_http::HttpCalls<()>>::new(),
+                &http,
+                &next,
+            );
+            let app = app.with_http_transport(Arc::new(sender))?;
+            #[cfg(exact_app_secrets)]
+            let app = crate::kept_secrets::keep(app)?;
+            let (config, mode) = (EngineConfig::default(), ExecutionMode::StatefulActor);
+            let mut vm = IbexActorRuntime::new(config, 0, mode, []).map_err(|e| e.to_string())?;
+            vm.enable_http();
+            Ok((app.with_local_arrays(), vm, digest, Arc::new(grants)))
+        };
+        match open() {
+            Ok((app, vm, digest, grants)) => Work {
+                app,
+                vm,
+                digest,
+                http,
+                next,
+                dial: Box::new(move || {
+                    let (grants, resolve) = (grants.clone(), resolve.clone());
+                    make(Arc::new(move |url| grants.addresses(url, &*resolve)))
+                }),
+                client: None,
+                silence,
+                wake,
+                posted,
+                jobs,
+                scope,
+                answers,
+                calls: BTreeMap::new(),
+                sockets: BTreeMap::new(),
+            }
+            .run(&asked),
+            Err(error) => {
+                log(error);
+                // The session finds the channel closed.
+                drop(answers);
+                posted.store(true, Ordering::Release);
+                wake();
+            }
+        }
+    };
+    let thread = Builder::new().name("exact-data-actor".into()).spawn(run);
+    thread.map(drop)
+}
+
+fn log(what: impl std::fmt::Display) {
+    let line = format!("dataActor: {what}");
+    crate::log_warning(Some(line.replace('\0', "")));
+}
+
+impl Work {
+    fn run(mut self, asked: &mpsc::Receiver<Job>) {
+        loop {
+            let job = match self.wait() {
+                Some(wait) => match asked.recv_timeout(wait) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => None,
+                    // The worker holds a sender, so the channel stays open.
+                    job => job.ok(),
+                },
+                None => asked.recv().ok(),
+            };
+            let mut batch = Vec::new();
+            match job {
+                Some(Job::End) => break,
+                Some(Job::Reset(scope, answers)) => {
+                    self.vm.retire();
+                    self.calls.clear();
+                    self.leave();
+                    (self.scope, self.answers) = (scope, answers);
+                    // Whatever the old module asked for while it ended has no owner.
+                    while self.vm.take_fetch().is_some() {}
+                    self.vm.take_replies();
+                    self.vm.take_reads();
+                    self.vm.take_sockets();
+                }
+                // The session has reset, so this belongs to the old module.
+                _ if self.scope.over() => continue,
+                None => {
+                    self.vm.run_timer();
+                    self.watch();
+                }
+                Some(Job::Call(call)) => self.start(call, &mut batch),
+                Some(Job::Pull(ticket, cancel)) => {
+                    self.vm.resume_read(&ticket, cancel);
+                    if cancel {
+                        self.calls.remove(&ticket.id);
+                    }
+                }
+                Some(Job::Socket(id, event)) => self.hear(id, event),
+                Some(Job::Fetched(reply)) => self.vm.complete_fetch(reply),
+                Some(Job::Refused(operation, why)) => {
+                    let failure = CallFailure::new(CallFailureKind::Unavailable, why);
+                    self.vm.complete_reply(&operation, Err(failure));
+                }
+            }
+            self.settle(batch);
+        }
+        self.vm.begin_shutdown();
+        let mut left = self.leave();
+        let deadline = Instant::now() + GOODBYE;
+        while !left.is_empty() {
+            let wait = deadline.saturating_duration_since(Instant::now());
+            match asked.recv_timeout(wait) {
+                Ok(Job::Socket(id, WsEvent::Closed { .. } | WsEvent::Failed(_))) => {
+                    left.remove(&id);
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    }
+
+    /// How long until a timer of the module or a silent connection needs a turn.
+    fn wait(&self) -> Option<Duration> {
+        if self.scope.over() {
+            return None;
+        }
+        let timer = self.vm.next_timer_ms();
+        let timer = timer.map(|ms| Duration::from_secs_f64(ms / 1000.));
+        let heard = self.sockets.values().filter(|s| s.open).map(|s| s.heard);
+        let silent = heard
+            .min()
+            .map(|heard| self.silence.saturating_sub(heard.elapsed()));
+        timer.into_iter().chain(silent).min()
+    }
+
+    /// Ask each silent connection for a sign of life, and give up on one that gave none.
+    fn watch(&mut self) {
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let (silence, mut lost) = (self.silence, Vec::new());
+        for (&id, socket) in &mut self.sockets {
+            if !socket.open || socket.heard.elapsed() < silence {
+                continue;
+            }
+            if socket.pinged {
+                lost.push(id);
+                continue;
+            }
+            (socket.heard, socket.pinged) = (Instant::now(), true);
+            let (kind, payload) = (WsMessageKind::Ping, Vec::new());
+            client.send(id, 0, WsFrame { kind, payload });
+        }
+        for id in lost {
+            client.drop_socket(id);
+            self.fail(id, "The server does not answer");
+        }
+    }
+
+    fn fail(&mut self, id: u64, why: &str) {
+        self.sockets.remove(&id);
+        self.vm.hear_socket(id, SocketEvent::Failed(why.into()));
+    }
+
+    /// Close the connections of the module that ends. Nobody hears how they end.
+    fn leave(&mut self) -> BTreeMap<u64, Socket> {
+        let left = std::mem::take(&mut self.sockets);
+        if let Some(client) = &self.client {
+            left.keys()
+                .for_each(|&id| client.close(id, 1000, String::new()));
+        }
+        left
+    }
+
+    fn start(&mut self, call: Call<Capability>, batch: &mut Vec<Event>) {
+        let (id, info) = (call.capability.ticket(), call.capability.info());
+        self.vm.bind(ActorIdentity {
+            session: info.session,
+            account_partition_epoch: 0,
+            bytecode_digest: self.digest,
+            runtime_generation: info.generation,
+        });
+        let instance = self.vm.instance();
+        let started = self
+            .vm
+            .start_local_call(&instance, &self.app, &call.source, &call.args);
+        match started {
+            Ok(ticket) => drop(self.calls.insert(ticket.id, id)),
+            Err(error) => {
+                let failure = error.to_call_failure(&call.source);
+                batch.push(Event::Answer(id, Reply::Called(Err(failure))));
+            }
+        }
+    }
+
+    /// Carry what the turn asked for, and post what it answered.
+    fn settle(&mut self, mut batch: Vec<Event>) {
+        for (operation, request) in self.vm.take_requests() {
+            let why = format!(
+                "dataActor cannot call `{}` of `{}` on Android. Call it from a source that dataActor does not name",
+                request.operation, request.package
+            );
+            let _ = self.jobs.send(Job::Refused(operation, why));
+        }
+        while let Some(fetch) = self.vm.take_fetch() {
+            if self.fetch(fetch).is_none() {
+                self.vm.retire();
+            }
+        }
+        for (_, fault) in self.vm.take_diagnostics() {
+            log(fault);
+        }
+        for (ticket, reply) in self.vm.take_replies() {
+            if let Some(id) = self.calls.remove(&ticket.id) {
+                batch.push(Event::Answer(id, reply));
+            }
+        }
+        for (ticket, read) in self.vm.take_reads() {
+            let Some(&id) = self.calls.get(&ticket.id) else {
+                continue;
+            };
+            if matches!(read, ActorRead::End) {
+                self.calls.remove(&ticket.id);
+            }
+            batch.push(Event::Read(id, ticket, read));
+        }
+        if !batch.is_empty() && self.answers.send(batch).is_ok() {
+            self.posted.store(true, Ordering::Release);
+            (self.wake)();
+        }
+        // After everything that can end the module, which closes its sockets.
+        for (id, request) in self.vm.take_sockets() {
+            self.ask(id, request);
+        }
+    }
+
+    fn fetch(&self, fetch: Fetch) -> Option<()> {
+        let owner = self.scope.request()?;
+        let transport = Arc::new(Sender::new(Arc::downgrade(&owner), &self.http, &self.next));
+        let jobs = self.jobs.clone();
+        let send = move || {
+            fetch.dispatch(transport, owner, |reply| {
+                let _ = jobs.send(Job::Fetched(reply));
+            })
+        };
+        let thread = Builder::new().name("exact-actor-http".into()).spawn(send);
+        thread.ok().map(drop)
+    }
+
+    fn ask(&mut self, id: u64, request: SocketRequest) {
+        if let SocketRequest::Open { url, protocols } = request {
+            if let Err(why) = self.open(id, url, protocols) {
+                let failed = WsEvent::Failed(why.into());
+                let _ = self.jobs.send(Job::Socket(id, failed));
+            }
+            return;
+        }
+        let Some(client) = self
+            .client
+            .as_ref()
+            .filter(|_| self.sockets.contains_key(&id))
+        else {
+            return;
+        };
+        match request {
+            SocketRequest::Send(message) => {
+                // The report of a write names it by its length, which is what the module counts.
+                let sequence = message.len() as u64 + 1;
+                let (kind, payload) = match message {
+                    SocketMessage::Text(text) => (WsMessageKind::Text, text.into_bytes()),
+                    SocketMessage::Binary(bytes) => (WsMessageKind::Binary, bytes),
+                };
+                client.send(id, sequence, WsFrame { kind, payload });
+            }
+            SocketRequest::Close { code, reason } => client.close(id, code, reason),
+            SocketRequest::Open { .. } => {}
+        }
+    }
+
+    fn open(&mut self, id: u64, url: String, protocols: Vec<String>) -> Result<(), String> {
+        let origin = exact_grants::origin_of(&url)?;
+        let client = match &self.client {
+            Some(client) => client.clone(),
+            None => self.client.insert((self.dial)()?).clone(),
+        };
+        let (open, heard, pinged) = (false, Instant::now(), false);
+        let socket = Socket {
+            open,
+            heard,
+            pinged,
+        };
+        self.sockets.insert(id, socket);
+        let jobs = self.jobs.clone();
+        let request = SocketOpenRequest {
+            url,
+            origin,
+            headers: Vec::new(),
+            protocols,
+        };
+        let tell = move |event| drop(jobs.send(Job::Socket(id, event)));
+        client.connect(id, request, Arc::new(tell));
+        // At most one message waits, so that a server cannot fill the memory.
+        client.read(id, 1);
+        Ok(())
+    }
+
+    fn hear(&mut self, id: u64, event: WsEvent) {
+        let (Some(client), Some(socket)) = (self.client.clone(), self.sockets.get_mut(&id)) else {
+            // An open that failed has no client.
+            if let WsEvent::Failed(failure) = event {
+                self.fail(id, &failure.message);
+            }
+            return;
+        };
+        if !matches!(event, WsEvent::Sent { .. }) {
+            (socket.heard, socket.pinged) = (Instant::now(), false);
+        }
+        match event {
+            WsEvent::Opened(opened) => {
+                socket.open = true;
+                self.vm.hear_socket(id, SocketEvent::Open(opened.protocol));
+            }
+            WsEvent::Message(WsFrame { kind, payload }) => {
+                let message = match kind {
+                    _ if payload.len() > MESSAGE_LIMIT => {
+                        client.close(id, 1009, String::new());
+                        return self.fail(id, "A WebSocket message takes at most 1 MiB");
+                    }
+                    WsMessageKind::Text => {
+                        // The client has checked the encoding.
+                        let text = String::from_utf8_lossy(&payload).into_owned();
+                        Some(SocketMessage::Text(text))
+                    }
+                    WsMessageKind::Binary => Some(SocketMessage::Binary(payload)),
+                    WsMessageKind::Ping | WsMessageKind::Pong => None,
+                };
+                if let Some(message) = message {
+                    self.vm.hear_socket(id, SocketEvent::Message(message));
+                }
+                client.read(id, 1);
+            }
+            // A write that failed ends the connection, which reports its own end.
+            WsEvent::Sent { seq, .. } => {
+                let bytes = seq.saturating_sub(1) as usize;
+                self.vm.hear_socket(id, SocketEvent::Sent(bytes));
+            }
+            WsEvent::Closed { code, reason, .. } => {
+                self.sockets.remove(&id);
+                self.vm
+                    .hear_socket(id, SocketEvent::Closed { code, reason });
+            }
+            WsEvent::Failed(failure) => self.fail(id, &failure.message),
+        }
+    }
+}

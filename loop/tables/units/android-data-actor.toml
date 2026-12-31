@@ -1,0 +1,15 @@
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_local_calls --cfg exact_app_http' cargo test -p exact-android --features data-actor --lib --test all data_actor::"
+builds = "Links the Android session with the worker that keeps the module of `dataActor`."
+exclusive = ["build-directory"]
+gate = false
+package = "exact-android"
+paths = [
+    "android/hybrid/src",
+    "android/hybrid/tests/data_actor",
+    "android/hybrid/tests/data_actor.rs",
+    "js/ibex",
+    "js/ts-build/src/exact-actor.mjs",
+    "services/http",
+    "services/sockets",
+]
+reason = "The sources that `dataActor` names share one module in an Android session. A reset or the end of the session cancels its requests, closes its sockets and drops what arrives late, and a socket dials only an address that its grants admit (LLP 1192 D1)."

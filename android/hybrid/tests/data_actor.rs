@@ -1,9 +1,13 @@
+use exact_android::data_actor::ActorNetwork;
 use exact_android::{BootInputs, FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 mod wire;
+
+#[path = "data_actor/network.rs"]
+mod network;
 
 #[test]
 fn reset_reopens_the_read_and_discards_the_queued_value() {
@@ -69,6 +73,21 @@ fn open(
     sources: &[&str],
 ) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
     let code = exact_js_ibex_compile::compile_module("app.ts", source).unwrap();
+    let network = ActorNetwork {
+        http: Arc::new(|_, _, _| None),
+        resolve: Arc::new(|_| Err("no names here".into())),
+        sockets: Arc::new(|_| Err("no sockets here".into())),
+        silence: Duration::from_secs(60),
+    };
+    boot(plan, code.bytes, sources, network)
+}
+
+fn boot(
+    plan: &exact_plan::Plan,
+    code: Vec<u8>,
+    sources: &[&str],
+    network: ActorNetwork,
+) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
     let (tx, rx) = mpsc::channel();
     let mut session = Session::boot_with_inputs(
         &plan.encode(),
@@ -81,19 +100,19 @@ fn open(
         SafeAreaInsets::default(),
         FixedMeasure,
         BootInputs {
-            ibc: Some(code.bytes),
-            data_actor: Some((
-                sources.iter().map(|s| s.to_string()).collect(),
-                Arc::new(move || {
-                    let _ = tx.send(());
-                }),
-            )),
+            ibc: Some(code),
+            data_actor: Some(sources.iter().map(|s| s.to_string()).collect()),
             ..Default::default()
         },
     )
     .unwrap();
+    // The page is up before the host has a network.
     let mut mirror = wire::Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let wake = Arc::new(move || {
+        let _ = tx.send(());
+    });
+    session.install_data_actor(network, wake);
     (session, mirror, rx)
 }
 

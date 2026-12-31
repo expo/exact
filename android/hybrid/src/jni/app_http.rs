@@ -5,7 +5,7 @@ use super::{
     clear_exception, delete_local_ref, env_fn, lend, JBoolean, JClass, JLong, JMethodId, JNIEnv,
     JObject, JValue, ScopedEnv,
 };
-use crate::app_http::Step;
+use crate::app_http::{HttpClient, Step};
 use crate::Session;
 use std::ptr;
 use std::sync::Arc;
@@ -39,17 +39,27 @@ unsafe fn step(client: &JniCallback, step: Step, id: u64, data: &[u8]) -> Option
     bytes.flatten()
 }
 
+/// Throws when `client` is not one.
+pub(super) unsafe fn http_client(env: JNIEnv, client: JObject) -> Option<HttpClient> {
+    let Some(client) = JniCallback::new(env, client, b"step\0", b"(IJLjava/nio/ByteBuffer;)[B\0")
+    else {
+        throw_refusal(env, "provide an Android HTTP client");
+        return None;
+    };
+    let client = move |kind: Step, id: u64, data: &[u8]| step(&client, kind, id, data);
+    Some(Arc::new(client))
+}
+
 session_jni!(Java_exact_android_AppHttpNative_install(
     env, session: &mut Session, client: JObject, waker: JObject,
 ) -> (), fallback(()) {
-    let Some(client) = JniCallback::new(env, client, b"step\0", b"(IJLjava/nio/ByteBuffer;)[B\0") else {
-        return throw_refusal(env, "provide an Android HTTP client");
+    let Some(client) = http_client(env, client) else {
+        return;
     };
     let Some(wake) = owner_wake(env, waker) else {
         return;
     };
-    let client = move |kind: Step, id: u64, data: &[u8]| step(&client, kind, id, data);
-    session.install_app_http(Arc::new(client), wake);
+    session.install_app_http(client, wake);
 });
 
 session_jni!(Java_exact_android_AppHttpNative_wake(

@@ -82,10 +82,12 @@ mod app_library_http;
     )
 ))]
 mod app_library_services;
-#[cfg(all(exact_app_library, exact_app_sockets))]
+#[cfg(all(exact_app_sockets, any(exact_app_library, feature = "data-actor")))]
 mod app_library_sockets;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
+#[cfg(all(feature = "data-actor", exact_app_sockets))]
+mod data_actor;
 #[cfg(exact_dynamic_colours)]
 mod dynamic_colours;
 #[cfg(exact_exit_motion)]
@@ -649,6 +651,8 @@ impl WindowArgs {
             wall_clock: self.wall_clock,
             kept: (!kept.is_empty()).then_some(kept),
             ibc: ibc.map(|_| code),
+            #[cfg(all(feature = "data-actor", exact_app_sockets))]
+            data_actor: data_actor::sources(),
             #[cfg(exact_material_type)]
             material: Some(material),
             #[cfg(exact_reduced_motion)]

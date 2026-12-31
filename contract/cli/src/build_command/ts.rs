@@ -114,15 +114,16 @@ pub(super) fn build(
     let driver = crate::ts_driver()
         .map_err(|missing| error(&missing.id, missing.message, module.to_str()))?;
     let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
-    let actor_native =
-        actor && matches!(options.target, Some("ios" | "linux" | "macos")) && options.map.is_none();
+    let actor_native = actor
+        && matches!(options.target, Some("android" | "ios" | "linux" | "macos"))
+        && options.map.is_none();
     let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))
         && options.map.is_none()
         && !actor;
     // These builds have a secret store, so the bytecode keeps the `secret.keep` lines that the
     // account door and the request headers leave free.
     let keeps = match options.target {
-        Some("android") => stateless_native,
+        Some("android") => stateless_native || actor_native,
         Some("linux") => actor_native,
         _ => false,
     };
@@ -245,7 +246,7 @@ pub(super) fn build(
             let ibc = if bundle.is_none() || CompiledModule::has_profile(&bytes) {
                 if bytes.starts_with(CompiledModule::ACTOR_PROFILE) {
                     if !actor_native || bundle.is_some() {
-                        return Err(io_error("A confined dataActor needs bytecode alone for iOS, Linux or macOS. Rebuild without --map.".into()));
+                        return Err(io_error("A confined dataActor needs bytecode alone for Android, iOS, Linux or macOS. Rebuild without --map.".into()));
                     }
                 } else if !stateless_native || !bytes.starts_with(CompiledModule::STATELESS_PROFILE)
                 {

@@ -175,7 +175,7 @@ impl Session {
     pub(crate) fn pump_with_local_calls(&mut self, now_ms: u64) {
         for _round in 0..16 {
             let fenced = self.engine.sync_auth_fence();
-            #[cfg(feature = "data-actor")]
+            #[cfg(all(feature = "data-actor", exact_app_http))]
             if _round == 0 {
                 if let Some(actor) = &mut self.data_actor {
                     actor.drain(&mut self.engine);
@@ -270,7 +270,7 @@ impl Session {
                 }
                 progressed = true;
             }
-            #[cfg(feature = "data-actor")]
+            #[cfg(all(feature = "data-actor", exact_app_http))]
             if let Some(actor) = &mut self.data_actor {
                 progressed |= actor.reconcile(&mut self.engine);
             }
@@ -286,7 +286,7 @@ impl Session {
         call: exact_engine_api::Call<Capability>,
         activated: u64,
     ) -> bool {
-        #[cfg(feature = "data-actor")]
+        #[cfg(all(feature = "data-actor", exact_app_http))]
         if let Some(actor) = self.data_actor.as_mut().filter(|a| a.owns(&call.source)) {
             if let Some(app) = &self.ibex {
                 return actor.issue(&mut self.engine, app, call);

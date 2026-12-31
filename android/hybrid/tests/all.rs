@@ -21,7 +21,7 @@ mod build_tools;
 mod canvas_capture;
 #[path = "custom_fonts.rs"]
 mod custom_fonts;
-#[cfg(all(exact_local_calls, feature = "data-actor"))]
+#[cfg(all(exact_local_calls, exact_app_http, feature = "data-actor"))]
 #[path = "data_actor.rs"]
 mod data_actor;
 #[path = "date_picker.rs"]

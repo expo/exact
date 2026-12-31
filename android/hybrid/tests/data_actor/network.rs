@@ -1,0 +1,479 @@
+//! A module of `dataActor` whose requests and WebSockets end in a server of the test.
+use super::{boot, press, wire::Mirror};
+use exact_android::app_http::Step;
+use exact_android::data_actor::{ActorNetwork, ActorRoute};
+use exact_android::{encode_http_headers, Session};
+use exact_js_ibex_compile::{compile_bundle, BundleInput};
+use exact_service_sockets::*;
+use std::collections::{BTreeMap, VecDeque};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+const APP: &str = r#"routes nav:
+  home "/"
+component App:
+  state reading = false
+  resource line = live() when reading as shape string else empty()
+  mutation told as shape string
+  action open:
+    reading = true
+  action ask:
+    send told = reply()
+  action again:
+    send told = more()
+  action reset:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text line
+      text `told ${told ?? "none"}`
+      text (match failure(told) { case some(e) => e.message, case none => "fine" })
+      button "open" press=open testId="open"
+      button "ask" press=ask testId="ask"
+      button "again" press=again testId="again"
+      button "reset" press=reset testId="reset"
+"#;
+
+const NAMES: [&str; 3] = ["live", "reply", "more"];
+
+/// The bundle that a build makes of `script`, which puts its functions in `it`.
+fn module(script: &str, grants: &[&str]) -> Vec<u8> {
+    let (imports, script) = script.split_once("---").unwrap_or(("", script));
+    let (globals, _) = include_str!("../../../../js/ts-build/src/exact-actor.mjs")
+        .rsplit_once("export {")
+        .unwrap();
+    let start = format!(
+        "{imports}\n{globals}\nconst it = {{live: () => '', more: () => ''}};\n{script}\nconst {{ live, reply, more }} = it;\n"
+    );
+    let source = format!("{start}export {{ {} }};", NAMES.join(", "));
+    let range = start.len()..source.len();
+    let names = NAMES.map(|name| (name.into(), name.into()));
+    let mut input = BundleInput::admit(&source, range.clone(), &names).unwrap();
+    if imports.contains("exact:http") {
+        input = input.with_http();
+    }
+    let code = compile_bundle("app.bundle.mjs", &input, Some(range)).unwrap();
+    let grants: Vec<_> = grants.iter().map(|line| line.to_string()).collect();
+    code.with_fetch_grants(&grants).confined_actor().bytes
+}
+
+/// What the module asked of the network.
+#[derive(Debug, PartialEq)]
+enum Asked {
+    Request(u64),
+    Cancel(u64),
+    Connect(u64, Vec<SocketAddr>, Vec<String>),
+    Send(u64, WsMessageKind, Vec<u8>),
+    Close(u64, u16, String),
+    Abort(u64),
+    /// The client itself is gone.
+    End,
+}
+
+#[derive(Default)]
+struct State {
+    /// `None` is a request without an answer.
+    requests: BTreeMap<u64, Option<Vec<u8>>>,
+    listening: BTreeMap<u64, OnWsEvent>,
+    credits: BTreeMap<u64, u32>,
+}
+
+/// Both ends of every connection.
+#[derive(Clone)]
+struct Server {
+    state: Arc<(Mutex<State>, Condvar)>,
+    asked: mpsc::Sender<Asked>,
+}
+
+impl Server {
+    fn step(&self, step: Step, id: u64) -> Option<Vec<u8>> {
+        let (state, changed) = &*self.state;
+        let mut state = state.lock().unwrap();
+        match step {
+            Step::Open => {
+                state.requests.insert(id, None);
+                let _ = self.asked.send(Asked::Request(id));
+                None
+            }
+            Step::Write => Some(Vec::new()),
+            Step::Head => {
+                let answered = |s: &mut State| matches!(s.requests.get(&id), Some(None));
+                let (state, _) = changed.wait_timeout_while(state, WAIT, answered).unwrap();
+                state.requests.get(&id)?;
+                let status = [(":status".to_owned(), "200".to_owned())];
+                Some(encode_http_headers(&status).unwrap())
+            }
+            Step::Read => Some(std::mem::take(state.requests.get_mut(&id)?.as_mut()?)),
+            _ => {
+                state.requests.remove(&id);
+                changed.notify_all();
+                let _ = self.asked.send(Asked::Cancel(id));
+                None
+            }
+        }
+    }
+
+    fn answer(&self, id: u64, body: &str) {
+        let mut state = self.state.0.lock().unwrap();
+        state.requests.insert(id, Some(body.into()));
+        self.state.1.notify_all();
+    }
+
+    /// Tell the module about a socket.
+    fn tell(&self, sink: &OnWsEvent, event: WsEvent) {
+        sink(event);
+    }
+
+    fn sink(&self, id: u64) -> OnWsEvent {
+        self.state.0.lock().unwrap().listening[&id].clone()
+    }
+
+    fn credits(&self, id: u64) -> u32 {
+        self.state.0.lock().unwrap().credits[&id]
+    }
+}
+
+struct Client(Server, ActorRoute);
+
+impl AsyncWebSocketClient for Client {
+    fn connect(&self, id: u64, req: SocketOpenRequest, on_event: OnWsEvent) {
+        match (self.1)(&req.url) {
+            Ok(addresses) => {
+                let mut state = self.0.state.0.lock().unwrap();
+                state.listening.insert(id, on_event);
+                drop(state);
+                let asked = Asked::Connect(id, addresses, req.protocols);
+                let _ = self.0.asked.send(asked);
+            }
+            Err(why) => on_event(WsEvent::Failed(WsFailure::new(WsErrorKind::Other, why))),
+        }
+    }
+
+    fn send(&self, id: u64, seq: u64, frame: WsFrame) {
+        let _ = self
+            .0
+            .asked
+            .send(Asked::Send(id, frame.kind, frame.payload));
+        if seq != 0 {
+            let (ok, reason) = (true, String::new());
+            self.0.sink(id)(WsEvent::Sent { seq, ok, reason });
+        }
+    }
+
+    fn read(&self, id: u64, credits: u32) {
+        *self
+            .0
+            .state
+            .0
+            .lock()
+            .unwrap()
+            .credits
+            .entry(id)
+            .or_default() += credits;
+    }
+
+    fn close(&self, id: u64, code: u16, reason: String) {
+        let _ = self.0.asked.send(Asked::Close(id, code, reason));
+    }
+
+    fn drop_socket(&self, id: u64) {
+        let _ = self.0.asked.send(Asked::Abort(id));
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.0.asked.send(Asked::End);
+    }
+}
+
+struct Page {
+    session: Session,
+    mirror: Mirror,
+    woken: mpsc::Receiver<()>,
+    asked: mpsc::Receiver<Asked>,
+    server: Server,
+    now: u64,
+}
+
+impl Page {
+    fn open(script: &str, grants: &[&str]) -> Self {
+        Self::on(script, grants, &[], WAIT)
+    }
+
+    /// Each lookup of a name takes the next of `answers`.
+    fn on(script: &str, grants: &[&str], answers: &[&[&str]], silence: Duration) -> Self {
+        let plan = contract::compile(APP).unwrap();
+        let (tx, asked) = mpsc::channel();
+        let server = Server {
+            state: Arc::default(),
+            asked: tx,
+        };
+        let parse = |ips: &&[&str]| ips.iter().map(|ip| ip.parse().unwrap()).collect();
+        let answers: VecDeque<Vec<IpAddr>> = answers.iter().map(parse).collect();
+        let answers = Mutex::new(answers);
+        let (http, sockets) = (server.clone(), server.clone());
+        let network = ActorNetwork {
+            http: Arc::new(move |step, id, _: &[u8]| http.step(step, id)),
+            resolve: Arc::new(move |host| match host.parse() {
+                Ok(ip) => Ok(vec![ip]),
+                Err(_) => Ok(answers
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("one more lookup")),
+            }),
+            sockets: Arc::new(move |route| Ok(Arc::new(Client(sockets.clone(), route)))),
+            silence,
+        };
+        let (session, mirror, woken) = boot(&plan, module(script, grants), &NAMES, network);
+        Self {
+            session,
+            mirror,
+            woken,
+            asked,
+            server,
+            now: 0,
+        }
+    }
+
+    fn press(&mut self, button: &str) {
+        self.now += 1;
+        press(&mut self.session, &mut self.mirror, button, self.now);
+    }
+
+    fn texts(&self) -> Vec<String> {
+        self.mirror.texts_under(self.mirror.roots[0])[..3].to_vec()
+    }
+
+    fn until(&mut self, at: usize, shown: &str) {
+        let deadline = Instant::now() + WAIT;
+        while self.texts()[at] != shown {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let woken = self.woken.recv_timeout(left);
+            woken.unwrap_or_else(|_| panic!("{shown}: {:?}", self.texts()));
+            self.take();
+        }
+    }
+
+    fn take(&mut self) {
+        self.now += 1;
+        self.session.wake_data_actor(self.now);
+        if let Some(delta) = self.session.take_and_acknowledge_delta() {
+            self.mirror.apply(&delta);
+        }
+    }
+
+    fn asks(&self) -> Asked {
+        self.asked.recv_timeout(WAIT).unwrap()
+    }
+}
+
+const REFRESH: &str = r#"import { fetch } from "exact:http";---
+let refresh, sent = 0;
+const read = async () => {
+  refresh ??= fetch("https://127.0.0.1:4433/refresh", { method: "POST" });
+  const { body } = await refresh;
+  return `${new TextDecoder().decode(body)} for ${++sent}`;
+};
+it.live = read; it.reply = read; it.more = () => `sent ${sent}`;"#;
+const REFRESHES: &[&str] = &["net.fetch https://127.0.0.1:4433"];
+
+#[test]
+fn two_calls_share_one_request() {
+    let mut page = Page::open(REFRESH, REFRESHES);
+    page.press("ask");
+    page.press("open");
+    assert_eq!(page.asks(), Asked::Request(1));
+    page.server.answer(1, "token");
+    page.until(1, "told token for 1");
+    page.until(0, "token for 2");
+    assert_eq!(page.asks(), Asked::Cancel(1));
+    assert!(page.asked.try_recv().is_err(), "a second request");
+}
+
+#[test]
+fn a_reset_cancels_the_request_and_drops_the_answer_that_already_waits() {
+    let mut page = Page::open(REFRESH, REFRESHES);
+    page.press("ask");
+    assert_eq!(page.asks(), Asked::Request(1));
+    page.press("reset");
+    assert_eq!(page.texts()[..2], ["told none", "[js:retired]"]);
+    assert_eq!(page.asks(), Asked::Cancel(1));
+
+    page.press("ask");
+    assert_eq!(page.asks(), Asked::Request(2));
+    page.server.answer(2, "late");
+    assert_eq!(page.asks(), Asked::Cancel(2));
+    page.woken.recv_timeout(WAIT).unwrap();
+    // The answer waits for the session, which resets first.
+    page.press("reset");
+    page.take();
+    assert_eq!(page.texts()[..2], ["told none", "[js:retired]"]);
+
+    // The write leaves again only when the page asks again.
+    page.press("ask");
+    assert_eq!(page.asks(), Asked::Request(3));
+    drop(page.session);
+    assert_eq!(page.asked.recv_timeout(WAIT), Ok(Asked::Cancel(3)));
+}
+
+const TALK: &str = r#"let socket, heard = "";
+const hear = text => { heard += text + "|"; };
+it.reply = () => {
+  socket = new Socket("wss://feed.test/feed", ["v2", "v1"]);
+  socket.onopen = () => hear("open " + socket.protocol);
+  socket.onmessage = ({ data }) => {
+    hear(typeof data === "string" ? data : `${data.byteLength} bytes`);
+    socket.send(data);
+  };
+  socket.onerror = ({ message }) => hear("error " + message);
+  socket.onclose = ({ code, reason }) => hear(`close ${code} ${reason}`);
+  return "asked";
+};
+it.live = () => {
+  let last = "";
+  return { next: () => new Promise(resolve => {
+    const look = () => heard === last ? startTimeout(look, 1) : resolve({ value: last = heard });
+    look();
+  }) };
+};
+it.more = () => { socket.close(3001, "bye"); return `left ${socket.bufferedAmount}`; };"#;
+const TALKS: &[&str] = &["net.websocket wss://feed.test"];
+const PUBLIC: &[&str] = &["1.1.1.1"];
+
+fn opened() -> WsEvent {
+    WsEvent::Opened(WsOpened {
+        protocol: "v1".into(),
+        headers: Vec::new(),
+    })
+}
+
+fn message(kind: WsMessageKind, payload: &[u8]) -> WsEvent {
+    let payload = payload.to_vec();
+    WsEvent::Message(WsFrame { kind, payload })
+}
+
+/// A page with an open socket of this number.
+fn talking(silence: Duration) -> (Page, OnWsEvent) {
+    let mut page = Page::on(TALK, TALKS, &[PUBLIC, PUBLIC], silence);
+    page.press("open");
+    page.press("ask");
+    let sink = connects(&page, 1);
+    page.until(0, "open v1|");
+    (page, sink)
+}
+
+fn connects(page: &Page, id: u64) -> OnWsEvent {
+    let protocols = ["v2", "v1"].map(String::from).to_vec();
+    let address = "1.1.1.1:443".parse().unwrap();
+    assert_eq!(page.asks(), Asked::Connect(id, vec![address], protocols));
+    let sink = page.server.sink(id);
+    page.server.tell(&sink, opened());
+    sink
+}
+
+#[test]
+fn a_socket_talks_until_its_closing_handshake() {
+    let (mut page, sink) = talking(WAIT);
+    let bytes = vec![7; 3];
+    page.server
+        .tell(&sink, message(WsMessageKind::Binary, &bytes));
+    assert_eq!(page.asks(), Asked::Send(1, WsMessageKind::Binary, bytes));
+    page.server
+        .tell(&sink, message(WsMessageKind::Text, "zoë".as_bytes()));
+    let text = "zoë".as_bytes().to_vec();
+    assert_eq!(page.asks(), Asked::Send(1, WsMessageKind::Text, text));
+    page.until(0, "open v1|3 bytes|zoë|");
+    // One for the open, and one more after each message.
+    assert_eq!(page.server.credits(1), 3);
+    page.press("again");
+    assert_eq!(page.asks(), Asked::Close(1, 3001, "bye".into()));
+    page.until(1, "told left 0");
+    let (code, reason, clean) = (3001, "so long".to_owned(), true);
+    page.server.tell(
+        &sink,
+        WsEvent::Closed {
+            code,
+            reason,
+            clean,
+        },
+    );
+    page.until(0, "open v1|3 bytes|zoë|close 3001 so long|");
+}
+
+#[test]
+fn a_reset_and_the_end_of_the_session_close_the_socket() {
+    let (mut page, old) = talking(WAIT);
+    page.press("reset");
+    assert_eq!(page.asks(), Asked::Close(1, 1000, String::new()));
+    page.server
+        .tell(&old, message(WsMessageKind::Text, b"late"));
+    page.press("ask");
+    page.press("open");
+    let new = connects(&page, 2);
+    page.server
+        .tell(&old, message(WsMessageKind::Text, b"later"));
+    page.server
+        .tell(&new, message(WsMessageKind::Text, b"mine"));
+    assert_eq!(
+        page.asks(),
+        Asked::Send(2, WsMessageKind::Text, b"mine".into())
+    );
+    page.until(0, "open v1|mine|");
+    drop(page.session);
+    let asked = || page.asked.recv_timeout(WAIT).unwrap();
+    assert_eq!(asked(), Asked::Close(2, 1000, String::new()));
+    let (code, reason, clean) = (1000, String::new(), true);
+    page.server.tell(
+        &new,
+        WsEvent::Closed {
+            code,
+            reason,
+            clean,
+        },
+    );
+    assert_eq!(asked(), Asked::End);
+}
+
+#[test]
+fn a_socket_does_not_follow_its_name_to_an_address_outside_the_grants() {
+    let private = std::net::Ipv4Addr::new(10, 0, 0, 1).to_string();
+    let answers: &[&[&str]] = &[&["127.0.0.1"], &["1.1.1.1", &private]];
+    let mut page = Page::on(TALK, TALKS, answers, WAIT);
+    page.press("open");
+    page.press("ask");
+    let first = "error `feed.test` leads to an address outside `grants`|close 1006 |";
+    page.until(0, first);
+    page.press("ask");
+    let local = "error the address is on the local network. Add `net.websocket local-network` to `grants`|close 1006 |";
+    page.until(0, &format!("{first}{local}"));
+    assert!(page.asked.try_recv().is_err(), "a connection");
+}
+
+#[test]
+fn a_silent_connection_is_asked_once_and_then_given_up() {
+    let (mut page, sink) = talking(Duration::from_millis(300));
+    let ping = || Asked::Send(1, WsMessageKind::Ping, Vec::new());
+    assert_eq!(page.asks(), ping());
+    page.server.tell(&sink, message(WsMessageKind::Pong, b""));
+    assert_eq!(page.asks(), ping());
+    assert_eq!(page.asks(), Asked::Abort(1));
+    page.until(0, "open v1|error The server does not answer|close 1006 |");
+    assert_eq!(page.server.credits(1), 2);
+}
+
+#[test]
+fn a_message_over_the_limit_ends_the_connection() {
+    let (mut page, sink) = talking(WAIT);
+    let long = vec![b'x'; (1 << 20) + 1];
+    page.server.tell(&sink, message(WsMessageKind::Text, &long));
+    assert_eq!(page.asks(), Asked::Close(1, 1009, String::new()));
+    page.until(
+        0,
+        "open v1|error A WebSocket message takes at most 1 MiB|close 1006 |",
+    );
+}
