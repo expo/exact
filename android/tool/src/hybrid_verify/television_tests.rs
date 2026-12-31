@@ -124,7 +124,7 @@ const BANNER: &[u8] = b"\
 \x0d\x1c\xd4\x00\x01\xbd\xf8\x70\x4a\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 
 #[test]
-fn a_tv_banner_is_staged_and_a_play_build_refuses_it() {
+fn a_tv_banner_is_staged_for_direct_and_play_builds() {
     let dir = tempfile::tempdir().unwrap();
     let (app, res) = (dir.path(), dir.path().join("res"));
     fs::create_dir(app.join("assets")).unwrap();
@@ -136,8 +136,7 @@ fn a_tv_banner_is_staged_and_a_play_build_refuses_it() {
     let staged = fs::read(res.join("drawable-xhdpi/exact_tv_banner.png")).unwrap();
     assert_eq!(staged, BANNER);
     assert!(hybrid_settings(app, false).is_ok());
-    let refused = hybrid_settings(app, true).unwrap_err();
-    assert!(refused.contains("host.android.television"), "{refused}");
+    hybrid_settings(app, true).unwrap();
 
     let phone = hybrid_manifest(30, crate::TARGET_SDK);
     let tv = with_television(&phone);

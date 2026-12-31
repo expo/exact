@@ -142,3 +142,45 @@ lib/armeabi-v7a/libexact_android.so"
         .unwrap()
         .success());
 }
+
+#[cfg(unix)]
+#[test]
+fn play_lists_only_the_apps_with_a_tv_banner() {
+    let package = include_str!("../../package-apk.sh");
+    let (manifest, _) = package.split_once("\ndelivery_manifest").unwrap();
+    let probe = format!(
+        r#"set -eu
+exec 3>/dev/null
+root=$1 stage=$PWD nv_stage=$PWD/modules app_dir=$PWD play_input=play
+pkg=org.exact.probe app_name=Probe drawn= allow_cleartext=0 api_level=29
+has_background_playback=0 vulkan_optional=
+host_tool() {{
+    if [ "$2" = stage-icon ] && [ "$5" = play ] && [ "$tv" = 1 ]; then
+        mkdir -p "$4/drawable-xhdpi"
+    fi
+}}
+for tv in 0 1; do
+    . "$root/android/hybrid/icons.sh"
+    {manifest}
+    grep -q 'category.LAUNCHER"' AndroidManifest.xml
+    for part in 'android:banner="@drawable/exact_tv_banner"' LEANBACK_LAUNCHER \
+        'android.hardware.touchscreen" android:required="false"' \
+        'android.software.leanback" android:required="false"'; do
+        test "$(grep -Fc "$part" AndroidManifest.xml)" = "$tv"
+    done
+done"#
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(std::process::Command::new("sh")
+        .args([
+            "-c",
+            &probe,
+            "sh",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../..")
+        ])
+        .env_remove("EXACT_ANDROID_ICON")
+        .current_dir(tmp.path())
+        .status()
+        .unwrap()
+        .success());
+}
