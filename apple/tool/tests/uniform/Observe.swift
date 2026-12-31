@@ -94,6 +94,7 @@ final class UniformTests: XCTestCase {
     app.launch()
     try expect("Red", "ff0000", "at first")
     try expect("Yellow", "ffff00", "over the list")
+    try expect("Inner", "00ffff", "in a list over the list")
     try expect("Purple", "800080", "over the pages")
     let list = app.staticTexts["Red"]
     let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(

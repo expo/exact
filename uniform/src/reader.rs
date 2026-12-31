@@ -76,6 +76,8 @@ pub struct Known<'a> {
     pub colours: Colours<'a>,
     /// The boxes, in order, that transforms turn, scale or move. Each is a sheet of its own.
     pub posed: &'a [u32],
+    /// The colour of a link where the system's colours take the place of the app's.
+    pub forced: Option<u32>,
 }
 
 pub struct Reader<P> {
@@ -188,10 +190,14 @@ impl<P> Reader<P> {
             drawing.unread != Some(APART) || known.moving.contains(&drawing.node)
         };
         read.display.retain(is_shown);
+        if known.forced.is_some() {
+            let all = read.display.iter_mut();
+            all.for_each(|drawing| crate::forced::forced(scene, drawing));
+        }
         for (node, links, dark) in known.links {
             let mut texts = read.display.iter_mut().filter(|text| text.node == *node);
             if let Some(text) = texts.next().and_then(|text| text.glyphs.as_mut()) {
-                mark_links(Arc::make_mut(text), links, *dark);
+                mark_links(Arc::make_mut(text), links, *dark, known.forced);
             }
         }
         for text in read.display.iter().filter_map(|text| text.glyphs.as_ref()) {

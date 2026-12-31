@@ -211,7 +211,7 @@ typealias UniformFont =
     for (top, part) in parts
     where shown[top] !== part.view || moving.contains(top) != (part.beyond > 0) {
       part.root.removeFromSuperlayer()
-      exact_uniform_part(view, top, nil, false)
+      exact_uniform_part(view, top, nil, nil, false)
       parts[top] = nil
     }
     for (top, view) in shown {
@@ -219,7 +219,9 @@ typealias UniformFont =
         let moves = moving.contains(top)
         let part = Part(view, beyond: moves ? Self.overflow : 0)
         parts[top] = part
-        exact_uniform_part(self.view, top, Unmanaged.passUnretained(part.root).toOpaque(), moves)
+        exact_uniform_part(
+          self.view, top, Unmanaged.passUnretained(part.root).toOpaque(),
+          uniformLayer(view).map { Unmanaged.passUnretained($0).toOpaque() }, moves)
       }
       guard let part = parts[top] else { continue }
       let (home, corner) =
@@ -245,12 +247,13 @@ typealias UniformFont =
         carried[id] = (view, uniformFollow(view) { [weak self] in self?.scrolled(id, view: $0) })
       }
       exact_uniform_carry(
-        self.view, id, Unmanaged.passUnretained(layer).toOpaque(), Float(wider.left),
+        self.view, id, Unmanaged.passUnretained(layer).toOpaque(),
+        uniformLayer(view).map { Unmanaged.passUnretained($0).toOpaque() }, Float(wider.left),
         Float(wider.top), Float(wider.right), Float(wider.bottom))
       exact_uniform_scroll(self.view, id, Float(to.x), Float(to.y))
     }
     for id in gone.keys {
-      exact_uniform_carry(self.view, id, nil, 0, 0, 0, 0)
+      exact_uniform_carry(self.view, id, nil, nil, 0, 0, 0, 0)
       carried[id] = nil
     }
   }

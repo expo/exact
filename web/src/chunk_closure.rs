@@ -191,12 +191,47 @@ fn missing(semantic: &oxc_semantic::Semantic, required: impl Fn(&str) -> bool) -
     missing
 }
 
+/// Only the converter is constant. Each call still evaluates the argument
+/// once and builds a fresh object with its fields in declaration order.
+fn record_converter(
+    arg: &oxc_ast::ast::ArrayExpressionElement,
+    source: &str,
+) -> Option<oxc_span::Span> {
+    let oxc_ast::ast::ArrayExpressionElement::CallExpression(call) = arg else {
+        return None;
+    };
+    let callee = &call.callee;
+    use oxc_ast::ast::{Expression, ObjectPropertyKind, PropertyKey};
+    let Expression::ArrowFunctionExpression(arrow) = callee.get_inner_expression() else {
+        return None;
+    };
+    let Expression::ObjectExpression(record) = arrow.get_expression()?.get_inner_expression()
+    else {
+        return None;
+    };
+    let span = callee.span();
+    let closed = span.source_text(source).starts_with("(v=>({")
+        && record.properties.iter().all(|property| {
+            let ObjectPropertyKind::ObjectProperty(field) = property else {
+                return false;
+            };
+            let Expression::ComputedMemberExpression(read) = &field.value else {
+                return false;
+            };
+            matches!(field.key, PropertyKey::StringLiteral(_))
+                && read.object.is_specific_id("v")
+                && matches!(read.expression, Expression::NumericLiteral(_))
+        });
+    closed.then_some(span)
+}
+
 /// Share large routed actions across state slots. Move only literal addresses
 /// and diagnostic labels to the caller. The values and writes stay in order.
 pub(crate) fn action_call(
     body: &str,
     required: &[&str],
     large: bool,
+    mut converters: Option<&mut crate::shapes::ViewFunctions>,
 ) -> Result<(String, String, String), String> {
     use oxc_ast::ast::Argument;
     module(body, |semantic| {
@@ -215,6 +250,7 @@ pub(crate) fn action_call(
             let position = match name.as_str() {
                 "routeLocal" | "routeWrite" => 0,
                 "finite" => 1,
+                "send" if converters.is_some() => 2,
                 _ => continue,
             };
             for &id in refs {
@@ -226,12 +262,22 @@ pub(crate) fn action_call(
                     continue;
                 }
                 let span = match (position, call.arguments.get(position)) {
+                    (2, Some(Argument::ArrayExpression(args))) => {
+                        for span in args
+                            .elements
+                            .iter()
+                            .filter_map(|arg| record_converter(arg, body))
+                        {
+                            sites.push((span.start as usize, span.end as usize, true));
+                        }
+                        continue;
+                    }
                     (0, Some(Argument::NumericLiteral(n))) => n.span,
                     // Shared state has one label. Lifted locals have names such as count#2.
                     (1, Some(Argument::StringLiteral(s))) if s.value.contains('#') => s.span,
                     _ => continue,
                 };
-                sites.push((span.start as usize, span.end as usize));
+                sites.push((span.start as usize, span.end as usize, false));
             }
         }
 
@@ -249,8 +295,14 @@ pub(crate) fn action_call(
         let mut slots = BTreeMap::new();
         let mut out = String::with_capacity(body.len());
         let mut from = 0;
-        for (start, end) in sites {
+        for (start, end, converter) in sites {
             let value = &body[start..end];
+            if let (true, Some(functions)) = (converter, converters.as_deref_mut()) {
+                out.push_str(&body[from..start]);
+                out.push_str(&functions.literal(value));
+                from = end;
+                continue;
+            }
             if slots.len() >= 8 && !slots.contains_key(value) {
                 continue;
             }

@@ -133,6 +133,8 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
             });
             let batches = crate::resource::comma(batches);
             format!("{}:()=>m.pinnedAll([{batches}])", quote(ext))
+        } else if ext == "app" && census.shell_entry.is_some() {
+            r#""app":()=>import($appEntry)"#.into()
         } else if let Some(asset) = path.strip_prefix("exact-pkg/local/") {
             use base64::Engine;
             let hex = asset.rsplit('/').next().unwrap().trim_end_matches(".mjs");

@@ -75,6 +75,9 @@ pub(crate) struct Census {
     pub(crate) data_regions: bool,
     /// A split client shell shares the opening URL reader with its activation.
     pub(crate) shell_codec: Option<String>,
+    /// A release shell names this entry on the script tag so editing a module
+    /// does not invalidate the whole script.
+    pub(crate) shell_entry: Option<String>,
     /// A route module hands the loader a continuation after preparing its first view.
     pub(crate) cooperative_boot: bool,
     /// What the early input and media events of each document of a data split need.
@@ -304,6 +307,7 @@ impl Census {
             tx_split,
             sdui_document,
             data_regions,
+            shell_entry,
             shared_region_url,
             deferred_route_hrefs,
             route_launch,

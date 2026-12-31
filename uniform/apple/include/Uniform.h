@@ -41,8 +41,8 @@ void exact_uniform_picture(void *view, const uint8_t *source, size_t count, void
 
 // Shows a node and what is in it in the sublayers of another CALayer, and no longer in the page. For
 // what the platform moves apart from the page: a page of a navigation, a sheet. `moves` says that it
-// also turns or scales the layer. Null ends it.
-void exact_uniform_part(void *view, uint32_t top, void *layer, bool moves);
+// also turns or scales the layer. `whole` is the layer of the view that the node has. Null ends it.
+void exact_uniform_part(void *view, uint32_t top, void *layer, void *whole, bool moves);
 
 // Gives the nodes that the platform moves or animates, the first `most` of them, and returns how many it
 // gave. Each is to be a part in the layer of its own view, or it is left out.
@@ -58,9 +58,10 @@ bool exact_uniform_scroll(void *view, uint32_t node, float x, float y);
 
 // Draws what a scroller holds in the CALayer of the platform's scrolling view, below what is there,
 // so that it moves with it. The view goes this many points farther to each side than the scene
-// says. Null moves it in the layers of the page, as before the first call.
-void exact_uniform_carry(void *view, uint32_t node, void *layer, float left, float top, float right,
-                           float bottom);
+// says. `whole` is the layer of the whole scrolling view. Null moves it in the layers of the page, as
+// before the first call.
+void exact_uniform_carry(void *view, uint32_t node, void *layer, void *whole, float left, float top,
+                           float right, float bottom);
 
 // Shows a part, or the page for 0, as it is now, in a view of this many pixels, `scale` of them to
 // a point. `ground` is the opaque colour behind it, as 0xRRGGBBAA, or 0 where that is not one
