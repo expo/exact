@@ -923,7 +923,7 @@ export function answer(question: string): AsyncIterator<string> {
 
 In an account app, put this resource on the page that shows the answer. Set `question` when the person sends it.
 
-```contract
+```text
 resource reply = answer(question) when account.state == "signed-in" && question != "" as shape string else empty()
 ```
 
