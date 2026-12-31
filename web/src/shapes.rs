@@ -252,6 +252,42 @@ impl ViewFunctions {
         "retainedRegion"
     }
 
+    /// Share large view readers even when the derives they call differ.
+    pub fn share_reads(&mut self) {
+        let mut groups = BTreeMap::<String, Vec<(usize, String)>>::new();
+        for (index, source) in self.bodies.iter().enumerate() {
+            // Small readers rarely repay a second call. Cached record builders
+            // carry unique site keys and do not share a body.
+            if source.len() < 384 || !source.starts_with("function j") || source.contains("kept(") {
+                continue;
+            }
+            let Some((head, _)) = source.split_once("){") else {
+                continue;
+            };
+            let Some((_, params)) = head.split_once('(') else {
+                continue;
+            };
+            if !matches!(params, "_,k" | "_,k,env" | "items,k") || source.contains("arguments") {
+                continue;
+            }
+            if let Some((args, values, body)) = crate::chunk_api::reader_call(source, params) {
+                let template = format!("({args}{}", &body[head.len()..]);
+                groups.entry(template).or_default().push((index, values));
+            }
+        }
+        for (template, sites) in groups {
+            if sites.len() < 2 {
+                continue;
+            }
+            let name = format!("j{}", self.bodies.len());
+            for (index, args) in sites {
+                let head = self.bodies[index].split_once("){").unwrap().0;
+                self.bodies[index] = format!("{head}){{return {name}({args})}}");
+            }
+            self.bodies.push(format!("function {name}{template}"));
+        }
+    }
+
     pub fn take(&mut self) -> String {
         std::mem::take(self).bodies.concat()
     }
