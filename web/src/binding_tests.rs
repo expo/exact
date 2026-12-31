@@ -68,6 +68,8 @@ fn a_count_does_not_retain_the_list_or_text() {
   derive raw = query
   derive heading = query.toUpperCase()
   derive width = heading.length
+  derive total = [1].map(n => [n].map(m => m)).length + tags.length
+  derive both = [1].map(n => tags).length + tags.length
   action add:
     tags = tags.concat([2])
     query = "pen"
@@ -107,6 +109,11 @@ fn a_count_does_not_retain_the_list_or_text() {
     assert_eq!(read(&[10, 9]), ["s1?.length"]);
     assert_eq!(read(&[9, 11]), ["s1"]);
     assert_eq!(read(&[13]), ["d12('')?.length"]);
+    assert_eq!(read(&[14]), ["s0?.length"]);
+    assert_eq!(
+        crate::derive::inputs(&plan, plan.derives[15].body, &Scope::default()).unwrap(),
+        ["s0"]
+    );
 }
 
 #[test]

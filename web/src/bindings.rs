@@ -640,10 +640,9 @@ fn version_inputs(
         let mut ops = exact_plan::bytecode::instructions(bytes)
             .map(Result::unwrap)
             .peekable();
-        // At a callback boundary a length call can count the mapped list.
-        let mut callback = false;
+        let mut callback_end = 0;
         while let Some(i) = ops.next() {
-            callback |= matches!(i.op, Opcode::Map | Opcode::Filter);
+            let callback = crate::derive::inside_callback(&i, &mut callback_end);
             let id = i.args[0] as u32;
             let count = if kind != Version::Resource
                 && !callback
