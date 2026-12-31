@@ -38,7 +38,11 @@ impl<T: LayoutTree> Asking<'_, T> {
         if !waits && self.state.deferred.part_written() {
             self.write_asked_by(records.iter().map(|rec| rec.parent));
         }
-        let shares = joins.is_some() || !waits && (self.state.any_standing || any_measured);
+        // The general solver has recorded what a box handed over asked, so a run here can be one of
+        // its own. No test shows it: without this some records name other runs, but no box and no
+        // cost of an edit changes.
+        let shares =
+            joins.is_some() || !waits && (self.state.any_standing || any_measured || hands_over);
         let shared = shares.then(|| {
             let own = joins.map(|joins| (serial, joins));
             let runs = base..self.state.pass_serial;

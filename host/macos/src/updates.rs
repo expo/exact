@@ -61,6 +61,7 @@ fn numbered_settings(selected: &super::SelectedPlan) -> String {
     for pref in &selected.split_preferences {
         let _ = writeln!(out, "pane {pref:?}");
     }
+    out.push_str(&selected.inspector_widths);
     for split in &selected.route_dividers {
         let _ = writeln!(out, "split {split:?}");
     }

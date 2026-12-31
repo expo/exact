@@ -2460,7 +2460,9 @@ A browser tells the types of the files during a drag, but their names only at th
 
 In an app with a target for files, a file that is dropped anywhere else does nothing. Without a target, the browser opens the file and leaves the app. A file input still takes files, and text and links keep the browser’s behavior.
 
-To reorder rows in a vertical virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
+To reorder rows in a vertical virtualized list, use a stable string key for each row. Give each row a grip with an accessible name and `reorderFor` naming the list. Set `touch-action="none"` on a dedicated grip so a drag can start as soon as the finger moves. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
+
+On iOS, the whole row can be the grip. Put `reorderFor` on the row and leave `touch-action` unset. Swipe to scroll, or hold for half a second to lift the row and then drag it. With `touch-action="pan-x"`, a sideways swipe can scroll and a vertical drag lifts the row without a hold. A mouse or trackpad drag also lifts without a hold.
 
 The web, iOS, Android, Linux and macOS support reordering within a vertical list. On iOS, Android and the web, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. On macOS, with the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
 
@@ -2688,7 +2690,7 @@ While the pan is off, a drag can go to a `pan` on an element around it. A pan th
 
 ### Place a card beside the hovered element
 
-On the web, iOS, macOS, Android and Linux, take a `PointerEvent` to tell which pointer entered or left a toolbar item. The offsets start inside the item's border.
+On the web, iOS, macOS, Android, Linux and Windows, take a `PointerEvent` to tell which pointer entered or left a toolbar item. The offsets start inside the item's border.
 
 ```contract
 component App:
@@ -2700,6 +2702,8 @@ component App:
       box id="pad" width=160 height=80 hover=over
       text report
 ```
+
+On Windows, `pointerType` is `"mouse"`. Read `clientX` and `clientY` for the position in the window, or `offsetX` and `offsetY` for the position in the item. Both use layout pixels at any display scale. If the mouse leaves the window, the action gets its last position inside. Bind the row’s ID as an argument on Windows because `PointerEvent.target` is unavailable there.
 
 On Android, take both arguments on the canvas. A handler that takes only the boolean can receive events from a module’s native view, but the canvas won’t call it. Android refuses the pointer on text fields, `iframe` elements, native views and inline text. For a word in a paragraph, put `hover` on the outer `text`.
 
@@ -2723,7 +2727,7 @@ The offsets start just inside the row's border. The target is the row's ID, even
 
 On iPadOS, when an inline `text` wraps, the offsets start inside the border on the line under the pointer. Where the border stops at a line break, the next line starts at offset zero. Over a letter, `e.characterRange` counts from the start of the paragraph, even when the word has its own `press` action.
 
-On the web, iOS, macOS and Linux, an action for `hover` can take a `HoverEvent` after the boolean. `x`, `y`, `width` and `height` are the element's box, measured from the viewport. An element inside a paragraph can wrap, so its box is the part in the line under the pointer. When the pointer leaves, the four numbers are zero.
+On the web, iOS, macOS, Linux and Windows, an action for `hover` can take a `HoverEvent` after the boolean. `x`, `y`, `width` and `height` are the element's box, measured from the viewport. An element inside a paragraph can wrap, so its box is the part in the line under the pointer. When the pointer leaves, the four numbers are zero.
 
 ```contract
 component Task:

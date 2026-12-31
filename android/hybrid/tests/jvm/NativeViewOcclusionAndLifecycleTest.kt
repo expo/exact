@@ -75,6 +75,7 @@ internal object NativeViewOcclusionAndLifecycleTest {
         testHiddenBindingAccessibilityModeStaysHidden()
         testWheelReachesCanvasOnlyWhenViewLeavesIt()
         testCoveredViewReportsAndTakesNoInput()
+        testShownViewTakesCommandsWithoutAPublication()
         testWindowOverlayKeepsWhatItCovers()
     }
 
@@ -184,6 +185,51 @@ internal object NativeViewOcclusionAndLifecycleTest {
         requireEquals(4, sentWith(0, 0).size, "a shown view sends everything")
         requireEquals(reports, sentWith(FLAG_COVERED, 0), "a covered view sends its reports")
         requireEquals(emptyList<Int>(), sentWith(FLAG_COVERED, FLAG_DISABLED), "a disabled view sends nothing")
+        host.onDestroy()
+    }
+
+    private fun testShownViewTakesCommandsWithoutAPublication() {
+        val ctx = Context().apply { resources.displayMetrics.density = 1f }
+        val root = FrameLayout(ctx)
+        val canvas = ExactCanvasView(ctx).apply { setSizeForTest(200, 200) }
+        root.addView(canvas)
+        val scene = SceneState()
+        val page = addNode(scene, 1, w = 200f, h = 200f, flags = FLAG_SCROLLS, children = intArrayOf(2))
+        addNode(scene, 2, parentId = 1, kind = KIND_NATIVE_VIEW, y = 300f, h = 80f)
+        scene.roots = intArrayOf(1)
+        scene.nativeViewIds = hashSetOf(2)
+        val host = ExactNativeViewHost(
+            context = ctx, packageName = "dev.exact.test", rootLayout = root, scene = scene, canvasView = canvas,
+            onNativeEvent = { _, _, _, _, _ -> },
+            moduleFactory = {
+                object : ExactModule(it) {
+                    override val views = mapOf("meter" to ExactNativeFactory { _, _, sender ->
+                        object : ExactNativeInstance(sender) {
+                            override val view = View(ctx)
+                            override fun setProps(props: Map<String, String>) {}
+                            override fun command(name: String, arguments: Map<String, Any?>) = name
+                        }
+                    })
+                }
+            },
+            moduleContext = ExactModuleContext(ctx, postDelayedHook = { _, _ -> }, removeCallbacksHook = {}, postMainHook = { it() }),
+        )
+        val published = ArrayList<CommandTargets>()
+        host.shared.onRetry = { published.add(it) }
+        val meter = Triple(2, "meter", """{"@exact:id":"first"}""")
+        host.applyTail(NativeViewHardeningTest.encodeExnvTail(true, listOf(meter)), deltaWhole = true)
+        host.sync(failClosed = true)
+        val key = "meter" to "first"
+        requireTrue(key !in host.captureCommandTargets()) { "a view below the fold takes no command" }
+        fun scrollTo(y: Float) {
+            page.scrollY = y
+            scene.nativeViewLayoutSeq++
+            host.sync()
+        }
+        scrollTo(200f)
+        requireEquals("reset", published.single().getValue(key).second("reset", emptyMap()), "a scroll shows the view to commands")
+        scrollTo(210f)
+        requireEquals(1, published.size, "a view that stays on screen is not published again")
         host.onDestroy()
     }
 

@@ -425,10 +425,10 @@
       "grants": [],
       "linkUnit": "exact_clipboard_detect",
       "targetRefusals": {
-        "android": "hasProbableWebURL works on iOS and macOS. On Android and Linux, clipboardKinds tells what the clipboard holds.",
-        "linux": "hasProbableWebURL works on iOS and macOS. On Android and Linux, clipboardKinds tells what the clipboard holds.",
+        "android": "hasProbableWebURL works on iOS and macOS. On Android, Linux and Windows, clipboardKinds tells what the clipboard holds.",
+        "linux": "hasProbableWebURL works on iOS and macOS. On Android, Linux and Windows, clipboardKinds tells what the clipboard holds.",
         "web": "A page cannot see what the clipboard holds without asking to read it.",
-        "windows": "Use copyText for an address on Windows and let a person paste into a text field."
+        "windows": "hasProbableWebURL works on iOS and macOS. On Android, Linux and Windows, clipboardKinds tells what the clipboard holds."
       }
     },
     "image": {
@@ -485,8 +485,7 @@
       "grants": [],
       "linkUnit": "exact_clipboard_kinds",
       "targetRefusals": {
-        "web": "A page cannot see what the clipboard holds without asking to read it.",
-        "windows": "Use copyText for an address on Windows and let a person paste into a text field."
+        "web": "A page cannot see what the clipboard holds without asking to read it."
       }
     },
     "link": {
@@ -505,10 +504,7 @@
         ]
       },
       "grants": [],
-      "linkUnit": "exact_clipboard_link",
-      "targetRefusals": {
-        "windows": "Use copyText for an address on Windows and let a person paste into a text field."
-      }
+      "linkUnit": "exact_clipboard_link"
     },
     "paste": {
       "adapterSources": {

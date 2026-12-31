@@ -133,6 +133,11 @@ pub(super) fn wire(
             "function platformSample(first=false){platformFrame=null;",
             "if(turn.boot)return;",
         )?;
+        if !data_module {
+            // The start does not pause behind the first-paint guard, which it finds only if the
+            // guard is left to the first turn to remove.
+            runtime.patch("r._viewportReveal?.();", "")?;
+        }
     }
     runtime = crate::commands::wire(
         plan,
