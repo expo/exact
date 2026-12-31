@@ -176,6 +176,9 @@ import UIKit
         // UIKit's own name, "In progress", where the author gave none; no trait.
         traits = []
         spinner.accessibilityLabel = name.isEmpty ? nil : name
+        if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
+          spinner.color = labelInk(ink)
+        }
         if !spinner.isAnimating { spinner.startAnimating() }
       } else if role == .separator {
         view.isAccessibilityElement = state & SceneState.valued != 0 || !name.isEmpty

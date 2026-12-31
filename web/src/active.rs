@@ -1423,3 +1423,30 @@ fn a_reader_shares_the_slots_of_its_only_input() {
     assert_eq!(reads(doubled), BTreeSet::from([0]));
     assert_eq!(reads(cost), BTreeSet::from([0]));
 }
+
+#[test]
+fn a_runtime_property_skips_the_body_of_its_derive() {
+    let raw = contract::compile(
+        r#"component App:
+  state query = "ready"
+  derive label = `${query}a`
+  view:
+    text label id=`value-${label}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let site = (0..plan.nodes.len())
+        .find(|&i| crate::projection::props::binding(&plan, i, PropId::Id).is_some())
+        .unwrap();
+    assert_eq!(
+        crate::projection::props::constant(&plan, site, PropId::Id, false),
+        None
+    );
+    assert!(!plan
+        .facts
+        .bodies
+        .take()
+        .decoded
+        .contains_key(&plan.derives[0].body));
+}

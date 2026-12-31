@@ -348,6 +348,12 @@ impl View {
         let items = (0..self.scene.node_count()).filter_map(|at| self.scene.item_at(at));
         let beneath = items.filter(|item| BENEATH.contains(&item.node.kind));
         self.beneath = beneath.map(|item| item.node.node).collect();
+        #[cfg(exact_canvas_images)]
+        for (row, name) in self.scene.rows::<exact_scene::ImageSource>().values() {
+            if row.kind == exact_painted::SYMBOL {
+                self.vectors.symbol(name, crate::symbols::of);
+            }
+        }
         self.changed();
     }
 

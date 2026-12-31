@@ -859,16 +859,23 @@ fn node<'scene, const HARDWARE: bool>(
     // A box that is drawn elsewhere still clips what is in it. That of a control is drawn here.
     let clips = cfg!(feature = "drawn-elsewhere") && native.composes();
     let own = fill.filter(|_| !navigation.transparent(id) && (!moving || clips));
+    #[cfg(feature = "drawn-elsewhere")]
+    let (mut box_shows, mut hides) = (false, false);
     if let Some(p) = own {
         let mut paint = palette.resolve(snapshot, id, *p);
         radii = corners(&paint);
         paint.background_light = change.background.unwrap_or(paint.background_light);
         widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
+        #[cfg(feature = "drawn-elsewhere")]
+        {
+            box_shows = paint.background_light & 255 != 0 || widths != [0; 4];
+            hides = alpha == 255 && paint.background_light & 255 == 255;
+        }
         if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
             background = paint.background_light;
         } else if moving && !(clips && kind.drawn_by_role()) {
             #[cfg(feature = "drawn-elsewhere")]
-            if alpha == 255 && paint.background_light & 255 == 255 {
+            if hides {
                 hide::<HARDWARE>(&mut out.frame, (rect, radii), from.clip, batch, native);
             }
         } else {
@@ -881,6 +888,17 @@ fn node<'scene, const HARDWARE: bool>(
                 batch,
                 native,
             );
+        }
+    }
+    #[cfg(feature = "drawn-elsewhere")]
+    if clips && alpha != 0 {
+        #[cfg(feature = "poses")]
+        let upright = !from.posed;
+        #[cfg(not(feature = "poses"))]
+        let upright = true;
+        // A plain box shows nothing itself.
+        if upright && (box_shows || !matches!(kind, Kind::Box | Kind::Pressable | Kind::Scroll)) {
+            native.shows(id, kind, rect.intersect(from.clip.rect), hides);
         }
     }
     if kind == Kind::Box
