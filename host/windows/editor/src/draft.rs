@@ -21,6 +21,8 @@ pub struct Published {
     pub text: String,
     /// The last edit the app took.
     pub applied: u64,
+    /// The last edit that was dropped because the field was locked.
+    pub dropped: u64,
     /// How many times the app has written the field itself.
     pub serial: u64,
     /// The edits of the pastes that the app kept out, until the editor has seen them.
@@ -31,7 +33,10 @@ pub struct Published {
 /// before it is replaced. All lengths are UTF-16 units.
 #[derive(Clone)]
 struct Splice {
+    /// The edit that sent this change last. A repeated change has a new one.
     revision: u64,
+    /// The edit that sent it first.
+    made: u64,
     suffix: usize,
     removed: usize,
     inserted: String,
@@ -52,7 +57,7 @@ pub struct Draft {
     field: Field,
     text: Vec<u16>,
     revision: u64,
-    /// The last edit that the app took. A refused paste leaves `revision` above it.
+    /// The last edit that the app took. A refused or dropped edit leaves `revision` above it.
     applied: u64,
     serial: u64,
     waiting: Vec<Splice>,
@@ -82,7 +87,7 @@ impl Draft {
         Self {
             field,
             text: published.text.encode_utf16().collect(),
-            revision: published.applied,
+            revision: published.applied.max(published.dropped),
             applied: published.applied,
             serial: published.serial,
             waiting: Vec::new(),
@@ -169,6 +174,7 @@ impl Draft {
         self.text.splice(replaced, inserted.encode_utf16());
         self.waiting.push(Splice {
             revision: self.revision,
+            made: self.revision,
             suffix,
             removed,
             inserted,
@@ -238,8 +244,10 @@ impl Draft {
     /// Hold the newest answer during a composition and give it when that ends.
     pub fn receive(&mut self, published: &Published, limit: usize) -> Option<Written> {
         self.applied = published.applied;
-        self.waiting.retain(|s| s.revision > published.applied);
-        self.submitted = self.submitted.filter(|&at| at > published.applied);
+        self.waiting
+            .retain(|s| s.revision > published.applied && s.made > published.dropped);
+        let settled = published.applied.max(published.dropped);
+        self.submitted = self.submitted.filter(|&at| at > settled);
         if published.serial <= self.serial {
             return None;
         }
@@ -319,6 +327,7 @@ fn boundary(text: &[u16], at: usize) -> usize {
 /// The engine's record of one field: who wrote the value it shows.
 pub struct Ledger {
     applied: u64,
+    dropped: u64,
     serial: u64,
     /// What the field shows. The app may never store what a person types.
     text: String,
@@ -332,6 +341,7 @@ impl Ledger {
     pub fn new(given: Option<&str>) -> Self {
         Self {
             applied: 0,
+            dropped: 0,
             serial: 0,
             text: given.unwrap_or_default().into(),
             given: given.map(str::to_owned),
@@ -380,10 +390,11 @@ impl Ledger {
     }
 
     /// Drop an edit that came after the field was locked. The editor takes the text back from
-    /// here and does not send the edit again, even one made before the app's last write.
+    /// here and does not send the edit again, even one made before the app's last write. The
+    /// edit does not count as applied, so an Enter that names it submits nothing.
     pub fn reject(&mut self, sent: &Sent) {
-        if sent.revision > self.applied {
-            self.applied = sent.revision;
+        if sent.revision > self.applied.max(self.dropped) {
+            self.dropped = sent.revision;
             self.serial += 1;
         }
     }
@@ -409,6 +420,7 @@ impl Ledger {
         Published {
             text: self.text.clone(),
             applied: self.applied,
+            dropped: self.dropped,
             serial: self.serial,
             refused: self.refused.iter().map(|(_, edit)| *edit).collect(),
         }

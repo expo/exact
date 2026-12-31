@@ -91,15 +91,18 @@ fn a_paste_on_its_way_leaves_a_locked_field_as_it_was() {
     }
 }
 
-#[test]
-fn an_edit_from_before_a_write_that_locks_the_field_is_dropped() {
+/// "Save" clears this field and locks it. The page counts the submits.
+fn cleared() -> Window {
     let mut window = Window::open(
         r#"component App:
   state draft = "ab"
   state saving = false
+  state sent = 0
   action type(value: string):
     draft = value
   action send:
+    sent = sent + 1
+  action save:
     draft = ""
     saving = true
   action unlock:
@@ -107,24 +110,59 @@ fn an_edit_from_before_a_write_that_locks_the_field_is_dropped() {
   view:
     column width=300:
       input value=draft input=type submit=send readonly=saving testId="field" aria-label="Field" width=200 height=40
-      text draft testId="held"
+      text `${sent}` testId="sent"
+      button "Save" press=save testId="save"
       button "Unlock" press=unlock testId="unlock"
 "#,
     );
     window.click("field");
-    window.enter();
-    // The person typed before the window heard of the write.
-    let field = window.active().face.field;
-    let late = Sent {
-        field,
-        revision: 1,
-        serial: 0,
-        text: "abc".into(),
-    };
+    window
+}
+
+#[test]
+fn an_edit_from_before_a_write_that_locks_the_field_is_dropped() {
+    let mut window = cleared();
+    let late = window.append("c");
+    press(&mut window, "save");
     window.give(late);
-    assert_eq!(window.active().published.applied, 1);
     press(&mut window, "unlock");
     window.send(Input::Expose);
     window.answer();
-    assert_eq!(window.text("field"), "");
+    assert_eq!([window.text("field"), window.draft().text()], ["", ""]);
+}
+
+#[test]
+fn an_edit_made_again_on_the_locking_write_is_dropped_with_its_original() {
+    let mut window = cleared();
+    let late = window.append("c");
+    press(&mut window, "save");
+    // The write reaches the editor before the edit reaches the app.
+    window.send(Input::Expose);
+    let published = window.active().published;
+    let written = window.draft().receive(&published, 1000).unwrap();
+    let again = written.sent.unwrap();
+    window.give(late);
+    let published = window.active().published;
+    let written = window.draft().receive(&published, 1000).unwrap();
+    assert!(written.text.is_empty() && written.sent.is_none());
+    press(&mut window, "unlock");
+    window.give(again);
+    window.answer();
+    assert_eq!([window.text("field"), window.draft().text()], ["", ""]);
+}
+
+#[test]
+fn enter_after_a_dropped_edit_submits_nothing() {
+    let mut window = cleared();
+    let late = window.append("c");
+    let at = window.draft().submit();
+    let early = window.display.targets().submit(late.field, 1, at);
+    press(&mut window, "save");
+    window.give(late);
+    window.deliver(early);
+    window.answer();
+    assert_eq!(window.display.host.text("sent").unwrap(), "0");
+    // Enter in the text that the person now sees submits it, as in a browser.
+    window.enter();
+    assert_eq!(window.display.host.text("sent").unwrap(), "1");
 }
