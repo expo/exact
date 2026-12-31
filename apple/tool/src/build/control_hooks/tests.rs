@@ -204,7 +204,7 @@ fn a_control_description_links_just_the_hint_reader() {
     let reader = |element: &str, reloadable| {
         let plan = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
         assert!(!crate::selection::native_hints(&plan));
-        if element.starts_with("button") {
+        if element.starts_with("button") || element.starts_with("column") {
             assert!(!crate::selection::accessibility(&plan));
         } else {
             assert!(crate::selection::switch_control(&plan, false, false));
@@ -250,8 +250,10 @@ fn a_control_description_links_just_the_hint_reader() {
         false
     ));
     for kind in ["drag", "drop"] {
+        let points = format!(r#"-exact-accessibility-{kind}-points="center: Clip""#);
+        assert!(reader(&format!(r#"button "Favorites" {points}"#), false));
         assert!(reader(
-            &format!(r#"button "Favorites" -exact-accessibility-{kind}-points="center: Clip""#),
+            &format!(r#"column role="button" aria-label="Clip" {points}"#),
             false
         ));
     }

@@ -621,8 +621,13 @@ final class AccessibilityChecks {
       }
     }
     let before = points()
-    guard let id = snapshot.order.first(where: { snapshot.name($0) == "Clip" }),
-      let clip = host.accessibleTree(id).first as? UIAccessibilityElement
+    guard host.accessibleTree(nil).contains(where: { $0 as? UIView === page }),
+      let group = page.accessibilityElements?.first as? NSObject,
+      let clip = group.accessibilityElements?.first as? UIAccessibilityElement,
+      clip.accessibilityLabel == "Clip",
+      let id = snapshot.order.first(where: { snapshot.name($0) == "Clip" }),
+      let flat = host.baseAccessibility(id, forAutomation: true, inside: false).first
+        as? UIAccessibilityElement
     else {
       failures.append("missing viewless clip")
       return finish()
@@ -661,9 +666,11 @@ final class AccessibilityChecks {
       checkLocations(
         wave, recording.offsetBy(dx: 0, dy: -offset), step < 2 ? ["Clip", "Handle"] : [],
         ["Insert before", "Insert after"])
-      checkLocations(
-        clip, strip.offsetBy(dx: 0, dy: -offset), step < 2 ? ["Lift"] : [],
-        step < 2 ? ["Before", "After"] : [])
+      for element in [clip, flat] {
+        checkLocations(
+          element, strip.offsetBy(dx: 0, dy: -offset), step < 2 ? ["Lift"] : [],
+          step < 2 ? ["Before", "After"] : [])
+      }
     }
     checkBoth(0)
     let top = wave.accessibilityActivationPoint.y
@@ -684,6 +691,22 @@ final class AccessibilityChecks {
         failures.append("retained drag or drop locations did not resize")
       }
       wave.bounds = saved
+      let frame = clip.accessibilityFrameInContainerSpace
+      let ends = clip.accessibilityDropPointDescriptors ?? []
+      clip.accessibilityFrameInContainerSpace.size.width = 120
+      if ends.map(\.point) != [6, 114].map({ CGPoint(x: frame.minX + $0, y: frame.midY) }) {
+        failures.append("retained viewless destinations did not resize")
+      }
+      clip.accessibilityFrameInContainerSpace = frame
+      let listing = clip.accessibilityContainer as? UIView
+      // While the tree is built, UIKit sees the nearest parent but the frame is in the list.
+      clip.accessibilityContainer = wave
+      if ends.first?.view !== listing {
+        failures.append("used the parent instead of the listing view")
+      }
+      clip.accessibilityContainer = nil
+      if ends.first?.view != nil { failures.append("retained a detached destination") }
+      clip.accessibilityContainer = listing
     }
     // The control starts after a word, and its second line at the edge of the paragraph.
     let start = route.accessibilityActivationPoint

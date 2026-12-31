@@ -68,28 +68,36 @@ private func coordinates(_ text: Substring) -> [CGFloat]? {
   return result.isEmpty ? nil : result
 }
 
+@MainActor private func dragContainer(_: some UIAccessibilityElement, _ parent: UIView) -> UIView? {
+  parent
+}
+
 /// UIKit retains the descriptor across layout changes and holds its view weakly.
 @MainActor private final class DragLocation: UIAccessibilityLocationDescriptor {
   private let position: [CGFloat]
-  private weak var element: UIAccessibilityElement?
+  private weak var target: NSObject?
 
   init?(_ name: String, _ position: [CGFloat], _ target: NSObject) {
     let element = target as? UIAccessibilityElement
     guard let view = target as? UIView ?? element?.accessibilityContainer as? UIView else {
       return nil
     }
-    self.element = element
+    self.target = target
     self.position = position
     super.init(attributedName: NSAttributedString(string: name), point: .zero, in: view)
   }
 
   // A viewless element and its frame follow the container that lists it.
   override var view: UIView? {
-    element?.accessibilityContainer as? UIView ?? super.view
+    guard let element = target as? UIAccessibilityElement else { return target as? UIView }
+    guard let parent = element.accessibilityContainer as? UIView else { return nil }
+    return dragContainer(element, parent)
   }
 
   override var point: CGPoint {
-    let bounds = element?.accessibilityFrameInContainerSpace ?? view?.bounds ?? .zero
+    guard let view else { return .zero }
+    let bounds =
+      (target as? UIAccessibilityElement)?.accessibilityFrameInContainerSpace ?? view.bounds
     return CGPoint(
       x: bounds.minX + bounds.width * position[0] + position[1],
       y: bounds.minY + bounds.height * position[2] + position[3])
