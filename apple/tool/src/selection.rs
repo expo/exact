@@ -823,7 +823,7 @@ pub(crate) fn smart_typing(plan: &Plan) -> bool {
 }
 
 pub fn writing_suggestions(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::WritingSuggestions])
+    native_property(plan, &[PropId::WritingSuggestions, PropId::WritingTools])
 }
 
 pub(crate) fn next_on_pad(plan: &Plan) -> bool {
@@ -1189,7 +1189,7 @@ mod access;
 use access::names_role;
 pub(crate) use access::{
     access_disabled, accessibility_focus, disclosures, element_access, may_have_role,
-    radio_segments, status_announcements,
+    radio_segments, scroll_status, status_announcements,
 };
 pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
 mod keys;

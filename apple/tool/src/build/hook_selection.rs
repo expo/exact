@@ -504,6 +504,7 @@ impl SwiftHooks {
                 | "radio-size"
                 | "system-actions"
                 | "list-menu"
+                | "scroll-status"
                 | "page-turn"
                 | "page-turn-manual"
                 | "page-turn-delay"
