@@ -8,7 +8,7 @@ use std::{
     sync::{mpsc, Arc},
 };
 
-#[path = "../src/android/world_surface/models.rs"]
+#[path = "../src/android/model_worker.rs"]
 mod bridge;
 #[path = "jvm/jdk.rs"]
 mod jdk;
@@ -28,9 +28,27 @@ package dev.exact.shell;
 public class ExactWorldSurface {
     final Object handleLock = new Object();
     long handle;
+    boolean ready;
+    boolean destroyed;
+
+    static void refused(ExactWorldSurface surface) {
+        try {
+            WorldModels.send(surface, "stage", null);
+            throw new AssertionError("accepted unavailable surface");
+        } catch (IllegalStateException expected) {}
+    }
     public static void exercise(long address) {
         ExactWorldSurface surface = new ExactWorldSurface();
         surface.handle = address;
+        try {
+            WorldModels.send(null, "stage", null);
+            throw new AssertionError();
+        } catch (IllegalArgumentException expected) {}
+        refused(surface);
+        surface.ready = true;
+        surface.destroyed = true;
+        refused(surface);
+        surface.destroyed = false;
         byte[] file = {0, -1, 1};
         if (!WorldModels.send(surface, "stage", file)) throw new AssertionError();
         if (WorldModels.send(surface, "stage", null)) throw new AssertionError();
@@ -74,6 +92,12 @@ public class ExactWorldSurface {
         Ok(reply)
     }));
     vm.attach_current_thread_for_scope(|env| -> jni::errors::Result<()> {
+        let helper = classes.0.join("dev/exact/shell/WorldModels.class");
+        let hidden = helper.with_extension("hidden");
+        fs::rename(&helper, &hidden).unwrap();
+        assert!(bridge::register(env).is_err());
+        assert!(!env.exception_check());
+        fs::rename(hidden, helper).unwrap();
         bridge::register(env)?;
         env.call_static_method(
             jni_str!("dev/exact/shell/ExactWorldSurface"),
@@ -84,6 +108,13 @@ public class ExactWorldSurface {
         Ok(())
     })
     .unwrap();
+    let worker = activity.models.worker().unwrap();
+    activity.models.publish(Arc::new(|_, _| unreachable!()));
+    assert!(Arc::ptr_eq(&worker, &activity.models.worker().unwrap()));
+    activity.models.close();
+    assert!(activity.models.worker().is_none());
+    activity.models.publish(worker);
+    assert!(activity.models.worker().is_none());
     drop(activity);
     let file = Some(vec![0, 255, 1]);
     assert_eq!(

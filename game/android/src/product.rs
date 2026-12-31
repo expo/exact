@@ -257,9 +257,9 @@ fn drive<
         return Ok(());
     };
     #[cfg(feature = "models")]
-    if let Some(worker) = models {
-        crate::publish_models(&boot.models, worker?);
-    }
+    let retry = models
+        .transpose()?
+        .map(|worker| crate::publish_models(&boot.models, worker));
     // P9: silent worlds leave `audio_slot` as `None` and never open AAudio.
     let mut audio = audio_slot
         .lock()
@@ -270,7 +270,7 @@ fn drive<
             MobileAudioController::new(pull, move |p| L::open_audio(p, Arc::clone(&wake)))
         });
     let report = boot.report.clone();
-    let ran = pump.drive_with_surface_and_audio(
+    let ran = pump.drive_loop(
         &mut mount,
         frame,
         &mut handle,
@@ -278,6 +278,12 @@ fn drive<
         &boot.posts,
         boot.record.as_deref(),
         audio.as_mut(),
+        || {
+            #[cfg(feature = "models")]
+            if let Some(retry) = &retry {
+                retry();
+            }
+        },
     );
     #[cfg(debug_assertions)]
     let ran = ran.and(readings.write(&boot.files_dir, game.name));

@@ -72,10 +72,10 @@ fn the_registered_preview_answers_once_on_each_picture() {
     .bundle()
     .unwrap();
     #[cfg(feature = "models")]
-    let send = {
+    let (send, retry) = {
         let port = exact_android_shell::models::ModelPort::default();
-        exact_game_android::publish_models(&port, models);
-        port.worker().unwrap()
+        let retry = exact_game_android::publish_models(&port, models);
+        (port.worker().unwrap(), retry)
     };
     let mut time = 0;
     for expected in [true, false] {
@@ -90,6 +90,11 @@ fn the_registered_preview_answers_once_on_each_picture() {
             models.unload_model("stage").unwrap()
         };
         assert!(wake.take_draw());
+        #[cfg(feature = "models")]
+        {
+            retry();
+            assert!(wake.take_draw());
+        }
         assert_eq!(reply.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
         for _ in 0..50 {
             let period = 16_666_667;
@@ -163,7 +168,9 @@ fn android_workers_follow_their_own_mount() {
     let port = ModelPort::default();
     assert!(port.worker().is_none());
     let (made, models, wake) = mount();
-    exact_game_android::publish_models(&port, models);
+    let retry = exact_game_android::publish_models(&port, models);
+    retry();
+    assert!(!wake.draw_requested());
     let worker = port.worker().unwrap();
     let reply = worker("stage", None).unwrap();
     assert!(wake.take_draw());

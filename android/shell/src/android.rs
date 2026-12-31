@@ -131,6 +131,9 @@ macro_rules! entry {
 #[cfg(feature = "surfaces")]
 #[allow(unsafe_code)]
 mod app_surface;
+#[cfg(feature = "models")]
+#[allow(unsafe_code)]
+mod model_worker;
 #[allow(unsafe_code)]
 mod world_surface;
 
@@ -248,6 +251,8 @@ macro_rules! adapt {
             let mut activity = unsafe { Box::from_raw(handle as *mut Activity) };
             let (wall, input) = activity.clock.stamps();
             activity.posts.close();
+            #[cfg(feature = "models")]
+            activity.models.close();
             activity.surface.main.$handler($edge, wall, input);
             drop(activity.thermal.take());
             // The holder may call back after onDestroy returns.
