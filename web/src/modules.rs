@@ -94,7 +94,6 @@ pub(crate) struct Modules {
     /// An action can reach `copyText`, and the app has its grant.
     pub(crate) copies: bool,
     needs_activation: bool,
-    pub(crate) script_streams: bool,
     /// The operations of `local/*` packages that their schema lets run without a recent press,
     /// each with its extension.
     press_free: BTreeSet<(String, String)>,
@@ -743,7 +742,6 @@ impl Modules {
         });
         Ok(Self {
             host,
-            script_streams,
             beyond_policy,
             account_sources: account,
             app_sources,

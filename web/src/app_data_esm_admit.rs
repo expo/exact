@@ -2,6 +2,48 @@
 use oxc_ast::ast;
 use std::collections::BTreeSet;
 
+pub(super) fn iterator_sources(
+    parsed: &oxc_parser::ParserReturn<'_>,
+    semantic: &oxc_semantic::Semantic<'_>,
+    sources: &[String],
+) -> BTreeSet<String> {
+    let mut candidates: BTreeSet<_> = sources.iter().cloned().collect();
+    for export in &parsed.module_record.local_export_entries {
+        let (Some(name), Some(local)) = (export.export_name.span(), export.local_name.name())
+        else {
+            continue;
+        };
+        if answers_once(semantic, local.as_str()) {
+            candidates.remove(name.source_text(semantic.source_text()));
+        }
+    }
+    candidates
+}
+
+/// A checked async function without `*` returns a promise of one answer.
+/// Ordinary functions can return a custom iterator or forward a generator.
+fn answers_once(semantic: &oxc_semantic::Semantic<'_>, local: &str) -> bool {
+    use oxc_ast::AstKind;
+    let scopes = semantic.scoping();
+    let Some(&symbol) = scopes.get_bindings(scopes.root_scope_id()).get(local) else {
+        return false;
+    };
+    if scopes.symbol_is_mutated(symbol) || !scopes.symbol_redeclarations(symbol).is_empty() {
+        return false;
+    }
+    match semantic.nodes().kind(scopes.symbol_declaration(symbol)) {
+        AstKind::Function(f) => f.r#async && !f.generator,
+        AstKind::VariableDeclarator(var) => {
+            match var.init.as_ref().map(ast::Expression::get_inner_expression) {
+                Some(ast::Expression::ArrowFunctionExpression(f)) => f.r#async,
+                Some(ast::Expression::FunctionExpression(f)) => f.r#async && !f.generator,
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
 pub(super) const FORBIDDEN_GLOBALS: &[&str] = &[
     "__exactNativeCall",
     "__exactDirect",

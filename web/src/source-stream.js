@@ -9,8 +9,11 @@
 /*}else{*//*}owned*/// Readers belong to committed requests. Retire after commit so rollback leaves
 // the previous reader live. A late module may return a stream after retirement.
 const $readers=new Map();
-function $retireSources(all=false){/*script{*/
-  if(all)$retireScopes();/*}else{*//*}script*/
+function $retireSources(all=false){
+  if(all){
+    hidden=true;/*script{*/
+    $retireScopes();/*}else{*//*}script*/
+  }
   for (const [i,{seq,reader}] of $readers) {
     if (all||resources[i]?.seq!==seq) {
       $readers.delete(i);
@@ -19,7 +22,7 @@ function $retireSources(all=false){/*script{*/
   }
 }
 addEventListener('pagehide',e=>{if(!e.persisted)$retireSources(true)});
-r.addEventListener('exact-retire',()=>{hidden=true;$retireSources(true)});
+r.addEventListener('exact-retire',()=>$retireSources(true));
 async function $sourceResult(i, seq, value, settle){
   /*script{*/const iterator=typeof value?.next==='function';
   if(!iterator)return settle(true,value);

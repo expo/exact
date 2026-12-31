@@ -33,6 +33,7 @@ pub(crate) struct AppModule {
     /// The standalone entry includes app.ts.
     pub(crate) typescript: bool,
     pub(crate) local_imports: bool,
+    pub(super) iterator_sources: BTreeSet<String>,
     pub(crate) owned_sources: bool,
     pub(crate) client: Option<Client>,
     pub(crate) wasm_paths: Vec<String>,
@@ -93,9 +94,16 @@ pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.facts.app_module.enabled() && plan.facts.app_module.has_source(plan.str(row.source))
 }
 
-/// The same import selects both the module adapter and its resource reader.
+/// A page can use the module adapter without displaying intermediate results.
 pub(crate) fn script_streams(plan: &Plan) -> bool {
-    plan.facts.app_module.local_imports && plan.facts.modules.script_streams
+    let module = &plan.facts.app_module;
+    let names = &module.iterator_sources;
+    module.local_imports
+        && !names.is_empty()
+        && plan
+            .resources
+            .iter()
+            .any(|row| names.contains(plan.str(row.source)))
 }
 
 /// True when this plan needs the ESM dispatcher.
@@ -194,6 +202,7 @@ pub(crate) fn prepare_with_direct(
     let mut maps = private.as_ref().map(|_| Vec::new());
     let mut grants = GrantedCapabilities::default();
     let mut local = false;
+    let mut iterator_sources = BTreeSet::new();
     let mut direct_fns = BTreeSet::new();
     let mut direct_table = false;
     let mut required = vec![(0, required_exports.to_vec())];
@@ -236,6 +245,9 @@ pub(crate) fn prepare_with_direct(
             .with_build_nodes(true)
             .build(&parsed.program)
             .semantic;
+        if modules.is_empty() && map.imports_module_stream() {
+            iterator_sources = admit::iterator_sources(&parsed, &semantic, required_exports);
+        }
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
         if (imports.keys()).any(|id| id.starts_with(exact_js_ts_build::CONVEX)) {
@@ -479,6 +491,7 @@ pub(crate) fn prepare_with_direct(
             asset_path: path(0),
             typescript: true,
             local_imports: local,
+            iterator_sources,
             client,
             exports: required_exports.iter().cloned().collect(),
             assets,
