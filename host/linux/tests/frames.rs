@@ -1258,3 +1258,20 @@ fn seeded_clipped_text_is_drawn_once_it_scrolls_into_view() {
         assert_eq!(has_ink(app.frame()), shown, "after {by}");
     }
 }
+
+#[test]
+fn seeded_larger_letters_can_reach_into_the_clip() {
+    let mut app = open(
+        r#"component App
+  state large = false
+  action toggle
+    large = !large
+  view
+    box width=60 height=40 overflow="hidden" position="relative"
+      text "MMMM" position="absolute" left=-50 width=180 height=1 font-size=(large ? 24 : 8) color="white"
+"#,
+    );
+    assert!(app.frame().pixels.iter().all(|&b| b == 0));
+    app.act("toggle", &[]).unwrap();
+    assert!(app.frame().pixels.iter().any(|&b| b != 0));
+}

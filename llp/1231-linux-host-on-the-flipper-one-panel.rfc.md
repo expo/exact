@@ -149,12 +149,16 @@ These are the system interface's own rules, from its guide to writing an app (`d
       uses. A plain alert reserves the height of its title at the width
       inside the card, including every wrapped line. Glyphs have grey
       edges, because subpixel edges are wrong over a clear ground.
-    - A scroll can move plain text without changing the scene. Keep the
-      bounds of offscreen ink relative to its label for that revision,
-      font context and font map. At the same line width and box height,
-      skip shaping only while those bounds, including the antialiasing
-      margin, still miss the clip. A glyph can extend beyond its box
-      (`seeded_new_text_can_reach_into_the_clip`).
+    - A scroll can move plain text without changing its ink. Record
+      offscreen ink relative to its label, for that scene generation,
+      font context and font map. Across revisions, keep bounds for up to
+      4096 labels of at most 128 bytes each. Check the text, type, language,
+      alignment, wrapping and ellipsis again. At the same line width and box
+      height, skip shaping only while the ink and its antialiasing margin
+      miss the clip. A longer word or a larger face can bring a glyph into
+      view even when its box stays outside
+      (`seeded_new_text_can_reach_into_the_clip` and
+      `seeded_larger_letters_can_reach_into_the_clip`).
     - Opening refuses by name what a frame would leave out: lists,
       sideways scrolling, fields, popovers, a `transform` that skews,
       `transform-origin`, a turn about another axis, motion of a dialog or of
