@@ -491,6 +491,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             ];
             self.checks_script() =>
                 [include_str!("../../../delivery/swift/ScriptCheck.swift")];
+            self.development && delivery_view => [
+                "@MainActor func runsDeliveredPlan(_ view: SessionView) -> Bool { DeliveryHost.attached(to: view)?.runsStaged == true }\n"
+            ];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin && !self.account_windows => [ORIGIN_DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin && self.account_windows => [SCENE_DELIVERY_HOOKS];
@@ -888,6 +891,10 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         hooks.emit(&mut links);
         let session = links.contains("func deliverySessionRefusal(");
         assert_eq!(links.contains("func deliveryAdmitsStage("), session);
+        assert_eq!(
+            links.contains("func runsDeliveredPlan("),
+            hooks.development && hooks.delivery == DeliveryHooks::View
+        );
         let mut header = String::new();
         let mut registry = String::new();
         hooks
@@ -904,6 +911,10 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         ..SwiftHooks::default()
     };
     assert!(checks(view()));
+    assert!(checks(SwiftHooks {
+        development: true,
+        ..view()
+    }));
     assert!(checks(SwiftHooks {
         switch_control: true,
         ..view()
