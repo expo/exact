@@ -150,7 +150,7 @@ impl Document {
     /// move the ranges of a newer draft or interrupt a composition.
     #[cfg(feature = "decorations")]
     pub fn decorate(&mut self, text: &str, runs: Vec<Decoration>) -> Result<bool, Refused> {
-        if self.marked.is_some() || self.text != text || self.decorations() == runs {
+        if self.marked.is_some() || self.decorations() == runs || self.text != text {
             return Ok(false);
         }
         let mut end = 0;

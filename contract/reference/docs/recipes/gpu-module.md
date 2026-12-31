@@ -358,7 +358,7 @@ small events such as a new title or an ended session.
 
 ### Pass a colour of the design
 
-On the web, Android, iOS, macOS and Linux a canvas can pass a colour with `color("…")`, which takes a token of
+On the web, Android, iOS, macOS, Linux and Windows a canvas can pass a colour with `color("…")`, which takes a token of
 `app.forma`, a colour role such as `-exact-label`, or a CSS colour:
 
 ```text
@@ -382,9 +382,10 @@ once with the new values and the surface draws once. It stays mounted.
 A colour outside sRGB is clipped to it. `AccentColor` is the nearest `accent-color`, else the
 design's colour for it, else the system's. On macOS a surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
 blue instead. Give both an explicit token to match them. On Linux a surface and a box take the
-desktop's accent only inside `accent-color="auto"`, and elsewhere show the fallback blue. On Android
-and Linux, a box whose design sets `AccentColor` keeps that colour inside an `accent-color`, while
-the surface takes the nearest `accent-color`.
+desktop's accent only inside `accent-color="auto"`, and elsewhere show the fallback blue. On Android,
+Linux and Windows, a box whose design sets `AccentColor` keeps that colour inside an `accent-color`.
+The surface takes the nearest `accent-color`. An inner `accent-color="auto"` restores the design’s
+colour for the surface.
 
 A chart then needs no colour of its own for dark mode or for another look. The design has them all:
 
@@ -415,8 +416,11 @@ component App:
 runs, pass each colour and a boolean that says which one to draw. An app's own `fn color` keeps its
 meaning.
 
-`exact check` refuses `color(…)` for Windows. Keep the colours in the crate there, and pass a boolean
-that picks one. For the other native hosts it refuses a token with a `-exact-platform-color()`.
+On Windows a contrast theme gives each visible colour the window background, just as it does
+for a box. Transparent colours stay transparent. Two different inputs can therefore give the
+same colour. Use a shape or a label as well as colour to distinguish them.
+
+On every native host `exact check` refuses a token with a `-exact-platform-color()`.
 
 ## Hear fingers, the mouse and keys
 
@@ -426,7 +430,7 @@ that picks one. For the other native hosts it refuses a token with a `-exact-pla
 | `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. `w.modifiers` has the keys held with it. |
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
 | `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. `k.key` is its text or its name, and `k.modifiers` the keys held with it. |
-| `Edit(edit)` | Except on Windows, a draft, committed text or a deletion from an [input method](#write-japanese-chinese-and-accents) or a software keyboard. |
+| `Edit(edit)` | A draft, committed text or a deletion from an [input method](#write-japanese-chinese-and-accents) or a software keyboard. |
 | `Focus(on)` | Whether the window takes input. |
 | `Visibility(shown)` | Whether the host shows the surface. |
 
@@ -515,7 +519,7 @@ is a guess from the size of the step: a mouse wheel on a Mac or on a zoomed page
 
 An input method shows a draft while a person types, and then commits a word. A phone's keyboard
 writes in the same way. To let them write into a drawer, add `inputmode="text"` to its `canvas`. This
-works on every host except Windows:
+works on every host.
 
 ```text
 component Editor:
@@ -563,7 +567,7 @@ impl Line {
 ```
 
 - `Edit::Compose { text, marked: [start, end] }` replaces the previous draft. Underline the marked
-  part of `text`. The offsets count UTF-16 units and exclude the end. On macOS, the input method can
+  part of `text`. The offsets count UTF-16 units and exclude the end. On macOS and Windows, the input method can
   mark one part of a word. Linux and the web mark the whole draft.
 - `Edit::Commit(text)` clears the draft and inserts the string once. An empty string cancels the
   draft. The Enter key of a software keyboard sends `"\n"`.
@@ -588,6 +592,8 @@ self.waker.set_text_cursor([x, y], line_height);
   On iOS, `inputmode="none"` hides it, and a hardware keyboard keeps the canvas.
 - On a Mac, click the canvas to give it the input method. While a draft is open, the input method can
   take shortcuts with Control to convert it.
+- On Windows, click the canvas to give it the input method. A dead key arrives as `Dead`, and the
+  next key carries the combined character, such as `é`. Insert it once from `key.text()`.
 - On Linux the input method of the desktop hears every key first, chords too. An accent key is a draft
   there, such as `´`, and the next key commits `é`.
 - In a browser a hidden text field at the cursor takes the text. A tap opens the keyboard of a phone,
@@ -803,7 +809,6 @@ that `device` makes everything again.
 | `surface terminal takes frame and font, not fnt.` | Correct the name, or declare it in `ARGS`. |
 | `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
 | ``color("board.dt")`: `board.dt` is no colour token …` | Correct the name. The message ends with the nearest one. |
-| ``dot=color(…)` passes a colour to a surface, which windows does not do yet. …` | Pass a boolean or a number for that host. |
 | `surface "garden" takes no color(…). …` | Only a type under `surfaces` gets a colour, not a game, a shader or a 2D drawer. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |
 | `terminal_view PIPELINES[0], cells.wgsl:14: …` | Fix the shader at that line. |

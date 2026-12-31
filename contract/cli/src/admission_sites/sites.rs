@@ -329,15 +329,16 @@ impl SourceMap {
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
             ));
         }
-        if let Some((span, name, font)) = sites
-            .decoration_font
-            .as_ref()
-            .filter(|_| !matches!(target, "web" | "ios" | "macos" | "android" | "linux"))
-        {
+        if let Some((span, name, font)) = sites.decoration_font.as_ref().filter(|_| {
+            !matches!(
+                target,
+                "web" | "ios" | "macos" | "android" | "linux" | "windows"
+            )
+        }) {
             errors.push(refusal(
                 "lower-decoration-style",
                 *span,
-                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android or Linux."),
+                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android, Linux or Windows."),
             ));
         }
         for (tag, uses) in &sites.svg_filters {

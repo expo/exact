@@ -90,6 +90,7 @@ impl Helper {
             Helper::Custom
             | Helper::PressRole
             | Helper::SelectIds
+            | Helper::ResourceField
             | Helper::StringExtent
             | Helper::CheckedConcat
             | Helper::CheckedText

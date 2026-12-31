@@ -861,6 +861,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     seeks: std::mem::take(&mut seeks),
                     #[cfg(feature = "surfaces")]
                     drawn: Vec::new(),
+                    order: match parts.is_empty() {
+                        true => Vec::new(),
+                        false => reorder::reading(scene),
+                    },
                     parts,
                     folded: disclosure::folded(scene),
                     lost,
