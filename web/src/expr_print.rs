@@ -581,6 +581,66 @@ pub(super) fn membership_count(visible: &str, selected: &str, budget: Option<boo
     }
 }
 
+/// The next operation reads the search key, possibly through record fields.
+/// The search itself, including its step counter, stays with the caller.
+fn searches(ops: &[Instruction]) -> bool {
+    use Opcode::{LoadBound, LoadDerive, LoadItem, LoadLocal, LoadParam, LoadSlot};
+    let Some((item, rest)) = ops.split_first() else {
+        return false;
+    };
+    matches!(
+        item.op,
+        LoadBound | LoadDerive | LoadItem | LoadLocal | LoadParam | LoadSlot
+    ) && rest
+        .iter()
+        .find(|i| i.op != Opcode::Field)
+        .is_some_and(|i| {
+            i.op == Opcode::Call
+                && matches!(
+                    Stdlib::from_wire(i.args[0] as u8),
+                    Some(Stdlib::Includes | Stdlib::IndexOf)
+                )
+        })
+}
+
+pub(super) fn collection(
+    plan: &Plan,
+    scope: &Scope,
+    ops: &[Instruction],
+    at: usize,
+    values: &[Entry],
+) -> (Entry, bool) {
+    use super::fns;
+    let n = values.len();
+    let items: Vec<_> = values.iter().map(|v| v.js.as_str()).collect();
+    let raw_js = format!("[{}]", items.join(","));
+    let is_const = !scope.page
+        && values.iter().all(|v| v.const_literal)
+        && fns::is_closed_const_literal(&raw_js);
+    let const_bounded = is_const && bounded_const_literal(&raw_js);
+    let mut js = fns::shared_list(plan, scope, ops, at, raw_js);
+    // A literal search key can fold at the call. Only name smaller lists
+    // when the search reads its key at run time.
+    let candidate =
+        js.len() >= 48 || js.len() >= 32 && ops[at].op == Opcode::List && searches(&ops[at + 1..]);
+    if is_const && candidate && fns::shares(scope) {
+        js = fns::intern_const_table(plan, &js);
+    } else if ops[at].op == Opcode::Record && n >= 6 && !is_const && !fns::is_analysis(scope) {
+        if let Some(update) = record_update(plan, values, js.len()) {
+            js = update;
+        }
+    }
+    let mut list = entry(js, false);
+    list.const_literal = is_const && !list.js.starts_with("$list");
+    list.style_type = values.iter().find_map(|v| v.style_type);
+    list.empty = ops[at].op == Opcode::List && n == 0;
+    list.picture = values.iter().find_map(|v| {
+        let text = v.value.as_ref()?.as_str()?;
+        text.starts_with('#').then(|| text.to_owned())
+    });
+    (list, const_bounded)
+}
+
 /// A constructor can take its first fields from a wider record. Copy only
 /// the output width, even when every output field is a direct projection.
 pub(super) fn record_update(plan: &Plan, values: &[Entry], inline_bytes: usize) -> Option<String> {

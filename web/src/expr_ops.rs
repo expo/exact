@@ -734,32 +734,8 @@ pub(super) fn lower_ops(
                         projected_record = true;
                         return Ok(Some(field));
                     }
-                    let items: Vec<_> = values.iter().map(|v| v.js.as_str()).collect();
-                    let raw_js = format!("[{}]", items.join(","));
-                    let is_const = !scope.page
-                        && values.iter().all(|v| v.const_literal)
-                        && fns::is_closed_const_literal(&raw_js);
-                    let const_bounded = is_const && printer::bounded_const_literal(&raw_js);
-                    let mut js = fns::shared_list(plan, scope, ops, at, raw_js);
-                    if is_const && js.len() >= 48 && fns::shares(scope) {
-                        js = fns::intern_const_table(plan, &js);
-                    } else if i.op == Opcode::Record
-                        && n >= 6
-                        && !is_const
-                        && !fns::is_analysis(scope)
-                    {
-                        if let Some(update) = printer::record_update(plan, &values, js.len()) {
-                            js = update;
-                        }
-                    }
-                    let mut list = entry(js, false);
-                    list.const_literal = is_const && !list.js.starts_with("$list");
-                    list.style_type = values.iter().find_map(|v| v.style_type);
-                    list.empty = i.op == Opcode::List && n == 0;
-                    list.picture = values.iter().find_map(|v| {
-                        let text = v.value.as_ref()?.as_str()?;
-                        text.starts_with('#').then(|| text.to_owned())
-                    });
+                    let (mut list, const_bounded) =
+                        printer::collection(plan, scope, ops, at, &values);
                     if scope.page && n > 0 {
                         list.js = format!("pageValue({})", list.js);
                         save(&mut list, &mut statements);
