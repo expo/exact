@@ -139,6 +139,12 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         args.push("--config".into());
         args.push("profile.release.panic=\"abort\"".into());
     }
+    if !plan.development && plan.uikit.large_binding_table && links.is_some() {
+        args.extend(strings(&[
+            "--config",
+            "profile.release.package.exact-plan.opt-level=3",
+        ]));
+    }
     if let Some(links) = links {
         force(&mut args, "EXACT_CORE_LINKS", links);
     }
@@ -328,6 +334,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
                 "exact_audio_reports",
             ),
             (plan.playback.video_policy, "exact_video_policy"),
+            (plan.playback.video_cuts, "exact_video_cuts"),
             (plan.playback.video_start, "exact_video_start"),
             (plan.playback.poster, "exact_video_poster"),
             (plan.playback.picture, "exact_video_picture"),
@@ -425,6 +432,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_scroll_zoom"),
         (true, "exact_image_fade"),
         (true, "exact_pane_choice"),
+        (true, "exact_visible_visits"),
         (true, "exact_leave_reply"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
@@ -584,6 +592,7 @@ pub struct UIKitFeatures {
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
     pub(super) bundled_plan: bool,
+    pub(super) large_binding_table: bool,
     pub(super) delivery_check: bool,
     pub(super) control_focus: bool,
     pub(super) keyboard_context: bool,
@@ -746,6 +755,7 @@ pub struct CoreArchivePlan {
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
+    pub visible_visits: bool,
     pub confirm_leave: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
@@ -1080,6 +1090,7 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.visible_visits, "exact_visible_visits"),
         (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.tile_reorder, "exact_tile_reorder"),
         (plan.link_drags, "exact_link_drags"),

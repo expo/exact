@@ -1426,3 +1426,6 @@ leave();
         .unwrap();
     assert!(passed.get());
 }
+
+#[path = "tabs_tests.rs"]
+mod tabs;

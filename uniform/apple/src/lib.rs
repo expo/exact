@@ -260,6 +260,26 @@ pub unsafe extern "C" fn exact_uniform_draw(view: *mut c_void) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_still(
+    view: *mut c_void,
+    node: u32,
+    width: u32,
+    height: u32,
+    scale: f32,
+    dark: bool,
+    whole: bool,
+) -> *const CGImage {
+    if width == 0 || height == 0 {
+        return null();
+    }
+    let scheme = if dark { Scheme::Dark } else { Scheme::Light };
+    let size = Size { width, height };
+    let still = unsafe { held(view) }.still(node, size, scale, scheme, whole);
+    let image = still.and_then(|still| encoded::image(&still, size));
+    image.map_or(null(), |image| CFRetained::into_raw(image).as_ptr())
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_refresh(
     view: *mut c_void,
     part: u32,

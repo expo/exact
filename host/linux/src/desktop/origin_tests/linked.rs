@@ -36,15 +36,14 @@ impl Notes {
         let bytes = api::encode(&described, plan).unwrap();
         let digest = Sha256::digest(&bytes).into();
         let (opened, plan) = api::providers::decode(&bytes, digest).unwrap();
-        let Some(api::Payload::Providers(data)) = &opened.payload else {
-            panic!("expected linked modules")
-        };
-        let envelope = data.envelope().unwrap().unwrap();
+        let envelope = api::origin::collection(&opened).unwrap().unwrap();
         #[cfg_attr(not(feature = "script"), allow(unused_mut))]
         let mut calls = services(&plan);
         #[cfg(feature = "script")]
-        if let Some(module) = &data.module {
-            calls.run_script(&plan, module.clone()).unwrap();
+        if let Some(api::Payload::Providers(data)) = &opened.payload {
+            if let Some(module) = &data.module {
+                calls.run_script(&plan, module.clone()).unwrap();
+            }
         }
         let root = tempfile::tempdir().unwrap();
         let linked: script::Connect =

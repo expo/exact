@@ -370,8 +370,8 @@ pub use theme::{
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
     linked_colour as theme_linked_colour, paint_value as theme_paint_value, platform_fallback,
-    scheme_colour, surface_colour, surface_colour_value, surface_colours, surface_role,
-    takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
+    platform_name, scheme_colour, surface_colour, surface_colour_value, surface_colours,
+    surface_role, takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -967,6 +967,14 @@ impl Links {
             let selected = SELECT & self.property_mask;
             if host == AdmissionHost::Portable && self.windows_display() && key == "style.cursor" {
                 return Some(Lower::Paint(crate::vocab::StyleId::Cursor as u16));
+            }
+            if host == AdmissionHost::Portable
+                && self.windows_display()
+                && key == "style.scroll_snap_stop"
+            {
+                return Some(Lower::Style(
+                    exact_core::style_ir::StylePropId::SCROLL_SNAP_STOP,
+                ));
             }
             let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable

@@ -106,6 +106,7 @@ pub(in super::super) fn present<const SELECT: u32>(
     sides: &mut Sides,
     node: u32,
     kind: Kind,
+    declaration: u32,
     row: &TextNode,
     style: Option<&ComputedStyle>,
     paint: Option<&PaintInputs<'_>>,
@@ -192,7 +193,11 @@ pub(in super::super) fn present<const SELECT: u32>(
     if let Some(press) = crate::carried::press_feedback_row(node, paint) {
         side(sides, press);
     }
-    if let Some((animation, wire)) = crate::carried::keyframe_anim_row(node, paint)? {
+    if let Some((animation, wire)) = crate::carried::keyframe_anim_row(
+        node,
+        || Some(crate::carried::exit_address(core, row.id, declaration)),
+        paint,
+    )? {
         insert(sides, animation, wire);
     }
     Ok(())

@@ -711,7 +711,10 @@ impl WindowState {
                 .return_to
                 .take()
                 .and_then(|weak| weak.upgrade())
-                .filter(|w| w.is_ancestor(&self.body) && w.is_visible() && w.is_sensitive())
+                .filter(|w| {
+                    let shows = w.is_visible() && !places::hidden(w);
+                    w.is_ancestor(&self.body) && shows && w.is_sensitive()
+                })
                 .or_else(|| {
                     // The action's own `focus` comes once the frame is drawn.
                     let aimed = native::aim::focuses(&aim, &self.widgets);
@@ -863,7 +866,7 @@ async fn session(
     }
     let ground: Ground = glib::Object::new();
     ground.set_size_request(320, 360);
-    let fixed = Fixed::new();
+    let fixed = native::container();
     let overlay = gtk4::Overlay::new();
     overlay.set_child(Some(&ground));
     #[cfg(feature = "world-trial")]

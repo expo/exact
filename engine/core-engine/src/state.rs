@@ -244,7 +244,7 @@ pub(super) struct HostConfig {
     ))]
     pub(super) display_scale: f32,
     #[cfg(exact_tier2_text)]
-    pub(super) tier2_driver: Option<viewport::Tier2DriverHook>,
+    pub(super) tier2_driver: Option<viewport::Tier2Driver>,
     #[cfg(exact_tier2_text)]
     pub(super) tier2_handle: Option<Box<dyn core::any::Any>>,
     /// The kernel text-style table column the host selected.
@@ -335,6 +335,8 @@ impl HostConfig {
             native_button_sizing: self.native_button_sizing,
             grouped_card_floor: self.grouped_card_floor,
             border_grid: self.border_grid,
+            #[cfg(exact_tier2_text)]
+            tier2_driver: self.tier2_driver.clone(),
             ..host
         }
     }
@@ -399,12 +401,12 @@ impl HostConfig {
             inputs.pixels = Some(pixels);
         }
         #[cfg(exact_tier2_text)]
-        if let Some(hook) = self.tier2_driver.as_mut() {
+        if let Some(hook) = &self.tier2_driver {
             #[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
             {
                 inputs.markdown_runs = Some(crate::carried::markdown::runs);
             }
-            hook.apply(&mut inputs);
+            hook.borrow_mut().apply(&mut inputs);
         }
         inputs
     }
@@ -591,6 +593,7 @@ pub struct ShownLayer {
 
 /// What a host reports for actions to measure, made by its first report.
 #[cfg(any(
+    exact_visible_visits,
     exact_scroll_metrics,
     exact_point_reads,
     not(exact_core_product),
@@ -598,6 +601,8 @@ pub struct ShownLayer {
 ))]
 #[derive(Default)]
 pub(super) struct Measured {
+    #[cfg(exact_visible_visits)]
+    pub(super) presented: Option<presented::Presented>,
     /// How far the host's own bars reach over each scroller: top, right, bottom, left.
     #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
     pub(super) insets: BTreeMap<SlotId, (u32, [f32; 4])>,
@@ -639,6 +644,7 @@ pub(super) struct PublicationState<const SELECT: u32> {
     #[cfg(not(exact_core_no_std))]
     pub(super) frame_epoch: Option<(u64, Option<SlotId>, bool)>,
     #[cfg(any(
+        exact_visible_visits,
         exact_scroll_metrics,
         exact_point_reads,
         not(exact_core_product),
@@ -708,13 +714,23 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             last: None,
             #[cfg(not(exact_core_no_std))]
             frame_epoch: None,
-            #[cfg(any(
-                exact_scroll_metrics,
-                exact_point_reads,
-                not(exact_core_product),
-                all(exact_range_frames, not(exact_core_no_std))
+            #[cfg(all(
+                not(exact_visible_visits),
+                any(
+                    exact_scroll_metrics,
+                    exact_point_reads,
+                    not(exact_core_product),
+                    all(exact_range_frames, not(exact_core_no_std))
+                )
             ))]
             measured: None,
+            #[cfg(exact_visible_visits)]
+            measured: exact_core_plan::host_facts::reads_visible_visits(_plan).then(|| {
+                Box::new(Measured {
+                    presented: Some(Default::default()),
+                    ..Default::default()
+                })
+            }),
             entries: Default::default(),
             covered: Default::default(),
             #[cfg(exact_native)]

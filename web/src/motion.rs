@@ -879,9 +879,11 @@ pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==nu
 /// The gesture module and the engine it fetches as it starts.
 pub(crate) fn addresses(plan: &Plan) -> Option<(String, String)> {
     let motion = &plan.facts.motion;
+    let root = crate::embed_build::root(plan);
+    let address = |file| format!("{root}{file}");
     motion
         .wasm
-        .then(|| (format!("/{}", motion.module), format!("/{}", motion.engine)))
+        .then(|| (address(&motion.module), address(&motion.engine)))
 }
 
 /// Load the program engine only for documents that run a gesture program.
@@ -908,7 +910,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     // Keep the session script off the import stack, as for the module host.
     format!("let $motion,$motionClosed=false;function retireMotion(){{$motionClosed=true;$motion?.close();$motion=null;r.removeEventListener('exact-retire',retireMotion);removeEventListener('pagehide',motionHide);}}function motionHide(e){{if(!e.persisted)retireMotion();}}\
     r.addEventListener('exact-retire',retireMotion);addEventListener('pagehide',motionHide);\
-    Promise.resolve().then(()=>import('/{}')).then(m=>m.mountMotion(r{own})).then(h=>{{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}}).catch(e=>{{if(!$motionClosed)console.error('Exact motion startup failed',e);}});", plan.facts.motion.module)
+    Promise.resolve().then(()=>import('{}{}')).then(m=>m.mountMotion(r{own})).then(h=>{{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}}).catch(e=>{{if(!$motionClosed)console.error('Exact motion startup failed',e);}});", crate::embed_build::root(plan), plan.facts.motion.module)
 }
 
 pub(crate) fn dynamic_style(

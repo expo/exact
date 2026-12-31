@@ -1358,6 +1358,13 @@ impl<C: Sources> Display<C> {
         })
     }
 
+    /// Tell the page whether its window has the keyboard. The next frame reports what a field
+    /// gains or loses with it.
+    #[cfg(feature = "forms")]
+    pub fn follow_keyboard(&mut self, here: bool) {
+        self.view.forms.away = !here;
+    }
+
     /// The editor that the shown frame needs, and the fields that keep a draft.
     #[cfg(feature = "forms")]
     pub fn forms(&self) -> forms::Shown {

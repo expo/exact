@@ -524,14 +524,9 @@ fn a_linux_window_that_plays_no_video_names_what_is_left() {
         ]);
         run("exact check linux", &files).0
     };
-    for (out, reason) in [
-        (game, own),
-        (run(&drawing, &manifest), own),
-        (
-            run(&ordinary, uniform),
-            "The uniform renderer draws no Linux app with a video,",
-        ),
-    ] {
+    let drawn = run(&ordinary, uniform);
+    assert_eq!(drawn.exit_code, 0, "{:?}", drawn.findings);
+    for (out, reason) in [(game, own), (run(&drawing, &manifest), own)] {
         let mut messages = out.findings.iter().map(|f| &f.message);
         assert!(messages.any(|m| m.contains(reason)), "{:?}", out.findings);
     }
@@ -798,4 +793,84 @@ fn windows_accepts_a_granted_feed_and_checks_every_literal() {
         "{:?}",
         out.findings
     );
+}
+
+#[test]
+fn video_cuts_refuse_remote_files() {
+    let mut missed = Vec::new();
+    for host in ["ios", "macos"] {
+        for prefix in ["", "src="] {
+            let app = format!("component App:\n  view:\n    video {prefix}\"https://example.com/a.mp4\" -exact-video-cuts=\"1:5,7:10\"\n");
+            let out = run(
+                &format!("exact check {host} --strict"),
+                &[("app.contract", app.as_bytes()), POSTER[1]],
+            )
+            .0;
+            if out.exit_code != 1
+                || !out.findings.iter().any(|f| {
+                    f.message
+                        .contains("local video file with `-exact-video-cuts`")
+                })
+            {
+                missed.push((host, prefix, out.findings));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
+#[test]
+fn shared_ios_names_video_cuts_beside_background_audio() {
+    let app = br#"component App:
+  view:
+    video "assets/clip.mp4" -exact-video-cuts="1:5,7:10"
+"#;
+    let manifest = br#"{"app":{"id":"org.example.player","name":"Player"},"host":{"ios":{"backgroundModes":["audio"]}},"worlds":{"world":"exact-game-plant-life"}}"#;
+    let out = run(
+        "exact check ios",
+        &[
+            ("app.contract", app),
+            ("app.json", manifest),
+            (
+                "assets/clip.mp4",
+                include_bytes!("../../../web/tests/fixtures/video-part/assets/numbers.mp4"),
+            ),
+        ],
+    )
+    .0;
+    for key in ["host.ios.backgroundModes", "video.-exact-video-cuts"] {
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.actual.as_deref() == Some(key)),
+            "{:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn video_cuts_need_a_standalone_apple_player() {
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        let out = run(
+            &format!("exact check {host} --strict"),
+            &[
+                ("app.contract", b"component App:\n  view:\n    video \"assets/character.mp4\" -exact-video-cuts=\"0:2.5,5:8.133333\" autoplay=true width=320 height=180\n"),
+                ("app.json", br#"{"app":{"id":"org.example.player","name":"Player"}}"#),
+                ("assets/character.mp4", include_bytes!("../../../web/tests/fixtures/video-part/assets/numbers.mp4")),
+            ],
+        ).0;
+        if matches!(host, "ios" | "macos") {
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        } else {
+            assert_eq!(out.exit_code, 1);
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains("-exact-video-cuts")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
 }

@@ -20,10 +20,6 @@ pub fn run_sends() -> Result<(), String> {
     with_sends(app, plan, (), catalogue, options)
 }
 
-/// Whether a program linked for an app plays motion.
-#[cfg(any(feature = "providers", feature = "sends"))]
-const LINKED_MOTION: bool = cfg!(feature = "uniform");
-
 #[cfg(feature = "sends")]
 fn with_sends(
     app: api::App,
@@ -512,45 +508,39 @@ pub(super) fn show_providers(
         }
     };
     #[cfg(feature = "origin")]
-    if let Some(api::Payload::Providers(data)) = &app.payload {
-        #[cfg(feature = "app-code")]
-        let has_app_code = app.app_code.is_some();
-        #[cfg(not(feature = "app-code"))]
-        let has_app_code = false;
-        if let Some(envelope) = data.envelope_for(has_app_code)? {
-            fonts()?;
-            let mut options = Options::collection(&app.id, commands, &plan, dev);
-            options.entry = entry;
-            options.size = size;
-            options.hint_delays = app.hint_delays;
-            #[cfg(feature = "surfaces")]
-            {
-                options.surfaces = surface::App::new(&app);
-            }
-            options.editors = editors;
-            #[cfg(feature = "notifications")]
-            {
-                options.reminders = receiver;
-            }
-            #[cfg(all(feature = "notifications", feature = "tray"))]
-            {
-                options.badges = badges;
-            }
-            return window(app.name.clone(), options, move |font, channels| {
-                origin::run::<false>(
-                    data_dir(&app)?,
-                    app,
-                    envelope,
-                    catalogue,
-                    font,
-                    channels,
-                    dev,
-                    Some(Box::new(|_, input| {
-                        Ok(script::CollectionCalls::linked(calls, input))
-                    })),
-                )
-            });
+    if let Some(envelope) = api::origin::collection(&app)? {
+        fonts()?;
+        let mut options = Options::collection(&app.id, commands, &plan, dev);
+        options.entry = entry;
+        options.size = size;
+        options.hint_delays = app.hint_delays;
+        #[cfg(feature = "surfaces")]
+        {
+            options.surfaces = surface::App::new(&app);
         }
+        options.editors = editors;
+        #[cfg(feature = "notifications")]
+        {
+            options.reminders = receiver;
+        }
+        #[cfg(all(feature = "notifications", feature = "tray"))]
+        {
+            options.badges = badges;
+        }
+        return window(app.name.clone(), options, move |font, channels| {
+            origin::run::<false>(
+                data_dir(&app)?,
+                app,
+                envelope,
+                catalogue,
+                font,
+                channels,
+                dev,
+                Some(Box::new(|_, input| {
+                    Ok(script::CollectionCalls::linked(calls, input))
+                })),
+            )
+        });
     }
     #[cfg(not(feature = "origin"))]
     if matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_some()) {
@@ -562,8 +552,7 @@ pub(super) fn show_providers(
     use api::Transport;
     let transport = linked_transport(&app, &plan)?;
     fonts()?;
-    #[cfg_attr(not(feature = "uniform"), allow(unused_mut))]
-    let mut options = Options {
+    let options = Options {
         settings: settings::open(&plan, || data_dir(&app)),
         #[cfg(feature = "notifications")]
         reminders: receiver,
@@ -585,9 +574,8 @@ pub(super) fn show_providers(
         dev,
         hint_delays: app.hint_delays,
         ..Options::of(&plan)
-    };
-    #[cfg(feature = "uniform")]
-    options.motion::<true>(&plan);
+    }
+    .linked_motion(&plan);
     let reorder = options.reorder;
     #[cfg(feature = "queries")]
     let supervisor = worker
