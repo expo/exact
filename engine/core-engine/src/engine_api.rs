@@ -217,7 +217,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         });
         let keys = self.session.iter();
         let keys = keys.flat_map(|s| s.visible_keys_mismatches());
-        let mut lines = limits.chain(keys).chain(self.log.unkept.iter().cloned());
+        let lines = limits.chain(keys).chain(self.log.unkept.iter().cloned());
+        exact_core::layout_diagnostics! {
+            let session = self.session.as_ref();
+            let lines = lines.chain(session.and_then(refusal::unsettled_insets));
+        }
+        let mut lines = lines;
         lines.find(|why| self.log.limits.insert(why.clone()))
     }
 

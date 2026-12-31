@@ -19,7 +19,9 @@ use exact_schema::PropId::{
 use exact_schema::{NodeType, PropId, StyleId};
 
 mod menus;
-use menus::{menu_groups, menu_popovers, paragraph_menus, role_inside, toolbar_groups};
+use menus::{
+    can_have_role, menu_groups, menu_popovers, paragraph_menus, role_inside, toolbar_groups,
+};
 
 pub(crate) fn mac_access_sets(plan: &Plan) -> bool {
     selection::has_role(plan, &["tree", "treeitem"])
@@ -760,6 +762,7 @@ selection_flags! {
         button_tint: true derived((base.markdown_editor || base.button_face
             && (uses_button(plan, "push-accent") || uses_button(plan, "glass-accent")))
             && (exact_core_link::plan_uses_accent_color(plan) || exact_core_link::app_accent(plan).is_some())),
+        text_shadow: true [hint] from exact_core_link::plan_uses_alpha_shadow(plan),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
@@ -1089,17 +1092,6 @@ fn double_clicks_unpressed(plan: &Plan) -> bool {
     exact_core_plan::native_tables::listeners(plan, EventKind::Dblclick).any(|(_, node)| {
         node.node_type != NodeType::Pressable as u8
             && !exact_core_plan::handles(plan, &node, EventKind::Press)
-    })
-}
-
-fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
-    use exact_apple_stamp::popovers::last_prop;
-    last_prop(plan, node, PropId::AccessibilityRole).is_some_and(|binding| {
-        let mut found = false;
-        let closed = exact_core_plan::closed_string_words(plan, &binding, |name| {
-            found |= matches!(Role::authored(name), Ok(Some(r)) if r.name() == role);
-        });
-        found || !closed
     })
 }
 

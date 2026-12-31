@@ -17,6 +17,10 @@ let barMenuTap: UInt32 = 1 << 30
 ) {}
 
 @MainActor func projectedOverflow(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
+@MainActor func projectedTitleCommands(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
+@MainActor private func installTitleCommands(
+  _: some UIViewController, _: (UInt32) -> [UIBarButtonItem]
+) {}
 
 // A module can install a menu anywhere in the navigation item. Replace
 // only the buttons created here, in UIKit order from the outside edge.
@@ -750,6 +754,7 @@ extension SessionView {
     let bar = controller.navigationItem
     return barPlacementMask != 0 && bar.pinnedTrailingGroup?.barButtonItems.contains(item) == true
       || barPlacementMask != 0 && projectedOverflow(bar).contains(item)
+      || barPlacementMask != 0 && projectedTitleCommands(bar).contains(item)
       || bar.anchor(for: item, openingMenu: openingMenu) != nil ? (controller, item) : nil
   }
 
@@ -976,10 +981,11 @@ extension SessionView {
     if barPlacementMask != 0 {
       let commands = sig.leading + sig.trailing
       func placed(_ value: UInt32) -> [UIBarButtonItem] {
-        commands.compactMap { $0.flags & barPlacementMask == value << 23 ? makeBarItem($0) : nil }
+        commands.compactMap { $0.flags & barPlacementMask == value ? makeBarItem($0) : nil }
       }
-      installBarPlacements(bar, placed(1), placed(2))
-      if custom == 0 { installCenterActions(bar, placed(3)) }
+      installBarPlacements(bar, placed(1 << 23), placed(2 << 23))
+      if custom == 0 { installCenterActions(bar, placed(3 << 23)) }
+      installTitleCommands(controller, placed)
     }
     func ordinary(_ key: ChromeBarItemKey) -> UIBarButtonItem? {
       key.flags & (barPlacementMask | custom) == 0 ? makeBarItem(key) : nil

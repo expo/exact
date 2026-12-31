@@ -1148,6 +1148,19 @@ impl<
         batch: Option<&mut Vec<crate::paint::Quad>>,
         effect: impl Fn(u32) -> Effect,
     ) -> Painted {
+        self.stage_presented_layers::<HARDWARE>(pixels, native, batch, effect, None)
+    }
+
+    /// Also draw the pictures of elements no longer in the scene.
+    pub fn stage_presented_layers<const HARDWARE: bool>(
+        &self,
+        pixels: Vec<u32>,
+        native: &mut impl crate::paint::Native,
+        batch: Option<&mut Vec<crate::paint::Quad>>,
+        effect: impl Fn(u32) -> Effect,
+        #[cfg(feature = "motion-ends")] motion: Option<&motion::Motion>,
+        #[cfg(not(feature = "motion-ends"))] _motion: Option<&()>,
+    ) -> Painted {
         paint_with::<HARDWARE>(
             &self.view(),
             self.sampling,
@@ -1158,6 +1171,8 @@ impl<
             native,
             batch,
             &effect,
+            #[cfg(feature = "motion-ends")]
+            motion.map_or(&[], motion::Motion::leaving),
             None,
             Default::default(),
         )
@@ -1256,7 +1271,7 @@ impl<
             suggestions: Some(&self.engine),
             pictures: &self.given,
             #[cfg(feature = "artwork")]
-            artwork: self.artwork.as_deref(),
+            artwork: self.artwork.as_deref().map(|a| (a, &a.drawings)),
             #[cfg(feature = "dialogs")]
             actions: self.dialogs.as_ref().and_then(|d| d.actions),
             plan: self.engine.plan(),

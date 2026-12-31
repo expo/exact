@@ -3422,8 +3422,8 @@ what Windows needs and what a click does after the app ends.
 |---|---|---|---|
 | `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `actions: ReminderAction[]` (iOS, macOS and Windows), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android, Linux and Windows) | none | `notifications.deliver` |
-| `notificationStatus` | none (iOS, macOS, Android and web) | `NotificationStatus` | `notifications.deliver` |
-| `requestNotificationPermission` | none (iOS, macOS, Android and web) | `NotificationStatus` | `notifications.deliver` |
+| `notificationStatus` | none | `NotificationStatus` | `notifications.deliver` |
+| `requestNotificationPermission` | none | `NotificationStatus` | `notifications.deliver` |
 | `pushSubscription` | none (iOS, Android and web) | `PushSubscription?` | `notifications.push` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
@@ -3434,12 +3434,25 @@ what Windows needs and what a click does after the app ends.
 Read `notificationStatus()` without a prompt. Its `state` is `"prompt"` before a
 decision, `"granted"` when the app may notify and `"denied"` when it may not.
 Hide the control when `available` is false, for example in a browser without
-the Notifications API. Linux and Windows have no equivalent permission call:
-the desktop decides what appears.
+the Notifications API or on a Linux desktop that shows no notifications.
+
+Windows and Linux have no prompt, so `state` is never `"prompt"` there and
+`requestNotificationPermission()` returns the current choice:
+
+- **Windows.** `state` is `"denied"` when the person, a policy or the manifest
+  turned the app's notifications off, as
+  [`ToastNotifier.Setting`](https://learn.microsoft.com/en-us/uwp/api/windows.ui.notifications.toastnotifier.setting)
+  reports it. An app that has never shown a reminder reads `"granted"`.
+- **Linux.** `available` is false when the session has no
+  [notification portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
+  or no notification server. On GNOME, `state` is `"denied"` when an installed
+  app is turned off in **Settings → Notifications**. Other desktops do not tell
+  the app about such a choice, so it reads `"granted"` there.
 
 The [status example](packages/notifications/tests/status/app.contract) checks
-again on return from Settings. Only a press asks for permission. It posts
-nothing. On Android, explain `android.permission.POST_NOTIFICATIONS` in
+again on return from Settings, on all six hosts. In a Linux app with a
+collection, which excludes `exactPage`, call `refresh permission` from a button
+instead. Only a press asks for permission. It posts nothing. On Android, explain `android.permission.POST_NOTIFICATIONS` in
 `permissions` for the request.
 
 ```contract

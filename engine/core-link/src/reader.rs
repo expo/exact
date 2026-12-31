@@ -526,7 +526,7 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
                 let src = v.as_str()?;
                 (html_data(src) && !tab
                     // A message names its page on one line.
-                    || !veto && !(tab && src.contains('\n'))
+                    || !(tab && src.contains('\n'))
                         && exact_core_fetch::normalized_request_url(src)
                             .is_some_and(|url| url.starts_with("https://")))
                 .then_some(())
@@ -562,7 +562,7 @@ const FETCH: &str =
 
 const FITS: &str = r#"takes its height only from a document of the app. Give a web page a `height` and remove `frame-sizing="content-height"`"#;
 
-const VETO: &str = r#"takes `preventDefault()` only on a data:text/html page with sandbox="" or sandbox="allow-scripts". Use an inline document or remove `preventDefault()`"#;
+const VETO: &str = r#"takes `preventDefault()` on an HTTPS or data:text/html page with sandbox="" or sandbox="allow-scripts" and no `partition` or `messageOrigins`. Use that setup or remove `preventDefault()`"#;
 
 const FOLLOWS: &str =
     "follows a link after `navigate=` runs. Remove `preventDefault()` from its action";

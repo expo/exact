@@ -16,11 +16,13 @@ component App:
     goBack
   view:
     column width="100%" height="100%" background-color="#ffffff":
-      main navigationBack="back" flex=1 min-height=0 width="100%":
+      main navigationBack="back" flex=1 min-height=0 width="100%" display="flex" flex-direction="column":
         outlet
-      row position="absolute" left=0 right=0 bottom=0 height=60 background-color="#800080" -exact-safe-area-extend="bottom" testId="bar":
+        row height=40 margin-top=640 background-color="#ffa500":
+          text "Orange"
+      row position="absolute" left=40 right=0 bottom="env(safe-area-inset-bottom)" height=60 background-color="#800080" -exact-safe-area-extend="bottom" testId="bar":
         text "Purple"
-      image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mP4z/AfiBggFAA31gf5htMR8gAAAABJRU5ErkJggg==" alt="Sea" position="absolute" right=0 bottom=0 width=60 height=60 -exact-tint-color="#0000ff" -exact-safe-area-extend="bottom"
+      image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mP4z/AfiBggFAA31gf5htMR8gAAAABJRU5ErkJggg==" alt="Sea" position="absolute" right=0 bottom="env(safe-area-inset-bottom)" width=60 height=60 -exact-tint-color="#0000ff" -exact-safe-area-extend="bottom"
 
 component Home(visitId: string):
   inject:
@@ -107,6 +109,9 @@ component Detail(visitId: string):
         text "Turning"
         svg width=40 height=20 viewBox="0 0 40 20":
           rect width=40 height=20 fill=(turned ? "#0000ff" : "#ff0000") transition="fill 3s linear"
+      row:
+        text "Kept"
+        image (turned ? "https://localhost:9/none.png" : "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mP4z/AfiBggFAA31gf5htMR8gAAAABJRU5ErkJggg==") alt="" width=40 height=20 -exact-tint-color="#804080"
       button "Turn" press=turn testId="turn"
       button "Back" id="back" press=goBack testId="back"
 
@@ -114,7 +119,7 @@ component Titled(visitId: string):
   inject:
     goBack: action()
   view:
-    column navigationKey=visitId background-color="#ffffff":
+    column navigationKey=visitId position="absolute" inset=0 border-radius=40 background-color="#e0ffe0":
       header:
         h1 "Title"
       row background-color="#ff0000":
@@ -123,3 +128,10 @@ component Titled(visitId: string):
       button buttonStyle="filled" press=goBack:
         progress
         text "Busy"
+      list listStyle="inset-grouped" height=300:
+        for group in range(40) key=group:
+          section:
+            row:
+              text `Over ${group}`
+            row:
+              text `Below ${group}`

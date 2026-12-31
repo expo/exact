@@ -95,6 +95,16 @@ class FieldPicturesTest {
         assertEquals("A finger is on the page", 40, editor.top)
     }
 
+    @Test fun aPageOverAGameHasNoWholeFrames() {
+        val views = page.childCount
+        canvas.passThroughUnclaimedTouches = true
+        scene.uniform.beneath(canvas, page)
+        assertEquals(views, page.childCount)
+        canvas.passThroughUnclaimedTouches = false
+        scene.uniform.beneath(canvas, page)
+        assertEquals(views + 1, page.childCount)
+    }
+
     @Test fun aTextThatChangesAfterAScrollMakesItsFieldStale() {
         showWhole()
         editor.stale = false
