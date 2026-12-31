@@ -228,6 +228,21 @@ pub enum Notice {
 }
 
 impl Notice {
+    /// Return true when the provider has yet to see the start and needs no cancellation.
+    pub fn cancel_queued(notices: &mut Vec<Self>, id: u64) -> bool {
+        let mut unclaimed = false;
+        notices.retain(|notice| match notice {
+            Self::Start { id: queued, .. } if *queued == id => {
+                unclaimed = true;
+                false
+            }
+            #[cfg(feature = "script-streams")]
+            Self::Pull(reader) => *reader != id,
+            _ => true,
+        });
+        unclaimed
+    }
+
     /// # Safety
     /// The callbacks copy borrowed bytes synchronously and must not reenter the session.
     pub unsafe fn send(self, owner: *mut c_void, receive: Receive, cancel: Cancel) {
@@ -1093,6 +1108,31 @@ unsafe fn deliver_module(
         });
     settle(loaded);
     result == Verdict::Accepted
+}
+
+#[cfg(feature = "script-streams")]
+#[test]
+fn cancelling_a_reader_withdraws_only_its_queued_pulls() {
+    let start = Notice::Start {
+        id: 1,
+        stamp: CapabilityInfo {
+            ticket: 1,
+            session: 1,
+            generation: 1,
+            owner: 1,
+            kind: exact_engine_api::Kind::Subscription,
+        },
+        stream: true,
+        gesture: false,
+        origin: None,
+        target: "local/workspace.frames".into(),
+        args: vec![],
+    };
+    let mut queue = vec![start, Notice::Pull(1), Notice::Pull(2)];
+    assert!(Notice::cancel_queued(&mut queue, 1));
+    assert!(matches!(queue.as_slice(), [Notice::Pull(2)]));
+    assert!(!Notice::cancel_queued(&mut queue, 2));
+    assert!(queue.is_empty());
 }
 
 #[test]
