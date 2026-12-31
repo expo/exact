@@ -245,9 +245,13 @@ On that row, a literal `value` sets the initial display mode to `"icons"`,
 Apply the initial mode before attaching the toolbar so AppKit can restore
 the person's choice. The row's `change` handler receives the restored mode
 and subsequent choices. Observe the saved toolbar once per row generation
-so opening a page with its own controls preserves the binding.
-`mail::bar::toolbar_labels_follow_the_saved_choice` checks the mode in the
-window and in Contract on first launch, after a push and after relaunch.
+so opening a page with its own controls preserves the binding. The first
+visible command mounts the toolbar. A modal dialog or an inactive row
+defers reporting until the window can deliver the latest choice. Retry on
+dismissal even without a new scene. On the worker, wait for the input
+verdict before recording a report as delivered (LLP 1250.001 D3).
+`mail::bar::toolbar_labels_follow_the_saved_choice` checks both engine
+owners on first appearance, dismissal, reactivation, push and relaunch.
 
 AppKit mirrors edits by index across toolbars with the same identifier.
 Only window commands belong in that toolbar. A window with Back, search,

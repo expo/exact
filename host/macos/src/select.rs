@@ -368,6 +368,10 @@ selection_flags! {
         bar_groups: true [hint] from toolbar_groups(plan),
         bar_placement: true [hint] from plan.bindings.iter().any(|b|
             b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")),
+        toolbar_changes: true [shown] derived(base.archive_plan.bar_placement
+            && plan.nodes.iter().any(|node| exact_core_plan::handles(plan, &node, Change)
+                && exact_core_plan::node_bindings(plan, &node).any(|b|
+                    b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")))),
         back_display: false,
         title_segments: true from selection::headers::controls(plan).segments,
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
@@ -658,10 +662,6 @@ selection_flags! {
         indicator_flash: true from exact_core_plan::calls_command(plan, "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
             || exact_core_plan::lists::uses_selection(plan),
-        toolbar_changes: true [shown] derived(base.archive_plan.bar_placement
-            && plan.nodes.iter().any(|node| exact_core_plan::handles(plan, &node, Change)
-                && exact_core_plan::node_bindings(plan, &node).any(|b|
-                    b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")))),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
         page_zoom: true from uses_page_zoom(plan),
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_controls(plan)

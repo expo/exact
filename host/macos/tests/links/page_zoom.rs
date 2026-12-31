@@ -30,7 +30,7 @@ fn only_window_commands_select_customization_even_without_a_router() {
         let (_, swift) = emit_links(&selected);
         assert_eq!(selected.archive_plan.bar_placement, window);
         assert_eq!(swift.contains("bar.autosavesConfiguration = true"), window);
-        assert_eq!(selected.toolbar_changes, reports);
+        assert_eq!(selected.archive_plan.toolbar_changes, reports);
         assert_eq!(swift.contains("class MacToolbarDisplay"), reports);
         assert_eq!(swift.contains(".reportChanges("), reports);
     }
