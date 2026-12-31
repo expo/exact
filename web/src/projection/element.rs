@@ -4,7 +4,7 @@ use super::*;
 // Keep attribute and style projection off the stack while visiting descendants.
 pub(super) struct OpenElement {
     pub(super) close: String,
-    pub(super) place: bool,
+    pub(super) place_after: Option<usize>,
     pub(super) collect_links: bool,
     pub(super) interactive: bool,
     pub(super) label: bool,
@@ -876,10 +876,7 @@ pub(super) fn open(
     }
     // Group the attributes shared across rows before the item identifier.
     page.html.push_str(&row_id);
-    let place = !opening.is_empty();
-    if place {
-        pending_offsets.push((page.html.len(), Opening::Attributes(opening)));
-    }
+    let attributes_end = page.html.len();
     page.html.push('>');
     if let Some(href) = region_link.filter(|_| collect_links) {
         record_region_link(&mut page.region_links, &href);
@@ -917,6 +914,9 @@ pub(super) fn open(
     }
     let void = nodes::is_void(tag);
     let mut close = crate::control_emission::optional(!void, || format!("</{tag}>"));
+    // A textarea would display a script inside it. Place the box after its end tag,
+    // before any enclosing form or list wrapper closes.
+    let place_after = (!opening.is_empty()).then_some(close.len());
     page.keyed += usize::from(*live && login.is_some());
     close.push_if(login.is_some(), submit::BUTTON);
     close.push_if(form, "</form>");
@@ -924,6 +924,9 @@ pub(super) fn open(
     if void || cold_mount && window.is_none() {
         page.html.push_str(&close);
         return Ok(None);
+    }
+    if place_after.is_some() {
+        pending_offsets.push((attributes_end, Opening::Attributes(opening)));
     }
     if !cold_mount {
         if tag == "textarea" {
@@ -952,7 +955,7 @@ pub(super) fn open(
     }
     Ok(Some(OpenElement {
         close,
-        place,
+        place_after,
         collect_links,
         interactive,
         label: label.is_some(),

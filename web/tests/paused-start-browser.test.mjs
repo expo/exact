@@ -89,7 +89,9 @@ const sources = {
   small: app({rows: 20}),
   placed: app({
     showWidth: false,
-    view: `      scroll testId="box" height=80 scrollTop=132:
+    view: `      input aria-label="Field" scrollTop=132
+      textarea aria-label="Pages" value="${'A page '.repeat(100)}" width=120 height=50 scrollTop=60
+      scroll testId="box" height=80 scrollTop=132:
         column height=600:
           text "Pages"
 `,
@@ -781,6 +783,10 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   const beforeScript = html => { const at = html.lastIndexOf('<script>'); return [html.slice(0, at), html.slice(at)]; };
   test(`${engine} a box opens when its children arrive, before the rest of a long page`, () => visit('placed', async (page, {send}) => {
     await page.getByText('Line 0', {exact: true}).waitFor();
+    const pages = page.getByLabel('Pages');
+    expect(await pages.inputValue()).toBe('A page '.repeat(100));
+    expect(await pages.evaluate(n => n.scrollTop)).toBe(60);
+    expect(await page.getByLabel('Field').getAttribute('data-exact-top')).toBeNull();
     const box = page.getByTestId('box');
     expect(await box.evaluate(n => n.scrollTop)).toBe(132);
     await box.evaluate(n => n.scrollTop = 258);

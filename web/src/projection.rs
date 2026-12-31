@@ -231,16 +231,20 @@ fn place_box(live: bool) -> String {
     )
 }
 
+pub(crate) fn placement_script() -> String {
+    format!(
+        "<script>{{const s=document.currentScript,n=s.previousElementSibling;s.remove();{}}}</script>",
+        place_box(true)
+    )
+}
+
 // A large document can paint while its last rows are still arriving. Place each box
 // as soon as its own children are parsed, before yielding to either startup task.
 fn place_before_pause(page: &mut Page, openings: Vec<(usize, Opening)>) {
-    if !page.boot.paused || openings.is_empty() {
+    if openings.is_empty() {
         return;
     }
-    let script = format!(
-        "<script>{{const n=document.currentScript.parentElement;document.currentScript.remove();{}}}</script>",
-        place_box(true)
-    );
+    let script = placement_script();
     let inserts = openings.iter().map(|(at, opening)| {
         let text = match opening {
             Opening::Attributes(attrs) => attrs,
@@ -485,6 +489,9 @@ pub(crate) fn project_plan<'p>(
         );
     }
     if context.census.markup_only {
+        if context.census.request_placement {
+            place_before_pause(&mut page, context.pending_offsets);
+        }
         context.ids.check(runner, context.census);
         return Ok(page);
     }
@@ -559,6 +566,10 @@ pub(crate) fn project_plan<'p>(
             .map_err(unsupported)?
             .into();
     }
+    // The offsets refer to the original markup, before any edits or leading scripts.
+    if page.boot.paused {
+        place_before_pause(&mut page, context.pending_offsets);
+    }
     if page.activation.is_empty() {
         plan.facts.motion.drop_layout_marks(&mut page.html);
     }
@@ -567,7 +578,6 @@ pub(crate) fn project_plan<'p>(
         crate::embed_build::fragment_focus(std::sync::Arc::make_mut(&mut page.activation))
             .map_err(unsupported)?;
     }
-    place_before_pause(&mut page, context.pending_offsets);
     let before = page.html.len();
     let active = !page.activation.is_empty() || page.inline_press;
     if active && live {

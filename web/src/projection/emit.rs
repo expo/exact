@@ -66,7 +66,7 @@ fn emit_checked(
 ) -> Result<(), Box<Diagnostic>> {
     let Some(OpenElement {
         close,
-        place,
+        place_after,
         collect_links,
         interactive,
         label,
@@ -79,10 +79,10 @@ fn emit_checked(
         return Ok(());
     };
     let close = |page: &mut Page, context: &mut Context<'_>| {
-        if place {
+        if let Some(after) = place_after {
             context
                 .pending_offsets
-                .push((page.html.len(), super::Opening::Place));
+                .push((page.html.len() + after, super::Opening::Place));
         }
         page.html.push_str(&close);
     };
