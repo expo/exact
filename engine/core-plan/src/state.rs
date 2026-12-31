@@ -440,6 +440,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             // Only the resolved action determines whether it takes a trailing record.
             let input = payload.is_some() && matches!(kind, EventKind::Input | EventKind::Change);
             let (action, mut args, context) = if kind == EventKind::Press {
+                #[cfg(exact_list_selection)]
+                if const { SELECT & crate::WINDOWS != 0 } {
+                    if let Some(result) = s.press_row::<{ cfg!(target_os = "ios") }>(target, |s| {
+                        payload.clone().or_else(|| mouse.map(|read| read(s)))
+                    }) {
+                        return result;
+                    }
+                }
                 s.press_invocation(target, || payload.or_else(|| mouse.map(|read| read(s))))?
             } else {
                 s.invocation(target, kind, payload)?

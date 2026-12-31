@@ -29,7 +29,7 @@ pub(super) struct ListActions {
 pub(super) struct Invocation {
     target: SlotsId,
     ty: TypesId,
-    mutation: Option<MutationsId>,
+    pub(super) mutation: Option<MutationsId>,
 }
 
 impl Invocation {

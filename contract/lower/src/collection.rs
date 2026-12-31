@@ -790,7 +790,7 @@ impl Lowerer<'_> {
         ))
     }
 
-    /// The state of a list that its `delete` or its menu reads: whether a row is selected.
+    /// Return, Delete and menu commands need at least one selected row.
     pub(super) fn selection_binding(
         &mut self,
         reader: &Attr,
@@ -909,7 +909,7 @@ impl Lowerer<'_> {
             {
                 return err("lower-handler-type", "A list press with a `ListActionEvent` needs `bind` and string row keys. Bind a virtualized list to its string selection.", press.span);
             }
-            if bound && !primary && literal(attrs, "role").is_none() {
+            if bound && !primary {
                 return err("lower-handler-type", "Give the list's `press` action a `ListActionEvent` parameter or put `press` on the row button.", press.span);
             }
         }

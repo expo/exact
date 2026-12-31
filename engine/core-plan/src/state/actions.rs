@@ -106,12 +106,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         target: SlotId,
         mouse: impl FnOnce() -> Option<Value>,
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
-        #[cfg(exact_list_selection)]
-        if const { SELECT & crate::WINDOWS != 0 } {
-            if let Some(row) = self.row_selection(target).filter(|row| row.handles_press()) {
-                return Ok(self.press_row::<{ cfg!(target_os = "ios") }>(&row, mouse()));
-            }
-        }
         let (action, mut args, context) = self.invocation(target, EventKind::Press, None)?;
         let params = self.plan.action(action).params;
         if args.len() < params.len as usize {

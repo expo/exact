@@ -188,7 +188,7 @@ impl SessionArchive {
             access_focus: crate::selection::accessibility_focus(plan),
             focus_pairs: plan.reads_focus_pairs(),
             access_disabled: crate::selection::access_disabled(plan),
-            press_detail: plan.reads_mouse_record(),
+            press_detail: plan.needs_press_detail(),
             apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
             modal_panels: crate::selection::modal_panels(plan),
             popover_side: crate::selection::popover_side(plan),

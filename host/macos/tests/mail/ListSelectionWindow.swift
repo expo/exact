@@ -86,5 +86,17 @@ extension ExactMacAppDelegate {
     click(8, [], 0, clicks: 2)
     waitFor("count", "190 loaded")
     for id in 7...9 { precondition(find("thread-\(id)") == nil) }
+    click(10, [], 1)
+    click(11, .shift, 2)
+    window.firstResponder?.keyDown(
+      with: NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, characters: "\r",
+        charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+    waitFor("count", "188 loaded")
+    let row = host.views[find("thread-12")!] as! SceneControlView
+    precondition(row.accessibilityPerformPress())
+    waitFor("count", "187 loaded")
   }
 }

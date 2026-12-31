@@ -164,7 +164,16 @@ impl Lowerer<'_> {
             origin.set_action(action);
         }
         let mut asm = Asm::new();
-        if let Some(invocation) = self.list_actions.actions.get(&action) {
+        let invocation = self.list_actions.actions.get(&action).copied();
+        // A primary action has no button to disable during its terminal send.
+        let pending = invocation.and_then(|i| i.mutation).map(|id| {
+            let end = asm.label();
+            self.mutation_read(&mut asm, id, Opcode::PendingMutation)
+                .simple(Opcode::Not)
+                .jump_if_false(end);
+            end
+        });
+        if let Some(invocation) = invocation {
             invocation.start(&mut asm);
         }
         if let Some(sites) = &mut self.sites {
@@ -178,6 +187,9 @@ impl Lowerer<'_> {
         result?;
         if !self.held.fits() && calls::has_call(body) {
             return Err(self.oversized(action));
+        }
+        if let Some(end) = pending {
+            asm.place(end);
         }
         let code = self.b.code(asm);
         if let Some(sites) = &mut self.sites {

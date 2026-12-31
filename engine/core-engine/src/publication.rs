@@ -830,6 +830,16 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         self.publish_refresh(sides, node, kind, site.declaration, &row.properties);
         #[cfg(all(exact_native, exact_list_selection))]
+        let flags = if cfg!(exact_host_appkit)
+            && bound_list
+            && site.press
+            && state.0 & exact_scene::state::SELECTED != 0
+        {
+            flags | exact_scene::flag::PRESSABLE
+        } else {
+            flags
+        };
+        #[cfg(all(exact_native, exact_list_selection))]
         if kind == Kind::Scroll && self.list_selection(site.declaration).is_some() {
             use exact_scene::state::{BOUNDLIST, SELECTED, SELECTIONMODE};
             // Menus need a selection. A list can receive Paste even when it has no rows.

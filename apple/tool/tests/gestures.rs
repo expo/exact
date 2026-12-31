@@ -83,6 +83,17 @@ fn list_selection_tracks_keys_across_recycling() -> Result<()> {
 }
 
 #[test]
+#[ignore = "uses Shift and Command with a pointer on an owned iPad simulator"]
+fn list_selection_reserves_modified_clicks() -> Result<()> {
+    drag_test_on(
+        "list/cards",
+        "x-select-pad",
+        "testListModifiers",
+        Simulator::pad,
+    )
+}
+
+#[test]
 #[ignore = "selects one row at a time with real touches on an owned iOS simulator"]
 fn one_optional_key_selects_one_row() -> Result<()> {
     drag_test("gestures/one-key", "one-key", "testOneKey")
@@ -319,8 +330,12 @@ fn drag_test_on(
         reference: false,
     };
     let product = build::build_app_core_from(options, app, &source)?;
-    let observer =
-        include_str!("gestures/Drags.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let observer = concat!(
+        include_str!("gestures/Drags.swift"),
+        "\n",
+        include_str!("gestures/ListModifiers.swift")
+    )
+    .replace("PRODUCT_IDENTIFIER", &product.identifier);
     let name = format!("{app}-{}", std::process::id());
     let mut device = create(&name)?;
     let result = device
