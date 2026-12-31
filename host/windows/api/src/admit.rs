@@ -971,9 +971,15 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         .filter(|(_, node)| hint(plan, node, &hints))
         .map(|(index, _)| NodesId(index as u32));
     let nodes = plan.nodes.iter().enumerate();
+    let scales = |look: &exact_plan::LooksRow| {
+        let mut rows = look.bindings.iter();
+        rows.any(|id| plan.binding(id).is_style(StyleId::Scale))
+    };
+    let scaled = plan.looks.iter().filter(|look| scales(look));
     let moved: BTreeSet<_> = nodes
         .filter(|(_, node)| styles::moves(plan, node))
         .map(|(index, _)| NodesId(index as u32))
+        .chain(scaled.map(|look| look.node))
         .collect();
     let mut report = Report {
         plan,

@@ -48,6 +48,9 @@ impl Look {
         if has(flag::HAS_OPACITY) {
             add(row.up, Some(Other::Opacity(row.opacity)));
         }
+        if has(flag::HAS_SCALE) {
+            add(row.up, Some(Other::Scale([row.scale_x, row.scale_y])));
+        }
         if has(flag::HAS_BG) {
             let colour = colour([row.bg_light, row.bg_dark], row.roles);
             add(row.up, colour.map(Other::Background));

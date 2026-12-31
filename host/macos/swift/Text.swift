@@ -853,7 +853,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     guard let layer else { return }
     let drawing = macViewAppearance(self)
     let dark = macAppearanceIsDark(drawing)
-    if let boxPaint {
+    if !macosIsUniform, let boxPaint {
       applySurfacePaint(boxPaint.row, dark: dark, clampRadius: true)
       paintedBox = true
     } else {

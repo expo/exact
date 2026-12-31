@@ -787,6 +787,18 @@ component App:
         rest.split_once("?undefined:v)")?.0.parse::<usize>().ok()
     };
     assert_eq!(omitted(source), Some(0));
+    let batches = source
+        .replace(
+            "group in groups key=group.id",
+            "group, batch in [range(n), range(n + 1)] key=batch",
+        )
+        .replace("group.id", "batch")
+        .replace("group.rows", "group")
+        .replace("change(i)", "change(i + batch)");
+    assert_eq!(omitted(&batches), Some(0));
+    for read in ["change(group.length)", "change(group.at(0) ?? 0)"] {
+        assert_eq!(omitted(&batches.replace("change(i + batch)", read)), None);
+    }
     let independent = source.replace("group.rows", "range(n)");
     assert_eq!(omitted(&independent), Some(0));
     let two_lists = independent
@@ -823,7 +835,7 @@ component App:
         .replace("group.id + 1", "group.rows")
         .replace("change(i)", "change(item)");
     assert_eq!(omitted(&alias), Some(0));
-    let projected = "v.map((x,j)=>j===0?x:undefined)";
+    let projected = "?v.slice(0,1):v)";
     assert!(emit(&source.replace("change(i)", "change(group.id)")).contains(projected));
     assert!(emit(&filtered.replace("change(i)", "change(group.id)")).contains(projected));
     // A range that counts to a field reads no list of the group.
@@ -832,6 +844,37 @@ component App:
     let beside = two_lists.replace("in range(n) key=item", "in range(group.id) key=item");
     assert!(emit(&beside.replace("change(i)", "change(group.id)")).contains(projected));
     assert!(emit(&source.replace("change(i)", "change(label)")).contains(projected));
+    let chain = alias
+        .replace(
+            "if group.id > 0:",
+            "for part in range(2) key=part:\n                let copy = label",
+        )
+        .replace("in label key", "in copy key");
+    assert_eq!(omitted(&chain), Some(1));
+    let stock = source
+        .replace(
+            "type Group =",
+            "type Shelf = { stock: number[] }\ntype Group =",
+        )
+        .replace("rows: number[]", "rows: Shelf")
+        .replace("rows=range(n)", "rows=Shelf(stock=range(n))")
+        .replace("group.id + 1", "group.rows")
+        .replace("in group.rows", "in label.stock");
+    assert!(emit(&stock.replace("change(i)", "change(group.id)")).contains(projected));
+    assert!(
+        !emit(&stock.replace("change(i)", "change(label.stock.length)"))
+            .contains("items.map((v,i)=>i===")
+    );
+    // An alias of the whole group still counts as a read of the list it leads to.
+    let whole = source
+        .replace("group.id + 1", "group")
+        .replace("in group.rows", "in label.rows");
+    assert!(emit(&whole.replace("change(i)", "change(group.id)")).contains(projected));
+    assert_eq!(omitted(&whole), Some(0));
+    for read in ["group.rows.length", "group.id + group.rows.length"] {
+        let js = emit(&whole.replace("change(i)", &format!("change({read})")));
+        assert!(!js.contains("items.map((v,i)=>i==="), "{read}");
+    }
     let named = source
         .replace("group.id + 1", "group.id")
         .replace("change(i)", "change(label)");
@@ -877,6 +920,11 @@ component App:
     let long = price.replace("base * 10", &format!("base{}", " + 1".repeat(32)));
     assert!(!emit(&long).contains("items.map((v,i)=>i==="));
     assert!(emit(&independent.replace("change(i)", "change(group.id)")).contains(projected));
+    let prefix = direct.replace(
+        "rows: number[], size: number",
+        "size: number, rows: number[]",
+    );
+    assert!(emit(&prefix).contains("?v.slice(0,2):v)"));
     for read in ["group.rows.length", "group.id + group.rows.length"] {
         for input in [source, &independent, &filtered] {
             let js = emit(&input.replace("change(i)", &format!("change({read})")));

@@ -174,11 +174,12 @@ In an app with this setting, `exact check ios`, `exact check macos` and the Andr
 
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
-- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, a radial gradient, or more than one gradient (and on iOS and macOS, a conic or repeating linear gradient). Markdown text with links that `data-markdown-links="true"` turns on and an `image` with `-exact-safe-area-extend` are left out too.
+- **On every platform:** the background, border and corners of a `text` inside another `text`. Its words are drawn.
+- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, a radial gradient, or more than one gradient (and on iOS and macOS, a conic or repeating linear gradient). An `image` with `-exact-safe-area-extend` is left out too.
 - **On iOS and Android:** anything with a `filter` blur. Android accepts one only on an `image`, and macOS refuses `filter`.
 - **On macOS and Android:** a symbol.
 - **On Android 10 and 11:** text in a font that the app brings.
-- **On Linux:** a box with a `backgroundMaterial`, and Markdown text with links that `data-markdown-links="true"` turns on.
+- **On Linux:** a box with a `backgroundMaterial`.
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
@@ -186,6 +187,7 @@ The app's log names each of these after `The uniform renderer leaves this out:`.
 - **On Linux:** a `scale` that `:hover`, `:focus-visible` or `:active` sets.
 - **On iOS, macOS and Linux:** the course of a `transition` of a colour or an opacity that they set. These change at once.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
+- **On Windows:** the course of a `transition` of `color` or `border-color` that they set.
 - **On Android:** a checkbox, a switch, a slider, a progress bar or spinner, a `select`, and `date`, `time` and `datetime-local` inputs.
 - **On Linux:** an `image`'s `placeholder` stand-in.
 

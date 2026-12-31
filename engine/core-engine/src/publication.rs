@@ -83,26 +83,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let paint = core.paint(site.declaration, row, [width, height]);
                 crate::native::transform(sides, node, row, paint.as_ref(), presentation);
             }
-            // An empty box keeps its frame. Inertness covers children too, so only
-            // a leaf or a control that owns its caption can take it unconditionally.
-            let inert = host.children.is_empty()
-                || site.node_type != NodeType::View as u8
-                || row.properties.flag(PropId::Inert as u16) == Some(true);
-            let flags = if inert {
-                exact_scene::flag::AUTHOREDINERT
-            } else {
-                0
-            };
-            let empty = Node::new(
-                node,
-                generation,
-                Kind::Box as u32,
-                flags,
-                x,
-                y,
-                width,
-                height,
-            );
+            let empty = visibility::empty_box(&host, &site, generation, [x, y, width, height]);
             return finish(empty, host.children);
         }
         if cfg!(exact_text_root) {
@@ -351,17 +332,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_accent_roles)]
         let computed_style = paired.as_ref().or(computed_style.as_deref());
         #[cfg(feature = "development")]
-        if !self.unsupported_colours.is_empty() {
-            if let Some((_, prop, raw)) = self
-                .unsupported_colours
-                .iter()
-                .find(|(decl, _, _)| *decl == site.declaration)
-            {
-                return Err(format!(
-                    "node {node} has an unsupported colour for {prop} ({raw:?}); add its colour record to the scene"
-                ));
-            }
-        }
+        self.admit_colours(node, site.declaration)?;
         if let Some(style) = computed_style.as_ref() {
             let symbol = cfg!(exact_canvas_images)
                 && row
@@ -373,8 +344,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 crate::border::paint::<false>
             };
-            let text_like = matches!(kind, Kind::Text | Kind::Field)
-                || (cfg!(exact_native) && kind == Kind::Button);
+            let text_like =
+                crate::carried::draws_text(kind) || (cfg!(exact_native) && kind == Kind::Button);
             let border = extended.map_or_else(Default::default, |e| e.border);
             #[cfg(exact_accent_roles)]
             let border = accented.as_ref().map_or(border, |row| row.border(border));

@@ -630,3 +630,64 @@ fn each_statement_of_a_rewritten_action_keeps_its_first_place() {
         assert_eq!(at(&after, id, to), at(&plan, id, from));
     }
 }
+
+#[test]
+fn nested_choices_can_drop_a_local_on_each_side() {
+    let mut asm = Asm::new();
+    let (right, last, end, done) = (asm.label(), asm.label(), asm.label(), asm.label());
+    asm.number(7.)
+        .bind_local()
+        .load_param(0)
+        .jump_if_false(right);
+    asm.load_param(1).jump_if_false(last);
+    asm.number(1.).drop_local().jump(end);
+    asm.place(last)
+        .load_local(0)
+        .drop_local()
+        .place(end)
+        .jump(done);
+    asm.place(right).load_local(0).drop_local().place(done);
+    let plan = Plan::default();
+    let body = Body::read(&plan, &asm.finish(), &[], &mut Derives::default()).unwrap();
+    let (out, _) = body.assemble(&[], &mut |_| unreachable!());
+    let bytes = out.finish();
+    let numbers: Vec<_> = instructions(&bytes)
+        .map(Result::unwrap)
+        .filter(|i| i.op == Opcode::Number)
+        .map(|i| i.number)
+        .collect();
+    assert_eq!(numbers, [1., 7., 7.]);
+}
+
+#[test]
+fn a_live_choice_with_one_boolean_result_drops_only_plain_reads() {
+    let source = r#"component App:
+  state visible = true
+  state n = 1
+  action flip:
+    visible = !visible
+    n = 1 - n
+  view:
+    column:
+      button "Flip" press=flip
+      if visible && false:
+        text "omitted"
+      if visible || true:
+        text "always"
+      if visible && true:
+        text "sometimes"
+      if 1 / n > 0 && false:
+        text "checked"
+      if (1 / n > 0) == (visible && false):
+        text "prior operand"
+"#;
+    let (before, after) = settled(source);
+    assert!(decides(&before));
+    let answers: Vec<_> = after
+        .regions
+        .iter()
+        .filter(|r| r.kind == RegionKind::When)
+        .map(|r| crate::baked_arms::branch(&after, r.subject))
+        .collect();
+    assert_eq!(answers, [Some(1), Some(0), None, None, None]);
+}
