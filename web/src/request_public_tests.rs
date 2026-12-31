@@ -268,7 +268,10 @@ fn a_source_that_the_host_does_not_name_stays_with_the_browser() {
 fn a_page_without_a_host_for_its_source_leaves_the_read_to_the_browser() {
     for public in [&[][..], &["lookup"]] {
         let server = prepared(FIXTURE, APP, public).unwrap();
-        let page = render_interactive(&server, "/details/7", LIMITS, no_get).unwrap();
+        let page = render_interactive(&server, "/details/7", LIMITS, |_| {
+            Err::<Upstream<io::Empty>, _>(io::ErrorKind::Unsupported.into())
+        })
+        .unwrap();
         assert_eq!((page.status, &page.refusal), (200, &None));
         assert_eq!(page.left_out, BTreeSet::from(["item".to_owned()]));
         assert!(page.html.contains("></h1>"), "{page:?}");
