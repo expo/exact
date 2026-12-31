@@ -120,3 +120,19 @@ fn an_open_panel_sends_its_new_scheme() {
     pump_all(&mut session, &mut scene);
     assert_eq!(scheme(&scene), Some(true));
 }
+
+#[test]
+fn a_written_zero_radius_survives_the_dialog_tail() {
+    for (radius, written) in [
+        ("", false),
+        ("border-radius=0", true),
+        ("border-radius=12", true),
+    ] {
+        let panel = format!(
+            r##"position="absolute" top="auto" left=0 right=0 bottom=0 width="100%" background-color="#ffffff" {radius}"##
+        );
+        let (_, scene, _) = app(&panel, "");
+        let row = &scene.dialogs.as_ref().unwrap().dialogs[0];
+        assert_eq!(row.radius_written, written, "{radius}");
+    }
+}
