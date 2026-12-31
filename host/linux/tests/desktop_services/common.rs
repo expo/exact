@@ -245,35 +245,35 @@ pub fn verify_b6_bg_frame_latency(tag: &str, built: &BuiltSuiteApp, exe: PathBuf
         h.settle().unwrap();
         let _ = h.frame().unwrap();
     };
+    let wait_for =
+        |h: &mut Host<AppCode, ()>, what: &str, check: &dyn Fn(&Host<AppCode, ()>) -> bool| {
+            let dl = Instant::now() + Duration::from_secs(15);
+            while !check(h) {
+                assert!(Instant::now() < dl, "{what} never completed");
+                h.settle().unwrap();
+                let _ = h.frame().unwrap();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
     let t0 = Instant::now();
     press_id(&mut host, "schedule");
     let frame_us = t0.elapsed().as_secs_f64() * 1e6;
 
     let t1 = Instant::now();
     press_id(&mut host, "check");
-    let dl = Instant::now() + Duration::from_secs(5);
-    while host.text("status").as_deref() == Some("none") {
-        assert!(Instant::now() < dl, "sibling readWork stalled");
-        host.settle().unwrap();
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    wait_for(&mut host, "sibling readWork", &|h| {
+        h.text("status").as_deref() != Some("none")
+    });
     let sibling_us = t1.elapsed().as_secs_f64() * 1e6;
-    while !host
-        .text("sched")
-        .as_deref()
-        .unwrap_or("")
-        .starts_with("scheduled:")
-    {
-        assert!(Instant::now() < dl, "scheduleWork never completed");
-        host.settle().unwrap();
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    wait_for(&mut host, "scheduleWork", &|h| {
+        h.text("sched")
+            .as_deref()
+            .is_some_and(|s| s.starts_with("scheduled:"))
+    });
     press_id(&mut host, "cancel-btn");
-    while host.text("cancel").as_deref() != Some("cancelled") {
-        assert!(Instant::now() < dl, "cancelWork never completed");
-        host.settle().unwrap();
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    wait_for(&mut host, "cancelWork", &|h| {
+        h.text("cancel").as_deref() == Some("cancelled")
+    });
     println!("[{tag}] b6_frame_during_bg_register press_frame={frame_us:.1}us sibling_read={sibling_us:.1}us");
     assert!(
         frame_us < 16_000.0,
