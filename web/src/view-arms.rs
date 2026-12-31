@@ -585,6 +585,18 @@ pub(super) fn regions(
                 *body = Some(super::nested(plan, None, Some(arm), census, inner, split)?);
             }
         }
+        // A fixed condition binds no item. Its chosen arm supplies the whole
+        // array if there are no siblings or enclosing locals to initialize.
+        if let Some(&branch) = plan.baked_arms().get(&RegionsId(id as u32)) {
+            if view.scope.flat
+                && !view.scope.root_text
+                && (view.parent.is_some()
+                    || view.arm.is_some_and(|a| plan.local_slots(a).is_empty()))
+                && plan.sole_children(view.parent, view.arm) == Some((&[], &[id]))
+            {
+                return Ok(arms[branch].0.take());
+            }
+        }
         leave(view, census, lazy_window, &region, arms, rows)?;
     }
     Ok(None)
