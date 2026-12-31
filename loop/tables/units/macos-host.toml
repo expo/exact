@@ -281,6 +281,7 @@ paths = [
     "apple/url-result/URLPolicy.swift",
     "apple/tool/src/build/core_archive.rs",
     "apple/tool/src/build/core_product.rs",
+    "apple/tool/src/build/wall_clock.rs",
     "apple/tool/src/build/reader.rs",
     "apple/tool/src/build/scene_headers.rs",
     "apple/tool/src/build/motion.rs",
