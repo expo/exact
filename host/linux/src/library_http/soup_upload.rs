@@ -17,8 +17,8 @@ use std::{
 };
 
 pub(super) const UPLOAD_WINDOW_BYTES: usize = 1024 * 1024;
-pub(super) const UPLOAD_CHUNK_BYTES: usize = 256 * 1024;
-pub(super) const FILE_UPLOAD_CHUNK_BYTES: usize = 256 * 1024;
+pub(super) const UPLOAD_CHUNK_BYTES: usize = 112 * 1024;
+pub(super) const FILE_UPLOAD_CHUNK_BYTES: usize = 112 * 1024;
 pub(super) const PROGRESS_MIN_BYTES: u64 = 256 * 1024;
 pub(super) const PROGRESS_MIN_INTERVAL: Duration = Duration::from_millis(100);
 

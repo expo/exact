@@ -806,21 +806,22 @@ pub use bg_worker::{BgTaskSpec, DesktopBgBackend, DesktopBgOps};
 
 #[cfg(test)]
 mod desktop_service_tests {
-    use crate::app_code::{
-        abi, AppCode, AppIdentity, DesktopPackageHost, PackageCallRequest, PackageReply,
-        PackageSubscribeRequest, Replies, ServiceReply, Token,
-    };
-    use exact_library_session::AppLibraries;
-    use exact_plan::Value;
-    use std::{
-        ffi::c_void,
-        sync::{Arc, Mutex},
-        time::Duration,
-    };
+    use crate::app_code::AppIdentity;
 
     #[cfg(all(feature = "app-code-timers", feature = "app-code-life"))]
     #[test]
     fn single_opener_composes_services_packages_platform_main_and_b8_life() {
+        use crate::app_code::{
+            abi, AppCode, DesktopPackageHost, PackageCallRequest, PackageReply,
+            PackageSubscribeRequest, Replies, ServiceReply, Token,
+        };
+        use exact_library_session::AppLibraries;
+        use exact_plan::Value;
+        use std::{
+            ffi::c_void,
+            sync::{Arc, Mutex},
+            time::Duration,
+        };
         static LIFE_SEEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
         #[derive(Default)]
         struct St {

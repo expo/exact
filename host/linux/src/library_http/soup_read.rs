@@ -217,8 +217,15 @@ fn process_read_bytes(
             credits,
             pending_eof_chunk,
         } => {
-            let mut bytes = buf[..filled].to_vec();
-            e.read_buf = Some(buf);
+            let mut bytes = if filled <= 4096 {
+                let copy = buf[..filled].to_vec();
+                e.read_buf = Some(buf);
+                copy
+            } else {
+                let mut owned = buf;
+                owned.truncate(filled);
+                owned
+            };
             if let Some(mut prev) = pending_eof_chunk.take() {
                 prev.extend_from_slice(&bytes);
                 bytes = prev;

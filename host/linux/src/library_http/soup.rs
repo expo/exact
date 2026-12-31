@@ -1086,7 +1086,7 @@ pub(super) fn pump_upload_demand(shared: &Arc<Shared>, id: u64, gen: u64) {
                     let allow = if sent == 0 {
                         inflight == 0
                     } else {
-                        inflight <= UPLOAD_CHUNK_BYTES
+                        inflight <= UPLOAD_WINDOW_BYTES - UPLOAD_CHUNK_BYTES
                     };
                     let grant = UPLOAD_WINDOW_BYTES
                         .saturating_sub(inflight)
