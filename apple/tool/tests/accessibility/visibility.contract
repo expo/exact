@@ -1,3 +1,8 @@
+keyframes reveal:
+  from visibility="visible"
+  50% visibility="hidden"
+  to visibility="hidden"
+
 keyframes fadeAway:
   from opacity=1 visibility="visible"
   to opacity=0 visibility="hidden"
@@ -23,3 +28,4 @@ component App:
           button "Stays" testId="stays" visibility="visible" width="12rem" height=56 press=toggle
       text `Count ${count}` testId="count"
       text "Tooltip" testId="tip" animation="fadeAway 600ms 5s both"
+      text "Revealed" testId="reveal" visibility=(open ? "hidden" : "visible") animation="reveal 1s reverse 5s both"
