@@ -36,7 +36,10 @@ enum Request {
 enum Answer {
     Data(HttpAnswer),
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-    Picture(Box<dyn FnOnce(Option<Vec<u8>>) + Send>),
+    Picture {
+        retry: bool,
+        done: Box<dyn FnOnce(Option<Vec<u8>>) + Send>,
+    },
 }
 
 #[derive(Clone)]
@@ -55,9 +58,14 @@ impl Reads {
     }
 
     /// Fetch a still for `answer`, which runs on the worker. False means the URL is refused
-    /// or the queue is full.
+    /// or the queue is full. A retry skips the diagnostic for a failure already reported.
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-    pub fn picture(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
+    pub fn picture(
+        &self,
+        url: String,
+        retry: bool,
+        answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>,
+    ) -> bool {
         exact_linux_api::read_url(&url)
             && self
                 .queue
@@ -65,7 +73,10 @@ impl Reads {
                     url,
                     request: Request::Picture,
                     limit: None,
-                    answer: Answer::Picture(answer),
+                    answer: Answer::Picture {
+                        retry,
+                        done: answer,
+                    },
                 })
                 .is_ok()
     }
@@ -119,9 +130,10 @@ impl Reads {
                             feature = "web-reads",
                             all(target_os = "linux", feature = "reads")
                         ))]
-                        Answer::Picture(done) => {
+                        Answer::Picture { retry, done } => {
                             let bytes = request().and_then(picture);
-                            if let Some(reason) = bytes.as_ref().err().and_then(redirect_refused) {
+                            let reason = bytes.as_ref().err().and_then(redirect_refused);
+                            if let (false, Some(reason)) = (retry, reason) {
                                 // What follows the address can be a secret.
                                 let address = job.url.split('?').next().unwrap_or_default();
                                 eprintln!("Cannot show {address}: redirect-admission: {reason}");
@@ -144,7 +156,7 @@ impl Reads {
 impl Http for Reads {
     #[cfg(all(target_os = "linux", feature = "reads"))]
     fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
-        self.picture(url, answer)
+        self.picture(url, false, answer)
     }
 
     fn pictures(&self) -> Option<&Arc<SourcePictures>> {
@@ -262,7 +274,7 @@ impl Reads {
             match job.answer {
                 Answer::Data(data) => data.give(refused("HTTP read queue unavailable")),
                 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-                Answer::Picture(_) => (),
+                Answer::Picture { .. } => (),
             }
         }
     }
@@ -512,31 +524,56 @@ fn room(response: &Response, most: u64) -> Vec<u8> {
 /// (LLP 1240.003 D1).
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 fn still(agent: &ureq::Agent, url: &str) -> Result<Response, ureq::Error> {
-    const REDIRECTS: u32 = 5;
-    let ask = |url: &str, redirects| {
-        let config = agent.get(url).config().max_redirects(redirects);
-        let config = config.max_redirects_will_error(true);
-        // ureq checks this before each request, also after a redirect.
-        let request = config.https_only(redirects > 0).build();
-        let accept = "image/png, image/jpeg, image/webp";
-        request.header("Accept", accept).call()
-    };
-    if url.starts_with("https:") {
-        return ask(url, REDIRECTS);
-    }
-    // A picture on loopback HTTP. A relative redirect would stay there.
-    let reply = ask(url, 0)?;
-    let next = reply.headers().get(ureq::http::header::LOCATION);
-    match next.filter(|_| reply.status().is_redirection()) {
-        Some(next) => ask(next.to_str().unwrap_or_default(), REDIRECTS - 1),
-        None => Ok(reply),
+    use std::borrow::Cow;
+    use url::Url;
+
+    let start = std::time::Instant::now();
+    let mut address = Cow::Borrowed(url);
+    let mut redirects = 0;
+    loop {
+        // Each hop spends the time left from the first request.
+        let timeout = agent
+            .config()
+            .timeouts()
+            .global
+            .map(|t| t.saturating_sub(start.elapsed()));
+        let request = agent
+            .get(address.as_ref())
+            .config()
+            .timeout_global(timeout)
+            .build();
+        let reply = request
+            .header("Accept", "image/png, image/jpeg, image/webp")
+            .call()?;
+        if !matches!(reply.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            return Ok(reply);
+        }
+        let Some(location) = reply.headers().get(ureq::http::header::LOCATION) else {
+            return Ok(reply);
+        };
+        if redirects == 5 {
+            return Err(ureq::Error::TooManyRedirects);
+        }
+        let location = location.to_str().map_err(|_| ureq::Error::RedirectFailed)?;
+        let mut next = Url::parse(&address)
+            .and_then(|base| base.join(location))
+            .map_err(|_| ureq::Error::RedirectFailed)?;
+        next.set_fragment(None);
+        if location.is_empty()
+            || next.scheme() != "https"
+            || !exact_linux_api::read_url(next.as_str())
+        {
+            return Err(ureq::Error::RedirectFailed);
+        }
+        address = Cow::Owned(next.into());
+        redirects += 1;
     }
 }
 
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 fn redirect_refused(error: &ureq::Error) -> Option<&'static str> {
     match error {
-        ureq::Error::RequireHttpsOnly(_) => Some("a redirect must lead to an https address"),
+        ureq::Error::RedirectFailed => Some("a redirect must lead to an HTTPS address"),
         ureq::Error::TooManyRedirects => Some("more than five redirects"),
         _ => None,
     }

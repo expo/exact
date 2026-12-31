@@ -3,44 +3,72 @@ use super::*;
 use rustls::pki_types::PrivatePkcs8KeyDer;
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 
 const WAIT: Duration = Duration::from_secs(10);
 
+type Route = (String, u16, Vec<u8>);
+
+fn redirect(from: &str, to: impl Into<Vec<u8>>) -> Route {
+    (from.into(), 302, to.into())
+}
+
 /// Serves a picture at `/picture`, and sends every other path of `routes` on.
 struct Server {
     origin: String,
     asked: mpsc::Receiver<String>,
+    address: SocketAddr,
+    stop: mpsc::Sender<()>,
+    worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Server {
-    fn open(secure: bool, routes: impl FnOnce(&str) -> Vec<(&'static str, String)>) -> Self {
+    fn open(secure: bool, routes: Vec<Route>) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let scheme = if secure { "https" } else { "http" };
-        let origin = format!("{scheme}://{}", listener.local_addr().unwrap());
-        let routes = routes(&origin);
+        let address = listener.local_addr().unwrap();
+        let origin = format!("{scheme}://{address}");
         let tls = secure.then(tls);
         let (tell, asked) = mpsc::channel();
-        std::thread::spawn(move || {
+        let (stop, stopped) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
             for stream in listener.incoming() {
+                if stopped.try_recv().is_ok() {
+                    break;
+                }
                 let stream = stream.unwrap();
                 stream.set_read_timeout(Some(WAIT)).unwrap();
-                match &tls {
+                // The client can leave before the server writes its reply.
+                let _ = match &tls {
                     Some(tls) => {
                         let tls = ServerConnection::new(tls.clone()).unwrap();
-                        answer(StreamOwned::new(tls, stream), &routes, &tell);
+                        answer(StreamOwned::new(tls, stream), &routes, &tell)
                     }
-                    None => answer::<TcpStream>(stream, &routes, &tell),
-                }
+                    None => answer(stream, &routes, &tell),
+                };
             }
         });
-        Self { origin, asked }
+        Self {
+            origin,
+            asked,
+            address,
+            stop,
+            worker: Some(worker),
+        }
     }
 
     fn asked(&self) -> Vec<String> {
         self.asked.try_iter().collect()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        let _ = TcpStream::connect(self.address);
+        self.worker.take().unwrap().join().unwrap();
     }
 }
 
@@ -60,38 +88,32 @@ fn tls() -> Arc<ServerConfig> {
 
 fn answer<S: Read + Write>(
     stream: S,
-    routes: &[(&'static str, String)],
+    routes: &[Route],
     tell: &mpsc::Sender<String>,
-) {
+) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
-    let mut lines = Vec::new();
-    loop {
-        let mut line = String::new();
-        // A client that refuses the address sends no request.
-        if stream.read_line(&mut line).unwrap_or(0) == 0 {
-            return;
-        }
-        if line == "\r\n" {
+    let mut lines = (&mut stream).lines();
+    let Some(first) = lines.next().transpose()? else {
+        return Ok(());
+    };
+    for line in lines {
+        if line?.is_empty() {
             break;
         }
-        lines.push(line);
     }
-    let path = lines[0].split(' ').nth(1).unwrap().to_owned();
-    let reply = match routes.iter().find(|(from, _)| *from == path) {
-        Some((_, to)) => format!("302 Found\r\nLocation: {to}\r\nContent-Length: 0"),
-        None => "200 OK\r\nContent-Length: 5".into(),
-    };
-    let body = if reply.starts_with("200") {
-        "still"
-    } else {
-        ""
-    };
-    // The test reads this after the reply.
-    tell.send(path).unwrap();
-    let reply = format!("HTTP/1.1 {reply}\r\nConnection: close\r\n\r\n{body}");
+    let path = first.split_whitespace().nth(1).unwrap();
+    // Record the path before the client can finish reading.
+    tell.send(path.to_owned()).unwrap();
     let stream = stream.get_mut();
-    stream.write_all(reply.as_bytes()).unwrap();
-    stream.flush().unwrap();
+    if let Some((_, status, to)) = routes.iter().find(|(from, ..)| from == path) {
+        write!(stream, "HTTP/1.1 {status} Test\r\nLocation: ")?;
+        stream.write_all(to)?;
+        stream.write_all(b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+    } else {
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nstill")?;
+    }
+    stream.flush()
 }
 
 /// The agent of the window, which here trusts the authority of the test server.
@@ -113,32 +135,34 @@ fn trusting() -> ureq::Agent {
 fn show(reads: &Reads, url: String) -> Option<Vec<u8>> {
     let (tell, told) = mpsc::channel();
     let answer = Box::new(move |bytes| tell.send(bytes).unwrap());
-    assert!(reads.picture(url, answer));
+    assert!(reads.picture(url, false, answer));
     told.recv_timeout(WAIT).unwrap()
 }
 
 #[test]
 fn a_picture_shows_behind_at_most_five_https_redirects() {
-    let other = Server::open(true, |_| vec![]);
-    let server = Server::open(true, |_| {
+    let other = Server::open(true, vec![]);
+    let server = Server::open(
+        true,
         vec![
-            ("/far", "/near".into()),
-            ("/near", format!("{}/picture", other.origin)),
-            ("/6", "/5".into()),
-            ("/5", "/4".into()),
-            ("/4", "/3".into()),
-            ("/3", "/2".into()),
-            ("/2", "/1".into()),
-            ("/1", "/picture".into()),
-            ("/loop", "/loop".into()),
-        ]
-    });
-    let plain = Server::open(false, |_| {
+            redirect("/far", "/near"),
+            redirect("/near", format!("{}/picture", other.origin)),
+            redirect("/6", "/5"),
+            redirect("/5", "/4"),
+            redirect("/4", "/3"),
+            redirect("/3", "/2"),
+            redirect("/2", "/1"),
+            redirect("/1", "/picture"),
+            redirect("/loop", "/loop"),
+        ],
+    );
+    let plain = Server::open(
+        false,
         vec![
-            ("/secure", format!("{}/5", server.origin)),
-            ("/five", format!("{}/4", server.origin)),
-        ]
-    });
+            redirect("/secure", format!("{}/5", server.origin)),
+            redirect("/five", format!("{}/4", server.origin)),
+        ],
+    );
     let reads = Reads::workers(&trusting(), 1, 1, response).unwrap();
     let shown = Some(b"still".to_vec());
 
@@ -151,11 +175,8 @@ fn a_picture_shows_behind_at_most_five_https_redirects() {
     assert_eq!(show(&reads, format!("{}/loop", server.origin)), None);
     assert_eq!(server.asked(), ["/loop"; 6]);
 
-    let refused = |path: &str| {
-        let error = still(&trusting(), &format!("{}{path}", server.origin)).unwrap_err();
-        redirect_refused(&error)
-    };
-    assert_eq!(refused("/loop"), Some("more than five redirects"));
+    let error = still(&trusting(), &format!("{}/loop", server.origin)).unwrap_err();
+    assert_eq!(redirect_refused(&error), Some("more than five redirects"));
 
     // The first address can be on loopback HTTP, and its redirect counts.
     assert_eq!(show(&reads, format!("{}/five", plain.origin)), shown);
@@ -164,15 +185,16 @@ fn a_picture_shows_behind_at_most_five_https_redirects() {
 
 #[test]
 fn each_redirect_of_a_picture_must_lead_to_https() {
-    let plain = Server::open(false, |_| vec![("/again", "/picture".into())]);
-    let server = Server::open(true, |_| {
+    let plain = Server::open(false, vec![redirect("/again", "/picture")]);
+    let server = Server::open(
+        true,
         vec![
-            ("/plain", format!("{}/picture", plain.origin)),
-            ("/second", "/plain".into()),
-        ]
-    });
+            redirect("/plain", format!("{}/picture", plain.origin)),
+            redirect("/second", "/plain"),
+        ],
+    );
     let reads = Reads::workers(&trusting(), 1, 1, response).unwrap();
-    let reason = Some("a redirect must lead to an https address");
+    let reason = Some("a redirect must lead to an HTTPS address");
     for path in ["/plain", "/second"] {
         let url = format!("{}{path}", server.origin);
         assert_eq!(show(&reads, url.clone()), None);
@@ -183,4 +205,51 @@ fn each_redirect_of_a_picture_must_lead_to_https() {
     let again = still(&trusting(), &format!("{}/again", plain.origin)).unwrap_err();
     assert_eq!(redirect_refused(&again), reason, "{again}");
     assert_eq!(plain.asked(), ["/again"]);
+}
+
+#[test]
+fn only_redirect_statuses_can_send_a_picture_elsewhere() {
+    let target = Server::open(true, vec![]);
+    let statuses = [300, 301, 302, 303, 304, 305, 307, 308];
+    let client = trusting();
+    for secure in [true, false] {
+        let routes = statuses.map(|status| {
+            (
+                format!("/{status}"),
+                status,
+                format!("{}/picture", target.origin).into_bytes(),
+            )
+        });
+        let server = Server::open(secure, routes.into());
+        let seen = statuses.map(|status| {
+            let url = format!("{}/{status}", server.origin);
+            still(&client, &url).unwrap().status().as_u16()
+        });
+        assert_eq!(seen, [300, 200, 200, 200, 304, 305, 200, 200]);
+        assert_eq!(target.asked(), ["/picture"; 5]);
+    }
+}
+
+#[test]
+fn a_malformed_location_reports_a_redirect_refusal() {
+    let client = trusting();
+    for secure in [true, false] {
+        let server = Server::open(
+            secure,
+            vec![
+                redirect("/invalid", vec![0xff]),
+                redirect("/bad", "https://["),
+                redirect("/file", "file:///picture"),
+                redirect("/empty", ""),
+            ],
+        );
+        for path in ["/invalid", "/bad", "/file", "/empty"] {
+            let error = still(&client, &format!("{}{path}", server.origin)).unwrap_err();
+            assert_eq!(
+                redirect_refused(&error),
+                Some("a redirect must lead to an HTTPS address"),
+                "{error:?}"
+            );
+        }
+    }
 }
