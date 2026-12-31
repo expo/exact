@@ -2596,7 +2596,7 @@ The fields of each record, in order, with each field's Contract type.
 | `PanEvent` | `dx: number`, `dy: number`, `clause: number` |
 | `WheelEvent` | `offsetX: number`, `offsetY: number`, `deltaX: number`, `deltaY: number`, `deltaMode: number` (0 pixels, 1 lines, 2 pages), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `phase: string`, `momentum: bool` |
 | `KeyboardEvent` | `key: string`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `code: string`, `repeat: bool`, `isComposing: bool` |
-| `InputEvent` | `value: string`, `checked: bool`, `selectionStart: number`, `selectionEnd: number`, `selectionDirection: string` (`"forward"`, `"backward"` or `"none"`), `inputType: string`, `data: string?`, `cancelable: bool`, `isComposing: bool` |
+| `InputEvent` | `value: string`, `checked: bool`, `selectionStart: number`, `selectionEnd: number`, `selectionDirection: string` (`"forward"`, `"backward"` or `"none"`), `inputType: string`, `data: string?`, `cancelable: bool`, `isComposing: bool`, `selectionAffinity: string` (`"upstream"`, `"downstream"` or `"automatic"`) |
 | `FocusEvent` | `target: string`, `relatedTarget: string?`, `within: bool` ([every host but Windows](#focus)) |
 | `CompositionEvent` | `data: string` (at the start, the selected text that the composition replaces; at the end, the committed text) |
 | `Selection` | `text: string`, `start: number`, `end: number`, `rects: Geometry[]` |
@@ -2734,11 +2734,16 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `blur()`, `blur(id)` | Removes focus. | All five. Windows accepts `blur()` without an argument. |
 | `selectText(id)` | Focuses a field and selects its text. | All five |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux, Windows. iOS refuses the direction. On iOS, Android and Windows, call `focus(id)` first. Windows requires an `input` or `textarea` in the app and leaves marked text alone. In a Windows password field, a selection expands to whole bullets. A caret inside a bullet moves to its start. |
+| `setSelectionRange(id, at, at, affinity="upstream")` | Places a caret in a `textarea`. At a soft wrap, `"upstream"` chooses the end of the previous line and `"downstream"` the start of the next. Omit `affinity` for automatic placement. | iOS and macOS. The web has no equivalent. |
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS, Linux |
 | `setRangeText(id, text[, start, end[, mode]])` | Focuses a field and [replaces a range of it](#replace-part-of-a-field). The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Android, Linux, Windows |
 | `removeAllRanges()` | Clears the text selected in the document. Fields keep theirs. On iOS, Canvas and Origin sessions do not support this command. | Web, iOS, macOS, Linux |
 
 In a list, the field of every row can have the same `id`. On the web, iOS, macOS and Android, a command from an action of a row then takes the field in that row. On Linux and Windows, give each field its own `id`, for example ``id=`note-${note.id}` ``.
+
+To restore the caret at the beginning of a wrapped word after closing an annotation, call `focus("note")` and then `setSelectionRange("note", start, start, affinity="downstream")`. To restore the side the person chose, save `e.selectionAffinity` from the text area's `selectionchange` handler along with `e.selectionStart`. On iOS, an `input` event always reports `"automatic"`. When the event reports `"automatic"`, omit the option. Omit the direction and use the same nonnegative UTF-16 offset twice.
+
+With `affinity`, the two numbers must match before conversion or clamping. If they differ at run time, even for `1.2` and `1.8`, `then=` reports `"unavailable"` before the host checks for marked text. A valid request during composition returns `"composing"`. Equal offsets follow the usual conversion for that host. Both discard the fractional part and clamp to the text length. For `-1`, iOS uses zero and macOS converts to an unsigned 32-bit value, placing the caret at the end.
 
 When the app changes the value of a focused field, the caret stays beside the text it was next to on the web, iOS and macOS, without `setSelectionRange`. On iOS and macOS, the call does nothing while the field holds typing that the app has not received yet, because its offsets are for an older text.
 

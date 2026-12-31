@@ -1481,3 +1481,21 @@ component Editor:
     let (routes, _) = session.route().unwrap();
     assert!(session.split_panes(routes).requests.is_none());
 }
+
+#[test]
+fn input_keeps_caret_affinity_separate_from_selection_direction() {
+    for (wire, direction, affinity) in [
+        ("upstream", "none", "upstream"),
+        ("downstream", "none", "downstream"),
+        ("none", "none", "automatic"),
+        ("backward", "backward", "automatic"),
+    ] {
+        let Value::Record(fields) =
+            input_record(&Value::str("a"), false, [1, 1], wire, "", None, false)
+        else {
+            panic!()
+        };
+        assert_eq!(fields[4].as_str(), Some(direction));
+        assert_eq!(fields[9].as_str(), Some(affinity));
+    }
+}

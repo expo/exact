@@ -49,6 +49,10 @@ HTTPS `origin` URL (or literal loopback HTTP for local testing), and the
 build's `target`, `runtime_abi`, `plan_format` and `schema_version`.
 Omit credentials, query strings and fragments from the URL.
 
+A [variant](../../contract/reference/APP-JSON.md#install-a-development-build-beside-the-app)
+of the app reads `delivery.<variant>.json` instead, and its `domain` must be
+the variant's app id.
+
 - On iOS, the [Mac worker](store.md#prepare-on-a-mac) validates and
   bundles the file when it builds a native app from source. The prebuilt
   development host used by `exact build ios` refuses it. The build adds

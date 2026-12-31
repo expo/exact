@@ -613,6 +613,7 @@ pub fn lower(
         scale,
         by: [0.; 2],
         looks: &[],
+        role: &|_| None,
     };
     let (page, refused) = lower_some(list, clippers, pictures, vectors, manner, false);
     refused.into_iter().next().map_or(Ok(page), Err)
@@ -726,13 +727,14 @@ pub(crate) fn lower_some(
             }
             continue;
         }
-        let before = (out.lengths(), lacks.len(), changes.len());
+        let before = (out.lengths(), lacks.len(), changes.len(), fades.len());
         let look = (pictures, vectors, manner, skip_host);
-        let to = (&mut out, &mut lacks, &mut changes);
+        let to = (&mut out, &mut lacks, &mut changes, &mut fades);
         if let Err(what) = draw(drawing, look, group as u32, to) {
             out.shorten(before.0);
             lacks.truncate(before.1);
             changes.truncate(before.2);
+            fades.truncate(before.3);
             refused.push(format!(
                 "node {}: the uniform renderer does not draw {what} yet; \
                  fix: draw this page with the platform's renderer",
@@ -792,7 +794,7 @@ fn draw(
     drawing: &Drawing,
     (pictures, vectors, manner, skip_host): (&Pictures, &Vectors, Manner, bool),
     group: u32,
-    (out, lacks, changes): (&mut Page, &mut Vec<Lack>, &mut Vec<Change>),
+    (out, lacks, changes, fades): (&mut Page, &mut Vec<Lack>, &mut Vec<Change>, &mut Vec<Fade>),
 ) -> Result<(), String> {
     let Manner {
         scheme, scale, by, ..
@@ -859,7 +861,7 @@ fn draw(
                 }
             }
             Figure::Vector(vector) => {
-                crate::vector::vector(vector, shape, vectors, scheme, scale, group, out)?;
+                crate::vector::vector(vector, shape, vectors, manner, group, (out, fades))?;
             }
         }
     }
