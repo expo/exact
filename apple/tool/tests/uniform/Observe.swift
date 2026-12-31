@@ -96,6 +96,16 @@ final class UniformTests: XCTestCase {
     XCTAssertEqual(try colour(at: at, of: XCUIScreen.main.screenshot().image), "808080")
   }
 
+  /// A hold selects in a text that a person may select, with the platform's menu, and in no other.
+  func selects() {
+    app.staticTexts["Yellow"].press(forDuration: 1)
+    XCTAssertFalse(app.menuItems["Copy"].waitForExistence(timeout: 2), app.debugDescription)
+    app.staticTexts["Some words to keep"].press(forDuration: 1)
+    XCTAssertTrue(app.menuItems["Look Up"].waitForExistence(timeout: 10), app.debugDescription)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.95)).tap()
+    XCTAssertTrue(app.menuItems["Look Up"].waitForNonExistence(timeout: 10))
+  }
+
   /// A link has CSS's colour for one, a menu when it is held, and opens the browser.
   func follows() throws {
     let link = app.links["the lake"]
@@ -176,6 +186,7 @@ final class UniformTests: XCTestCase {
     try expect("Yellow", "ffff00", "after a scroll")
     try holds()
     try presses()
+    selects()
     try follows()
     app.buttons["ask-button"].tap()
     try expect("Cyan", "00ffff", "in the dialog")

@@ -10,8 +10,8 @@ use std::fs;
 /// UIKit's views say where a label is, and the screen what the renderer drew beside it: in a list
 /// and over it, on a page that a push brings in and that could scroll, in a part of it that is always
 /// dark, on a page with a navigation bar, in a list of many groups, in a dialog, while a button is
-/// held, and after a press on the page. A link in a text is one to UIKit too, and a copied picture of an
-/// element has what it shows.
+/// held, and after a press on the page. UIKit selects in a text that a person may select, and follows
+/// its links, and a copied picture of an element has what it shows.
 #[test]
 #[ignore = "builds a UIKit product and drives it on a fresh simulator"]
 fn the_drawing_is_where_the_views_are() -> Result<()> {
