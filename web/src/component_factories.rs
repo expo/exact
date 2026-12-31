@@ -840,8 +840,12 @@ pub(crate) fn emit_use_call(
                 // and item bindings) and hoist to a top-level view function when `scope.flat` is
                 // active so nested closures never accumulate across deep slot-wrapper chains.
                 let slot_body = emit_body(plan, slot_arm, census, scope, split)?;
+                let window = crate::list_window::filled(plan, Some(slot_arm));
+                if let Some((_, window)) = window {
+                    census.list_windows.include(window);
+                }
                 let param = choose(plan.keyed_fills().contains(&u.def), "k", "()");
-                if scope.flat {
+                let rows = if scope.flat {
                     let env = crate::shapes::environment(plan, scope);
                     let params = crate::resource::comma(
                         std::iter::once("k").chain(env.iter().map(String::as_str)),
@@ -852,6 +856,10 @@ pub(crate) fn emit_use_call(
                     format!("{param}=>{helper}({params})")
                 } else {
                     format!("{param}=>{slot_body}")
+                };
+                match window {
+                    Some((_, window)) => window.of_call(rows),
+                    None => rows,
                 }
             }
             None => "null".into(),

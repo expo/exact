@@ -117,7 +117,7 @@ pub(super) fn open(
         && node.props.bool(PropId::Virtualized) == Some(true)
         && !crate::list_window::visit_list(plan, site);
     let window = (cold_mount || census.native && node.node_type == NodeType::List)
-        .then(|| crate::list_window::pitch(plan, site))
+        .then(|| crate::list_window::shown(plan, runner, node.id))
         .flatten()
         .filter(|w| *live || w.complete(runner.collection(node.id)));
     // A scalar script never patches the list, so an empty one is published whole.

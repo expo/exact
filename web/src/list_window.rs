@@ -37,6 +37,8 @@ pub(crate) struct Window {
     /// The strip can run from right to left.
     leftward: bool,
     pub measured: bool,
+    /// Calls supply rows of different heights, so each call says how high its own are.
+    by_call: bool,
     /// Each item is as long as the list's own box, along the axis that scrolls.
     pub share: bool,
     /// The styles of an item that a snapping list stops at, on the item in the plan.
@@ -71,10 +73,59 @@ pub(crate) struct Window {
     pub row_root: usize,
 }
 
+/// The windows of a plan.
+#[derive(Default)]
+pub(crate) struct Windows {
+    lists: BTreeMap<usize, Window>,
+    /// For the children of each call that a windowed list shows: that list, and its window over
+    /// the rows of this call.
+    fills: BTreeMap<exact_plan::ArmsId, (NodesId, Window)>,
+}
+
 impl Window {
+    /// One window for a list of a shared component, whose calls each supply their own rows.
+    fn over(self, other: &Self) -> Self {
+        let (known, guess) = if self.measured {
+            (other, &self)
+        } else {
+            (&self, other)
+        };
+        Window {
+            pitch: guess.pitch,
+            estimate: guess.estimate,
+            measured: guess.measured,
+            by_call: self.by_call || known.height() != guess.height(),
+            pins: self.pins || other.pins,
+            glides: self.glides || other.glides,
+            edge_margin: self.edge_margin || other.edge_margin,
+            fragments: self.fragments || other.fragments,
+            patch_items: self.patch_items || other.patch_items,
+            fragment_children: self.fragment_children || other.fragment_children,
+            image_rows: self.image_rows || other.image_rows,
+            lazy: self.lazy || other.lazy,
+            recycle: self.recycle && other.recycle,
+            item_only_key: self.item_only_key || other.item_only_key,
+            images: self.images || other.images,
+            ..self
+        }
+    }
+
     /// Whether the list snaps to items whose length only the page can measure.
     fn loose(self) -> bool {
         self.snap.is_some() && !self.exact
+    }
+
+    /// The height of every row, where the plan gives it.
+    fn height(&self) -> Option<f64> {
+        (!self.measured).then_some(self.pitch)
+    }
+
+    /// What a call adds to its rows, for a list whose calls supply rows of different heights.
+    pub fn of_call(self, rows: String) -> String {
+        match self.height().filter(|_| self.by_call) {
+            Some(height) => format!("Object.assign({rows},{{pitch:{height}}})"),
+            None => rows,
+        }
     }
 
     /// Whether a row can change its height while it is out of view.
@@ -92,15 +143,16 @@ impl Window {
     }
 
     pub fn row_fields(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
+        let own = choose(self.by_call, "$s?.pitch||", "");
         let mut fields = if let Some(code) = self.estimate {
             // The computed length of an exact item is no estimate.
             let unknown = if self.exact { 0 } else { 32 };
             format!(
-                ",windowPitch:Math.max(1,{}||{unknown})",
+                ",windowPitch:{own}Math.max(1,{}||{unknown})",
                 crate::expr::lower(plan, code, scope)?
             )
         } else {
-            format!(",windowPitch:{}", self.pitch)
+            format!(",windowPitch:{own}{}", self.pitch)
         };
         match self.widget {
             Some(Widget::Set) => fields.push_str(",windowWidget:'set'"),
@@ -139,8 +191,9 @@ impl Window {
                 self.document && mixed(|w| w.document),
                 ",windowDocument:true",
             ),
+            (self.measured && self.by_call, ",windowEstimate:!$s?.pitch"),
             (
-                self.measured && mixed(|w| w.measured),
+                self.measured && !self.by_call && mixed(|w| w.measured),
                 ",windowEstimate:true",
             ),
             (self.pins && mixed(|w| w.pins), ",windowPins:true"),
@@ -256,7 +309,12 @@ pub(crate) fn end_refusal(plan: &Plan, id: NodesId) -> Option<&'static str> {
     }
 }
 
-fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
+fn admit(
+    plan: &Plan,
+    id: NodesId,
+    node: &NodesRow,
+    region: &exact_plan::RegionsRow,
+) -> Option<Window> {
     use NodeType::{Image, Text, View};
     use StyleId::*;
     let prop = |n: &NodesRow, p: PropId| scalar_literal(plan, first_prop(plan, n, p)?.expr);
@@ -286,11 +344,8 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         && in_flow(node)
         && (across || !has_style(node, RowGap)))
     .then_some(())?;
-    let mut regions = plan.regions_at(Some(id), node.arm);
-    let (_, region) = regions.next()?;
-    (region.kind == RegionKind::Each && region.key.len != 0 && regions.next().is_none())
-        .then_some(())?;
-    let (arm, root, row) = single_row(plan, &region)?;
+    (region.kind == RegionKind::Each && region.key.len != 0).then_some(())?;
+    let (arm, root, row) = single_row(plan, region)?;
     let (tag, _) = crate::projection::nodes::plan_element(plan, &row).ok()?;
     let kind = NodeType::from_wire(row.node_type);
     let passive = matches!(kind, Some(View | Text | Image));
@@ -572,6 +627,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         across,
         leftward,
         measured: fixed.is_none(),
+        by_call: false,
         share,
         snap,
         exact,
@@ -970,20 +1026,108 @@ fn replaced(source: String, table: &[(&str, &str)]) -> String {
     table.iter().fold(source, turn)
 }
 
-fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
+/// The only region under a parent, where nothing else is.
+fn sole_region<'a>(
+    plan: &'a Plan,
+    parent: Option<NodesId>,
+    arm: Option<exact_plan::ArmsId>,
+) -> Option<&'a exact_plan::RegionsRow> {
+    match plan.sole_children(parent, arm)? {
+        ([], [region]) => Some(&plan.regions[*region]),
+        _ => None,
+    }
+}
+
+fn all_windows<'a>(plan: &'a Plan) -> &'a Windows {
     plan.facts.list_windows.get_or_init(|| {
-        plan.nodes
-            .iter()
-            .enumerate()
-            .filter_map(|(i, node)| {
-                (node.node_type == NodeType::List as u8 && !crate::routes::split::pane(plan, i))
-                    .then_some(())?;
-                let id = NodesId(i as u32);
-                (!visit_list(plan, id)).then_some(())?;
-                admit(plan, id, &node).map(|window| (i, window))
-            })
-            .collect()
+        let mut found = Windows::default();
+        for (i, node) in plan.nodes.iter().enumerate() {
+            let id = NodesId(i as u32);
+            if node.node_type != NodeType::List as u8
+                || crate::routes::split::pane(plan, i)
+                || visit_list(plan, id)
+            {
+                continue;
+            }
+            let mut slots = plan.slots_at(Some(id), node.arm);
+            let window = match slots.next() {
+                Some((_, slot)) if slots.next().is_none() => {
+                    admit_fills(plan, id, &node, slot.def, &mut found.fills)
+                }
+                Some(_) => None,
+                None => sole_region(plan, Some(id), node.arm)
+                    .and_then(|region| admit(plan, id, &node, region)),
+            };
+            found.lists.extend(window.map(|window| (i, window)));
+        }
+        found
     })
+}
+
+/// Admit a list that shows the children of its component. Every call has to pass, as the calls
+/// share one element.
+fn admit_fills(
+    plan: &Plan,
+    id: NodesId,
+    node: &NodesRow,
+    def: exact_plan::ComponentDefsId,
+    fills: &mut BTreeMap<exact_plan::ArmsId, (NodesId, Window)>,
+) -> Option<Window> {
+    if plan.children(Some(id), node.arm) != (&[], &[]) {
+        return None;
+    }
+    let frames = plan.component_use_frames.iter();
+    let calls = frames
+        .filter(|frame| plan.component_use(frame.use_id).def == def)
+        .filter_map(|frame| frame.slot_arm)
+        .map(|fill| Some((fill, sole_region(plan, None, Some(fill))?)))
+        .collect::<Option<Vec<_>>>()?;
+    let own = calls
+        .iter()
+        .map(|(_, region)| admit(plan, id, node, region))
+        .collect::<Option<Vec<_>>>()?;
+    let window = own.iter().copied().reduce(|all, own| all.over(&own))?;
+    fills.extend(calls.iter().zip(own).map(|(&(fill, _), own)| {
+        let own = Window {
+            lazy: own.lazy,
+            item_only_key: own.item_only_key,
+            row_root: own.row_root,
+            pitch: own.pitch,
+            estimate: own.estimate,
+            measured: own.measured,
+            ..window
+        };
+        (fill, (id, own))
+    }));
+    Some(window)
+}
+
+fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
+    &all_windows(plan).lists
+}
+
+/// Each window with a row element of its own: that of a list, or of a call for a shared list.
+fn row_windows<'a>(plan: &'a Plan) -> impl Iterator<Item = &'a Window> {
+    let Windows { lists, fills } = all_windows(plan);
+    lists
+        .values()
+        .chain(fills.values().map(|(_, window)| window))
+}
+
+/// The loops whose rows a windowed list shows: its own, or one for each call that supplies them.
+pub(crate) fn loops<'a>(plan: &'a Plan, list: NodesId) -> Vec<&'a exact_plan::RegionsRow> {
+    let fills = all_windows(plan).fills.iter();
+    let supplied = fills.filter(|(_, (id, _))| *id == list);
+    let own = (Some(list), plan.node(list).arm);
+    std::iter::once(own)
+        .chain(supplied.map(|(&fill, _)| (None, Some(fill))))
+        .filter_map(|(parent, arm)| sole_region(plan, parent, arm))
+        .collect()
+}
+
+/// The windowed list that shows `arm`, the children of a call, and its window over their rows.
+pub(crate) fn filled(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> Option<(NodesId, Window)> {
+    all_windows(plan).fills.get(&arm?).copied()
 }
 
 /// Includes constant derives, which can remain runtime reads in the emitted role.
@@ -995,12 +1139,27 @@ pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
     windows(plan).get(&(id.0 as usize)).copied()
 }
 
+/// The window of the list at `view`, over the rows of the call that supplied them.
+pub(crate) fn shown(plan: &Plan, runner: &DevStyleSnapshot, view: u32) -> Option<Window> {
+    let window = pitch(plan, runner.view_site(view)?)?;
+    let supplied = || {
+        let row = runner.collection(view)?.rows.first()?;
+        let arm = plan.node(runner.view_site(row.root)?).arm?;
+        filled(plan, plan.region(plan.arm(arm).region).arm)
+    };
+    Some(if window.by_call {
+        supplied().map_or(window, |(_, own)| own)
+    } else {
+        window
+    })
+}
+
 /// Whether the HTML of a virtualized list lacks rows that only a script can add. `live` markup
 /// leaves the rows of a list without a window to the script.
 pub(crate) fn unfinished(plan: &Plan, runner: &DevStyleSnapshot, view: u32, live: bool) -> bool {
     let site = runner.view_site(view).unwrap();
     let list = runner.collection(view);
-    match pitch(plan, site) {
+    match shown(plan, runner, view) {
         Some(window) => !window.complete(list),
         None => list.is_some_and(|list| {
             let blank = live
@@ -1016,7 +1175,7 @@ pub(crate) fn unfinished(plan: &Plan, runner: &DevStyleSnapshot, view: u32, live
 pub(crate) fn block_row(plan: &Plan, site: usize, tag: &str) -> bool {
     matches!(tag, "a" | "button" | "img" | "svg")
         && first_style(plan, &plan.node(NodesId(site as u32)), StyleId::Display).is_none()
-        && windows(plan).values().any(|w| w.row_root == site)
+        && row_windows(plan).any(|w| w.row_root == site)
 }
 
 pub(crate) fn contains_region(plan: &Plan, id: usize) -> bool {
@@ -1046,8 +1205,7 @@ fn window_regions(plan: &Plan) -> BTreeSet<usize> {
 /// Text in a measured row must invalidate the row even when a component draws it.
 pub(crate) fn measured_nodes(plan: &Plan) -> BTreeSet<usize> {
     let mut nodes = BTreeSet::new();
-    let roots = windows(plan)
-        .values()
+    let roots = row_windows(plan)
         .filter(|window| window.row_content())
         .map(|window| (None, plan.node(NodesId(window.row_root as u32)).arm))
         .collect();
@@ -1091,15 +1249,20 @@ fn reached(
 }
 
 pub(crate) fn contains_node(plan: &Plan, node: &NodesRow) -> bool {
-    contains(plan, crate::mode::parent(plan, node))
+    contains(plan, node.parent, node.arm)
 }
 
-/// Whether what `parent` holds is in a row of a windowed list.
-pub(crate) fn contains(plan: &Plan, parent: Option<NodesId>) -> bool {
-    crate::mode::ancestry(plan, parent).any(|site| {
-        NodeType::from_wire(plan.node(site).node_type) == Some(NodeType::List)
-            && pitch(plan, site).is_some()
-    })
+/// Whether what `parent` holds in `arm` is in a row of a windowed list.
+pub(crate) fn contains(
+    plan: &Plan,
+    parent: Option<NodesId>,
+    arm: Option<exact_plan::ArmsId>,
+) -> bool {
+    let listed = |site| pitch(plan, site).is_some();
+    crate::mode::ancestry(plan, crate::mode::dom_parent(plan, parent, arm)).any(listed)
+        || plan
+            .arm_path(arm)
+            .any(|(arm, _)| filled(plan, Some(arm)).is_some())
 }
 
 pub(crate) fn widgets(plan: &Plan) -> bool {
@@ -1333,9 +1496,9 @@ impl Selection {
             self.include_lazy(window, session);
             self.pages |= window.lazy
                 && window.item_only_key
-                && session
-                    .regions_at(Some(id), node.arm)
-                    .any(|(_, r)| crate::derive::page_view(session, r.subject).is_some());
+                && loops(session, id)
+                    .iter()
+                    .any(|r| crate::derive::page_view(session, r.subject).is_some());
         }
     }
 

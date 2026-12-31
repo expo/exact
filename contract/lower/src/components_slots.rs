@@ -13,6 +13,8 @@ pub(crate) struct Scrolled<'a> {
     scrollers: BTreeSet<&'a str>,
     /// Those whose scroller can be a list with the platform's rows.
     lists: BTreeSet<&'a str>,
+    /// Those whose `children` are the rows of a virtualized list.
+    row_windows: BTreeSet<&'a str>,
     /// Those with `children` in a box that the call sizes.
     sized: BTreeSet<&'a str>,
     /// In a native build, those with `children` in boxes that place an element with a `position`
@@ -61,6 +63,7 @@ impl<'a> Scrolled<'a> {
             lists: around(|_, tag, attrs| {
                 tag == "list" && !attrs.iter().any(|a| a.name == "listStyle")
             }),
+            row_windows: around(|_, tag, attrs| crate::collection::is_virtual_list(tag, attrs)),
             sized: around(|c, _, attrs| crate::scroll_bounds::sized_by_call(c, attrs)),
             repeated,
             positioned,
@@ -79,6 +82,12 @@ impl<'a> Scrolled<'a> {
         self.lists.contains(name)
     }
 
+    /// Whether the `children` of `name` are the rows of a virtualized list. A component at the root
+    /// of a row stays inline there, as it does in such a list without the call.
+    pub(crate) fn in_window(&self, name: &str) -> bool {
+        self.row_windows.contains(name)
+    }
+
     /// Keep nested windows visible to the depth check in collection lowering.
     pub(crate) fn has_window(&self, name: &str) -> bool {
         self.windows
@@ -95,12 +104,78 @@ impl<'a> Scrolled<'a> {
             Node::Use { name, .. } => self.positioned.contains(name.as_str()),
             _ => has_position(n, self.file),
         };
-        self.scrollers.contains(name)
-            && (children.iter().any(crate::swipe_rows::says)
-                || self.in_list(name) && crate::cells::sectioned(children)
-                || Node::walk(children).any(windowed)
-                || self.repeated.contains(name) && Node::walk(children).any(positioned))
+        self.in_window(name) && !one_loop(children, self.file)
+            || self.scrollers.contains(name)
+                && (children.iter().any(crate::swipe_rows::says)
+                    || self.in_list(name) && crate::cells::sectioned(children)
+                    || Node::walk(children).any(windowed)
+                    || self.repeated.contains(name) && Node::walk(children).any(positioned))
     }
+}
+
+/// Whether `children` are one loop of one element, or of a call that expands to one, that every
+/// host can window. The calls share one list, so a row that a page has to build whole would make
+/// it build the rows of the other calls too.
+fn one_loop(children: &[Node], file: &File) -> bool {
+    let [Node::Each { body, .. }] = children else {
+        return false;
+    };
+    let mut row = body.as_slice();
+    // A component that calls itself has no root element.
+    for _ in 0..=file.components.len() {
+        match row {
+            [Node::Use { name, .. }] => {
+                let Some(called) = file.components.iter().find(|c| c.name == *name) else {
+                    return false;
+                };
+                row = &called.view;
+            }
+            [root @ Node::Element { tag, .. }] => return flows(root, tag, file),
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether the root of a row is a box, a text, an image or a press target in normal flow, whose
+/// height the list can read or measure.
+fn flows(row: &Node, tag: &str, file: &File) -> bool {
+    let boxed = matches!(tag, "column" | "row" | "view" | "box" | "text");
+    (boxed || matches!(tag, "image" | "button" | "link"))
+        && !has_position(row, file)
+        && styles_of(row, file).iter().all(|a| {
+            let pixels = match &a.value {
+                Expr::Number(n, _) => *n >= 0.,
+                Expr::Str(length, _) => length.ends_with("px") && !length.starts_with('-'),
+                _ => false,
+            };
+            match a.name.rsplit(' ').next().unwrap_or_default() {
+                "min-height" => pixels,
+                "height" => pixels || boxed && !matches!(&a.value, Expr::Str(h, _) if h.contains('%')),
+                "display" => {
+                    matches!(&a.value, Expr::Str(d, _) if matches!(d.as_str(), "block" | "flex" | "grid"))
+                }
+                "top" | "right" | "bottom" | "left" | "transform" | "max-height" => false,
+                name if name.starts_with("margin") => pixels,
+                name => !name.starts_with("inset"),
+            }
+        })
+}
+
+/// Whether the virtualized list of `c` with these `attrs` and `children` lowers alike for every
+/// loop that a call supplies. The list says how high a row is, since each call has rows of its own,
+/// and it reads no key of a row.
+pub(crate) fn holds_window(c: &Component, attrs: &[Attr], children: &[Node]) -> bool {
+    let slots = Node::walk(&c.view).filter(|n| matches!(n, Node::Children { .. }));
+    matches!(children, [Node::Children { .. }])
+        && slots.count() == 1
+        && attrs.iter().any(|a| a.name == "estimated-item-height")
+        && !attrs.iter().any(|a| {
+            matches!(
+                a.name.as_str(),
+                "keep-mounted" | "display" | "class" | "press" | "scroll-snap-type"
+            )
+        })
 }
 
 fn windowed(n: &Node) -> bool {
@@ -113,14 +188,19 @@ fn style_of<'a>(file: &'a File, name: &str) -> Option<&'a [Attr]> {
     Some(&style.attrs[..])
 }
 
+/// The attributes of `n` and the rows of its class.
+fn styles_of(n: &Node, file: &File) -> Vec<Attr> {
+    let style = |name: &str| style_of(file, name);
+    let mut attrs: Vec<_> = attrs_of(n).cloned().collect();
+    let class = crate::class::rows(&attrs, &style, &[]).ok().flatten();
+    attrs.extend(class.into_iter().flat_map(|(_, rows)| rows));
+    attrs
+}
+
 /// Whether `n` has a `position` other than a literal `static`, also from its class. The others are
 /// attributes that lower to one.
 fn has_position(n: &Node, file: &File) -> bool {
-    let style = |name: &str| style_of(file, name);
-    let attrs: Vec<_> = attrs_of(n).cloned().collect();
-    let class = crate::class::rows(&attrs, &style, &[]).ok().flatten();
-    let class = class.into_iter().flat_map(|(_, rows)| rows);
-    attrs.iter().cloned().chain(class).any(|a| {
+    styles_of(n, file).iter().any(|a| {
         let name = a.name.rsplit(' ').next();
         matches!(name, Some("multiple" | "toolbarPlacement"))
             || name == Some("position") && !matches!(&a.value, Expr::Str(v, _) if v == "static")
@@ -171,6 +251,8 @@ pub(crate) struct Place<'n> {
     /// The element itself, and the outermost list around the place.
     element: Option<*const Node>,
     list: Option<*const Node>,
+    /// Whether the element is a virtualized list.
+    pub(crate) window: bool,
     /// Whether the element has a fixed height, if it is a scroller without a `position`. Such a
     /// scroller contains the absolute children of a shared call.
     height: Option<bool>,
@@ -188,6 +270,7 @@ pub(crate) fn places<'n, 's>(
         rows: false,
         element: None,
         list: None,
+        window: false,
         height: None,
     };
     let calls = &mut vec![c.name.as_str()];
@@ -234,6 +317,7 @@ fn visit<'n, 's>(
                     rows: crate::cells::rows(tag, &all, children, false),
                     element: Some(node),
                     list: place.list.or((tag == "list").then_some(node)),
+                    window: windowed(node),
                     height: (is_scroller(tag) && !all.iter().any(|a| a.name == "position"))
                         .then(|| {
                             all.iter()

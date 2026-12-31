@@ -1283,7 +1283,9 @@ fn finish(
     }
     for (id, sl) in plan.slots_at(parent, arm) {
         let key = crate::component_factories::fill_key(plan, census, scope, id);
-        rows.push((sl.order, format!("...($s?$s({key}):[])")));
+        // A window reads its rows by position from the array that the call supplies.
+        let spread = choose(lazy_window, "", "...");
+        rows.push((sl.order, format!("{spread}($s?$s({key}):[])")));
     }
     rows.sort_by_key(|r| r.0);
     let root = parent.is_none() && arm.is_none();
@@ -1303,11 +1305,13 @@ fn finish(
     if !initializers.is_empty() {
         return Ok(format!("({},[{rows}])", initializers.join(",")));
     }
-    Ok(if lazy_window && rows.starts_with("windowEach(") {
-        rows
-    } else {
-        format!("[{rows}]")
-    })
+    Ok(
+        if lazy_window && (rows.starts_with("windowEach(") || rows.starts_with("($s?")) {
+            rows
+        } else {
+            format!("[{rows}]")
+        },
+    )
 }
 
 pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a [u32] {

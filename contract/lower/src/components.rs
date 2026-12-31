@@ -1000,6 +1000,10 @@ impl<'a> Lowerer<'a> {
                 let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
                 components_slots::places(component, &self.file.components, &style)
             };
+            if places.iter().any(|place| place.window) {
+                self.check_window_rows(children, span)?;
+                self.check_supplied_keys(children, scope)?;
+            }
             let in_list = places.iter().any(|place| place.rows);
             let outer_rows = std::mem::replace(&mut self.row_depth, u8::from(in_list));
             self.fills.push((fill_arm, (parent, arm)));

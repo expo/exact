@@ -1,8 +1,8 @@
 //! Ordinary and panel renders share the same forest walk. Only the panel
 //! link supplies a gate that can defer children until selection (LLP 1190 C4).
 use super::{
-    address, address_tag, push_decimal, reads_later, single_node, Enclosing, Forest, Hook, Link,
-    Occurrence, Rendered, ScopePath, Sole, SoleSite,
+    address, address_tag, push_decimal, reads_later, single_node, sole, Enclosing, Forest, Hook,
+    Link, Occurrence, Rendered, ScopePath, Sole, SoleSite,
 };
 use crate::{Item, Run};
 use alloc::borrow::Cow;
@@ -118,6 +118,9 @@ struct Walk<'a, G> {
     /// hook keeps each ([`Sole::keeps_each`]). The root holds a region where the hook keeps
     /// the root's lists.
     holder: Option<usize>,
+    /// The windowed loop that alone fills the only slot of the node being rendered. The node
+    /// keeps it as it keeps a loop of its own.
+    filling: Option<u32>,
     /// How many rows a list of the root has at least when the hook keeps it. The root keeps
     /// each such list ([`Sole::roots`]).
     least: Option<usize>,
@@ -160,6 +163,7 @@ pub fn render<G: Gate>(
         first_branch: None,
         row_region: None,
         holder: least.map(|_| 0),
+        filling: None,
         least,
         list: None,
         edited: Vec::new(),
@@ -205,6 +209,7 @@ pub fn occurrence<G: Gate>(
         first_branch: None,
         row_region,
         holder: None,
+        filling: None,
         least: None,
         list: None,
         edited: Vec::new(),
@@ -560,7 +565,8 @@ impl<G: Gate> Walk<'_, G> {
                 self.enter(parts, position);
             }
             if let Some(region) = list {
-                let sole = children.len() == 1 && matches!(at, Group::Node(_));
+                let sole = children.len() == 1
+                    && (matches!(at, Group::Node(_)) || self.filling.take() == Some(region));
                 match self.keep((region, path, sole), scope, context, rows, run, slots)? {
                     Some(unkept) => (path, subject) = unkept,
                     None => {
@@ -581,7 +587,9 @@ impl<G: Gate> Walk<'_, G> {
             }
             // Only a condition's contents stand among the node's own children.
             let holder = self.holder;
-            if !condition {
+            let alone =
+                matches!((at, site), (Group::Node(_), Site::Slot(_))) && children.len() == 1;
+            if !condition && !alone {
                 self.holder = None;
             }
             // The body of a call reads the stack through its arguments.
@@ -751,6 +759,12 @@ impl<G: Gate> Walk<'_, G> {
                         slots.fill(sl.def.0, run.hook.as_deref())
                     {
                         forest.check_arm(p, fill_arm)?;
+                        self.filling = sole(&forest.tree, p, Group::Arm(fill_arm)).filter(|&i| {
+                            alone && run.hook.as_deref().is_some_and(|hook| hook.keeps_window(i))
+                        });
+                        if self.filling.is_none() {
+                            self.holder = None;
+                        }
                         let slot_path = address_tag(&path, b's', slot_idx);
                         let mut caller = run.caller(context, scope);
                         self.descend(true, |this| {

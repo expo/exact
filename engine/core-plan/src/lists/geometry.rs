@@ -293,11 +293,20 @@ fn indefinite_flex_row(p: &Plan, id: NodesId) -> bool {
         && !fixed_height(p, id)
 }
 
-pub(super) fn single_row_template(
+/// The arm and the root element of the rows of a windowed list. The list of a shared body has
+/// those of each call.
+pub(super) fn row_templates(
     p: &Plan,
     port: NodesId,
-) -> Result<(ArmsId, NodesId), &'static str> {
-    filled_row_template(p, port, &[])
+) -> Result<Vec<(ArmsId, NodesId)>, &'static str> {
+    let Some(slot) = p.component_slots.iter().find(|s| s.parent == Some(port)) else {
+        return Ok(vec![filled_row_template(p, port, &[])?]);
+    };
+    let fills = calls_of(p, p.component_def(slot.def).arm, &[]).map(|id| {
+        let fill = p.use_frame(id).and_then(|frame| frame.slot_arm);
+        filled_row_template(p, port, &[fill])
+    });
+    fills.collect()
 }
 
 /// The same where the list also holds the `children` of calls ([`directly`]).
