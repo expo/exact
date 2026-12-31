@@ -1144,6 +1144,7 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     }
     let turns = exact_core_plan::plan_reads_orientation(plan);
     let videos = api::videos::used(plan);
+    let sounds = api::sounds::used(plan);
     // The sanitizer is in the package that the writer of `copyText` links, so one lockfile fits both.
     for (name, feature, package) in [
         ("camera", sources.camera, sources.camera),
@@ -1154,6 +1155,7 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
         ),
         // It links a client of the X server.
         ("orientation", turns, turns),
+        ("sounds", sounds, sounds),
         ("videos", videos, videos),
     ] {
         if feature {

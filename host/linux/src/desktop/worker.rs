@@ -236,6 +236,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         mut port,
         #[cfg(feature = "app-code")]
             platform_main: _,
+        #[cfg(feature = "sounds")]
+        speaker,
     }: Channels,
     #[cfg(feature = "signed-live")] mut update: Option<&mut DeliveryControl<'_, B>>,
 ) -> Result<(), String> {
@@ -303,6 +305,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut downs = keydown::Downs::default();
         #[cfg(feature = "reader")]
         let mut asks = Vec::new();
+        #[cfg(feature = "sounds")]
+        let mut player = sound::Player::new(speaker.clone(), origin);
         #[cfg(feature = "videos")]
         let mut seeks = Vec::new();
         #[cfg(feature = "videos")]
@@ -573,6 +577,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             {
                 asks.extend(host.take_asks());
                 changed |= !asks.is_empty();
+            }
+            #[cfg(feature = "sounds")]
+            if let Some(turn) = host.sounds().take() {
+                let lost = host.sounds().lost.clone();
+                player.play(turn, host.surface().engine.plan(), &lost);
             }
             #[cfg(feature = "videos")]
             {

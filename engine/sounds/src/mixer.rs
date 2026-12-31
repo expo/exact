@@ -1,12 +1,12 @@
 //! Mixes voices into interleaved stereo at any sample rate. Times are milliseconds of
-//! `CLOCK_MONOTONIC`, which AAudio stamps its frames with.
+//! one clock that the host chooses.
 use crate::ring::{ring, Receiver, Sender};
 use crate::wav::Clip;
 use std::f64::consts::FRAC_PI_2;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-/// One operation as `exact_android::sounds` writes it: a kind with the clip's index above bit 8,
+/// One operation as [`crate::Turn`] writes it: a kind with the clip's index above bit 8,
 /// the voice, a time, the gain, rate and pan, and a ramp. All but the first two are `f64` bits.
 pub type Record = [u64; WORDS];
 pub const WORDS: usize = 7;
@@ -97,6 +97,15 @@ pub struct Mixer {
 pub struct Remote {
     operations: Sender,
     counts: Arc<Counts>,
+}
+
+/// Whether whole records, as [`Remote::send`] takes them, start a voice.
+pub fn starts(bytes: &[u8]) -> bool {
+    let mut records = bytes.chunks_exact(WORDS * 8);
+    records.any(|record| {
+        let kind = u64::from_ne_bytes(record[..8].try_into().unwrap());
+        matches!(kind & 0xFF, PLAY | LOOP)
+    })
 }
 
 pub fn mixer(clips: Vec<Clip>) -> (Remote, Mixer) {

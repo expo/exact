@@ -71,6 +71,10 @@ fn player(plan: &exact_plan::Plan) -> Option<Part> {
     api::videos::used(plan).then_some((api::videos::PART, api::videos::REPAIR))
 }
 
+fn sounds(plan: &exact_plan::Plan) -> Option<Part> {
+    api::sounds::used(plan).then_some((api::sounds::PART, api::sounds::REPAIR))
+}
+
 /// The program that an app is copied from, its protocol, and the optional parts that the app
 /// needs. An app with signed updates opens in the update presenter.
 fn presenter(
@@ -114,6 +118,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
         .chain(links)
         .chain(turns)
         .chain(player(plan))
+        .chain(sounds(plan))
         .chain(streams)
         .chain(sockets)
         .chain(clock)
@@ -709,6 +714,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || api::asks_by_post(plan)
         || api::opens_browser(plan)
         || api::videos::used(plan)
+        || api::sounds::used(plan)
         || api::reads_with_headers(plan)
         || api::reads_formats(plan)
         || exact_core_plan::uses_motion_results(plan)
@@ -881,7 +887,7 @@ fn stamp(
     })()
     .map_err(|e| format!("{}: {e}", output.display()))?;
     copy_fonts(root, plan, dir.path()).map_err(|e| format!("bundled font: {e}"))?;
-    copy_videos(root, plan, dir.path())?;
+    copy_media(root, plan, dir.path())?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
     let keeps = keeps(app, plan);
@@ -903,8 +909,8 @@ fn stamp(
             ));
         }
     }
-    // An installed presenter links these libraries whether or not this app keeps a secret or has a
-    // video.
+    // An installed presenter links these libraries whether or not this app keeps a secret, has a
+    // video or plays a sound.
     let links = |part| {
         let parts = installed.then(|| stage::installed(runner).1).flatten();
         parts.is_some_and(|parts| parts.contains(part))
@@ -914,7 +920,8 @@ fn stamp(
     if queries && links(api::live::SECRETS) {
         library.push_str(", libsecret-1-0");
     }
-    if release.is_some() && !api::videos::used(plan) && links(api::videos::PART) {
+    let plays = api::videos::used(plan) || api::sounds::used(plan);
+    if release.is_some() && !plays && (links(api::videos::PART) || links(api::sounds::PART)) {
         library.push_str(", libgstreamer-plugins-base1.0-0");
     }
     let package = release
@@ -944,13 +951,14 @@ fn copy_fonts(from: &Path, plan: &exact_plan::Plan, to: &Path) -> std::io::Resul
     Ok(())
 }
 
-/// Copies the files that the plan's videos play below another folder.
-fn copy_videos(from: &Path, plan: &exact_plan::Plan, to: &Path) -> Result<(), String> {
-    for name in api::videos::files(plan) {
+/// Copies the files of the plan's videos and sounds below another folder.
+fn copy_media(from: &Path, plan: &exact_plan::Plan, to: &Path) -> Result<(), String> {
+    let sounds = api::sounds::files(plan).map(String::from);
+    for name in api::videos::files(plan).into_iter().chain(sounds) {
         let file = to.join(&name);
         fs::create_dir_all(file.parent().unwrap_or(to))
             .and_then(|()| fs::copy(from.join(&name), &file))
-            .map_err(|e| format!("bundled video {name}: {e}"))?;
+            .map_err(|e| format!("bundled file {name}: {e}"))?;
     }
     Ok(())
 }
@@ -971,13 +979,15 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
             "gstreamer1.0-plugins-bad",
         ]);
     }
-    if api::videos::used(plan) {
+    if api::videos::used(plan) || api::sounds::used(plan) {
         packages.extend([
             "libgstreamer-plugins-base1.0-0",
             "gstreamer1.0-plugins-base",
             "gstreamer1.0-plugins-good",
-            "gstreamer1.0-libav",
         ]);
+    }
+    if api::videos::used(plan) {
+        packages.push("gstreamer1.0-libav");
         // It reads the segments of an HLS stream. The camera names it too.
         if api::videos::remote(plan) && !camera {
             packages.push("gstreamer1.0-plugins-bad");
@@ -1075,7 +1085,7 @@ fn debian(
         fs::copy(dir.join(file), lib.join(file))?;
     }
     copy_fonts(dir, plan, &lib)?;
-    copy_videos(dir, plan, &lib).map_err(std::io::Error::other)?;
+    copy_media(dir, plan, &lib).map_err(std::io::Error::other)?;
     for file in fs::read_dir(dir)? {
         let name = file?.file_name();
         if name.to_string_lossy().starts_with(MODULE) {

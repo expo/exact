@@ -109,6 +109,40 @@ Collections, canvas drawers, game trials and signed updates use separate runners
 
 An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together.
 
+## Play short sounds
+
+An app plays its [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in a window. With `at=`, two sounds keep their distance to the sample:
+
+```contract
+sound "assets/kick.wav"
+sound "assets/snare.wav"
+
+component App:
+  action hit:
+    playSound("assets/kick.wav", group="drums")
+  action bar:
+    playSound("assets/kick.wav", at=performanceNow() + 100)
+    playSound("assets/snare.wav", at=performanceNow() + 600)
+  view:
+    column padding=16 gap=12:
+      button "Kick" press=hit
+      button "One bar" press=bar
+```
+
+The app needs presenters with the `sounds` feature, which need the development files of GStreamer. Install the core presenters again with it:
+
+```sh
+sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,sounds,wayland-desktop --bins
+```
+
+If your apps also play videos, name both `sounds` and `videos`. For an app with [a collection](../data.md) or an account, add the features that [a video needs](#play-a-video) there.
+
+- To hear an app from `exact dev linux` or `exact build linux`, install `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`. The `.deb` of the app installs them. `exact build linux` copies the sounds beside `app`, so keep them together.
+- The output holds 40 ms of sound, so a press is heard a little more than 40 ms after it. To play on a beat, set `at` further ahead than that.
+- The first sound opens the output, which closes 5 seconds after the last one. Without an output the sound is lost, and the next press looks for one again.
+- An app with [signed updates](#signed-updates), a game or a drawing of its own Rust plays no declared sounds, and `exact check linux` refuses them there.
+
 ## Play a video
 
 A window plays the `.mp4`, `.m4v`, `.mov` and `.webm` files of the app, [streams and files from the web](#play-a-stream), and [the addresses in a feed](#play-a-feed). This one keeps two moves of a character in one file. Press Wave, and the wave starts on the frame after the last one of the waiting move:
