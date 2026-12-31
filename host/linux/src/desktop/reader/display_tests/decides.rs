@@ -51,7 +51,9 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
                     // The second is a page in itself. WebKit leaves out the next one.
                     "GET /host" | "GET /nest" => {
                         let inner = line.replace("GET /host", "/frame").replace("GET ", "");
-                        nest = format!(r#"{FRAME}<form action="{inner}" method="post"></form><iframe src="{inner}"></iframe>"#);
+                        nest = format!(
+                            r#"{FRAME}<form action="{inner}" method="post"></form><iframe src="{inner}"></iframe>"#
+                        );
                         ("200 OK", &*nest)
                     }
                     "GET /moved" => ("200 OK", "Inside"),
