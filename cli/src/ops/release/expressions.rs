@@ -9,7 +9,9 @@ use std::{cell::Cell, io::Read};
 
 pub(super) struct Build {
     record: BuildRecord,
+    bundle: PathBuf,
     digest: [u8; 32],
+    admission_refused: Cell<bool>,
     missing: Cell<usize>,
     missing_styles: Cell<usize>,
     missing_kinds: Cell<usize>,
@@ -18,7 +20,8 @@ pub(super) struct Build {
 impl Build {
     pub fn load(cwd: &Path, selection: &str) -> Result<Self, String> {
         let (pin, path) = selection.split_once(':').ok_or(
-            "Use --ios-build RECORD_SHA256:EXECUTABLE with the digest from the trusted build receipt.")?;
+            "Use RECORD_SHA256:EXECUTABLE with the digest from the trusted build receipt.",
+        )?;
         let executable = cwd.join(path);
         let bundle = executable
             .parent()
@@ -50,14 +53,56 @@ impl Build {
         }
         Ok(Self {
             record,
+            bundle: bundle.to_owned(),
             digest,
+            admission_refused: Cell::new(false),
             missing: Cell::new(0),
             missing_styles: Cell::new(0),
             missing_kinds: Cell::new(0),
         })
     }
 
+    pub fn check_source(&self, cwd: &Path) -> Result<Outcome, String> {
+        let path = self.bundle.join("delivery.json");
+        let file = open_input(&path)
+            .map_err(|e| format!("Restore {} from the release build ({e}).", path.display()))?;
+        let mut bytes = Vec::new();
+        file.take(exact_delivery::BOOTSTRAP_LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        let bootstrap = encode_hex(sha256_bytes(&bytes));
+        let path = cwd.join("app.contract");
+        let compiled = contract::compile_path_ported_for_target(&path, "ios")
+            .map_err(|errors| errors[0].to_string())?;
+        let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+            return Err("Use prepared updates for an app with an origin collection.".into());
+        };
+        // Only a prepared update has a verified recovery plan for older records.
+        self.verify(&bootstrap, &[], &plan.encode())?;
+        let installed: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("Restore delivery.json from the selected build ({e})."))?;
+        let needs = exact_apple_tool::build::delivery::ios_needs(&plan);
+        let missing: Vec<_> = needs
+            .difference(&installed.linked_capabilities)
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!("The selected build does not list {} in delivery.json. Ship a build with these capabilities or check a prepared update with its recovery plan.", missing.join(", ")));
+        }
+        Ok(Outcome::new(
+            json!({"state":"checked", "target":"ios-arm64", "bootstrap_sha256":bootstrap,
+                   "plan_decoding":"pending"}),
+            "Checked the iOS source plan. Check the prepared update separately before publishing.",
+        ))
+    }
+
     pub fn receipt(&self, mut out: Outcome) -> Outcome {
+        if self.admission_refused.get() {
+            // UIKit rejected the plan before any build-specific comparisons ran.
+            let mut out = unchecked(out);
+            out.result["ios_admission"] = json!({"status":"refused"});
+            return out;
+        }
         let bodies = self.missing.get();
         let styles = self.missing_styles.get();
         let kinds = self.missing_kinds.get();
@@ -126,6 +171,10 @@ impl PlanCheck for Build {
         }
         let plan = exact_plan::Plan::decode(bytes)
             .map_err(|e| format!("Cannot read hello.plan ({e:?}). Rebuild the candidate."))?;
+        let (links, host) = contract::target_links("ios", &plan);
+        links
+            .admit_update::<true, { u32::MAX }>(host, &plan)
+            .inspect_err(|_| self.admission_refused.set(true))?;
         let recovery = (!self.record.links.native_controls)
             .then(|| exact_plan::Plan::decode(prior).ok())
             .flatten();
@@ -138,13 +187,16 @@ impl PlanCheck for Build {
                 offsets.push(offset);
             }
         })?;
-        let mut count = 0;
         let mut names = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         self.record
-            .each_missing_style(&plan, |name, offset| {
-                count += 1;
-                if seen.insert(name) {
+            .each_missing_style_binding(&plan, |id| {
+                use exact_core_plan::{AdmissionSite, BindingKey};
+                let row = plan.binding(id);
+                let name = row.style_id().map_or("style", |id| id.name());
+                let offset = row.expr.offset;
+                let site = AdmissionSite::Binding(id).style_element(&plan);
+                if seen.insert((site.clone(), name)) {
                     use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
                     let property = STYLE_NAMES
                         .iter()
@@ -153,7 +205,10 @@ impl PlanCheck for Build {
                                 .then_some(attr)
                         })
                         .unwrap_or(name);
-                    names.push(format!("{property} at offset {offset}"));
+                    names.push(match site {
+                        Some(site) => format!("{site}, {property} at offset {offset}"),
+                        None => format!("{property} at offset {offset}"),
+                    });
                 }
             })
             .map_err(|e| format!("iOS expressions and styles not checked. {e}"))?;
@@ -163,6 +218,7 @@ impl PlanCheck for Build {
             let noun = if missing == 1 { "use" } else { "uses" };
             gaps.push(format!("evaluator.body-unlinked: {missing} {noun} in hello.plan at code offsets {offsets:?}"));
         }
+        let count = names.len();
         if count != 0 {
             self.missing_styles.set(count);
             let names = names.join(", ");
@@ -199,4 +255,56 @@ pub(super) fn unchecked(mut out: Outcome) -> Outcome {
         "plan_decoding": "pending"
     });
     out
+}
+
+#[test]
+fn ios_update_checks_target_admission_even_when_the_build_has_a_length_reader() {
+    use exact_apple_tool::build::delivery::LinkedValues;
+    use exact_schema::StyleId;
+    let plan = |value| {
+        contract::compile(&format!(
+            "component App:\n  view:\n    view margin-top={value}\n"
+        ))
+        .unwrap()
+    };
+    let installed = plan("24");
+    let links = LinkedValues::collect(&installed, false, true).unwrap();
+    let record = BuildRecord::new(b"app", Some(b"bootstrap"), links);
+    let bootstrap = record.bootstrap_sha256.clone().unwrap();
+    let build = Build {
+        record,
+        bundle: PathBuf::new(),
+        digest: [0; 32],
+        admission_refused: Cell::default(),
+        missing: Cell::default(),
+        missing_styles: Cell::default(),
+        missing_kinds: Cell::default(),
+    };
+    let check = |p: &exact_plan::Plan| build.verify(&bootstrap, &[], &p.encode());
+    check(&plan(r#""-21474836.47%""#)).unwrap();
+    let mut refused = 0;
+    for value in [r#""-21474836.48%""#, "-1e38", "1e38"] {
+        let mut candidate = plan(value);
+        let index = candidate.bindings.iter().position(|b| b.written).unwrap();
+        for id in StyleId::ALL {
+            candidate.bindings.to_mut()[index].id = id.bit() as u16;
+            let wire = exact_plan::Plan::decode(&candidate.encode()).unwrap();
+            let (links, host) = contract::target_links("ios", &wire);
+            if !links
+                .admit_on(host, &wire, |_, _| {})
+                .unwrap()
+                .missing
+                .is_empty()
+            {
+                let why = check(&wire).unwrap_err();
+                assert!(
+                    why.contains(&id.name().replace('_', "-")) && why.contains("View element"),
+                    "{id:?}: {why}"
+                );
+                refused += 1;
+            }
+        }
+    }
+    eprintln!("{refused} refusals across {} styles", StyleId::COUNT);
+    assert!(refused >= StyleId::COUNT);
 }

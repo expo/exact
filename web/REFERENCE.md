@@ -1279,14 +1279,11 @@ the requests and root derives of an app with a paged resource. The count of a
 development page can be lower than theirs, since it leaves out the steps of
 `range` and starts again at each outermost list call. It is never higher.
 
-Exact evaluates a link's `href` when the view opens, before anyone presses
-the link. If a reply supplies the item ID, wait for it before building the
-path. Keep the controls that request the item outside the guard.
-
-```contract
-if id != "":
-  link "Open item" href=path("item", id)
-```
+A path argument cannot be empty, equal `.` or `..`, or contain `/`, `\` or NUL.
+A link with a refused `href` keeps its label and regains its destination when
+the value becomes valid. For a compound ID, declare `repo "/repo/:owner/:name"`
+and use `path("repo", owner, name)`. To keep the whole ID, declare
+`note "/note" ?id: string identity` and use `path("note", id="team/notes")`.
 
 ## Viewport
 

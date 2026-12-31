@@ -34,6 +34,7 @@ pub mod format;
 pub use format::formatting;
 pub mod lists;
 pub use exact_core_route as routes;
+pub use exact_route::PATH_PARAMETER_ERROR;
 mod shared;
 mod steps;
 pub mod strings;
@@ -280,7 +281,7 @@ impl Trap {
                 format!("the row key contains a non-finite number at byte {pc}")
             }
             Self::PathParameter { pc } => {
-                format!("the path parameter is empty, a dot segment or reserved at byte {pc}")
+                format!("invalid or reserved path at byte {pc}. {PATH_PARAMETER_ERROR}")
             }
             Self::SlotValue { slot, typed } => {
                 let name = plan.str(plan.slots[*slot].name);

@@ -362,10 +362,10 @@ fn validate(schema: &Schema) {
                 i > base_len
                     && !matches!(
                         t.name.as_str(),
-                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles" | "send_keys" | "dials" | "surface_colors" | "restoration_state" | "skipped_lists"
+                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles" | "send_keys" | "dials" | "surface_colors" | "restoration_state" | "skipped_lists" | "kept_mutations"
                     )
             ),
-            "only list_maxima, page_targets, time_zones, scalar_counts, date_styles, send_keys, dials, surface_colors, restoration_state and skipped_lists extend the base decoder"
+            "only list_maxima, page_targets, time_zones, scalar_counts, date_styles, send_keys, dials, surface_colors, restoration_state, skipped_lists and kept_mutations extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -550,6 +550,7 @@ fn main() {
         surface_colors,
         restoration_state,
         skipped_lists,
+        kept_mutations,
         ..
     } = product::selected(".");
     if flat {
@@ -623,6 +624,9 @@ fn main() {
     }
     if !restoration_state {
         schema.tables.retain(|t| t.name != "restoration_state");
+    }
+    if !kept_mutations {
+        schema.tables.retain(|t| t.name != "kept_mutations");
     }
     if !surface_colors {
         schema.tables.retain(|t| t.name != "surface_colors");

@@ -240,6 +240,11 @@ fn normalize_syntax(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
         }
     }
 
+    let operation_declared = file.fns.iter().any(|f| f.name == "operation")
+        || file.components.iter().any(|c| c.name == "operation")
+        || file.shapes.iter().any(|s| s.name == "operation")
+        || file.modules.iter().any(|m| m.name == "operation");
+
     // 6. Normalize each component: `TypeExpr::Infer`,
     //    view normalization (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`),
     //    pre-inlining `chrome` title/bar binding on single-root route components,
@@ -252,6 +257,7 @@ fn normalize_syntax(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
             &pairs,
             &file.shapes,
             route_comps.contains(&comp.name),
+            operation_declared,
         )?;
     }
 
@@ -962,6 +968,7 @@ fn normalize_component(
     pairs: &ComponentPairs,
     shapes: &[crate::ast::ShapeDecl],
     is_route: bool,
+    operation_declared: bool,
 ) -> Result<(), SyntaxError> {
     // 1. Resolve `TypeExpr::Infer` on resources from `source_shapes` or built-in host shapes (`LLP 1259.004`).
     for r in &mut c.resources {
@@ -1041,7 +1048,7 @@ fn normalize_component(
 
     // 3. Hoist gated resource `when cond` into declaring component's `derives` (`__gate_<r>`),
     //    then run lexically hygienic `Outcome` rewriting (`.ok`/`.err`/`is`/match subjects).
-    rewrite_component_outcomes(c, shapes);
+    rewrite_component_outcomes(c, shapes, operation_declared);
 
     Ok(())
 }

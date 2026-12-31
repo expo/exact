@@ -4,8 +4,7 @@
 //! runs it against the delivery orders a device produces.
 #![cfg(target_os = "macos")]
 
-mod screen;
-use screen::compile_and_run;
+use crate::screen::compile_and_run;
 
 const COMBINER: &str = include_str!("../wakelock/WakeCombiner.swift");
 const COORDINATOR: &str = include_str!("../wakelock/Wakelock.swift");

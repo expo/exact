@@ -577,6 +577,17 @@ With the default renderer, Linux also reduces a PNG, a WebP or a smaller JPEG fr
 
 When a picture cannot be shown, its `error` action runs once. If the picture exceeds a limit, the action's `string` parameter names that limit. `exact dev linux` prints the same reason, except for the limit that all pictures in a window share. If the file or the reply could not be read, the parameter is `error`.
 
+Give the address that the picture's server documents, also when it redirects, as many image services do:
+
+```contract
+component App:
+  view:
+    main:
+      image "https://picsum.photos/id/237/600/400" alt="A black puppy" width=300 height=200
+```
+
+Linux follows up to five redirects, to any server but only over HTTPS. With one more, or one that does not lead to HTTPS, the picture fails and `exact dev linux` prints `redirect-admission` with the reason. A [source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header) follows no redirect, so its header reaches no other server.
+
 If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header).
 
 ## Keep pictures between launches

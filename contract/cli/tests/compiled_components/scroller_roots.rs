@@ -751,6 +751,207 @@ test "independent selections":
     shares_alike("virtual list", &source, &[("Feed", 10)]);
 }
 
+/// Calls of a feed whose virtualized list draws the loop that each call supplies.
+fn feeds(calls: usize, list: &str, first: &str) -> String {
+    let rows = "for item in items key=item:\n  button item press=pick(item) height=30 appearance=\"none\" testId=`${item}IN`";
+    let calls: String = (0..calls)
+        .map(|i| {
+            let rows = if i == 0 { first } else { rows };
+            let rows = rows.replace("IN", &i.to_string());
+            let rows = rows.replace('\n', "\n        ");
+            format!("      Feed(id=\"f{i}\"):\n        {rows}\n")
+        })
+        .collect();
+    format!(
+        r#"component App:
+  state items = ["a", "b", "c", "d", "e", "f"]
+  state log = ""
+  action pick(item: string):
+    log = `${{log}}${{item}} `
+  action add:
+    items = items.concat([`n${{items.length}}`])
+  view:
+    column:
+      text log
+      button "Add" press=add testId="add"
+{calls}component Row(name: string, id: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button press=tap height=30 appearance="none" testId=id:
+      text `${{name}} ${{taps}}`
+component Feed(id: string):
+  slot
+  state more = 0
+  action show:
+    more = more + 1
+  view:
+    column:
+      button `More ${{more}}` press=show testId=`${{id}}-more`
+      list id=id {list}:
+        children
+"#
+    )
+}
+
+const WINDOW: &str = r#"height=90 listStyle="none" virtualized=true estimated-item-height=30"#;
+const LABELS: &str = "for item in items key=item:\n  text item height=30";
+
+fn feed_calls(plan: &Plan) -> usize {
+    let calls = uses(plan);
+    let feed = calls.iter().find(|(name, _)| *name == "Feed");
+    feed.map_or(0, |(_, calls)| *calls)
+}
+
+#[test]
+fn a_plan_holds_a_virtual_list_around_children_once() {
+    let held = |plan: &Plan| {
+        let nodes = plan.nodes.iter();
+        nodes
+            .filter(|n| n.node_type == NodeType::List as u8)
+            .count()
+    };
+    for calls in [1, 10, 50] {
+        let source = feeds(calls, WINDOW, LABELS);
+        for web in [true, false] {
+            let (shared, copied) = lowered_for(&source, web);
+            assert_eq!((held(&shared), held(&copied)), (1, calls), "web {web}");
+            let [shared, copied] = [shared, copied].map(|plan| plan.encode().len());
+            println!("{calls} calls, web {web}: {copied} bytes copied, {shared} shared");
+            assert!(shared <= copied);
+        }
+    }
+}
+
+#[test]
+fn calls_supply_the_rows_of_one_virtual_list() {
+    let steps = r#"
+test "rows of two calls":
+  tap "a1"
+  tap "f0-more"
+  tap "b0"
+  tap "b0"
+  tap "add"
+  tap "g-more"
+  tap "c1"
+"#;
+    let row = "Row(name=item, id=`${item}IN`)";
+    for (row, calls) in [
+        (format!("column:\n    {row}"), 2),
+        // A component at the root of a row is expanded there. Its state keeps the list's call inline.
+        (row.to_owned(), 0),
+    ] {
+        let rows = format!("for item in items key=item:\n  {row}");
+        let own = rows.replace("IN", "1");
+        let second = format!(
+            "      Feed(id=\"g\"):\n        {}\n",
+            own.replace('\n', "\n        ")
+        );
+        let page = feeds(1, WINDOW, &rows);
+        let source = page.replacen("component Row", &(second + "component Row"), 1) + steps;
+        let tests = contract_syntax::parse(&source).unwrap().tests;
+        for web in [true, false] {
+            let (shared, inline) = lowered_for(&source, web);
+            assert_eq!(feed_calls(&shared), calls, "{row}");
+            let plans = (Outcome::Accepted(shared), Outcome::Accepted(inline));
+            let steps = compare(&row, plans, &tests).unwrap();
+            assert_eq!(steps > 0, calls > 0, "{row}");
+        }
+    }
+}
+
+/// The calls share one list, so each of these keeps its own: a list that reads its rows, or a row
+/// that a page has to build whole.
+#[test]
+fn a_virtual_list_that_differs_by_call_stays_inline() {
+    let row =
+        |attrs: &str| format!("for item in items key=item:\n  column {attrs}:\n    text item");
+    let kept = WINDOW.to_owned() + " keep-mounted=[\"a\"]";
+    let unknown = WINDOW.replace(" estimated-item-height=30", "");
+    let filling = WINDOW.replace("height=90", "flex=1 min-height=0");
+    let whole = WINDOW.replace("height=90", "height=\"100%\"");
+    let fixed = row("height=30");
+    let [block, snaps] = ["display=\"block\"", "scroll-snap-type=\"y mandatory\""]
+        .map(|own| format!("{WINDOW} {own}"));
+    let bordered = WINDOW.to_owned() + " border-width=1";
+    let tall = "height=(log == \"\" ? 30 : 40)";
+    for (list, first, shared) in [
+        (WINDOW, fixed.clone(), 3),
+        (WINDOW, row("width=\"100%\""), 3),
+        (&filling, fixed.clone(), 3),
+        (&whole, fixed.clone(), 3),
+        (&kept, fixed.clone(), 0),
+        (&unknown, fixed.clone(), 0),
+        (&block, fixed.clone(), 0),
+        (&snaps, fixed.clone(), 0),
+        (WINDOW, row("min-height=\"50%\""), 2),
+        (WINDOW, row("min-height=20 margin-top=4"), 3),
+        (WINDOW, row("max-height=40"), 2),
+        (WINDOW, row(tall), 3),
+        (WINDOW, row(&format!("{tall} margin-top=4")), 2),
+        (WINDOW, row(&format!("{tall} min-height=20")), 2),
+        (&bordered, fixed.clone(), 3),
+        (&bordered, row(""), 3),
+        (&bordered, row(tall), 2),
+        (
+            WINDOW,
+            row("display=(log == \"\" ? \"flex\" : \"none\")"),
+            2,
+        ),
+    ] {
+        let source = feeds(3, list, &first);
+        for web in [true, false] {
+            let (plan, inline) = lowered_for(&source, web);
+            assert_eq!(feed_calls(&plan), shared, "{list}\n{first}");
+            let plans = (Outcome::Accepted(plan), Outcome::Accepted(inline));
+            compare(&first, plans, &[]).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_call_that_supplies_no_single_loop_is_refused_as_a_copy_is() {
+    for first in [
+        "text \"head\"".to_owned(),
+        format!("text \"head\"\n{LABELS}"),
+        format!("{LABELS}\n{LABELS}"),
+        "for item in items key=item:\n  text item\n  text item".to_owned(),
+        "for item in items key=item:\n  if item == \"a\":\n    text item".to_owned(),
+        "for item in items key=item:\n  text item position=\"absolute\"".to_owned(),
+    ] {
+        let [shared, inline] = refusals(&feeds(2, WINDOW, &first));
+        assert!(inline.is_some(), "{first}");
+        assert_eq!(shared, inline, "{first}");
+    }
+}
+
+#[test]
+fn visible_keys_follow_the_loop_of_each_call() {
+    let source = r#"type Port = { visibleKeys: string[] }
+type Geo = { scroll: Port? }
+component App:
+  resource g = exactGeometry("f1") as shape Geo
+  view:
+    column:
+      Feed(id="f0"):
+        for item in ["a", "b"] key=item:
+          text item height=30
+      Feed(id="f1"):
+        for item in [3, 4] key=item:
+          text `${item}` height=30
+component Feed(id: string):
+  slot
+  view:
+    list id=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
+      children
+"#;
+    assert_both_refused(compile_both_source(source).unwrap(), "lower-visible-keys");
+    let valid = source.replace("visibleKeys: string[]", "visibleKeys: number[]");
+    let (shared, _) = accepted(&valid);
+    assert_eq!(uses(&shared), [("Feed", 2)]);
+}
+
 #[test]
 fn a_shared_body_cannot_hide_a_third_virtual_list() {
     let source = r#"component App:

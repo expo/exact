@@ -56,6 +56,7 @@ def module(raw, work, dest, meta, icon):
         app.set(ANDROID + "icon", "@drawable/app_icon")
     if (raw / "resources.zip").exists():
         resources.extend(["--stable-ids", raw / "resource-ids.txt", raw / "resources.zip"])
+    resources.extend(raw.glob("banner.zip"))
     resources.extend(raw.glob("sounds.zip"))
     resources.extend(raw.glob("widgets.zip"))
     xml = work / "AndroidManifest.xml"
