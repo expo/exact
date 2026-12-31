@@ -1,5 +1,5 @@
 //! What a thread makes of a session's first scene while the host takes it.
-use crate::colours;
+use crate::{colours, looks::Looks};
 use exact_painted::{APART, Clipper, Drawing, Part, Read};
 use exact_scene::{Revision, Snapshot, exgl};
 use exact_uniform::{
@@ -25,7 +25,7 @@ impl Look {
     pub fn lower(
         &self,
         scene: &Snapshot,
-        palette: Option<&colours::Words>,
+        (palette, looks): (Option<&colours::Words>, &Looks),
         display: &[Drawing],
         clippers: &[Clipper],
         pictures: &Pictures,
@@ -37,11 +37,12 @@ impl Look {
             scheme: self.scheme,
             scale: self.scale,
             by: self.by,
-            looks: &[],
+            looks: looks.all(),
             lines: &[],
             colours: Colours { of: &of, all },
         };
-        lower_rest(display, clippers, pictures, vectors, manner)
+        let (page, refused) = lower_rest(display, clippers, pictures, vectors, manner);
+        (looks.show(page), refused)
     }
 }
 
@@ -62,10 +63,10 @@ impl Ahead {
         }
         let (pictures, mut vectors) = (Pictures::default(), Vectors::default());
         symbols(scene, &mut vectors);
-        let palette = self.palette.as_ref();
+        let given = (self.palette.as_ref(), &Looks::default());
         let (page, refused) = self
             .look
-            .lower(scene, palette, display, clippers, &pictures, &vectors);
+            .lower(scene, given, display, clippers, &pictures, &vectors);
         (refused.is_empty() && self.tiles.show(&page).is_ok()).then_some(self)
     }
 }

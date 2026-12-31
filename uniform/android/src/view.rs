@@ -5,6 +5,7 @@ use crate::{
     fields::Fields,
     first::{Ahead, First, Look, symbols},
     letters::{Drawn, Font},
+    looks::Looks,
     pace::Due,
     screen::Screen,
     surface::{Gpu, Surface, ends},
@@ -159,6 +160,7 @@ pub struct View {
     /// The videos, web pages and native views, which are beneath the canvas. The host cuts a hole for
     /// each in its place among what is drawn, as it moves a box in its place.
     beneath: QuickSet<u32>,
+    looks: Looks,
     /// How many whole frames were drawn since the last refresh of the page in tiles, and the reverse.
     wholes: u32,
     tiled: u32,
@@ -204,6 +206,7 @@ impl View {
             roots: QuickMap::default(),
             faded: QuickSet::default(),
             beneath: QuickSet::default(),
+            looks: Looks::default(),
             wholes: 0,
             tiled: 0,
             stands: vec![],
@@ -380,6 +383,12 @@ impl View {
         });
         self.given.insert(number, source.into());
         self.workers.insert(number, Kept::Bitmap(bitmap));
+    }
+
+    /// Takes what a pointer changes from now on.
+    pub fn set_looks(&mut self, looks: Looks) {
+        self.looks = looks;
+        self.again();
     }
 
     /// Takes the nodes of all text fields in scrollers.
@@ -952,9 +961,11 @@ impl View {
             }
             (surface.changed, surface.lowered) = (false, None);
             let ahead = self.ahead.take();
-            if let Some(ahead) =
-                ahead.filter(|it| whole && it.look == look && it.palette == self.palette)
-            {
+            if let Some(ahead) = ahead.filter(|it| {
+                whole
+                    && self.looks.all().is_empty()
+                    && (it.look, it.palette) == (look, self.palette)
+            }) {
                 (surface.tiles, surface.lowered) = (ahead.tiles, Some(look));
                 surface.extent = surface.tiles.extent();
             }
@@ -1003,9 +1014,9 @@ impl View {
                 (paint.background_light, paint.background_dark) = (fill, fill);
             }
         }
-        let palette = self.palette.as_ref();
+        let given = (self.palette.as_ref(), &self.looks);
         let (page, refused) =
-            look.lower(&self.scene, palette, &display, &clippers, pictures, vectors);
+            look.lower(&self.scene, given, &display, &clippers, pictures, vectors);
         refused.into_iter().for_each(|why| self.say(why));
         if look.fields {
             self.fields.place(node, &page.images);

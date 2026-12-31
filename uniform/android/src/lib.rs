@@ -18,6 +18,8 @@ mod first;
 #[cfg(any(target_os = "android", test))]
 mod letters;
 #[cfg(any(target_os = "android", test))]
+mod looks;
+#[cfg(any(target_os = "android", test))]
 mod pace;
 #[cfg(target_os = "android")]
 mod screen;

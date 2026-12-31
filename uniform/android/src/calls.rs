@@ -3,6 +3,7 @@ use crate::{
     bitmap::Bitmap,
     decode::Opened,
     first::{Ahead, First, Look, lent},
+    looks::Looks,
     pace::Due,
     screen::Screen,
     surface::hurry,
@@ -440,6 +441,20 @@ pub unsafe extern "system" fn Java_exact_android_DecoderNative_decode(
         Ok(!bitmap.is_null() && opened.decode(env, &bitmap))
     })
     .resolve::<LogErrorAndDefault>()
+}
+
+/// Says which elements a pointer is over and what they show for that, as [`Looks::read`] has it.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_looks(
+    env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    looks: JIntArray,
+) {
+    unsafe { held(view) }.set_looks(Looks::read(&numbers(env, &looks)));
 }
 
 /// Names all text fields in scrollers, which whole frames show from pictures.

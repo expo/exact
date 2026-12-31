@@ -61,6 +61,7 @@ internal object UniformNative {
     @JvmStatic external fun drawings(view: Long, catalogue: ByteArray)
     @JvmStatic external fun picture(view: Long, source: String, bitmap: Bitmap)
     @JvmStatic external fun forget(view: Long, source: String)
+    @JvmStatic external fun looks(view: Long, looks: IntArray)
     @JvmStatic external fun fields(view: Long, nodes: IntArray)
     @JvmStatic external fun lacks(view: Long, node: Int): Boolean
     @JvmStatic external fun field(view: Long, node: Int, bitmap: Bitmap)
@@ -225,6 +226,8 @@ internal class UniformPage {
     private val ids = LinkedHashSet<Int>()
     /** Those of them that are where the scene has them, so that the host does nothing to them. */
     private val still = HashSet<Int>()
+    /** What the renderer has of what a pointer changes in the page, for 0, and in each dialog or sheet. */
+    private val looks = HashMap<Int, IntArray>()
     /** The boxes that the renderer has between two layouts. */
     private var placed = emptySet<Int>()
     /** Whether the canvas has the pixels of the screen, for what is painted now. */
@@ -334,6 +337,7 @@ internal class UniformPage {
         if (top !in shows) begin(host, top)
         if (KEYBOARD_MOTION) place(scene)
         val moves = moves(host)
+        if (HOVER_LOOK) giveLooks(host, top)
         if (whole(host, canvas, ground, density, moves)) return true
         val news = UniformNative.refresh(
             view, top, scene.revision, host.width, host.height, density, host.isDarkMode, ground, moves,
@@ -660,6 +664,7 @@ internal class UniformPage {
         still.clear()
         scene.transforms.addStickyTo(ids)
         host.gestures.forEachMoved { ids.add(it) }
+        if (HOVER_LOOK && host.hiddenReorderRowId() == 0) host.hover?.forEachMoved { ids.add(it) }
         if (PRESS_FEEDBACK) host.press?.forEachPressed { ids.add(it) }
         if (LAYOUT_MOTION) scene.layoutMotion.forEachNode { if (scene.nodes[it]?.animatingLayout == true) ids.add(it) }
         if (ExactPredictiveBack.ENABLED && host.renderRootOverride == 0) {
@@ -687,6 +692,17 @@ internal class UniformPage {
         return moves
     }
 
+    /** Tells the renderer what colours a pointer changes. A box that [moves] gives has its background from there. */
+    private fun giveLooks(host: ExactCanvasView, top: Int) {
+        val hover = host.hover?.takeIf { host.hiddenReorderRowId() == 0 }
+        val now = hover?.colours(ids::contains)?.takeIf { it.isNotEmpty() }
+        if (now.contentEquals(looks[top])) return
+        if (now == null) looks.remove(top) else looks[top] = now
+        giveLooks()
+    }
+
+    private fun giveLooks() = UniformNative.looks(view, looks.values.flatMap { it.asList() }.toIntArray())
+
     /** Tells the renderer, whose scene has only the layout, where the keyboard has boxes now. */
     private fun place(scene: SceneState) {
         val moving = scene.keyboardMotion.moving
@@ -713,6 +729,7 @@ internal class UniformPage {
             override fun onViewDetachedFromWindow(of: View) {
                 host.removeOnAttachStateChangeListener(this)
                 shows.remove(top)
+                if (looks.remove(top) != null && view != 0L) giveLooks()
                 if (view != 0L) UniformNative.end(view, top)
                 if (page === host) page = null else page?.postInvalidateOnAnimation()
             }
