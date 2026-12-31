@@ -337,3 +337,41 @@ if(first[0][1]!==0||next[0][1]!==1||next[1][0][1]!==1)throw Error('stale group')
         prelude(&plan),
     ));
 }
+
+#[test]
+fn repeated_checked_reads_stay_inside_the_selected_arm() {
+    let compiled = contract::compile(
+        r#"component App:
+  state show = false
+  state divisor = 2
+  derive amount = 10 / divisor
+  derive total = show ? amount + amount + amount : 0
+  view:
+    text total.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let invoke = call(&plan, 1, &Scope::default()).unwrap();
+    let script = format!(
+        r#"{}{}
+let s0 = false, s1 = 0, reads = 0;
+const source = d0;
+d0 = (...args) => {{ reads++; return source(...args) }};
+const read = () => {invoke};
+if (read() !== 0 || reads) throw Error("unselected");
+s0 = true;
+let failed = false;
+try {{ read() }} catch (error) {{ failed = error.message.includes("amount") }}
+if (!failed || reads !== 1) throw Error("refusal " + reads);
+s1 = 2;
+if (read() !== 15 || reads !== 2) throw Error("repeated " + reads);
+s1 = 5;
+if (read() !== 6 || reads !== 3) throw Error("stale " + reads);
+"#,
+        prelude(&plan),
+        runtime(false, false, false),
+    );
+    crate::tests::run_js(&script);
+}
