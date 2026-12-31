@@ -707,8 +707,12 @@ fn version_inputs(
                         if record.test != test {
                             record.test = None;
                         }
-                        let ty = plan.derives[id as usize].ty;
-                        record.fields.read(plan, ty, field, kind == Version::Full);
+                        let derive = &plan.derives[id as usize];
+                        // Resource readers can share a single check with the enclosing row.
+                        let multiple = kind == Version::Full && !record.resource;
+                        record
+                            .fields
+                            .read(plan, derive.ty, field, multiple, &mut ops);
                     }
                     continue;
                 }
@@ -726,8 +730,9 @@ fn version_inputs(
                 } else if kind != Version::Resource || effects.resource {
                     Some(Derived {
                         call: crate::derive::call(plan, id, scope)?,
-                        fields: Fields::new(field),
+                        fields: Fields::new(field, &mut ops),
                         test,
+                        resource: effects.resource,
                     })
                 } else {
                     None
@@ -779,8 +784,10 @@ fn version_inputs(
                         let key = field.map(|read| read.args[0]);
                         slots
                             .entry(index)
-                            .and_modify(|fields: &mut Fields| fields.read(plan, slot.ty, key, true))
-                            .or_insert_with(|| Fields::new(key));
+                            .and_modify(|fields: &mut Fields| {
+                                fields.read(plan, slot.ty, key, true, &mut ops)
+                            })
+                            .or_insert_with(|| Fields::new(key, &mut ops));
                         continue;
                     }
                 }

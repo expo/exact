@@ -344,3 +344,29 @@ component App:
     assert_eq!(fields(true), [false; 4]);
     assert_eq!(fields(false), [true, true, false, false]);
 }
+
+#[test]
+fn a_viewport_elsewhere_does_not_give_a_prefix_label_its_own_cache() {
+    let compiled = contract::compile(
+        r#"type Screen = { width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state mode = "sale"
+  derive label = mode.startsWith("sa") ? "Sale" : "Open"
+  action edit(text: string):
+    mode = text
+  view:
+    column:
+      text `${screen.width}`
+      input aria-label="Mode" input=edit value=mode
+      text label
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.enclosing_kept = Some(r#"[s0.startsWith("sa")]"#.into());
+    let code = plan.derives[0].body;
+    assert!(elide_value_binding(&plan, code, &scope, false).unwrap());
+    assert!(!elide_value_binding(&plan, code, &scope, true).unwrap());
+}

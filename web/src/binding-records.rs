@@ -1,7 +1,8 @@
 //! Retained subtrees compare only the record fields they observe.
 use super::{Plan, Scope, Version};
 use exact_plan::{bytecode::Instruction, Opcode, StrId, TypesId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 
 // Equality and inequality against the same text change together.
 pub(super) fn compared_text(
@@ -15,6 +16,7 @@ pub(super) struct Derived {
     pub call: String,
     pub fields: Fields,
     pub test: Option<StrId>,
+    pub resource: bool,
 }
 
 impl Derived {
@@ -25,9 +27,9 @@ impl Derived {
         kind: Version,
         values: &mut BTreeSet<String>,
     ) {
-        if let (Some(keys), Some(literal)) = (&self.fields.0, self.test) {
-            if keys.len() == 1 {
-                let key = keys.first().unwrap();
+        if let (Some(paths), Some(literal)) = (&self.fields.0, self.test) {
+            if paths.len() == 1 {
+                let key = paths.first_key_value().unwrap().0;
                 let text = crate::resource::quote(plan.str(literal));
                 values.insert(format!("{}?.[{key}]==={text}", self.call));
                 return;
@@ -37,23 +39,53 @@ impl Derived {
     }
 }
 
-pub(super) struct Fields(Option<BTreeSet<u64>>);
+pub(super) struct Fields(Option<BTreeMap<u64, Vec<u64>>>);
+
+fn fields(
+    ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>,
+) -> impl Iterator<Item = u64> + '_ {
+    std::iter::from_fn(|| {
+        ops.next_if(|op| op.op == Opcode::Field)
+            .map(|op| op.args[0])
+    })
+}
+
+// A read of the parent itself leaves an empty path.
+fn retain_prefix(path: &mut Vec<u64>, fields: impl Iterator<Item = u64>) {
+    let shared = path
+        .iter()
+        .copied()
+        .zip(fields)
+        .take_while(|(a, b)| a == b)
+        .count();
+    path.truncate(shared);
+}
 
 impl Fields {
-    pub(super) fn new(field: Option<u64>) -> Self {
-        Self(field.map(|key| BTreeSet::from([key])))
+    pub(super) fn new(
+        field: Option<u64>,
+        ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>,
+    ) -> Self {
+        Self(field.map(|key| BTreeMap::from([(key, fields(ops).collect())])))
     }
 
     // A whole read overrides any projection. A wide or complete projection
     // costs more to print than the record itself.
-    pub(super) fn read(&mut self, plan: &Plan, ty: TypesId, field: Option<u64>, multiple: bool) {
-        if let (Some(fields), Some(key)) = (&mut self.0, field) {
-            fields.insert(key);
-            if fields.len() == 1
-                || multiple
-                    && fields.len() <= 3
-                    && fields.len() < plan.type_(ty).fields.len as usize
-            {
+    pub(super) fn read(
+        &mut self,
+        plan: &Plan,
+        ty: TypesId,
+        field: Option<u64>,
+        multiple: bool,
+        ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>,
+    ) {
+        if let (Some(paths), Some(key)) = (&mut self.0, field) {
+            if let Some(path) = paths.get_mut(&key) {
+                retain_prefix(path, fields(ops));
+                return;
+            }
+            if multiple && paths.len() < 3 && paths.len() + 1 < plan.type_(ty).fields.len as usize {
+                paths.insert(key, fields(ops).collect());
                 return;
             }
         }
@@ -69,28 +101,35 @@ impl Fields {
         values: &mut BTreeSet<String>,
     ) {
         if let Some(fields) = self.0 {
-            if derived && fields.len() > 1 {
+            let tuple = derived && fields.len() > 1;
+            let mut narrow = Vec::with_capacity(fields.len());
+            for (key, path) in fields {
+                let mut input = if tuple { "v".to_owned() } else { slot.clone() };
+                for key in std::iter::once(key).chain(path) {
+                    match kind {
+                        // Covered membership reuses the visible view's comparison.
+                        Version::Membership(view) if view.contains(&input) => break,
+                        // Two visit arms can read different parts of the same record.
+                        Version::Resource => {
+                            values.insert(input.clone());
+                        }
+                        _ => {}
+                    }
+                    write!(input, "?.[{key}]").unwrap();
+                }
+                narrow.push(input);
+            }
+            if tuple {
                 // Call the checked derive once for the entire tuple.
-                let reads = crate::resource::comma(fields.iter().map(|key| format!("v[{key}]")));
+                let reads = crate::resource::comma(narrow);
                 values.insert(format!("(v=>[{reads}])({slot})"));
                 return;
             }
-            let narrow = fields.iter().map(|key| format!("{slot}?.[{key}]"));
-            // Keep the covered inputs a suffix of the visible ones. A text
-            // leaf can share its parent's cache if the projections match.
-            let project = match kind {
-                Version::Membership(view) => !view.contains(&slot),
-                Version::Text | Version::Visit { text: true } => scope
+            let project = !matches!(kind, Version::Text | Version::Visit { text: true })
+                || scope
                     .enclosing_kept
                     .as_deref()
-                    .is_some_and(|parent| narrow.clone().all(|field| parent.contains(&field))),
-                Version::Resource => {
-                    // A visit can read another field of the same derived record.
-                    values.insert(slot.clone());
-                    true
-                }
-                Version::Full | Version::Visit { text: false } => true,
-            };
+                    .is_some_and(|parent| narrow.iter().all(|field| parent.contains(field)));
             if project {
                 values.extend(narrow);
                 return;

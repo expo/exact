@@ -153,8 +153,8 @@ component App:
         inputs(&plan, codes, &Scope::default()).unwrap()
     };
     assert_eq!(read(&[1]), ["d0('')?.[0]"]);
-    assert_eq!(read(&[1, 2, 1]), ["(v=>[v[0],v[1]])(d0(''))"]);
-    assert_eq!(read(&[4, 2, 1]), ["(v=>[v[0],v[1],v[2]])(d0(''))"]);
+    assert_eq!(read(&[1, 2, 1]), ["(v=>[v?.[0],v?.[1]])(d0(''))"]);
+    assert_eq!(read(&[4, 2, 1]), ["(v=>[v?.[0],v?.[1],v?.[2]])(d0(''))"]);
     assert_eq!(read(&[1, 2, 3]), ["d0('')"]);
     assert_eq!(read(&[3, 2, 1]), ["d0('')"]);
     for kind in [Version::Text, Version::Visit { text: false }] {
@@ -167,12 +167,12 @@ component App:
 #[test]
 fn a_checked_record_can_change_without_changing_a_label() {
     let compiled = contract::compile(
-        r#"type Product = { status: string, revision: number }
+        r#"type Product = { status: string, revision: number, extra: bool }
 type Screen = { pointer: string }
 component App:
   resource screen = exactViewport() as shape Screen
   state n = 0
-  derive product = Product(status=screen.pointer, revision=n+1)
+  derive product = Product(status=screen.pointer, revision=n+1, extra=true)
   derive touch = product.status == "coarse"
   derive mouse = product.status != "coarse"
   derive fine = product.status == "fine"
@@ -204,7 +204,52 @@ component App:
     for ids in [[1, 3], [3, 1], [1, 5], [5, 1]] {
         assert_eq!(read(&ids, Version::Full), ["d0('')?.[0]"]);
     }
+    assert_eq!(read(&[4, 5], Version::Full), ["d0('')"]);
     assert_eq!(read(&[1], Version::Visit { text: false }), ["d0('')?.[0]"]);
     assert_eq!(read(&[1], Version::Visit { text: true }), ["d0('')"]);
     assert_eq!(read(&[1], Version::Resource), ["d0('')", "d0('')?.[0]"]);
+}
+
+#[test]
+fn a_nested_read_keeps_the_common_path_of_every_use() {
+    let raw = contract::compile(
+        r#"type Palette = { label: string, colors: string[] }
+type Panel = { count: number, palette: Palette }
+component App:
+  state panel = Panel(count=1, palette=Palette(label="Cool", colors=["Blue"]))
+  derive next = Panel(count=panel.count + 1, palette=panel.palette)
+  action clear:
+    panel = Panel(count=2, palette=Palette(label="Warm", colors=[]))
+  view:
+    column:
+      text `${panel.count} ${next.count}`
+      button "Clear" press=clear
+      column:
+        text panel.palette.label
+        text next.palette.label
+        column:
+          text panel.palette.colors.join(",")
+          text next.palette.colors.join(",")
+          for color in panel.palette.colors key=color:
+            text color
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let scope = Scope::default();
+    let deps = |parent| inputs(&plan, codes(&plan, parent, None).0, &scope).unwrap();
+    let list = plan.regions[0].parent.unwrap();
+    assert_eq!(deps(Some(list)), ["d0('')?.[1]?.[1]", "s0?.[1]?.[1]"]);
+    let view = deps(plan.node(list).parent);
+    assert_eq!(view, ["d0('')?.[1]", "s0?.[1]"]);
+    assert_eq!(deps(None), ["d0('')", "s0"]);
+    let members = version_inputs(
+        &plan,
+        vec![plan.regions[0].subject],
+        &scope,
+        Version::Membership(&view),
+        false,
+    )
+    .unwrap();
+    assert_eq!(members.values, ["s0?.[1]"]);
 }
