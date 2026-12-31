@@ -57,6 +57,82 @@ component App:
   }
 }, 60000);
 
+test('a refused language runs one turn, whatever was pressed while its file loaded', async () => {
+  const app = localized('refused-once', {}, `component App:
+  state presses = 0
+  state allowed = false
+  derive value = 10 / ((t("hi") == "Hallo" && !allowed) ? 0 : 1)
+  action german:
+    setLocale("de")
+  action press:
+    presses = presses + 1
+  action allow:
+    allowed = true
+  view:
+    column:
+      text t("hi") testId="hi"
+      text \`\${presses} of \${value}\` testId="presses"
+      button "German" press=german
+      button "Press" press=press
+      button "Allow" press=allow
+`, { en: { hi: 'Hello' }, de: { hi: 'Hallo' } });
+  const server = publish(app, 'refused-once-site');
+  try {
+    const reads = await Promise.all([0, 3].map(async presses => {
+      const page = await context().browser.newPage({ locale: 'en-US' }), errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      try {
+        const failure = Promise.withResolvers(), table = Promise.withResolvers();
+        let requests = 0;
+        await page.route('**/exact-texts/de.json', async route => {
+          if (!requests++) {
+            await failure.promise;
+            return route.fulfill({ status: 503 });
+          }
+          await table.promise;
+          return route.continue();
+        });
+        await page.goto(server.url.href);
+        // Each run of a turn in German reads the message.
+        await page.evaluate(() => {
+          window.reads = 0;
+          const parse = Response.prototype.json;
+          Response.prototype.json = async function() {
+            const { hi, ...rest } = await parse.call(this);
+            setTimeout(() => { window.settled = true; });
+            return { ...rest, get hi() { window.reads++; return hi; } };
+          };
+        });
+        const press = async name => {
+          for (let i = 0; i < presses; i++) await page.getByRole('button', { name }).click();
+        };
+        const failed = page.waitForEvent('console', message => message.text().includes('did not load'));
+        await page.getByRole('button', { name: 'German' }).click();
+        await press('Press');
+        failure.resolve();
+        await failed;
+        await page.getByRole('button', { name: 'German' }).click();
+        await press('Press');
+        table.resolve();
+        await page.waitForFunction(() => window.settled);
+        expect(await texts(page)).toEqual(['Hello', `${2 * presses} of 10`]);
+        const count = await page.evaluate(() => window.reads);
+        await page.getByRole('button', { name: 'Allow' }).click();
+        expect(await texts(page)).toEqual(['Hallo', `${2 * presses} of 10`]);
+        expect(requests).toBe(2);
+        expect(errors).toEqual([]);
+        return count;
+      } finally {
+        await page.context().close();
+      }
+    }));
+    expect(reads[0]).toBeGreaterThan(0);
+    expect(reads[1]).toBe(reads[0]);
+  } finally {
+    server.stop(true);
+  }
+}, 60000);
+
 test('an open page keeps its formats when a later publication has others', async () => {
   const source = month => `component App:
   action choose(tag: string):

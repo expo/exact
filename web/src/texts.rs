@@ -404,14 +404,15 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
             (stale, format!("{staged}turn(()=>{write});"))
         };
         // An entry is a promise until its file arrives. A continuation takes over a pending
-        // one (`continued`). A failure leaves no entry, so the tag can be tried again.
+        // one (`continued`). Of several calls that wait for a promise, the first replaces it
+        // and goes on. A failure leaves the entry undefined, so the tag can be tried again.
         js.push_str(&format!("let $wanted;async function $textsSelect(){{if(hidden||!r.isConnected)return;{lookup}const l=$wanted=resolved;"));
         if files(plan) {
             js.push_str(&format!(concat!(
                 "if(!$texts[l]||$texts[l] instanceof Promise){{",
-                "$texts[l]??=fetch('/{dir}/'+l+'.json').then(res=>{{if(!res.ok)throw Error(res.status);return res.json();}})",
+                "const p=$texts[l]??=fetch('/{dir}/'+l+'.json').then(res=>{{if(!res.ok)throw Error(res.status);return res.json();}})",
                 ".catch(error=>console.error('Exact texts did not load',l,error));",
-                "if(!($texts[l]=await $texts[l]))return;}}"
+                "const table=await p;if($texts[l]!==p||!($texts[l]=table))return;}}"
             ), dir = DIR));
         }
         js.push_str(&format!(
