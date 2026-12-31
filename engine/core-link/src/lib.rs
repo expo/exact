@@ -101,6 +101,8 @@ pub use tier2::{
 
 const DISPLAY_CHOICES: u32 = exact_core_plan::DISPLAY_TOGGLE | exact_core_plan::OPTIONAL_DISPLAY;
 const KEYWORDS: u32 = DISPLAY_CHOICES | exact_core_plan::POSITION_CHOICES;
+/// The expression evaluator selects this reader even without a call in the shipped styles.
+pub const STYLE_GUARD_READER: &str = "style guard calls";
 const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | KEYWORDS | exact_core_plan::STATEFUL;
 
 /// Emit the native collection entries named by the admitted plan's census, the page loop

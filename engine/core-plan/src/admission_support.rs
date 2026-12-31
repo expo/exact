@@ -130,6 +130,10 @@ pub(super) fn check_derives<'a>(
 }
 
 impl AdmissionSite {
+    pub fn update_style_refusal(location: &str) -> String {
+        format!("The installed app cannot read {location}.")
+    }
+
     /// An update has no source map. Identify the element in the plan instead.
     pub fn style_location(self, plan: &Plan) -> Option<String> {
         let binding = match self {
@@ -189,7 +193,8 @@ impl Links {
             });
             match location {
                 Some(location) => {
-                    format!("{location}: {reason}. Remove the style or change its value.")
+                    let why = AdmissionSite::update_style_refusal(&location);
+                    format!("{why} {reason}. Remove the style or change its value.")
                 }
                 None => reason,
             }

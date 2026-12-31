@@ -49,6 +49,10 @@ impl LinkedValues {
         let mut styles = std::collections::BTreeSet::new();
         if any_expression.is_some() {
             styles.insert(length_reader_key());
+            styles.insert(format!(
+                "{:x}",
+                Sha256::digest(exact_core_link::STYLE_GUARD_READER)
+            ));
         }
         each_style(plan, |_, key| {
             styles.insert(key);
@@ -192,10 +196,9 @@ impl BuildRecord {
             .styles
             .binary_search(&length_reader_key())
             .is_ok();
-        let mut last = None;
+        let mut seen = std::collections::BTreeSet::new();
         each_style(plan, |id, key| {
-            if last != Some(id) && self.links.styles.binary_search(&key).is_err() {
-                last = Some(id);
+            if self.links.styles.binary_search(&key).is_err() && seen.insert(id) {
                 let row = plan.binding(id);
                 if lengths && exact_core_link::reads_update_length(plan, &row) {
                     return;
@@ -543,12 +546,33 @@ fn source_needs(
 /// before loading the code. A publisher can omit this name even from a valid manifest.
 pub fn check_ios_bytecode(
     manifest: &exact_delivery::BundleManifest,
+    plan: Option<&exact_plan::Plan>,
     bytes: &[u8],
 ) -> std::result::Result<(), String> {
     let grants = exact_js_ibex::secret_grants(bytes)
         .map_err(|e| format!("Cannot verify app.ibc ({e:?}). Recompile the app's TypeScript."))?;
     if !grants.is_empty() && !manifest.linked_capabilities.contains(SECRET_STORE) {
         return Err(format!("app.ibc needs exact:secrets. Ship a binary with the Keychain store and copy {SECRET_STORE} from its delivery.json into the update."));
+    }
+    // The manifest identifies compiled code by digest. Only the installed
+    // app knows which exports that code supplies.
+    if let Some(plan) = plan.filter(|_| {
+        !manifest
+            .linked_capabilities
+            .iter()
+            .any(|key| key.starts_with(exact_delivery::IOS_APP_CODE))
+    }) {
+        use exact_js_ibex::IbexAppCarrier;
+        let loaded = if manifest.linked_capabilities.contains(SECRET_STORE) {
+            IbexAppCarrier::verify_sending_and_keeping(plan, bytes, &[])
+        } else {
+            IbexAppCarrier::verify_sending(plan, bytes, &[])
+        };
+        loaded.map_err(|why| {
+            format!(
+                "Cannot load app.ibc for the update plan. {why}. Recompile app.ts with the plan."
+            )
+        })?;
     }
     Ok(())
 }
@@ -1226,6 +1250,7 @@ fn archive_variant(
             ),
             (account.archive.frame_counts, "exact_frame_counts"),
             (account.update_script, "exact_update_script"),
+            (account.update_script, "exact_update_collection"),
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),

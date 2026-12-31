@@ -493,3 +493,57 @@ component App:
         assert!(marked.missing_kinds(&before, None).unwrap().is_empty());
     }
 }
+
+#[test]
+fn a_filter_guard_needs_the_reader_for_its_row_source() {
+    let source = r#"component App:
+  state query = " "
+  state places = ["Lake"]
+  view:
+    column:
+      for place, i in places key=place:
+        text place filter=(query.trim().isEmpty() ? "none" : "blur(2px)")
+"#;
+    let row = source.replace("query.trim()", "i == 0 && query.trim()");
+    let slice = row.replace("in places key", "in places.slice(0, 1) key");
+    let plans = [source, &row, &slice].map(|s| contract::compile(s).unwrap());
+    for (level, installed) in plans.iter().enumerate() {
+        let (links, record) = release(installed, true);
+        assert!(links.contains(&format!("style_in_scope::<false, false, {level}>")));
+        for (needed, candidate) in plans.iter().enumerate() {
+            let mut missing = Vec::new();
+            record
+                .each_missing_style(candidate, |name, _| missing.push(name))
+                .unwrap();
+            let expected = if needed > level { &["filter"][..] } else { &[] };
+            assert_eq!(missing, expected, "installed {level}, needed {needed}");
+        }
+    }
+}
+
+#[test]
+fn the_full_evaluator_already_links_calls_in_style_conditions() {
+    let source = r#"component App:
+  state query = " "
+  view:
+    text "Lake" opacity=(query == " " ? 1 : 0)
+"#;
+    let before = contract::compile(source).unwrap();
+    let after =
+        contract::compile(&source.replace(r#"query == " ""#, "query.trim().isEmpty()")).unwrap();
+    for any in [false, true] {
+        let record = saved_record(&before, any);
+        let mut missing = Vec::new();
+        record
+            .each_missing_style(&after, |name, _| missing.push(name))
+            .unwrap();
+        let expected = if any { &[][..] } else { &["opacity"][..] };
+        assert_eq!(missing, expected);
+        let mut mac_needs_guard = false;
+        exact_core_link::each_appkit_style(&after, any, &mut |_, key| {
+            mac_needs_guard |= key == exact_core_link::STYLE_GUARD_READER
+        })
+        .unwrap();
+        assert_eq!(mac_needs_guard, !any);
+    }
+}

@@ -306,11 +306,11 @@ pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Re
     each_apple_style(p, AdmissionHost::UIKit, visit)
 }
 
-/// An AppKit update only needs generated cases for values that the
-/// installed length reader cannot lower to the same declaration.
+/// A release with the full expression evaluator also links guard calls
+/// and the reader for literal lengths.
 pub fn each_appkit_style(
     p: &Plan,
-    lengths: bool,
+    any_expression: bool,
     visit: &mut dyn FnMut(BindingsId, &str),
 ) -> Result<(), String> {
     let mut last = None;
@@ -318,9 +318,10 @@ pub fn each_appkit_style(
     each_apple_style(p, AdmissionHost::AppKit, &mut |id, key| {
         if last != Some(id) {
             last = Some(id);
-            covered = lengths && reads_apple_length(p, &p.binding(id), AdmissionHost::AppKit);
+            covered =
+                any_expression && reads_apple_length(p, &p.binding(id), AdmissionHost::AppKit);
         }
-        if !covered {
+        if !covered && !(any_expression && key == super::STYLE_GUARD_READER) {
             visit(id, key);
         }
     })

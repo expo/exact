@@ -1223,7 +1223,8 @@ pub(super) fn link(
             header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
         }
         if hooks.checks_script() {
-            header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";
+            header += "bool exact_ibex_update_loads(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
+            hooks.link_script_sources(app_dir, &mut registry)?;
         }
         hooks.link_control_focus(&mut sources, &mut header, &mut registry);
         hooks.emit(&mut registry);

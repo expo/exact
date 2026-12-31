@@ -132,6 +132,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     let mut borders = false;
     let mut typography = false;
     let (grid_choices, mut baked) = exact_core_plan::grid_style_links(p);
+    let components = !p.component_defs.is_empty();
     let mut bound_block = false;
     let mut bound_display = false;
     let mut filter_calls = BTreeSet::new();
@@ -170,6 +171,9 @@ pub(super) fn style_entries<const EMIT: bool>(
         selection |= paint::PRESSED_CHILDREN;
     }
     'bindings: for (index, b) in p.bindings.iter().enumerate() {
+        if !EMIT && pressed.contains_key(&exact_plan::BindingsId(index as u32)) {
+            record(index, "pressed children", None)?;
+        }
         let b = pressed
             .get(&exact_plan::BindingsId(index as u32))
             .copied()
@@ -199,6 +203,9 @@ pub(super) fn style_entries<const EMIT: bool>(
             record(index, "style", None)?;
             if b.direct_text(p).is_none() {
                 record(index, "grid choice", None)?;
+                if components {
+                    record(index, "grid component scope", None)?;
+                }
                 record(index, "bind", None)?;
             } else {
                 record(index, "baked", None)?;
@@ -257,7 +264,9 @@ pub(super) fn style_entries<const EMIT: bool>(
         let mut render_one = |d: Declaration| -> Option<String> {
             body |= matches!(d, Declaration::Set(StyleValue::Rem(_)));
             if let Some(role) = colour_role(&d).filter(follows) {
-                accents.insert(accent_arm(p, role, host)?);
+                let reader = accent_arm(p, role, host)?;
+                record(index, &reader, None)?;
+                accents.insert(reader);
             }
             let expr = match d {
                 Declaration::Set(StyleValue::Direction(d)) => format!("Set(Direction(Dir::{d:?}))"),
@@ -322,6 +331,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::Corner(i), V::Em(n)) => format!("em({i}, {n})"),
                         (F::Corner(i), V::Rem(n)) => {
                             root_paint = true;
+                            record(index, "root paint", None)?;
                             format!("rem({i}, f32::from_bits({n}))?")
                         }
                         (F::Corner(i), V::Points(n)) => format!("points({i}, {n})"),
@@ -464,11 +474,23 @@ pub(super) fn style_entries<const EMIT: bool>(
         record(index, "style", None)?;
         if id == StyleId::Filter {
             *filters.get_or_insert(false) |= literal.is_none();
+            if components {
+                record(index, "filter components", None)?;
+            }
+            if literal.is_none() {
+                record(index, "filter choices", None)?;
+            }
         }
         if id == StyleId::Rotate {
             *rotation.get_or_insert(false) |= literal.is_none();
+            if literal.is_none() {
+                record(index, "rotation choices", None)?;
+            }
         }
-        scale_origin |= id == StyleId::TransformOrigin;
+        if id == StyleId::TransformOrigin {
+            scale_origin = true;
+            record(index, "scale origin", None)?;
+        }
         let binding = exact_plan::BindingsId(index as u32);
         let border_style = operand.is_some_and(|p| p.border_style_side().is_some());
         if border_style {
@@ -617,12 +639,18 @@ pub(super) fn style_entries<const EMIT: bool>(
             && rect_dims.contains(&(b.id, b.expr.offset, b.expr.len))
         {
             painted_edges.insert(b.id);
+            record(index, &format!("edge {}", b.id), None)?;
             open_edge = true;
         }
         let edge = operand.is_some_and(|p| p.paints_edge());
-        let forms = forms.take().or_else(|| {
-            paint::optional_scheme(p, &b, parse_fn).inspect(|_| selection |= paint::OPTIONAL_SCHEME)
-        });
+        let mut forms = forms.take();
+        if forms.is_none() {
+            forms = paint::optional_scheme(p, &b, parse_fn);
+            if forms.is_some() {
+                selection |= paint::OPTIONAL_SCHEME;
+                record(index, "optional scheme", None)?;
+            }
+        }
         let Some(forms) = forms else {
             if literal.is_none() {
                 if exact_core_plan::theme_takes_number(b.id) && theme_numbers {
@@ -681,7 +709,10 @@ pub(super) fn style_entries<const EMIT: bool>(
                     paints = true;
                     bound_paint = true;
                     open_paint = true;
-                    root_paint |= matches!(field, Some(F::Corner(_)));
+                    if matches!(field, Some(F::Corner(_))) {
+                        root_paint = true;
+                        record(index, "root paint", None)?;
+                    }
                     // The mounted row holds angles, symbol levels and start times directly.
                     open_scalar |= !matches!(
                         id,
@@ -712,6 +743,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                         table_choices.insert(binding);
                     }
                     if id == StyleId::Mode {
+                        record(index, "open mode", None)?;
                         open_values.insert(format!(
                             "if b.id == {} {{ return Some(Set(exact_core_plan::modes::pin(p, v.as_str()?))); }}",
                             b.id
@@ -781,13 +813,53 @@ pub(super) fn style_entries<const EMIT: bool>(
                 n.node_type == exact_kernel_style::NodeType::Text as u8
                     && n.bindings.iter().any(|id| id == binding)
             };
-            bound_display |= !block || p.nodes.iter().any(text);
+            if !block || p.nodes.iter().any(text) {
+                bound_display = true;
+                record(index, "display scope", None)?;
+                if components {
+                    record(index, "display component scope", None)?;
+                }
+            }
+            if block {
+                record(index, "block choices", None)?;
+            }
+            if !EMIT
+                && choices & exact_core_plan::DISPLAY_TOGGLE != 0
+                && exact_core_plan::guarded_forms::<
+                    { STYLE_CHOICES & !exact_core_plan::DISPLAY_TOGGLE },
+                >(p, &b, parse_fn)
+                .is_none()
+            {
+                record(index, "display toggle", None)?;
+            }
+            if !EMIT
+                && choices & exact_core_plan::OPTIONAL_DISPLAY != 0
+                && exact_core_plan::guarded_forms::<
+                    { STYLE_CHOICES & !exact_core_plan::OPTIONAL_DISPLAY },
+                >(p, &b, parse_fn)
+                .is_none()
+            {
+                record(index, "optional display", None)?;
+            }
+        }
+        let calls = guarded
+            && (!EMIT || id == StyleId::Filter)
+            && exact_core_plan::needs_guard_calls(p, &b);
+        if calls {
+            record(index, STYLE_GUARD_READER, None)?;
         }
         if id == StyleId::Filter {
-            indirect_filter |= paint::direct_filter_calls(p, &b).is_none();
-            if guarded && exact_core_plan::needs_guard_calls(p, &b) {
-                filter_calls.insert(binding);
+            if paint::direct_filter_calls(p, &b).is_none() {
+                indirect_filter = true;
+                record(index, "indirect filter", None)?;
             }
+            if calls {
+                filter_calls.insert(binding);
+                record(index, "filter scope", None)?;
+            }
+        }
+        if id == StyleId::PositionType {
+            record(index, "position choices", None)?;
         }
         computed |= !paint;
         paints |= paint;
@@ -813,7 +885,37 @@ pub(super) fn style_entries<const EMIT: bool>(
             .into_iter()
             .map(|((alias, _), entry)| (alias, entry)),
     );
+    if !EMIT && photo && rotation.is_some() {
+        for (index, b) in p.bindings.iter().enumerate() {
+            if b.is_style(StyleId::Rotate) {
+                record(index, "photo rotation", None)?;
+            }
+        }
+    }
+    let mut recorded = Some(());
+    let filter_rows = (!filter_calls.is_empty()).then(|| {
+        exact_core_plan::filter_row_reader(p, &filter_calls, |id, level| {
+            recorded = recorded.and(record(id.0 as usize, "filter row", None));
+            if level == 2 {
+                recorded = recorded.and(record(id.0 as usize, "computed filter row", None));
+            }
+        })
+    });
+    let guards = match rotation {
+        Some(true) => exact_core_plan::presentation::rotation_guards(p, host, |id, mut bits| {
+            while !EMIT && bits != 0 {
+                recorded = recorded.and(record(
+                    id.0 as usize,
+                    &format!("rotation guard {}", bits.trailing_zeros()),
+                    None,
+                ));
+                bits &= bits - 1;
+            }
+        }),
+        _ => 0,
+    };
     if !EMIT {
+        recorded?;
         return Some((String::new(), false));
     }
     // A canvas passes its surface a token as a text reads it.
@@ -876,10 +978,8 @@ pub(super) fn style_entries<const EMIT: bool>(
             "None".into()
         }
     };
-    let components = !p.component_defs.is_empty();
     let optional = choices & exact_core_plan::OPTIONAL_DISPLAY != 0;
-    let display_scope = if !filter_calls.is_empty() {
-        let rows = exact_core_plan::filter_row_reader(p, &filter_calls);
+    let display_scope = if let Some(rows) = filter_rows {
         format!("Some(exact_core_plan::style_in_scope::<{components}, {bound_display}, {rows}>)")
     } else {
         reader(bound_display, "display_in_scope", components)
@@ -1003,10 +1103,6 @@ pub(super) fn style_entries<const EMIT: bool>(
     if guarded && bound_paint {
         selection |= exact_core_plan::GUARD_CALLS;
     }
-    let guards = match rotation {
-        Some(true) => exact_core_plan::presentation::rotation_guards(p, host),
-        _ => 0,
-    };
     let paint = if paints {
         let mut unit = match (open_paint, bound_paint, selection) {
             (true, ..) => format!("dynamic_bound_with::<{selection}>()"),

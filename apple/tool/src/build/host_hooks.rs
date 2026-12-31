@@ -118,6 +118,20 @@ impl SwiftHooks {
         }
     }
 
+    pub(in crate::build) fn link_script_sources(
+        &self,
+        dir: &std::path::Path,
+        registry: &mut String,
+    ) -> Result<(), String> {
+        let native = if self.app_code {
+            crate::build::app_code::sources(dir)?.join(" ")
+        } else {
+            String::new()
+        };
+        writeln!(registry, "private let deliveryNativeSources = {native:?}").unwrap();
+        Ok(())
+    }
+
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_host_hooks(out, self);
         if self.platform_paint {
@@ -489,9 +503,18 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         // Without delivery the session view's private generic fallbacks compile to nothing.
         let delivery_view = self.delivery == DeliveryHooks::View;
         let shared_delivery = self.window_host && self.in_app_abi && delivery_view;
+        if self.checks_plan() || self.checks_script() {
+            let origin = !delivery_view;
+            let script = self.checks_script();
+            let vectors = self.vectors;
+            writeln!(out, "private let deliveryStageFiles = (origin: {origin}, script: {script}, vectors: {vectors})").unwrap();
+            out.push_str(include_str!("../../../delivery/swift/StageCheck.swift"));
+            if !self.checks_plan() {
+                out.push_str("func deliveryStageRefusal(_: Data) -> String? { nil }\n");
+            }
+        }
         swift_sources! { out;
             self.checks_plan() => [
-                include_str!("../../../delivery/swift/StageCheck.swift"),
                 swift(
                     self.canvas || self.worker_engine,
                     "func deliverySessionRefusal(_ plan: Data) -> String? { deliveryStageRefusal(plan) }\n",
@@ -899,7 +922,10 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         let mut links = String::new();
         hooks.emit(&mut links);
         let session = links.contains("func deliverySessionRefusal(");
-        assert_eq!(links.contains("func deliveryAdmitsStage("), session);
+        assert_eq!(
+            links.contains("func deliveryAdmitsStage("),
+            session || hooks.checks_script()
+        );
         assert_eq!(
             links.contains("func runsDeliveredPlan("),
             hooks.development && hooks.delivery == DeliveryHooks::View

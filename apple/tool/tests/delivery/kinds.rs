@@ -140,40 +140,23 @@ fn check_update_kinds(canvas: bool) {
 }
 
 fn check_release((mut journey, origin, [bad, good]): (Journey, Origin, [Release; 2]), kind: &str) {
-    let scripted = journey.app.bundle.join("app.ibc").is_file();
-    let launch = |journey: &mut Journey, label: &str| {
-        if scripted {
-            journey.launch_with(&["--main-stall-probe", label])
-        } else {
-            journey.launch()
-        }
-    };
     origin.serve(bad.json());
-    let first = launch(&mut journey, "Embedded");
+    let first = journey.launch();
     first.screen("Embedded");
-    let check = |journey: &Journey, launch: &Launch| {
-        let refusal = journey.logged(launch, "refused the update");
-        assert!(refusal.contains(kind), "{refusal}");
-    };
-    if scripted {
-        journey.until("sequence 2 staged", 30, |r| sequence(&r["a"]) == Some(2));
-    } else {
-        journey.refused(1, None);
-        check(&journey, &first);
-    }
+    journey.refused(1, None);
+    let refusal = journey.logged(&first, "refused the update");
+    eprintln!("{refusal}");
+    assert!(refusal.contains(kind), "{refusal}");
     journey.stop(&first);
     origin.serve(good.json());
-    let kept = launch(&mut journey, "Embedded");
-    if scripted {
-        check(&journey, &kept);
-    }
+    let kept = journey.launch();
     kept.screen("Embedded");
     journey.until("sequence 3 staged", 30, |r| sequence(&r["a"]) == Some(3));
     let violations = journey.logged(&kept, "off the main thread");
     assert!(!violations.contains("UIKit:Assert"), "{violations}");
     journey.stop(&kept);
     origin.serve(Vec::new());
-    let updated = launch(&mut journey, "Updated");
+    let updated = journey.launch();
     updated.screen("Updated");
     journey.stop(&updated);
 }
@@ -325,7 +308,7 @@ fn an_update_can_add_a_row_toggle_when_another_row_reports_swipes() {
 
 #[test]
 #[ignore = "runs signed TypeScript updates on a Simulator"]
-fn a_script_cannot_add_an_unlisted_keychain_store() {
+fn a_script_must_supply_the_staged_sources_and_use_only_installed_services() {
     use exact_js_ibex_compile::{compile_bundle, compile_module, BundleInput};
     let dir = tempfile::tempdir().unwrap();
     let page = "component App:\n  resource title = label() as shape string else empty()\n  view:\n    text title\n";
@@ -345,16 +328,42 @@ export { label };"#;
     let kept = compile_bundle("app.mjs", &input, Some(range))
         .unwrap()
         .with_secret_grants(&["secret.keep example".into()]);
-    let good = compile_module("app.ts", "export function label() { return 'Updated' }").unwrap();
-    let app = install(
+    let staged = page.replace("label()", "heading()");
+    let good = compile_module("app.ts", "export function heading() { return 'Updated' }").unwrap();
+    let other = compile_module("app.ts", "export function label() { return 'Wrong' }").unwrap();
+    let (mut journey, origin, [wrong, secrets, good]) = install(
         dir.path(),
-        "script-updates",
+        "f3-update-check-behaviour",
         page,
-        [(page, Some(&kept.bytes)), (page, Some(&good.bytes))],
+        [
+            (&staged, Some(&other.bytes)),
+            (page, Some(&kept.bytes)),
+            (&staged, Some(&good.bytes)),
+        ],
         "exact_ibex_update_loads",
         ProductKind::Core,
     );
-    check_release(app, "exact:secrets");
+    let launch =
+        |journey: &mut Journey, label: &str| journey.launch_with(&["--main-stall-probe", label]);
+    for (count, release, reason) in [(1, wrong, "heading"), (2, secrets, "exact:secrets")] {
+        origin.serve(release.json());
+        let running = launch(&mut journey, "Embedded");
+        running.screen("Embedded");
+        journey.refused(count, None);
+        let refusal = journey.logged(&running, "refused the update");
+        eprintln!("{refusal}");
+        assert!(refusal.contains(reason), "{refusal}");
+        journey.stop(&running);
+    }
+    origin.serve(good.json());
+    let kept = launch(&mut journey, "Embedded");
+    kept.screen("Embedded");
+    journey.until("sequence 4 staged", 30, |r| sequence(&r["a"]) == Some(4));
+    journey.stop(&kept);
+    origin.serve(Vec::new());
+    let updated = launch(&mut journey, "Updated");
+    updated.screen("Updated");
+    journey.stop(&updated);
 }
 
 fn label_top(launch: &Launch, text: &str) -> f64 {
@@ -391,7 +400,7 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
         .replace("env(safe-area-inset-top)", "-21474836.48%");
     let (mut journey, origin, [damaged, unlinked, outside, good]) = install_with(
         dir.path(),
-        "f3-update-lengths",
+        "f3-update-check-behaviour-inset",
         installed,
         [
             (&next, None),
@@ -494,4 +503,35 @@ fn a_covering_scroll_credits_updated_padding_once() {
         thread::sleep(Duration::from_millis(100));
     }
     journey.stop(&updated);
+}
+
+#[test]
+#[ignore = "runs signed display updates on a Simulator"]
+fn moving_display_to_text_needs_the_scope_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = r#"component App:
+  state shown = true
+  view:
+    view display=(shown ? "block" : "none"):
+      text "Embedded"
+"#;
+    let changed = r#"component App:
+  state shown = true
+  view:
+    view:
+      text "Updated" display=(shown ? "block" : "none")
+"#;
+    let good = installed.replace("Embedded", "Updated");
+    let app = install(
+        dir.path(),
+        "f3-update-check-behaviour-display",
+        installed,
+        [(changed, None), (&good, None)],
+        "exact_apple_check_update",
+        ProductKind::Core,
+    );
+    check_release(
+        app,
+        "The installed app cannot read Text element 1, display at offset 11.",
+    );
 }

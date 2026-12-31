@@ -128,7 +128,6 @@ impl Build {
         let expressions_status = if bodies == 0 { "checked" } else { "refused" };
         let style_status = if styles == 0 { "partial" } else { "refused" };
         let exclusions = [
-            "other style readers, including display scope and paint options",
             "runtime results of open style expressions, animation playback and layout admission",
             "native providers",
             "imported modules",
@@ -162,7 +161,7 @@ impl Build {
         out.result["ios_kinds"] = native;
         coverage["status"] = json!(style_status);
         coverage["scope"] =
-            json!("hello.plan generated UIKit style cases and selected reader keys");
+            json!("hello.plan generated UIKit style cases, display scope and paint readers");
         coverage["missing_bindings"] = json!(styles);
         out.result["ios_styles"] = coverage;
         out.text.push_str(&format!(" iOS hello.plan expressions {expressions_status}, style coverage {style_status} for one build ({exe}) using the supplied build digest. The check excludes {}.", exclusions.join(", ")));
@@ -218,10 +217,11 @@ impl PlanCheck for Build {
                                 .then_some(attr)
                         })
                         .unwrap_or(name);
-                    names.push(match site {
+                    let location = match site {
                         Some(site) => format!("{site}, {property} at offset {offset}"),
                         None => format!("{property} at offset {offset}"),
-                    });
+                    };
+                    names.push(AdmissionSite::update_style_refusal(&location));
                 }
             })
             .map_err(|e| format!("iOS expressions and styles not checked. {e}"))?;
@@ -237,10 +237,11 @@ impl PlanCheck for Build {
         }
         let count = names.len();
         if count != 0 {
-            let names = names.join(", ");
+            let names = names.join(" ");
+            let names = names.trim_end_matches('.');
             let noun = if count == 1 { "binding" } else { "bindings" };
             gaps.push(format!(
-                "style.value-unlinked: {count} {noun} in hello.plan ({names})"
+                "style.value-unlinked: {count} {noun} in hello.plan. {names}"
             ));
         }
         if !kinds.is_empty() {
@@ -253,7 +254,7 @@ impl PlanCheck for Build {
         }
         if !gaps.is_empty() {
             return Err(format!(
-                "{} for executable {}. Ship a new binary or revert the edit.",
+                "{}. Ship a new binary or revert the edit for executable {}.",
                 gaps.join(". "),
                 self.record.executable_sha256
             ));
