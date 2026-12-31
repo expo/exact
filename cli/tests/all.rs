@@ -5,6 +5,8 @@ mod app_code_langs;
 mod app_code_suite;
 #[path = "build_ios.rs"]
 mod build_ios;
+#[path = "convex_shapes.rs"]
+mod convex_shapes;
 #[path = "dev_preflight.rs"]
 mod dev_preflight;
 #[path = "feedback_v2.rs"]

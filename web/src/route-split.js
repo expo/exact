@@ -395,7 +395,7 @@ function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-
   for(let i=0;i<stack.length;i++){
     const node=routeSplitNodes.get(stack[i][0]);
     if(!node)continue;
-    const isTop=i===cols.length-1,c=cols[i],name=stack[i][1],spec=/*split-asks{*/routeSplitSpec(stack[i])/*}else{*/routeSplits[name]/*}split-asks*/;
+    const isTop=i===cols.length-1,c=cols[i],name=stack[i][1],spec=routeSplits[name];
     /*split-overlay{*/node.toggleAttribute('data-route-base',!!modal&&isTop);
     if(i>=cols.length){
       routeSplitInert(node,i!==stack.length-1);
@@ -404,7 +404,7 @@ function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-
     if(isTop&&spec&&(fold||w>=spec[1]))routeSplitCandidate=node;
     node.dataset.routeCol=String(c);
     const colW=widths.get(i),list=colW!==undefined;
-    if(list||!modal&&isTop&&spec&&hasEmpty){
+    if(list||!modal&&isTop&&hasEmpty&&/*split-asks{*/routeSplitSpec(stack[i])/*}else{*/spec/*}split-asks*/){
       node.dataset.routeList=String(spec[0]);
       node.dataset.routeMin=String(spec[1]);
     }else{

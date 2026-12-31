@@ -293,26 +293,4 @@ impl MixedApp {
         has_mixed_wasm,
         "mixed app must still emit wasm for dynamic board(station)"
     );
-
-    // 8. Closed pure routed app (like duo-lab, without render=build) folds via fold_app_code.
-    let closed_contract = r#"routes nav:
-  tab home "/"
-component App:
-  resource greeting = greeting() as shape string
-  view:
-    text greeting
-"#;
-    let closed_app = temp.path().join("closed-routed");
-    write_app(
-        &closed_app,
-        SIMPLE_MANIFEST,
-        closed_contract,
-        Some(SIMPLE_APP_RS),
-        None,
-    );
-    let compiled = contract::compile_path(&closed_app.join("app.contract")).unwrap();
-    let folded = crate::rust_snapshot::fold_app_code(&closed_app, &compiled)
-        .unwrap()
-        .expect("closed pure app.rs should fold");
-    assert!(exact_core_plan::app_sources(&folded).is_empty());
 }

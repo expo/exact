@@ -85,7 +85,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 57 # Serve editor sessions over LSP (LLP 1209.009 D3).
+verbs = 58 # Export Swift inputs to a native host (LLP 1172.025 A4).
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -125,7 +125,8 @@ verbs = 57 # Serve editor sessions over LSP (LLP 1209.009 D3).
 # +236 covers the action that `press` runs by its spoken name (LLP 1114.008).
 # +186 covers the commands that read and act in the app `dev ios` opened (LLP 1172.025 A2a).
 # +63 lists the remaining installable providers and host coverage on `module`.
-help_bytes = 52135
+# +706 covers Swift source selection and its SDK input (LLP 1172.025 A4).
+help_bytes = 52841
 
 [[flag]]
 name = "json"
@@ -179,7 +180,7 @@ verbs = ["test", "verify"]
 
 [[section]]
 title = "Build and release"
-verbs = ["build", "cache", "release", "keys", "sign", "push", "symbolicate"]
+verbs = ["build", "swift", "cache", "release", "keys", "sign", "push", "symbolicate"]
 
 [[operation]]
 verb = "help"
@@ -2560,6 +2561,37 @@ output = '''
     "plan_digest": { "type": ["string", "null"] },
     "bundle": { "type": ["string", "null"] },
     "symbol_archive": { "type": ["string", "null"] }
+  }
+}
+'''
+
+[[operation]]
+verb = "swift"
+summary = "Select Swift inputs for an app-owned session."
+description = """
+From the app root, use --json for sources, defines and Rust flags.
+Decode each base64 resource to its path in the bundle.
+With no app.ts or app.ibc, answer app-source calls."""
+handler = "crate::ops::release::swift"
+hosts = ["ios", "macos"]
+args = [
+  { name = "out", type = "string", required = true, help = "New output directory." },
+  { name = "sdk", type = "string", required = false, help = "iOS SDK directory." },
+]
+side_effects = ["writes-files"]
+progress = "none"
+cancellation = "per-file"
+refusals = ["check.finding"]
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sources", "defines", "rustflags", "resources"],
+  "properties": {
+    "sources": { "type": "array", "items": { "type": "string" } },
+    "defines": { "type": "array", "items": { "type": "string" } },
+    "resources": { "type": "object", "additionalProperties": { "type": "string" } },
+    "rustflags": { "type": "array", "items": { "type": "string" } }
   }
 }
 '''

@@ -167,7 +167,7 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 ## Share TypeScript state across calls
 
-For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Reading an HTTP response in parts with `exact:fetch` requires an app without a collection.
+For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Use [`exact:fetch`](#read-a-reply-as-it-arrives) to read an HTTP response in parts.
 
 The web, iOS and macOS support this declaration. **On iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
@@ -451,6 +451,105 @@ component App:
 
 On iOS and macOS, the client times its retries with the `clock` grant and draws its session ID with `crypto.random`. A function that `dataActor` does not name cannot call the client.
 
+#### Let Exact write the shapes
+
+You can leave out the declaration of `Connection` above. Keep its name in `as shape` and run these commands in the app folder. The check reports the missing declaration and `exact fix` writes it from the types that `app.ts` uses.
+
+```sh
+exact check web --json > check.json
+exact fix check.json
+```
+
+Here is a backend that keeps tasks.
+
+```ts convex/schema.ts
+import { defineSchema, defineTable } from "convex/server"
+import { v } from "convex/values"
+
+export default defineSchema({
+  tasks: defineTable({
+    text: v.string(),
+    kind: v.union(v.literal("home"), v.literal("work")),
+    done: v.boolean(),
+    due: v.optional(v.number()),
+  }),
+})
+```
+
+```ts convex/tasks.ts
+import { v } from "convex/values"
+import { mutation, query } from "./_generated/server"
+
+export const list = query({
+  args: {},
+  handler: (ctx) => ctx.db.query("tasks").take(50),
+})
+
+export const add = mutation({
+  args: { task: v.object({ text: v.string(), kind: v.union(v.literal("home"), v.literal("work")) }) },
+  handler: async (ctx, { task }) => { await ctx.db.insert("tasks", { ...task, done: false }) },
+})
+```
+
+In `dataActor.sources`, list `"tasks"` and `"add"`.
+
+```ts app.ts
+import { convex } from "@exact/convex"
+import type { FunctionArgs } from "convex/server"
+import { api } from "./convex/_generated/api"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+clock
+crypto.random`
+
+const client = convex(import.meta.env.CONVEX_URL)
+
+export const tasks = () => client.live(api.tasks.list, {})
+
+export async function add(task: FunctionArgs<typeof api.tasks.add>["task"]) {
+  await client.mutation(api.tasks.add, { task })
+  return "ok"
+}
+```
+
+You write the component. `exact fix` adds the two types above it.
+
+```contract app.contract
+type Task = {
+  _creationTime: number,
+  _id: string,
+  done: bool,
+  due: number? = none,
+  kind: enum<"home", "work">,
+  text: string,
+}
+
+type NewTask = { kind: enum<"home", "work">, text: string }
+
+component App:
+  resource list = tasks() as shape Task[] else empty()
+  mutation added as shape string
+  action water:
+    send added = add(NewTask(text="Water the plants", kind="home"))
+  view:
+    scroll width="100%" height="100%":
+      column:
+        for task in list key=task._id:
+          text task.text
+        button "Add" press=water
+```
+
+**When a result no longer fits its shape, `exact check` names the field.** Suppose the table's `text` becomes `title`. The check then fails with `` `Task` is old. In what `tasks` answers, `text` is now `title: string`. `` Run the two commands again, then change the places that read `task.text`. Compatible changes need no edit. For example, `due: number? = none` still works if the backend starts returning a number for every task.
+
+The check reads your local `convex` folder and does not contact the deployment. Run `npx convex dev` after changing the backend to keep `convex/_generated` up to date.
+
+- A document ID becomes a `string`, and a union of literals an `enum<…>`.
+- A field with `v.optional` gets the default `none`, because Convex leaves it out of the answer. A shape for an argument omits the field.
+- An object inside a record gets its own type, named after both, such as `TaskOwner` for the field `owner` of `Task`.
+- A result of type `[string, string]` fits `string[]`. An argument that requires exactly two strings needs a conversion in `app.ts`. For a read-only array in a result, return a mutable copy with `[...items]`.
+- Contract has no type for a `v.record`, `v.bytes`, `v.int64` or a union of objects. The check names such a field, as in `tasks.scores`. Convert it with a function as the third argument of `client.live`.
+- `exact fix` keeps a declaration that has a comment as it is. Change the fields that the check names yourself.
+
 #### Follow a list in each screen
 
 A chat screen can declare its own list. The subscription starts when the screen opens and ends when it leaves the navigation stack. Two open chats have a subscription each, and a chat below another one stays up to date. This `app.contract` uses the `app.ts` above.
@@ -648,33 +747,66 @@ Pass `betterAuth` to `convexAccount`, and add `net.fetch https://happy-animal-12
 
 In a standalone iOS or macOS development app, a source that `dataActor` names can import `fetch` from `exact:fetch`. Its promise settles when the headers of the final response arrive, and the source then reads the body in parts. Use it for a chat reply that a server sends word by word.
 
-This example keeps the text so far in the module. Name both `ask` and `soFar` in `dataActor.sources`:
+Name `answer` in `dataActor.sources`. This source sends the question once and returns the text so far after each read. Each conversation has its own reader.
 
 ```ts
 import { fetch } from "exact:fetch"
 
 export const grants = "net.fetch https://api.example.test"
-let text = ""
 
-export async function ask(question: string): Promise<string> {
-  text = ""
-  const reply = await fetch("https://api.example.test/chat", { method: "POST", body: question })
-  if (reply.status !== 200) {
-    await reply.body.cancel()
-    throw new Error(`Status ${reply.status}`)
-  }
+export function answer(question: string): AsyncIterator<string> {
+  const pending = fetch("https://api.example.test/chat", {
+    method: "POST", body: question
+  }).then(async reply => {
+    if (reply.status !== 200) {
+      await reply.body.cancel()
+      throw new Error(`Status ${reply.status}`)
+    }
+    return reply.body.getReader()
+  })
   const decoder = new TextDecoder()
-  for await (const chunk of reply.body) text += decoder.decode(chunk, { stream: true })
-  text += decoder.decode()
-  return text
-}
-
-export function soFar(): string {
-  return text
+  let text = ""
+  let ended = false
+  return {
+    async next() {
+      if (ended) return { done: true as const, value: undefined }
+      const reader = await pending.catch(error => {
+        if (!ended) throw error
+        return undefined
+      })
+      if (!reader) return { done: true as const, value: undefined }
+      const part = await reader.read()
+      if (part.done) {
+        ended = true
+        text += decoder.decode()
+      } else {
+        text += decoder.decode(part.value, { stream: true })
+      }
+      return { done: false as const, value: text }
+    },
+    async return() {
+      ended = true
+      const reader = await pending.catch(() => undefined)
+      if (reader) await reader.cancel()
+      return { done: true as const, value: undefined }
+    }
+  }
 }
 ```
 
-In this example, each call to `soFar` returns one answer. To show the text while it grows, refresh a resource over `soFar` from an [`every` task](contract.md#timers). Send one question at a time, because two calls to `ask` would mix their replies in `text`. For a mutation named `answer`, put `disabled=pending(answer)` on the button that sends it.
+In an account app, put this resource on the page that shows the answer. Set `question` when the person sends it.
+
+```contract
+resource reply = answer(question) when account.state == "signed-in" && question != "" as shape string else empty()
+```
+
+Show `text reply`. In an app without a login, omit the account condition.
+
+Start the request in the source or in `next()`, before the first `await`, so the account host can cancel it even before headers arrive. Leaving the page or replacing the question calls `return()`, which cancels the reader even during a read. Signing out or switching accounts clears the actor.
+
+The host adds the bearer only at the issuer origin and stops a response that echoes it. The account door handles a 401 challenge before releasing the reply. If the final status is 401, the body is empty.
+
+Have the server flush each part and send `X-Content-Type-Options: nosniff`. A client or proxy can otherwise buffer small writes. A read can combine several writes or split one in two.
 
 - Each part is a `Uint8Array` of up to 64 KiB. `{ stream: true }` keeps a UTF-8 character that is split between two parts whole.
 - A body takes one reader. In place of `for await`, you can call `reply.body.getReader()`, then `read()` and `cancel()` on the reader.

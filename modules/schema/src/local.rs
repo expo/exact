@@ -774,7 +774,7 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
 }
 
 pub const PUSH_MESSAGE_REFUSAL: &str =
-    "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.";
+    "Remove pushmessage or build a standalone iOS app with one window to handle silent pushes and push button replies.";
 pub const PUSH_MESSAGE: &str = "pushmessage";
 pub const NOTIFICATION_CLICK: &str = "notificationclick";
 
@@ -1081,7 +1081,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         }
         (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
         | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
-            matches!(target, "ios" | "macos" | "linux")
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE)
         | (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE) => {
