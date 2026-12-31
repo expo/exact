@@ -327,6 +327,20 @@ pub(crate) fn hide_when_empty(plan: &Plan, site: usize) -> bool {
 }
 
 impl Symbol {
+    /// A CSS mask keeps the ink of the surrounding text.
+    pub(crate) fn atom_mask(&self) -> String {
+        use base64::Engine;
+        if let Some((_, mask)) = &self.mask {
+            return mask.clone();
+        }
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{}">{}</svg>"#,
+            self.view_box, self.content
+        );
+        let data = base64::engine::general_purpose::STANDARD.encode(svg);
+        format!("url(data:image/svg+xml;base64,{data}) center/contain no-repeat")
+    }
+
     pub(crate) fn at_site(mut self, plan: &Plan, site: NodesId) -> Self {
         if let Some((retry @ Retry::Template, _)) = &mut self.mask {
             if fixed_tint(plan, &plan.node(site)) {

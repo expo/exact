@@ -74,6 +74,7 @@ pub(crate) struct Replies {
     pub field_press: bool,
     /// The texts that draw atoms.
     pub atom_texts: BTreeSet<usize>,
+    icons: BTreeSet<String>,
     pub markdown_editor: bool,
     pub sites: BTreeSet<usize>,
     reader_inputs: HashSet<Code>,
@@ -157,7 +158,25 @@ impl Replies {
         Ok(dom)
     }
 
-    pub fn style(&self, css: &mut String) {
+    pub fn style(&self, plan: &Plan, css: &mut String) {
+        // Only names the app supplies can select artwork. Runtime data never enters CSS.
+        for icon in &self.icons {
+            if icon.contains(['"', '\\', '<', '>', '\n', '\r', '\x0c']) {
+                continue;
+            }
+            let paint = if let Ok(symbol) = props::symbol(plan, icon) {
+                format!("background:currentColor;mask:{}", symbol.atom_mask())
+            } else if crate::assets::local_asset(icon).is_some() || icon.starts_with("https://") {
+                format!(
+                    r#"background:url("{}") center/contain no-repeat"#,
+                    crate::assets::url_for(plan, icon)
+                )
+            } else {
+                continue;
+            };
+            let selector = format!(r#"[data-exact-atom][data-exact-icon="{icon}"]"#);
+            css.push_str(&format!("{selector}{{display:inline-block;white-space:pre!important}}{selector}::before{{content:'';display:inline-block;width:1cap;height:1cap;margin-inline-end:.25em;{paint}}}"));
+        }
         // A `div` takes the box and the scrolling that browsers give a `textarea`.
         css.push_if(self.fonts, FONTS);
         // The label wraps with the words around it.
@@ -239,6 +258,9 @@ impl Replies {
         self.handle_sites.retain(shown);
         self.markdown_editor &= areas(PropId::Markup);
         self.atoms &= areas(PropId::Atoms);
+        if !self.icons.is_empty() {
+            self.icons = crate::assets::atom_icons(page);
+        }
         self.editor = self.markdown_editor || self.atoms;
         self.fonts &= (0..page.nodes.len()).any(|i| crate::decorations::change_letters(page, i));
         self.styled &= self.editor;
@@ -301,6 +323,9 @@ impl Replies {
             } else {
                 result.atom_texts.insert(i);
             }
+        }
+        if result.atoms || !result.atom_texts.is_empty() {
+            result.icons = crate::assets::atom_icons(plan);
         }
         result.field_press = crate::events::presses_field(plan);
         result.editor = result.markdown_editor || result.atoms;
@@ -627,7 +652,8 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
             .any(|&site| crate::markup::preview_paragraph(plan, site));
         let read = replies.reads_atoms();
         let formats = replies.formats(plan);
-        let mapped = preview && !formats;
+        let icons = !replies.icons.is_empty();
+        let mapped = (preview || read && icons) && !formats;
         let module: &'static [u8] = if replies.editor {
             let select = |source: &str| select_template(source, "atoms", replies.atoms);
             if replies.styled || replies.upgrades() {
@@ -696,6 +722,8 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         }
         // The sections of `theme` lie inside those of `atoms`, which lie inside the others.
         let reader = select_template(include_str!("live_markdown.js"), "theme", themed);
+        let reader = select_template(&reader, "iconRange", mapped);
+        let reader = select_template(&reader, "icons", read && icons);
         let reader = select_template(&reader, "atoms", read);
         let reader = select_template(&reader, "editor", formats);
         let reader = select_template(&reader, "preview", preview);
@@ -718,6 +746,7 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         }
         if replies.atoms {
             let atoms = select_template(include_str!("atoms.js"), "theme", themed);
+            let atoms = select_template(&atoms, "icons", icons);
             js.push_str(&select_template(&atoms, "press", replies.field_press));
         }
     }

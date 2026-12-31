@@ -146,7 +146,7 @@ pub(crate) fn sheets(
         !census.sites.is_empty(),
         census.paint.is_some(),
     );
-    plan.facts.replies.style(&mut layout_css);
+    plan.facts.replies.style(plan, &mut layout_css);
     active::events::refresh_style(plan, &mut layout_css);
     // A script can show any other control later: in another arm, or on the next route.
     let scripted = !page.activation.is_empty();

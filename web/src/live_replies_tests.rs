@@ -251,3 +251,39 @@ fn a_table_beside_another_selection_links_no_cell_separators() {
         assert_eq!(page.contains("cell.prepend("), linked);
     }
 }
+
+#[test]
+fn atom_pictures_use_published_urls_and_only_the_icon_field_selects_art() {
+    for icon in ["", "assets/face.svg"] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"atom mention prefix="@"
+component App:
+  view:
+    text "Hi @ada there" markup="markdown" atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="{icon}", title="symbol:person", color="", backgroundColor="", direction="", ariaLabel="")]
+"#
+        ));
+        request.development = false;
+        let assets = request.app.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(
+            assets.join("face.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><circle r="1"/></svg>"#,
+        )
+        .unwrap();
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        assert!(!html.contains("<script"));
+        assert_eq!(html.contains("data-exact-icon"), !icon.is_empty());
+        if !icon.is_empty() {
+            let files = std::fs::read_dir(request.out.join("assets")).unwrap();
+            let file = files.into_iter().next().unwrap().unwrap().file_name();
+            let name = file.to_str().unwrap();
+            assert_ne!(name, "face.svg");
+            assert!(
+                html.contains(&format!(r#"url("/assets/{name}")"#)),
+                "{html}"
+            );
+        }
+    }
+}

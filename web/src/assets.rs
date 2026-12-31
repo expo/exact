@@ -1101,6 +1101,25 @@ pub(crate) fn picture(source: &str) -> Option<&str> {
         .then_some(name)
 }
 
+/// Follow only AtomFace.icon through list literals, state and action writes.
+pub(crate) fn atom_icons(plan: &Plan) -> BTreeSet<String> {
+    let seeds: Vec<_> = plan
+        .view_nodes()
+        .filter_map(|(_, node)| {
+            let faces = crate::plan::first_prop(plan, &node, PropId::AtomFaces)?;
+            Some((faces.expr, node.arm))
+        })
+        .collect();
+    if seeds.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut walker = AssetWalker::new(plan, &seeds);
+    for (_, _, _, projection) in &mut walker.queue {
+        projection.path.push(2);
+    }
+    walker.run().into_iter().filter(|s| !s.is_empty()).collect()
+}
+
 /// The images that the markers of a map can show.
 pub(crate) fn map_images(plan: &Plan) -> Vec<String> {
     let map = |node: &_| crate::modules::native_view_tag(plan, node) == Some("exact-map");
@@ -1183,6 +1202,11 @@ pub(crate) fn collect(
             );
         }
     }
+    sources.extend(
+        atom_icons(plan)
+            .into_iter()
+            .filter(|s| local_asset_literal(s)),
+    );
     for image in map_images(plan) {
         if image.starts_with("symbol:") {
             return Err(format!(
