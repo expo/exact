@@ -112,16 +112,26 @@ impl TestWsHub {
             match cmd {
                 WsCmd::Connect { key, req, on_event } => {
                     let found = faults.and_then(|f| f.lock().servers.schedule(&req.url).cloned());
-                    let Some(schedule) = found else {
-                        let why = format!("No server for {}. Add `answer socket`.", req.url);
-                        if let Some(f) = faults {
-                            f.lock().error(why.clone());
+                    let url = &req.url;
+                    let found = match found {
+                        Some(s) if s.deployment.is_some() => Err(format!(
+                            "`with convex` answers only sockets that app.ts opens. Give {url} a schedule of messages."
+                        )),
+                        Some(schedule) => Ok(schedule),
+                        None => Err(format!("No server for {url}. Add `answer socket`.")),
+                    };
+                    let schedule = match found {
+                        Ok(schedule) => schedule,
+                        Err(why) => {
+                            if let Some(f) = faults {
+                                f.lock().error(why.clone());
+                            }
+                            out.push((
+                                on_event,
+                                WsEvent::Failed(WsFailure::new(WsErrorKind::NoConnection, why)),
+                            ));
+                            continue;
                         }
-                        out.push((
-                            on_event,
-                            WsEvent::Failed(WsFailure::new(WsErrorKind::NoConnection, why)),
-                        ));
-                        continue;
                     };
                     let protocol = req.protocols.into_iter().next().unwrap_or_default();
                     self.open.insert(
@@ -399,4 +409,30 @@ impl Drop for TestWsClient {
             | WsCmd::Drop { key } => key.0 != cid,
         });
     }
+}
+
+#[test]
+fn a_convex_deployment_refuses_a_socket_of_compiled_code() {
+    use contract_syntax::{SocketAnswer, Span};
+    let (mut hub, faults) = (TestWsHub::default(), Faults::default());
+    let deployment = SocketAnswer::Convex("{}".into());
+    (faults.lock().servers)
+        .arm("wss://a.test/", &deployment, Span::point(1, 1))
+        .unwrap();
+    let url = "wss://a.test/sync";
+    hub.cmds.push_back(WsCmd::Connect {
+        key: (1, 1),
+        req: SocketOpenRequest {
+            url: url.into(),
+            origin: exact_service_http::Origin::new("wss", "a.test", 443),
+            headers: Vec::new(),
+            protocols: Vec::new(),
+        },
+        on_event: Arc::new(|_| {}),
+    });
+    let events = hub.advance(0.0, Some(&faults));
+    assert!(matches!(&events[..], [(_, WsEvent::Failed(_))]));
+    assert!(faults.lock().errors[0]
+        .1
+        .contains("only sockets that app.ts opens"));
 }

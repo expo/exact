@@ -783,6 +783,7 @@ private let macSendSplitWidth = ";
     }
     if selected.transport {
         compile.arg(ws.join("apple/transport/Carrier.swift"));
+        compile.arg(ws.join("apple/transport/RequestProof.swift"));
     }
     if selected.worker_engine {
         compile.args(["-D", "TEST_WORKER_ENGINE"]);

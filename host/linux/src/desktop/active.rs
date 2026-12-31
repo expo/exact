@@ -253,7 +253,8 @@ impl Named {
 }
 
 fn marker<T>(widget: &Widget, f: impl FnOnce(&Mark) -> T) -> Option<T> {
-    native::marker(widget).map(f)
+    // An aria-actions wrapper reports the focus state of the button it holds.
+    native::marker(native::front(widget)).map(f)
 }
 
 fn is_markable(widget: &Widget) -> bool {

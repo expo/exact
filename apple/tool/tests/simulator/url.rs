@@ -728,6 +728,10 @@ print("SESSION VIEW PROBE OK")
                 .join("apple/transport/Carrier.swift")
                 .display()
                 .to_string(),
+            root()
+                .join("apple/transport/RequestProof.swift")
+                .display()
+                .to_string(),
             "-emit-module-path".into(),
             dir.join("ExactTransport.swiftmodule").display().to_string(),
             "-o".into(),

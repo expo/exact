@@ -131,6 +131,53 @@ pub fn range_sources(plan: &Plan) -> Option<alloc::vec::Vec<&str>> {
     })
 }
 
+#[derive(Clone, Copy)]
+enum Id<'a> {
+    Literal(Option<&'a str>),
+    Derive(u32),
+}
+
+/// Read both ids at the same call. A state read, a computed argument or an
+/// argument from a different frame proves nothing about the panel.
+fn each_pair<'a>(
+    plan: &'a Plan,
+    ids: [Id<'a>; 2],
+    mut visit: impl FnMut([Option<&'a str>; 2]) -> Option<()>,
+) -> Option<()> {
+    let mut def = None;
+    let mut words = [None; 2];
+    let mut props = [None; 2];
+    for (i, id) in ids.into_iter().enumerate() {
+        match id {
+            Id::Literal(word) => words[i] = word,
+            Id::Derive(derive) => {
+                let (owner, index) = plan.component_prop(derive)?;
+                if *def.get_or_insert(owner) != owner {
+                    return None;
+                }
+                props[i] = Some(index);
+            }
+        }
+    }
+    let Some(def) = def else { return visit(words) };
+    let mut calls = plan
+        .component_uses
+        .iter()
+        .filter(|u| u.def == def)
+        .peekable();
+    calls.peek()?;
+    for call in calls {
+        for (i, prop) in props.iter().enumerate() {
+            if let Some(index) = prop {
+                let arg = call.args.iter().nth(*index as usize)?;
+                words[i] = Some(super::literal_string(plan, plan.arg(arg).expr)?);
+            }
+        }
+        visit(words)?;
+    }
+    Some(())
+}
+
 fn collect_commands<'a, T>(
     plan: &'a Plan,
     #[cfg(not(exact_core_product))] modals: bool,
@@ -146,16 +193,20 @@ fn collect_commands<'a, T>(
     }
     for row in plan.actions.iter() {
         let mut joins = alloc::collections::BTreeSet::new();
-        let mut args = [None; 2];
+        let mut args = [Id::Literal(None); 2];
         for ins in exact_plan::bytecode::instructions_of(plan.code_at(row.body)) {
             let ins = ins.ok()?;
             if joins.remove(&ins.pc) {
-                args = [None; 2];
+                args = [Id::Literal(None); 2];
             }
             let word = || plan.str(StrId(ins.args[0] as u32));
             match ins.op {
                 Opcode::Str | Opcode::None => {
-                    args = [args[1], (ins.op == Opcode::Str).then(word)];
+                    args = [args[1], Id::Literal((ins.op == Opcode::Str).then(word))];
+                    continue;
+                }
+                Opcode::LoadDerive => {
+                    args = [args[1], Id::Derive(ins.args[0] as u32)];
                     continue;
                 }
                 Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
@@ -163,16 +214,65 @@ fn collect_commands<'a, T>(
                 }
                 Opcode::Command if (!ranges_only || ins.args[1] == 4) && candidate(word()) => {
                     #[cfg(not(exact_core_product))]
-                    if modals && args[1].is_none() {
+                    if modals && !matches!(args[1], Id::Literal(Some(_))) {
                         continue;
                     }
                     let opens = matches!(word(), "showPopover" | "togglePopover");
-                    commands.push(command(opens, ins.args[1], args)?);
+                    if ins.args[1] == 1 {
+                        args[0] = Id::Literal(None);
+                    }
+                    each_pair(plan, args, |words| {
+                        commands.push(command(opens, ins.args[1], words)?);
+                        Some(())
+                    })?;
                 }
                 _ => {}
             }
-            args = [None; 2];
+            args = [Id::Literal(None); 2];
         }
     }
     Some(commands)
+}
+
+#[cfg(not(exact_core_product))]
+#[test]
+fn panel_ids_must_be_literal_at_every_call() {
+    let page = r#"component App:
+  state other = "two"
+  view:
+    column:
+      Menu(panel="one", anchor="left")
+      Menu(panel="two", anchor="right")
+component Menu(panel: string, anchor: string):
+  action open:
+    showPopover(panel, source=anchor)
+  action dismiss:
+    hidePopover(panel)
+  view:
+    row:
+      button "Open" press=open appearance="none"
+      button "Hide" press=dismiss appearance="none"
+"#;
+    let plan = contract::compile(page).unwrap();
+    assert_eq!(plan.component_uses.len(), 2);
+    let ids = panel_commands(&plan, false).unwrap();
+    let mut pairs: Vec<_> = ids.iter().map(|c| (c.target, c.source, c.opens)).collect();
+    pairs.sort();
+    assert_eq!(
+        pairs,
+        [
+            ("one", None, false),
+            ("one", Some("left"), true),
+            ("two", None, false),
+            ("two", Some("right"), true)
+        ]
+    );
+    for invalid in [r#"panel="two""#, r#"anchor="right""#] {
+        let dynamic = page.replace(
+            invalid,
+            &format!("{}=other", invalid.split('=').next().unwrap()),
+        );
+        let plan = contract::compile(&dynamic).unwrap();
+        assert!(panel_commands(&plan, false).is_none(), "{dynamic}");
+    }
 }

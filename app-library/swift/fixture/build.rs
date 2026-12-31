@@ -18,7 +18,10 @@ fn main() {
     let c_include = swift_root.join("Sources/CExactLibrary");
     let sdk_dir = swift_root.join("Sources/ExactApp");
     let notes_swift = manifest_dir.join("src/Notes.swift");
-    let careless_swift = manifest_dir.join("src/Careless.swift");
+    let careless_swift = [
+        manifest_dir.join("src/Careless.swift"),
+        manifest_dir.join("src/Rules.swift"),
+    ];
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
     println!("cargo::rerun-if-changed={}", abi_header.display());
@@ -31,7 +34,9 @@ fn main() {
         c_include.join("shim.h").display()
     );
     println!("cargo::rerun-if-changed={}", notes_swift.display());
-    println!("cargo::rerun-if-changed={}", careless_swift.display());
+    for source in &careless_swift {
+        println!("cargo::rerun-if-changed={}", source.display());
+    }
     println!("cargo::rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
     println!("cargo::rerun-if-env-changed=RUSTFLAGS");
 
@@ -94,8 +99,8 @@ fn main() {
         .arg(&out_dir)
         .arg("-o")
         .arg(out_dir.join("libexact_careless_swift.a"))
-        .arg(&careless_swift);
-    run(cmd, "compile Careless.swift");
+        .args(&careless_swift);
+    run(cmd, "compile Careless.swift and Rules.swift");
 
     println!("cargo::rustc-link-search=native={}", out_dir.display());
     println!(

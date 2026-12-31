@@ -14,6 +14,9 @@ private func carrierText(_ get: (UnsafeMutablePointer<Int>) -> UnsafePointer<UIn
   }
   return String(decoding: UnsafeBufferPointer(start: p, count: n), as: UTF8.self)
 }
+private func carrierProtocol<T>(
+  _ carrier: T, _ task: URLSessionTask, _ metrics: URLSessionTaskMetrics
+) {}
 #if CARRIER_CHECK || DEVELOPMENT
   extension Array {
     /// An app with a live feed can run for days, so a list keeps only its latest records.
@@ -72,6 +75,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
   private var requests: [Int: Pending] = [:]
   private var bodies: [Int: Data] = [:], refusals: [Int: String] = [:]
   var responses: [Int: HTTPURLResponse] = [:]
+  private var proofs: [Int: RequestProof] = [:]
   #if !CARRIER_CHECK && !DEVELOPMENT
     private var preloadsByKey: [PreloadKey: PreloadEntry] = [:]
     private var preloadsByTask: [Int: PreloadEntry] = [:]
@@ -594,9 +598,17 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     completionHandler(nil)
   }
   public func urlSession(
+    _ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics
+  ) {
+    let id = task.taskIdentifier
+    proofs[id, default: RequestProof()].collect(metrics)
+    carrierProtocol(self, task, metrics)
+  }
+  public func urlSession(
     _ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?
   ) {
     let id = task.taskIdentifier
+    let unsent = proofs.removeValue(forKey: id)?.isUnsent(error) == true
     guard let pending = requests.removeValue(forKey: id) else {
       #if !CARRIER_CHECK && !DEVELOPMENT
         if let entry = preloadsByTask.removeValue(forKey: id) {
@@ -606,7 +618,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
           entry.response = responses.removeValue(forKey: id)
           let refusal = refusals.removeValue(forKey: id)
           entry.message = refusal ?? error?.localizedDescription
-          entry.kind = refusal != nil ? 1 : (error as NSError?)?.code == NSURLErrorTimedOut ? 2 : 0
+          entry.kind =
+            refusal != nil ? 1 : (error as? URLError)?.code == .timedOut ? 2 : unsent ? 4 : 0
         }
       #endif
       return
@@ -618,7 +631,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     let response = responses.removeValue(forKey: id)
     let refusal = refusals.removeValue(forKey: id)
     let message = refusal ?? error?.localizedDescription
-    let kind: UInt32 = refusal != nil ? 1 : (error as NSError?)?.code == NSURLErrorTimedOut ? 2 : 0
+    let kind: UInt32 =
+      refusal != nil ? 1 : (error as? URLError)?.code == .timedOut ? 2 : unsent ? 4 : 0
     let answer: Data?
     if let store = pending.picture {
       answer =

@@ -78,6 +78,14 @@ impl SwiftHooks {
             .iter()
             .any(|t| !self.compiled_background_handlers.contains(&t.handler))
     }
+
+    pub(in crate::build) fn has_script_background_handlers(&self) -> bool {
+        self.has_script_background_tasks()
+            || self
+                .activity_presses
+                .iter()
+                .any(|(_, p)| !self.compiled_background_handlers.contains(p))
+    }
 }
 
 /// A wake can supply the resource directly only when the handler is its own source.
@@ -324,7 +332,10 @@ pub(super) fn emit_hooks(
     // For app.ts, only a task sends HTTP; a Live Activity press passes no script transport.
     // Compiled handlers receive the app's `net.fetch` grants and host services in both tasks and
     // Live Activity presses (LLP 1126.001 WP13, LLP 1279).
-    let transport = if ibex_http {
+    let has_script_tasks = tasks
+        .iter()
+        .any(|t| !compiled_handlers.contains(&t.handler));
+    let transport = if ibex_http && has_script_tasks {
         ", prepareHTTP: { WakeHTTP($0, context, name) }"
     } else {
         ""

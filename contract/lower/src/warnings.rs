@@ -177,7 +177,10 @@ pub(crate) fn with_text_styles(
                 out.extend(roles::level_without_heading(tag, attrs).filter(|_| {
                     !matches!(lowered.get(&(span, *instance, tag.clone())), Some(Some(style)) if style.implicit_heading)
                 }));
-                out.extend(roles::keys(attrs, children, span, &controlled).filter(|_| fresh));
+                out.extend(
+                    roles::keys(attrs, children, span, &controlled, cx.named_host)
+                        .filter(|_| fresh),
+                );
                 if fresh {
                     line_height::multiplier(attrs, &mut out);
                 }
