@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
 
-/** A page with more pictures than the cache has room for. */
+/** A page of many screens, with more pictures than the cache has room for. */
 internal object ImageRoomTest {
     private const val SIDE = 1024
     /** The uniform renderer has room for twice the pixels, and at this size has each picture as its file has it. */
@@ -66,7 +66,6 @@ internal object ImageRoomTest {
             val page = SceneNode(100).apply {
                 flags = FLAG_SCROLLS
                 width = SIDE.toFloat()
-                height = SIDE.toFloat()
             }
             scene.nodes[page.id] = page
             scene.scrollableIds.add(page.id)
@@ -83,11 +82,14 @@ internal object ImageRoomTest {
                 scene.imageNodesByUrl[url(id)] = linkedSetOf(id)
             }
             scene.revision = 1
+            /** How many pictures the screen has room for. */
+            var screen = 1
             /** Shows the page as its pictures arrive, and returns those whose pixels did. */
             fun show(): List<Int> {
+                page.height = screen.toFloat() * SIDE
                 val arrived = ArrayList<String>()
                 do {
-                    syncSceneImageDemands(scene, store, 1f, SIDE.toFloat(), SIDE.toFloat())
+                    syncSceneImageDemands(scene, store, 1f, page.width, page.height)
                     store.drainReadyUrls(arrived)
                 } while (ready.poll(1, TimeUnit.SECONDS) != null)
                 return arrived.map { it.substringAfterLast('/').removeSuffix(".png").toInt() }
@@ -97,12 +99,25 @@ internal object ImageRoomTest {
                 store.looking { here = store.getUnlessGiven(url(id), SIDE, SIDE, FIT_FILL, asks = false) != null }
                 here
             }
-            // The cache has room for eight of them.
-            val first = (1..8).toList()
-            check(show().sorted() == first && here() == first) { "at the start ${here()}" }
+            check(show().sorted() == listOf(1, 2, 3, 4)) { "within two screens ${here()}" }
             check(loads == (1..PICTURES).toSet()) { "a picture that was not decoded had no load: $loads" }
             check(asked.size == PICTURES && asked.values.all { it == 1 }) { "$asked" }
             check(show().isEmpty()) { "the page at rest decoded a picture again" }
+            page.scrollY = SIDE.toFloat()
+            check(show() == listOf(5)) { "after a scroll by a screen ${here()}" }
+            // A drag can show the last one without a scroll.
+            scene.nodes.getValue(PICTURES).gestureSpec = "pan"
+            scene.revision++
+            check(show() == listOf(PICTURES)) { "one that can move ${here()}" }
+            scene.nodes.getValue(PICTURES).gestureSpec = ""
+
+            // The cache has room for eight of the twelve that are within two screens of this one.
+            screen = 4
+            page.scrollY = 0f
+            scene.revision++
+            val first = (1..8).toList()
+            check(show().sorted() == listOf(6, 7, 8) && here() == first) { "at the start ${here()}" }
+            store.evicted { false }
 
             page.scrollY = 0.2f * SIDE
             check(show().isEmpty()) { "a short scroll chose other pictures" }

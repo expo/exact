@@ -36,11 +36,22 @@ internal fun SceneState.takeReadyImages(images: ImageStore, urls: ArrayList<Stri
     return anyDirty
 }
 
+/** How many screens away a picture is decoded before it is shown. The fastest fling needs a fifth of a second for them. */
+private const val NEAR = 2f
+
+/** Whether it can show its content elsewhere than the layout and the scrollers say. */
+private fun SceneState.moves(node: SceneNode): Boolean {
+    if (node.zooms || node.gestureSpec.isNotEmpty() || node.gestureStyleMask != 0 || transforms.hasTransform(node.id)) return true
+    val motion = node.motion ?: return false
+    return motion.observesTranslate || motion.observesRotate || motion.tx != 0f || motion.ty != 0f ||
+        motion.scale != 1f || motion.scaleY != 1f || node.hasKeyframes || LIST_TRANSITIONS && motion.list != null
+}
+
 /**
  * Computes live image demand specs from [SceneState], assigning HIGH priority to nodes intersecting
  * the visible viewport (plus 40 dp edge margin) and NORMAL priority to mounted lookahead rows
- * (`LLP 1240.003` D2/S3). The store decodes the nearest that it has room for. Skips covered and
- * closed/hidden dialog subtrees.
+ * (`LLP 1240.003` D2/S3). The store decodes those within [NEAR] screens that it has room for, the
+ * nearest first. Skips covered and closed/hidden dialog subtrees.
  */
 internal fun syncSceneImageDemands(
     scene: SceneState,
@@ -80,6 +91,7 @@ internal fun syncSceneImageDemands(
             var absX = if (n.isDialogRoot) 0f else n.x + (scene.columnOf(id)?.colX ?: 0f)
             var absY = if (n.isDialogRoot) 0f else n.y
             var hidden = false
+            var moves = scene.moves(n)
             var openDialogId = if (n.isDialogRoot && isDialogOpen(id)) id else 0
             var pid = if (n.isDialogRoot) 0 else n.parentId
             var depth = 0
@@ -108,6 +120,7 @@ internal fun syncSceneImageDemands(
                     openDialogId = pid
                     break
                 }
+                moves = moves || scene.moves(p)
                 absX += p.x + (scene.columnOf(pid)?.colX ?: 0f) - if (p.isScrollable) scene.shownScrollX(p) else 0f
                 absY += p.y - if (p.isScrollable) scene.shownScrollY(p) else 0f
                 pid = p.parentId
@@ -124,7 +137,9 @@ internal fun syncSceneImageDemands(
                 boundW = vpW
                 boundH = vpH
             }
-            val away = maxOf(-absX - n.width, absX - boundW, maxOf(-absY - n.height, absY - boundH)) - 40f
+            val across = maxOf(-absX - n.width, absX - boundW)
+            val down = maxOf(-absY - n.height, absY - boundH)
+            val away = maxOf(across, down) - 40f
             val spec = ImageDemandSpec(
                 url = url,
                 widthPx = if (INLINE_ATOMS && icon > 0) icon else ceil((scene.keyboardMotion.imageWidth(n) ?: n.width) * density).toInt(),
@@ -133,9 +148,13 @@ internal fun syncSceneImageDemands(
                 priority = if (away <= 0f) HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL,
             )
             spec.away = maxOf(away, 0f)
+            spec.isNear = moves || across <= NEAR * boundW && down <= NEAR * boundH
             // Uses of one URL are adjacent. Only measurements and events need each node.
             if (!IMAGE_EVENTS && !IMAGE_SIZES && ids.size > 1 && spec == specs.lastOrNull()) {
-                specs.last().let { it.away = minOf(it.away, spec.away) }
+                specs.last().let {
+                    it.away = minOf(it.away, spec.away)
+                    it.isNear = it.isNear || spec.isNear
+                }
                 continue
             }
             specs.add(spec)

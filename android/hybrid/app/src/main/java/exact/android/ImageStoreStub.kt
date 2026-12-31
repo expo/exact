@@ -17,6 +17,7 @@ data class ImageDemandSpec(
     val priority: Int,
 ) {
     var away = 0f
+    var isNear = true
 }
 
 /**
