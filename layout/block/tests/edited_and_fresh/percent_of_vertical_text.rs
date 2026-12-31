@@ -166,3 +166,32 @@ fn rows_at_a_maximum_follow_whether_vertical_text_is_asked_for_its_width() {
         }
     }
 }
+
+/// The row stretches the grid to its maximum height, at which the two vertical words need a line
+/// each. Before that height is definite the grid is only one line wide. An edit that finds that
+/// layout again must not keep it, though the row is as high in both.
+#[test]
+fn a_grid_of_vertical_text_is_as_wide_as_the_maximum_height_around_it_makes_it() {
+    let grid = node(
+        style(Display::Grid),
+        vec![Node(vertical(block()), 2, vec![])],
+    );
+    let limited = BoxStyle {
+        max_size: [LengthValue::Auto, px(25.)],
+        ..flex(FlexDirection::Row)
+    };
+    let high = BoxStyle {
+        size: [LengthValue::Auto, px(90.)],
+        ..column()
+    };
+    let words = || Node(block(), 1, vec![]);
+    let beside = node(limited.clone(), vec![grid.clone()]);
+    let within = node(limited, vec![grid, words()]);
+    for items in [vec![beside, words()], vec![within]] {
+        let page = node(block(), vec![node(high.clone(), items)]);
+        let edits = [5, 1, 9].map(|words| Edit::Text(5, words));
+        assert_fresh(page.clone(), &edits);
+        let after = turns(&in_width(320), &page, &edits, Lay::Edited).0;
+        assert_eq!(after[3][3].2.width, units(32));
+    }
+}
