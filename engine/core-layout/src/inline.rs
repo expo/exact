@@ -500,6 +500,23 @@ fn tightened(line: &LineRecord, width: i32, rtl: bool) -> LineRecord {
     line
 }
 
+/// The lines where they are drawn, if that is not where the paragraph has them.
+fn moved_lines(
+    style: &ComputedStyle,
+    lines: &[LineRecord],
+    end: usize,
+    width: i32,
+) -> Option<Vec<LineRecord>> {
+    let shift = item_shift(style, lines, end, width);
+    if shift != 0 {
+        return Some(lines.iter().map(|line| shifted(line, shift)).collect());
+    }
+    let [line] = lines else { return None };
+    let wide = cuts_one_line(style) && width > 0 && line.used.raw() > width;
+    let rtl = style.direction == exact_core::style_ir::Direction::Rtl;
+    (wide && tightens(style, line, width)).then(|| vec![tightened(line, width, rtl)])
+}
+
 /// A line without the letters around its middle that have to give way to the ellipsis there. A letter
 /// stays with its marks.
 fn cut_middle(line: &LineRecord, marker: &ClampedEllipsis, rtl: bool) -> LineRecord {
@@ -829,6 +846,10 @@ impl CoreLayoutDriver {
             let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
             meta.leaf_stale = false;
             self.sync_slot_inline_text(id)?;
+            // The text can change back in the turn. Then no layout follows to report its lines.
+            let kept = self.job.accepted_fragment(key);
+            let lines = kept.and_then(|it| self.job.arena().borrow(it).lines);
+            self.record_inline_lines(id, lines);
         } else {
             self.clear_inline_on_kind(id, key, kind, style);
             self.refresh_leaf(id, key);
@@ -1169,24 +1190,13 @@ impl CoreLayoutDriver {
         let shaper_rc = &inline.shaper;
         let encode = |records: &[LineRecord]| {
             let clamped_truncated = clamped(records, clamp_limit, || source_text.len());
+            let units = (width * 64.) as i32;
+            let moved = moved_lines(&meta.style, records, source_text.len(), units);
+            let records = moved.as_deref().unwrap_or(records);
             let single_line_overflow = cuts_one_line(&meta.style)
                 && width > 0.
                 && records.len() == 1
                 && records[0].used.raw() as f32 / 64. > width;
-            let units = (width * 64.) as i32;
-            let shift = item_shift(&meta.style, records, source_text.len(), units);
-            let moved: Vec<_>;
-            let records = if shift == 0 {
-                records
-            } else {
-                moved = records.iter().map(|line| shifted(line, shift)).collect();
-                &moved
-            };
-            if single_line_overflow && tightens(&meta.style, &records[0], units) {
-                let line = [tightened(&records[0], units, rtl)];
-                let marks = default_decorations;
-                return encode_glyph_lines(&line, size, marks, source_text, rtl, &run_styles, None);
-            }
             let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
                 let lang = self.language(meta.style.typography().language);
                 let style = text_style(meta.kind, &meta.style, lang);

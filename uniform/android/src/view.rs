@@ -17,12 +17,12 @@ use exact_painted::{APART, Part, Read, movers};
 use exact_scene::{Kind, Placed, Revision, Snapshot};
 use exact_uniform::{
     Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
-    QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
+    QuickSet, RasterKey, Said, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
 };
 use exact_vector::shapes;
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     ffi::{CString, c_char, c_int},
     path::PathBuf,
     sync::Arc,
@@ -181,7 +181,7 @@ pub struct View {
     /// The scroller that it stretched.
     pulled: Option<u32>,
     /// What the view has said that it does not draw.
-    said: HashSet<String>,
+    said: Said,
 }
 
 impl View {
@@ -226,7 +226,7 @@ impl View {
             stands: vec![],
             ground: [0; 3],
             pulled: None,
-            said: HashSet::new(),
+            said: Said::default(),
         })
     }
 
@@ -1189,9 +1189,8 @@ impl View {
     }
 
     fn say(&mut self, why: String) {
-        if !self.said.contains(&why) {
+        if self.said.is_new(&why) {
             log(&format!("The uniform renderer leaves this out: {why}"));
-            self.said.insert(why);
         }
     }
 }

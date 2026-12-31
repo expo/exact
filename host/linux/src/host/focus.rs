@@ -17,7 +17,11 @@ pub(crate) fn displayed(scene: &exact_scene::Snapshot, node: u32) -> bool {
 
 /// Whether `showPicker` can open a control that nothing covers or makes inert. The engine has
 /// refused a disabled one. `gtk` is false for the window that paints its own controls.
-#[cfg(all(feature = "status-item", feature = "kept-window"))]
+#[cfg(all(
+    feature = "status-item",
+    feature = "kept-window",
+    any(feature = "commands", feature = "toggles")
+))]
 pub(crate) fn opens_picker<const D: bool, const E: bool, const R: bool, const S: u32>(
     scene: &exact_scene::Snapshot,
     companion: &TerminalCompanion,

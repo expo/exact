@@ -1156,12 +1156,14 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         crate::resource::sources::keyed(plan),
         "familyRows(resources[row.family]);",
     );
+    let wasm = module.links_wasm();
     let scripts = script_streams(plan);
     let iterators = scripts || module.client.is_some();
-    let (stream, retire_stream, start) = if owned || iterators {
+    let (stream, retire_stream, start) = if owned || iterators || wasm {
         use crate::routes::select_template;
         let stream = select_template(include_str!("source-stream.js"), "owned", owned);
         let stream = select_template(&stream, "client", module.client.is_some());
+        let stream = select_template(&stream, "wasm", wasm);
         let stream = select_template(&stream, "script", scripts);
         (
             select_template(&stream, "iterator", iterators),
@@ -1171,7 +1173,6 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         (String::new(), "", "settle(true,v)")
     };
-    let wasm = module.links_wasm();
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
     let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
     let release_inner = match (owned, wasm) {
@@ -1200,6 +1201,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     );
     // A local call can change native state. Release these jobs only after the
     // app turn commits, including when the browser has already loaded the ESM.
+    let wasm_bind = pick(wasm, "v['exact:host']?.($wasmHost);");
+    let wasm_bind_m = pick(wasm, "m['exact:host']?.($wasmHost);");
     let (ready, loader, retire, owner) = if local {
         // Cache the JavaScript module. Each call receives its own closure so
         // a suspended continuation cannot inherit a replacement's owner.
@@ -1208,7 +1211,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         let loader = format!(
             "const $appScopes=new Map();\
              async function {loader}(_name,live){{\
-               const m=$appMod??await ($appModP??={load}.then(v=>($appMod=v)).catch(e=>{{$appModP=null;throw e;}}));\
+               const m=$appMod??await ($appModP??={load}.then(v=>{{{wasm_bind}return $appMod=v;}}).catch(e=>{{$appModP=null;throw e;}}));\
                const lease=new AbortController();\
                if(live){{if(hidden||!live())throw Error('retired');$appScopes.set(lease,live);}}\
                return m.bind((pkg,op,args)=>$modReady.then(h=>{{\
@@ -1254,10 +1257,10 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             } else if account {
                 format!("function {loader}(){{\
                   const gen=accountGen;\
-                  return $appModP??={load}.then(m=>{{accountStill(gen);return $appMod=m}}).catch(e=>{{if(gen===accountGen)$appModP=null;throw e;}});\
+                  return $appModP??={load}.then(m=>{{accountStill(gen);{wasm_bind_m}return $appMod=m}}).catch(e=>{{if(gen===accountGen)$appModP=null;throw e;}});\
                 }}")
             } else {
-                format!("function {loader}(){{return $appMod?Promise.resolve($appMod):($appModP??={load}.then(m=>($appMod=m)).catch(e=>{{$appModP=null;throw e;}}));}}")
+                format!("function {loader}(){{return $appMod?Promise.resolve($appMod):($appModP??={load}.then(m=>{{{wasm_bind_m}return $appMod=m}}).catch(e=>{{$appModP=null;throw e;}}));}}")
             },
             "",
             pick(module.client.is_some(), ",true").to_owned(),
@@ -1289,7 +1292,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         ("", "const args=row.args(),key=JSON.stringify(args);")
     };
-    let wasm_decl = pick(wasm, "const $appAborts=new Map();");
+    let host = || super::code::pkg::host_object(plan);
+    let wasm_decl = wasm.then(host).unwrap_or_default();
     let wasm_retire = pick(
         wasm,
         "for(const [i,[seq,ac]]of $appAborts)if(hidden||!resources[i]?.pending||resources[i].seq!==seq){$appAborts.delete(i);ac.abort();}",
@@ -1407,7 +1411,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
             let patched = match (packages, wasm) {
                 (true, true) => {
                     "const run=module[appSource],sig=(entry.controller??=new AbortController()).signal,\
-                     call=Object.hasOwn($packageCalls,appSource)?options=>run(options,sig):(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a)):run(...a);"
+                     call=Object.hasOwn($packageCalls,appSource)?options=>run(options,sig):(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a),true):run(...a);"
                 }
                 (true, false) => {
                     "const run=module[appSource],\
@@ -1415,7 +1419,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
                 }
                 (false, true) => {
                     "const run=module[appSource],sig=(entry.controller??=new AbortController()).signal,\
-                     call=(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a)):run(...a);"
+                     call=(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a),true):run(...a);"
                 }
                 (false, false) => unreachable!(),
             };

@@ -209,7 +209,7 @@ pub(crate) fn names_svg(plan: &Plan, binding: &BindingsRow) -> bool {
 
 /// Whether a box animates its `height`.
 pub fn uses_height_transition(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_style(StyleId::Transition) && names(plan, &b, |p| matches!(p, Property::Height))
     })
 }

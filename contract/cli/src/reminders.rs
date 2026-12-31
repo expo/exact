@@ -114,6 +114,13 @@ pub(super) fn no_buttons(value: &Expr) -> bool {
     matches!(list, Expr::List(items, _) if items.is_empty())
 }
 
+/// Whether a button takes text from the person.
+pub(super) fn replies(actions: &Expr) -> bool {
+    let buttons = crate::modules::written_out(actions);
+    let buttons = buttons.as_ref().and_then(|v| v.as_array());
+    buttons.is_some_and(|list| list.iter().any(|b| b["placeholder"].is_string()))
+}
+
 // The system keeps each distinct category. Bound the set by the calls in the app.
 fn check_actions(actions: &Expr, mut refuse: impl FnMut(&str, Span, String)) {
     let Some(serde_json::Value::Array(buttons)) = crate::modules::written_out(actions) else {

@@ -582,6 +582,57 @@ Pass `note.id` to `show` from the row. Each window keeps its own selection. With
 
 A screen under another one stays mounted and its values stay up to date. Nobody can press or type there, but a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) on it can still send its events.
 
+Each tab has its own stack. Back removes the top screen of the tab that shows. The screens under it, and those of the other tabs, keep their scroll position, the text in their fields and their playing media. This also holds in a loop over `nav.tabs` that you write yourself, when each tab is keyed by `name` and each screen by `id`:
+
+```contract
+routes nav:
+  tab home "/":
+    day "/day/:n"
+  tab other "/other"
+  notfound
+
+component App:
+  state title = "Home"
+  action open(n: number):
+    nav = push(nav, path("day", `${n}`))
+  action close:
+    nav = back(nav)
+  action pick(name: string):
+    nav = select(nav, name)
+  action rename:
+    title = "Start"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="close":
+      button "Home" press=pick("home")
+      button "Other" press=pick("other")
+      button "Rename Home" press=rename
+      button "Day 1" press=open(1)
+      button "Day 2" press=open(2)
+      button "Back" id="close" press=close
+      for tab in nav.tabs key=tab.name:
+        text (tab.name == "home" ? title : "Other") testId=`title-${tab.name}`
+        for visit in tab.stack key=visit.id:
+          column navigationKey=`${visit.id}`:
+            Day(tab=tab.name, day=visit.params.n)
+
+component Day:
+  props:
+    tab: string
+    day: string
+  state note = ""
+  action edit(value: string):
+    note = value
+  view:
+    column:
+      text `${tab} ${day}`
+      input input=edit value=note aria-label="Note" placeholder="Note"
+      scroll height=200:
+        for hour in range(24) key=hour:
+          text `${hour}:00`
+```
+
+Pass a screen `tab.name` and not `tab`. A screen that reads `tab.stack` updates each time a screen of that tab opens or closes.
+
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
 The control's action can do something else before it leaves, such as end a selection:

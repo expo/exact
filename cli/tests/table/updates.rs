@@ -284,6 +284,59 @@ fn seeded_linux_live_updates_require_each_slot_meaning_once() {
     }
 }
 
+/// The same presenter opens the installed app and each update, so its target stays the same.
+#[test]
+fn seeded_linux_apps_with_signed_updates_take_decorations() {
+    let field = |source: &[u8], place: &str| {
+        let source = std::str::from_utf8(source).unwrap();
+        let field = "    column:\n      textarea value=draft input=edit aria-label=\"Source\" decorations=TextDecorations(value=draft, spans=[TextDecorationSpan(name=\"comment\", start=0, end=2)])\n  ";
+        let state = "component App:\n  state draft = \"// note\"\n  action edit(next: string):\n    draft = next\n";
+        let source = source
+            .replacen(place, &format!("{field}{place}"), 1)
+            .replacen("component App:\n", state, 1);
+        format!("decoration comment color=\"#15803d\" font-style=\"italic\"\n{source}")
+    };
+    let boot = linux_bootstrap(&mut Fixture::new()).to_string();
+    let slots = json!({"south":"direction.v1","express":"service.v1","draft":"draft.v1"});
+    // Only live mode has the delivery commands.
+    let facts = std::str::from_utf8(LIVE).unwrap();
+    let facts = facts.replace("deliveryActivate()", "south = true");
+    for (plain, place, mut setting) in [
+        (PLAIN, "    text \"Hello\"", json!({"mode":"nextLaunch"})),
+        (
+            facts.as_bytes(),
+            "    button \"Update\"",
+            json!({"mode":"nextLaunch"}),
+        ),
+        (
+            LIVE,
+            "    button \"Update\"",
+            json!({"mode":"live","slots":slots}),
+        ),
+    ] {
+        let target = |source: &str, setting: &Value| {
+            let app = manifest(setting.clone());
+            let files: &[(&str, &[u8])] = &[
+                ("app.contract", source.as_bytes()),
+                ("app.json", app.as_bytes()),
+                ("delivery.json", boot.as_bytes()),
+            ];
+            let (out, _) = run("exact check linux --strict", files);
+            assert_eq!(out.exit_code, 0, "{source}: {:?}", out.findings);
+            let (out, _) = run(PLAN, files);
+            assert_eq!(out.exit_code, 0, "{source}: {:?}", out.findings);
+            out.result["host"]["updates"]["target"].clone()
+        };
+        let painted = target(&field(plain, place), &setting);
+        if let Some(slots) = setting.get_mut("slots").and_then(Value::as_object_mut) {
+            slots.remove("draft");
+        }
+        let bare = target(std::str::from_utf8(plain).unwrap(), &setting);
+        assert!(painted.is_string());
+        assert_eq!(painted, bare);
+    }
+}
+
 #[test]
 fn seeded_linux_apps_with_signed_updates_play_a_video() {
     let clip = |source: &[u8], place: &str| {

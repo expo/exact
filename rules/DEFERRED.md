@@ -170,6 +170,10 @@ than the beta still needs that reason answered.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
+- **`@exact/age-range`** (LLP 1172.008.000 §3.7). Under the owner waiver of
+  2026-12-23 for requested improvements, the owner released the two Declared
+  Age Range checks and the sharing request for standalone iOS apps.
+
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login. On Windows the same waiver covers per-user startup for portable executables and hidden startup for tray apps. On Linux it covers the autostart entry of an app.
 - **`local/face-tracking`** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). The owner released on-device iOS face weights and head and eye rotations for a native avatar renderer. The same waiver covers macOS camera capture and Vision estimates of facial weights and head rotation. It also covers Android front camera capture and tracking from app-supplied frames.
 - **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released barcode and text recognition and face detection in still pictures in `@exact/vision` on iOS and macOS and face detection in still pictures on Android under the same waiver. The owner also released `cropImage` for visitor photo uploads on iOS, macOS, Android and the web, and `resizeImage` for photo uploads on the same hosts (LLP 1172.008.004). Telling whose face it is stays out.
@@ -258,11 +262,11 @@ than the beta still needs that reason answered.
 - **One TypeScript data actor per session between navigation resets** (LLP 1192 D1,
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
-  actor in ordinary standalone iOS and macOS development apps. The owner
+  actor in standalone iOS development apps and standalone macOS apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it. The owner also released the Android session worker
   for development. APK builds still refuse `dataActor`.
-  In iOS and macOS account development apps, the owner
+  In macOS account apps and iOS account development builds, the owner
   released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
   WebSockets and async iterators under the same waiver. The account host
@@ -272,10 +276,12 @@ than the beta still needs that reason answered.
   navigation on every account change. Changing only the user in state
   or following a guard redirect to login leaves the client intact.
   Neither `exact check` nor `exact build` can detect a missing reset.
-  Release for iOS and macOS stays closed until the owner decides whether this
-  contract protects users and the client passes qualification on a physical iPhone.
+  The owner waiver of 2026-12-23 opens standalone macOS releases, including
+  Mac App Store builds, with this reset requirement and secure WebSockets.
+  Both Apple hosts refuse `delivery.json`. An iOS release still requires
+  qualification on a physical iPhone.
   The owner waiver of 2026-12-23 covers eight asynchronous requests at
-  a time under the actor’s `net.fetch` grants. In standalone Apple development
+  a time under the actor’s `net.fetch` grants. In these standalone Apple
   apps the owner also released incremental response reads for chat replies.
   Readers from `exact:fetch` share the eight slots with `exact:http`.
   The same waiver covers `setTimeout`, `setInterval` and the two calls that
@@ -290,7 +296,7 @@ than the beta still needs that reason answered.
   waiver of 2026-12-23 (LLP 1192.001 D2). Android remains closed.
   Under that waiver the owner also released streaming source results.
   Actor resources can return async iterators on the web, on Linux, in standalone iOS
-  and macOS development apps and in `exact test` (LLP 1209.001 D1).
+  development apps, standalone macOS apps and `exact test` (LLP 1209.001 D1).
   Other new globals, durable state and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,

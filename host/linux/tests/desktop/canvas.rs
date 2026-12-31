@@ -1490,3 +1490,6 @@ fn seeded_canvas_field_tells_of_a_change_when_the_focus_leaves() {
 
 #[path = "canvas_menus.rs"]
 mod menus;
+#[cfg(all(feature = "context-menus", feature = "field-decorations"))]
+#[path = "canvas_ranges.rs"]
+mod ranges;
