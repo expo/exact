@@ -33,7 +33,7 @@ pub use workspace::WorkspaceConfig;
 
 pub use admit::{admit_plan, refusal_guidance, MacosAdmissionRefusal};
 
-use exact_apple_stamp::plist::{check_mac_containers, info_keys, Target};
+use exact_apple_stamp::plist::{check_mac_containers, info_keys, swift_code_dict, Target};
 use exact_apple_tool::reject_if;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -185,9 +185,12 @@ pub struct MacosAppConfig {
     pub default_world: Option<String>,
     #[serde(default)]
     pub transport_security: TransportSecurity,
-    /// Literal keys from `host.macos.infoPlist`.
+    /// Literal keys from `host.macos.infoPlist` and `code.swift.infoPlist`.
     #[serde(default)]
     pub info_keys: BTreeMap<String, serde_json::Value>,
+    /// Entitlements declared under `code.swift.entitlements` / `code.swift.macos.entitlements`.
+    #[serde(default)]
+    pub swift_entitlements: BTreeMap<String, serde_json::Value>,
     /// Ordered app-owned modules to start before opening a session.
     #[serde(default)]
     pub launch: Vec<String>,
@@ -380,6 +383,10 @@ impl MacosAppConfig {
                 .map_err(|e| format!("invalid host.macos.appTransportSecurity: {e}"))?;
         }
         config.info_keys = info_keys(value, Target::Macos)?;
+        for (k, v) in swift_code_dict(value, "macos", "infoPlist")? {
+            config.info_keys.insert(k, v);
+        }
+        config.swift_entitlements = swift_code_dict(value, "macos", "entitlements")?;
         if let Some(store) = macos.get("storeSources") {
             config.store_sources = names(store, "host.macos.storeSources")?;
             reject_if!(config.store_sources.is_empty() =>
@@ -481,6 +488,7 @@ impl MacosAppConfig {
             default_world: None,
             transport_security: TransportSecurity::default(),
             info_keys: BTreeMap::new(),
+            swift_entitlements: BTreeMap::new(),
             launch: Vec::new(),
             tooltip_delays: [None; 2],
             workspace: None,

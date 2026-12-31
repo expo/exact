@@ -551,6 +551,9 @@ even when a spacer changes size. Two forward cursors do this without
 allocating a key table. When the membership changes, including a push
 or pop at either end, match by key. Reserve room for every departing
 and rendered child in the edit list. Moves may require more room.
+After a reorder, the survivors still awaiting placement keep their old
+relative order. Scan the retention flags once to find the first such row.
+Only that row can stay in place as the next child.
 
 Check that matching across two gaps takes zero allocations, that
 forcing a key table takes at least one, and that a swap or prepend
@@ -1271,8 +1274,12 @@ Check short stacks before operand types, at the operator's wire position.
 Record and list instructions move operands directly from the stack into
 shared storage. A size check counts every occurrence against the value
 limit. It caches large nested containers when shared, including contents
-shared through an option. The row allocation test loads ten and then
-100 records with 100 numbers apiece. Each extra row costs at most six
+shared through an option. A map or filter that has charged at least 64
+nodes can leave its result and size in the same slot when no other reader
+holds the previous collection. Both callback paths release a discarded
+input first so the next result in a chain can take its place. Retention
+skips that result only if the measurement saw no NaN. The row allocation
+test loads ten and then 100 records with 100 numbers apiece. Each extra row costs at most six
 allocations on average, with the row count and last cell checked after
 each load.
 
@@ -1574,9 +1581,15 @@ value can be any role. Selection reads `aria-controls` only on a tab or a
 node with `aria-selected`.
 If one call fills a shared component's slot with a tab, a list
 that calls the same component can render again even with a plain text fill.
-Unrelated sites can stand (`rows_stand_while_a_tab_waits`). A panel that
-starts to wait takes one complete pass first. Each selection pass reads the
-panel order once per navigation root. A panel outside that order opens even
+Unrelated sites can stand (`rows_stand_while_a_tab_waits`). When reading
+rendered rows, selection skips those same subtrees. It still visits
+synthetic row wrappers and walks the whole occurrence when a nested
+region fills a hole, since only the render identifies those sites.
+A leaf edit keeps the tab addresses when the selection inputs, rendered
+facts and order at every depth stand. Rendering an owner can replace
+nested rows, so the selection still checks their addresses.
+A panel that starts to wait takes one complete pass first. Each selection
+pass reads the panel order once per navigation root. A panel outside that order opens even
 after the root has made its choice. The selection tree can omit unrelated
 roles and IDs, preserving which children are direct. A selected control
 can name a panel regardless of its role. Window size invalidation and

@@ -4,6 +4,9 @@ use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "binding-comparisons.rs"]
+mod comparisons;
+use comparisons::{mode_test, ModeTest};
 #[path = "binding-constants.rs"]
 mod constants;
 pub(crate) use constants::{
@@ -434,7 +437,7 @@ struct VersionInputs {
     router: Option<usize>,
 }
 
-// A selection comparison changes only when the row gains or loses selection.
+// A row can track the result of a selection or progress comparison.
 // The guard and the rest of the expression can have other dependencies.
 fn row_choice(
     plan: &Plan,
@@ -444,7 +447,7 @@ fn row_choice(
     pending: &mut Vec<Code>,
 ) -> Option<(String, String)> {
     use exact_plan::Opcode::{
-        Eq, Field, JumpIfFalse, LoadDerive, LoadIndex, LoadItem, LoadSlot, Ne,
+        Eq, Field, Ge, Gt, JumpIfFalse, Le, LoadDerive, LoadIndex, LoadItem, LoadSlot, Lt, Ne,
     };
     if !kind.is_view()
         || plan.facts.development
@@ -487,15 +490,18 @@ fn row_choice(
             while let Some(field) = ops.next_if(|i| i.op == Field) {
                 fields.push(field.args[0]);
             }
-            if fields.is_empty() {
-                return None;
-            }
         }
         LoadIndex => {}
         _ => return None,
     }
     let read = selection.or_else(|| ops.next())?;
-    if !matches!(ops.next()?.op, Eq | Ne) {
+    let call = ops.next()?;
+    let test = call.op;
+    let ordered = matches!(test, Lt | Le | Gt | Ge);
+    let includes = test == Opcode::Call
+        && call.args[0] == exact_plan::Stdlib::Includes as u64
+        && selection.is_some();
+    if !ordered && !includes && !matches!(test, Eq | Ne) {
         return None;
     }
     let owner = scope.owner(plan, Some(arm)).ok()?;
@@ -526,11 +532,17 @@ fn row_choice(
         ),
         _ => return None,
     };
-    if !matches!(
-        plan.type_(ty).kind,
-        exact_plan::TypeKind::String | exact_plan::TypeKind::Number
-    ) {
-        return None;
+    let mut ty = plan.type_(ty);
+    if includes {
+        if ty.kind != exact_plan::TypeKind::List {
+            return None;
+        }
+        ty = plan.type_(ty.elem?);
+    }
+    match ty.kind {
+        exact_plan::TypeKind::Number => {}
+        exact_plan::TypeKind::String if !ordered => {}
+        _ => return None,
     }
     let row = if item.op == LoadIndex {
         owner.index(plan, item.args[0])?
@@ -541,6 +553,21 @@ fn row_choice(
             value.push_str(&format!("[{field}]"));
         }
         value
+    };
+    let input = match exact_plan::bytecode::js_binary_operator(test) {
+        Some(operator) if selection.is_some() => format!("{value}{operator}{row}"),
+        Some(operator) => format!("{row}{operator}{value}"),
+        // A longer list stays an input, so that a check of one row is never a long search.
+        None if includes => {
+            let key = |list: &str| format!("{list}.length>32?{list}:{list}.includes({row})");
+            if read.op == LoadSlot && !plan.instance_value(id) {
+                key(&value)
+            } else {
+                format!("(a=>{})({value})", key("a"))
+            }
+        }
+        // Equality and inequality in either order change together.
+        None => format!("{row}==={value}"),
     };
     let consumed = ops.next()?.pc as u32;
     if let Some(jump) = guard {
@@ -556,84 +583,7 @@ fn row_choice(
         offset: derive.body.offset + consumed,
         len: derive.body.len - consumed,
     });
-    Some((row, value))
-}
-
-#[derive(PartialEq)]
-enum ModeTest {
-    Comparison(String),
-    Position(Vec<exact_plan::StrId>),
-}
-
-// A leading list of literals cannot take its items from another branch.
-// For both includes and indexOf keep the first match, so a hit at a
-// different position still checks the new amount of list work.
-fn mode_test(
-    plan: &Plan,
-    field: bool,
-    before: &[u8],
-    ops: &mut std::iter::Peekable<impl Iterator<Item = exact_plan::bytecode::Instruction>>,
-) -> Option<ModeTest> {
-    use exact_plan::{
-        Opcode::{Call, List, Number, Str},
-        Stdlib, StrId,
-    };
-    let next = ops.peek()?;
-    // Reading a numeric field can check finiteness, so retain its value.
-    if matches!(next.op, Str | Opcode::None) || (!field && next.op == Number) {
-        return comparison_key(plan, ops.next()?, *ops.peek()?).map(ModeTest::Comparison);
-    }
-    if next.op != Call
-        || !matches!(
-            Stdlib::from_wire(next.args[0] as u8),
-            Some(Stdlib::Includes | Stdlib::IndexOf)
-        )
-    {
-        return None;
-    }
-    let mut items = exact_plan::bytecode::instructions(before)
-        .map(Result::unwrap)
-        .peekable();
-    let mut words = Vec::new();
-    while let Some(word) = items.next_if(|i| i.op == Str) {
-        if words.len() == 4 {
-            return None;
-        }
-        words.push(StrId(word.args[0] as u32));
-    }
-    let list = items.next()?;
-    (list.op == List && list.args[0] as usize == words.len() && items.next().is_none())
-        .then_some(ModeTest::Position(words))
-}
-
-// Equality and inequality change together. Keep the direction and boundary
-// of an ordered comparison so distinct tests fall back to the input.
-fn comparison_key(
-    plan: &Plan,
-    literal: exact_plan::bytecode::Instruction,
-    next: exact_plan::bytecode::Instruction,
-) -> Option<String> {
-    use exact_plan::bytecode::{js_binary_operator, js_number_literal};
-    use exact_plan::Stdlib;
-    use Opcode::{Eq, Ge, Gt, Le, Lt, Ne, Number, Str};
-    let op = next.op;
-    match (literal.op, op) {
-        (Opcode::None, Eq | Ne) => Some("===null".into()),
-        (Str, Eq | Ne | Opcode::Call) => {
-            let text = crate::resource::quote(plan.str(exact_plan::StrId(literal.args[0] as u32)));
-            if op != Opcode::Call {
-                return Some(format!("==={text}"));
-            }
-            let method = Stdlib::from_wire(next.args[0] as u8)?;
-            matches!(method, Stdlib::StartsWith | Stdlib::EndsWith)
-                .then(|| format!(".{}({text})", method.name()))
-        }
-        (Number, Eq | Ne | Lt | Le | Gt | Ge) => {
-            let operator = js_binary_operator(op).unwrap_or("===");
-            Some(format!("{operator}{}", js_number_literal(literal.number)?))
-        }
-        _ => None,
-    }
+    Some((input, value))
 }
 
 pub(crate) fn instance_version(index: usize) -> String {
@@ -775,8 +725,16 @@ fn version_inputs(
                                 mode_test(plan, field.is_some(), &bytes[..i.pc], &mut ops)
                             {
                                 let key = (index, field.map(|i| i.args[0]));
-                                if comparisons.get(&key).is_none_or(|prior| *prior == test) {
-                                    comparisons.insert(key, test);
+                                let tests: &mut Vec<_> = comparisons.entry(key).or_default();
+                                if tests.contains(&test) {
+                                    continue;
+                                }
+                                // Typed text passes many values that match none of a few
+                                // labels. Several bounds of a number cost more than the number.
+                                if tests.is_empty()
+                                    || tests.len() < 3 && test.is_text() && tests[0].is_text()
+                                {
+                                    tests.push(test);
                                     continue;
                                 }
                             }
@@ -839,7 +797,7 @@ fn version_inputs(
     for record in derives.into_values().flatten() {
         record.project(plan, scope, kind, &mut values);
     }
-    for ((index, field), test) in comparisons {
+    for ((index, field), tests) in comparisons {
         let slot = format!("s{index}");
         let input = field.map_or_else(|| slot.clone(), |k| format!("{slot}?.[{k}]"));
         if values.contains(&slot) || values.contains(&input) {
@@ -851,13 +809,13 @@ fn version_inputs(
             values.insert(input);
         } else {
             let quoted = |id| crate::resource::quote(plan.str(id));
-            values.insert(match test {
+            values.extend(tests.into_iter().map(|test| match test {
                 ModeTest::Comparison(test) => format!("{input}{test}"),
                 ModeTest::Position(words) => {
                     let list = crate::resource::comma(words.into_iter().map(quoted));
                     format!("[{list}].indexOf({input})")
                 }
-            });
+            }));
         }
     }
     // A full text or list read covers its count. Membership reuses that
@@ -870,9 +828,9 @@ fn version_inputs(
         }
     }
     // A direct read anywhere in the subtree already invalidates the row on every move.
-    for (field, selection) in choices {
+    for (test, selection) in choices {
         if !values.contains(&selection) {
-            values.insert(format!("{field}==={selection}"));
+            values.insert(test);
         }
     }
     if !scope.flat && kind != Version::Resource {

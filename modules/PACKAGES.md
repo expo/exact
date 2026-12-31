@@ -24,9 +24,9 @@ a host that cannot link these providers.
 - Standalone iOS, Android and macOS apps without collections can call
   [`openBrowser`](#exactin-app-browser) from a button press.
 - Standalone iOS, macOS and Android apps without collections can record
-  audio and read the level with [`@exact/media`](#exactmedia). On iOS
-  and [Android](#record-video-on-android), these apps can also record
-  video with sound.
+  audio and read the level with [`@exact/media`](#exactmedia). On iOS,
+  macOS and [Android](#record-video-on-android), these apps can also
+  record video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux and Windows
   apps, can read the clipboard's text with
   [`readText`](#exactclipboard), copy HTML with `writeHtml`,
@@ -71,8 +71,8 @@ a host that cannot link these providers.
   faces in still pictures with [`@exact/vision`](#exactvision). Standalone
   Android apps without collections can find faces with `detectFaces`. On iOS,
   macOS, Android and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
-- Standalone iOS and Android apps without collections, and web apps, can read
-  the [level of a playing sound](#show-the-level-of-a-playing-sound).
+- Standalone iOS, macOS and Android apps without collections, and web apps,
+  can read the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers or
   `worlds`.
 - Standalone iOS, macOS and Android apps without collections, and web apps,
@@ -105,11 +105,12 @@ package.
 On **Windows**, a Contract action can [paste text at the selection](#exactclipboard),
 [copy HTML or an address](#copy-html-or-an-address) or [copy a picture](#copy-a-picture-by-its-address)
 with `writeImage`. A button press can [paste one](#paste-a-picture) with `readImage`,
-and apps can [open at login](#exactlogin-item) with `@exact/login-item`.
+and standalone apps without collections can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
 `scheduleLocal` and `cancelLocal` [show and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder)
-while the app runs.
+while the app runs. A Contract action can also
+[show a number on the taskbar button](#show-a-number-on-the-apps-icon).
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target. The built-ins table
@@ -211,8 +212,8 @@ one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
 `getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
 `app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
-Android, macOS, Linux and Windows, call `writeText` in Contract. On Linux, set the
-number on the icon in Contract. On iOS and macOS, start an audio recording
+Android, macOS, Linux and Windows, call `writeText` in Contract. On Linux and
+Windows, set the number on the icon in Contract. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl`, `at`, `daily`, `actions`,
 `sensitive`, `expiresIn` and `localOnly` are Contract options.
@@ -3284,8 +3285,8 @@ what Windows needs and what a click does after the app ends.
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 | `notificationSettings` | none (iOS, macOS and Android) | `NotificationSettings` | `notifications.deliver` |
-| `setAppBadge` | `count: int` (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
-| `clearAppBadge` | none (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
+| `setAppBadge` | `count: int` (iOS, macOS, Linux, Windows and the web) | none | `notifications.deliver` |
+| `clearAppBadge` | none (iOS, macOS, Linux, Windows and the web) | none | `notifications.deliver` |
 
 Read `notificationStatus()` without a prompt. Its `state` is `"prompt"` before a
 decision, `"granted"` when the app may notify and `"denied"` when it may not.
@@ -3738,10 +3739,11 @@ component App:
 | iOS | The first call with a count above zero asks for permission to notify, so make it after a press. The system asks once for alerts, sounds and badges together. The number stays when the app ends. |
 | macOS | The Dock shows the number while the app runs. No permission is needed. |
 | Linux | The number shows while the app runs, and no permission is needed. An [icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel) asks for attention, carries a digit or, from 10, a dot, and adds the number to its title. The task bar of KDE Plasma and the docks that read the [launcher API](https://wiki.ubuntu.com/Unity/LauncherAPI), such as that of Ubuntu, show the number on an app that is installed with its desktop file. Elsewhere the call succeeds and nothing shows. |
+| Windows | A Contract action sets the number on the taskbar button while the app runs. Above 99 the button shows `99+` and the screen reader description keeps the full count. Windows hides [overlays](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-itaskbarlist3-setoverlayicon) on small taskbar buttons. |
 | Web | An installed app shows the number where the browser has the [Badging API](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/setAppBadge#browser_compatibility): Chrome and Edge on macOS and Windows, and Safari on macOS and iOS. Safari on iOS needs permission to notify. Elsewhere, as in Firefox, a call from Contract does nothing, and one from `app.ts` fails with `Unavailable`. |
 
 `exact check` refuses both calls on Android, where a launcher shows a
-[badge for active notifications](https://developer.android.com/develop/ui/views/notifications/badges), and on Windows. An app that also ships there
+[badge for active notifications](https://developer.android.com/develop/ui/views/notifications/badges). An app that also ships there
 makes them [on the other platforms only](#call-a-package-on-some-platforms-only).
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
@@ -5210,8 +5212,10 @@ from `a.zip` and ignores their late replies.
 - The reader asks for pictures when the chapter opens. In a frame with a
   height, add `loading="lazy"` to an `<img>` further down to ask for it when
   the person scrolls near it.
-- A picture embedded as a `data:` address does not show in the macOS reader.
-  Serve it through the provider too.
+- A PNG, JPEG, WebP or GIF embedded as a `data:` address also shows, without
+  a call to the provider.
+- An SVG shows neither from the provider nor from a `data:` address. Save it
+  as a PNG.
 
 Android, Linux, Windows and the web refuse `fetch=` on an `iframe`. In an
 app that also runs there, put this `iframe` under

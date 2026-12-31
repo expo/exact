@@ -418,6 +418,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FIRST_DAY,
         REQUEST_BODIES,
         LIVE_TIME,
+        VISIBILITY_MOTION,
         TRANSITIONS,
         LOCALE_CHOICE,
         FULL_DATES,

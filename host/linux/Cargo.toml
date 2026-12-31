@@ -127,7 +127,7 @@ exact-js-value = { path = "../../js/value" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-pkg-local-network = { path = "../../modules/packages/local-network" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
-bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap", "custom-sidebar"] }
+bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap", "custom-sidebar", "motion-answer"] }
 exact-trust = { path = "../../trust" }
 ring = "0.17"
 exact-module-door = { path = "../../modules/door" }
@@ -302,7 +302,9 @@ surfaces = ["desktop", "exact-linux-api/surfaces"]
 videos = ["desktop", "exact-core-engine/gtk-video", "exact-engine-origin?/gtk-video", "exact-linux-api/videos", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
 guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
-world-trial = ["desktop"]
+world-trial = ["desktop", "motion-answer"]
+# Tells a game that asks for a motion sensor that there is none. Other apps cannot ask.
+motion-answer = []
 canvas-trial = ["query-clock", "exact-core-engine/canvas-draw"]
 world-provider = ["world-trial"]
 swarm-trial = ["world-trial"]

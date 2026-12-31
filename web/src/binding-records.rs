@@ -105,6 +105,7 @@ impl Fields {
             let mut narrow = Vec::with_capacity(fields.len());
             for (key, path) in fields {
                 let mut input = if tuple { "v".to_owned() } else { slot.clone() };
+                let mut covered = None;
                 for key in std::iter::once(key).chain(path) {
                     match kind {
                         // Covered membership reuses the visible view's comparison.
@@ -116,6 +117,18 @@ impl Fields {
                         _ => {}
                     }
                     write!(input, "?.[{key}]").unwrap();
+                    // A row with several nested readers may keep their common path.
+                    if matches!(kind, Version::Text | Version::Visit { text: true })
+                        && scope
+                            .enclosing_kept
+                            .as_deref()
+                            .is_some_and(|row| row.contains(&input))
+                    {
+                        covered = Some(input.len());
+                    }
+                }
+                if let Some(len) = covered {
+                    input.truncate(len);
                 }
                 narrow.push(input);
             }
