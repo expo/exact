@@ -14,7 +14,7 @@ mod family;
 mod menus;
 pub(crate) mod protocol;
 mod styles;
-use menus::{Menus, MENU};
+use menus::{hint, Menus, MENU};
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
@@ -129,6 +129,7 @@ const PROPS: &[PropId] = {
         Max,
         Step,
         AccessibilitySelected,
+        AccessibilityActions,
         AccessibilityExpanded,
         AccessibilityPressed,
         AccessibilityBusy,
@@ -141,6 +142,7 @@ const PROPS: &[PropId] = {
         NavigationScroll,
         NavigationSource,
         Virtualized,
+        KeepMounted,
         ListRows,
         ListItemKey,
         EstimatedItemHeight,
@@ -293,6 +295,7 @@ const KEYED: (&str, u64) = ("scrollIntoView", 7);
 const COMMANDS: &[(&str, u64)] = &[
     ("focus", 0),
     ("focus", 1),
+    ("haptic", 1),
     ("setSelectionRange", 3),
     ("setSelectionRange", 4),
     ("setRangeText", 2),
@@ -366,12 +369,14 @@ const STANDARD: &[&str] = &[
     "inputmode on a surface",
     "scrollMetrics",
     "setMode",
+    "hover records",
     "transitions",
     "keyframes",
     "headers on a page GET",
     "the turn of the display",
     "a folder in a file input",
     "menus of buttons in the page",
+    "popover panels and submenus",
     "appearance none on a radiogroup",
     "appearance none on a list",
 ];
@@ -400,20 +405,6 @@ fn literal<'a>(plan: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str>
     let mut bindings = node.bindings.iter().map(|id| plan.binding(id));
     let found = bindings.find(|b| b.is_prop(prop))?;
     found.direct_text(plan).map(str::trim)
-}
-
-/// Whether the element is a hint that `interestfor` opens.
-fn hint(plan: &Plan, node: &NodesRow, named: &BTreeSet<&str>) -> bool {
-    let text = |prop| literal(plan, node, prop);
-    text(PropId::Id).is_some_and(|id| named.contains(id))
-        && match text(PropId::Popover) {
-            Some("manual") => text(PropId::AccessibilityRole) == Some("tooltip"),
-            kind => kind == Some("hint"),
-        }
-}
-
-fn placed(plan: &Plan, node: &NodesRow) -> bool {
-    literal(plan, node, PropId::MenuPlacement) == Some("status")
 }
 
 impl Report<'_> {
@@ -702,8 +693,8 @@ impl Report<'_> {
                 }
                 continue;
             }
-            // The system draws a tooltip's surface.
-            if tip && binding.is_prop(PropId::DefaultSurface) {
+            // The host draws the default surface of a popover.
+            if (tip || self.menus.holds(id)) && binding.is_prop(PropId::DefaultSurface) {
                 continue;
             }
             if (tip || self.menus.holds(id)) && binding.is_style(StyleId::PositionArea) {
@@ -732,6 +723,15 @@ impl Report<'_> {
                 && kind == NodeType::Control
                 && literal(self.plan, node, PropId::Type) == Some("radio")
             {
+                continue;
+            }
+            if binding.is_prop(PropId::NavigationSplit) {
+                let has =
+                    |prop| exact_core_plan::node_bindings(self.plan, node).any(|b| b.is_prop(prop));
+                let pane = has(PropId::NavigationKey) && !has(PropId::NavigationBack);
+                if let Err(why) = exact_linux_api::navigation_split(self.plan, &binding, pane) {
+                    self.refuse(why.into(), Some(site));
+                }
                 continue;
             }
             if binding.is_prop(PropId::Target) {
@@ -1161,14 +1161,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         }
-        if let Some(action) = name.strip_prefix(exact_plan::MOTION_THEN) {
+        if name.starts_with(exact_plan::MOTION_THEN) {
             report.moves = true;
-            if app.uniform {
-                report.refuse(
-                    format!("Remove `motion(…, then={action})` from the Windows entry. The uniform renderer plays no transition there, so each change already shows at once: do what `{action}` does in this action."),
-                    None,
-                );
-            }
         } else if name.starts_with(exact_plan::SELECTION_THEN) {
             report.refuse("Remove `then=` from `setSelectionRange` on Windows. The field cannot report the result.".into(), None);
         } else if let Some(action) = exact_plan::command_result(name) {
@@ -1395,6 +1389,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || report.scales
         || report.moves
         || exact_core_plan::key_groups(plan)
+        || plan.handlers.iter().any(|h| plan.hover_pointer(&h))
         || exact_core_plan::backdrops::has_blur(plan);
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
@@ -1410,6 +1405,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         DESKTOP.native.unwrap().with_windows_display(true);
     let links = exact_core_plan::Links {
         native: Some(&const { NATIVE }),
+        columns: Some(
+            &const {
+                exact_core_plan::ColumnLink {
+                    windows_cursor: true,
+                    ..*DESKTOP.columns.unwrap()
+                }
+            },
+        ),
         ..DESKTOP
     }
     .with_windows_events()

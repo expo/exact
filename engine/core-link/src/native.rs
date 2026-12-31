@@ -284,23 +284,59 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
     .map(|(styles, _)| styles)
 }
 
+fn update_literal(host: AdmissionHost) -> exact_core_plan::StyleLink {
+    product_styles(false, true, host).styles.unwrap().parse
+}
+
 /// Omit a literal case only if the installed reader gives the same
 /// declaration as the full product linker.
 pub fn reads_update_length(plan: &Plan, binding: &BindingsRow) -> bool {
+    reads_apple_length(plan, binding, AdmissionHost::UIKit)
+}
+
+fn reads_apple_length(plan: &Plan, binding: &BindingsRow, host: AdmissionHost) -> bool {
     let Some(v) = exact_core_plan::literal_value(plan, binding) else {
         return false;
     };
     exact_core_plan::update_lengths::parse(plan, binding, &v)
-        .is_some_and(|d| super::style::ios_literal(plan, binding, &v) == Some(d))
+        .is_some_and(|d| update_literal(host)(plan, binding, &v) == Some(d))
+}
+
+pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Result<(), String> {
+    each_apple_style(p, AdmissionHost::UIKit, visit)
+}
+
+/// An AppKit update only needs generated cases for values that the
+/// installed length reader cannot lower to the same declaration.
+pub fn each_appkit_style(
+    p: &Plan,
+    lengths: bool,
+    visit: &mut dyn FnMut(BindingsId, &str),
+) -> Result<(), String> {
+    let mut last = None;
+    let mut covered = false;
+    each_apple_style(p, AdmissionHost::AppKit, &mut |id, key| {
+        if last != Some(id) {
+            last = Some(id);
+            covered = lengths && reads_apple_length(p, &p.binding(id), AdmissionHost::AppKit);
+        }
+        if !covered {
+            visit(id, key);
+        }
+    })
 }
 
 /// Visit generated cases and selected reader keys before coalescing identical arms.
 /// A calculation is identified by its own operations. Table indices depend
 /// on which other declarations the product links.
-pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Result<(), String> {
+fn each_apple_style(
+    p: &Plan,
+    host: AdmissionHost,
+    visit: &mut dyn FnMut(BindingsId, &str),
+) -> Result<(), String> {
     use super::{style::math, style_entries};
     let mut gaps = Vec::new();
-    let links = product_styles(false, true, AdmissionHost::UIKit);
+    let links = product_styles(false, true, host);
     if let Some(issue) = length_refusals(p, links).next() {
         return Err(format!("{} {}", issue.message, issue.repair));
     }
@@ -314,7 +350,7 @@ pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Re
         false,
         false,
         links,
-        AdmissionHost::UIKit,
+        host,
         &mut gaps,
         |index, case, math| {
             let id = BindingsId(index as u32);
@@ -338,7 +374,7 @@ pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Re
     }
     result
         .map(drop)
-        .ok_or_else(|| "Cannot link UIKit style values. Rebuild the plan.".into())
+        .ok_or_else(|| "Cannot link Apple style values. Rebuild the plan.".into())
 }
 
 /// Android supplies its native selection via the tool's own build configuration.
@@ -382,6 +418,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FIRST_DAY,
         REQUEST_BODIES,
         LIVE_TIME,
+        VISIBILITY_MOTION,
         TRANSITIONS,
         LOCALE_CHOICE,
         FULL_DATES,

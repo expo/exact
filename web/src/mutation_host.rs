@@ -756,17 +756,21 @@ pub(super) fn route_turn(
         runtime.before("turn.error=error;", "mediaBatch=priorMedia;")?;
     }
     if !plan.facts.embed_non_doc.get() && crate::regions::redirects(plan) {
-        // The address already changed. Give it a fresh turn while the failed
-        // handler still returns refusal to the queue that owns its commands.
-        runtime.patch(
-            "turn.error=error;",
-            concat!(
-                "if(traversing==='refused'){",
-                "traversing='arrived';console.error(error);",
-                "routeInput(routeAddress()+location.hash,null);verdict='CommitRefused';}",
-                "turn.error=error;",
-            ),
-        )?;
+        // The browser changed the address before the action ran. If the action failed, an empty
+        // turn puts back the address of the page that stays. A turn that only waits for a file of
+        // the app runs again and keeps the address. If the history refused the action's address,
+        // the page at the changed address opens. Either way the failed handler still returns
+        // refusal to the queue that owns its commands.
+        let own = pick(blur, "&&!routeBlur.field&&!routeBlur.arrival?.redirected");
+        let patch = format!(
+            "if(traversing==='link'&&!error?.regionPending{own}){{\
+             traversing='arrived';turn(()=>{{}});verdict='CommitRefused';}}\
+             else if(traversing==='refused'){{\
+             traversing='arrived';console.error(error);\
+             routeInput(routeAddress()+location.hash,null);verdict='CommitRefused';}}\
+             turn.error=error;"
+        );
+        runtime.patch("turn.error=error;", &patch)?;
     }
     if runtime.matches("commitView();").count() != 1 {
         return Err("a routed turn must call commitView(); exactly once".into());

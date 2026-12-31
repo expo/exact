@@ -2,6 +2,7 @@
 //! before, on a clear sheet over the page, and those of each dialog and popover on a sheet over that.
 mod present;
 mod sheets;
+mod turned;
 
 use crate::artwork::Artwork;
 mod files;
@@ -22,6 +23,8 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+pub(crate) use turned::Changes;
+use turned::Turned;
 
 #[cfg(not(exact_tier2_text))]
 compile_error!("the uniform renderer lays its own text out, which needs --cfg exact_tier2_text");
@@ -37,6 +40,9 @@ struct Made {
     scale: f32,
     parts: Vec<u32>,
     links: Vec<Links>,
+    /// The boxes that are turned, and what motion shows of which nodes, both in order.
+    turned: Vec<u32>,
+    played: Vec<(u32, std::mem::Discriminant<uniform::Other>)>,
 }
 
 /// A text with links: its node, the bytes of those in its words, and whether it is shown dark.
@@ -50,6 +56,7 @@ pub(crate) struct Uniform {
     /// Where the boxes of each text's links are in it, for the revision that they were found in.
     lines: (u64, HashMap<u32, uniform::Lines>),
     made: Option<Made>,
+    turned: Turned,
     sheets: Sheets,
     /// The colours of the node that the walk is at.
     dark: bool,
@@ -74,6 +81,7 @@ impl Uniform {
             files,
             lines: Default::default(),
             made: None,
+            turned: Turned::default(),
             sheets: Sheets::default(),
             dark: false,
             links: Vec::new(),
@@ -119,7 +127,7 @@ impl Uniform {
 
     /// The states that change the page now.
     fn now<C: Calls>(&self, host: &Host<C>) -> Vec<(State, u32)> {
-        let over = host.hovered().iter().map(|node| (State::Over, *node));
+        let over = host.hovered().map(|node| (State::Over, node));
         let keyed = host.view().focus.map(|node| (State::Keyed, node));
         let held = host.active().map(|node| (State::Held, node));
         let all = over.chain(keyed).chain(held);
@@ -183,8 +191,9 @@ impl Uniform {
         palette: Palette,
         frame: &mut Frame,
         size: (u32, u32),
+        changes: &Changes<'_>,
     ) -> Result<(), String> {
-        let update = self.update(host, palette, frame, size);
+        let update = self.update(host, palette, frame, size, changes);
         match &self.presenter {
             Some(presenter) => presenter.show(update),
             None => Ok(()),
@@ -197,6 +206,7 @@ impl Uniform {
         palette: Palette,
         frame: &mut Frame,
         (width, height): (u32, u32),
+        changes: &Changes<'_>,
     ) -> present::Update {
         let fresh = self.is_lost() || self.made.is_none();
         if fresh {
@@ -207,13 +217,31 @@ impl Uniform {
         let sheets = self.sheets.end(frame);
         let new = self.follow_pictures(host, fresh);
         let scene = host.snapshot();
+        // As the host itself fades what it paints, so that a disabled control is faint too.
+        let opacity = |node: u32, own: Option<f32>| {
+            let (Some(item), Some(meta)) = (scene.item(node), host.companion().node(node)) else {
+                return own.unwrap_or(1.);
+            };
+            let styled = meta.disabled_styled || palette.contrast().is_some();
+            item.node.drawn_opacity(own.unwrap_or(meta.opacity), styled)
+        };
         let boxes = sheets.iter().flat_map(|sheet| &sheet.boxes);
+        let tops: HashSet<u32> = boxes.clone().map(|(node, _)| *node).collect();
+        let now = changes.find(host, opacity, &self.turned, self.scale, &tops);
+        let before = std::mem::replace(&mut self.turned, now);
+        let mut turned: Vec<u32> = self.turned.poses.keys().copied().collect();
+        turned.sort_unstable();
+        let played = self.turned.played.iter();
         let made = Made {
             revision: scene.header.revision,
             dark: palette.dark,
             scale: self.scale,
             parts: boxes.map(|(node, _)| *node).collect(),
             links: std::mem::take(&mut self.links),
+            turned,
+            played: played
+                .map(|look| (look.node, std::mem::discriminant(&look.other)))
+                .collect(),
         };
         let again = new || self.made.as_ref() != Some(&made);
         let meta = host.companion().nodes.iter();
@@ -223,34 +251,45 @@ impl Uniform {
                 || meta.semantic_tag.as_deref() == Some("dialog")
         });
         let layers: Vec<u32> = layers.map(|(node, _)| *node).collect();
-        // As the host itself fades what it paints, so that a disabled control is faint too.
-        let faded = host.companion().nodes.iter().filter_map(|(node, meta)| {
-            let styled = meta.disabled_styled || palette.contrast().is_some();
-            let shown = &scene.item(*node)?.node;
-            let opacity = shown.drawn_opacity(meta.opacity, styled);
-            (opacity < 1.).then_some((*node, opacity))
-        });
+        let nodes = host.companion().nodes.keys();
+        let nodes = nodes.filter(|node| scene.item(**node).is_some());
+        let faded = nodes.map(|node| (*node, opacity(*node, None)));
+        let faded = faded.filter(|(_, opacity)| *opacity < 1.);
         let mut faded: Vec<_> = faded.collect();
         faded.sort_unstable_by_key(|(node, _)| *node);
+        let mut looks = self.looks.clone();
+        looks.extend(&self.turned.played);
+        looks.sort_by_key(|look| look.node);
         let known = uniform::Known {
             layers: &layers,
             links: &made.links,
             faded: &faded,
-            looks: &self.looks,
+            looks: &looks,
+            posed: &made.turned,
+            role: &roles(palette),
         };
         let scheme = match palette.dark {
             true => uniform::Scheme::Dark,
             false => uniform::Scheme::Light,
         };
-        let (reader, scale) = (&mut self.reader, self.scale);
+        let (reader, scale, now) = (&mut self.reader, self.scale, &self.turned);
         let mut part = |top: Option<u32>, (x, y): (f32, f32)| {
             let frame = top.and_then(|top| scene.window_frame(top));
             let place = frame.map_or([0.; 2], |(left, top, ..)| [left - x, top - y]);
             let ground = top.is_none().then(|| palette.canvas().to_be_bytes());
-            let sheet = again.then(|| reader.read(scene, top, &known, scheme, scale));
+            let sheet = match top.filter(|top| now.poses.contains_key(top)) {
+                Some(top) => {
+                    let mut played = now.played.iter().filter(|look| look.node == top);
+                    let own = played.find_map(Look::opacity).map(|(_, own)| own);
+                    let own = own.unwrap_or_else(|| opacity(top, None));
+                    Some(uniform::Sheet::of_posed(top, own))
+                }
+                None if again => reader.read(scene, top, &known, scheme, scale),
+                None => None,
+            };
             uniform::Part {
                 name: top.unwrap_or(PAGE),
-                sheet: sheet.flatten(),
+                sheet,
                 corner: place.map(|by| (by * scale).round() as i32),
                 ground: ground.map(|[red, green, blue, _]| [red, green, blue]),
             }
@@ -269,6 +308,20 @@ impl Uniform {
             }
         });
         let storeys = storeys.collect();
+        let turned = made.turned.iter().map(|node| {
+            let (scale, by) = now.upright[node];
+            let same = !again && before.upright.get(node) == Some(&(scale, by));
+            let sheet = (!same).then(|| reader.read_posed(scene, *node, &known, scheme, scale, by));
+            uniform::Turned {
+                node: *node,
+                sheet: sheet.flatten(),
+                scale,
+                by,
+                pose: now.poses[node],
+            }
+        });
+        let turned = turned.collect();
+        let played = now.played.clone();
         self.made = Some(made);
         self.shown = self.now(host);
         let items = (0..scene.node_count()).filter_map(|place| scene.item_at(place));
@@ -282,6 +335,9 @@ impl Uniform {
             frame: uniform::Update {
                 size: [width, height],
                 storeys,
+                turned,
+                scale,
+                played,
                 scrolled: scrolled.filter(|(_, by)| *by != [0; 2]).collect(),
                 states: self.shown.clone(),
             },
@@ -296,13 +352,18 @@ impl Uniform {
     }
 }
 
+/// The light and the dark form of a colour of the platform's, which this palette has for one of them.
+fn roles(palette: Palette) -> impl Fn(u32) -> Option<[u32; 2]> + Copy {
+    move |role| {
+        let role = exact_scene::ColourRole::of(role)?;
+        palette.role(role).map(|colour| [colour; 2])
+    }
+}
+
 /// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
 fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
     let scene = host.snapshot();
-    let role = |role| {
-        let role = exact_scene::ColourRole::of(role)?;
-        palette.role(role).map(|colour| [colour; 2])
-    };
+    let role = roles(palette);
     let mut looks = uniform::hovered(scene, role);
     for (node, meta) in &host.companion().nodes {
         if let Some(held) = meta.held.as_deref() {
@@ -319,11 +380,15 @@ fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
     looks
 }
 
-/// Measures the page's text in the fonts that the renderer draws.
-pub(crate) fn measure(engine: &mut exact_core_engine::CoreEngine) {
+/// Measures the page's text in the fonts that the renderer draws, among them those of the app.
+pub(crate) fn measure(
+    engine: &mut exact_core_engine::CoreEngine,
+    packed: Option<Arc<crate::Fonts>>,
+) {
     engine.set_tier2_layout_factory(
-        Box::new(|| {
-            let shaper = Rc::new(RefCell::new(uniform::shaper()));
+        Box::new(move || {
+            let packed = packed.clone().map(|fonts| fonts as Arc<_>);
+            let shaper = Rc::new(RefCell::new(uniform::shaper(packed)));
             exact_core_layout::driver_all_with_inline(shaper)
         }),
         Box::new(()),

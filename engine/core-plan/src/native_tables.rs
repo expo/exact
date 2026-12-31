@@ -986,6 +986,12 @@ impl NativeTables {
         ..Self::DYNAMIC
     };
 
+    #[cfg(any(not(exact_native), not(exact_core_product)))]
+    pub const APPKIT_TEST: Self = Self {
+        host: Some(crate::AdmissionHost::AppKit),
+        ..Self::DYNAMIC
+    };
+
     #[cfg(exact_native)]
     pub(crate) fn admit(
         self,

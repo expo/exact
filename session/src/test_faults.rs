@@ -293,12 +293,27 @@ pub(super) fn imported_modules(
     plan.modules.iter().filter(|m| imported(plan, m))
 }
 
+fn is_stream(plan: &exact_plan::Plan, m: &exact_plan::ModulesRow) -> bool {
+    m.live && !m.send && plan.str(m.package).starts_with("local/")
+}
+
+/// The streams that `app.ts` can read, which are those of the app's own modules.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(super) fn module_streams(
+    plan: &exact_plan::Plan,
+) -> impl Iterator<Item = &exact_plan::ModulesRow> {
+    let own = |m: &&exact_plan::ModulesRow| {
+        is_stream(plan, m) && !plan.str(m.package).starts_with("local/@")
+    };
+    plan.modules.iter().filter(own)
+}
+
 pub(super) fn local_stream<'a>(
     plan: &'a exact_plan::Plan,
     source: &str,
 ) -> Option<&'a exact_plan::SourcesRow> {
     plan.module_named(source)
-        .filter(|m| m.live && !m.send && plan.str(m.package).starts_with("local/"))
+        .filter(|m| is_stream(plan, m))
         .map(|m| plan.source(m.source))
 }
 
@@ -618,6 +633,10 @@ pub(crate) struct Table {
     /// keeps this.
     idle_defers: Vec<(ReplySelector, Span)>,
     pub streams: HashMap<String, crate::state::streams::Fixture>,
+    pub streams_prepared: bool,
+    /// What the loops of `app.ts` get, by the source of the stream.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub loops: HashMap<String, crate::scripts::loops::Fixture>,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub servers: crate::scripts::sockets::Servers,
     /// While any response is armed, every live request needs a local reply.
@@ -1257,7 +1276,7 @@ impl KeptSecrets {
     }
 }
 
-impl exact_js_ibex::capsec_secrets::SecretStore for KeptSecrets {
+impl exact_service_secrets::SecretStore for KeptSecrets {
     fn read(&self, name: &str) -> Result<Option<String>, String> {
         Ok(self.table(name)?.and_then(|t| t.secrets.read(name)))
     }
@@ -1270,6 +1289,22 @@ impl exact_js_ibex::capsec_secrets::SecretStore for KeptSecrets {
     ) -> Result<bool, String> {
         let table = self.table(name)?;
         Ok(table.is_none_or(|mut t| t.secrets.write(name, seen, value)))
+    }
+}
+
+impl Table {
+    /// Returns the per-test temporary folder shared across reloads, creating it on first use.
+    pub(crate) fn temp_dir(&mut self) -> Result<PathBuf, String> {
+        let dir = match &self.files {
+            Some(existing) => existing.path().to_path_buf(),
+            None => {
+                let created = tempfile::tempdir().map_err(|e| e.to_string())?;
+                let path = created.path().to_path_buf();
+                self.files = Some(created);
+                path
+            }
+        };
+        Ok(dir)
     }
 }
 
@@ -1297,7 +1332,7 @@ pub(crate) fn served(app: &Path, faults: Option<&Faults>) -> Files {
 
 impl exact_engine_carrier::SourceHost for KeptSecrets {
     fn give(&mut self, need: Need) -> Given {
-        use exact_js_ibex::capsec_secrets::SecretStore;
+        use exact_service_secrets::SecretStore;
         let given = match need {
             Need::Read(names) => names
                 .into_iter()

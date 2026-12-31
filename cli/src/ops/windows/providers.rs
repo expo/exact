@@ -335,20 +335,10 @@ fn queries(
 
 /// Refuses what the uniform renderer does not draw on Windows yet (LLP 1172.023.007 D19).
 fn drawn(plan: &Plan) -> Result<(), String> {
-    let what = if !plan.surfaces.is_empty() {
-        "a canvas"
-    } else if plan
-        .nodes
-        .iter()
-        .any(|n| exact_core_plan::presentation::transforms_box(plan, &n))
-    {
-        "a box with `scale`, `rotate`, `translate` or `transform`"
-    } else {
-        return Ok(());
-    };
-    Err(format!(
-        "The uniform renderer does not draw {what} on Windows yet. Remove it, or remove `renderer` from app.json."
-    ))
+    match plan.surfaces.is_empty() {
+        true => Ok(()),
+        false => Err("The uniform renderer does not draw a canvas on Windows yet. Remove it, or remove `renderer` from app.json.".into()),
+    }
 }
 
 /// Cargo, once everything that compiles a program of this kind is here.
@@ -721,6 +711,11 @@ fn program_for(
         }
     }
     let decoders: Vec<_> = libraries.iter().filter_map(|(_, _, slug)| *slug).collect();
+    if let Some(name) = &stage.decoder_for {
+        if decoders.is_empty() {
+            return Err(format!("Windows needs a decoder for `{name}`. Set IMAGE_DECODER in a Rust provider or package a PNG, JPEG or WebP."));
+        }
+    }
     if stage.provider_images && !decoders.is_empty() {
         feature.push_str(r#", "provider-images""#);
         extra_args.push_str(&format!(", &{decoders:?}"));

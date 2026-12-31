@@ -176,7 +176,7 @@ impl<P: Encoded> View<P> {
         let Some(surface) = self.surfaces.get_mut(&surface) else {
             return Ok(());
         };
-        let page = surface.live.take(sheet.page, &surface.states);
+        let page = surface.live.take(sheet.page, &surface.states, &[]);
         surface.tiles.show(&page)
     }
 
@@ -186,7 +186,7 @@ impl<P: Encoded> View<P> {
             return Ok(false);
         };
         surface.states = states;
-        let turned = surface.live.turn(&surface.states);
+        let turned = surface.live.turn(&surface.states, &[]);
         let shown = turned.map(|page| surface.tiles.show(&page));
         shown.map_or(Ok(false), |shown| shown.map(|()| true))
     }

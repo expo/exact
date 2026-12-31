@@ -2,7 +2,7 @@
 //! segment is two seconds of blue at one resolution, and the smaller rendition is listed first.
 use super::{
     player::{Player, Said},
-    stream::{best, Room},
+    stream::{best, most, renditions, Guide, Rates, Room},
     tests::{number, part, NUMBERS},
 };
 use exact_core_engine::VideoFacts;
@@ -21,7 +21,17 @@ use std::{
 const SMALL: &str =
     "#EXT-X-STREAM-INF:CODECS=\"avc1.42c01e,mp4a.40.2\",BANDWIDTH=900000,RESOLUTION=640x360\n360.m3u8\n";
 const LARGE: &str = "#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080\n1080.m3u8\n";
+/// The same renditions with averages that match the files.
+const SMALL_MEAN: &str =
+    "#EXT-X-STREAM-INF:BANDWIDTH=900000,AVERAGE-BANDWIDTH=70000,RESOLUTION=640x360\n360.m3u8\n";
+const LARGE_MEAN: &str =
+    "#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=200000,BANDWIDTH=6000000,RESOLUTION=1920x1080\n1080.m3u8\n";
 const WHOLE: [f64; 2] = [0., f64::INFINITY];
+const FILL: u32 = 1;
+const CONTAIN: u32 = 2;
+const COVER: u32 = 3;
+const NONE: u32 = 4;
+const SCALE_DOWN: u32 = 5;
 
 fn segment(height: u32) -> Vec<u8> {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../apple/tool/tests/video");
@@ -44,7 +54,8 @@ impl Server {
     /// play. Below `/late`, the fourth one comes after the others have played. Below
     /// `/second`, a player gets segments only once it has asked for the master twice. Below `/turned`, the
     /// large rendition is listed first. Below `/broken`, the fourth segment and the ones after it are missing.
-    /// Below `/long`, the master is over 128 KiB.
+    /// Below `/long`, the master is over 128 KiB. Below `/brisk` and `/crawl`, the master has averages, which
+    /// the connection carries with ease below `/brisk` and not below `/crawl`.
     fn open(segments: usize) -> Self {
         Self::with(segments, |_, _| None)
     }
@@ -108,9 +119,10 @@ fn answer(
     let (kind, body) = if let Some(found) = path.strip_prefix("/data/").and_then(data) {
         found
     } else if file == "master.m3u8" {
-        let order = match path.starts_with("/turned/") {
-            true => [LARGE, SMALL],
-            false => [SMALL, LARGE],
+        let order = match path.split('/').nth(1) {
+            Some("turned") => [LARGE, SMALL],
+            Some("brisk" | "crawl") => [SMALL_MEAN, LARGE_MEAN],
+            _ => [SMALL, LARGE],
         };
         let comment = match path.starts_with("/long/") {
             true => format!("# {}\n", "-".repeat(128 << 10)),
@@ -165,9 +177,10 @@ fn answer(
         std::thread::sleep(Duration::from_secs(8));
     }
     // A segment that comes at once can fail in GStreamer (`RETRIES` in the player).
-    let wait = Duration::from_millis(match path.starts_with("/slow/1080-") {
-        true => 250,
-        false => 10,
+    let wait = Duration::from_millis(match path.split('/').nth(1) {
+        Some("slow") if height == "1080" => 250,
+        Some("crawl") if file.ends_with(".ts") => 100,
+        _ => 10,
     });
     for piece in body.chunks(body.len().div_ceil(16)) {
         std::thread::sleep(wait);
@@ -189,9 +202,14 @@ struct Stream {
 
 impl Stream {
     fn open(uri: String, room: Option<(u32, u32)>, facts: VideoFacts) -> Self {
+        let guide =
+            room.map(|size| Guide::new(Room { size, fit: CONTAIN }, true, Rates::default()));
+        Self::guided(uri, guide.unwrap_or_default(), facts)
+    }
+
+    fn guided(uri: String, guide: Guide, facts: VideoFacts) -> Self {
         let (tx, said) = channel();
-        let room = room.map(|size| Room { size, cover: false });
-        let player = Player::open(uri, room, facts, move |said| drop(tx.send(said)));
+        let player = Player::open(uri, guide, facts, move |said| drop(tx.send(said)));
         Self {
             player,
             said,
@@ -404,20 +422,163 @@ fn seeded_a_file_from_the_web_shows_only_what_the_app_asks_for_while_it_opens() 
 }
 
 #[test]
-fn seeded_a_picture_that_covers_its_box_needs_one_side_that_fits() {
-    let master = format!("#EXTM3U\n{SMALL}{LARGE}").replace('\n', "\r\n");
-    let choice = |size, cover| best(&master, Room { size, cover });
-    assert_eq!(choice((1080, 1080), false), Some(900_000));
-    assert_eq!(choice((1080, 1080), true), Some(6_000_000));
-    assert_eq!(choice((1079, 1079), true), Some(900_000));
-    assert_eq!(
-        best(
-            "#EXTM3U\n#EXTINF:2,\n1.ts\n",
-            Room {
-                size: (9, 9),
-                cover: false
-            }
-        ),
-        None
-    );
+fn seeded_a_stream_starts_at_what_the_last_one_measured() {
+    let rates = Rates::default();
+    let server = Server::open(3);
+    let room = Room {
+        size: (1920, 1080),
+        fit: CONTAIN,
+    };
+    // Nothing is measured before the first one. The last follows a fast transfer.
+    for (list, height) in [("crawl", 1080), ("brisk", 360), ("brisk", 1080)] {
+        let before = server.heights().len();
+        let master = format!("{}/{list}/master.m3u8", server.address);
+        let guide = Guide::new(room, true, rates.clone());
+        let mut stream = Stream::guided(master, guide, part(WHOLE[0], WHOLE[1]));
+        // The demuxer reports a rate before it asks for the next segment.
+        stream.until("second segment", |_| server.heights().len() > before + 1);
+        drop(stream);
+        assert_eq!(server.heights()[before], height, "{list}");
+    }
+}
+
+#[test]
+fn seeded_a_stream_needs_more_of_the_measured_rate_at_double_speed() {
+    let room = Room {
+        size: (1920, 1080),
+        fit: CONTAIN,
+    };
+    std::thread::scope(|all| {
+        // 1080p needs 200 kbit/s, which is 500 of the measured rate at double speed.
+        for (rate, measured, height) in
+            [(1., 300_000, 1080), (2., 300_000, 360), (2., 600_000, 1080)]
+        {
+            all.spawn(move || {
+                let (server, rates) = (Server::open(2), Rates::default());
+                rates.record(Instant::now(), measured);
+                let master = format!("{}/brisk/master.m3u8", server.address);
+                let facts = VideoFacts {
+                    rate,
+                    ..part(WHOLE[0], WHOLE[1])
+                };
+                let mut stream = Stream::guided(master, Guide::new(room, true, rates), facts);
+                stream.until("picture", |s| !s.sizes.is_empty());
+                assert_eq!(server.heights()[0], height, "{rate} {measured}");
+            });
+        }
+    });
+}
+
+#[test]
+fn seeded_a_stream_goes_no_higher_than_its_box_shows() {
+    let open = |size, rate| {
+        let server = Server::open(12);
+        let master = format!("{}/brisk/master.m3u8", server.address);
+        let guide = Guide::new(Room { size, fit: CONTAIN }, false, Rates::default());
+        let facts = VideoFacts {
+            rate,
+            ..part(WHOLE[0], WHOLE[1])
+        };
+        (server, guide.clone(), Stream::guided(master, guide, facts))
+    };
+    let asks = |server: &Server, what: &str, ready: &dyn Fn(&[u32]) -> bool| {
+        let start = Instant::now();
+        while !ready(&server.heights()) {
+            let heights = server.heights();
+            assert!(start.elapsed().as_secs() < 30, "no {what}: {heights:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    std::thread::scope(|all| {
+        all.spawn(|| {
+            let (server, guide, _stream) = open((640, 360), 1.);
+            asks(&server, "third segment", &|heights| heights.len() > 2);
+            assert!(!server.heights().contains(&1080));
+            // The window fills the screen. A box without a size changes nothing.
+            guide.fit(Room {
+                size: (1920, 1080),
+                fit: CONTAIN,
+            });
+            guide.fit(Room {
+                size: (0, 0),
+                fit: CONTAIN,
+            });
+            asks(&server, "1080p", &|heights| heights.contains(&1080));
+        });
+        all.spawn(|| {
+            // The demuxer divides the limit by the speed, which it hears of after its first segments.
+            let (server, _guide, _stream) = open((1920, 1080), 2.);
+            asks(&server, "sharp end", &|_| {
+                let asked = server.asked.lock().unwrap();
+                asked.iter().any(|path| path.ends_with("/1080-11.ts"))
+            });
+        });
+    });
+}
+
+#[test]
+fn seeded_the_last_four_rates_count_for_half_a_minute() {
+    let (rates, start) = (Rates::default(), Instant::now());
+    let after = |seconds| start + Duration::from_secs(seconds);
+    assert_eq!(rates.budget(start), None);
+    for (second, rate) in [
+        (0, 9_000_000),
+        (1, 5_000_000),
+        (2, 0),
+        (3, 1_000_000),
+        (4, 2_000_000),
+    ] {
+        rates.record(after(second), rate);
+    }
+    assert_eq!(rates.budget(after(5)), Some(7_200_000.));
+    rates.record(after(5), 1_000_000);
+    assert_eq!(rates.budget(after(6)), Some(4_000_000.));
+    assert_eq!(rates.budget(after(31)), Some(1_600_000.));
+    assert_eq!(rates.budget(after(35)), None);
+}
+
+#[test]
+fn seeded_a_choice_of_renditions_follows_the_box_and_the_rate() {
+    let line =
+        |rates: &str, size: &str| format!("#EXT-X-STREAM-INF:{rates},RESOLUTION={size}\r\nx\r\n");
+    let master = [
+        "#EXTM3U\r\n".into(),
+        line("NAME=\"a,AVERAGE-BANDWIDTH=1\",BANDWIDTH=900000", "640x360"),
+        line("AVERAGE-BANDWIDTH=4000000,BANDWIDTH=9000000", "1920x1080"),
+        line("BANDWIDTH=5000000,AVERAGE-BANDWIDTH=2000000", "1280x720"),
+    ];
+    let all = renditions(&master.concat());
+    let start = |size, fit, budget| best(&all, Room { size, fit }, budget);
+    let limit = |size, fit| most(&all, Room { size, fit });
+    let (p360, p720, p1080) = (Some(900_000), Some(2_000_000), Some(4_000_000));
+
+    assert_eq!(start((1920, 1080), CONTAIN, None), p1080);
+    assert_eq!(start((1920, 1080), CONTAIN, Some(3_999_999.)), p720);
+    assert_eq!(start((1920, 1080), CONTAIN, Some(4_000_000.)), p1080);
+    assert_eq!(start((1920, 1080), CONTAIN, Some(100.)), p360);
+    assert_eq!(start((1279, 720), CONTAIN, Some(9e9)), p360);
+    // A picture that covers its box needs one side that fits.
+    assert_eq!(start((1080, 1080), CONTAIN, None), p360);
+    assert_eq!(start((1080, 1080), COVER, None), p1080);
+    assert_eq!(start((1079, 1079), COVER, None), p720);
+    assert_eq!(start((9, 9), COVER, None), p360);
+
+    // The limit is the first rendition that the box does not enlarge.
+    assert_eq!(limit((640, 360), CONTAIN), p360);
+    assert_eq!(limit((640, 900), CONTAIN), p360);
+    assert_eq!(limit((640, 900), SCALE_DOWN), p360);
+    assert_eq!(limit((640, 900), COVER), p1080);
+    assert_eq!(limit((640, 900), FILL), p1080);
+    // A picture at its own size grows with each rendition.
+    assert_eq!(limit((9, 9), NONE), p1080);
+    assert_eq!(limit((641, 361), CONTAIN), p720);
+    assert_eq!(limit((3840, 2160), CONTAIN), p1080);
+    assert_eq!(limit((0, 9), CONTAIN), None);
+    assert_eq!(start((0, 9), CONTAIN, None), None);
+    let media = renditions("#EXTM3U\n#EXTINF:2,\n1.ts\n");
+    let room = Room {
+        size: (9, 9),
+        fit: CONTAIN,
+    };
+    assert_eq!((best(&media, room, None), most(&media, room)), (None, None));
 }

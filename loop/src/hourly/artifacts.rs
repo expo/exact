@@ -954,7 +954,9 @@ check_private_config() {
   env.EXACT_CORE_LINKS.value=*)
    links=$(literal_config_path "$1") && [ "${links##*/}" = core-links.rs ] &&
     [ ! -L "$links" ] && product=$(resolve_output "${links%/*}") && owns_session_product "$product";;
-  env.EXACT_CORE_LINKS.force=true) [ "${EXACT_HOURLY_APPLE_SESSION-}" = 1 ];;
+  env.EXACT_CORE_LINKS.force=true|env.EXACT_DATA_ACTOR.value=*|env.EXACT_DATA_ACTOR.force=true|\
+  env.EXACT_EVENT_STREAMS.value=*|env.EXACT_EVENT_STREAMS.force=true)
+   [ "${EXACT_HOURLY_APPLE_SESSION-}" = 1 ];;
   env.EXACT_ANDROID_PLAN.value=*|env.EXACT_ANDROID_PLAN.force=true|env.EXACT_ANDROID_PLAN.relative=false)
    [ "${EXACT_HOURLY_DEVICE_RECIPE-}" = 1 ];;
   build.rustflags=*) can_set_rustflags;;

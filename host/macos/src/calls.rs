@@ -125,7 +125,7 @@ pub(crate) fn compile_mapped(
             {
                 if config
                     .deployment_target()
-                    .is_ok_and(|ver| ver[0] < req.major)
+                    .map_or(true, |ver| ver[0] < req.major)
                 {
                     return Err(req.refusal.to_owned().into());
                 }
@@ -133,8 +133,14 @@ pub(crate) fn compile_mapped(
         }
         reject_if!(origin || config.store =>
             format!("Use {file} in a standalone app without collections and without host.macos.store.").into());
-        reject_if!(dir.join("delivery.json").exists() =>
+        reject_if!(contract::delivery_file(dir).exists() =>
             format!("An app with {file} takes no signed updates yet. Remove delivery.json.").into());
+        let manifest_json = map
+            .and_then(|m| m.admitted_manifest())
+            .map(|(m, _)| m.json.clone())
+            .or_else(|| contract::Manifest::read(dir).ok().map(|m| m.json))
+            .unwrap_or(serde_json::Value::Null);
+        app_code::check_service_grants(dir, &manifest_json, Some(app_code::Host::Macos))?;
         let own: Vec<String> = app_code::check_all_sources(dir, &all_sources)?
             .into_iter()
             .flat_map(|(_, srcs)| srcs)
@@ -184,7 +190,10 @@ pub(crate) fn compile_mapped(
                     ..Default::default()
                 });
             }
-            return Err(format!("Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts.").into());
+            return Err(format!(
+                "Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts."
+            )
+            .into());
         }
         return Err(format!(
             "Missing app.ts for {}. Provide an exported function for each app source.",
@@ -432,6 +441,43 @@ void exact_mac_calls_close(void *);
         header.push_str(exact_apple_tool::build::LIBRARY_HTTP_HEADER);
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_HTTP_STUB);
+    }
+    let library_services = archive.app_code && archive.app_services.any();
+    if library_services {
+        header.push_str(exact_apple_tool::build::LIBRARY_SERVICES_HEADER);
+        let group = selected
+            .app_group
+            .as_deref()
+            .map(|g| serde_json::to_string(g).expect("string"))
+            .unwrap_or_else(|| "nil".into());
+        let _ = writeln!(
+            swift,
+            "@inline(__always) func exactLibraryAppGroupId() -> String? {{ {group} }}"
+        );
+        if archive.app_services.background {
+            let http_run = if library_http {
+                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          src.withCString { exact_library_background_run(libs, $0, 25_000, nil, folders, nil, 0, httpPtr) }\n        }\n      }"
+            } else {
+                "_ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        src.withCString { exact_library_background_run(libs, $0, 25_000, nil, folders, nil, 0, nil) }\n      }"
+            };
+            let _ = write!(
+                swift,
+                "func exactLibraryBackgroundOp(\n\
+                 \x20 _ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String,\n\
+                 \x20 _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool\n\
+                 ) -> String? {{\n\
+                 \x20 guard let host = host as? ExactLibraryServicesHost else {{ return \"missing services host\" }}\n\
+                 \x20 return host.macBackgroundOp(action: action, taskId: taskId, source: source, earliestMs: earliestMs) {{ src in\n\
+                 \x20   guard let libs = loadAppCodeLibraries() else {{ return }}\n\
+                 \x20   {http_run}\n\
+                 \x20 }}\n\
+                 }}\n"
+            );
+        } else {
+            swift.push_str(exact_apple_tool::build::LIBRARY_BG_OP_STUB);
+        }
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_SERVICES_STUB);
     }
     if archive.app_code {
         header.push_str(app_code::HEADER);

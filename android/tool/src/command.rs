@@ -74,6 +74,9 @@ fn command(args: Vec<OsString>) -> Result<()> {
                         Baker::Assets => "assets",
                         Baker::Standalone => "standalone",
                     };
+                    if gen.spec.gles_fallback {
+                        println!("vulkan_optional=1");
+                    }
                     println!("world_baker={mode}");
                     println!(
                         "world_manifest={}",
@@ -106,6 +109,11 @@ fn command(args: Vec<OsString>) -> Result<()> {
             println!("needs_ts={}", u8::from(info.needs_ts));
             println!("sends_http={}", u8::from(info.sends_http));
             println!("plain_http={}", u8::from(info.plain_http));
+            println!("uses_timers={}", u8::from(info.services.timers));
+            println!("uses_life={}", u8::from(info.services.life));
+            println!("keeps_secrets={}", u8::from(info.services.secrets));
+            println!("uses_files={}", u8::from(info.services.files));
+            println!("has_background={}", u8::from(info.services.background));
         }
         [command, app_dir, work_dir, target, api_level, mode, out_so]
             if command == "build-app-code" =>

@@ -30,6 +30,7 @@ pub(super) struct SessionArchive {
     pub pinch: bool,
     pub ibex_carrier: bool,
     pub app_code: bool,
+    pub app_services: exact_library_build::ServicesNeed,
     pub app_direct: bool,
     pub update_script: bool,
     pub app_http: bool,
@@ -128,7 +129,7 @@ impl SessionArchive {
                 plan.resources.iter().any(|row| {
                     plan.str(row.source) == "exactDelivery"
                         && plan.field_index(row.ty, PRODUCTION).is_some()
-                }) || app.join("delivery.json").is_file()
+                }) || contract::delivery_file(app).is_file()
             }),
             pinch: development_app.is_some() || exact_core_plan::pinches(plan),
             layout_pan: development_app.is_some()
@@ -153,6 +154,7 @@ impl SessionArchive {
             motion_transaction: exact_core_plan::uses_motion_transaction(plan),
             ibex_carrier,
             app_code,
+            app_services: exact_library_build::ServicesNeed::default(),
             app_direct: false,
             update_script: false,
             app_http: false,
@@ -188,7 +190,7 @@ impl SessionArchive {
             access_focus: crate::selection::accessibility_focus(plan),
             focus_pairs: plan.reads_focus_pairs(),
             access_disabled: crate::selection::access_disabled(plan),
-            press_detail: plan.reads_mouse_record(),
+            press_detail: plan.needs_press_detail(),
             apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
             modal_panels: crate::selection::modal_panels(plan),
             popover_side: crate::selection::popover_side(plan),
@@ -374,6 +376,15 @@ impl SessionArchive {
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.update_script, "-update-script", "exact_update_script"),
             (self.app_code, "-app-code", "exact_app_library"),
+            (self.app_services.timers, "-timers", "exact_app_timers"),
+            (self.app_services.life, "-life", "exact_app_life"),
+            (
+                self.app_services.secrets,
+                "-lib-secrets",
+                "exact_app_library_secrets",
+            ),
+            (self.app_services.files, "-files", "exact_app_files"),
+            (self.app_services.background, "-bg", "exact_app_background"),
             (self.app_direct, "-app-direct", "exact_app_direct"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),

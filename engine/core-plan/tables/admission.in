@@ -280,6 +280,7 @@ admission! {
         ("style.line_clamp", Style(P::LINE_CLAMP)),
         ("style.white_space", Style(P::WHITE_SPACE)),
         ("style.fit", Style(P::TEXT_FIT)),
+        ("style.view_that_fits", Style(P::VIEW_THAT_FITS)),
         ("style.font_variant_caps", Style(P::FONT_VARIANT_CAPS)),
         ("style.symbol_variant", Style(P::SYMBOL_VARIANT)),
         ("style.allows_tightening", Style(P::ALLOWS_TIGHTENING)),

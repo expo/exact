@@ -71,14 +71,18 @@ const LINKS: exact_core_plan::Links = {
 };
 #[cfg(any(not(exact_core_product), exact_apple_world))]
 pub(super) const LINKS: exact_core_plan::Links = {
+    #[cfg(all(
+        exact_core_product,
+        any(exact_field_decorations, exact_inline_atoms, exact_check_update)
+    ))]
+    let app: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
     #[cfg(all(exact_core_product, any(exact_field_decorations, exact_inline_atoms)))]
-    let columns = {
-        let app: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
-        app.columns
-    };
+    let columns = app.columns;
     #[cfg(not(all(exact_core_product, any(exact_field_decorations, exact_inline_atoms))))]
     let columns = None;
     let links = drawing_links(cfg!(any(exact_orientationlock, test)), columns);
+    #[cfg(all(exact_core_product, exact_check_update))]
+    let links = drawing_delivery_links(links, app);
     // Hostless tests take the sound operations without a player.
     #[cfg(not(exact_core_product))]
     let links = {
@@ -133,13 +137,58 @@ fn drawing_keeps_the_apps_text_columns_and_orientation_reader() {
     assert_ne!(app.property_mask & ORIENTATIONLOCK, 0);
 }
 
+#[cfg(all(test, not(exact_core_product), target_os = "macos"))]
+#[test]
+fn drawing_update_keeps_the_session_selection_and_the_products_kinds() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Badge\"\n").unwrap();
+    let drawing = drawing_links(false, None);
+    let product = exact_core_plan::Links {
+        decoder: drawing.decoder.with_kinds("node.View"),
+        ..drawing
+    };
+    let links = drawing_delivery_links(drawing, product).in_column(COLUMN);
+    Admission::new(&plan, drawing.in_column(COLUMN)).unwrap();
+    let error = links
+        .admit_update::<SESSION_DATA, SESSION_SELECTION>(
+            exact_core_plan::AdmissionHost::AppKit,
+            &plan,
+        )
+        .err()
+        .unwrap();
+    assert!(error.contains("node.Text"), "{error}");
+    assert!(Admission::new(&plan, links)
+        .err()
+        .unwrap()
+        .contains("node.Text"));
+    assert_eq!((SESSION_DATA, SESSION_SELECTION), (true, u32::MAX));
+}
+
+#[cfg(any(test, all(exact_apple_world, exact_check_update)))]
+const fn drawing_delivery_links(
+    drawing: exact_core_plan::Links,
+    product: exact_core_plan::Links,
+) -> exact_core_plan::Links {
+    exact_core_plan::Links {
+        decoder: drawing.decoder.with_kinds_from(product.decoder),
+        ..drawing
+    }
+}
+
+const FULL_SESSION: bool = cfg!(any(not(exact_core_product), exact_apple_world));
+const SESSION_DATA: bool = FULL_SESSION || LINKS.data.is_some();
+const SESSION_SELECTION: u32 = if FULL_SESSION {
+    u32::MAX
+} else {
+    LINKS.selection()
+};
+
 /// The session's engine: the core, with what this plan's links select and nothing else.
 #[cfg(all(exact_core_product, not(exact_apple_world)))]
 pub(super) type Interim = exact_core_engine::CoreEngine<
-    { LINKS.data.is_some() },
+    SESSION_DATA,
     { exact_core_engine::edits(&LINKS) },
     { exact_core_engine::routes(&LINKS) },
-    { LINKS.selection() },
+    SESSION_SELECTION,
 >;
 #[cfg(any(not(exact_core_product), exact_apple_world))]
 pub(super) type Interim = exact_core_engine::CoreEngine;
@@ -158,10 +207,7 @@ pub(super) const COLUMN: Column = if cfg!(any(
     Column::Web
 };
 
-#[cfg(all(exact_core_product, not(exact_apple_world)))]
-type Admission = Admitted<{ LINKS.data.is_some() }, { LINKS.selection() }>;
-#[cfg(any(not(exact_core_product), exact_apple_world))]
-type Admission = Admitted<true, { u32::MAX }>;
+type Admission = Admitted<SESSION_DATA, SESSION_SELECTION>;
 
 type AdmissionResult = Result<Admission, String>;
 
@@ -404,7 +450,16 @@ pub unsafe extern "C" fn exact_apple_check_update(
         }
         let bytes = core::slice::from_raw_parts(bytes, len);
         let input = decode::<INSPECTION_TABLES>(bytes, false)?;
-        let admitted = Admission::new(input, LINKS.in_column(COLUMN))?;
+        let links = LINKS.in_column(COLUMN);
+        if cfg!(exact_check_update) {
+            return links
+                .admit_update::<SESSION_DATA, SESSION_SELECTION>(
+                    exact_core_plan::AdmissionHost::AppKit,
+                    input.plan(),
+                )
+                .map(drop);
+        }
+        let admitted = Admission::new(input, links)?;
         // A canvas uses the same archive for every plan. Its Swift host selects the views.
         if count != 0 {
             let own = core::slice::from_raw_parts(kinds, count);
