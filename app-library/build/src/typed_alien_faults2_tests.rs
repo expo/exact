@@ -293,8 +293,17 @@ fn b5_http_progress_file_changed_and_complete_capabilities_abi_coverage() {
     }
     let event_names: Vec<&str> = capabilities::ABI_EVENTS.iter().map(|c| c.name).collect();
     let work_names: Vec<&str> = capabilities::ABI_WORK.iter().map(|c| c.name).collect();
-    // Every event and work record in capabilities.toml is handled by Alien (zero gaps).
-    let gaps: &[(&str, &str)] = &[];
+    // Legacy one-shot HTTP records are superseded by `WORK_HTTP_OPEN` / `EVENT_HTTP_HEAD` /
+    // `EVENT_HTTP_CHUNK` / `EVENT_HTTP_FAILED` (matching Rust, Swift, and Kotlin) so plain
+    // `http-send` preserves full `NET_ERR_*` kinds including `NET_ERR_UNSENT`.
+    let gaps: &[(&str, &str)] = &[
+        ("WORK_SEND", "superseded by WORK_HTTP_OPEN"),
+        (
+            "EVENT_REPLY",
+            "superseded by EVENT_HTTP_HEAD + EVENT_HTTP_CHUNK",
+        ),
+        ("EVENT_REPLY_FAILED", "superseded by EVENT_HTTP_FAILED"),
+    ];
     let res = check_alien_abi_coverage(&corpus, &event_names, &work_names, gaps);
     assert!(
         res.is_ok(),
@@ -543,15 +552,11 @@ fn b6_websocket_credit_window_ramps_up_and_resets_after_pause() {
 
 (def drain-ws () -> Task
   (task-do
-    (r <- (ws-connect "wss://chat.example.test/fast" nil nil))
-    (match r
-      ((Err e) (task-fail "E_WS" (WsError-message e)))
-      ((Ok sock)
-       (task-do
-         (n1 <- (recv-n sock 40 0))
-         (_ <- (sleep 10))
-         (n2 <- (recv-n sock 1 0))
-         (task-ok (cat (number-to-string n1) ":" (number-to-string n2))))))))
+    (sock <- (ws-connect "wss://chat.example.test/fast" nil nil))
+    (n1 <- (recv-n sock 40 0))
+    (_ <- (sleep 10))
+    (n2 <- (recv-n sock 1 0))
+    (task-ok (cat (number-to-string n1) ":" (number-to-string n2)))))
 "#;
     let lib_path = build_alien_app(dir.path(), app_aln, &plans);
     let lib_escaped = lib_path.to_string_lossy().replace('\\', "\\\\");

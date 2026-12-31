@@ -373,7 +373,7 @@ fn emit_alien_package(
                 format!(
                     "(let ((__d {dec_ret}))\n\
                      \x20           (if (eq (car __d) 'err)\n\
-                     \x20             (task-ok (Err (make-AppError \"E_DECODE\" (__pkg-err-msg (cdr __d)))))\n\
+                     \x20             (task-ok (Err (app-error \"E_DECODE\" (__pkg-err-msg (cdr __d)))))\n\
                      \x20             (task-ok (Ok (cdr __d)))))"
                 )
             };
@@ -383,7 +383,7 @@ fn emit_alien_package(
                  \x20   (task-bind (pkg-call {} {} {args_expr} nil)\n\
                  \x20     (lambda (__rep)\n\
                  \x20       (if (not (PkgReply-ok __rep))\n\
-                 \x20         (task-ok (Err (make-AppError (PkgReply-code __rep) (PkgReply-message __rep))))\n\
+                 \x20         (task-ok (Err (app-error (PkgReply-code __rep) (PkgReply-message __rep))))\n\
                  \x20         {dec_body}))))\n",
                 alien_str(&pkg.package_id),
                 alien_str(&op.wire_name),
@@ -448,7 +448,7 @@ fn emit_alien_package(
                 format!(
                     "(let ((__d {dec_ret}))\n\
                      \x20             (if (eq (car __d) 'err)\n\
-                     \x20               (task-ok (Err (make-AppError \"E_DECODE\" (__pkg-err-msg (cdr __d)))))\n\
+                     \x20               (task-ok (Err (app-error \"E_DECODE\" (__pkg-err-msg (cdr __d)))))\n\
                      \x20               (task-ok (Ok (cdr __d)))))"
                 )
             };
@@ -459,7 +459,7 @@ fn emit_alien_package(
                  \x20     (task-bind (pkg-call {} {} (PvList (list (car __enc))) (pv-list-rev (cdr __enc)))\n\
                  \x20       (lambda (__rep)\n\
                  \x20         (if (not (PkgReply-ok __rep))\n\
-                 \x20           (task-ok (Err (make-AppError (PkgReply-code __rep) (PkgReply-message __rep))))\n\
+                 \x20           (task-ok (Err (app-error (PkgReply-code __rep) (PkgReply-message __rep))))\n\
                  \x20           {dec_body})))))\n",
                 alien_str(&pkg.package_id),
                 alien_str(&op.wire_name),
@@ -581,7 +581,7 @@ fn emit_alien_package(
             format!(
                 "(let ((__d {dec_item}))\n\
                  \x20                (if (eq (car __d) 'err)\n\
-                 \x20                  (task-ok (Err (make-AppError \"E_DECODE\" (__pkg-err-msg (cdr __d)))))\n\
+                 \x20                  (task-ok (Err (app-error \"E_DECODE\" (__pkg-err-msg (cdr __d)))))\n\
                  \x20                  (task-ok (Ok (Some (cdr __d))))))"
             )
         };
@@ -593,7 +593,7 @@ fn emit_alien_package(
              \x20       (let ((__k (PkgEvent-kind __ev)))\n\
              \x20         (cond\n\
              \x20           ((= __k (PKG_EVENT_END)) (task-ok (Ok (None))))\n\
-             \x20           ((= __k (PKG_EVENT_ERROR)) (task-ok (Err (make-AppError (PkgEvent-code __ev) (PkgEvent-message __ev)))))\n\
+             \x20           ((= __k (PKG_EVENT_ERROR)) (task-ok (Err (app-error (PkgEvent-code __ev) (PkgEvent-message __ev)))))\n\
              \x20           (t {item_body}))))))\n"
         );
     }

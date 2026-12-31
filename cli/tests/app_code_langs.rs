@@ -763,7 +763,7 @@ fn alien_guide_example_and_mixed_rust_alien_ts_pass_hostless_and_web() {
     (task-on-drop
       (inc-drops)
       (task-do
-        (rep <- (http-send-ok (http-get "https://api.example.test/slow")))
+        (rep <- (http-send (http-get "https://api.example.test/slow")))
         (task-ok (cat "reply:" (HttpReply-body rep)))))
     (task-do
       (sleep 20)

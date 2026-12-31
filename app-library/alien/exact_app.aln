@@ -5,33 +5,39 @@
 ;; `task-join`, `task-join-all`, `task-race`, `task-spawn`) with zero extra OS threads.
 (module exact_app
   (export
-    ;; AppError, Opt, Result, Header
-    AppError make-AppError AppError-code AppError-message app-error
+    ;; Unit, AppError, network error kinds, Opt, Result, Header
+    Unit
+    NET_ERR_OTHER NET_ERR_TIMEOUT NET_ERR_NO_CONNECTION NET_ERR_NAME_NOT_FOUND
+    NET_ERR_TLS NET_ERR_REFUSED_BY_GRANT NET_ERR_CANCELLED NET_ERR_HTTP_STATUS
+    NET_ERR_INVALID_INPUT NET_ERR_PROTOCOL NET_ERR_UNSENT
+    net-error-kind-name ws-error-code
+    AppError make-AppError AppError-code AppError-message AppError-kind
+    AppError-has-status AppError-status AppError-headers
+    app-error net-error ws-error app-error-header
     Opt None Some Some-val opt-some? opt-unwrap-or
     Result Ok Err Ok-val Err-err
     Header make-Header Header-name Header-value
-    ;; HTTP request, reply, stream, progress
+    ;; HTTP request, reply, stream, upload channel, progress
+    HttpBodyChannel make-HttpBodyChannel HttpBodyChannel-id
+    HttpBodyChannel-has-len HttpBodyChannel-len
     HttpReq make-HttpReq HttpReq-method HttpReq-url HttpReq-headers
     HttpReq-body HttpReq-has-body HttpReq-timeout-ms HttpReq-has-timeout
-    HttpReq-body-kind HttpReq-file-path HttpReq-file-start
+    HttpReq-body-kind HttpReq-upload-id HttpReq-file-path HttpReq-file-start
     HttpReq-file-len HttpReq-has-file-len HttpReq-progress HttpReq-on-progress
     http-request http-get http-post http-put http-patch http-delete
     http-header http-bearer http-body http-json-str http-timeout http-no-timeout
     http-body-stream http-body-file http-body-file-range http-report-progress http-on-progress
     HttpProgress make-HttpProgress HttpProgress-upload HttpProgress-bytes-done
     HttpProgress-has-total HttpProgress-bytes-total
-    HttpReply make-HttpReply HttpReply-ok HttpReply-status HttpReply-headers
-    HttpReply-body HttpReply-error http-reply-header
+    HttpReply make-HttpReply HttpReply-status HttpReply-headers HttpReply-body http-reply-header
     HttpStream make-HttpStream HttpStream-req-id HttpStream-status HttpStream-headers
     http-stream-header
     HttpChunk make-HttpChunk HttpChunk-data HttpChunk-has-data HttpChunk-done
     ;; WebSockets
     WS_TEXT WS_BINARY WS_PING WS_PONG
-    WsSocket make-WsSocket WsSocket-id WsSocket-protocol WsSocket-headers
+    WsSocket make-WsSocket WsSocket-id WsSocket-protocol WsSocket-headers ws-socket-header
     WsMsg make-WsMsg WsMsg-kind WsMsg-data WsMsg-has-data
     WsClose make-WsClose WsClose-code WsClose-reason WsClose-clean
-    WsError make-WsError WsError-kind WsError-message WsError-has-status
-    WsError-status WsError-headers
     ;; Clock, Life, Files, Services, Transfers
     Clock make-Clock Clock-wall-secs Clock-wall-nanos Clock-mono-secs
     Clock-mono-nanos Clock-entropy clock-wall-ms clock-mono-ms
@@ -45,9 +51,16 @@
     FILE_CHANGE_RENAMED FILE_CHANGE_RESCAN
     TransferEv make-TransferEv TransferEv-id TransferEv-kind TransferEv-bytes-done
     TransferEv-has-status TransferEv-status TransferEv-error
-    ;; Service action constants
+    ;; Service action & enum constants
     SECRET_READ SECRET_WRITE SECRET_DELETE SECRET_KEY_MAKE SECRET_KEY_PUBLIC
     SECRET_KEY_SIGN SECRET_KEY_DECRYPT SECRET_KEY_AGREE SECRET_KEY_DELETE
+    SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY
+    SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK
+    SECRET_ACCESSIBLE_WHEN_UNLOCKED_THIS_DEVICE_ONLY
+    SECRET_ACCESSIBLE_WHEN_UNLOCKED
+    SECRET_ACCESSIBLE_WHEN_PASSCODE_SET_THIS_DEVICE_ONLY
+    SECRET_UNLOCK_NONE SECRET_UNLOCK_USER_PRESENCE
+    SECRET_UNLOCK_BIOMETRY_ANY SECRET_UNLOCK_BIOMETRY_CURRENT_SET
     FILE_DIRS FILE_ASSET FILE_PICK FILE_OPEN_PICKED FILE_CLOSE_PICKED
     FILE_WATCH_START FILE_WATCH_STOP FILE_PRIVATE_READ FILE_PRIVATE_WRITE
     FILE_PRIVATE_REMOVE FILE_PRIVATE_LIST
@@ -73,8 +86,8 @@
     Task TaskOk TaskFail TaskBind TaskCatch TaskJoinAll TaskRace TaskSpawn
     TaskOnDrop TaskGetState TaskSetState TaskAfterFailure TaskReopen
     TaskKeepTable TaskReleaseTable
-    TaskHttpSend TaskHttpOpen TaskHttpReadChunk TaskHttpSendBodyChunk
-    TaskHttpCancel TaskHttpSaveFile
+    TaskHttpOpen TaskHttpReadChunk TaskHttpCancel TaskHttpSaveFile
+    TaskHttpBodyChannel TaskHttpUploadSend TaskHttpUploadClose
     TaskTransfer TaskTransferWait TaskTransferSubscribe TaskTransferSubNext TaskTransferUnsubscribe
     TaskWsConnect TaskWsSend TaskWsRecv TaskWsClose
     TaskSleep TaskClock TaskLifeState TaskLifeNext TaskLifeSubscribe TaskLifeSubNext TaskLifeUnsubscribe
@@ -84,11 +97,12 @@
     TaskPlatformMain TaskPlatformMainInfo
     TaskStreamOpen TaskStreamSend TaskStreamSendBytes TaskStreamEnd TaskStreamKeepOpen
     TaskRefresh
-    task-ok task-fail task-bind task-catch task-join task-join-all task-race task-spawn
-    task-on-drop state-get state-set state-update after-failure reopen
+    task-ok task-fail task-fail-err task-bind task-catch task-join task-join-all
+    task-race task-spawn task-on-drop task-finally
+    state-get state-set state-update after-failure reopen
     table-keep table-release
-    http-send http-send-ok http-open http-open-stream http-next-chunk http-send-chunk
-    http-cancel http-save-file
+    http-send http-open http-next-chunk http-cancel http-save-file
+    http-body-channel http-upload-send http-upload-close with-http-stream
     transfer-call transfer-download transfer-upload transfer-status transfer-list
     transfer-cancel transfer-forget transfer-wait
     transfer-subscribe transfer-sub-next transfer-unsubscribe
@@ -101,7 +115,7 @@
     file-private-remove file-private-list
     file-watch-start file-watch-start-recursive file-watch-next file-watch-stop
     bg-call bg-availability bg-register bg-request bg-unregister
-    pkg-call pkg-subscribe pkg-sub-next pkg-unsubscribe
+    pkg-call pkg-subscribe pkg-sub-next pkg-unsubscribe with-pkg-sub
     platform-main platform-main-info
     stream-open-latest stream-open-every stream-send stream-send-bytes stream-end stream-keep-open
     refresh refresh-many refresh-all
@@ -113,7 +127,21 @@
   (import exact_pv :as pv)
   (import exact_slab :only (Table Rows))
 
+  (type Unit any)
+
   ;; Constants re-exported from generated `exact_abi` (P15).
+  (def NET_ERR_OTHER () -> i64 (abi/NET_ERR_OTHER))
+  (def NET_ERR_TIMEOUT () -> i64 (abi/NET_ERR_TIMEOUT))
+  (def NET_ERR_NO_CONNECTION () -> i64 (abi/NET_ERR_NO_CONNECTION))
+  (def NET_ERR_NAME_NOT_FOUND () -> i64 (abi/NET_ERR_NAME_NOT_FOUND))
+  (def NET_ERR_TLS () -> i64 (abi/NET_ERR_TLS))
+  (def NET_ERR_REFUSED_BY_GRANT () -> i64 (abi/NET_ERR_REFUSED_BY_GRANT))
+  (def NET_ERR_CANCELLED () -> i64 (abi/NET_ERR_CANCELLED))
+  (def NET_ERR_HTTP_STATUS () -> i64 (abi/NET_ERR_HTTP_STATUS))
+  (def NET_ERR_INVALID_INPUT () -> i64 (abi/NET_ERR_INVALID_INPUT))
+  (def NET_ERR_PROTOCOL () -> i64 (abi/NET_ERR_PROTOCOL))
+  (def NET_ERR_UNSENT () -> i64 (abi/NET_ERR_UNSENT))
+
   (def WS_TEXT () -> i64 (abi/WS_TEXT))
   (def WS_BINARY () -> i64 (abi/WS_BINARY))
   (def WS_PING () -> i64 (abi/WS_PING))
@@ -136,6 +164,20 @@
   (def SECRET_KEY_DECRYPT () -> i64 (abi/SECRET_KEY_DECRYPT))
   (def SECRET_KEY_AGREE () -> i64 (abi/SECRET_KEY_AGREE))
   (def SECRET_KEY_DELETE () -> i64 (abi/SECRET_KEY_DELETE))
+  (def SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY () -> i64
+    (abi/SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY))
+  (def SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK () -> i64
+    (abi/SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK))
+  (def SECRET_ACCESSIBLE_WHEN_UNLOCKED_THIS_DEVICE_ONLY () -> i64
+    (abi/SECRET_ACCESSIBLE_WHEN_UNLOCKED_THIS_DEVICE_ONLY))
+  (def SECRET_ACCESSIBLE_WHEN_UNLOCKED () -> i64
+    (abi/SECRET_ACCESSIBLE_WHEN_UNLOCKED))
+  (def SECRET_ACCESSIBLE_WHEN_PASSCODE_SET_THIS_DEVICE_ONLY () -> i64
+    (abi/SECRET_ACCESSIBLE_WHEN_PASSCODE_SET_THIS_DEVICE_ONLY))
+  (def SECRET_UNLOCK_NONE () -> i64 (abi/SECRET_UNLOCK_NONE))
+  (def SECRET_UNLOCK_USER_PRESENCE () -> i64 (abi/SECRET_UNLOCK_USER_PRESENCE))
+  (def SECRET_UNLOCK_BIOMETRY_ANY () -> i64 (abi/SECRET_UNLOCK_BIOMETRY_ANY))
+  (def SECRET_UNLOCK_BIOMETRY_CURRENT_SET () -> i64 (abi/SECRET_UNLOCK_BIOMETRY_CURRENT_SET))
   (def FILE_DIRS () -> i64 (abi/FILE_DIRS))
   (def FILE_ASSET () -> i64 (abi/FILE_ASSET))
   (def FILE_PICK () -> i64 (abi/FILE_PICK))
@@ -175,18 +217,66 @@
   (def STREAM_LATEST () -> i64 (abi/STREAM_LATEST))
   (def STREAM_EVERY () -> i64 (abi/STREAM_EVERY))
 
+  (def net-error-kind-name ((kind i64)) -> str
+    (cond
+      ((= kind (NET_ERR_TIMEOUT)) "timeout")
+      ((= kind (NET_ERR_NO_CONNECTION)) "no_connection")
+      ((= kind (NET_ERR_NAME_NOT_FOUND)) "name_not_found")
+      ((= kind (NET_ERR_TLS)) "tls")
+      ((= kind (NET_ERR_REFUSED_BY_GRANT)) "refused_by_grant")
+      ((= kind (NET_ERR_CANCELLED)) "cancelled")
+      ((= kind (NET_ERR_HTTP_STATUS)) "http_status")
+      ((= kind (NET_ERR_INVALID_INPUT)) "invalid_input")
+      ((= kind (NET_ERR_PROTOCOL)) "protocol")
+      ((= kind (NET_ERR_UNSENT)) "unsent")
+      (t "other")))
+
+  (def ws-error-code ((kind i64)) -> str
+    (cond
+      ((= kind (NET_ERR_TIMEOUT)) "E_TIMEOUT")
+      ((= kind (NET_ERR_REFUSED_BY_GRANT)) "E_DENIED")
+      ((= kind (NET_ERR_CANCELLED)) "E_CANCELLED")
+      ((= kind (NET_ERR_INVALID_INPUT)) "E_INVALID")
+      ((= kind (NET_ERR_PROTOCOL)) "E_PROTOCOL")
+      (t "E_SOCKET")))
+
   ;; Constant-stack list utilities re-exported from `exact_pv`.
   (def (list-rev-append a) ((rev (list a)) (tail (list a))) -> (list a) (pv/pv-list-rev-append rev tail))
   (def (list-rev a) ((xs (list a))) -> (list a) (pv/pv-list-rev xs))
   (def (list-append a) ((xs (list a)) (ys (list a))) -> (list a) (pv/pv-list-append xs ys))
 
   ;; --- Core value structs & ADTs ---
+  (struct Header
+    (name str)
+    (value str))
+
+  (def- find-header-ci ((hs (list Header)) (lower-name str)) -> (? str)
+    (if (null hs)
+      nil
+      (if (equal (string-downcase (Header-name (car hs))) lower-name)
+        (Header-value (car hs))
+        (find-header-ci (cdr hs) lower-name))))
+
   (struct AppError
     (code str)
-    (message str))
+    (message str)
+    (kind i64)
+    (has-status bool)
+    (status i64)
+    (headers (list Header)))
 
   (def app-error ((code str) (msg str)) -> AppError
-    (make-AppError code msg))
+    (make-AppError code msg (NET_ERR_OTHER) nil 0 nil))
+
+  (def net-error ((code str) (kind i64) (msg str)) -> AppError
+    (make-AppError code msg kind nil 0 nil))
+
+  (def ws-error ((kind i64) (msg str) (has-status bool) (status i64) (headers (list Header))) -> AppError
+    (let ((eff-kind (if has-status (NET_ERR_HTTP_STATUS) kind)))
+      (make-AppError (ws-error-code eff-kind) msg eff-kind has-status status headers)))
+
+  (def app-error-header ((err AppError) (name str)) -> (? str)
+    (find-header-ci (AppError-headers err) (string-downcase name)))
 
   (data (Opt a)
     (None)
@@ -206,9 +296,10 @@
     (Ok (val ok))
     (Err (err err)))
 
-  (struct Header
-    (name str)
-    (value str))
+  (struct HttpBodyChannel
+    (id i64)
+    (has-len bool)
+    (len i64))
 
   ;; body-kind: 0=none, 1=bytes, 2=stream, 3=file
   (struct HttpReq
@@ -220,6 +311,7 @@
     (timeout-ms i64)
     (has-timeout bool)
     (body-kind i64)
+    (upload-id i64)
     (file-path str)
     (file-start i64)
     (file-len i64)
@@ -234,7 +326,7 @@
     (bytes-total i64))
 
   (def http-request ((method str) (url str)) -> HttpReq
-    (make-HttpReq method url nil "" nil 0 nil 0 "" 0 0 nil nil nil))
+    (make-HttpReq method url nil "" nil 0 nil 0 0 "" 0 0 nil nil nil))
 
   (def http-get ((url str)) -> HttpReq (http-request "GET" url))
   (def http-post ((url str)) -> HttpReq (http-request "POST" url))
@@ -272,8 +364,8 @@
   (def http-no-timeout ((r HttpReq)) -> HttpReq
     (HttpReq-with-has-timeout (HttpReq-with-timeout-ms r 0) t))
 
-  (def http-body-stream ((r HttpReq)) -> HttpReq
-    (HttpReq-with-body-kind r 2))
+  (def http-body-stream ((r HttpReq) (ch HttpBodyChannel)) -> HttpReq
+    (HttpReq-with-upload-id (HttpReq-with-body-kind r 2) (HttpBodyChannel-id ch)))
 
   (def http-body-file ((r HttpReq) (path str)) -> HttpReq
     (let* ((r1 (HttpReq-with-body-kind r 3))
@@ -295,18 +387,9 @@
     (HttpReq-with-on-progress (HttpReq-with-progress r t) cb))
 
   (struct HttpReply
-    (ok bool)
     (status i64)
     (headers (list Header))
-    (body str)
-    (error str))
-
-  (def- find-header-ci ((hs (list Header)) (lower-name str)) -> (? str)
-    (if (null hs)
-      nil
-      (if (equal (string-downcase (Header-name (car hs))) lower-name)
-        (Header-value (car hs))
-        (find-header-ci (cdr hs) lower-name))))
+    (body str))
 
   (def http-reply-header ((rep HttpReply) (name str)) -> (? str)
     (find-header-ci (HttpReply-headers rep) (string-downcase name)))
@@ -330,6 +413,9 @@
     (protocol str)
     (headers (list Header)))
 
+  (def ws-socket-header ((s WsSocket) (name str)) -> (? str)
+    (find-header-ci (WsSocket-headers s) (string-downcase name)))
+
   (struct WsMsg
     (kind i64)
     (data str)
@@ -339,13 +425,6 @@
     (code i64)
     (reason str)
     (clean bool))
-
-  (struct WsError
-    (kind i64)
-    (message str)
-    (has-status bool)
-    (status i64)
-    (headers (list Header)))
 
   ;; --- Clock, Life, Files, Services, Background, Transfers ---
   (struct Clock
@@ -433,7 +512,7 @@
   ;; --- Single-threaded cooperative Task ADT ---
   (data Task
     (TaskOk (val any))
-    (TaskFail (code str) (msg str))
+    (TaskFail (err AppError))
     (TaskBind (inner Task) (k fn))
     (TaskCatch (inner Task) (k fn))
     (TaskJoinAll (tasks (list Task)))
@@ -446,12 +525,13 @@
     (TaskReopen)
     (TaskKeepTable (tbl Table))
     (TaskReleaseTable (tbl Table))
-    (TaskHttpSend (req HttpReq))
-    (TaskHttpOpen (req HttpReq) (on-want (? fn)))
+    (TaskHttpOpen (req HttpReq))
     (TaskHttpReadChunk (req-id i64))
-    (TaskHttpSendBodyChunk (req-id i64) (data str) (has-data bool) (eof bool))
     (TaskHttpCancel (req-id i64))
     (TaskHttpSaveFile (req HttpReq) (dest str))
+    (TaskHttpBodyChannel (has-len bool) (length i64))
+    (TaskHttpUploadSend (uid i64) (data str))
+    (TaskHttpUploadClose (uid i64))
     (TaskTransfer (action i64) (tid str) (extra pv/PvVal))
     (TaskTransferWait (tid str))
     (TaskTransferSubscribe)
@@ -490,7 +570,8 @@
 
   ;; --- Task constructors & combinators ---
   (def task-ok ((v any)) -> Task (TaskOk v))
-  (def task-fail ((code str) (msg str)) -> Task (TaskFail code msg))
+  (def task-fail ((code str) (msg str)) -> Task (TaskFail (app-error code msg)))
+  (def task-fail-err ((err AppError)) -> Task (TaskFail err))
   (def task-bind ((t Task) (f fn)) -> Task (TaskBind t f))
   (def task-catch ((t Task) (f fn)) -> Task (TaskCatch t f))
   (def task-join-all ((ts (list Task))) -> Task (TaskJoinAll ts))
@@ -500,6 +581,17 @@
   (def task-race ((a Task) (b Task)) -> Task (TaskRace a b))
   (def task-spawn ((bg Task)) -> Task (TaskSpawn bg))
   (def task-on-drop ((cleanup Task) (inner Task)) -> Task (TaskOnDrop cleanup inner))
+  (def task-finally ((cleanup Task) (inner Task)) -> Task
+    (TaskOnDrop cleanup
+      (TaskBind
+        (TaskCatch (TaskBind inner (lambda (v) (TaskOk (Ok v))))
+                   (lambda (e) (TaskOk (Err e))))
+        (lambda (res)
+          (TaskBind cleanup
+            (lambda (_)
+              (match res
+                ((Ok v) (TaskOk v))
+                ((Err e) (TaskFail e)))))))))
   (def state-get () -> Task (TaskGetState))
   (def state-set ((v any)) -> Task (TaskSetState v))
   (def state-update ((f fn)) -> Task !dyn
@@ -509,20 +601,35 @@
   (def table-keep ((tbl Table)) -> Task (TaskKeepTable tbl))
   (def table-release ((tbl Table)) -> Task (TaskReleaseTable tbl))
 
-  (def http-send ((req HttpReq)) -> Task (TaskHttpSend req))
-  (def http-send-ok ((req HttpReq)) -> Task
-    (TaskBind (TaskHttpSend req)
-              (lambda (rep)
-                (if (HttpReply-ok rep)
-                  (TaskOk rep)
-                  (TaskFail "E_NETWORK" (HttpReply-error rep))))))
-  (def http-open ((req HttpReq)) -> Task (TaskHttpOpen req nil))
-  (def http-open-stream ((req HttpReq) (on-want fn)) -> Task (TaskHttpOpen req on-want))
+  (def http-open ((req HttpReq)) -> Task (TaskHttpOpen req))
   (def http-next-chunk ((s HttpStream)) -> Task (TaskHttpReadChunk (HttpStream-req-id s)))
-  (def http-send-chunk ((req-id i64) (data str) (eof bool)) -> Task
-    (TaskHttpSendBodyChunk req-id data (> (len data) 0) eof))
   (def http-cancel ((req-id i64)) -> Task (TaskHttpCancel req-id))
   (def http-save-file ((req HttpReq) (dest str)) -> Task (TaskHttpSaveFile req dest))
+  (def http-body-channel () -> Task (TaskHttpBodyChannel nil 0))
+  (def http-upload-send ((ch HttpBodyChannel) (data str)) -> Task
+    (TaskHttpUploadSend (HttpBodyChannel-id ch) data))
+  (def http-upload-close ((ch HttpBodyChannel)) -> Task
+    (TaskHttpUploadClose (HttpBodyChannel-id ch)))
+
+  (def- http-read-all-loop ((s HttpStream) (sb strbuf)) -> Task
+    (TaskBind (http-next-chunk s)
+      (lambda (ch)
+        (let ((sb1 (if (HttpChunk-has-data ch) (strbuf-push-str! sb (HttpChunk-data ch)) sb)))
+          (if (HttpChunk-done ch)
+            (TaskOk (make-HttpReply (HttpStream-status s) (HttpStream-headers s) (strbuf-to-str sb1)))
+            (http-read-all-loop s sb1))))))
+
+  (def http-send ((req HttpReq)) -> Task
+    (TaskBind (http-open req)
+      (lambda (s)
+        (TaskOnDrop (http-cancel (HttpStream-req-id s))
+          (http-read-all-loop s (strbuf-new 64))))))
+
+  (def with-http-stream ((req HttpReq) (f fn)) -> Task
+    (TaskBind (http-open req)
+      (lambda (s)
+        (task-finally (http-cancel (HttpStream-req-id s))
+          (TaskBind (TaskOk s) f)))))
 
   (def transfer-call ((action i64) (tid str) (extra pv/PvVal)) -> Task (TaskTransfer action tid extra))
   (def- headers-to-pv-loop ((hs (list Header)) (acc (list pv/PvVal))) -> (list pv/PvVal)
@@ -610,6 +717,11 @@
     (TaskPkgSubscribe pkg event args views))
   (def pkg-sub-next ((sub-id i64)) -> Task (TaskPkgSubNext sub-id))
   (def pkg-unsubscribe ((sub-id i64)) -> Task (TaskPkgUnsubscribe sub-id))
+  (def with-pkg-sub ((sub-task Task) (f fn)) -> Task
+    (TaskBind sub-task
+      (lambda (sub-id)
+        (task-finally (pkg-unsubscribe sub-id)
+          (TaskBind (TaskOk sub-id) f)))))
 
   (def platform-main ((handler str) (arg str)) -> Task (TaskPlatformMain handler arg))
   (def platform-main-info () -> Task (TaskPlatformMainInfo))

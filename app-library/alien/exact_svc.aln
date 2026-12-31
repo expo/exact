@@ -22,25 +22,25 @@
                             plat-main-ctx-rc plat-main-ctx-res-str plat-main-ctx-release))
   (import exact_pv :only (pv-w-num pv-w-bool pv-w-str pv-w-unit pv-w-none pv-w-some pv-w-list pv-w-val
                           pv-r-num pv-r-bool pv-r-str pv-r-opt pv-r-list pv-r-val PvVal PvUnit
-                          pv-list-rev q-empty q-empty? q-push q-pop))
+                          pv-list-rev q-empty q-empty? q-push q-pop q-to-list))
   (import exact_slab :only (Table make-Table Table-kind Table-slab-h Table-exact-h Table-ptr Table-len
                             Table-schema-id Table-stride Table-has-null Table-row-count
                             Table-rows-off Table-pool-off Table-pool-len
                             Table-rows-ptr Table-pool-ptr slab-table-release))
-  (import exact_app :only (make-AppError Ok Err make-Clock LifeEvent make-LifeEvent make-LifeTask
+  (import exact_app :only (app-error Ok Err make-Clock LifeEvent make-LifeEvent make-LifeTask
                            make-SvcReply FileChange make-FileChange
                            make-PkgReply make-PkgEvent
                            PlatformHandles make-PlatformHandles))
   (import exact_rt :only (Rt WorkRec make-WorkRec Cont Waiter make-Waiter Waiter-scope-id
                           CallInfo-encode-fn CallInfo-is-table CallInfo-source
-                          SubSt make-SubSt SubSt-owner-scope SubSt-waiter SubSt-queue
-                          SubSt-with-waiter SubSt-with-queue
-                          WatchSt make-WatchSt WatchSt-owner-scope WatchSt-waiter WatchSt-queue
-                          WatchSt-with-waiter WatchSt-with-queue
+                          SubSt make-SubSt SubSt-owner-scope SubSt-waiters SubSt-queue
+                          SubSt-with-waiters SubSt-with-queue
+                          WatchSt make-WatchSt WatchSt-owner-scope WatchSt-waiters WatchSt-queue
+                          WatchSt-with-waiters WatchSt-with-queue
                           KeepWaiter make-KeepWaiter KeepWaiter-waiter KeepWaiter-tbl
-                          PkgSubSt make-PkgSubSt PkgSubSt-owner-scope PkgSubSt-waiter
+                          PkgSubSt make-PkgSubSt PkgSubSt-owner-scope PkgSubSt-waiters
                           PkgSubSt-queue PkgSubSt-ended
-                          PkgSubSt-with-waiter PkgSubSt-with-queue PkgSubSt-with-ended
+                          PkgSubSt-with-waiters PkgSubSt-with-queue PkgSubSt-with-ended
                           MainWaiter make-MainWaiter MainWaiter-waiter MainWaiter-ctx MainWaiter-is-info
                           ScreenStreamSt make-ScreenStreamSt ScreenStreamSt-kind ScreenStreamSt-credits
                           ScreenStreamSt-keep-open ScreenStreamSt-ended ScreenStreamSt-pending
@@ -54,14 +54,17 @@
                           Rt-with-kept-exact Rt-with-keep-waiters
                           Rt-with-pkg-subs Rt-with-main-waiters Rt-with-screen-streams
                           alloc-id call-source-name push-work push-simple-work
-                          resume-ok resume-err scope-alive? rt-scope-call-id
+                          resume-ok resume-err wq-pop-live wq-resume-all-ok wq-resume-all-err
+                          scope-alive? rt-scope-call-id
                           scope-add-timer scope-del-timer scope-add-svc scope-del-svc
                           scope-add-life-waiter scope-del-life-waiter
                           scope-add-life-sub scope-del-life-sub
+                          scope-add-life-sub-waiter scope-del-life-sub-waiter
                           scope-add-watch scope-del-watch
                           scope-add-watch-waiter scope-del-watch-waiter
                           scope-add-keep-waiter scope-del-keep-waiter
                           scope-add-pkg-sub scope-del-pkg-sub
+                          scope-add-pkg-sub-waiter scope-del-pkg-sub-waiter
                           scope-add-main-req scope-del-main-req
                           w-str-list r-int-list-loop view-bytes-str))
 
@@ -225,11 +228,32 @@
            (rt2 (Rt-with-life-waiters rt1 (map-put (Rt-life-waiters rt1) wid (make-Waiter scope-id ks)))))
       (scope-add-life-waiter rt2 scope-id wid)))
 
+  (def- del-life-sub-waiter-scopes ((rt Rt) (sub-id i64) (ws (list any))) -> Rt
+    (if (null ws)
+      rt
+      (del-life-sub-waiter-scopes
+        (scope-del-life-sub-waiter rt (Waiter-scope-id (car ws)) sub-id)
+        sub-id (cdr ws))))
+
+  (def- del-watch-waiter-scopes ((rt Rt) (wid i64) (ws (list any))) -> Rt
+    (if (null ws)
+      rt
+      (del-watch-waiter-scopes
+        (scope-del-watch-waiter rt (Waiter-scope-id (car ws)) wid)
+        wid (cdr ws))))
+
+  (def- del-pkg-sub-waiter-scopes ((rt Rt) (sub-id i64) (ws (list any))) -> Rt
+    (if (null ws)
+      rt
+      (del-pkg-sub-waiter-scopes
+        (scope-del-pkg-sub-waiter rt (Waiter-scope-id (car ws)) sub-id)
+        sub-id (cdr ws))))
+
   (def start-life-subscribe ((rt Rt) (scope-id i64) (ks (list Cont))) -> Rt
     (let* ((pr (alloc-id rt))
            (sub-id (car pr))
            (rt1 (cdr pr))
-           (rt2 (Rt-with-life-subs rt1 (map-put (Rt-life-subs rt1) sub-id (make-SubSt sub-id scope-id nil (q-empty)))))
+           (rt2 (Rt-with-life-subs rt1 (map-put (Rt-life-subs rt1) sub-id (make-SubSt sub-id scope-id (q-empty) (q-empty)))))
            (rt3 (scope-add-life-sub rt2 scope-id sub-id)))
       (resume-ok rt3 (make-Waiter scope-id ks) sub-id)))
 
@@ -242,12 +266,19 @@
           (if (not (null pop))
             (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id (SubSt-with-queue sub (cdr pop))))))
               (resume-ok rt1 w (car pop)))
-            (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id (SubSt-with-waiter sub w))))))))
+            (let* ((sub2 (SubSt-with-waiters sub (q-push (SubSt-waiters sub) w)))
+                   (rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id sub2))))
+              (scope-add-life-sub-waiter rt1 scope-id sub-id)))))))
 
   (def start-life-unsubscribe ((rt Rt) (scope-id i64) (sub-id i64) (ks (list Cont))) -> Rt
     (let* ((sub (map-get (Rt-life-subs rt) sub-id))
            (rt1 (Rt-with-life-subs rt (map-del (Rt-life-subs rt) sub-id)))
-           (rt2 (if (null sub) rt1 (scope-del-life-sub rt1 (SubSt-owner-scope sub) sub-id))))
+           (rt2 (if (null sub)
+                  rt1
+                  (let* ((ws (SubSt-waiters sub))
+                         (r0 (scope-del-life-sub rt1 (SubSt-owner-scope sub) sub-id))
+                         (r1 (del-life-sub-waiter-scopes r0 sub-id (q-to-list ws))))
+                    (wq-resume-all-err r1 ws (app-error "E_CLOSED" "life subscription closed"))))))
       (resume-ok rt2 (make-Waiter scope-id ks) nil)))
 
   (def- wake-life-waiters ((rt Rt) (ids (list i64)) (ev LifeEvent)) -> Rt
@@ -268,17 +299,19 @@
              (sub (map-get (Rt-life-subs rt) sub-id)))
         (if (null sub)
           (push-life-subs rt (cdr ids) ev)
-          (let ((w (SubSt-waiter sub)))
-            (if (null w)
-              (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id
-                           (SubSt-with-queue sub (q-push (SubSt-queue sub) ev))))))
-                (push-life-subs rt1 (cdr ids) ev))
-              (if (scope-alive? rt (Waiter-scope-id w))
-                (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id (SubSt-with-waiter sub nil)))))
-                  (push-life-subs (resume-ok rt1 w ev) (cdr ids) ev))
-                (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id
-                             (SubSt-with-queue sub (q-push (SubSt-queue sub) ev))))))
-                  (push-life-subs rt1 (cdr ids) ev)))))))))
+          (let* ((pop-w (wq-pop-live rt (SubSt-waiters sub)))
+                 (w (car pop-w))
+                 (rest-ws (cdr pop-w)))
+            (if (not (null w))
+              (let* ((rt1 (Rt-with-life-subs rt
+                            (map-put (Rt-life-subs rt) sub-id (SubSt-with-waiters sub rest-ws))))
+                     (rt2 (scope-del-life-sub-waiter rt1 (Waiter-scope-id w) sub-id)))
+                (push-life-subs (resume-ok rt2 w ev) (cdr ids) ev))
+              (let* ((sub2 (SubSt-with-waiters
+                             (SubSt-with-queue sub (q-push (SubSt-queue sub) ev))
+                             (q-empty)))
+                     (rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id sub2))))
+                (push-life-subs rt1 (cdr ids) ev))))))))
 
   (def handle-life ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
     (let* ((rk (pv-r-num buf pos))
@@ -326,7 +359,7 @@
                (rt2 (scope-del-svc rt1 (Waiter-scope-id w) req-id))
                (val (if (car rok)
                       (Ok (make-LifeTask (f64->int (car rtid)) (car ropt) (car rrem)))
-                      (Err (make-AppError (car rc) (car rm))))))
+                      (Err (app-error (car rc) (car rm))))))
           (cons (resume-ok rt2 w val) (cdr rm))))))
 
   ;; --- Secrets, Files, File Watches, Background ---
@@ -405,7 +438,7 @@
     (let ((st (map-get (Rt-watches rt) watch-id))
           (w (make-Waiter scope-id ks)))
       (if (null st)
-        (let* ((st0 (make-WatchSt watch-id scope-id w (q-empty)))
+        (let* ((st0 (make-WatchSt watch-id scope-id (q-push (q-empty) w) (q-empty)))
                (rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id st0)))
                (rt2 (scope-add-watch rt1 scope-id watch-id)))
           (scope-add-watch-waiter rt2 scope-id watch-id))
@@ -413,13 +446,19 @@
           (if (not (null pop))
             (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id (WatchSt-with-queue st (cdr pop))))))
               (resume-ok rt1 w (car pop)))
-            (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id (WatchSt-with-waiter st w)))))
+            (let* ((st2 (WatchSt-with-waiters st (q-push (WatchSt-waiters st) w)))
+                   (rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id st2))))
               (scope-add-watch-waiter rt1 scope-id watch-id)))))))
 
   (def start-file-watch-stop ((rt Rt) (scope-id i64) (watch-id i64) (ks (list Cont))) -> Rt
     (let* ((st (map-get (Rt-watches rt) watch-id))
            (rt1 (Rt-with-watches rt (map-del (Rt-watches rt) watch-id)))
-           (rt2 (if (null st) rt1 (scope-del-watch rt1 (WatchSt-owner-scope st) watch-id)))
+           (rt2 (if (null st)
+                  rt1
+                  (let* ((ws (WatchSt-waiters st))
+                         (r0 (scope-del-watch rt1 (WatchSt-owner-scope st) watch-id))
+                         (r1 (del-watch-waiter-scopes r0 watch-id (q-to-list ws))))
+                    (wq-resume-all-err r1 ws (app-error "E_CLOSED" "file watch stopped")))))
            (call-id (rt-scope-call-id rt2 scope-id))
            (pr (alloc-id rt2))
            (req-id (car pr))
@@ -445,18 +484,18 @@
            (st (map-get (Rt-watches rt) watch-id)))
       (if (null st)
         (cons rt (cdr rp))
-        (let ((w (WatchSt-waiter st)))
-          (if (null w)
-            (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id
-                         (WatchSt-with-queue st (q-push (WatchSt-queue st) ev))))))
-              (cons rt1 (cdr rp)))
-            (if (scope-alive? rt (Waiter-scope-id w))
-              (let* ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id (WatchSt-with-waiter st nil))))
-                     (rt2 (scope-del-watch-waiter rt1 (Waiter-scope-id w) watch-id)))
-                (cons (resume-ok rt2 w ev) (cdr rp)))
-              (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id
-                           (WatchSt-with-queue st (q-push (WatchSt-queue st) ev))))))
-                (cons rt1 (cdr rp)))))))))
+        (let* ((pop-w (wq-pop-live rt (WatchSt-waiters st)))
+               (w (car pop-w))
+               (rest-ws (cdr pop-w)))
+          (if (not (null w))
+            (let* ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id (WatchSt-with-waiters st rest-ws))))
+                   (rt2 (scope-del-watch-waiter rt1 (Waiter-scope-id w) watch-id)))
+              (cons (resume-ok rt2 w ev) (cdr rp)))
+            (let* ((st2 (WatchSt-with-waiters
+                          (WatchSt-with-queue st (q-push (WatchSt-queue st) ev))
+                          (q-empty)))
+                   (rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id st2))))
+              (cons rt1 (cdr rp))))))))
 
   ;; --- Device Packages (EXACT_PACKAGE_CALL / SUBSCRIBE / UNSUBSCRIBE) ---
   (def- read-view-list ((rt Rt) (places (list i64)) (acc (list str))) -> (list str) !ffi
@@ -501,7 +540,7 @@
                  (make-WorkRec (strbuf-to-str (pv-w-list sb6 0)) "" 0 "" 0 0 0 call-id src nil)
                  (make-WorkRec (strbuf-to-str sb6) "" 3 "" 0 0 0 call-id src views)))
            (rt2 (push-work rt1 wr))
-           (rt3 (Rt-with-pkg-subs rt2 (map-put (Rt-pkg-subs rt2) sub-id (make-PkgSubSt sub-id scope-id nil (q-empty) nil))))
+           (rt3 (Rt-with-pkg-subs rt2 (map-put (Rt-pkg-subs rt2) sub-id (make-PkgSubSt sub-id scope-id (q-empty) (q-empty) nil))))
            (rt4 (scope-add-pkg-sub rt3 scope-id sub-id)))
       (resume-ok rt4 (make-Waiter scope-id ks) sub-id)))
 
@@ -523,15 +562,23 @@
               (let ((rt1 (scope-del-pkg-sub (Rt-with-pkg-subs rt (map-del (Rt-pkg-subs rt) sub-id))
                                             (PkgSubSt-owner-scope sub) sub-id)))
                 (resume-ok rt1 w (make-PkgEvent (PKG_EVENT_END) (PvUnit) nil "" "")))
-              (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id (PkgSubSt-with-waiter sub w)))))))))
+              (let* ((sub2 (PkgSubSt-with-waiters sub (q-push (PkgSubSt-waiters sub) w)))
+                     (rt1 (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id sub2))))
+                (scope-add-pkg-sub-waiter rt1 scope-id sub-id))))))))
 
   (def start-pkg-unsubscribe ((rt Rt) (scope-id i64) (sub-id i64) (ks (list Cont))) -> Rt
-    (let* ((sub (map-get (Rt-pkg-subs rt) sub-id))
-           (rt1 (Rt-with-pkg-subs rt (map-del (Rt-pkg-subs rt) sub-id)))
-           (rt2 (if (null sub) rt1 (scope-del-pkg-sub rt1 (PkgSubSt-owner-scope sub) sub-id)))
-           (sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_PACKAGE_UNSUBSCRIBE))) (f64 sub-id)))
-           (rt3 (push-simple-work rt2 (strbuf-to-str sb))))
-      (resume-ok rt3 (make-Waiter scope-id ks) nil)))
+    (let ((sub (map-get (Rt-pkg-subs rt) sub-id))
+          (w (make-Waiter scope-id ks)))
+      (if (null sub)
+        (resume-ok rt w nil)
+        (let* ((ws (PkgSubSt-waiters sub))
+               (rt1 (Rt-with-pkg-subs rt (map-del (Rt-pkg-subs rt) sub-id)))
+               (rt2 (scope-del-pkg-sub rt1 (PkgSubSt-owner-scope sub) sub-id))
+               (rt3 (del-pkg-sub-waiter-scopes rt2 sub-id (q-to-list ws)))
+               (rt4 (wq-resume-all-ok rt3 ws (make-PkgEvent (PKG_EVENT_END) (PvUnit) nil "" "")))
+               (sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_PACKAGE_UNSUBSCRIBE))) (f64 sub-id)))
+               (rt5 (push-simple-work rt4 (strbuf-to-str sb))))
+          (resume-ok rt5 w nil)))))
 
   (def handle-pkg-result ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !ffi
     (let* ((rr (pv-r-num buf pos))
@@ -567,26 +614,27 @@
         (let* ((vstrs (read-view-list rt (car rvp) nil))
                (ev (make-PkgEvent ev-kind (car rv) vstrs (car rc) (car rm)))
                (is-term (not (= ev-kind (PKG_EVENT_ITEM))))
-               (w (PkgSubSt-waiter sub)))
-          (if (null w)
+               (pop-w (wq-pop-live rt (PkgSubSt-waiters sub)))
+               (w (car pop-w))
+               (rest-ws (cdr pop-w)))
+          (if (not (null w))
+            (let ((rt0 (scope-del-pkg-sub-waiter rt (Waiter-scope-id w) sub-id)))
+              (if is-term
+                (let* ((rt1 (scope-del-pkg-sub (Rt-with-pkg-subs rt0 (map-del (Rt-pkg-subs rt0) sub-id))
+                                               (PkgSubSt-owner-scope sub) sub-id))
+                       (rt2 (del-pkg-sub-waiter-scopes rt1 sub-id (q-to-list rest-ws)))
+                       (rt3 (resume-ok rt2 w ev))
+                       (rt4 (wq-resume-all-ok rt3 rest-ws ev)))
+                  (cons rt4 (cdr rm)))
+                (let ((rt1 (Rt-with-pkg-subs rt0 (map-put (Rt-pkg-subs rt0) sub-id (PkgSubSt-with-waiters sub rest-ws)))))
+                  (cons (resume-ok rt1 w ev) (cdr rm)))))
             (let* ((sub2 (PkgSubSt-with-ended
-                           (PkgSubSt-with-queue sub (q-push (PkgSubSt-queue sub) ev))
-                           is-term))
+                           (PkgSubSt-with-waiters
+                             (PkgSubSt-with-queue sub (q-push (PkgSubSt-queue sub) ev))
+                             (q-empty))
+                           (or (PkgSubSt-ended sub) is-term)))
                    (rt1 (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id sub2))))
-              (cons rt1 (cdr rm)))
-            (if (scope-alive? rt (Waiter-scope-id w))
-              (let ((rt1 (if is-term
-                           (scope-del-pkg-sub (Rt-with-pkg-subs rt (map-del (Rt-pkg-subs rt) sub-id))
-                                              (PkgSubSt-owner-scope sub) sub-id)
-                           (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id (PkgSubSt-with-waiter sub nil))))))
-                (cons (resume-ok rt1 w ev) (cdr rm)))
-              (let* ((sub2 (PkgSubSt-with-ended
-                             (PkgSubSt-with-waiter
-                               (PkgSubSt-with-queue sub (q-push (PkgSubSt-queue sub) ev))
-                               nil)
-                             is-term))
-                     (rt1 (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id sub2))))
-                (cons rt1 (cdr rm)))))))))
+              (cons rt1 (cdr rm))))))))
 
   ;; --- Platform Main-Thread Handles (EXACT_PLATFORM_MAIN / RESULT) ---
   (def rt-read-platform-handles ((hptr int)) -> PlatformHandles !ffi
@@ -611,17 +659,17 @@
     (let ((w (make-Waiter scope-id ks)))
       (if (plat-is-wasm)
         (resume-ok rt w
-          (Err (make-AppError "E_UNSUPPORTED"
+          (Err (app-error "E_UNSUPPORTED"
                  "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead.")))
         (let ((ctx (plat-main-ctx-new idx arg)))
           (if (= ctx 0)
-            (resume-ok rt w (Err (make-AppError "E_OOM" "failed to allocate platform main-thread context")))
+            (resume-ok rt w (Err (app-error "E_OOM" "failed to allocate platform main-thread context")))
             (let ((cl-bytes (plat-main-closure-bytes ctx)))
               (if (= (len cl-bytes) 0)
                 (progn
                   (plat-main-ctx-release ctx)
                   (plat-main-ctx-release ctx)
-                  (resume-ok rt w (Err (make-AppError "E_OOM" "failed to build platform main-thread closure"))))
+                  (resume-ok rt w (Err (app-error "E_OOM" "failed to build platform main-thread closure"))))
                 (let* ((call-id (rt-scope-call-id rt scope-id))
                        (src (call-source-name rt call-id))
                        (pr (alloc-id rt))
@@ -641,7 +689,7 @@
            (idx (lookup handler)))
       (if (< idx 0)
         (resume-ok rt (make-Waiter scope-id ks)
-          (Err (make-AppError "E_INVALID_ARG" (cat "undeclared exact-main handler: " handler))))
+          (Err (app-error "E_INVALID_ARG" (cat "undeclared exact-main handler: " handler))))
         (start-platform-main-idx rt scope-id idx arg nil ks))))
 
   (def start-platform-main-info ((rt Rt) (scope-id i64) (ks (list Cont))) -> Rt !ffi
@@ -662,10 +710,10 @@
                (rt1 (Rt-with-main-waiters rt (map-del (Rt-main-waiters rt) req-id)))
                (rt2 (scope-del-main-req rt1 (Waiter-scope-id w) req-id))
                (val (if (not (car rok))
-                      (Err (make-AppError (car rc) (car rm)))
+                      (Err (app-error (car rc) (car rm)))
                       (let ((hrc (plat-main-ctx-rc ctx)))
                         (if (not (= hrc 0))
-                          (Err (make-AppError "E_PANIC" "platform main-thread handler trapped"))
+                          (Err (app-error "E_PANIC" "platform main-thread handler trapped"))
                           (if is-info
                             (Ok (plat-main-ctx-kind ctx))
                             (Ok (plat-main-ctx-res-str ctx))))))))

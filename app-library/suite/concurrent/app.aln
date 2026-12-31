@@ -11,7 +11,7 @@
   (if (equal kind "bad")
     (task-fail "E_REFUSED" "bad call")
     (task-do
-      (rep <- (http-send-ok (http-get "https://api.example.test/slow")))
+      (rep <- (http-send (http-get "https://api.example.test/slow")))
       (task-ok (HttpReply-body rep)))))
 
 (def- build-fan-tasks ((i i64) (total i64) (acc (list Task))) -> (list Task)
@@ -20,7 +20,7 @@
     (let* ((group (if (< i 17) 0 (if (< i 34) 1 2)))
            (url (cat "https://api.example.test/fan/" (number-to-string group) "/" (number-to-string i)))
            (t (task-do
-                (rep <- (http-send-ok (http-get url)))
+                (rep <- (http-send (http-get url)))
                 (task-ok (HttpReply-body rep)))))
       (build-fan-tasks (+ i 1) total (cons t acc)))))
 
@@ -52,11 +52,11 @@
 (def start-bg () -> Task
   (task-do
     (task-spawn
-      (task-do
-        (rep <- (http-send (http-json-str (http-post "https://api.example.test/bg") "\"audit\"")))
-        (if (HttpReply-ok rep)
-          (state-set (HttpReply-body rep))
-          (task-ok nil))))
+      (task-catch
+        (task-do
+          (rep <- (http-send (http-json-str (http-post "https://api.example.test/bg") "\"audit\"")))
+          (state-set (HttpReply-body rep)))
+        (lambda (_) (task-ok nil))))
     (task-ok "started")))
 
 (def bg-state ((_n f64)) -> Task

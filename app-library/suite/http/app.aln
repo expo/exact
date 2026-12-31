@@ -4,16 +4,16 @@
 
 (def load-profile () -> Task
   (task-do
-    (rep <- (http-send-ok (http-get "https://api.example.test/profile")))
+    (rep <- (http-send (http-get "https://api.example.test/profile")))
     (task-ok (HttpReply-body rep))))
 
 (def save-item ((kind str)) -> Task
   (if (equal kind "denied")
     (task-do
-      (rep <- (http-send-ok (http-get "https://denied.example.test/nope")))
+      (rep <- (http-send (http-get "https://denied.example.test/nope")))
       (task-ok (HttpReply-body rep)))
     (task-do
-      (rep <- (http-send-ok
+      (rep <- (http-send
                 (http-json-str
                   (http-header (http-post "https://api.example.test/items") "X-Client" "suite")
                   "\"tea\"")))

@@ -8,12 +8,12 @@
   (import exact_abi)
   (import exact_pv :only (pv-w-num pv-w-str pv-w-list pv-list-rev))
   (import exact_slab :only (Table-kind Table-slab-h Table-exact-h Table-ptr Table-len))
-  (import exact_app :only (make-AppError
+  (import exact_app :only (AppError AppError-code AppError-message
                            Task TaskOk TaskFail TaskBind TaskCatch TaskJoinAll TaskRace
                            TaskSpawn TaskOnDrop TaskGetState TaskSetState TaskAfterFailure
                            TaskReopen TaskKeepTable TaskReleaseTable
-                           TaskHttpSend TaskHttpOpen TaskHttpReadChunk TaskHttpSendBodyChunk
-                           TaskHttpCancel TaskHttpSaveFile
+                           TaskHttpOpen TaskHttpReadChunk TaskHttpCancel TaskHttpSaveFile
+                           TaskHttpBodyChannel TaskHttpUploadSend TaskHttpUploadClose
                            TaskTransfer TaskTransferWait TaskTransferSubscribe
                            TaskTransferSubNext TaskTransferUnsubscribe
                            TaskWsConnect TaskWsSend TaskWsRecv TaskWsClose
@@ -41,8 +41,9 @@
                           alloc-id push-work push-simple-work enqueue-item
                           scope-alive? rt-scope-call-id scope-new scope-finish scope-cancel
                           free-slab-list))
-  (import exact_net :only (start-http-send start-http-open start-http-read-chunk
-                           send-http-body-chunk start-http-cancel start-http-save-file
+  (import exact_net :only (start-http-open start-http-read-chunk
+                           start-http-cancel start-http-save-file
+                           start-http-body-channel start-http-upload-send start-http-upload-close
                            start-transfer-op start-transfer-wait start-transfer-subscribe
                            start-transfer-sub-next start-transfer-unsubscribe
                            start-ws-connect start-ws-send start-ws-recv start-ws-close))
@@ -182,7 +183,7 @@
              (enqueue-item rt (RunSeq tasks))))))))
 
   ;; --- One step on `RunErr` ---
-  (def- step-err ((rt Rt) (scope-id i64) (code str) (msg str) (ks (list Cont))) -> Rt (!ffi !dyn)
+  (def- step-err ((rt Rt) (scope-id i64) (err AppError) (ks (list Cont))) -> Rt (!ffi !dyn)
     (if (or (null ks) (not (scope-alive? rt scope-id)))
       rt
       (let ((k (car ks))
@@ -190,14 +191,14 @@
         (match k
           ((KDone) rt)
           ((KCall call-id call-scope)
-           (finish-call-fail rt call-id call-scope code msg))
+           (finish-call-fail rt call-id call-scope (AppError-code err) (AppError-message err)))
           ((KBind _)
-           (enqueue-item rt (RunErr scope-id code msg rest)))
+           (enqueue-item rt (RunErr scope-id err rest)))
           ((KCatch f)
-           (enqueue-item rt (RunTask scope-id (f (make-AppError code msg)) rest)))
+           (enqueue-item rt (RunTask scope-id (f err) rest)))
           ((KScopeFinish child-sc parent-sc)
            (let ((rt1 (scope-finish rt child-sc parent-sc)))
-             (enqueue-item rt1 (RunErr parent-sc code msg rest))))
+             (enqueue-item rt1 (RunErr parent-sc err rest))))
           ((KJoinBranch jid _ branch-sc join-sc)
            (let ((js (map-get (Rt-joins rt) jid)))
              (if (or (null js) (not (scope-alive? rt join-sc)))
@@ -205,7 +206,7 @@
                (let* ((p-sc (JoinState-parent-scope js))
                       (rt1 (Rt-with-joins rt (map-del (Rt-joins rt) jid)))
                       (rt2 (scope-finish rt1 branch-sc join-sc))
-                      (rt3 (enqueue-item rt2 (RunErr p-sc code msg (JoinState-ks js)))))
+                      (rt3 (enqueue-item rt2 (RunErr p-sc err (JoinState-ks js)))))
                  (scope-cancel rt3 join-sc)))))
           ((KRaceBranch rid branch-sc race-sc)
            (let ((rs (map-get (Rt-races rt) rid)))
@@ -214,7 +215,7 @@
                (let* ((p-sc (RaceState-parent-scope rs))
                       (rt1 (Rt-with-races rt (map-del (Rt-races rt) rid)))
                       (rt2 (scope-finish rt1 branch-sc p-sc))
-                      (rt3 (enqueue-item rt2 (RunErr p-sc code msg (RaceState-ks rs)))))
+                      (rt3 (enqueue-item rt2 (RunErr p-sc err (RaceState-ks rs)))))
                  (scope-cancel rt3 race-sc)))))
           ((KSeq tasks)
            (if (null tasks)
@@ -228,8 +229,8 @@
       (match task
         ((TaskOk v)
          (enqueue-item rt (RunOk scope-id v ks)))
-        ((TaskFail c m)
-         (enqueue-item rt (RunErr scope-id c m ks)))
+        ((TaskFail err)
+         (enqueue-item rt (RunErr scope-id err ks)))
         ((TaskBind inner k)
          (enqueue-item rt (RunTask scope-id inner (cons (KBind k) ks))))
         ((TaskCatch inner k)
@@ -285,18 +286,20 @@
          (keep-table-step rt scope-id tbl ks))
         ((TaskReleaseTable tbl)
          (release-table-step rt scope-id tbl ks))
-        ((TaskHttpSend req)
-         (start-http-send rt scope-id req ks))
-        ((TaskHttpOpen req on-want)
-         (start-http-open rt scope-id req on-want ks))
+        ((TaskHttpOpen req)
+         (start-http-open rt scope-id req ks))
         ((TaskHttpReadChunk req-id)
          (start-http-read-chunk rt scope-id req-id ks))
-        ((TaskHttpSendBodyChunk req-id data has-data eof)
-         (send-http-body-chunk rt scope-id req-id data has-data eof ks))
         ((TaskHttpCancel req-id)
          (start-http-cancel rt scope-id req-id ks))
         ((TaskHttpSaveFile req dest)
          (start-http-save-file rt scope-id req dest ks))
+        ((TaskHttpBodyChannel has-len length)
+         (start-http-body-channel rt scope-id has-len length ks))
+        ((TaskHttpUploadSend uid data)
+         (start-http-upload-send rt scope-id uid data ks))
+        ((TaskHttpUploadClose uid)
+         (start-http-upload-close rt scope-id uid ks))
         ((TaskTransfer action tid extra)
          (start-transfer-op rt scope-id action tid extra ks))
         ((TaskTransferWait tid)
@@ -375,8 +378,8 @@
        (step-task-one rt scope-id task ks))
       ((RunOk scope-id val ks)
        (step-ok rt scope-id val ks))
-      ((RunErr scope-id code msg ks)
-       (step-err rt scope-id code msg ks))
+      ((RunErr scope-id err ks)
+       (step-err rt scope-id err ks))
       ((RunJoinLaunch join-sc jid idx tasks)
        (if (or (null tasks) (not (scope-alive? rt join-sc)) (null (map-get (Rt-joins rt) jid)))
          rt

@@ -254,14 +254,10 @@ fn b2_scopes_cancel_race_loser_join_all_siblings_and_dropped_calls() {
 
 (def open-sock () -> Task
   (task-do
-    (r <- (ws-connect "wss://chat.example.test/s" nil nil))
-    (match r
-      ((Ok sock)
-       (task-do
-         (st <- (state-get))
-         (state-set (cons (car st) sock))
-         (task-ok "opened")))
-      ((Err e) (task-fail "E_WS" (WsError-message e))))))
+    (sock <- (ws-connect "wss://chat.example.test/s" nil nil))
+    (st <- (state-get))
+    (state-set (cons (car st) sock))
+    (task-ok "opened")))
 
 (def recv-sock () -> Task
   (task-do
@@ -493,15 +489,19 @@ int main(void) {{
     if (run_call(lib, inst, cid++, "raceTest", "http", &s) != 0) return 10;
     if (!s.got_answer || strcmp(s.str_ans, "won") != 0) return 11;
     if (!has_work(&s, EXACT_HTTP_CANCEL)) {{ puts("race http missing HTTP_CANCEL"); return 12; }}
-    double http_req = find_work_arg(&s, EXACT_SEND, 2);
-    // Deliver late reply -> must NOT trigger LEAK_HTTP.
+    double http_req = find_work_arg(&s, EXACT_HTTP_OPEN, 2);
+    // Deliver late head + chunk -> must NOT trigger LEAK_HTTP.
     {{
         const uint8_t body[] = "late";
         exact_view v = {{ 99u, {{ body, 4u }} }};
         exact_buf ev; exact_buf_init(&ev);
-        exact_val_w_list(&ev, 1u); exact_val_w_list(&ev, 5u);
-        exact_val_w_f64(&ev, (double)EXACT_REPLY); exact_val_w_f64(&ev, http_req);
-        exact_val_w_f64(&ev, 200.0); exact_val_w_list(&ev, 0u); exact_val_w_f64(&ev, 0.0);
+        exact_val_w_list(&ev, 2u);
+        exact_val_w_list(&ev, 4u);
+        exact_val_w_f64(&ev, (double)EXACT_HTTP_HEAD); exact_val_w_f64(&ev, http_req);
+        exact_val_w_f64(&ev, 200.0); exact_val_w_list(&ev, 0u);
+        exact_val_w_list(&ev, 4u);
+        exact_val_w_f64(&ev, (double)EXACT_HTTP_CHUNK); exact_val_w_f64(&ev, http_req);
+        exact_val_w_some(&ev); exact_val_w_f64(&ev, 0.0); exact_val_w_bool(&ev, true);
         exact_batch b = {{ {{ ev.data, ev.len }}, &v, 1u }};
         exact_batch w = {{ {{ NULL, 0u }}, NULL, 0u }};
         lib->turn(inst, &b, &w); lib->release(inst); exact_buf_free(&ev);
@@ -696,15 +696,11 @@ fn b3_session_memory_level_for_10k_reconnects_drops_and_life_events() {
 
 (def reconnect () -> Task
   (task-do
-    (r <- (ws-connect "wss://chat.example.test/live" nil nil))
-    (match r
-      ((Err e) (task-fail "E_WS" (WsError-message e)))
-      ((Ok sock)
-       (task-do
-         (m <- (ws-recv sock))
-         (match m
-           ((Ok _) (task-ok "msg"))
-           ((Err _) (task-ok "closed"))))))))
+    (sock <- (ws-connect "wss://chat.example.test/live" nil nil))
+    (m <- (ws-recv sock))
+    (match m
+      ((Ok _) (task-ok "msg"))
+      ((Err _) (task-ok "closed")))))
 
 (def wait-forever () -> Task
   (task-do

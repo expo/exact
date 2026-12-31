@@ -14,18 +14,16 @@
   (cond
     ((equal op "stream")
      (task-do
-       (state-set 0)
-       (stream <- (http-open-stream
-                    (http-body-stream (http-post "https://api.example.test/stream-up"))
-                    (lambda (rid _max)
-                      (task-do
-                        (step <- (state-get))
-                        (if (= step 0)
-                          (task-do (state-set 1) (http-send-chunk rid "{\"part\":\"A-" nil))
-                          (if (= step 1)
-                            (task-do (state-set 2) (http-send-chunk rid "B\"}" t))
-                            (task-ok nil)))))))
-       (read-all-stream stream (strbuf-new 64))))
+       (ch <- (http-body-channel))
+       (res <- (task-join
+                 (task-do
+                   (http-upload-send ch "{\"part\":\"A-")
+                   (http-upload-send ch "B\"}")
+                   (http-upload-close ch))
+                 (task-do
+                   (stream <- (http-open (http-body-stream (http-post "https://api.example.test/stream-up") ch)))
+                   (read-all-stream stream (strbuf-new 64)))))
+       (task-ok (cdr res))))
     ((equal op "file")
      (task-do
        (w <- (file-private-write "up.txt" "{\"v\":123456}"))

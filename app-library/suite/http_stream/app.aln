@@ -38,6 +38,6 @@
            (drain-rest stream (strbuf-new 64))))))
     ((equal op "whole")
      (task-do
-       (rep <- (http-send-ok (http-get "https://api.example.test/stream")))
+       (rep <- (http-send (http-get "https://api.example.test/stream")))
        (task-ok (cat (number-to-string (HttpReply-status rep)) ":" (HttpReply-body rep)))))
     (t (task-fail "E_BAD_OP" op))))

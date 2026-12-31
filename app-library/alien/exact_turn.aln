@@ -32,10 +32,9 @@
                           make-init-rt rt-load rt-save finish-call-fail-direct
                           enqueue-item scope-new scope-cancel
                           r-int-list-loop free-buf-list free-slab-list))
-  (import exact_net :only (handle-http-reply handle-http-reply-failed
-                           handle-http-head handle-http-chunk handle-http-body-want
+  (import exact_net :only (handle-http-head handle-http-chunk handle-http-body-want
                            handle-http-failed handle-http-file-done handle-http-progress
-                           handle-transfer-event
+                           handle-transfer-result handle-transfer-event
                            handle-ws-opened handle-ws-message handle-ws-sent
                            handle-ws-closed handle-ws-failed))
   (import exact_svc :as svc)
@@ -129,14 +128,6 @@
                   (rt2 (scope-cancel rt1 (CallInfo-scope-id ci))))
              (cons (drain-runq rt2) (cdr rc))))))
 
-      ((and (= kind (EVENT_REPLY)) (= fields 5))
-       (let ((r (handle-http-reply rt buf pos)))
-         (cons (drain-runq (car r)) (cdr r))))
-
-      ((and (= kind (EVENT_REPLY_FAILED)) (= fields 3))
-       (let ((r (handle-http-reply-failed rt buf pos)))
-         (cons (drain-runq (car r)) (cdr r))))
-
       ((and (= kind (EVENT_KEPT)) (= fields 3))
        (let ((r (handle-kept rt buf pos)))
          (cons (drain-runq (car r)) (cdr r))))
@@ -164,8 +155,12 @@
        (let ((r (handle-file-changed rt buf pos)))
          (cons (drain-runq (car r)) (cdr r))))
 
-      ((and (or (= kind (EVENT_BG_RESULT)) (= kind (EVENT_TRANSFER_RESULT))) (= fields 6))
+      ((and (= kind (EVENT_BG_RESULT)) (= fields 6))
        (let ((r (handle-svc-val-result rt buf pos)))
+         (cons (drain-runq (car r)) (cdr r))))
+
+      ((and (= kind (EVENT_TRANSFER_RESULT)) (= fields 6))
+       (let ((r (handle-transfer-result rt buf pos)))
          (cons (drain-runq (car r)) (cdr r))))
 
       ((and (= kind (EVENT_HTTP_HEAD)) (= fields 4))

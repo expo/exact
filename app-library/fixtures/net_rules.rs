@@ -22,6 +22,13 @@ macro_rules! net_rules {
             net_rules::$rule(net_rules::Host::start($library()));
         })*
     };
+    (optional $library:path: $($rule:ident)*) => {
+        $(#[test]
+        fn $rule() {
+            let Some(library) = $library() else { return; };
+            net_rules::$rule(net_rules::Host::start(library));
+        })*
+    };
 }
 pub(crate) use net_rules;
 

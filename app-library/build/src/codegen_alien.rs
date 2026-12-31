@@ -532,14 +532,14 @@ fn emit_record(
         "  (def {n}-from-json ((__s str)) -> (Result {n} AppError)\n\
          \x20   (let ((__p (json-parse __s)))\n\
          \x20     (if (eq (car __p) 'err)\n\
-         \x20       (Err (make-AppError \"E_JSON\" (cdr __p)))\n\
+         \x20       (Err (app-error \"E_JSON\" (cdr __p)))\n\
          \x20       (let ((__d (json-r-{n} (cdr __p) \"\")))\n\
          \x20         (if (eq (car __d) 'err)\n\
-         \x20           (Err (make-AppError \"E_JSON\" (cdr __d)))\n\
+         \x20           (Err (app-error \"E_JSON\" (cdr __d)))\n\
          \x20           (Ok (cdr __d)))))))\n\
          \x20 (def {n}-to-json ((__rec {n})) -> (Result str AppError)\n\
          \x20   (if (not (json-finite-{n}? __rec))\n\
-         \x20     (Err (make-AppError \"E_JSON\" \"non-finite number in {n}\"))\n\
+         \x20     (Err (app-error \"E_JSON\" \"non-finite number in {n}\"))\n\
          \x20     (Ok (strbuf-to-str (json-w-{n} (strbuf-new 64) __rec)))))\n\
          \x20 (def- {n}-list-jdec ((__xs (list JVal)) (__i i64) (__acc (list {n}))) -> any\n\
          \x20   (if (null __xs)\n\
@@ -551,14 +551,14 @@ fn emit_record(
          \x20 (def {n}-list-from-json ((__s str)) -> (Result (list {n}) AppError)\n\
          \x20   (let ((__p (json-parse __s)))\n\
          \x20     (if (eq (car __p) 'err)\n\
-         \x20       (Err (make-AppError \"E_JSON\" (cdr __p)))\n\
+         \x20       (Err (app-error \"E_JSON\" (cdr __p)))\n\
          \x20       (match (cdr __p)\n\
          \x20         ((JArr __items)\n\
          \x20          (let ((__d ({n}-list-jdec __items 0 nil)))\n\
          \x20            (if (eq (car __d) 'err)\n\
-         \x20              (Err (make-AppError \"E_JSON\" (cdr __d)))\n\
+         \x20              (Err (app-error \"E_JSON\" (cdr __d)))\n\
          \x20              (Ok (cdr __d)))))\n\
-         \x20         (_ (Err (make-AppError \"E_JSON\" \"expected JSON array of {n}\")))))))\n\
+         \x20         (_ (Err (app-error \"E_JSON\" \"expected JSON array of {n}\")))))))\n\
          \x20 (def- {n}-list-fin? ((__xs (list {n}))) -> bool\n\
          \x20   (if (null __xs) t (if (json-finite-{n}? (car __xs)) ({n}-list-fin? (cdr __xs)) nil)))\n\
          \x20 (def- {n}-list-jw ((__sb strbuf) (__xs (list {n})) (__first bool)) -> strbuf\n\
@@ -568,7 +568,7 @@ fn emit_record(
          \x20       ({n}-list-jw (json-w-{n} __sb1 (car __xs)) (cdr __xs) nil))))\n\
          \x20 (def {n}-list-to-json ((__xs (list {n}))) -> (Result str AppError)\n\
          \x20   (if (not ({n}-list-fin? __xs))\n\
-         \x20     (Err (make-AppError \"E_JSON\" \"non-finite number in {n} list\"))\n\
+         \x20     (Err (app-error \"E_JSON\" \"non-finite number in {n} list\"))\n\
          \x20     (Ok (strbuf-to-str ({n}-list-jw (strbuf-push-byte! (strbuf-new 64) 91) __xs t)))))\n"
     );
 }
@@ -846,14 +846,14 @@ fn emit_tagged_enum(
          \x20 (def {n}-from-json ((__s str)) -> (Result {n} AppError)\n\
          \x20   (let ((__p (json-parse __s)))\n\
          \x20     (if (eq (car __p) 'err)\n\
-         \x20       (Err (make-AppError \"E_JSON\" (cdr __p)))\n\
+         \x20       (Err (app-error \"E_JSON\" (cdr __p)))\n\
          \x20       (let ((__d (json-r-{n} (cdr __p) \"\")))\n\
          \x20         (if (eq (car __d) 'err)\n\
-         \x20           (Err (make-AppError \"E_JSON\" (cdr __d)))\n\
+         \x20           (Err (app-error \"E_JSON\" (cdr __d)))\n\
          \x20           (Ok (cdr __d)))))))\n\
          \x20 (def {n}-to-json ((__v {n})) -> (Result str AppError)\n\
          \x20   (if (not (json-finite-{n}? __v))\n\
-         \x20     (Err (make-AppError \"E_JSON\" \"non-finite number in {n}\"))\n\
+         \x20     (Err (app-error \"E_JSON\" \"non-finite number in {n}\"))\n\
          \x20     (Ok (strbuf-to-str (json-w-{n} (strbuf-new 64) __v)))))\n"
     );
 }

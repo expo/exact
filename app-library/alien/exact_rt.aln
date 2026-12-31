@@ -1,5 +1,5 @@
-;; Runtime state, structured-concurrency scopes, ready queue, and wire helpers for Exact Alien
-;; (LLP 1279 D1, D4, D6; LLP 1279.000 D3).
+;; Runtime state, structured-concurrency scopes, unified waiter queues, and wire helpers for
+;; Exact Alien (LLP 1279 D1, D4, D6; LLP 1279.000 D3).
 ;;
 ;; Per-opening state lives inside one GC-rooted `ffi-handle` (zero mutable globals, P12).
 ;; Every call, `task-join-all` branch, `task-race` branch, and `task-on-drop` runs inside a
@@ -15,24 +15,31 @@
     Waiter make-Waiter Waiter-scope-id Waiter-ks
     RunItem RunTask RunOk RunErr RunJoinLaunch RunRaceSecond RunSeq
     Scope make-Scope Scope-id Scope-parent Scope-call-id Scope-drop-cb
-    Scope-children Scope-http-reqs Scope-streams Scope-stream-readers
+    Scope-children Scope-streams Scope-stream-readers
+    Scope-uploads Scope-upload-waiters
     Scope-timers Scope-svc-reqs Scope-ws-owned Scope-ws-recvers
-    Scope-ws-senders Scope-ws-closers Scope-life-waiters Scope-life-subs
-    Scope-transfer-waiters Scope-transfer-subs Scope-watches Scope-watch-waiters
-    Scope-keep-waiters Scope-pkg-subs Scope-main-reqs
+    Scope-ws-senders Scope-ws-closers Scope-life-waiters Scope-life-subs Scope-life-sub-waiters
+    Scope-transfer-waiters Scope-transfer-subs Scope-transfer-sub-waiters
+    Scope-watches Scope-watch-waiters
+    Scope-keep-waiters Scope-pkg-subs Scope-pkg-sub-waiters Scope-main-reqs
     CallInfo make-CallInfo CallInfo-id CallInfo-source CallInfo-scope-id
     CallInfo-encode-fn CallInfo-is-table CallInfo-temp-slabs CallInfo-with-temp-slabs
+    UploadWaiter make-UploadWaiter UploadWaiter-waiter UploadWaiter-data
+    UploadSt make-UploadSt UploadSt-id UploadSt-owner-scope UploadSt-req-id
+    UploadSt-want-bytes UploadSt-waiters UploadSt-closed UploadSt-eof-sent UploadSt-failed
+    UploadSt-with-owner-scope UploadSt-with-req-id UploadSt-with-want-bytes
+    UploadSt-with-waiters UploadSt-with-closed UploadSt-with-eof-sent UploadSt-with-failed
     StreamSt make-StreamSt StreamSt-req-id StreamSt-owner-scope StreamSt-call-id
-    StreamSt-on-want StreamSt-on-progress StreamSt-head-w StreamSt-chunk-w
-    StreamSt-file-w StreamSt-queued-chunks StreamSt-failed
-    StreamSt-with-owner-scope StreamSt-with-head-w StreamSt-with-chunk-w
-    StreamSt-with-queued-chunks StreamSt-with-failed
+    StreamSt-upload-id StreamSt-on-progress StreamSt-head-w StreamSt-chunk-ws
+    StreamSt-file-w StreamSt-queued-chunks StreamSt-read-in-flight StreamSt-done StreamSt-failed
+    StreamSt-with-owner-scope StreamSt-with-head-w StreamSt-with-chunk-ws
+    StreamSt-with-queued-chunks StreamSt-with-read-in-flight StreamSt-with-done StreamSt-with-failed
     WsSt make-WsSt WsSt-sid WsSt-owner-scope WsSt-call-id WsSt-open-w
-    WsSt-recv-w WsSt-close-w WsSt-send-ws WsSt-next-seq WsSt-queued-msgs
-    WsSt-closed WsSt-in-flight-credits WsSt-fast-streak WsSt-last-msg-turn
+    WsSt-recv-ws WsSt-close-ws WsSt-send-ws WsSt-next-seq WsSt-queued-msgs
+    WsSt-closed WsSt-failed WsSt-in-flight-credits WsSt-fast-streak WsSt-last-msg-turn
     WsSt-last-pop-turn
-    WsSt-with-owner-scope WsSt-with-open-w WsSt-with-recv-w WsSt-with-close-w
-    WsSt-with-send-ws WsSt-with-next-seq WsSt-with-queued-msgs WsSt-with-closed
+    WsSt-with-owner-scope WsSt-with-open-w WsSt-with-recv-ws WsSt-with-close-ws
+    WsSt-with-send-ws WsSt-with-next-seq WsSt-with-queued-msgs WsSt-with-closed WsSt-with-failed
     WsSt-with-in-flight-credits WsSt-with-fast-streak WsSt-with-last-msg-turn
     WsSt-with-last-pop-turn
     JoinState make-JoinState JoinState-parent-scope JoinState-join-scope
@@ -40,14 +47,14 @@
     JoinState-with-rem JoinState-with-results
     RaceState make-RaceState RaceState-parent-scope RaceState-race-scope RaceState-ks
     TransferWaiter make-TransferWaiter TransferWaiter-tid TransferWaiter-waiter
-    SubSt make-SubSt SubSt-id SubSt-owner-scope SubSt-waiter SubSt-queue
-    SubSt-with-owner-scope SubSt-with-waiter SubSt-with-queue
-    WatchSt make-WatchSt WatchSt-id WatchSt-owner-scope WatchSt-waiter WatchSt-queue
-    WatchSt-with-owner-scope WatchSt-with-waiter WatchSt-with-queue
+    SubSt make-SubSt SubSt-id SubSt-owner-scope SubSt-waiters SubSt-queue
+    SubSt-with-owner-scope SubSt-with-waiters SubSt-with-queue
+    WatchSt make-WatchSt WatchSt-id WatchSt-owner-scope WatchSt-waiters WatchSt-queue
+    WatchSt-with-owner-scope WatchSt-with-waiters WatchSt-with-queue
     KeepWaiter make-KeepWaiter KeepWaiter-waiter KeepWaiter-tbl
-    PkgSubSt make-PkgSubSt PkgSubSt-id PkgSubSt-owner-scope PkgSubSt-waiter
+    PkgSubSt make-PkgSubSt PkgSubSt-id PkgSubSt-owner-scope PkgSubSt-waiters
     PkgSubSt-queue PkgSubSt-ended
-    PkgSubSt-with-owner-scope PkgSubSt-with-waiter PkgSubSt-with-queue PkgSubSt-with-ended
+    PkgSubSt-with-owner-scope PkgSubSt-with-waiters PkgSubSt-with-queue PkgSubSt-with-ended
     MainWaiter make-MainWaiter MainWaiter-waiter MainWaiter-ctx MainWaiter-is-info
     ScreenStreamSt make-ScreenStreamSt ScreenStreamSt-call-id ScreenStreamSt-kind
     ScreenStreamSt-credits ScreenStreamSt-keep-open ScreenStreamSt-ended ScreenStreamSt-pending
@@ -55,14 +62,14 @@
     ScreenStreamSt-with-ended ScreenStreamSt-with-pending
     Rt make-Rt Rt-after-failure Rt-user-app
     Rt-dispatch-fn Rt-main-lookup-fn Rt-turn-seq Rt-next-id Rt-clock Rt-life-state
-    Rt-scopes Rt-calls Rt-joins Rt-races Rt-http-waiters Rt-http-progress
-    Rt-streams Rt-timers Rt-svc-waiters Rt-ws-map Rt-life-waiters Rt-life-subs
+    Rt-scopes Rt-calls Rt-joins Rt-races Rt-streams Rt-uploads
+    Rt-timers Rt-svc-waiters Rt-ws-map Rt-life-waiters Rt-life-subs
     Rt-transfer-waiters Rt-transfer-subs Rt-watches Rt-kept-exact Rt-keep-waiters
     Rt-pkg-subs Rt-main-waiters Rt-screen-streams
     Rt-runq Rt-turn-views Rt-work Rt-spilled Rt-work-bufs Rt-work-slabs
     Rt-with-after-failure Rt-with-user-app Rt-with-turn-seq Rt-with-next-id
     Rt-with-clock Rt-with-life-state Rt-with-scopes Rt-with-calls Rt-with-joins
-    Rt-with-races Rt-with-http-waiters Rt-with-http-progress Rt-with-streams
+    Rt-with-races Rt-with-streams Rt-with-uploads
     Rt-with-timers Rt-with-svc-waiters Rt-with-ws-map Rt-with-life-waiters
     Rt-with-life-subs Rt-with-transfer-waiters Rt-with-transfer-subs
     Rt-with-watches Rt-with-kept-exact Rt-with-keep-waiters
@@ -70,19 +77,23 @@
     Rt-with-runq Rt-with-turn-views Rt-with-work Rt-with-spilled Rt-with-work-bufs Rt-with-work-slabs
     make-init-rt rt-load rt-save alloc-id
     call-source-name push-work push-simple-work finish-call-fail-direct
-    enqueue-item resume-ok resume-err
+    enqueue-item resume-ok resume-err resume-err-obj
+    wq-pop-live wq-has-live? wq-drop-scope wq-resume-all-ok wq-resume-all-err
+    upload-fail-all
     scope-alive? rt-scope-call-id scope-new scope-finish scope-cancel
-    scope-add-http scope-del-http scope-add-stream scope-del-stream
-    scope-add-stream-reader scope-del-stream-reader
+    scope-add-stream scope-del-stream scope-add-stream-reader scope-del-stream-reader
+    scope-add-upload scope-del-upload scope-add-upload-waiter scope-del-upload-waiter
     scope-add-timer scope-del-timer scope-add-svc scope-del-svc
     scope-add-ws-owned scope-del-ws-owned scope-add-ws-recver scope-del-ws-recver
     scope-add-ws-sender scope-del-ws-sender scope-add-ws-closer scope-del-ws-closer
     scope-add-life-waiter scope-del-life-waiter scope-add-life-sub scope-del-life-sub
+    scope-add-life-sub-waiter scope-del-life-sub-waiter
     scope-add-transfer-waiter scope-del-transfer-waiter
     scope-add-transfer-sub scope-del-transfer-sub
+    scope-add-transfer-sub-waiter scope-del-transfer-sub-waiter
     scope-add-watch scope-del-watch scope-add-watch-waiter scope-del-watch-waiter
     scope-add-keep-waiter scope-del-keep-waiter
-    scope-add-pkg-sub scope-del-pkg-sub
+    scope-add-pkg-sub scope-del-pkg-sub scope-add-pkg-sub-waiter scope-del-pkg-sub-waiter
     scope-add-main-req scope-del-main-req
     w-headers w-str-list r-headers r-int-list-loop view-bytes-str
     free-buf-list free-slab-list)
@@ -90,9 +101,10 @@
   (import exact_abi)
   (import exact_plat :only (plat-buf-free plat-slab-release plat-read-view-str plat-main-ctx-cancel))
   (import exact_pv :only (pv-w-num pv-w-str pv-w-unit pv-w-none pv-w-list pv-r-num pv-r-str
-                          pv-r-list pv-list-rev FifoQ))
+                          pv-r-list pv-list-rev FifoQ make-FifoQ FifoQ-front FifoQ-back
+                          q-empty q-pop q-to-list))
   (import exact_slab :only (Table))
-  (import exact_app :only (AppError Header make-Header Header-name Header-value
+  (import exact_app :only (AppError app-error net-error Header make-Header Header-name Header-value
                            WsClose Clock make-Clock LifeEvent FileChange TransferEv PkgEvent Task))
 
   (struct InView
@@ -130,7 +142,7 @@
   (data RunItem
     (RunTask (scope-id i64) (task Task) (ks (list Cont)))
     (RunOk (scope-id i64) (val any) (ks (list Cont)))
-    (RunErr (scope-id i64) (code str) (msg str) (ks (list Cont)))
+    (RunErr (scope-id i64) (err AppError) (ks (list Cont)))
     (RunJoinLaunch (join-scope i64) (jid i64) (idx i64) (tasks (list Task)))
     (RunRaceSecond (race-scope i64) (rid i64) (task-b Task))
     (RunSeq (tasks (list Task))))
@@ -141,23 +153,27 @@
     (call-id i64)
     (drop-cb (? Task))
     (children (map i64 bool))
-    (http-reqs (map i64 bool))
     (streams (map i64 bool))
-    (stream-readers (map i64 bool))
+    (stream-readers (map i64 i64))
+    (uploads (map i64 bool))
+    (upload-waiters (map i64 i64))
     (timers (map i64 bool))
     (svc-reqs (map i64 bool))
     (ws-owned (map i64 bool))
-    (ws-recvers (map i64 bool))
+    (ws-recvers (map i64 i64))
     (ws-senders (list any))
-    (ws-closers (map i64 bool))
+    (ws-closers (map i64 i64))
     (life-waiters (map i64 bool))
     (life-subs (map i64 bool))
+    (life-sub-waiters (map i64 i64))
     (transfer-waiters (map i64 bool))
     (transfer-subs (map i64 bool))
+    (transfer-sub-waiters (map i64 i64))
     (watches (map i64 bool))
-    (watch-waiters (map i64 bool))
+    (watch-waiters (map i64 i64))
     (keep-waiters (map i64 int))
     (pkg-subs (map i64 bool))
+    (pkg-sub-waiters (map i64 i64))
     (main-reqs (map i64 bool)))
 
   (struct CallInfo
@@ -168,16 +184,32 @@
     (is-table bool)
     (temp-slabs (list int)))
 
+  (struct UploadWaiter
+    (waiter Waiter)
+    (data str))
+
+  (struct UploadSt
+    (id i64)
+    (owner-scope i64)
+    (req-id i64)
+    (want-bytes i64)
+    (waiters FifoQ)
+    (closed bool)
+    (eof-sent bool)
+    (failed (? AppError)))
+
   (struct StreamSt
     (req-id i64)
     (owner-scope i64)
     (call-id i64)
-    (on-want any)
+    (upload-id i64)
     (on-progress any)
     (head-w (? Waiter))
-    (chunk-w (? Waiter))
+    (chunk-ws FifoQ)
     (file-w (? Waiter))
     (queued-chunks FifoQ)
+    (read-in-flight bool)
+    (done bool)
     (failed (? AppError)))
 
   (struct WsSt
@@ -185,12 +217,13 @@
     (owner-scope i64)
     (call-id i64)
     (open-w (? Waiter))
-    (recv-w (? Waiter))
-    (close-w (? Waiter))
+    (recv-ws FifoQ)
+    (close-ws FifoQ)
     (send-ws (map i64 Waiter))
     (next-seq i64)
     (queued-msgs FifoQ)
     (closed (? WsClose))
+    (failed (? AppError))
     (in-flight-credits i64)
     (fast-streak i64)
     (last-msg-turn i64)
@@ -216,13 +249,13 @@
   (struct SubSt
     (id i64)
     (owner-scope i64)
-    (waiter (? Waiter))
+    (waiters FifoQ)
     (queue FifoQ))
 
   (struct WatchSt
     (id i64)
     (owner-scope i64)
-    (waiter (? Waiter))
+    (waiters FifoQ)
     (queue FifoQ))
 
   (struct KeepWaiter
@@ -232,7 +265,7 @@
   (struct PkgSubSt
     (id i64)
     (owner-scope i64)
-    (waiter (? Waiter))
+    (waiters FifoQ)
     (queue FifoQ)
     (ended bool))
 
@@ -262,9 +295,8 @@
     (calls (map i64 CallInfo))
     (joins (map i64 JoinState))
     (races (map i64 RaceState))
-    (http-waiters (map i64 Waiter))
-    (http-progress (map i64 any))
     (streams (map i64 StreamSt))
+    (uploads (map i64 UploadSt))
     (timers (map i64 Waiter))
     (svc-waiters (map i64 Waiter))
     (ws-map (map i64 WsSt))
@@ -287,11 +319,11 @@
 
   (def- make-empty-scope ((id i64) (parent i64) (call-id i64) (drop-cb (? Task))) -> Scope
     (make-Scope id parent call-id drop-cb
+                (make-map) (make-map) (make-map) (make-map) (make-map)
                 (make-map) (make-map) (make-map) (make-map)
-                (make-map) (make-map) (make-map) (make-map)
-                nil (make-map) (make-map) (make-map)
-                (make-map) (make-map) (make-map) (make-map)
-                (make-map) (make-map) (make-map)))
+                nil (make-map) (make-map) (make-map) (make-map)
+                (make-map) (make-map) (make-map) (make-map) (make-map)
+                (make-map) (make-map) (make-map) (make-map)))
 
   (def make-init-rt ((init-app any) (dispatch-fn fn) (main-lookup-fn fn)) -> Rt
     (let ((clk0 (make-Clock 0.0 0.0 0.0 0.0 (list 0 0 0 0 0 0 0 0)))
@@ -300,7 +332,7 @@
                0 0 clk0 (LIFE_FOREGROUND)
                (map-put (make-map) 0 root-scope)
                (make-map) (make-map) (make-map) (make-map) (make-map)
-               (make-map) (make-map) (make-map) (make-map) (make-map) (make-map)
+               (make-map) (make-map) (make-map) (make-map) (make-map)
                (make-map) (make-map) (make-map) (make-map) (make-map)
                (make-map) (make-map) (make-map)
                nil (make-map) nil nil nil nil)))
@@ -352,11 +384,97 @@
         (enqueue-item rt (RunOk sid val (Waiter-ks w)))
         rt)))
 
-  (def resume-err ((rt Rt) (w Waiter) (code str) (msg str)) -> Rt
+  (def resume-err-obj ((rt Rt) (w Waiter) (err AppError)) -> Rt
     (let ((sid (Waiter-scope-id w)))
       (if (scope-alive? rt sid)
-        (enqueue-item rt (RunErr sid code msg (Waiter-ks w)))
+        (enqueue-item rt (RunErr sid err (Waiter-ks w)))
         rt)))
+
+  (def resume-err ((rt Rt) (w Waiter) (code str) (msg str)) -> Rt
+    (resume-err-obj rt w (app-error code msg)))
+
+  ;; --- Unified FIFO WaiterQueue helpers over `FifoQ` ---
+  (def wq-pop-live ((rt Rt) (q FifoQ)) -> (pair (? Waiter) FifoQ)
+    (let ((pop (q-pop q)))
+      (if (null pop)
+        (cons nil q)
+        (let ((w (car pop))
+              (rest (cdr pop)))
+          (if (scope-alive? rt (Waiter-scope-id w))
+            (cons w rest)
+            (wq-pop-live rt rest))))))
+
+  (def- list-has-live-waiter? ((rt Rt) (xs (list any))) -> bool
+    (if (null xs)
+      nil
+      (if (scope-alive? rt (Waiter-scope-id (car xs)))
+        t
+        (list-has-live-waiter? rt (cdr xs)))))
+
+  (def wq-has-live? ((rt Rt) (q FifoQ)) -> bool
+    (or (list-has-live-waiter? rt (FifoQ-front q))
+        (list-has-live-waiter? rt (FifoQ-back q))))
+
+  (def- filter-waiters-loop ((xs (list any)) (sid i64) (acc (list any)) (cnt i64)) -> (pair (list any) i64)
+    (if (null xs)
+      (cons (pv-list-rev acc) cnt)
+      (let ((w (car xs)))
+        (if (= (Waiter-scope-id w) sid)
+          (filter-waiters-loop (cdr xs) sid acc cnt)
+          (filter-waiters-loop (cdr xs) sid (cons w acc) (+ cnt 1))))))
+
+  (def wq-drop-scope ((q FifoQ) (sid i64)) -> FifoQ
+    (let ((pr (filter-waiters-loop (q-to-list q) sid nil 0)))
+      (make-FifoQ (car pr) nil (cdr pr))))
+
+  (def- filter-upload-waiters-loop ((xs (list any)) (sid i64) (acc (list any)) (cnt i64)) -> (pair (list any) i64)
+    (if (null xs)
+      (cons (pv-list-rev acc) cnt)
+      (let ((uw (car xs)))
+        (if (= (Waiter-scope-id (UploadWaiter-waiter uw)) sid)
+          (filter-upload-waiters-loop (cdr xs) sid acc cnt)
+          (filter-upload-waiters-loop (cdr xs) sid (cons uw acc) (+ cnt 1))))))
+
+  (def- upload-wq-drop-scope ((q FifoQ) (sid i64)) -> FifoQ
+    (let ((pr (filter-upload-waiters-loop (q-to-list q) sid nil 0)))
+      (make-FifoQ (car pr) nil (cdr pr))))
+
+  (def- resume-list-ok ((rt Rt) (ws (list any)) (val any)) -> Rt
+    (if (null ws)
+      rt
+      (resume-list-ok (resume-ok rt (car ws) val) (cdr ws) val)))
+
+  (def wq-resume-all-ok ((rt Rt) (q FifoQ) (val any)) -> Rt
+    (resume-list-ok rt (q-to-list q) val))
+
+  (def- resume-list-err ((rt Rt) (ws (list any)) (err AppError)) -> Rt
+    (if (null ws)
+      rt
+      (resume-list-err (resume-err-obj rt (car ws) err) (cdr ws) err)))
+
+  (def wq-resume-all-err ((rt Rt) (q FifoQ) (err AppError)) -> Rt
+    (resume-list-err rt (q-to-list q) err))
+
+  (def- fail-upload-waiters ((rt Rt) (uid i64) (uws (list any)) (err AppError)) -> Rt
+    (if (null uws)
+      rt
+      (let* ((w (UploadWaiter-waiter (car uws)))
+             (rt1 (scope-del-upload-waiter rt (Waiter-scope-id w) uid)))
+        (fail-upload-waiters (resume-err-obj rt1 w err) uid (cdr uws) err))))
+
+  ;; Marks an upload channel failed (if not already failed/eof) and wakes all waiting senders.
+  (def upload-fail-all ((rt Rt) (uid i64) (err AppError)) -> Rt
+    (if (= uid 0)
+      rt
+      (let ((up (map-get (Rt-uploads rt) uid)))
+        (if (or (null up) (UploadSt-eof-sent up))
+          rt
+          (let* ((prev-fe (UploadSt-failed up))
+                 (eff (if (null prev-fe) err prev-fe))
+                 (uws (q-to-list (UploadSt-waiters up)))
+                 (up2 (UploadSt-with-failed (UploadSt-with-waiters up (q-empty)) eff))
+                 (rt1 (Rt-with-uploads rt (map-put (Rt-uploads rt) uid up2))))
+            (fail-upload-waiters rt1 uid uws eff))))))
 
   ;; --- Scope primitives ---
   (def scope-alive? ((rt Rt) (sid i64)) -> bool
@@ -378,13 +496,15 @@
                  (map-put m1 parent (Scope-with-children psc (map-put (Scope-children psc) sid t))))))
       (cons sid (Rt-with-scopes rt1 m2))))
 
-  (def scope-add-http ((rt Rt) (sid i64) (req-id i64)) -> Rt
-    (let ((sc (map-get (Rt-scopes rt) sid)))
-      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-http-reqs sc (map-put (Scope-http-reqs sc) req-id t)))))))
+  (def- map-rc-inc ((m (map i64 i64)) (k i64)) -> (map i64 i64)
+    (let ((cur (map-get m k)))
+      (map-put m k (if (null cur) 1 (+ cur 1)))))
 
-  (def scope-del-http ((rt Rt) (sid i64) (req-id i64)) -> Rt
-    (let ((sc (map-get (Rt-scopes rt) sid)))
-      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-http-reqs sc (map-del (Scope-http-reqs sc) req-id)))))))
+  (def- map-rc-dec ((m (map i64 i64)) (k i64)) -> (map i64 i64)
+    (let ((cur (map-get m k)))
+      (if (or (null cur) (<= cur 1))
+        (map-del m k)
+        (map-put m k (- cur 1)))))
 
   (def scope-add-stream ((rt Rt) (sid i64) (req-id i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
@@ -396,11 +516,27 @@
 
   (def scope-add-stream-reader ((rt Rt) (sid i64) (req-id i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
-      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-stream-readers sc (map-put (Scope-stream-readers sc) req-id t)))))))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-stream-readers sc (map-rc-inc (Scope-stream-readers sc) req-id)))))))
 
   (def scope-del-stream-reader ((rt Rt) (sid i64) (req-id i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
-      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-stream-readers sc (map-del (Scope-stream-readers sc) req-id)))))))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-stream-readers sc (map-rc-dec (Scope-stream-readers sc) req-id)))))))
+
+  (def scope-add-upload ((rt Rt) (sid i64) (uid i64)) -> Rt
+    (let ((sc (map-get (Rt-scopes rt) sid)))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-uploads sc (map-put (Scope-uploads sc) uid t)))))))
+
+  (def scope-del-upload ((rt Rt) (sid i64) (uid i64)) -> Rt
+    (let ((sc (map-get (Rt-scopes rt) sid)))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-uploads sc (map-del (Scope-uploads sc) uid)))))))
+
+  (def scope-add-upload-waiter ((rt Rt) (sid i64) (uid i64)) -> Rt
+    (let ((sc (map-get (Rt-scopes rt) sid)))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-upload-waiters sc (map-rc-inc (Scope-upload-waiters sc) uid)))))))
+
+  (def scope-del-upload-waiter ((rt Rt) (sid i64) (uid i64)) -> Rt
+    (let ((sc (map-get (Rt-scopes rt) sid)))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-upload-waiters sc (map-rc-dec (Scope-upload-waiters sc) uid)))))))
 
   (def scope-add-timer ((rt Rt) (sid i64) (tid i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
@@ -428,11 +564,11 @@
 
   (def scope-add-ws-recver ((rt Rt) (sid i64) (ws-id i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
-      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-ws-recvers sc (map-put (Scope-ws-recvers sc) ws-id t)))))))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-ws-recvers sc (map-rc-inc (Scope-ws-recvers sc) ws-id)))))))
 
   (def scope-del-ws-recver ((rt Rt) (sid i64) (ws-id i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
-      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-ws-recvers sc (map-del (Scope-ws-recvers sc) ws-id)))))))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-ws-recvers sc (map-rc-dec (Scope-ws-recvers sc) ws-id)))))))
 
   (def- remove-ws-sender-pair ((xs (list any)) (ws-id i64) (seq i64) (acc (list any))) -> (list any)
     (if (null xs)
@@ -452,11 +588,11 @@
 
   (def scope-add-ws-closer ((rt Rt) (sid i64) (ws-id i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
-      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-ws-closers sc (map-put (Scope-ws-closers sc) ws-id t)))))))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-ws-closers sc (map-rc-inc (Scope-ws-closers sc) ws-id)))))))
 
   (def scope-del-ws-closer ((rt Rt) (sid i64) (ws-id i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
-      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-ws-closers sc (map-del (Scope-ws-closers sc) ws-id)))))))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-ws-closers sc (map-rc-dec (Scope-ws-closers sc) ws-id)))))))
 
   (def scope-add-life-waiter ((rt Rt) (sid i64) (wid i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
@@ -474,6 +610,14 @@
     (let ((sc (map-get (Rt-scopes rt) sid)))
       (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-life-subs sc (map-del (Scope-life-subs sc) sub-id)))))))
 
+  (def scope-add-life-sub-waiter ((rt Rt) (sid i64) (sub-id i64)) -> Rt
+    (let ((sc (map-get (Rt-scopes rt) sid)))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-life-sub-waiters sc (map-rc-inc (Scope-life-sub-waiters sc) sub-id)))))))
+
+  (def scope-del-life-sub-waiter ((rt Rt) (sid i64) (sub-id i64)) -> Rt
+    (let ((sc (map-get (Rt-scopes rt) sid)))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-life-sub-waiters sc (map-rc-dec (Scope-life-sub-waiters sc) sub-id)))))))
+
   (def scope-add-transfer-waiter ((rt Rt) (sid i64) (wid i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
       (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-transfer-waiters sc (map-put (Scope-transfer-waiters sc) wid t)))))))
@@ -490,6 +634,14 @@
     (let ((sc (map-get (Rt-scopes rt) sid)))
       (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-transfer-subs sc (map-del (Scope-transfer-subs sc) sub-id)))))))
 
+  (def scope-add-transfer-sub-waiter ((rt Rt) (sid i64) (sub-id i64)) -> Rt
+    (let ((sc (map-get (Rt-scopes rt) sid)))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-transfer-sub-waiters sc (map-rc-inc (Scope-transfer-sub-waiters sc) sub-id)))))))
+
+  (def scope-del-transfer-sub-waiter ((rt Rt) (sid i64) (sub-id i64)) -> Rt
+    (let ((sc (map-get (Rt-scopes rt) sid)))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-transfer-sub-waiters sc (map-rc-dec (Scope-transfer-sub-waiters sc) sub-id)))))))
+
   (def scope-add-watch ((rt Rt) (sid i64) (wid i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
       (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-watches sc (map-put (Scope-watches sc) wid t)))))))
@@ -500,11 +652,11 @@
 
   (def scope-add-watch-waiter ((rt Rt) (sid i64) (wid i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
-      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-watch-waiters sc (map-put (Scope-watch-waiters sc) wid t)))))))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-watch-waiters sc (map-rc-inc (Scope-watch-waiters sc) wid)))))))
 
   (def scope-del-watch-waiter ((rt Rt) (sid i64) (wid i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
-      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-watch-waiters sc (map-del (Scope-watch-waiters sc) wid)))))))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-watch-waiters sc (map-rc-dec (Scope-watch-waiters sc) wid)))))))
 
   (def scope-add-keep-waiter ((rt Rt) (sid i64) (wid i64) (eh int)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
@@ -521,6 +673,14 @@
   (def scope-del-pkg-sub ((rt Rt) (sid i64) (sub-id i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
       (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-pkg-subs sc (map-del (Scope-pkg-subs sc) sub-id)))))))
+
+  (def scope-add-pkg-sub-waiter ((rt Rt) (sid i64) (sub-id i64)) -> Rt
+    (let ((sc (map-get (Rt-scopes rt) sid)))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-pkg-sub-waiters sc (map-rc-inc (Scope-pkg-sub-waiters sc) sub-id)))))))
+
+  (def scope-del-pkg-sub-waiter ((rt Rt) (sid i64) (sub-id i64)) -> Rt
+    (let ((sc (map-get (Rt-scopes rt) sid)))
+      (if (null sc) rt (Rt-with-scopes rt (map-put (Rt-scopes rt) sid (Scope-with-pkg-sub-waiters sc (map-rc-dec (Scope-pkg-sub-waiters sc) sub-id)))))))
 
   (def scope-add-main-req ((rt Rt) (sid i64) (req-id i64)) -> Rt
     (let ((sc (map-get (Rt-scopes rt) sid)))
@@ -542,6 +702,20 @@
                       (Rt-with-streams rt (map-put (Rt-streams rt) rid (StreamSt-with-owner-scope st dst)))
                       dst rid))))
         (promote-streams rt1 (cdr ks) dst))))
+
+  (def- promote-uploads ((rt Rt) (ks (list i64)) (dst i64)) -> Rt
+    (if (null ks)
+      rt
+      (let* ((uid (car ks))
+             (up (map-get (Rt-uploads rt) uid))
+             (rt1 (if (null up)
+                    rt
+                    (if (and (= dst 0) (or (UploadSt-eof-sent up) (not (null (UploadSt-failed up)))))
+                      (Rt-with-uploads rt (map-del (Rt-uploads rt) uid))
+                      (scope-add-upload
+                        (Rt-with-uploads rt (map-put (Rt-uploads rt) uid (UploadSt-with-owner-scope up dst)))
+                        dst uid)))))
+        (promote-uploads rt1 (cdr ks) dst))))
 
   (def- promote-ws ((rt Rt) (ks (list i64)) (dst i64)) -> Rt
     (if (null ks)
@@ -617,28 +791,24 @@
                        (map-put m0 orig-parent (Scope-with-children psc (map-del (Scope-children psc) sid)))))
                  (rt1 (Rt-with-scopes rt m1))
                  (rt2 (promote-streams rt1 (map-keys (Scope-streams sc)) dst-parent))
-                 (rt3 (promote-ws rt2 (map-keys (Scope-ws-owned sc)) dst-parent))
-                 (rt4 (promote-watches rt3 (map-keys (Scope-watches sc)) dst-parent))
-                 (rt5 (promote-life-subs rt4 (map-keys (Scope-life-subs sc)) dst-parent))
-                 (rt6 (promote-transfer-subs rt5 (map-keys (Scope-transfer-subs sc)) dst-parent)))
-            (promote-pkg-subs rt6 (map-keys (Scope-pkg-subs sc)) dst-parent))))))
+                 (rt3 (promote-uploads rt2 (map-keys (Scope-uploads sc)) dst-parent))
+                 (rt4 (promote-ws rt3 (map-keys (Scope-ws-owned sc)) dst-parent))
+                 (rt5 (promote-watches rt4 (map-keys (Scope-watches sc)) dst-parent))
+                 (rt6 (promote-life-subs rt5 (map-keys (Scope-life-subs sc)) dst-parent))
+                 (rt7 (promote-transfer-subs rt6 (map-keys (Scope-transfer-subs sc)) dst-parent)))
+            (promote-pkg-subs rt7 (map-keys (Scope-pkg-subs sc)) dst-parent))))))
 
   ;; --- Scope cancellation (iterative post-order DFS, O(1) stack) ---
-  (def- cancel-http-reqs ((rt Rt) (ids (list i64))) -> Rt
-    (if (null ids)
-      rt
-      (let* ((req-id (car ids))
-             (rt1 (Rt-with-http-progress
-                    (Rt-with-http-waiters rt (map-del (Rt-http-waiters rt) req-id))
-                    (map-del (Rt-http-progress rt) req-id)))
-             (sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_HTTP_CANCEL))) (f64 req-id))))
-        (cancel-http-reqs (push-simple-work rt1 (strbuf-to-str sb)) (cdr ids)))))
-
   (def- cancel-streams ((rt Rt) (ids (list i64))) -> Rt
     (if (null ids)
       rt
       (let* ((req-id (car ids))
-             (rt1 (Rt-with-streams rt (map-del (Rt-streams rt) req-id)))
+             (st (map-get (Rt-streams rt) req-id))
+             (rt0 (Rt-with-streams rt (map-del (Rt-streams rt) req-id)))
+             (rt1 (if (or (null st) (= (StreamSt-upload-id st) 0))
+                    rt0
+                    (upload-fail-all rt0 (StreamSt-upload-id st)
+                      (net-error "E_NETWORK" (NET_ERR_CANCELLED) "request cancelled"))))
              (sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_HTTP_CANCEL))) (f64 req-id))))
         (cancel-streams (push-simple-work rt1 (strbuf-to-str sb)) (cdr ids)))))
 
@@ -649,13 +819,30 @@
              (st (map-get (Rt-streams rt) req-id))
              (rt1 (if (null st)
                     rt
-                    (let ((cw (StreamSt-chunk-w st)))
-                      (if (null cw)
-                        rt
-                        (if (= (Waiter-scope-id cw) sid)
-                          (Rt-with-streams rt (map-put (Rt-streams rt) req-id (StreamSt-with-chunk-w st nil)))
-                          rt))))))
+                    (Rt-with-streams rt
+                      (map-put (Rt-streams rt) req-id
+                        (StreamSt-with-chunk-ws st (wq-drop-scope (StreamSt-chunk-ws st) sid)))))))
         (clear-stream-readers rt1 sid (cdr ids)))))
+
+  (def- cancel-uploads ((rt Rt) (ids (list i64))) -> Rt
+    (if (null ids)
+      rt
+      (let* ((uid (car ids))
+             (rt1 (upload-fail-all rt uid (app-error "E_CLOSED" "upload channel closed")))
+             (rt2 (Rt-with-uploads rt1 (map-del (Rt-uploads rt1) uid))))
+        (cancel-uploads rt2 (cdr ids)))))
+
+  (def- clear-upload-waiters ((rt Rt) (sid i64) (ids (list i64))) -> Rt
+    (if (null ids)
+      rt
+      (let* ((uid (car ids))
+             (up (map-get (Rt-uploads rt) uid))
+             (rt1 (if (null up)
+                    rt
+                    (Rt-with-uploads rt
+                      (map-put (Rt-uploads rt) uid
+                        (UploadSt-with-waiters up (upload-wq-drop-scope (UploadSt-waiters up) sid)))))))
+        (clear-upload-waiters rt1 sid (cdr ids)))))
 
   (def- cancel-timers ((rt Rt) (ids (list i64))) -> Rt
     (if (null ids)
@@ -670,6 +857,7 @@
       rt
       (cancel-svc-reqs (Rt-with-svc-waiters rt (map-del (Rt-svc-waiters rt) (car ids))) (cdr ids))))
 
+  ;; Only connecting sockets remain in a non-session scope; opened sockets move to scope 0 at OPENED.
   (def- cancel-ws-owned ((rt Rt) (ids (list i64))) -> Rt
     (if (null ids)
       rt
@@ -693,12 +881,9 @@
              (ws (map-get (Rt-ws-map rt) ws-id))
              (rt1 (if (null ws)
                     rt
-                    (let ((rw (WsSt-recv-w ws)))
-                      (if (null rw)
-                        rt
-                        (if (= (Waiter-scope-id rw) sid)
-                          (Rt-with-ws-map rt (map-put (Rt-ws-map rt) ws-id (WsSt-with-recv-w ws nil)))
-                          rt))))))
+                    (Rt-with-ws-map rt
+                      (map-put (Rt-ws-map rt) ws-id
+                        (WsSt-with-recv-ws ws (wq-drop-scope (WsSt-recv-ws ws) sid)))))))
         (clear-ws-recvers rt1 sid (cdr ids)))))
 
   (def- clear-ws-senders ((rt Rt) (pairs (list any))) -> Rt
@@ -720,12 +905,9 @@
              (ws (map-get (Rt-ws-map rt) ws-id))
              (rt1 (if (null ws)
                     rt
-                    (let ((cw (WsSt-close-w ws)))
-                      (if (null cw)
-                        rt
-                        (if (= (Waiter-scope-id cw) sid)
-                          (Rt-with-ws-map rt (map-put (Rt-ws-map rt) ws-id (WsSt-with-close-w ws nil)))
-                          rt))))))
+                    (Rt-with-ws-map rt
+                      (map-put (Rt-ws-map rt) ws-id
+                        (WsSt-with-close-ws ws (wq-drop-scope (WsSt-close-ws ws) sid)))))))
         (clear-ws-closers rt1 sid (cdr ids)))))
 
   (def- cancel-life-waiters ((rt Rt) (ids (list i64))) -> Rt
@@ -738,6 +920,18 @@
       rt
       (cancel-life-subs (Rt-with-life-subs rt (map-del (Rt-life-subs rt) (car ids))) (cdr ids))))
 
+  (def- clear-life-sub-waiters ((rt Rt) (sid i64) (ids (list i64))) -> Rt
+    (if (null ids)
+      rt
+      (let* ((sub-id (car ids))
+             (sub (map-get (Rt-life-subs rt) sub-id))
+             (rt1 (if (null sub)
+                    rt
+                    (Rt-with-life-subs rt
+                      (map-put (Rt-life-subs rt) sub-id
+                        (SubSt-with-waiters sub (wq-drop-scope (SubSt-waiters sub) sid)))))))
+        (clear-life-sub-waiters rt1 sid (cdr ids)))))
+
   (def- cancel-transfer-waiters ((rt Rt) (ids (list i64))) -> Rt
     (if (null ids)
       rt
@@ -747,6 +941,18 @@
     (if (null ids)
       rt
       (cancel-transfer-subs (Rt-with-transfer-subs rt (map-del (Rt-transfer-subs rt) (car ids))) (cdr ids))))
+
+  (def- clear-transfer-sub-waiters ((rt Rt) (sid i64) (ids (list i64))) -> Rt
+    (if (null ids)
+      rt
+      (let* ((sub-id (car ids))
+             (sub (map-get (Rt-transfer-subs rt) sub-id))
+             (rt1 (if (null sub)
+                    rt
+                    (Rt-with-transfer-subs rt
+                      (map-put (Rt-transfer-subs rt) sub-id
+                        (SubSt-with-waiters sub (wq-drop-scope (SubSt-waiters sub) sid)))))))
+        (clear-transfer-sub-waiters rt1 sid (cdr ids)))))
 
   (def- cancel-watches ((rt Rt) (ids (list i64))) -> Rt
     (if (null ids)
@@ -773,12 +979,9 @@
              (w (map-get (Rt-watches rt) wid))
              (rt1 (if (null w)
                     rt
-                    (let ((ww (WatchSt-waiter w)))
-                      (if (null ww)
-                        rt
-                        (if (= (Waiter-scope-id ww) sid)
-                          (Rt-with-watches rt (map-put (Rt-watches rt) wid (WatchSt-with-waiter w nil)))
-                          rt))))))
+                    (Rt-with-watches rt
+                      (map-put (Rt-watches rt) wid
+                        (WatchSt-with-waiters w (wq-drop-scope (WatchSt-waiters w) sid)))))))
         (clear-watch-waiters rt1 sid (cdr ids)))))
 
   (def- cancel-keep-waiters ((rt Rt) (kw-map (map i64 int)) (wids (list i64))) -> Rt
@@ -800,6 +1003,18 @@
              (sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_PACKAGE_UNSUBSCRIBE))) (f64 sub-id))))
         (cancel-pkg-subs (push-simple-work rt1 (strbuf-to-str sb)) (cdr ids)))))
 
+  (def- clear-pkg-sub-waiters ((rt Rt) (sid i64) (ids (list i64))) -> Rt
+    (if (null ids)
+      rt
+      (let* ((sub-id (car ids))
+             (sub (map-get (Rt-pkg-subs rt) sub-id))
+             (rt1 (if (null sub)
+                    rt
+                    (Rt-with-pkg-subs rt
+                      (map-put (Rt-pkg-subs rt) sub-id
+                        (PkgSubSt-with-waiters sub (wq-drop-scope (PkgSubSt-waiters sub) sid)))))))
+        (clear-pkg-sub-waiters rt1 sid (cdr ids)))))
+
   (def- cancel-main-reqs ((rt Rt) (ids (list i64))) -> Rt !ffi
     (if (null ids)
       rt
@@ -811,25 +1026,29 @@
 
   (def- cancel-one-scope ((rt Rt) (sc Scope)) -> Rt !ffi
     (let* ((sid (Scope-id sc))
-           (rt1 (cancel-http-reqs rt (map-keys (Scope-http-reqs sc))))
-           (rt2 (cancel-streams rt1 (map-keys (Scope-streams sc))))
-           (rt3 (clear-stream-readers rt2 sid (map-keys (Scope-stream-readers sc))))
-           (rt4 (cancel-timers rt3 (map-keys (Scope-timers sc))))
-           (rt5 (cancel-svc-reqs rt4 (map-keys (Scope-svc-reqs sc))))
-           (rt6 (cancel-ws-owned rt5 (map-keys (Scope-ws-owned sc))))
-           (rt7 (clear-ws-recvers rt6 sid (map-keys (Scope-ws-recvers sc))))
-           (rt8 (clear-ws-senders rt7 (Scope-ws-senders sc)))
-           (rt9 (clear-ws-closers rt8 sid (map-keys (Scope-ws-closers sc))))
-           (rt10 (cancel-life-waiters rt9 (map-keys (Scope-life-waiters sc))))
-           (rt11 (cancel-life-subs rt10 (map-keys (Scope-life-subs sc))))
-           (rt12 (cancel-transfer-waiters rt11 (map-keys (Scope-transfer-waiters sc))))
-           (rt13 (cancel-transfer-subs rt12 (map-keys (Scope-transfer-subs sc))))
-           (rt14 (cancel-watches rt13 (map-keys (Scope-watches sc))))
-           (rt15 (clear-watch-waiters rt14 sid (map-keys (Scope-watch-waiters sc))))
-           (rt16 (cancel-keep-waiters rt15 (Scope-keep-waiters sc) (map-keys (Scope-keep-waiters sc))))
-           (rt17 (cancel-pkg-subs rt16 (map-keys (Scope-pkg-subs sc))))
-           (rt18 (cancel-main-reqs rt17 (map-keys (Scope-main-reqs sc)))))
-      (Rt-with-scopes rt18 (map-del (Rt-scopes rt18) sid))))
+           (rt1 (cancel-streams rt (map-keys (Scope-streams sc))))
+           (rt2 (clear-stream-readers rt1 sid (map-keys (Scope-stream-readers sc))))
+           (rt3 (cancel-uploads rt2 (map-keys (Scope-uploads sc))))
+           (rt4 (clear-upload-waiters rt3 sid (map-keys (Scope-upload-waiters sc))))
+           (rt5 (cancel-timers rt4 (map-keys (Scope-timers sc))))
+           (rt6 (cancel-svc-reqs rt5 (map-keys (Scope-svc-reqs sc))))
+           (rt7 (cancel-ws-owned rt6 (map-keys (Scope-ws-owned sc))))
+           (rt8 (clear-ws-recvers rt7 sid (map-keys (Scope-ws-recvers sc))))
+           (rt9 (clear-ws-senders rt8 (Scope-ws-senders sc)))
+           (rt10 (clear-ws-closers rt9 sid (map-keys (Scope-ws-closers sc))))
+           (rt11 (cancel-life-waiters rt10 (map-keys (Scope-life-waiters sc))))
+           (rt12 (cancel-life-subs rt11 (map-keys (Scope-life-subs sc))))
+           (rt13 (clear-life-sub-waiters rt12 sid (map-keys (Scope-life-sub-waiters sc))))
+           (rt14 (cancel-transfer-waiters rt13 (map-keys (Scope-transfer-waiters sc))))
+           (rt15 (cancel-transfer-subs rt14 (map-keys (Scope-transfer-subs sc))))
+           (rt16 (clear-transfer-sub-waiters rt15 sid (map-keys (Scope-transfer-sub-waiters sc))))
+           (rt17 (cancel-watches rt16 (map-keys (Scope-watches sc))))
+           (rt18 (clear-watch-waiters rt17 sid (map-keys (Scope-watch-waiters sc))))
+           (rt19 (cancel-keep-waiters rt18 (Scope-keep-waiters sc) (map-keys (Scope-keep-waiters sc))))
+           (rt20 (cancel-pkg-subs rt19 (map-keys (Scope-pkg-subs sc))))
+           (rt21 (clear-pkg-sub-waiters rt20 sid (map-keys (Scope-pkg-sub-waiters sc))))
+           (rt22 (cancel-main-reqs rt21 (map-keys (Scope-main-reqs sc)))))
+      (Rt-with-scopes rt22 (map-del (Rt-scopes rt22) sid))))
 
   (def- push-children-unexpanded ((ks (list i64)) (stk (list any))) -> (list any)
     (if (null ks)
