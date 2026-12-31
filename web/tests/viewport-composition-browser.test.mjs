@@ -1302,7 +1302,7 @@ test.each([
   // Its route runs a step between the last write of the patch and the removal of the elements that leave.
   ['a page with routes', 'routes nav:\n  tab home "/"\n  tab other "/other"\n  notfound\n\n'],
 ])('a refused change of structure leaves each row of %s once', async (_, routes) => {
-  let refusals = 0;
+  let refusals = 0, interrupted = 0;
   await publications(routes + structures, {}, async (page, url) => {
     const ready = () => page.waitForFunction(() => !!document.querySelector('[data-testid=go1]')?.onclick);
     // After the first load, the first change is refused while the page still has the published markup.
@@ -1321,10 +1321,10 @@ test.each([
           [Element, 'remove'], [CharacterData, 'remove'], [CharacterData, 'data'], [HTMLElement, 'onclick'], [Document, 'createElement']]
           .map(([owner, name]) => [owner.prototype, name, Object.getOwnPropertyDescriptor(owner.prototype, name)])
           .filter(([, , door]) => door);
-        let current = show(), refusals = 0;
+        let current = show(), refusals = 0, interrupted = 0;
         for (let i = 0; i < 120; i++) {
           const go = below(buttons.length), lasting = next() < .5;
-          let left = below(1 + below(80)), refused;
+          let left = below(1 + below(80)), refused, marks = i % 8;
           // A walk moves the other rows around the one with the focus.
           const fields = body.querySelectorAll('input,button');
           if (next() < .5) fields[below(fields.length)]?.focus();
@@ -1332,6 +1332,13 @@ test.each([
           for (const [proto, name, door] of doors) {
             const kind = door.set ? 'set' : 'value';
             Object.defineProperty(proto, name, {...door, [kind](...args) {
+              // Interrupt the undo once, while removing old marks or placing new ones.
+              const mark = seed % 2 ? name === 'remove' && this.nodeType === 8 :
+                seed > 0 && name === 'insertBefore' && args[0].nodeType === 8;
+              if (refused && !lasting && mark && marks-- === 0) {
+                interrupted++;
+                throw Error('refuse range mark');
+              }
               if (left === 0 || lasting && left < 0) { left--; refused = name; throw Error('refuse ' + name); }
               left--;
               return door[kind].apply(this, args);
@@ -1345,14 +1352,16 @@ test.each([
           current = want[go];
           if (show() !== current) return {seed, i, refused, lasting, wanted:current, retried:show()};
         }
-        return {want, refusals};
+        return {want, refusals, interrupted};
       }, {random:`(${random})`, seed, want});
-      expect(run).toEqual({want:expect.any(Array), refusals:expect.any(Number)});
+      expect(run).toEqual({want:expect.any(Array), refusals:expect.any(Number), interrupted:expect.any(Number)});
       want = run.want;
       refusals += run.refusals;
+      interrupted += run.interrupted;
     }
   });
   expect(refusals).toBeGreaterThan(1000);
+  expect(interrupted).toBeGreaterThan(0);
 }, 60000);
 
 for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])]) {

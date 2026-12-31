@@ -34,6 +34,8 @@ component App:
         let render = |s| dom(&plan, s, "", "");
         let generated = render(source.clone()).unwrap();
         assert_eq!(generated.contains("!viewportHolds("), stable_focus);
+        // Both ends of a range share the focus found while claiming its rows.
+        assert!(!generated.contains("...slots.values()"));
         for anchor in DOM_HOOKS.iter().map(|h| h.0).chain(["if(node===cursor||"]) {
             check_anchor(&source, anchor, render);
         }
@@ -199,7 +201,11 @@ viewportForget('viewport-list:0|k');viewportForget('viewport-list:1|k');assert.e
                 "of viewportJournals.at(-1)??[])",
                 "of [])",
             ),
-            ("cache assertion", "viewportRemember(...change);", "change;"),
+            (
+                "cache assertion",
+                "of viewportJournals){",
+                "of viewportJournals.slice(-1)){",
+            ),
         ],
     );
 }

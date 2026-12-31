@@ -90,7 +90,7 @@ export function leaving(add, {draft, recover, settled, developmentVerdict, modes
     });
   }
   add('a refused patch returns the pane to its list region', 'leaving-viewport', run, modes, {
-    from: 'viewportReset(1)', to: '',
+    from: 'function viewportReset(i){', to: 'function viewportReset(i){if(i)return;',
     failures: ['draftNode', 'pane', 'paneNode', 'popover', 'scroll', 'selection'],
   });
   // A popover leaves in a turn that throws as it makes the next row.

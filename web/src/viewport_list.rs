@@ -434,7 +434,7 @@ pub(crate) fn dom(
         "/*viewport.anchor*/",
         pick(
             focused,
-            "[...slots.values()].find(node=>node.contains(document.activeElement))||",
+            "if(node.contains(document.activeElement))cursor=node;",
         ),
     )?;
     if nested {
@@ -926,11 +926,11 @@ function viewportShorter(unit,cursor){
 const RUNTIME: &str = r#"
 const viewportRegions=new Map(),viewportJournals=[];
 let viewportOpen=0;
-function viewportReset(i){if(viewportOpen&&!viewportJournals[i]){for(let node,walk=document.createNodeIterator(r,129);node=walk.nextNode();)node._viewportEdge?node.remove():node._rows=node._row=node._slots=null;viewportOpen=0;}}
+function viewportReset(i){if(!viewportOpen||viewportJournals[i])return;for(let node,walk=document.createNodeIterator(r,129);node=walk.nextNode();)node._viewportEdge?node.remove():node._row=node._rows=node._slots=null;viewportOpen=0;}
 function viewportBegin(){viewportReset(0);viewportJournals.push(new Map());}
-function viewportRemember(identity,entry){const journal=viewportJournals.at(-1);if(journal&&!journal.has(identity))journal.set(identity,entry);}
+function viewportRemember(identity,entry){for(const journal of viewportJournals){if(!journal.has(identity))journal.set(identity,entry);}}
 function viewportRollback(){try{viewportReset(1)}catch{}for(const [identity,entry]of viewportJournals.at(-1)??[])entry?viewportRegions.set(identity,entry):viewportRegions.delete(identity);}
-function viewportEnd(){for(const change of viewportJournals.pop())viewportRemember(...change);}
+function viewportEnd(){viewportJournals.pop();}
 function viewportForget(identity){viewportRemember(identity,viewportRegions.get(identity));viewportRegions.delete(identity);}
 function viewportList(id,key,inputs,compute){const identity='viewport-list:'+id+'|'+key,old=viewportRegions.get(identity);if(old&&bindingCache.get(identity)!==old&&inputs.length===old.inputs.length&&inputs.every((value,i)=>cacheEqual(value,old.inputs[i])))bindingCache.set(identity,old);const value=kept('viewport-list:'+id,key,inputs,compute),entry=bindingCache.get(identity);if(entry!==old){viewportRemember(identity,old);viewportRegions.set(identity,entry);}return value;}
 
@@ -939,7 +939,7 @@ function viewportCursor(parent,node,step='nextSibling'){while(node&&node!==paren
 function viewportOrdered(parent,before,rows){return parent._slots?.size===rows.length&&before?.length===rows.length&&rows.every((row,i)=>row.key===before[i].key);}
 function viewportOld(parent){if(parent._slots)return parent._slots;const old=new Map();for(const node of parent.children){/*viewport.scan*/const key=node.dataset.k;if(key)old.set(old.has(key)?Symbol():key,node);}return old;}
 function viewportNodes(unit,visit){for(let node=unit.start,next;node;node=next){next=node!==unit.end&&node.nextSibling;/*viewport.range*/visit(node);}}
-function viewportRange(parent,row,old,cursor){const start=new Comment,end=new Comment,physical=parent.physical||parent;start._viewportEdge=end._viewportEdge=true;const slots=new Map();if(old)for(const {key} of rowLeaves(row.children)){/*viewport.transfer*/if(old.has(key)){slots.set(key,old.get(key));old.delete(key);}}const reach=step=>{let last,at=/*viewport.anchor*/cursor;for(;slots.has(at?.dataset?.k);at=viewportCursor(parent,at[step],step))last=at;return last;},last=reach('nextSibling');parent.insertBefore(start,reach('previousSibling')||cursor);parent.insertBefore(end,last?last.nextSibling:cursor);return {start,end,physical,_slots:slots,get firstChild(){return start.nextSibling;},insertBefore(node,before){physical.insertBefore(node,before||end);},remove(){viewportNodes(this,/*viewport.remove*/);}};}
+function viewportRange(parent,row,old,cursor){const start=new Comment,end=new Comment,physical=parent.physical||parent;start._viewportEdge=end._viewportEdge=true;const slots=new Map();if(old)for(const {key} of rowLeaves(row.children)){/*viewport.transfer*/const node=old.get(key);if(node){slots.set(key,node);old.delete(key);/*viewport.anchor*/}}const reach=step=>{let last;for(let node=cursor;slots.has(node?.dataset?.k);node=viewportCursor(parent,node[step],step))last=node;return last;},last=reach('nextSibling');parent.insertBefore(start,reach('previousSibling')||cursor);parent.insertBefore(end,last?last.nextSibling:cursor);return {start,end,physical,_slots:slots,get firstChild(){return start.nextSibling;},insertBefore(node,before){physical.insertBefore(node,before||end);},remove(){viewportNodes(this,/*viewport.remove*/);}};}
 "#;
 const STYLE_RUNTIME: &str = r#"
 const viewportStyles=new WeakMap();
