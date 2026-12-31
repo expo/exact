@@ -953,6 +953,7 @@ final class SceneProgressView: SceneBoxView {
   private let fillLayerBar = CALayer()
   private var progressFraction: Double?
   private var fillsFromRight = false
+  private var ink: ExactSceneTextColour?
 
   override init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame)
@@ -968,8 +969,9 @@ final class SceneProgressView: SceneBoxView {
   override func accessibilityMinValue() -> Any? { progressFraction == nil ? nil : 0.0 }
   override func accessibilityMaxValue() -> Any? { progressFraction == nil ? nil : 1.0 }
 
-  func configureProgress(_ fraction: Double?, rtl: Bool) {
+  func configureProgress(_ fraction: Double?, rtl: Bool, ink: ExactSceneTextColour?) {
     fillsFromRight = rtl
+    self.ink = ink
     let next = fraction.map { max(0, min(1, $0)) }
     if progressFraction != next {
       progressFraction = next
@@ -1004,6 +1006,14 @@ final class SceneProgressView: SceneBoxView {
     }
   }
 
+  /// AppKit has a dark spinner and a light one, and takes no other colour.
+  private func inkAppearance() -> NSAppearance? {
+    guard let ink else { return nil }
+    let colour = macViewIsDark(self) ? ink.dark : ink.light
+    let light = [24, 16, 8].reduce(0) { $0 + colour >> $1 & 255 } > 3 * 127
+    return NSAppearance(named: light ? .darkAqua : .aqua)
+  }
+
   override func updateLayer() {
     super.updateLayer()
     guard let layer else { return }
@@ -1012,6 +1022,7 @@ final class SceneProgressView: SceneBoxView {
     defer { CATransaction.commit() }
     guard progressFraction != nil else {
       trackLayer.removeFromSuperlayer()
+      indicator.appearance = inkAppearance()
       return
     }
     if trackLayer.superlayer !== layer { layer.addSublayer(trackLayer) }

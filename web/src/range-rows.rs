@@ -855,11 +855,7 @@ pub(super) fn emit(
             let body = numeric(census, &inner)?;
             plan.facts.fixed_text_range.set(true);
             helpers.set(helpers.get().with_mapped_range());
-            let mut setup = String::new();
-            // The first taken read fills its local for this mapping only.
-            for read in reads.borrow().iter() {
-                setup.push_str(&format!("let $d{read};"));
-            }
+            let setup = crate::expr::range_locals(&reads);
             let mapped = if setup.is_empty() && !inner.fixed_fields {
                 let render = census.view_functions.declare("v", &body);
                 format!("$range({count},{render})")
