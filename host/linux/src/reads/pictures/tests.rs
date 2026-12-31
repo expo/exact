@@ -31,6 +31,9 @@ component App:
       button "Sign out" press=leave testId="leave"
 "#;
 
+#[cfg(feature = "picture-cache")]
+const MANIFEST: &str = r#"{"app":{"id":"org.example.photos","name":"Photos"},"host":{"linux":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#;
+
 const ONE: &str = r#"source thumb(id: string, token: string) -> Image:
   url "ORIGIN/{id}"
   header "Authorization" "Bearer {token}"
@@ -90,6 +93,7 @@ fn counted() -> (String, Receiver<()>) {
                 let path = first.split(' ').nth(1).unwrap_or_default();
                 let _ = record.send(());
                 let (status, body) = match path {
+                    "/like" => ("200 OK", b"true".to_vec()),
                     _ if !signed && path != "/public" => ("401 Unauthorized", b"{}".to_vec()),
                     "/private" => ("200 OK\r\nCache-Control: private, no-store", webp()),
                     "/expired" => ("200 OK\r\nCache-Control: private, max-age=0", webp()),
@@ -143,24 +147,12 @@ fn padded(length: usize) -> Vec<u8> {
     file
 }
 
-struct Window(Host<(), Reads>, Receiver<()>);
+struct Window<H: crate::Http = Reads>(Host<(), H>, Receiver<()>);
 
 impl Window {
     fn open(source: &str) -> Self {
         Self::reading(contract::compile(source).unwrap(), Reads::open().unwrap())
     }
-
-    fn reading(plan: exact_plan::Plan, http: Reads) -> Self {
-        let mut host = Host::boot(plan, "/", (), http, (256, 144)).unwrap();
-        let (wake, woken) = mpsc::channel();
-        host.wake_with(Box::new(move || {
-            let _ = wake.send(());
-        }));
-        host.settle().unwrap();
-        host.frame().unwrap();
-        Self(host, woken)
-    }
-
     /// A window of `ONE` at `path` that saves its picture below `root`.
     #[cfg(feature = "picture-cache")]
     fn one(root: &std::path::Path, origin: &str, path: &str) -> Self {
@@ -178,8 +170,22 @@ impl Window {
         let http = Reads::cached(root.join("pictures"), policy).unwrap();
         Self::reading(contract::compile(&source).unwrap(), http)
     }
+}
 
-    fn until(&mut self, what: &str, done: impl Fn(&Host<(), Reads>) -> bool) {
+impl<H: crate::Http> Window<H> {
+    fn reading(plan: exact_plan::Plan, http: H) -> Self {
+        let links = exact_linux_api::window_links(&plan);
+        let mut host = Host::boot_product(plan, "/", (), http, (256, 144), links).unwrap();
+        let (wake, woken) = mpsc::channel();
+        host.wake_with(Box::new(move || {
+            let _ = wake.send(());
+        }));
+        host.settle().unwrap();
+        host.frame().unwrap();
+        Self(host, woken)
+    }
+
+    fn until(&mut self, what: &str, done: impl Fn(&Host<(), H>) -> bool) {
         let deadline = Instant::now() + WAIT;
         while !done(&self.0) {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -209,7 +215,7 @@ fn two_hundred_thumbnails_come_and_go() {
     all_pages(&mut window);
 }
 
-fn all_pages(window: &mut Window) {
+fn all_pages<H: crate::Http>(window: &mut Window<H>) {
     for page in 0..20 {
         let there = format!("10 of page {page}");
         window.until(&there, |host| host.text("there").as_deref() == Some(&there));
@@ -270,8 +276,7 @@ fn a_new_token_after_restart_reuses_the_accounts_pictures() {
     let (origin, requests) = counted();
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("pictures");
-    let manifest = r#"{"app":{"id":"org.example.photos","name":"Photos"},"host":{"linux":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#;
-    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    std::fs::write(root.path().join("app.json"), MANIFEST).unwrap();
     let launch = |user: &str, token: &str, expected: usize| {
         let source = GRID
             .replace("ORIGIN", &origin)
@@ -279,7 +284,7 @@ fn a_new_token_after_restart_reuses_the_accounts_pictures() {
             .replace("\"one\"", &format!("\"{user}\""));
         let plan = contract::compile(&source).unwrap();
         let app = api::describe(root.path(), &plan, false).unwrap();
-        assert_eq!(app.provider(&plan), api::Provider::CachedReads);
+        assert_eq!(app.provider(&plan), api::Provider::Reads);
         let (app, plan) = api::decode(&api::encode(&app, &plan).unwrap()).unwrap();
         let http = Reads::cached(dir.clone(), *app.images.cache.unwrap()).unwrap();
         let mut window = Window::reading(plan, http);
@@ -306,6 +311,112 @@ fn a_new_token_after_restart_reuses_the_accounts_pictures() {
     assert_eq!(window.held(), 0);
     drop(window);
     drop(launch("one", "ana", 200));
+}
+
+/// `GRID` in an ordinary desktop app: it writes, opens menus and web pages, moves and fits its
+/// window.
+#[cfg(all(feature = "picture-cache", feature = "web-writes"))]
+fn desktop_grid(origin: &str, token: &str) -> String {
+    GRID.replace(
+        "component App:\n",
+        "source like(id: string) -> bool:\n  url \"ORIGIN/like\"\n  method \"POST\"\n  body json\n\ntype Size = { width: number }\ncomponent App:\n  resource size = exactViewport() as shape Size\n  mutation liked as shape bool\n  state menu = false\n",
+    )
+    .replace(
+        "  action turn:",
+        "  action likes:\n    send liked = like(\"a\")\n  action opens:\n    menu = true\n  action help:\n    openURL(\"https://help.example/\")\n  action turn:",
+    )
+    .replace(
+        "      text `${there}",
+        "      text `${size.width}` testId=\"width\"\n      text (liked == some(true) ? \"liked\" : \"\") testId=\"liked\"\n      column contextmenu=opens opacity=(menu ? 0.5 : 1) transition=\"opacity 200ms\"\n        text \"Menu\"\n      button \"Like\" press=likes testId=\"like\"\n      button \"Help\" press=help\n      text `${there}",
+    )
+    .replace("ORIGIN", origin)
+    .replace("ana", token)
+}
+
+#[cfg(all(
+    feature = "picture-cache",
+    feature = "web-writes",
+    feature = "web-links"
+))]
+#[test]
+fn an_ordinary_desktop_app_keeps_its_pictures() {
+    use exact_linux_api as api;
+    #[derive(Default)]
+    struct Notes(Option<Vec<u8>>);
+    impl crate::record::Record for Notes {
+        fn read(&self) -> Result<Option<Vec<u8>>, String> {
+            Ok(self.0.clone())
+        }
+        fn write(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+            self.0 = Some(bytes);
+            Ok(())
+        }
+    }
+    let (origin, requests) = counted();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("app.json"), MANIFEST).unwrap();
+    let launch = |token: &str, expected: usize| {
+        let mut plan = contract::compile(&desktop_grid(&origin, token)).unwrap();
+        plan.app_id = "org.example.photos".into();
+        let app = api::describe(root.path(), &plan, false).unwrap();
+        let sends = api::Provider::MotionWindow(api::MotionWindow::Sends);
+        assert_eq!(app.provider(&plan), sends);
+        let policy = *app.images.cache.unwrap();
+        let reads = Reads::cached(root.path().join("pictures"), policy).unwrap();
+        let service = crate::sends::Service::with(Box::new(Notes::default()), &plan, reads);
+        let http = service
+            .unwrap()
+            .window(1, |_| (), Default::default(), || ());
+        let mut window = Window::reading(plan, http.unwrap());
+        all_pages(&mut window);
+        assert_eq!(requests.try_iter().count(), expected, "GETs with {token}");
+        window
+    };
+    drop(launch("ana", 200));
+    let mut window = launch("renewed", 0);
+    window.press("like");
+    window.until("the answer to a POST", |host| {
+        host.text("liked").as_deref() == Some("liked")
+    });
+    assert_eq!(requests.try_iter().count(), 1);
+    window.press("leave");
+    drop(window);
+    drop(launch("ana", 200));
+}
+
+#[cfg(feature = "picture-cache")]
+#[test]
+fn windows_share_the_store_and_each_signs_out_for_itself() {
+    let (origin, requests) = counted();
+    let root = tempfile::tempdir().unwrap();
+    let policy = exact_linux_api::PictureCache {
+        account: "userId".into(),
+        sources: vec!["thumb".into()],
+    };
+    let app = Reads::cached(root.path().join("pictures"), policy).unwrap();
+    let open = |user: &str| {
+        let source = GRID.replace("ORIGIN", &origin);
+        let source = source.replace("\"one\"", &format!("\"{user}\""));
+        Window::reading(contract::compile(&source).unwrap(), app.window())
+    };
+    let expect = |window: &mut Window, expected: usize, why: &str| {
+        window.until(why, |host| host.text("there").unwrap().starts_with("10 of"));
+        assert_eq!(requests.try_iter().count(), expected, "{why}");
+    };
+    let mut first = open("one");
+    expect(&mut first, 10, "the first window asks");
+    let mut second = open("one");
+    expect(&mut second, 0, "the second window finds them");
+    let mut other = open("two");
+    expect(&mut other, 10, "another account asks for its own");
+    // The windows opened after it leave the first one its store.
+    first.press("turn");
+    expect(&mut first, 10, "the first window goes on");
+    second.press("turn");
+    expect(&mut second, 0, "what it saved is there for the second");
+    second.press("leave");
+    let files = std::fs::read_dir(root.path().join("pictures")).unwrap();
+    assert_eq!(files.count(), 1, "only the lock is left");
 }
 
 #[cfg(feature = "picture-cache")]

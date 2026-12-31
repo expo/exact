@@ -1,12 +1,17 @@
 //! The folder below `XDG_DATA_HOME` that holds the data of an app.
 use super::api;
 
-#[cfg(all(feature = "reads", feature = "picture-cache"))]
-pub fn cached_reads(app: &api::App) -> Result<crate::reads::Reads, String> {
-    let space = if app.dev { "dev" } else { "apps" };
-    let root = base("XDG_CACHE_HOME", ".cache")?.join(space).join(&app.id);
-    let cache = app.images.cache.as_deref().ok_or("missing pictureCache")?;
-    crate::reads::Reads::cached(root.join("pictures"), cache.clone())
+/// What reads for the windows of `app`, with the pictures that it keeps.
+#[cfg(feature = "reads")]
+pub fn reads(app: &api::App) -> Result<crate::reads::Reads, String> {
+    #[cfg(feature = "picture-cache")]
+    if let Some(cache) = app.images.cache.as_deref() {
+        let space = if app.dev { "dev" } else { "apps" };
+        let root = base("XDG_CACHE_HOME", ".cache")?.join(space).join(&app.id);
+        return crate::reads::Reads::cached(root.join("pictures"), cache.clone());
+    }
+    let _ = app;
+    crate::reads::Reads::open()
 }
 
 pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {

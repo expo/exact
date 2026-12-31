@@ -103,4 +103,68 @@ component App:
         policy.sources.clear();
         assert!(policy.check(&plan).unwrap_err().contains("sources"));
     }
+
+    /// Each of these once chose a window without the store.
+    #[test]
+    fn a_window_with_requests_keeps_pictures_whatever_else_it_does() {
+        use crate::{MotionWindow, Provider};
+        let root = tempfile::tempdir().unwrap();
+        let manifest = r#"{"app":{"id":"org.example.photos","name":"Photos"},"host":{"linux":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#;
+        std::fs::write(root.path().join("app.json"), manifest).unwrap();
+        let source = |head: &str, state: &str, view: &str| {
+            GOOD.replace(
+                "component App:\n",
+                &format!("{head}component App:\n{state}"),
+            )
+            .replace("    image", "    column:\n      image")
+                + view
+        };
+        let size = "type Size = { width: number }\n";
+        let post =
+            "source like() -> bool:\n  url \"https://example.com/like\"\n  method \"POST\"\n";
+        let act = |line: &str| format!("  action go:\n    {line}\n");
+        let sends = "  mutation liked as shape bool\n".to_owned() + &act("send liked = like()");
+        let press = "      button \"Go\" press=go\n";
+        for (head, state, view, provider) in [
+            ("", String::new(), "", Provider::Reads),
+            (post, sends, press, Provider::Sends),
+            (
+                size,
+                "  resource size = exactViewport() as shape Size\n".into(),
+                "      text `${size.width}`\n",
+                Provider::ReadsCommands,
+            ),
+            (
+                "",
+                act("number = 2"),
+                "      column contextmenu=go\n        text \"Menu\"\n",
+                Provider::ReadsCommands,
+            ),
+            (
+                "",
+                String::new(),
+                "      column opacity=(number == 1 ? 1 : 0) transition=\"opacity 200ms\"\n        text \"Fades\"\n",
+                Provider::MotionWindow(MotionWindow::Reads),
+            ),
+            #[cfg(feature = "web-links")]
+            (
+                "",
+                act("openURL(\"https://help.example/\")"),
+                press,
+                Provider::ReadsCommands,
+            ),
+        ] {
+            let mut plan = contract::compile(&source(head, &state, view)).unwrap();
+            plan.app_id = "org.example.photos".into();
+            let app = crate::describe(root.path(), &plan, false)
+                .unwrap_or_else(|e| panic!("{provider:?}: {e}"));
+            assert_eq!(app.provider(&plan), provider);
+            assert!(crate::keeps_pictures(&app), "{provider:?}");
+        }
+        let plan = contract::compile(GOOD).unwrap();
+        let mut app = crate::describe(root.path(), &plan, false).unwrap();
+        app.world = Some(crate::World::ChronoBounce);
+        let refusal = crate::admit::<false, true>(&mut app, &plan).unwrap_err();
+        assert!(refusal == crate::presenter::PICTURES_REFUSAL);
+    }
 }

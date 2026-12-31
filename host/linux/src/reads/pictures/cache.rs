@@ -20,6 +20,7 @@ pub(crate) struct Cache {
     store: Store,
 }
 
+#[derive(Clone)]
 enum Store {
     Ours(Arc<Mutex<Files>>),
     /// Another open copy of the app holds the store in this folder.
@@ -111,19 +112,29 @@ impl Cache {
         Ok(with(Store::Ours(Arc::new(Mutex::new(files)))))
     }
 
-    // Observe sign-out even on a page with no pictures. Invalidate outstanding writes
-    // under the same lock that publishes a file, including a reply for a later login.
+    /// The same store for one more window, whose account is not known yet.
+    pub(super) fn window(&self) -> Self {
+        Self {
+            account: self.account.clone(),
+            sources: self.sources.clone(),
+            current: Mutex::default(),
+            store: self.store.clone(),
+        }
+    }
+
+    // Observe sign-out even on a page with no pictures. It invalidates outstanding writes of
+    // every window under the same lock that publishes a file, including a reply for a later login.
     pub(crate) fn observe(&self, account: &str) -> Result<(), String> {
         let mut current = self.current.lock().unwrap();
         if current.as_ref().map(|(name, _)| name.as_str()) != Some(account) {
             let (cleared, generation) = match &self.store {
                 Store::Ours(files) => {
                     let mut files = files.lock().unwrap();
-                    files.generation += 1;
-                    let cleared = match account.is_empty() {
-                        true => files.trim(0, 0),
-                        false => Ok(()),
-                    };
+                    let mut cleared = Ok(());
+                    if account.is_empty() {
+                        files.generation += 1;
+                        cleared = files.trim(0, 0);
+                    }
                     (cleared, files.generation)
                 }
                 // The other copy can close first. It asks again for what it no longer finds.

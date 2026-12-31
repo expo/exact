@@ -169,7 +169,7 @@ pub struct SourcePictures {
     pub(crate) cache: Option<Box<cache::Cache>>,
     store: Arc<Store>,
     agent: ureq::Agent,
-    queue: Mutex<Option<mpsc::Sender<Fetch>>>,
+    queue: Arc<Mutex<Option<mpsc::Sender<Fetch>>>>,
 }
 
 impl SourcePictures {
@@ -179,11 +179,25 @@ impl SourcePictures {
             cache: None,
             store: Arc::default(),
             agent,
-            queue: Mutex::default(),
+            queue: Arc::default(),
         };
         #[cfg(all(target_os = "linux", feature = "reads"))]
         pictures.decode_with(Box::new(crate::desktop::heif_size));
         pictures
+    }
+
+    /// The same pictures and workers for one more window. Each window follows its own account.
+    pub(super) fn window(self: &Arc<Self>) -> Arc<Self> {
+        #[cfg(feature = "picture-cache")]
+        if let Some(cache) = &self.cache {
+            return Arc::new(Self {
+                cache: Some(Box::new(cache.window())),
+                store: self.store.clone(),
+                agent: self.agent.clone(),
+                queue: self.queue.clone(),
+            });
+        }
+        self.clone()
     }
 
     /// Read HEIC and AVIF with the `codec` of the computer. Without one they are no pictures.

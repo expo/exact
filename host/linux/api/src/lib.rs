@@ -219,8 +219,6 @@ pub enum Provider {
     MotionWindow(MotionWindow),
     Local,
     Reads,
-    #[cfg(feature = "picture-cache")]
-    CachedReads,
     Sends,
     LocalCommands,
     ReadsCommands,
@@ -237,11 +235,11 @@ pub use window::{
 use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
-    clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
-    sidebar, unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR,
-    ORIENTATION, ORIENTATION_REPAIR, READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY,
-    TRAY_REPAIR,
+    clock, context_menus, context_part, field_groups, keeps_pictures, menus, module_commands,
+    reads_formats, sidebar, unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT,
+    CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR,
+    OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR, PICTURES, PICTURES_REPAIR, READER, READER_REPAIR,
+    SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -471,8 +469,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             return Err("Set a unique app.id in app.json for pictureCache.".into());
         }
         cache.check(p)?;
-        if presenter != Provider::CachedReads {
-            return Err("host.linux.pictureCache needs a single window with declared GET sources. Remove pictureCache for other presenters.".into());
+        if !presenter.requests() {
+            return Err(presenter::PICTURES_REFUSAL.into());
         }
     }
     if exact_core_plan::native_tables::root_before_unload(p).map_err(|e| format!("Linux {e}"))? {

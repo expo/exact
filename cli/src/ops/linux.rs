@@ -107,6 +107,8 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let secrets = secrets.then_some((api::live::SECRETS, api::live::SECRETS_REPAIR));
     let files = api::live::keeps_files(app);
     let files = files.then_some((api::live::FILES, api::live::FILES_REPAIR));
+    let kept = api::keeps_pictures(app);
+    let kept = kept.then_some((api::PICTURES, api::PICTURES_REPAIR));
     let sidebar = api::sidebar(app, plan).then_some((api::SIDEBAR, api::SIDEBAR_REPAIR));
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     parts
@@ -119,6 +121,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
         .chain(clock)
         .chain(secrets)
         .chain(files)
+        .chain(kept)
         .chain(ranges(app, plan))
         .chain(api::live::window_parts(app, plan))
         .collect()

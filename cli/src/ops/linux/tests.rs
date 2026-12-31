@@ -171,7 +171,6 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Motion,
         Local,
         Reads,
-        CachedReads,
         Sends,
         LocalCommands,
         ReadsCommands,
@@ -913,8 +912,9 @@ pub(super) fn open(
         DataTransfer(DataWindow::Script) => {
             api::script::decode_window::<false>(&bytes, provider).map(drop)
         }
-        Local | Reads | CachedReads | Sends | LocalCommands | ReadsCommands | SendsCommands
-        | DataTransfer(_) => api::decode_desktop::<false, true>(&bytes).map(drop),
+        Local | Reads | Sends | LocalCommands | ReadsCommands | SendsCommands | DataTransfer(_) => {
+            api::decode_desktop::<false, true>(&bytes).map(drop)
+        }
         MotionWindow(Window::Local | Window::Reads | Window::Sends) => {
             api::decode_desktop::<true, true>(&bytes).map(drop)
         }
@@ -1024,7 +1024,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     let rows = [
         ("exact-linux-reads", loads(""), "", ""),
         (
-            "exact-linux-picture-cache",
+            "kept pictures",
             format!(
                 "source thumb(token: string) -> Image:\n  url \"https://a.test/thumb\"\n  header \"Authorization\" \"Bearer {{token}}\"\n{}",
                 app("  state userId = \"one\"\n  resource cover = thumb(\"demo\")\n")
@@ -1136,7 +1136,9 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         build_number: None,
     };
     let opened = std::sync::Mutex::new(std::collections::BTreeSet::new());
-    let check = |(runner, source, sample, script): (&str, String, &str, &str)| {
+    let check = |(row, source, sample, script): (&str, String, &str, &str)| {
+        let kept = row == "kept pictures";
+        let runner = if kept { "exact-linux-reads" } else { row };
         for extra in [
             "nothing",
             "text command",
@@ -1158,9 +1160,9 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             write("app.contract", &with(&source, extra));
             write(
                 "app.json",
-                match runner {
+                match row {
                     "exact-linux-provider" => MODULE,
-                    "exact-linux-picture-cache" => {
+                    "kept pictures" => {
                         r#"{"app":{"id":"org.example.probe","name":"Probe"},"host":{"linux":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#
                     }
                     "exact-linux-script-actor" => {
@@ -1229,21 +1231,15 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 Err(reason) => {
                     assert_ne!(extra, "nothing", "{runner}: {reason}");
                     if extra == "frame counts" {
-                        // The policy of a linked region admits one pinned document, and a cache of
-                        // pictures one kind of window.
+                        // The policy of a linked region admits one pinned document.
                         let cause = match runner {
                             "exact-linux-regions" => "",
-                            "exact-linux-picture-cache" => "host.linux.pictureCache",
                             _ => "A Linux game cannot read `exactFrames()`",
                         };
                         assert!(reason.contains(cause), "{runner}: {reason}");
                     }
                     if extra == "fade" {
-                        let cause = if runner == "exact-linux-picture-cache" {
-                            "host.linux.pictureCache"
-                        } else {
-                            "The Linux window of an app with"
-                        };
+                        let cause = "The Linux window of an app with";
                         assert!(reason.contains(cause), "{runner}: {reason}");
                     }
                     continue;
@@ -1258,6 +1254,11 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             }
             open(&app, &plan, &worker).unwrap_or_else(|e| panic!("{runner}, {extra}: {e}"));
             let parts = super::parts(&app, &plan);
+            assert_eq!(
+                parts.contains(&(api::PICTURES, api::PICTURES_REPAIR)),
+                kept,
+                "{row}, {extra}"
+            );
             let named = parts.contains(&(api::CONTEXT, api::CONTEXT_REPAIR));
             let optional = matches!(
                 runner,
@@ -1286,10 +1287,11 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             if extra == "sidebar" {
                 assert_eq!(app.provider(&plan).runner(), runner);
             }
-            opened
-                .lock()
-                .unwrap()
-                .insert((app.provider(&plan).runner(), extra));
+            let window = match kept {
+                true => "kept pictures",
+                false => app.provider(&plan).runner(),
+            };
+            opened.lock().unwrap().insert((window, extra));
         }
     };
     let tools = exact_js_ts_build::Tools::resolve().is_ok();
@@ -1348,6 +1350,14 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-script-transfer", "drag"),
         ("exact-linux-script-motion", "swipe and a text command"),
         ("exact-linux-timed-queries", "context menu"),
+        ("kept pictures", "context menu"),
+        ("kept pictures", "drag"),
+        ("kept pictures", "fade"),
+        ("kept pictures", "field action"),
+        ("kept pictures", "sidebar"),
+        ("kept pictures", "swipe and a text command"),
+        ("kept pictures", "text command"),
+        ("kept pictures", "translation"),
         ("exact-linux-updates", "ranges"),
         ("exact-linux-updates", "translation"),
     ] {
