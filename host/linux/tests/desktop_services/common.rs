@@ -4,16 +4,18 @@
 use super::exact_linux::{
     app_code::{AppCode, AppIdentity},
     app_code_services::{
+        library_session::{abi, services::BackgroundBackend, BgRequest, Replies, Token},
         service_files::{AppFolders, DirAssetBackend, FileChange, HostFileService, PickedBackend},
         DesktopServiceConfig,
     },
+    Calls,
 };
 use exact_library_build::{build_shared, Host as BuildHost};
 use exact_plan::{Plan, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -53,11 +55,7 @@ pub fn build_suite_row(
     let (app_dir, work_dir) = (tmp.path().join("app"), tmp.path().join("work"));
     fs::create_dir_all(&app_dir).unwrap();
     fs::create_dir_all(&work_dir).unwrap();
-    let code_file = match lang {
-        "rust" => "app.rs",
-        "c" => "app.c",
-        other => panic!("unsupported lang {other}"),
-    };
+    let code_file = if lang == "rust" { "app.rs" } else { "app.c" };
     for f in ["app.contract", "app.json", code_file] {
         fs::copy(src.join(f), app_dir.join(f)).unwrap();
     }
@@ -106,10 +104,10 @@ pub fn open_suite_app(built: &BuiltSuiteApp, exe_path: Option<PathBuf>) -> AppCo
 }
 
 pub fn call_text(app: &mut AppCode, source: &str, args: Vec<Value>) -> String {
-    let raw = app
-        .run_source_blocking(source, &encode_args(args), Duration::from_secs(20))
-        .unwrap_or_else(|e| panic!("{source} failed: {e}"));
-    value_text(raw)
+    value_text(
+        app.run_source_blocking(source, &encode_args(args), Duration::from_secs(20))
+            .unwrap_or_else(|e| panic!("{source} failed: {e}")),
+    )
 }
 
 pub fn median_us(samples: &mut [f64]) -> f64 {
@@ -123,6 +121,22 @@ pub fn p95_us(samples: &mut [f64]) -> f64 {
     samples[idx.min(samples.len() - 1)]
 }
 
+pub fn wait_for_watch_hit(changes: &Mutex<Vec<FileChange>>, suffix: &str) {
+    let dl = Instant::now() + Duration::from_secs(5);
+    while !changes
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|c| c.path.ends_with(suffix))
+    {
+        assert!(
+            Instant::now() < dl,
+            "timed out waiting for watch event {suffix}"
+        );
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
 pub fn verify_timers_row(built: &BuiltSuiteApp) {
     let mut app = open_suite_app(built, None);
     assert_eq!(
@@ -131,6 +145,15 @@ pub fn verify_timers_row(built: &BuiltSuiteApp) {
     );
     assert_eq!(call_text(&mut app, "raceTimeout", vec![]), "timed-out");
     assert_eq!(call_text(&mut app, "checkClock", vec![]), "clock-ok");
+}
+
+pub fn verify_life_focus(app: &mut AppCode) {
+    assert_eq!(call_text(app, "lifeStatus", vec![]), "foreground");
+    app.window_active(false);
+    assert_eq!(call_text(app, "lifeStatus", vec![]), "background");
+    app.window_active(true);
+    assert_eq!(call_text(app, "lifeStatus", vec![]), "foreground");
+    assert_eq!(call_text(app, "probeBgTask", vec![]), "life-ok");
 }
 
 pub fn verify_secrets_roundtrip(built: &BuiltSuiteApp, has_tpm: bool, after_save: impl FnOnce()) {
@@ -177,8 +200,7 @@ pub fn verify_secrets_roundtrip(built: &BuiltSuiteApp, has_tpm: bool, after_save
     if has_tpm {
         assert_eq!(value_text(keys_res.expect("TPM keys")), "keys-ok");
     } else {
-        let err = keys_res.expect_err("absent TPM must fail with E_UNSUPPORTED");
-        assert!(err.contains("E_UNSUPPORTED"), "got: {err}");
+        assert!(keys_res.unwrap_err().contains("E_UNSUPPORTED"));
     }
 }
 
@@ -214,6 +236,43 @@ pub fn verify_files_row(built: &BuiltSuiteApp, expected_written: Option<&Path>) 
     );
 }
 
+pub fn verify_b6_bg_dispatch(tag: &str, bg: &mut impl BackgroundBackend) {
+    let replies = Replies::new(Arc::new(|| {}));
+    let extra = Value::list(vec![
+        Value::str("refresh"),
+        Value::str("bgTick"),
+        Value::Option(Some(Box::new(Value::Number(60_000.0)))),
+        Value::Bool(false),
+        Value::Bool(false),
+    ])
+    .to_bytes();
+    let t0 = Instant::now();
+    bg.handle(
+        Token::new(1, 1),
+        BgRequest {
+            action: abi::bg_action::REGISTER,
+            task_id: "t".into(),
+            extra,
+        },
+        &replies,
+    );
+    let dispatch_us = t0.elapsed().as_secs_f64() * 1e6;
+    println!("[{tag}] b6_bg_register_turn_dispatch={dispatch_us:.1}us");
+    assert!(
+        dispatch_us < 10_000.0,
+        "register blocked turn thread: {dispatch_us:.1}us"
+    );
+    bg.handle(
+        Token::new(1, 2),
+        BgRequest {
+            action: abi::bg_action::UNREGISTER,
+            task_id: "t".into(),
+            extra: Vec::new(),
+        },
+        &replies,
+    );
+}
+
 pub fn bench_files_common(tag: &str, folders: AppFolders, picker: Arc<dyn PickedBackend>) {
     let direct_path = folders.data.join("direct-bench.bin");
     let svc = HostFileService::new(
@@ -240,9 +299,9 @@ pub fn bench_files_common(tag: &str, folders: AppFolders, picker: Arc<dyn Picked
     }
     let _ = fs::remove_file(&direct_path);
     let _ = svc.private_remove("exact-bench.bin");
-    let (d_med, e_med) = (median_us(&mut direct_us), median_us(&mut exact_us));
+    let (d, e) = (median_us(&mut direct_us), median_us(&mut exact_us));
     println!(
-        "[{tag}] files_4kb_wr direct_med={d_med:.1}us exact_med={e_med:.1}us ratio={:.2}x",
-        e_med / d_med.max(0.1)
+        "[{tag}] files_4kb_wr direct_med={d:.1}us exact_med={e:.1}us ratio={:.2}x",
+        e / d.max(0.1)
     );
 }

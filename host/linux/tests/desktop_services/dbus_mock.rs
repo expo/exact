@@ -20,13 +20,12 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     rc::Rc,
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc, Mutex, MutexGuard},
     thread::{self, JoinHandle},
 };
 
 const MOCK_XML: &str = concat!(
-    "<node>",
-    "<interface name='org.freedesktop.login1.Manager'>",
+    "<node><interface name='org.freedesktop.login1.Manager'>",
     "<method name='Inhibit'><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='h' direction='out'/></method>",
     "<signal name='PrepareForSleep'><arg type='b'/></signal></interface>",
     "<interface name='org.freedesktop.portal.FileChooser'>",
@@ -50,8 +49,7 @@ const MOCK_XML: &str = concat!(
     "<property name='Locked' type='b' access='read'/><property name='Created' type='t' access='read'/><property name='Modified' type='t' access='read'/></interface>",
     "<interface name='org.freedesktop.Secret.Item'>",
     "<method name='GetSecret'><arg type='o' direction='in'/><arg type='(oayays)' direction='out'/></method>",
-    "<method name='SetSecret'><arg type='(oayays)' direction='in'/></method>",
-    "<method name='Delete'><arg type='o' direction='out'/></method>",
+    "<method name='SetSecret'><arg type='(oayays)' direction='in'/></method><method name='Delete'><arg type='o' direction='out'/></method>",
     "<property name='Locked' type='b' access='read'/><property name='Attributes' type='a{ss}' access='read'/>",
     "<property name='Label' type='s' access='read'/><property name='Type' type='s' access='read'/>",
     "<property name='Created' type='t' access='read'/><property name='Modified' type='t' access='read'/></interface>",
@@ -89,7 +87,7 @@ fn encode_file_uri_raw(path: &Path) -> String {
     out
 }
 
-struct SecretEntry {
+pub struct SecretEntry {
     path: String,
     label: String,
     attrs: HashMap<String, String>,
@@ -98,29 +96,29 @@ struct SecretEntry {
 }
 
 #[derive(Default)]
-struct MockState {
+pub struct MockState {
     next_item_id: u64,
     next_doc_id: u64,
     items: BTreeMap<String, SecretEntry>,
-    docs: BTreeMap<String, String>,
+    pub docs: BTreeMap<String, String>,
     inhibit_readers: Vec<OwnedFd>,
-    inhibit_count: usize,
-    portal_paths: Vec<PathBuf>,
-    portal_cancel: bool,
-    portal_blocks: bool,
-    portal_close_count: usize,
-    collection_locked: bool,
-    unlock_blocks: bool,
-    unlock_calls: usize,
-    last_portal_parent: String,
-    last_doc_add_flags: u32,
+    pub inhibit_count: usize,
+    pub portal_paths: Vec<PathBuf>,
+    pub portal_cancel: bool,
+    pub portal_blocks: bool,
+    pub portal_close_count: usize,
+    pub collection_locked: bool,
+    pub unlock_blocks: bool,
+    pub unlock_calls: usize,
+    pub last_portal_parent: String,
+    pub last_doc_add_flags: u32,
 }
 
 impl MockState {
-    fn search(&self, query: &HashMap<String, String>) -> Vec<ObjectPath> {
+    fn search(&self, q: &HashMap<String, String>) -> Vec<ObjectPath> {
         self.items
             .values()
-            .filter(|it| query.iter().all(|(k, v)| it.attrs.get(k) == Some(v)))
+            .filter(|it| q.iter().all(|(k, v)| it.attrs.get(k) == Some(v)))
             .map(|it| obj(&it.path))
             .collect()
     }
@@ -164,15 +162,15 @@ fn handle_method(
         ("org.freedesktop.login1.Manager", "Inhibit") => {
             let mut fds = [0 as c_int; 2];
             assert_eq!(unsafe { pipe(fds.as_mut_ptr()) }, 0);
-            let (reader, writer) =
-                unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-            let mut st = env.state.lock().unwrap();
-            st.inhibit_count += 1;
-            st.inhibit_readers.push(reader);
-            drop(st);
+            let (rd, wr) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+            {
+                let mut st = env.state.lock().unwrap();
+                st.inhibit_count += 1;
+                st.inhibit_readers.push(rd);
+            }
             inv.return_value_with_unix_fd_list(
                 Some(&(Handle(0),).to_variant()),
-                Some(&gio::UnixFDList::from_array([writer])),
+                Some(&gio::UnixFDList::from_array([wr])),
             );
         }
         ("org.freedesktop.portal.FileChooser", "OpenFile" | "SaveFile") => {
@@ -252,28 +250,34 @@ fn handle_method(
         }
         ("org.freedesktop.Secret.Service", "OpenSession") => {
             if params.child_value(0).get::<String>().as_deref() != Some("plain") {
-                inv.return_dbus_error("org.freedesktop.DBus.Error.NotSupported", "use plain");
-                return;
+                return inv
+                    .return_dbus_error("org.freedesktop.DBus.Error.NotSupported", "use plain");
             }
-            let ret = Variant::tuple_from_iter([
+            inv.return_value(Some(&Variant::tuple_from_iter([
                 Variant::from_variant(&"".to_variant()),
                 obj(SESSION_PATH).to_variant(),
-            ]);
-            inv.return_value(Some(&ret));
+            ])));
         }
         ("org.freedesktop.Secret.Service", "ReadAlias") => {
             let (name,) = params.get::<(String,)>().unwrap();
-            let target = if name == "default" {
-                COLLECTION_PATH
-            } else {
-                "/"
-            };
-            inv.return_value(Some(&(obj(target),).to_variant()));
+            inv.return_value(Some(
+                &(obj(if name == "default" {
+                    COLLECTION_PATH
+                } else {
+                    "/"
+                }),)
+                    .to_variant(),
+            ));
         }
         ("org.freedesktop.Secret.Service", "SearchItems") => {
             let (q,) = params.get::<(HashMap<String, String>,)>().unwrap();
-            let matched = env.state.lock().unwrap().search(&q);
-            inv.return_value(Some(&(matched, Vec::<ObjectPath>::new()).to_variant()));
+            inv.return_value(Some(
+                &(
+                    env.state.lock().unwrap().search(&q),
+                    Vec::<ObjectPath>::new(),
+                )
+                    .to_variant(),
+            ));
         }
         ("org.freedesktop.Secret.Service", "GetSecrets") => {
             let paths = params
@@ -307,17 +311,17 @@ fn handle_method(
                 }
                 st.unlock_blocks
             };
-            let reply = if blocks {
-                (Vec::<ObjectPath>::new(), obj(PROMPT_PATH))
-            } else {
-                (objs, obj("/"))
-            };
-            inv.return_value(Some(&reply.to_variant()));
+            inv.return_value(Some(
+                &(if blocks {
+                    (Vec::<ObjectPath>::new(), obj(PROMPT_PATH))
+                } else {
+                    (objs, obj("/"))
+                })
+                .to_variant(),
+            ));
         }
         ("org.freedesktop.Secret.Prompt", "Prompt")
-        | ("org.freedesktop.Secret.Session", "Close") => {
-            inv.return_value(None);
-        }
+        | ("org.freedesktop.Secret.Session", "Close") => inv.return_value(None),
         ("org.freedesktop.Secret.Prompt", "Dismiss") => {
             inv.return_value(None);
             let sig = Variant::tuple_from_iter([
@@ -334,20 +338,20 @@ fn handle_method(
         }
         ("org.freedesktop.Secret.Collection", "SearchItems") => {
             let (q,) = params.get::<(HashMap<String, String>,)>().unwrap();
-            let matched = env.state.lock().unwrap().search(&q);
-            inv.return_value(Some(&(matched,).to_variant()));
+            inv.return_value(Some(&(env.state.lock().unwrap().search(&q),).to_variant()));
         }
         ("org.freedesktop.Secret.Collection", "CreateItem") => {
             if env.state.lock().unwrap().collection_locked {
-                inv.return_dbus_error("org.freedesktop.Secret.Error.IsLocked", "locked");
-                return;
+                return inv.return_dbus_error("org.freedesktop.Secret.Error.IsLocked", "locked");
             }
             let props = params
                 .child_value(0)
                 .get::<HashMap<String, Variant>>()
                 .unwrap_or_default();
-            let sec = params.child_value(1);
-            let replace = params.child_value(2).get::<bool>().unwrap_or(false);
+            let (sec, replace) = (
+                params.child_value(1),
+                params.child_value(2).get::<bool>().unwrap_or(false),
+            );
             let label = props
                 .get("org.freedesktop.Secret.Item.Label")
                 .and_then(|v| v.get::<String>())
@@ -499,13 +503,7 @@ impl PrivateDbusMock {
     pub fn start() -> Self {
         let conf_dir = tempfile::tempdir().expect("dbus temp dir");
         let conf_path = conf_dir.path().join("bus.conf");
-        fs::write(
-            &conf_path,
-            "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth>\
-             <policy context=\"default\"><allow send_destination=\"*\"/><allow receive_sender=\"*\"/>\
-             <allow own=\"*\"/></policy></busconfig>",
-        )
-        .unwrap();
+        fs::write(&conf_path, "<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth><policy context=\"default\"><allow send_destination=\"*\"/><allow receive_sender=\"*\"/><allow own=\"*\"/></policy></busconfig>").unwrap();
         let mut daemon = Command::new("dbus-daemon")
             .args([
                 "--config-file",
@@ -523,8 +521,7 @@ impl PrivateDbusMock {
         let address = line.trim().to_owned();
         assert!(!address.is_empty());
 
-        let (ready_tx, ready_rx) = mpsc::channel();
-        let addr_clone = address.clone();
+        let ((ready_tx, ready_rx), addr_clone) = (mpsc::channel(), address.clone());
         let thread = thread::spawn(move || {
             let ctx = glib::MainContext::new();
             let _ = ctx.with_thread_default(|| {
@@ -598,44 +595,15 @@ impl PrivateDbusMock {
         }
     }
 
+    pub fn state(&self) -> MutexGuard<'_, MockState> {
+        self.state.lock().unwrap()
+    }
     pub fn enable_secret_service(&self) {
         request_name(&self.conn, "org.freedesktop.secrets");
     }
-    pub fn set_portal_paths(&self, paths: Vec<PathBuf>, cancel: bool) {
-        let mut st = self.state.lock().unwrap();
-        st.portal_paths = paths;
-        st.portal_cancel = cancel;
-    }
-    pub fn set_portal_blocks(&self, b: bool) {
-        self.state.lock().unwrap().portal_blocks = b;
-    }
-    pub fn portal_close_count(&self) -> usize {
-        self.state.lock().unwrap().portal_close_count
-    }
-    pub fn set_collection_locked(&self, l: bool) {
-        self.state.lock().unwrap().collection_locked = l;
-    }
-    pub fn set_unlock_blocks(&self, b: bool) {
-        self.state.lock().unwrap().unlock_blocks = b;
-    }
-    pub fn unlock_count(&self) -> usize {
-        self.state.lock().unwrap().unlock_calls
-    }
-    pub fn last_portal_parent(&self) -> String {
-        self.state.lock().unwrap().last_portal_parent.clone()
-    }
-    pub fn last_doc_add_flags(&self) -> u32 {
-        self.state.lock().unwrap().last_doc_add_flags
-    }
-    pub fn inhibit_count(&self) -> usize {
-        self.state.lock().unwrap().inhibit_count
-    }
-    pub fn registered_doc_count(&self) -> usize {
-        self.state.lock().unwrap().docs.len()
-    }
 
     pub fn all_inhibitors_released(&self) -> bool {
-        self.state.lock().unwrap().inhibit_readers.iter().all(|rd| {
+        self.state().inhibit_readers.iter().all(|rd| {
             let mut pfd = PollFd {
                 fd: rd.as_raw_fd(),
                 events: 0x0011,
@@ -676,7 +644,6 @@ struct PollFd {
     events: i16,
     revents: i16,
 }
-
 unsafe extern "C" {
     fn pipe(fds: *mut c_int) -> c_int;
     fn poll(fds: *mut PollFd, nfds: usize, timeout: c_int) -> c_int;

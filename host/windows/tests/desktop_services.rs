@@ -9,7 +9,8 @@ mod common;
 
 use common::{
     bench_files_common, build_suite_row, call_text, median_us, open_suite_app, p95_us,
-    verify_files_row, verify_secrets_roundtrip, verify_timers_row, BuiltSuiteApp,
+    verify_b6_bg_dispatch, verify_files_row, verify_life_focus, verify_secrets_roundtrip,
+    verify_timers_row, wait_for_watch_hit, BuiltSuiteApp,
 };
 use exact_library_build::Host as BuildHost;
 use exact_linux::{
@@ -22,7 +23,6 @@ use exact_linux::{
     },
     Calls,
 };
-use exact_plan::Value;
 use std::{
     ffi::c_void,
     fs,
@@ -74,7 +74,7 @@ fn bench_windows_timers() {
             sched.set(w + 1, delay);
             let _ = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         }
-        let (mut direct_over, mut exact_over) = (Vec::with_capacity(20), Vec::with_capacity(20));
+        let (mut d_over, mut e_over) = (Vec::with_capacity(20), Vec::with_capacity(20));
         for i in 0..20u64 {
             let t0 = Instant::now();
             assert_ne!(
@@ -84,18 +84,18 @@ fn bench_windows_timers() {
                 0
             );
             unsafe { WaitForSingleObject(timer, 2_000) };
-            direct_over.push(t0.elapsed().saturating_sub(delay).as_secs_f64() * 1e6);
+            d_over.push(t0.elapsed().saturating_sub(delay).as_secs_f64() * 1e6);
 
             let t1 = Instant::now();
             sched.set(100 + i, delay);
             assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), 100 + i);
-            exact_over.push(t1.elapsed().saturating_sub(delay).as_secs_f64() * 1e6);
+            e_over.push(t1.elapsed().saturating_sub(delay).as_secs_f64() * 1e6);
         }
         let (dm, dp, em, ep) = (
-            median_us(&mut direct_over),
-            p95_us(&mut direct_over),
-            median_us(&mut exact_over),
-            p95_us(&mut exact_over),
+            median_us(&mut d_over),
+            p95_us(&mut d_over),
+            median_us(&mut e_over),
+            p95_us(&mut e_over),
         );
         println!("[WIN_BENCH] timers_{delay_ms}ms direct_overshoot_med={dm:.1}us (p95={dp:.1}us) exact_overshoot_med={em:.1}us (p95={ep:.1}us) delta={:+.1}us", em - dm);
     }
@@ -117,7 +117,7 @@ fn bench_windows_life(life_built: &BuiltSuiteApp) {
         fn CloseHandle(h: *mut c_void) -> i32;
     }
     let reason: Vec<u16> = "bench\0".encode_utf16().collect();
-    let mut direct_us = Vec::with_capacity(50);
+    let (mut direct_us, mut exact_us) = (Vec::with_capacity(50), Vec::with_capacity(50));
     for _ in 0..50 {
         let t0 = Instant::now();
         let ctx = ReasonContext {
@@ -128,15 +128,16 @@ fn bench_windows_life(life_built: &BuiltSuiteApp) {
         unsafe {
             let h = PowerCreateRequest(&ctx);
             assert!(!h.is_null());
-            let _ = PowerSetRequest(h, 1);
-            let _ = PowerClearRequest(h, 1);
-            CloseHandle(h);
+            let _ = (
+                PowerSetRequest(h, 1),
+                PowerClearRequest(h, 1),
+                CloseHandle(h),
+            );
         }
         direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
     }
     let mut app = open_suite_app(life_built, None);
     let _ = call_text(&mut app, "probeBgTask", vec![]);
-    let mut exact_us = Vec::with_capacity(50);
     for _ in 0..50 {
         let t0 = Instant::now();
         assert_eq!(call_text(&mut app, "probeBgTask", vec![]), "life-ok");
@@ -203,35 +204,29 @@ fn bench_windows_secrets(dpapi_dir: &Path) {
         fn LocalFree(p: *mut c_void) -> *mut c_void;
     }
 
-    let mut target: Vec<u16> = "exact:dev.exact.bench.direct:k\0".encode_utf16().collect();
-    let mut payload = vec![b'C'; 256];
-    let mk = |t: &mut Vec<u16>, p: &mut Vec<u8>| CredentialW {
-        flags: 0,
-        ty: 1,
-        target: t.as_mut_ptr(),
-        comment: ptr::null_mut(),
-        written: 0,
-        size: p.len() as u32,
-        blob: p.as_mut_ptr(),
-        persist: 2,
-        ac: 0,
-        attrs: ptr::null_mut(),
-        alias: ptr::null_mut(),
-        user: ptr::null_mut(),
-    };
-    let use_credman = unsafe { CredWriteW(&mk(&mut target, &mut payload), 0) != 0 };
-    if use_credman {
+    let (mut target, mut payload) = (
+        "exact:dev.exact.bench.direct:k\0"
+            .encode_utf16()
+            .collect::<Vec<_>>(),
+        vec![b'C'; 256],
+    );
+    let mut cred: CredentialW = unsafe { std::mem::zeroed() };
+    cred.ty = 1;
+    cred.target = target.as_mut_ptr();
+    cred.size = payload.len() as u32;
+    cred.blob = payload.as_mut_ptr();
+    cred.persist = 2;
+    let use_cred = unsafe { CredWriteW(&cred, 0) != 0 };
+    if use_cred {
         unsafe { CredDeleteW(target.as_ptr(), 1, 0) };
     }
 
-    let (mut direct_us, direct_file) =
-        (Vec::with_capacity(20), dpapi_dir.join("direct-bench.dpapi"));
+    let (mut direct_us, df) = (Vec::with_capacity(20), dpapi_dir.join("direct-bench.dpapi"));
     for _ in 0..20 {
         let t0 = Instant::now();
         unsafe {
-            if use_credman {
-                let c = mk(&mut target, &mut payload);
-                assert_ne!(CredWriteW(&c, 0), 0);
+            if use_cred {
+                assert_ne!(CredWriteW(&cred, 0), 0);
                 let mut out = ptr::null_mut();
                 assert_ne!(CredReadW(target.as_ptr(), 1, 0, &mut out), 0);
                 CredFree(out.cast());
@@ -259,13 +254,9 @@ fn bench_windows_secrets(dpapi_dir: &Path) {
                     ),
                     0
                 );
-                fs::write(
-                    &direct_file,
-                    std::slice::from_raw_parts(ob.pb, ob.cb as usize),
-                )
-                .unwrap();
+                fs::write(&df, std::slice::from_raw_parts(ob.pb, ob.cb as usize)).unwrap();
                 LocalFree(ob.pb.cast());
-                let mut enc = fs::read(&direct_file).unwrap();
+                let mut enc = fs::read(&df).unwrap();
                 let (mut di, mut do_) = (
                     DataBlob {
                         cb: enc.len() as u32,
@@ -289,7 +280,7 @@ fn bench_windows_secrets(dpapi_dir: &Path) {
                     0
                 );
                 LocalFree(do_.pb.cast());
-                let _ = fs::remove_file(&direct_file);
+                let _ = fs::remove_file(&df);
             }
         }
         direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
@@ -314,52 +305,48 @@ fn bench_windows_secrets(dpapi_dir: &Path) {
     let (d, e) = (median_us(&mut direct_us), median_us(&mut exact_us));
     println!(
         "[WIN_BENCH] secrets_256b_{} direct_med={d:.1}us exact_med={e:.1}us ratio={:.2}x",
-        if use_credman { "credman" } else { "dpapi" },
+        if use_cred { "credman" } else { "dpapi" },
         e / d.max(0.1)
     );
 }
 
 fn bench_windows_background(bg_built: &BuiltSuiteApp) {
-    let mut direct_us = Vec::with_capacity(5);
+    let run_sch = |args: &[&str]| {
+        assert!(Command::new("schtasks")
+            .creation_flags(0x0800_0000)
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success());
+    };
+    let (mut direct_us, mut exact_us) = (Vec::with_capacity(5), Vec::with_capacity(5));
     for _ in 0..5 {
         let t0 = Instant::now();
-        assert!(Command::new("schtasks")
-            .creation_flags(0x0800_0000)
-            .args([
-                "/Create",
-                "/TN",
-                r"\Exact\dev.exact.bench.direct\sync",
-                "/TR",
-                r"C:\Windows\System32\cmd.exe /c exit 0",
-                "/SC",
-                "ONCE",
-                "/ST",
-                "23:59",
-                "/F"
-            ])
-            .output()
-            .unwrap()
-            .status
-            .success());
-        assert!(Command::new("schtasks")
-            .creation_flags(0x0800_0000)
-            .args([
-                "/Delete",
-                "/TN",
-                r"\Exact\dev.exact.bench.direct\sync",
-                "/F"
-            ])
-            .output()
-            .unwrap()
-            .status
-            .success());
+        run_sch(&[
+            "/Create",
+            "/TN",
+            r"\Exact\dev.exact.bench.direct\sync",
+            "/TR",
+            r"C:\Windows\System32\cmd.exe /c exit 0",
+            "/SC",
+            "ONCE",
+            "/ST",
+            "23:59",
+            "/F",
+        ]);
+        run_sch(&[
+            "/Delete",
+            "/TN",
+            r"\Exact\dev.exact.bench.direct\sync",
+            "/F",
+        ]);
         direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
     }
     let mut app = open_suite_app(
         bg_built,
         Some(PathBuf::from(r"C:\Windows\System32\cmd.exe")),
     );
-    let mut exact_us = Vec::with_capacity(5);
     for _ in 0..5 {
         let t0 = Instant::now();
         assert!(call_text(&mut app, "scheduleWork", vec![]).starts_with("scheduled:"));
@@ -381,8 +368,10 @@ fn windows_five_services_rust_c_and_benchmarks() {
     println!("[WIN_SERVICES] mode={mode}");
     let _ = clean_background_schedules("dev.exact.suite.background", false);
 
-    let tpm_probe = windows_secrets::probe_windows_tpm();
-    let hello_probe = windows_secrets::probe_windows_hello();
+    let (tpm_probe, hello_probe) = (
+        windows_secrets::probe_windows_tpm(),
+        windows_secrets::probe_windows_hello(),
+    );
     println!("[WIN_PROBES] tpm={tpm_probe:?} hello={hello_probe:?}");
 
     let (mut rust_life_built, mut rust_bg_built) = (None, None);
@@ -403,13 +392,7 @@ fn windows_five_services_rust_c_and_benchmarks() {
                 fn SendMessageW(h: isize, msg: u32, wp: usize, lp: isize) -> isize;
             }
             let mut app = open_suite_app(&life, None);
-            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "foreground");
-            app.window_active(false);
-            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
-            app.window_active(true);
-            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "foreground");
-            assert_eq!(call_text(&mut app, "probeBgTask", vec![]), "life-ok");
-
+            verify_life_focus(&mut app);
             let cls: Vec<u16> = "ExactWinLifeMessageWindow\0".encode_utf16().collect();
             let hwnd = unsafe { FindWindowExW(-3, 0, cls.as_ptr(), ptr::null()) };
             assert_ne!(hwnd, 0);
@@ -422,7 +405,6 @@ fn windows_five_services_rust_c_and_benchmarks() {
                 unsafe { SendMessageW(hwnd, msg, wp, 0) };
                 assert_eq!(call_text(&mut app, "lifeStatus", vec![]), want);
             }
-            // B.8: suspend+resume and lock+unlock while inactive must stay background.
             app.window_active(false);
             assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
             for (msg, wp) in [
@@ -453,9 +435,9 @@ fn windows_five_services_rust_c_and_benchmarks() {
 
         let bg = build_suite_row("background", lang, BuildHost::Windows, "windows", release);
         {
-            let bg_folders =
+            let bg_f =
                 windows_files::windows_app_folders("dev.exact.suite.background", false, None);
-            let _ = fs::remove_file(bg_folders.data.join("private/bg-status.txt"));
+            let _ = fs::remove_file(bg_f.data.join("private/bg-status.txt"));
             let mut app = open_suite_app(&bg, Some(PathBuf::from(r"C:\Windows\System32\cmd.exe")));
             assert_eq!(call_text(&mut app, "readWork", vec![]), "pending");
             assert!(call_text(&mut app, "scheduleWork", vec![]).starts_with("scheduled:"));
@@ -491,7 +473,6 @@ fn windows_five_services_rust_c_and_benchmarks() {
         println!("[WIN_SUITE] lang={lang} mode={mode} timers=ok life=ok secrets=ok files=ok background=ok");
     }
 
-    // 2. Bookmarks + ReadDirectoryChangesW.
     {
         let tmp = tempfile::tempdir().unwrap();
         let target_file = tmp.path().join("picked-win.txt");
@@ -502,9 +483,8 @@ fn windows_five_services_rust_c_and_benchmarks() {
             .unwrap();
         drop(picker1);
         let picker2 = windows_files::WindowsFilePicker::new(tmp.path().to_path_buf());
-        let reopened = picker2.open_picked(&bm, true).unwrap();
         assert_eq!(
-            fs::read_to_string(reopened.path.unwrap()).unwrap(),
+            fs::read_to_string(picker2.open_picked(&bm, true).unwrap().path.unwrap()).unwrap(),
             "win-bookmark-ok"
         );
 
@@ -521,21 +501,11 @@ fn windows_five_services_rust_c_and_benchmarks() {
         );
         let _wid = svc.watch(&watch_dir, true).unwrap();
         fs::write(watch_dir.join("changed.txt"), b"hello-win").unwrap();
-        let dl = Instant::now() + Duration::from_secs(5);
-        while !changes
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|c| c.path.ends_with("changed.txt"))
-        {
-            assert!(Instant::now() < dl);
-            std::thread::sleep(Duration::from_millis(15));
-        }
+        wait_for_watch_hit(&changes, "changed.txt");
         svc.unwatch_all();
         println!("[WIN_NATIVE_HOOKS] hwnd_message_power_session=ok bookmark_relaunch=ok read_directory_changes_w=ok");
     }
 
-    // 3. Direct TPM 2.0 PCP test.
     if tpm_probe.is_ok() {
         let tpm =
             windows_secrets::WindowsTpmKeyStore::new("dev.exact.win.tpm.direct".into(), false);
@@ -555,51 +525,14 @@ fn windows_five_services_rust_c_and_benchmarks() {
         println!("[WIN_TPM] pcp_p256_sign_and_ecdh=ok");
     }
 
-    // 4. B.6 non-blocking dispatch latency check on turn thread.
     {
-        use exact_linux::app_code_services::library_session::{
-            abi, services::BackgroundBackend, BgRequest, Replies, Token,
-        };
         let mut bg = windows_background::WindowsTaskSchedulerBackend::new(
             "background.sync",
             "dev.exact.b6".into(),
             true,
             Some(PathBuf::from(r"C:\Windows\System32\cmd.exe")),
         );
-        let replies = Replies::new(Arc::new(|| {}));
-        let extra = Value::list(vec![
-            Value::str("refresh"),
-            Value::str("bgTick"),
-            Value::Option(Some(Box::new(Value::Number(60_000.0)))),
-            Value::Bool(false),
-            Value::Bool(false),
-        ])
-        .to_bytes();
-        let t0 = Instant::now();
-        bg.handle(
-            Token::new(1, 1),
-            BgRequest {
-                action: abi::bg_action::REGISTER,
-                task_id: "t".into(),
-                extra,
-            },
-            &replies,
-        );
-        let dispatch_us = t0.elapsed().as_secs_f64() * 1e6;
-        println!("[WIN_BENCH] b6_bg_register_turn_dispatch={dispatch_us:.1}us");
-        assert!(
-            dispatch_us < 10_000.0,
-            "register blocked turn thread: {dispatch_us:.1}us"
-        );
-        bg.handle(
-            Token::new(1, 2),
-            BgRequest {
-                action: abi::bg_action::UNREGISTER,
-                task_id: "t".into(),
-                extra: Vec::new(),
-            },
-            &replies,
-        );
+        verify_b6_bg_dispatch("WIN_BENCH", &mut bg);
         drop(bg);
         let _ = clean_background_schedules("dev.exact.b6", true);
     }

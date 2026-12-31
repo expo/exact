@@ -125,7 +125,6 @@ impl WatchosKqueueHub {
             0,
         );
         self.shared.lock().unwrap_or_else(|e| e.into_inner()).closed = false;
-
         let (shared, sink) = (self.shared.clone(), self.sink.clone());
         match spawn(Box::new(move || run_loop(kq, shared, sink))) {
             Ok(handle) => {
@@ -235,8 +234,8 @@ impl WatchosKqueueHub {
             0,
             libc::NOTE_TRIGGER,
         );
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
+        if let Some(h) = self.thread.take() {
+            let _ = h.join();
         }
         unsafe { libc::close(self.kq) };
         self.kq = -1;
@@ -253,12 +252,9 @@ fn collect_subdirs(root: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(root) else {
         return;
     };
-    for entry in rd.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            out.push(p.clone());
-            collect_subdirs(&p, out);
-        }
+    for p in rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+        out.push(p.clone());
+        collect_subdirs(&p, out);
     }
 }
 
@@ -273,10 +269,10 @@ fn watch_new_subdirs(
     collect_subdirs(dir, &mut found);
     let missing: Vec<PathBuf> = {
         let g = shared.lock().unwrap_or_else(|e| e.into_inner());
-        if g.closed {
-            return;
-        }
-        let Some(known) = g.paths_by_watch.get(&watch_id) else {
+        let Some(known) = (!g.closed)
+            .then(|| g.paths_by_watch.get(&watch_id))
+            .flatten()
+        else {
             return;
         };
         found.into_iter().filter(|p| !known.contains(p)).collect()
@@ -285,28 +281,25 @@ fn watch_new_subdirs(
         let Ok(fd) = open_evtonly(&sub) else { continue };
         let inserted = {
             let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
-            if g.closed || !g.by_watch.contains_key(&watch_id) {
-                false
-            } else if g
-                .paths_by_watch
-                .entry(watch_id)
-                .or_default()
-                .insert(sub.clone())
-            {
-                g.by_fd.insert(
-                    fd,
-                    WatchedFd {
-                        watch_id,
-                        path: sub.clone(),
-                        recursive: true,
-                        is_root: false,
-                    },
-                );
-                g.by_watch.entry(watch_id).or_default().push(fd);
-                true
-            } else {
-                false
-            }
+            !g.closed
+                && g.by_watch.contains_key(&watch_id)
+                && g.paths_by_watch
+                    .entry(watch_id)
+                    .or_default()
+                    .insert(sub.clone())
+                && {
+                    g.by_fd.insert(
+                        fd,
+                        WatchedFd {
+                            watch_id,
+                            path: sub.clone(),
+                            recursive: true,
+                            is_root: false,
+                        },
+                    );
+                    g.by_watch.entry(watch_id).or_default().push(fd);
+                    true
+                }
         };
         if inserted {
             register_vnode(kq, fd);
@@ -414,8 +407,7 @@ mod tests {
 
     #[test]
     fn b20_new_subdir_under_recursive_watch_is_watched() {
-        let dir = tempfile::tempdir().unwrap();
-        let (tx, rx) = mpsc::channel();
+        let (dir, (tx, rx)) = (tempfile::tempdir().unwrap(), mpsc::channel());
         let mut hub = WatchosKqueueHub::new(Arc::new(move |ev| {
             let _ = tx.send(ev);
         }));
@@ -425,9 +417,8 @@ mod tests {
         std::thread::sleep(Duration::from_millis(80));
         while rx.try_recv().is_ok() {}
         std::fs::write(sub.join("deep.txt"), b"hello").unwrap();
-        let deadline = Instant::now() + Duration::from_millis(500);
-        let mut saw = false;
-        while Instant::now() < deadline {
+        let (dl, mut saw) = (Instant::now() + Duration::from_millis(500), false);
+        while Instant::now() < dl {
             if let Ok(ev) = rx.recv_timeout(Duration::from_millis(50)) {
                 if ev.path == sub || ev.path.starts_with(&sub) {
                     saw = true;
@@ -445,13 +436,14 @@ mod tests {
         let probe = unsafe { libc::dup(0) };
         assert!(probe >= 0);
         unsafe { libc::close(probe) };
-        let err = hub
-            .ensure_started_with(|_| Err(std::io::Error::other("injected")))
-            .unwrap_err();
-        assert_eq!(err.code, "E_IO");
+        assert_eq!(
+            hub.ensure_started_with(|_| Err(std::io::Error::other("injected")))
+                .unwrap_err()
+                .code,
+            "E_IO"
+        );
         assert_eq!(hub.kq, -1);
         let next = unsafe { libc::dup(0) };
-        assert!(next >= 0);
         unsafe { libc::close(next) };
         assert_eq!(next, probe, "kqueue fd leaked on spawn failure");
     }
