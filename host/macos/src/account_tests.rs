@@ -199,26 +199,47 @@ type Note ={notes}"#
     }
 }
 
-/// Account windows sample the language at launch and use no local collection observer.
 #[test]
-fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {
+fn macos_account_clock_links_follow_the_open_views_reads() {
     use super::{compile_presented_app, MacosAppConfig};
     let app = tempfile::tempdir().unwrap();
-    let path = editor_with(app.path(), "draftText = wall.formatLocale");
-    let source = fs::read_to_string(&path).unwrap();
-    let clock = "type Clock = {";
-    assert!(source.contains(clock));
-    fs::write(
-        &path,
-        source.replace(clock, "type Clock = { formatLocale: string,"),
-    )
-    .unwrap();
-    for tables in [false, true] {
-        if tables {
+    let path = editor_control(app.path(), "", "");
+    let plain = fs::read_to_string(&path)
+        .unwrap()
+        .replace("  resource wall = exactTime() as shape Clock\n", "")
+        .replace("wall.epochAtZero + ", "");
+    for (field, ty, regional) in [
+        ("", "", false),
+        ("epochAtZero", "number", false),
+        ("timeZone", "string", false),
+        ("utcOffset", "number", false),
+        ("resolvedLocale", "string", false),
+        ("locale", "string", false),
+        ("firstDayOfWeek", "number", true),
+        ("formatLocale", "string", true),
+        ("tables", "", true),
+    ] {
+        if field == "tables" {
             fs::create_dir(app.path().join("strings")).unwrap();
-            fs::write(app.path().join("strings/en.json"), "{}").unwrap();
-            fs::write(app.path().join("strings/de.json"), "{}").unwrap();
+            for lang in ["en", "de"] {
+                fs::write(app.path().join(format!("strings/{lang}.json")), "{}").unwrap();
+            }
         }
+        let mut source = plain.clone();
+        if !ty.is_empty() {
+            source = source
+                .replace("epochAtZero: number", &format!("{field}: {ty}"))
+                .replace(
+                    "  view:",
+                    "  resource wall = exactTime() as shape Clock\n  view:",
+                )
+                .replacen(
+                    "    column gap=8:",
+                    &format!("    column gap=8:\n      text `${{wall.{field}}}`"),
+                    1,
+                );
+        }
+        fs::write(&path, source).unwrap();
         let compiled = contract::compile_path_collection_mapped(&path).unwrap();
         crate::admit::admit_collection(&compiled).unwrap();
         let presented = compile_presented_app(app.path(), None, false).unwrap();
@@ -226,9 +247,23 @@ fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {
             let mut config = MacosAppConfig::load(app.path()).unwrap();
             let selected = presented.select(&mut config, release);
             assert!(selected.account.is_some());
-            assert_eq!(selected.archive_plan.localized, tables);
             let (header, swift) = super::emit_links(&selected);
-            assert_eq!(swift.contains("func exactMacLocale("), tables);
+            let clock = !field.is_empty();
+            assert!(selected.clock);
+            assert!(swift.contains("exact_session_live_clock(session, macHostNowMs)"));
+            assert_eq!(selected.archive_plan.localized, regional, "{field}");
+            assert_eq!(swift.contains("func exactMacLocale("), regional);
+            assert_eq!(
+                header.contains("exact_account_view_refresh_wall_clock"),
+                clock,
+                "{field}"
+            );
+            assert_eq!(swift.contains("observeWallClock(host)"), clock);
+            assert_eq!(
+                swift.contains("NSLocale.currentLocaleDidChangeNotification"),
+                regional || matches!(field, "locale" | "resolvedLocale"),
+                "{field}"
+            );
             assert!(!header.contains("exact_origin_view_refresh_wall_clock"));
         }
     }
@@ -895,19 +930,32 @@ fn seeded_macos_account_retires_the_view_before_another_login() {
     let source = fs::read_to_string(&path).unwrap();
     fs::write(
         &path,
-        source.replace(
-            r#"notes "/":"#,
-            r#"notes "/" split width=320 minWidth=600:"#,
-        ),
+        source
+            .replace(
+                "epochAtZero: number,",
+                "epochAtZero: number, firstDayOfWeek: number,",
+            )
+            .replace(
+                r#"notes "/":"#,
+                r#"notes "/" split width=320 minWidth=600:"#,
+            ),
     )
     .unwrap();
     let mut config = super::MacosAppConfig::load(dir.path()).unwrap();
     let app = super::compile_presented_app(dir.path(), None, false).unwrap();
-    let (_, links) = super::emit_links(&app.select(&mut config, true));
+    let mut selected = app.select(&mut config, true);
+    // Isolate the observer from the wake host in the window double.
+    selected.clock = false;
+    let (_, links) = super::emit_links(&selected);
     let start = links.find("@MainActor func placeMacPage(").unwrap();
     let (place, _) = links[start..].split_once("\n}").unwrap();
     let placement = dir.path().join("Placement.swift");
-    fs::write(&placement, format!("{place}\n}}\n")).unwrap();
+    let start = links.find("func openAppSession(").unwrap();
+    let (_, clock) = links[start..].split_once("\n}\n").unwrap();
+    let (clock, _) = clock
+        .split_once("@inline(__always) func rearmAppClock(")
+        .unwrap();
+    fs::write(&placement, format!("import AppKit\n{place}\n}}\n{clock}\n")).unwrap();
     let probe = account_check(
         dir.path(),
         &[

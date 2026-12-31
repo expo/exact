@@ -90,22 +90,31 @@ fn is_svg_transition(property: TransitionProperty) -> bool {
 }
 
 pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
+    let list = transitions(transition_text(value)?)?;
+    // A final immediate change cancels earlier visibility timings. Every easing
+    // must still be supported before the canvas can play the list.
+    let immediate = list
+        .matching(Property::Visibility)
+        .is_some_and(|row| !row.starts());
     let mut timings = BTreeMap::new();
-    for row in transitions(transition_text(value)?)?.0 {
+    for row in list.0 {
         // The box of an `svg` leaves these to its drawing. `names_svg` finds them on other boxes.
         if is_svg_transition(row.property) {
             continue;
         }
-        let bit = box_transition(row.property)?;
-        timings.insert(bit, Presentation::timing(&row)?);
+        let timing = Presentation::timing(&row)?;
+        if immediate && row.property == TransitionProperty::Property(Property::Visibility) {
+            continue;
+        }
+        timings.insert(box_transition(row.property)?, timing);
     }
     Some(Declaration::Transition(CssList(Cow::Owned(
         timings.into_iter().collect(),
     ))))
 }
 
-/// The CSS names in a refused transition that a box cannot transition. An `svg` can own the
-/// drawing properties, so they are named only when nothing else explains the refusal.
+/// Properties an Apple host cannot animate on a box. An `svg` can own the drawing
+/// properties, so name them only when nothing else explains the refusal.
 pub fn refused_transitions(plan: &Plan, binding: &BindingsRow) -> Vec<&'static str> {
     let (mut refused, mut drawing, mut timed) = (Vec::new(), Vec::new(), true);
     crate::binding_closed_values(plan, binding, |value| {
@@ -140,7 +149,7 @@ pub fn uses_height_transition(plan: &Plan) -> bool {
     })
 }
 
-fn names(plan: &Plan, binding: &BindingsRow, wanted: impl Fn(Property) -> bool) -> bool {
+pub(super) fn names(plan: &Plan, binding: &BindingsRow, wanted: impl Fn(Property) -> bool) -> bool {
     let mut named = false;
     crate::binding_closed_values(plan, binding, |value| {
         let list = transitions(transition_text(&value)?)?;
