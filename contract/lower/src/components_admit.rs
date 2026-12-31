@@ -833,8 +833,7 @@ pub(crate) fn prepare_with_expanded_tier(
                     keyed.contains(c.name.as_str()),
                     strict,
                     draws(c),
-                    options.web_target
-                        && components_slots::one_scroller(c, &file.components, &style_map),
+                    components_slots::one_scroller(c, &file.components, &style_map),
                 ),
                 &around.tied,
                 &options.declared_views,

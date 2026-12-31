@@ -1,6 +1,78 @@
 //! The extent of a row and of the boxes around it, as far as the plan fixes them.
 use super::*;
+use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::SmallSort;
+
+fn outermost(p: &Plan, arm: Option<ArmsId>) -> Option<ArmsId> {
+    core::iter::successors(arm, |&a| p.region(p.arm(a).region).arm).last()
+}
+
+/// The elements around the nodes that a list holds. The `children` of a call have none of their
+/// own: the element around the slot that the list holds is around them.
+struct Around<'p> {
+    plan: &'p Plan,
+    port: NodesId,
+    fills: BTreeMap<ArmsId, NodesId>,
+}
+
+impl<'p> Around<'p> {
+    fn new<const COMPONENTS: bool>(plan: &'p Plan, port: NodesId) -> Self {
+        let mut around = Self {
+            plan,
+            port,
+            fills: BTreeMap::new(),
+        };
+        if !COMPONENTS {
+            return around;
+        }
+        // The `children` that one component hands to another are found by its own.
+        let mut placed = BTreeSet::new();
+        loop {
+            let before = placed.len();
+            for slot in &plan.component_slots {
+                if placed.contains(&slot.def) {
+                    continue;
+                }
+                let Some(parent) = around.site(slot.parent, slot.arm) else {
+                    continue;
+                };
+                if !around.holds(parent) {
+                    continue;
+                }
+                placed.insert(slot.def);
+                for frame in &plan.component_use_frames {
+                    if let Some(fill) = frame.slot_arm {
+                        if plan.component_use(frame.use_id).def == slot.def {
+                            around.fills.insert(fill, parent);
+                        }
+                    }
+                }
+            }
+            if placed.len() == before {
+                return around;
+            }
+        }
+    }
+
+    fn site(&self, parent: Option<NodesId>, arm: Option<ArmsId>) -> Option<NodesId> {
+        crate::sites::enclosing_site(self.plan, parent, arm).or_else(|| {
+            if self.fills.is_empty() {
+                return None;
+            }
+            self.fills.get(&outermost(self.plan, arm)?).copied()
+        })
+    }
+
+    fn above(&self, id: NodesId) -> Option<NodesId> {
+        let node = self.plan.node(id);
+        self.site(node.parent, node.arm)
+    }
+
+    /// Whether `id` is the list or inside it.
+    fn holds(&self, id: NodesId) -> bool {
+        core::iter::successors(Some(id), |&n| self.above(n)).any(|n| n == self.port)
+    }
+}
 
 fn fixed_height(p: &Plan, id: NodesId) -> bool {
     style(p, id, StyleId::Height).is_some_and(|b| {
@@ -52,9 +124,13 @@ fn flow_block<const COMPONENTS: bool>(p: &Plan, id: NodesId) -> bool {
 }
 
 // A border style alone can consume the default width inside the declared height.
-fn exact_block_heights<const COMPONENTS: bool>(p: &Plan, id: NodesId) -> Option<Vec<i32>> {
+fn exact_block_heights<const COMPONENTS: bool>(
+    around: &Around<'_>,
+    id: NodesId,
+) -> Option<Vec<i32>> {
     use StyleId::*;
-    let in_flow = match crate::sites::enclosing(p, id) {
+    let p = around.plan;
+    let in_flow = match around.above(id) {
         Some(outer) => flow_block::<COMPONENTS>(p, outer),
         // A component body or slot fill can mount in a flex container without a declared parent.
         None => p.node(id).arm.is_none(),
@@ -118,11 +194,12 @@ fn eager_height_value(v: &Value, bases: &[i32]) -> bool {
 
 // With no other flex items or insets, the whole track is available to the fill.
 fn full_column_height<const COMPONENTS: bool>(
-    p: &Plan,
+    around: &Around<'_>,
     id: NodesId,
     fixed_children: &impl Fn(usize, usize) -> bool,
 ) -> bool {
     use StyleId::*;
+    let p = around.plan;
     let Some(track) = p.node(id).parent else {
         return false;
     };
@@ -131,7 +208,9 @@ fn full_column_height<const COMPONENTS: bool>(
         .all(|k| style(p, track, k).is_some());
     fixed_children(track.0 as usize, 1)
         && fixed_children(id.0 as usize, 0)
-        && crate::sites::enclosing(p, track).is_some_and(|n| flow_block::<COMPONENTS>(p, n))
+        && around
+            .above(track)
+            .is_some_and(|n| flow_block::<COMPONENTS>(p, n))
         && required
         && [track, id].into_iter().all(|node| {
             p.node(node).node_type == NodeType::View as u8
@@ -172,7 +251,7 @@ fn direct_row_height<const COMPONENTS: bool>(p: &Plan, port: NodesId, id: NodesI
         NodeType::from_wire(p.node(id).node_type),
         Some(NodeType::View | NodeType::Text)
     ) && flow_block::<COMPONENTS>(p, port)
-        && (p.node(port).arm.is_none() || crate::sites::enclosing(p, port).is_some())
+        && (p.node(port).arm.is_none() || p.layout_parent(&p.node(port)).is_some())
         && bindings(p, id).all(|b| match b.style_id() {
             Some(Height) => local_values::<COMPONENTS>(p, id, &b, |v| eager_height_value(v, &[])),
             Some(PositionType) => local_values::<COMPONENTS>(p, id, &b, |v| {
@@ -183,13 +262,15 @@ fn direct_row_height<const COMPONENTS: bool>(p: &Plan, port: NodesId, id: NodesI
         })
 }
 
-fn exact_eager_height<const COMPONENTS: bool>(p: &Plan, id: NodesId) -> bool {
+fn exact_eager_height<const COMPONENTS: bool>(around: &Around<'_>, id: NodesId) -> bool {
     use StyleId::*;
+    let p = around.plan;
     if p.node(id).node_type != NodeType::View as u8 || !flow_block::<COMPONENTS>(p, id) {
         return false;
     }
-    let Some(bases) = crate::sites::enclosing(p, id)
-        .and_then(|parent| exact_block_heights::<COMPONENTS>(p, parent))
+    let Some(bases) = around
+        .above(id)
+        .and_then(|parent| exact_block_heights::<COMPONENTS>(around, parent))
     else {
         return false;
     };
@@ -214,7 +295,17 @@ pub(super) fn single_row_template(
     p: &Plan,
     port: NodesId,
 ) -> Result<(ArmsId, NodesId), &'static str> {
-    let mut content = p.regions.iter().filter(|r| r.parent == Some(port));
+    filled_row_template(p, port, None)
+}
+
+/// The same where the list also holds the `children` of a call.
+fn filled_row_template(
+    p: &Plan,
+    port: NodesId,
+    fill: Option<ArmsId>,
+) -> Result<(ArmsId, NodesId), &'static str> {
+    let direct = |parent, arm| directly(port, fill, parent, arm);
+    let mut content = p.regions.iter().filter(|r| direct(r.parent, r.arm));
     let arm = content
         .next()
         .filter(|r| r.kind == RegionKind::Each && r.arms.len == 1)
@@ -227,7 +318,7 @@ pub(super) fn single_row_template(
     let mut root = None;
     let mut multiple = false;
     for (i, node) in p.nodes.iter().enumerate() {
-        if node.parent == Some(port) {
+        if direct(node.parent, node.arm) {
             return Err("list.window-content");
         }
         if node.arm == Some(arm) && node.parent.is_none() {
@@ -295,18 +386,31 @@ fn local_values<const COMPONENTS: bool>(
         .is_some()
 }
 
-fn keyed_min_width<const COMPONENTS: bool>(p: &Plan, port: NodesId) -> bool {
+/// Whether a site is a child of the list that also holds the `children` in `fill`.
+fn directly(
+    port: NodesId,
+    fill: Option<ArmsId>,
+    parent: Option<NodesId>,
+    arm: Option<ArmsId>,
+) -> bool {
+    parent == Some(port) || parent.is_none() && fill.is_some() && arm == fill
+}
+
+fn keyed_min_width<const COMPONENTS: bool>(p: &Plan, port: NodesId, fill: Option<ArmsId>) -> bool {
     use StyleId::*;
-    let Ok((arm, row)) = single_row_template(p, port) else {
+    let Ok((arm, row)) = filled_row_template(p, port, fill) else {
         return false;
     };
     // Uses and slot outlets contribute children outside the node table.
     let sibling = |parent: Option<NodesId>, owner| {
-        parent == Some(port) || parent.is_none() && owner == Some(arm)
+        directly(port, fill, parent, owner) || parent.is_none() && owner == Some(arm)
     };
+    // The slot that holds the loop is no sibling of it.
+    let slots = p.component_slots.iter();
+    let slots = slots.filter(|s| sibling(s.parent, s.arm)).count();
     if p.node(row).node_type != NodeType::View as u8
         || p.component_uses.iter().any(|u| sibling(u.parent, u.arm))
-        || p.component_slots.iter().any(|s| sibling(s.parent, s.arm))
+        || slots > usize::from(fill.is_some())
     {
         return false;
     }
@@ -457,24 +561,34 @@ fn positive_flex_width(p: &Plan, port: NodesId) -> bool {
     true
 }
 
-pub(super) fn box_shape<const COMPONENTS: bool>(
-    p: &Plan,
+pub(super) fn box_shape<const COMPONENTS: bool, const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
     id: NodesId,
     window: bool,
     count: &mut impl FnMut(String, AdmissionSite),
 ) {
-    let parent = exact_core_regions::template::layout_parent(p, &p.node(id));
-    let display = parent.and_then(|id| style(p, id, StyleId::Display));
-    let flex = display.is_some_and(|b| !every_value(p, &b, |v| v.as_str() != Some("flex")));
-    let horizontal = flex && parent.is_some_and(|id| horizontal_direction(p, id));
-    let block = !flex
-        && !display.is_some_and(|b| every_value(p, &b, |v| v.as_str() == Some("grid")))
-        && !parent.is_some_and(|id| {
-            matches!(
-                NodeType::from_wire(p.node(id).node_type),
+    let p = mounts.plan;
+    let node = p.node(id);
+    let lays_out = |parent: NodesId| {
+        let display = style(p, parent, StyleId::Display);
+        let flex = display.is_some_and(|b| !every_value(p, &b, |v| v.as_str() != Some("flex")));
+        let block = !flex
+            && !display.is_some_and(|b| every_value(p, &b, |v| v.as_str() == Some("grid")))
+            && !matches!(
+                NodeType::from_wire(p.node(parent).node_type),
                 Some(NodeType::ScrollView | NodeType::List)
-            )
-        });
+            );
+        (flex, flex && horizontal_direction(p, parent), block)
+    };
+    // Each call of a component can put its list into another element.
+    let parents = |parent, arm| mounts.ancestors_until(parent, arm, None, |_, _, _| true);
+    let across = |parent, arm| parents(parent, arm).into_iter().any(|id| lays_out(id).1);
+    let places = parents(node.parent, node.arm);
+    let root_list = places.is_empty();
+    let (mut flex, mut horizontal, mut block) = (false, false, root_list);
+    for (f, h, b) in places.into_iter().map(lays_out) {
+        (flex, horizontal, block) = (flex | f, horizontal | h, block | b);
+    }
     let positive_width = |id| {
         [StyleId::Width, StyleId::MinWidth].into_iter().any(|k| {
             style(p, id, k)
@@ -486,19 +600,39 @@ pub(super) fn box_shape<const COMPONENTS: bool>(
     if !window && (horizontal || possibly_zero) && !positive_width(id) {
         // A zero-area child cannot supply a scrollable overflow rectangle. Its
         // height still contributes to the current engine's eager content size.
-        let rows_have_width = if p.regions.iter().any(|r| r.parent == Some(id)) {
-            keyed_min_width::<COMPONENTS>(p, id)
-        } else {
-            p.nodes
-                .iter()
-                .enumerate()
-                .all(|(i, n)| n.parent != Some(id) || positive_width(NodesId(i as u32)))
+        let around = Around::new::<COMPONENTS>(p, id);
+        let wide = |fill: Option<ArmsId>| {
+            if (p.regions.iter()).any(|r| directly(id, fill, r.parent, r.arm)) {
+                return keyed_min_width::<COMPONENTS>(p, id, fill);
+            }
+            p.nodes.iter().enumerate().all(|(i, n)| {
+                around.site(n.parent, n.arm) != Some(id)
+                    || n.parent.is_none() && fill.is_some() && outermost(p, n.arm) != fill
+                    || positive_width(NodesId(i as u32))
+            })
         };
-        if !(rows_have_width || horizontal && positive_flex_width(p, id)) {
+        let body = outermost(p, node.arm).filter(|_| COMPONENTS);
+        let mut calls = (p.component_uses.iter().enumerate())
+            .filter(|(_, call)| Some(p.component_def(call.def).arm) == body)
+            .peekable();
+        let narrow = if calls.peek().is_none() {
+            !(wide(None) || horizontal && positive_flex_width(p, id))
+        } else {
+            let inner = crate::sites::enclosing(p, id).is_some();
+            calls.any(|(i, call)| {
+                let frame = p.use_frame(exact_plan::ComponentUsesId(i as u32));
+                let row = if inner {
+                    horizontal
+                } else {
+                    across(call.parent, call.arm)
+                };
+                (row || possibly_zero) && !wide(frame.and_then(|f| f.slot_arm))
+            })
+        };
+        if narrow {
             count("list.eager-cross-size".into(), AdmissionSite::Node(id));
         }
     }
-    let root_list = parent.is_none();
     let zero = |v: &Value| fixed(v) == Some(0.) || matches!(v.as_str(), Some("auto" | "0" | "0%"));
     let corner = |v: &Value| fixed(v).is_some() || v.as_str() == Some("0%");
     for (site, key, b) in written_styles(p, id) {
@@ -555,13 +689,9 @@ pub(super) fn box_shape<const COMPONENTS: bool>(
 
 // A full cross size copies the strip's resolved height without rounding
 // another fraction per card. Every intervening box must supply a basis.
-fn full_strip_height(
-    p: &Plan,
-    port: NodesId,
-    id: NodesId,
-    styles: Option<&crate::StyleUnit>,
-) -> bool {
+fn full_strip_height(around: &Around<'_>, id: NodesId, styles: Option<&crate::StyleUnit>) -> bool {
     use exact_core::style_ir::StyleValue;
+    let (p, port) = (around.plan, around.port);
     let plain = |s: &str| crate::theme::any_token(p, s).is_none();
     let keyword = |key, word: &str| {
         unique_style_binding(p, port, key)
@@ -574,7 +704,7 @@ fn full_strip_height(
     {
         return false;
     }
-    for box_id in ancestors(p, id) {
+    for box_id in core::iter::successors(around.above(id), |&n| around.above(n)) {
         let Some(b) = unique_style_binding(p, box_id, StyleId::Height) else {
             return false;
         };
@@ -629,12 +759,13 @@ pub(super) fn row_geometry<const COMPONENTS: bool>(
     count: &mut impl FnMut(String, AdmissionSite),
 ) {
     let across = window && runs_across(p, port);
+    let around = Around::new::<COMPONENTS>(p, port);
     // A child belongs to this list if its parent is the list or belongs to it.
     // Reuse only the previous 256 answers. Distant or later parents still walk
     // the enclosing nodes, including parents reached through region arms.
     let mut below = [false; 256];
     for (i, node) in p.nodes.iter().enumerate() {
-        let parent = crate::sites::enclosing_row(p, &node);
+        let parent = around.site(node.parent, node.arm);
         let root = parent == Some(port);
         let inside = root
             || parent.is_some_and(|n| {
@@ -642,7 +773,7 @@ pub(super) fn row_geometry<const COMPONENTS: bool>(
                 if j < i && i - j <= below.len() {
                     below[j % below.len()]
                 } else {
-                    ancestors(p, n).any(|a| a == port)
+                    around.holds(n)
                 }
             });
         below[i % below.len()] = inside;
@@ -691,12 +822,16 @@ pub(super) fn row_geometry<const COMPONENTS: bool>(
                             absolute(v)
                                 || key == Height
                                     && v.as_str() == Some("100%")
-                                    && full_strip_height(p, port, id, styles)
+                                    && full_strip_height(&around, id, styles)
                         })
                         && (key != Height
                             || !(root && direct_row_height::<COMPONENTS>(p, port, id))
-                                && !exact_eager_height::<COMPONENTS>(p, id)
-                                && !full_column_height::<COMPONENTS>(p, id, fixed_children)) =>
+                                && !exact_eager_height::<COMPONENTS>(&around, id)
+                                && !full_column_height::<COMPONENTS>(
+                                    &around,
+                                    id,
+                                    fixed_children,
+                                )) =>
                 {
                     "list.row-percentage-height"
                 }
