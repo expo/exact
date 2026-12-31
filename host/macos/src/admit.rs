@@ -193,59 +193,6 @@ fn audio_level_refusal(plan: &Plan, is_origin: bool) -> Option<MacosAdmissionRef
     }
 }
 
-// A computed id can resolve only at presentation. It admits a literal that names no other
-// element, because the file input could have that id.
-fn file_picker_targets(plan: &Plan) -> bool {
-    use exact_apple_tool::admit::{inactive_site, last_prop};
-    use exact_core_plan::BindingKey;
-    use exact_plan::{NodesId, Opcode, StrId};
-    let files: BTreeSet<_> = exact_core_plan::file_inputs(plan).map(|id| id.0).collect();
-    let (mut ids, mut others, mut computed) = (BTreeSet::new(), BTreeSet::new(), false);
-    for (i, node) in plan.nodes.iter().enumerate() {
-        let id = NodesId(i as u32);
-        let Some(binding) = last_prop(plan, &node, exact_schema::PropId::Id) else {
-            continue;
-        };
-        if inactive_site(plan, id) {
-            continue;
-        }
-        match (files.contains(&id.0), binding.direct_text(plan)) {
-            (true, Some(name)) => _ = ids.insert(name),
-            (true, None) => computed = true,
-            (false, Some(name)) => _ = others.insert(name),
-            (false, None) => {}
-        }
-    }
-    if ids.is_empty() && !computed {
-        return false;
-    }
-    let mut supported = true;
-    plan.each_code(&mut |code| {
-        let mut joins = BTreeSet::new();
-        let mut literal = None;
-        for ins in exact_plan::bytecode::instructions(&plan.code_at(code)) {
-            let ins = ins.expect("validated instruction");
-            if matches!(
-                ins.op,
-                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
-            ) {
-                joins.insert(ins.args[0] as usize);
-            }
-            if ins.op == Opcode::Command
-                && !joins.contains(&ins.pc)
-                && plan.str(StrId(ins.args[0] as u32)) == "showPicker"
-                && literal.is_some_and(|name: &str| {
-                    !ids.contains(name) && (!computed || others.contains(name))
-                })
-            {
-                supported = false;
-            }
-            literal = (ins.op == Opcode::Str).then(|| plan.str(StrId(ins.args[0] as u32)));
-        }
-    });
-    supported
-}
-
 pub(super) fn plan_refusals(
     plan: &Plan,
     app_dir: &Path,
@@ -552,7 +499,9 @@ pub(super) fn plan_refusals(
             });
         }
     }
-    if exact_core_plan::uses_show_picker(plan) && (is_origin || !file_picker_targets(plan)) {
+    if exact_core_plan::uses_show_picker(plan)
+        && (is_origin || !exact_core_plan::file_picker_targets(plan, inactive_site))
+    {
         out.push(keyed(
             "command.showPicker",
             "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",
