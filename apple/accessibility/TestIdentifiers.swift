@@ -255,7 +255,9 @@ private func viewlessAutomationList<T: UIView>(
     @available(iOS 17.0, *)
     override var automationElements: [Any]? {
       get {
-        guard isPagingEnabled, let shown = super.automationElements else {
+        guard isPagingEnabled, (self as? SceneScroll)?.givesList != true,
+          let shown = super.automationElements
+        else {
           return super.automationElements
         }
         return shown

@@ -973,6 +973,16 @@ final class SessionView: UIView {
     containerAccess.insert(ObjectIdentifier(view))
     // Rows come and go while VoiceOver stays inside, so UIKit asks each time.
     view.accessibilityElementsBlock = { [weak self] in self?.accessibleContent(id, inside: true) }
+    #if TEST_IDENTIFIERS
+      // Without a list of its own, UIKit gives a UI test the one above, which has no plain boxes.
+      (view as? SceneScroll)?.givesList = true
+      view.automationElementsBlock = { [weak self, unowned view] in
+        self.map {
+          containerAutomationList(
+            view, $0.accessibleContent(id, forAutomation: true, inside: true))
+        }
+      }
+    #endif
   }
   /// The elements in `root`, or only those below it when it is a scroller that gives its own list.
   func accessibleContent(_ root: UInt32?, forAutomation: Bool = false, inside: Bool = false)
