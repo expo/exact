@@ -61,6 +61,10 @@ void exact_account_origin_authorized(void *done, int32_t end, const uint8_t *cal
                                      size_t len);
 // Only an HTTP actor asks for the one-hop SOCKS port on 127.0.0.1. Zero uses the normal session.
 uint16_t exact_account_origin_proxy(const void *done);
+// On the task's serial delegate queue, report a streaming head (status and encoded
+// headers), then body parts (status zero). Cancel on false. Answer once at completion.
+bool exact_account_origin_streaming(const void *done);
+bool exact_account_origin_part(void *done, uint16_t status, const uint8_t *data, size_t len);
 // A request's answer: an HTTP status, its headers and its body, or -1 network, -2 timeout,
 // -3 refused or -4 decode. A failure carries the carrier's text as the body.
 void exact_account_origin_answered(void *done, int32_t status, const uint8_t *headers,

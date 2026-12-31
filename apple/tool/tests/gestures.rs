@@ -145,6 +145,12 @@ fn a_choice_starts_a_presenting_call_and_a_drag_does_not() -> Result<()> {
 }
 
 #[test]
+#[ignore = "swipes and holds whole-row grips with real touches on an owned iOS simulator"]
+fn a_swipe_scrolls_a_row_grip_and_a_hold_lifts_it() -> Result<()> {
+    drag_test("gestures/row-grip", "row-grip", "testRowGrip")
+}
+
+#[test]
 #[ignore = "drags a row far past its own place with real touches on an owned iOS simulator"]
 fn a_drag_outlives_the_row_it_started_from() -> Result<()> {
     drag_test("gestures/long-order", "long-order", "testLongOrder")
@@ -319,8 +325,11 @@ fn drag_test_on(
         reference: false,
     };
     let product = build::build_app_core_from(options, app, &source)?;
-    let observer =
-        include_str!("gestures/Drags.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let observer = concat!(
+        include_str!("gestures/Drags.swift"),
+        include_str!("gestures/RowGrip.swift")
+    )
+    .replace("PRODUCT_IDENTIFIER", &product.identifier);
     let name = format!("{app}-{}", std::process::id());
     let mut device = create(&name)?;
     let result = device

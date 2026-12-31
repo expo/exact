@@ -1,11 +1,15 @@
 import AppKit
 
+// The list itself uses the row bit to enable Delete.
+@MainActor func macSelectionRow(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  selectionState(scene, id) & (macBoundListMask | macBoundRowMask) == macBoundRowMask
+}
+
 /// Linked only with a list that has `bind=` or is a sidebar. A click on a row gives its list the
 /// keys, as in AppKit's table, unless the row leaves the focus where it is.
 @MainActor func focusMacList(_ row: SceneControlView) {
   guard let host = row.enclosingSessionView(), let scene = host.snapshot, let window = row.window,
-    selectionState(scene, row.nodeId) & macBoundRowMask != 0
-      || host.sidebarLists.holds(row.nodeId),
+    macSelectionRow(scene, row.nodeId) || host.sidebarLists.holds(row.nodeId),
     !macRetainsFocus(scene, row.nodeId)
   else { return }
   let owners = sequence(first: row as NSView, next: \.superview)
@@ -74,7 +78,7 @@ extension FlippedDocumentView {
     else { return false }
     return scene.children(scroll.nodeId).contains { child in
       ([child] + scene.children(child)).contains {
-        selectionState(scene, $0) & macBoundRowMask != 0
+        macSelectionRow(scene, $0)
       }
     }
   }

@@ -450,6 +450,7 @@ fn command_button(plan: &Plan, letter: &str, allow_shift: bool) -> bool {
 /// A computed shortcut can name a system command after launch.
 fn takes_command(plan: &Plan, node: &NodesRow, letters: &[&str], allow_shift: bool) -> bool {
     let matches = |chord: &str| {
+        let chord = chord.strip_prefix("Physical+").unwrap_or(chord);
         let parts: Vec<_> = chord.split('+').map(str::to_ascii_lowercase).collect();
         let command = |part: &String| matches!(part.as_str(), "meta" | "command" | "cmd");
         parts.split_last().is_some_and(|(key, held)| {
@@ -1308,6 +1309,28 @@ pub fn appearance_effects(plan: &Plan) -> bool {
 }
 
 pub use exact_core_plan::route_sheets;
+
+/// Both Apple hosts index column preferences by the scene's one-based route.
+pub fn inspector_widths(plan: &Plan) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    if !plan.route_inspector_widths.is_empty() && attached_inspectors(plan) {
+        out.push_str("func inspectorWidth(_ host: SessionView, _ route: UInt32) -> (width: CGFloat, min: CGFloat, max: CGFloat)? {\n  switch route {\n");
+        for r in &plan.route_inspector_widths {
+            writeln!(
+                out,
+                "  case {}: return ({}, {}, {})",
+                r.route.0 + 1,
+                r.width,
+                r.min_pane,
+                r.max_pane
+            )
+            .unwrap();
+        }
+        out.push_str("  default: return nil\n  }\n}\n");
+    }
+    out
+}
 
 /// An inspector attaches beside a page of a split. Without one it is only a sheet.
 pub fn attached_inspectors(plan: &Plan) -> bool {

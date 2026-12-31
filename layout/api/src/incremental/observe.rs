@@ -841,7 +841,8 @@ impl crate::job::JobState {
             return None;
         }
         let obs = self.caches.observation(&node).filter(|o| o.standing != 0)?;
-        let parent = obs.parent()?;
+        // The box that asked can have been removed since, and this one moved to another.
+        let parent = obs.parent().filter(|&parent| tree.contains(parent))?;
         self.joins(
             node,
             &Caller {
