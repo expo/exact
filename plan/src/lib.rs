@@ -319,62 +319,10 @@ pub mod generated {
     #[cfg(all(test, not(exact_flat_code), not(exact_core_no_std)))]
     mod validation_tests;
 
+    mod jump_checks;
     #[cfg(not(any(exact_flat_code, exact_text_root)))]
-    fn validation_slot(slots: &[u64], key: u64, hash: u64) -> usize {
-        // Bound work on colliding input. Replacing a checked range costs a
-        // rescan on its next use. Only a full range match can skip a check.
-        let mask = slots.len() - 1;
-        let mut index = (hash >> (64 - slots.len().ilog2())) as usize;
-        for _ in 1..32 {
-            if slots[index] == 0 || slots[index] == key {
-                break;
-            }
-            index = (index + 1) & mask;
-        }
-        index
-    }
-
-    // Reused across a validation pass. Each bit marks an instruction
-    // end in the current body, including a jump to its end.
-    struct JumpChecks {
-        #[cfg(test)]
-        scans: usize,
-        boundaries: Vec<u64>,
-        // Both offsets fit the body's u32 byte length. A callback stores the
-        // count through its own jump, before any jumps inside the callback.
-        jumps: Vec<(u32, u32)>,
-        bodies: Vec<usize>,
-        validated: [u64; 512],
-        #[cfg(not(any(exact_flat_code, exact_text_root)))]
-        wide: Vec<u64>,
-    }
-
-    impl JumpChecks {
-        /// The ranges that passed, by the slots of the table in use.
-        #[inline]
-        fn validated(&mut self) -> &mut [u64] {
-            #[cfg(not(any(exact_flat_code, exact_text_root)))]
-            if !self.wide.is_empty() {
-                return &mut self.wide;
-            }
-            &mut self.validated
-        }
-    }
-
-    impl Default for JumpChecks {
-        fn default() -> Self {
-            Self {
-                boundaries: Vec::new(),
-                jumps: Vec::new(),
-                bodies: Vec::new(),
-                validated: [0; 512],
-                #[cfg(not(any(exact_flat_code, exact_text_root)))]
-                wide: Vec::new(),
-                #[cfg(test)]
-                scans: 0,
-            }
-        }
-    }
+    use jump_checks::validation_slot;
+    use jump_checks::JumpChecks;
 }
 
 pub use generated::*;
