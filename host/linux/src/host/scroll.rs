@@ -55,11 +55,47 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         readings.collect()
     }
 
+    /// Take the place of a scroller that opens at its end or follows it. A list has it in the
+    /// engine. A sideways `scroll` goes there each time its content becomes wider than its box.
+    fn place_at_ends(&mut self) {
+        let extents = self.snapshot.rows::<exact_scene::ScrollExtent>();
+        let ends = extents.values().map(|(extent, _)| extent.node);
+        let placed = |&node: &u32| {
+            let list = self.engine.list_rows(node);
+            list.is_some_and(|list| list.end_slack > 0.) || self.engine.display_opens_at_end(node)
+        };
+        let ends: Vec<_> = ends.filter(placed).collect();
+        for node in ends {
+            let list = self.engine.holds_window(node);
+            #[cfg(feature = "pointing")]
+            if self.engine.reports_scroll_x(node) {
+                let most = furthest(&self.snapshot, node, true).unwrap_or(0.);
+                if most == 0. {
+                    self.across.remove(&node);
+                } else if !self.across.contains_key(&node) {
+                    self.across.insert(node, if list { 0. } else { most });
+                    if !list {
+                        let owner = &self.snapshot.item(node).unwrap().node;
+                        let left = crate::paint::from_start(owner, most, most);
+                        self.report_offset(node, left, most);
+                    }
+                }
+                continue;
+            }
+            if list {
+                self.scroll.entry(node).or_default();
+            }
+        }
+    }
+
     /// Drop the offsets of unmounted scrollers, and move that of each list with its rows.
     pub(super) fn follow_lists(&mut self, before: &[Reading]) {
-        let (engine, scene) = (&self.engine, &self.snapshot);
         // GTK owns its live offsets.
         let native = self.native_aim.is_some();
+        if !native {
+            self.place_at_ends();
+        }
+        let (engine, scene) = (&self.engine, &self.snapshot);
         let follow = |node: u32, offset: &mut f32, across: bool| {
             let Some(most) = furthest(scene, node, across) else {
                 return false;

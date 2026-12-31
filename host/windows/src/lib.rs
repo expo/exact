@@ -667,6 +667,9 @@ impl Program {
         if !cfg!(feature = "shell") && exact_core_plan::lists::uses_strip(&plan) {
             return Err("This display does not scroll sideways. Build exact-windows with --features shell, or omit virtualized=true from the list with display=\"flex\".".into());
         }
+        if !cfg!(feature = "shell") && exact_core_plan::lists::has_scroll_from_end(&plan) {
+            return Err("This display does not scroll sideways. Build exact-windows with --features shell, or remove scroll-start from the scroll.".into());
+        }
         let mut caption = false;
         for node in plan.nodes.iter() {
             use NodeType::*;

@@ -1414,7 +1414,7 @@ component App:
 
 ### Open a sideways scroll at its end
 
-On the web, iOS, macOS and Android, set `scroll-start="end"` on a sideways `scroll` to open it at its trailing edge. The newest week comes last in this chart, and the chart opens there:
+Set `scroll-start="end"` on a sideways `scroll` to open it at its trailing edge. The newest week comes last in this chart, and the chart opens there:
 
 ```contract
 component App:
@@ -1430,7 +1430,6 @@ component App:
 - The scroll must move sideways only, so write both `overflow-x="scroll"` and `overflow-y="hidden"`. For a vertical transcript, use a [virtualized list](#long-and-grouped-lists).
 - Leave out `scrollLeft` and `scrollTop`, which also say where the scroll opens. The compiler refuses either one beside `scroll-start` (`lower-scroll-start`).
 - In a right-to-left layout the trailing edge is the left one, and the scroll opens there.
-- Linux and Windows refuse `scroll-start` on a `scroll`. For those hosts, leave it out and put the newest item first.
 
 ### Know when an element comes into view
 
@@ -1788,10 +1787,11 @@ component Groceries:
 - Every host draws a virtualized list and sends `reachstart` and `reachend`.
 - On iOS, macOS, Android and the web, the rows on screen stay in place when keyed rows arrive or leave above them, also during a scroll. A reader at the very start sees new first rows instead. With `reachstart` the list has asked for those rows, so the reader stays there too. The [long list recipe](../../@main/contract/reference/docs/recipes/long-lists.md) pages in both directions.
 - On Windows, the rows on screen also stay in place when keyed rows arrive or leave in front of them, in vertical and sideways virtualized lists. A list at its very start shows the new first rows, even when `reachstart` asked for them.
-- On the web, on iOS, on Android and in standalone macOS apps, `scroll-start="end"` opens a virtualized list at its last row. Add `scrollFollowEnd=true` to keep a reader who is at the end there as rows arrive, as in `list virtualized=true scroll-start="end" scrollFollowEnd=true height=400`. On iOS and macOS, both also work in an app that uses a collection or draws a canvas. On iOS, both also work in `exact dev ios`. A reader who scrolls away stays where they are until they return to the end. The [chat thread recipe](../../@main/contract/reference/docs/recipes/chat-thread.md) uses both.
-- Write `scrollFollowEnd` as `true` or `false`. Only macOS also takes an expression.
+- On the web, iOS, Android, Linux and Windows and in standalone macOS apps, `scroll-start="end"` opens a virtualized list at its last row. Add `scrollFollowEnd=true` to keep a reader who is at the end there as rows arrive, as in `list virtualized=true scroll-start="end" scrollFollowEnd=true height=400`. On iOS and macOS, both also work in an app that uses a collection or draws a canvas. On iOS, both also work in `exact dev ios`. A reader who scrolls away stays where they are until they return to the end. The [chat thread recipe](../../@main/contract/reference/docs/recipes/chat-thread.md) uses both.
+- Write `scrollFollowEnd` as `true` or `false`. Only macOS and Windows also take an expression.
 - On the web, a list with either setting needs a limited height of its own, such as `height=400`, or `flex=1 min-height=0` in a parent with a height. The build refuses both settings on a list that grows with its page or that keeps every row mounted.
-- Linux and Windows refuse both settings on a virtualized list. There, call `scrollIntoView` with the list's `id` and the last row's key in an action. The action that adds a row can also show it: `scrollIntoView("messages", id, block="end")`.
+- To show the last row to a reader who has scrolled away, for example after they send a message, call `scrollIntoView` with the list's `id` and the row's key in the action: `scrollIntoView("messages", id, block="end")`.
+- Linux and Windows follow the end of a virtualized list only. They refuse `scrollFollowEnd` on a `scroll`.
 - iOS, macOS and Android draw swipe to delete, and their screen readers offer Delete as an action of the row. The web, Linux and Windows refuse it.
 - A web list can use a `link`, `image` or `button` as the whole row. Each starts a new line by default. Give images a width and height to reserve their space while they load. If every image fails and the rows collapse, they stay mounted. You can retry with new image addresses and keep the same row keys.
 - The web measures the list, so its `height` or `max-height` can be computed, as in `height=max(180, screen.height - 200)`, or a percentage of a parent that has a height. If the parent has no height, a percentage sets no limit and every row stays mounted.

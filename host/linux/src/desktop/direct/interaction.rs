@@ -411,6 +411,7 @@ impl Model {
                 pictured: false,
                 quiet: None,
                 across: false,
+                end: Default::default(),
                 rows: None,
                 program: None,
                 snap: Default::default(),

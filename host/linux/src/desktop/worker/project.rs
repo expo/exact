@@ -692,6 +692,11 @@ pub(super) fn project<const MOTION: bool>(
                         host.engine.scroll_quiet_interval(node)
                     },
                     across,
+                    end: End {
+                        opens: host.engine.display_opens_at_end(node),
+                        follows: list.is_some_and(|list| list.end_slack > 0.),
+                        page: if across { rect.w } else { rect.h },
+                    },
                     joins_press: host.joins_press,
                     pictured: images.iter().any(|row| row.kind != 2),
                     program,
