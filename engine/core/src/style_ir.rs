@@ -450,16 +450,18 @@ impl ComputedStyle {
     pub fn written(&self, property: StylePropId) -> bool {
         (1..=64).contains(&property.0) && self.written & (1 << (property.0 - 1)) != 0
     }
-    pub(crate) fn layout_equal(&self, other: &Self) -> bool {
-        // Properties whose authored-vs-implied presence changes default box sizing or
-        // scroll overflow even when their computed value equals the initial value.
-        const LAYOUT_WRITTEN: u64 = (1 << (StylePropId::WIDTH.0 - 1))
+    /// The bits of [`Self::written`] for the properties whose authored-vs-implied presence
+    /// changes default box sizing or scroll overflow even when their computed value equals the
+    /// initial value.
+    const fn layout_written_bits() -> u64 {
+        (1 << (StylePropId::WIDTH.0 - 1))
             | (1 << (StylePropId::HEIGHT.0 - 1))
             | (1 << (StylePropId::MIN_WIDTH.0 - 1))
             | (1 << (StylePropId::MAX_WIDTH.0 - 1))
             | (1 << (StylePropId::DISPLAY.0 - 1))
             | (1 << (StylePropId::ALIGN.0 - 1))
             | (1 << (StylePropId::BOX_SIZING.0 - 1))
+            | (1 << (StylePropId::OVERFLOW_X.0 - 1))
             | (1 << (StylePropId::OVERFLOW_Y.0 - 1))
             | (1 << (StylePropId::PADDING.0 - 1))
             | (1 << (StylePropId::PAD_TOP.0 - 1))
@@ -498,8 +500,30 @@ impl ComputedStyle {
                 (1 << (StylePropId::WHITE_SPACE.0 - 1)) | (1 << (StylePropId::LINE_CLAMP.0 - 1))
             } else {
                 0
-            };
-        (self.written & LAYOUT_WRITTEN) == (other.written & LAYOUT_WRITTEN)
+            }
+            | if cfg!(exact_host_appkit) {
+                // An AppKit button asks whether its title's font is the author's.
+                (1 << (StylePropId::FONT_SIZE.0 - 1))
+                    | (1 << (StylePropId::WEIGHT.0 - 1))
+                    | (1 << (StylePropId::FONT_STYLE.0 - 1))
+                    | (1 << (StylePropId::FONT_FAMILY.0 - 1))
+            } else {
+                0
+            }
+    }
+    /// [`Self::written`] for code that lays out by the answer: an edit reaches layout only where
+    /// [`Self::layout_equal`] compares the property too, which a debug build checks.
+    pub fn authored(&self, property: StylePropId) -> bool {
+        debug_assert!(
+            (1..=64).contains(&property.0)
+                && Self::layout_written_bits() & (1 << (property.0 - 1)) != 0,
+            "add {property:?} to `layout_written_bits`: layout reads whether it is written"
+        );
+        self.written(property)
+    }
+    pub(crate) fn layout_equal(&self, other: &Self) -> bool {
+        let changed = self.written ^ other.written;
+        changed & const { Self::layout_written_bits() } == 0
             && self.limits == other.limits
             && self.width == other.width
             && self.height == other.height

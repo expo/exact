@@ -270,3 +270,51 @@ component App:
     await show('Saved');
     expect(requests).toEqual(['GET', 'POST']);
   }), 30000);
+
+test('a refresh compares the list of a reply once for all the rows that keep the reply', () =>
+  exerciseSource(`routes nav:
+  tab home "/" render=client
+  tab help "/help" render=client
+type Item = { id: string, price: number }
+type Shelf = { items: Item[], currency: string, unit: string }
+source load() -> Shelf:
+  url "https://app.test/shelf"
+component App:
+  resource shelf = load() as shape Shelf else empty()
+  state asked = 0
+  action again:
+    asked = asked + 1
+    refresh shelf
+  view:
+    main navigationKey=top(nav).url:
+      button "Again" press=again
+      text asked.toString()
+      for id in range(40) key=id:
+        column:
+          text shelf.currency
+          text shelf.unit testId=\`unit-\${id}\`
+`, [[]], async (page, {click}) => {
+    // The lists differ only in the last price, which nothing else on the page can equal.
+    let price = 1e6;
+    await page.route('https://app.test/shelf', route => {
+      const items = Array.from({length: 512}, (_, id) => ({id: `${id}`, price: id < 511 ? id : ++price}));
+      return route.fulfill({json: {items, currency: 'EUR', unit: `kg ${price}`}});
+    });
+    await page.addInitScript(() => {
+      const is = Object.is;
+      globalThis.comparisons = 0;
+      Object.is = (a, b) => {
+        if (a > 1e6 && b > 1e6) globalThis.comparisons++;
+        return is(a, b);
+      };
+    });
+    const last = unit => page.getByTestId('unit-39').filter({hasText: unit}).waitFor();
+    await page.goto('https://app.test/');
+    await last('kg 1000001');
+    await page.evaluate(() => { globalThis.comparisons = 0; });
+    await click('Again');
+    await last('kg 1000002');
+    const comparisons = await page.evaluate(() => globalThis.comparisons);
+    expect(comparisons).toBeGreaterThan(0);
+    expect(comparisons).toBeLessThan(5);
+  }), 30000);

@@ -276,6 +276,10 @@ pub(crate) fn check_prop_value(
     if bool_words(prop).is_some() && matches!(ty, Ty::Bool) {
         return Ok(());
     }
+    // validate_list has already checked the literal count in fit(N).
+    if prop == PropId::EstimatedItemWidth && matches!(value, Expr::Str(..)) {
+        return Ok(());
+    }
     let ok = matches!(
         (want, ty),
         (_, Ty::Unknown)

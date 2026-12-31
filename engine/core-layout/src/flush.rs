@@ -37,8 +37,9 @@ pub(super) struct ButtonChrome {
 impl ButtonChrome {
     pub(super) fn for_title(style: &ComputedStyle, symbol_extent: i32, insets: i32) -> Self {
         use exact_core::style_ir::{StylePropId as P, StyleValue};
-        let owns =
-            |a, b| !UIKIT || !(style.written(P::PADDING) || (style.written(a) && style.written(b)));
+        let owns = |a, b| {
+            !UIKIT || !(style.authored(P::PADDING) || (style.authored(a) && style.authored(b)))
+        };
         let (column, gap) = style.caption_axis();
         let gap = match gap {
             StyleValue::Length(units) => units.max(0),
@@ -59,7 +60,7 @@ impl ButtonChrome {
             } else {
                 0
             },
-            one_side: UIKIT && style.written(P::PAD_LEFT) != style.written(P::PAD_RIGHT),
+            one_side: UIKIT && style.authored(P::PAD_LEFT) != style.authored(P::PAD_RIGHT),
             vertical: owns(P::PAD_TOP, P::PAD_BOTTOM),
             column,
             gap,
