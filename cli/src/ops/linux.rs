@@ -147,6 +147,12 @@ fn collection(
             declaration.name
         ).into());
     }
+    if api::providers::login_item(plan.plan()) {
+        return Err(format!(
+            "An app with the collection `{}` cannot use @exact/login-item on Linux. Remove its calls from the Linux entry.",
+            declaration.name
+        ).into());
+    }
     let root = map.compiled_app_root();
     stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan(), true)?;
     let manifest = contract::Manifest::read(root)?;

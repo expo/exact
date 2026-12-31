@@ -12,11 +12,14 @@ use uniform::{
 };
 pub(super) use uniform::{Look, Other};
 
+mod eased;
 mod fonts;
 mod moving;
 #[cfg(all(test, feature = "context-menus"))]
 mod tests;
 mod words;
+use eased::Eased;
+pub(super) use eased::{End, Plays, SIDES};
 use moving::{Brush, Moves, Moving, Parts};
 pub(super) use words::Words;
 
@@ -44,8 +47,15 @@ impl uniform::Encoded for File {
     }
 }
 
+/// What a frame shows, and what a transition eases in it.
+#[derive(Default)]
+pub(super) struct Sheets {
+    all: Vec<Sheet>,
+    eased: Vec<Eased>,
+}
+
 /// The page, a dialog or popover over it, or a box that moves in one of them.
-pub(super) struct Sheet {
+struct Sheet {
     shows: Part,
     /// Where the box is in the page, in CSS pixels.
     frame: (f32, f32, f32, f32),
@@ -70,9 +80,6 @@ impl Part {
         }
     }
 }
-
-/// Gives the values that nodes have in place of those of the page and of their states.
-pub(super) type Tints = Rc<dyn Fn() -> Vec<Look>>;
 
 /// Makes the page of each scene, on the thread that has the engine.
 pub(super) struct Painter {
@@ -106,7 +113,7 @@ impl Painter {
         rows: &[ImageNodeRow],
         cache: &raster::Cache,
         (palette, bits): (crate::paint::Palette, Option<impl Fn(u32) -> u32>),
-    ) -> Vec<Sheet> {
+    ) -> Sheets {
         let reader = &mut self.reader;
         let named = |source: &str| rows.iter().any(|row| row.source == source);
         self.files.retain(|source, _| {
@@ -153,7 +160,8 @@ impl Painter {
             .filter(|c| pops(&c.meta))
             .map(|c| c.target.node);
         let over: Vec<u32> = dialog.into_iter().chain(popovers).collect();
-        let looks = looks(scene, (companion, controls), (palette, colours));
+        let mut looks = looks(scene, (companion, controls), (palette, colours));
+        let eased = eased::eased(scene, controls, &mut looks);
         let page = (scene, companion);
         let moving = self.moving(page, (controls, reorder), (&layers, &over), &looks);
         let line = worker::lines::colour(palette);
@@ -181,7 +189,8 @@ impl Painter {
                 shows,
             })
         });
-        read.collect()
+        let all = read.collect();
+        Sheets { all, eased }
     }
 }
 
@@ -392,7 +401,10 @@ pub(super) struct StageData {
     states: RefCell<Vec<(State, u32)>>,
     /// and what the player gave boxes.
     played: RefCell<Vec<Look>>,
-    tints: RefCell<Option<Tints>>,
+    player: RefCell<Option<Rc<dyn Plays>>>,
+    /// What a transition eases in the window, and where this last told the player to bring it.
+    eased: RefCell<Rc<Vec<Eased>>>,
+    ends: RefCell<Vec<End>>,
     parts: RefCell<Parts>,
     /// What looks after each layout whether to draw again, while something can move or change colour.
     follows: Cell<bool>,
@@ -413,6 +425,10 @@ impl Element {
                 if let Some(stage) = stage.upgrade() {
                     stage.imp().turned.set(true);
                     stage.queue_draw();
+                    // The player hears of it before this is drawn.
+                    if let Some(clock) = stage.frame_clock() {
+                        clock.request_phase(gdk::FrameClockPhase::LAYOUT);
+                    }
                 }
             }
         };
@@ -473,7 +489,9 @@ impl ObjectSubclass for StageData {
             turned: Cell::default(),
             states: RefCell::default(),
             played: RefCell::default(),
-            tints: RefCell::default(),
+            player: RefCell::default(),
+            eased: RefCell::default(),
+            ends: RefCell::default(),
             parts: RefCell::default(),
             follows: Cell::default(),
             told: RefCell::default(),
@@ -553,7 +571,11 @@ impl StageData {
         let weak = stage.downgrade();
         let told = clock.connect_local("layout", true, move |_| {
             let stage = weak.upgrade()?;
-            let (this, played) = (stage.imp(), stage.imp().tinted());
+            let this = stage.imp();
+            if this.turned.get() {
+                this.ease();
+            }
+            let played = this.shown();
             let states = this.states.borrow();
             if *this.played.borrow() != played || this.parts.borrow().moved(&states, &played) {
                 stage.queue_draw();
@@ -569,9 +591,19 @@ impl StageData {
         }
     }
 
-    fn tinted(&self) -> Vec<Look> {
-        let tints = self.tints.borrow();
-        tints.as_ref().map_or(vec![], |tints| tints())
+    /// What nodes show in place of what the page and the states of elements say.
+    fn shown(&self) -> Vec<Look> {
+        let player = self.player.borrow();
+        player.as_ref().map_or(vec![], |player| player.played())
+    }
+
+    /// The states that elements are in.
+    fn now(&self) -> Vec<(State, u32)> {
+        let elements = self.elements.borrow();
+        let elements = elements.iter();
+        let states =
+            elements.flat_map(|(node, element)| element.states().map(|state| (state, *node)));
+        states.collect()
     }
 
     /// Shows the box of a widget by itself, if it has tiles of its own.
@@ -619,13 +651,9 @@ impl StageData {
                 surfaces().for_each(|surface| shared.view.scroll(surface, *node, by));
             }
         }
-        let played = self.tinted();
+        let played = self.shown();
         if self.turned.take() || *self.played.borrow() != played {
-            let elements = self.elements.borrow();
-            let states = elements
-                .iter()
-                .flat_map(|(node, element)| element.states().map(|state| (state, *node)));
-            let states: Vec<_> = states.collect();
+            let states = self.now();
             for surface in surfaces() {
                 shared.view.turn(surface, states.clone(), &played)?;
             }
@@ -839,7 +867,12 @@ impl Stage {
             .iter()
             .filter(|change| change.look.state != State::Played);
         let mut elements: Vec<_> = states.map(|change| change.look.element).collect();
-        let played = stage.tinted();
+        for (moving, ..) in &moving {
+            elements.extend(moving.fades.iter().map(|(_, element, _)| *element));
+        }
+        self.elements(elements, &widget);
+        stage.ease();
+        let played = stage.shown();
         let mut parts = stage.parts.borrow_mut();
         if let Ok(shared) = &mut *stage.shared.borrow().borrow_mut() {
             match shared.view.show(stage.surface.get(), sheet.sheet, &played) {
@@ -848,10 +881,9 @@ impl Stage {
             }
             parts.take(&mut shared.view, moving, &widget, (self, &played));
         }
-        elements.extend(parts.elements());
-        self.elements(elements, widget);
         stage.played.replace(played);
-        stage.follows.set(tints || !parts.is_empty());
+        let eases = !stage.ends.borrow().is_empty();
+        stage.follows.set(tints || eases || !parts.is_empty());
         stage.follow();
         self.queue_draw();
     }
@@ -871,7 +903,7 @@ impl Stage {
     }
 
     /// Takes the widgets of the elements whose states change the page.
-    fn elements(&self, changing: Vec<u32>, widget: impl Fn(u32) -> Option<Widget>) {
+    fn elements(&self, changing: Vec<u32>, widget: &impl Fn(u32) -> Option<Widget>) {
         let mut elements = self.imp().elements.borrow_mut();
         let mut before = std::mem::take(&mut *elements);
         for node in changing {
@@ -900,6 +932,8 @@ impl Stage {
         for (_, element) in stage.elements.borrow_mut().drain() {
             element.close();
         }
+        stage.eased.take();
+        stage.ease();
         if let Ok(shared) = &mut *stage.shared.borrow().borrow_mut() {
             stage.parts.borrow_mut().close(&mut shared.view);
             shared.view.close(stage.surface.get());
@@ -919,9 +953,9 @@ pub(super) struct Stages {
 }
 
 impl Stages {
-    /// `tints` gives what the window's player plays, if it has one.
-    pub fn new(page: Stage, tints: Option<Tints>) -> Self {
-        page.imp().tints.replace(tints);
+    /// `player` is that of the window, if it has one.
+    pub fn new(page: Stage, player: Option<Rc<dyn Plays>>) -> Self {
+        page.imp().player.replace(player);
         Self {
             page,
             over: Default::default(),
@@ -957,7 +991,7 @@ impl Stages {
     /// dialog.
     pub fn present(
         &self,
-        sheets: Vec<Sheet>,
+        Sheets { all, eased }: Sheets,
         (dialog, card): (Option<u32>, &native::DialogSlot),
         shown: &HashMap<Target, Native>,
     ) {
@@ -973,7 +1007,7 @@ impl Stages {
         };
         let mut over = self.over.borrow_mut();
         over.retain(|node, stage| {
-            let mut sheets = sheets.iter();
+            let mut sheets = all.iter();
             let open = sheets.any(|it| matches!(it.shows, Part::Over(open) if open == *node));
             let open = open && stage.parent() == around(*node).map(|around| around.upcast());
             if !open {
@@ -982,7 +1016,7 @@ impl Stages {
             open
         });
         let (mut own, mut moving) = (vec![], vec![]);
-        for sheet in sheets {
+        for sheet in all {
             let Sheet {
                 shows,
                 frame,
@@ -997,6 +1031,7 @@ impl Stages {
                 }),
             }
         }
+        let eased = Rc::new(eased);
         for sheet in own {
             let node = sheet.shows.node();
             let stage = match node {
@@ -1006,7 +1041,7 @@ impl Stages {
                     over.entry(node).or_insert_with(|| {
                         let page = self.page.imp();
                         let stage = Stage::on(page.shared.borrow().clone());
-                        stage.imp().tints.replace(page.tints.borrow().clone());
+                        stage.imp().player.replace(page.player.borrow().clone());
                         around.put(&stage, 0., 0.);
                         // Behind what takes the input.
                         stage.insert_before(&around, around.first_child().as_ref());
@@ -1014,6 +1049,7 @@ impl Stages {
                     })
                 }
             };
+            stage.imp().eased.replace(eased.clone());
             stage.scrollers(ports.clone());
             let inside = moving.extract_if(.., |(it, ..)| it.within == node);
             stage.show(sheet, inside.collect(), widget);

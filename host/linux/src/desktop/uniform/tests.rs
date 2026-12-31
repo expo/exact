@@ -255,6 +255,95 @@ fn a_widgets_states_change_the_page() {
     });
 }
 
+/// Runs an app that has a player.
+fn in_moving_window(
+    name: &str,
+    source: &str,
+    hand: impl std::future::Future<Output = ()> + 'static,
+) {
+    in_app(
+        name,
+        contract::compile(source).unwrap(),
+        hand,
+        |app, plan| start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())),
+    );
+}
+
+const EASED: &str = r##"style key:
+  background-color="#5856d6"
+  border="8px solid #0f766e"
+  transition="all 600ms linear"
+  :hover:
+    background-color="#0a62d6"
+    border-color="#b4361e"
+style shy:
+  opacity=0
+  transition="opacity 600ms linear"
+  :hover:
+    opacity=1
+
+component App:
+  view:
+    column width="100%" background-color="#ffffff":
+      button aria-label="First" appearance="none" width=101 height=51 margin=20 flex-shrink=0 box-sizing="border-box" style=key
+      row width=77 height=33 flex-shrink=0 style=shy:
+        box width=60 height=30 background-color="#0f766e"
+"##;
+
+/// The colours that a widget has at this place until it is `end`, each once.
+async fn course(widget: &Widget, (x, y): (f32, f32), end: [u8; 3]) -> Vec<[u8; 3]> {
+    let window = widget.root().unwrap().downcast::<Window>().unwrap();
+    let bounds = widget.compute_bounds(&window).unwrap();
+    let (x, y) = ((bounds.x() + x) as usize, (bounds.y() + y) as usize);
+    // The window's clock tells the player of a state.
+    let clock = window.frame_clock().unwrap();
+    let from = clock.frame_counter();
+    while clock.frame_counter() < from + 2 {
+        glib::timeout_future(Duration::from_millis(2)).await;
+    }
+    let mut all = Vec::new();
+    for _ in 0..600 {
+        if let Some((pixels, across)) = pixels(&window) {
+            let at = (y * across + x) * 4;
+            all.push(pixels[at..at + 3].try_into().unwrap());
+            all.dedup();
+        }
+        if all.last() == Some(&end) {
+            return all;
+        }
+        glib::timeout_future(Duration::from_millis(10)).await;
+    }
+    panic!("{all:?} and not {end:?}");
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_transition_eases_what_a_state_sets() {
+    let name = "uniform::tests::a_transition_eases_what_a_state_sets";
+    in_moving_window(name, EASED, async {
+        const OVER: gtk4::StateFlags = gtk4::StateFlags::PRELIGHT;
+        const WHITE: [u8; 3] = [0xff; 3];
+        let window = window().await;
+        let first = shows(&window, FIRST, TEAL).await;
+        let shy = sized(&window, LAST).unwrap();
+        for (widget, at, from, to) in [
+            (&first, (50., 25.), [0x58, 0x56, 0xd6], [0x0a, 0x62, 0xd6]),
+            (&first, (50., 4.), TEAL, [0xb4, 0x36, 0x1e]),
+            (&shy, (30., 15.), WHITE, TEAL),
+        ] {
+            widget.set_state_flags(OVER, false);
+            let there = course(widget, at, to).await;
+            widget.unset_state_flags(OVER);
+            let back = course(widget, at, from).await;
+            assert!(
+                there.len() > 4 && back.len() > 4,
+                "{there:02x?} {back:02x?}"
+            );
+        }
+        std::process::exit(0);
+    });
+}
+
 const MOVING: &str = r##"keyframes slide:
   from translate="0 0"
   to translate="60px 0"
@@ -388,12 +477,7 @@ fn what_moves_takes_its_drawing_along() {
         }
         std::process::exit(0);
     };
-    in_app(
-        name,
-        contract::compile(MOVING).unwrap(),
-        hand,
-        |app, plan| start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())),
-    );
+    in_moving_window(name, MOVING, hand);
 }
 
 #[test]

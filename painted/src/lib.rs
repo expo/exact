@@ -1,11 +1,13 @@
 //! A hostless projection of the scene (LLP 1172.023.000).
 #![forbid(unsafe_code)]
+mod inset;
 mod line_inks;
 
 use exact_scene::{
     exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, Role, ScrollExtent,
     Snapshot, Text, TextColour,
 };
+use inset::{has_insets, inset};
 use line_inks::line_inks;
 pub use line_inks::LineInk;
 use std::{collections::HashMap, fmt::Write, sync::Arc};
@@ -106,9 +108,24 @@ pub struct Faded {
     pub around: Option<Arc<Faded>>,
 }
 
-/// A background whose colour changes along a line, over the paint's own.
+/// How a gradient's colours lie about its line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Form {
+    /// Across it.
+    #[default]
+    Linear,
+    /// Across it, and again beyond both ends.
+    Repeating,
+    /// In ellipses around its start. It ends as far right and down of that as the last one reaches.
+    Radial,
+    /// Around its start, clockwise from the direction in which it ends.
+    Conic,
+}
+
+/// A background of several colours, over the paint's own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gradient {
+    pub form: Form,
     /// Where the line starts and ends, each right and down, in parts of the node's rectangle.
     pub line: [f32; 4],
     /// Each colour and how far along the line it stands, in the scene's light and dark column.
@@ -163,7 +180,8 @@ pub struct Ink {
 /// What a box has beside its colours, its border and its text. Few boxes do.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Decor {
-    pub gradient: Option<Gradient>,
+    /// The last is nearest the reader.
+    pub gradients: Vec<Gradient>,
     /// The first is nearest the reader.
     pub shadows: Vec<Shadow>,
     /// That of its text.
@@ -207,7 +225,7 @@ pub struct Drawing {
     pub faded: Option<Arc<Faded>>,
 }
 
-/// A box that clips its content, and moves it when it scrolls.
+/// A box that clips its content, and moves it when it scrolls. One that is within itself is cut too.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Clipper {
     pub node: u32,
@@ -291,13 +309,17 @@ impl Inside {
     /// What is in `node`, which is itself in this.
     fn of(mut self, s: &Snapshot, node: &exact_scene::Node) -> Self {
         self.place = (self.place.0 + node.x, self.place.1 + node.y);
-        if let Some((r, _)) = s.row::<ClipRect>(node.node) {
+        let cuts = self.clipper == Some(node.node);
+        if let Some((r, _)) = s.row::<ClipRect>(node.node).filter(|_| !cuts) {
             let (x, y) = (self.place.0 + r.x, self.place.1 + r.y);
-            let own = (x, y, r.width, r.height);
-            self.clip = Some(self.clip.map_or(own, |clip| both(clip, own)));
-            self.clipper = Some(node.node);
+            self.cut(node.node, (x, y, r.width, r.height));
         }
         self
+    }
+
+    fn cut(&mut self, node: u32, own: Frame) {
+        self.clip = Some(self.clip.map_or(own, |clip| both(clip, own)));
+        self.clipper = Some(node);
     }
 }
 
@@ -415,12 +437,16 @@ impl Accum<'_> {
     }
 
     /// Reads the node and what is in it, in the order of painting.
-    fn read(&mut self, s: &Snapshot, node: u32, within: Inside) -> Result<(), String> {
+    fn read(&mut self, s: &Snapshot, node: u32, mut within: Inside) -> Result<(), String> {
         if self.omits(s, node) {
             return Ok(());
         }
         let item = s.item(node).ok_or("missing node; publish the node")?;
         let kind = Kind::of(item.node.kind).ok_or("missing kind; publish its scene kind")?;
+        let ((x, y), it) = (within.place, &item.node);
+        if let Some(rest) = inset(s, node, (x + it.x, y + it.y, it.width, it.height)) {
+            within.cut(node, rest);
+        }
         let mut inside = within.of(s, &item.node);
         inside.covered |= self.part.top.is_none() && s.starts_cover(node);
         debug_assert!(self.part.top.is_some() || inside.covered == s.navigation_covered(node));
@@ -681,7 +707,6 @@ fn effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
             !own && s.row::<KeyframeAnim>(node).is_some(),
             "an animation",
         ),
-        (layered(s, node), "a radial gradient or one over another"),
         (s.row::<Material>(node).is_some(), "a material"),
         (
             !own && s.row::<Transform>(node).is_some_and(|(row, _)| moved(row)),
@@ -703,21 +728,49 @@ fn moved(row: &exact_scene::Transform) -> bool {
 }
 
 #[cfg(exact_native)]
-fn gradient(s: &Snapshot, node: u32) -> Option<Gradient> {
-    let (row, _) = s.row::<exact_scene::LinearGradient>(node)?;
-    let stops = [&row.light, &row.dark].map(|ramp| {
-        let stops = ramp.stops.iter().take(ramp.count as usize);
-        stops.map(|stop| (stop.at, stop.rgba)).collect()
-    });
+fn gradients(s: &Snapshot, node: u32) -> Vec<Gradient> {
+    let Some((row, _)) = s.row::<exact_scene::LinearGradient>(node) else {
+        return vec![];
+    };
+    let gradient = |form, line, ramps: [&exact_scene::GradientRamp; 2]| Gradient {
+        form,
+        line,
+        stops: ramps.map(|ramp| {
+            let stops = ramp.stops.iter().take(ramp.count as usize);
+            stops.map(|stop| (stop.at, stop.rgba)).collect()
+        }),
+    };
     let line = [row.start_x, row.start_y, row.end_x, row.end_y];
-    Some(Gradient { line, stops })
+    let ramps = [&row.light, &row.dark];
+    #[cfg(not(exact_background_layers))]
+    return vec![gradient(Form::Linear, line, ramps)];
+    #[cfg(exact_background_layers)]
+    {
+        // The bit of a layer, counted up from the bottom one.
+        let form = |layer: usize| {
+            let is = |forms: u32| forms >> layer & 1 != 0;
+            match (is(row.radial), is(row.conic), is(row.repeating)) {
+                (true, ..) => Form::Radial,
+                (_, true, _) => Form::Conic,
+                (.., true) => Form::Repeating,
+                _ => Form::Linear,
+            }
+        };
+        let above = row.above.iter().take(row.above_count as usize);
+        let above = above.enumerate().map(|(nth, layer)| {
+            let line = [layer.start_x, layer.start_y, layer.end_x, layer.end_y];
+            gradient(form(nth + 1), line, [&layer.light, &layer.dark])
+        });
+        let bottom = gradient(form(0), line, ramps);
+        std::iter::once(bottom).chain(above).collect()
+    }
 }
 
 /// What a node has beside its colours, and the shadows of all that it shows.
 #[cfg(exact_native)]
 fn decor(s: &Snapshot, node: u32) -> (Option<Decor>, Vec<Cast>) {
     let mut decor = Decor {
-        gradient: gradient(s, node),
+        gradients: gradients(s, node),
         blur: s
             .row::<exact_scene::ForegroundBlur>(node)
             .map_or(0., |(row, _)| row.radius),
@@ -752,18 +805,6 @@ fn decor(s: &Snapshot, node: u32) -> (Option<Decor>, Vec<Cast>) {
 #[cfg(not(exact_native))]
 fn decor(_: &Snapshot, _: u32) -> (Option<Decor>, Vec<Cast>) {
     (None, vec![])
-}
-
-/// Whether a background has more to it than [`Gradient`] holds.
-#[cfg(all(exact_native, exact_background_layers))]
-fn layered(s: &Snapshot, node: u32) -> bool {
-    s.row::<exact_scene::LinearGradient>(node)
-        .is_some_and(|(row, _)| (row.radial | row.conic | row.repeating | row.above_count) != 0)
-}
-
-#[cfg(all(exact_native, not(exact_background_layers)))]
-fn layered(_: &Snapshot, _: u32) -> bool {
-    false
 }
 
 #[cfg(exact_native)]
@@ -870,12 +911,15 @@ fn whole_vector(_: &Snapshot, _: u32) -> Option<u32> {
     None
 }
 
+/// The nearest box around a node that clips it.
 fn clipper(s: &Snapshot, part: Part, node: u32) -> Option<u32> {
-    if s.rows::<ClipRect>().is_empty() {
+    let has_insets = has_insets(s);
+    if s.rows::<ClipRect>().is_empty() && !has_insets {
         return None;
     }
-    part.around(s, node)
-        .find(|&node| s.row::<ClipRect>(node).is_some())
+    let cut = |node| has_insets && inset(s, node, Frame::default()).is_some();
+    let clips = |&node: &u32| s.row::<ClipRect>(node).is_some() || cut(node);
+    part.around(s, node).find(clips)
 }
 
 /// The clippers that `display` names, and those around them.
@@ -892,12 +936,15 @@ fn clippers(s: &Snapshot, part: Part, display: &[Drawing]) -> Vec<Clipper> {
             .take_while(|node| known.insert(*node));
         let start = out.len();
         out.extend(new.filter_map(|node| {
-            let (x, y, ..) = s.window_frame(node)?;
-            let (r, _) = s.row::<ClipRect>(node)?;
+            let frame = s.window_frame(node)?;
+            let own = || {
+                let (r, _) = s.row::<ClipRect>(node)?;
+                Some((frame.0 + r.x, frame.1 + r.y, r.width, r.height))
+            };
             Some(Clipper {
                 node,
                 within: clipper(s, part, node),
-                clip: (x + r.x, y + r.y, r.width, r.height),
+                clip: inset(s, node, frame).or_else(own)?,
                 content: s
                     .row::<ScrollExtent>(node)
                     .map(|(r, _)| (r.width, r.height)),

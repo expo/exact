@@ -7,7 +7,7 @@ use exact_plan::{ArmsId, BindingKind, EventKind, NodesId, Opcode, Stdlib};
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap},
+    collections::{hash_map::Entry, BTreeMap, HashMap},
 };
 
 #[derive(Clone, Copy)]
@@ -84,17 +84,21 @@ impl ViewFunctions {
         let (declarations, names) = shared_constants(literals, "j", self.bodies.len());
         for body in self.bodies.iter_mut().chain([view]) {
             if body.contains('\0') {
-                *body = body
-                    .split('\0')
-                    .enumerate()
-                    .map(|(i, part)| {
-                        if i % 2 == 0 {
-                            part
-                        } else {
-                            names.get(part).map_or(part, String::as_str)
+                let mut text = String::with_capacity(body.len());
+                for (i, part) in body.split('\0').enumerate() {
+                    let name = names.get(part).filter(|_| i % 2 == 1);
+                    let fields = part.strip_prefix('{').and_then(|p| p.strip_suffix('}'));
+                    match (name, fields) {
+                        (Some(name), _) => text.push_str(name),
+                        // An unshared record needs no object of its own to spread.
+                        (None, Some(fields)) if i % 2 == 1 && text.ends_with("...") => {
+                            text.truncate(text.len() - "...".len());
+                            text.push_str(fields);
                         }
-                    })
-                    .collect();
+                        _ => text.push_str(part),
+                    }
+                }
+                *body = text;
             }
         }
         self.bodies.extend(declarations);
@@ -137,12 +141,13 @@ impl ViewFunctions {
 
     pub fn declare(&mut self, params: &str, body: &str) -> String {
         let key = (params.to_owned(), body.to_owned());
-        if let Some(existing) = self.interned.get(&key) {
-            return existing.clone();
-        }
-        let name = format!("j{}{}", self.prefix, self.bodies.len());
+        let name = match self.interned.entry(key) {
+            Entry::Occupied(entry) => return entry.get().clone(),
+            Entry::Vacant(entry) => entry
+                .insert(format!("j{}{}", self.prefix, self.bodies.len()))
+                .clone(),
+        };
         self.declare_named(&name, params, body);
-        self.interned.insert(key, name.clone());
         name
     }
 

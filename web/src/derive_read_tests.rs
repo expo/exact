@@ -776,3 +776,88 @@ if(changes!=={}) throw Error('label recomputed '+changes+' times');"#,
         ));
     }
 }
+
+#[test]
+fn only_settled_literal_lists_can_skip_the_read_check() {
+    let raw = contract::compile(
+        r#"component App:
+  state n = 2
+  derive fixed = [1, 2]
+  derive alias = fixed
+  derive pair = [1, n]
+  derive generated = range(n)
+  view:
+    text "Values"
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    assert_eq!(
+        [0, 1, 2, 3].map(|id| read_may_refuse(&plan, id)),
+        [false, false, true, true]
+    );
+}
+
+#[test]
+fn effects_reach_both_sides_of_a_cycle_before_reuse() {
+    let mut raw = contract::compile(
+        r#"component App:
+  state n = 2
+  derive seed = [n]
+  derive next = seed
+  derive values = range(n)
+  derive pick = n > 0 ? values : next
+  view:
+    text "Values"
+"#,
+    )
+    .unwrap();
+    // Close the cycle after compilation. The alias reads the selection, which
+    // in turn reads the alias and the independent range.
+    let pick = raw.derives[3].body;
+    let alias = raw.derives[1].body;
+    raw.derives[0].body = pick;
+    let plan = Plan::new(&raw);
+    assert!(effects(&plan, pick).range);
+    assert!(plan.facts.effects.borrow()[&alias].range);
+}
+
+#[test]
+fn scalar_resource_reads_follow_replies_without_cache_entries() {
+    let compiled = contract::compile(
+        r#"type Gauge = { reading: number }
+source sample() -> Gauge:
+  url "https://example.org/sample"
+component App:
+  resource gauge = sample() as shape Gauge else empty(reading=0)
+  derive level = gauge.reading
+  derive ready = !pending(gauge)
+  derive adjusted = level + 1
+  view:
+    column:
+      if ready:
+        text adjusted.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    for id in 0..3 {
+        define(&plan, id).unwrap();
+    }
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const resources = [{{value:[-0],pending:true}}];
+if (!Object.is(d0(''),-0) || d1('')) throw Error('initial');
+resources[0] = {{value:[42],pending:false}};
+if (d0('')!==42 || !d1('') || d2('')!==43) throw Error('reply');
+if (deriveCache.size!==1) throw Error('cached resource field');
+resources[0].value = [Infinity];
+let failure;
+try {{ d0(''); }} catch(e) {{ failure = e; }}
+if (!failure?.message.includes('NonFiniteValue')) throw Error('unchecked number');
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}

@@ -1267,8 +1267,8 @@ fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
                 }
             }
         }
-        let button = node.node_type == NodeType::Control as u8
-            && prop(Type).is_some_and(|b| all_closed_words(plan, &b, |s| s == "button"));
+        // A custom button lowers to a pressable.
+        let button = is_button(plan, &node) || node.node_type == NodeType::Pressable as u8;
         if prop(ContextPopover).is_some() || prop(Popover).is_some() || prop(Href).is_some() {
             continue;
         }
@@ -1279,8 +1279,7 @@ fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
             }
         };
         if let Some(command) = prop(Command) {
-            // A custom button lowers to a pressable.
-            if (button || node.node_type == NodeType::Pressable as u8)
+            if button
                 && prop(Popovertarget).is_none()
                 && action.is_none()
                 && all_closed_words(plan, &command, is_popover_command)

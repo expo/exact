@@ -194,6 +194,16 @@ pub struct Enlarged {
 }
 
 impl Enlarged {
+    /// For a picture that has the box's first pixel, and then one of so many on each axis, or one for all.
+    pub(crate) fn every(every: [u32; 2], size: [u32; 2]) -> Self {
+        let one = 1 << PLACE;
+        Self {
+            from: [one; 2],
+            step: every.map(|every| one.checked_div(every).unwrap_or(0)),
+            size,
+        }
+    }
+
     /// For a pixel of the box on one axis: the two of the picture, and the part of the second in 2048.
     pub fn at(&self, axis: usize, pixel: u32) -> ([u32; 2], u32) {
         let place = self.from[axis] + pixel * self.step[axis];
@@ -231,7 +241,7 @@ pub struct RasterKey {
 }
 
 /// What a raster has beside the pixels of its picture: a colour under it, round corners that cut both, and
-/// then a blur. All of it is zero for a picture as it is.
+/// then a blur, which fades out beyond them. All of it is zero for a picture as it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct Soft {
     /// The bits of the blur's deviation, in pixels of the raster.
@@ -240,6 +250,9 @@ struct Soft {
     corners: [[u16; 4]; 2],
     /// Red, green, blue and alpha, not premultiplied.
     under: [u8; 4],
+    /// Whether there is only a blur, and it ends where the picture does: beyond its edges it has the pixels
+    /// that are there again.
+    ends: bool,
 }
 
 /// A blur with twice this deviation or more, in device pixels, is made of larger pixels, at least so many to a
@@ -295,26 +308,29 @@ impl Image {
         let part = |all: u8, part: u8| part_of_255(u32::from(all) * u32::from(part));
         let tint = Some([red, green, blue, part(part(alpha, own), opacity)]);
         let of = Self { tint, ..*self };
-        let mut shadow = of.blurred(cast.deviation, self.key.soft.under)?;
+        let mut shadow = of.blurred(cast.deviation, Some(self.key.soft.under))?;
         for (i, edge) in shadow.shape.edges.iter_mut().enumerate() {
             *edge += cast.offset[i % 2] as f32;
         }
         Some(shadow)
     }
 
-    /// The picture over a box of its shape in this colour, blurred. None when it is too large for a texture.
-    pub(crate) fn blurred(&self, deviation: f64, under: [u8; 4]) -> Option<Self> {
+    /// The picture over a box of its shape in this colour, blurred, or without a colour the picture alone, with
+    /// a blur that ends where it does. None when it is too large for a texture.
+    pub(crate) fn blurred(&self, deviation: f64, under: Option<[u8; 4]>) -> Option<Self> {
         let sharp = self.sharp();
         let deviation = (deviation * deviation + sharp.deviation * sharp.deviation).sqrt();
-        // The shader does not enlarge a mask.
+        // What is there again beyond an edge is a whole pixel, so those are to be smaller. The shader does not
+        // enlarge a mask.
+        let fine = if under.is_some() { FINE } else { 2. * FINE };
         let cell = match self.tint {
-            None => (deviation / FINE).floor().max(1.) as u32,
+            None => (deviation / fine).floor().max(1.) as u32,
             Some(_) => 1,
         };
         let moved = if cell > 1 { MOVED } else { 0. };
         let deviation = deviation / f64::from(cell);
         let deviation = (deviation * deviation - moved).sqrt() as f32;
-        let far = reach(deviation.into());
+        let far = under.map_or(0, |_| reach(deviation.into()));
 
         let small = |edges: [f32; 4]| edges.map(|edge| edge / cell as f32);
         let start = [0, 1].map(|axis| sharp.shape.edges[axis].floor());
@@ -324,7 +340,10 @@ impl Image {
             return None;
         }
         let eighths = |radii| small(radii).map(|radius| (radius * 8.) as u16);
-        let Corners { x, y } = sharp.shape.corners;
+        let Corners { x, y } = match under {
+            Some(_) => sharp.shape.corners,
+            None => Corners::default(),
+        };
         let from = start.map(|start| start - (far * cell) as f32);
         let one = 1 << PLACE;
         Some(Self {
@@ -336,7 +355,8 @@ impl Image {
                 soft: Soft {
                     deviation: deviation.to_bits(),
                     corners: [x, y].map(eighths),
-                    under,
+                    under: under.unwrap_or_default(),
+                    ends: under.is_none(),
                 },
                 ..self.key
             },
@@ -345,12 +365,15 @@ impl Image {
                 step: [one / cell; 2],
                 size,
             }),
-            shape: Shape {
-                edges: std::array::from_fn(|i| match i {
-                    0 | 1 => from[i],
-                    _ => from[i - 2] + (size[i - 2] * cell) as f32,
-                }),
-                corners: Corners::default(),
+            shape: match under {
+                Some(_) => Shape {
+                    edges: std::array::from_fn(|i| match i {
+                        0 | 1 => from[i],
+                        _ => from[i - 2] + (size[i - 2] * cell) as f32,
+                    }),
+                    corners: Corners::default(),
+                },
+                None => sharp.shape,
             },
             ..*self
         })
@@ -390,6 +413,15 @@ impl Image {
             .corners
             .map(|radii| radii.map(|radius| f32::from(radius) / 8.));
         let moved = if cell > 1 { MOVED } else { 0. };
+        let whole = large(whole.map(f32::from_bits));
+        if soft.ends {
+            // Its edges are as they were.
+            return Sharp {
+                shape: self.shape,
+                whole,
+                deviation: 0.,
+            };
+        }
         Sharp {
             shape: Shape {
                 edges: std::array::from_fn(|i| self.shape.edges[i % 2] + far + edges[i]),
@@ -398,7 +430,7 @@ impl Image {
                     y: large(y),
                 },
             },
-            whole: large(whole.map(f32::from_bits)),
+            whole,
             deviation: (deviation * deviation + moved).sqrt() * f64::from(cell),
         }
     }
@@ -413,6 +445,18 @@ impl RasterKey {
             size,
             shape: edges,
             whole: edges,
+            mask: false,
+            soft: Soft::default(),
+        }
+    }
+
+    /// Of a picture that the renderer makes by itself, by the name of what it looks like.
+    pub(crate) fn wash(name: [u32; 4], size: [u32; 2]) -> Self {
+        Self {
+            picture: u32::MAX,
+            size,
+            shape: name,
+            whole: [0; 4],
             mask: false,
             soft: Soft::default(),
         }
@@ -606,9 +650,27 @@ impl RasterKey {
             deviation,
             corners,
             under,
+            ends,
         } = self.soft;
         let deviation = f64::from(f32::from_bits(deviation));
         let far = reach(deviation) as usize;
+        let near = |channel: u16| ((channel + 128) >> 8) as u8;
+        if ends {
+            let soft = Soft::default();
+            let pixels = Self { soft, ..*self }.resample(picture);
+            let [columns, rows] = self.size.map(|side| side as usize);
+            let width = columns + 2 * far;
+            let last = |at: usize, side: usize| at.saturating_sub(far).min(side - 1);
+            let wider = (0..width * (rows + 2 * far)).map(|at| {
+                let at = last(at / width, rows) * columns + last(at % width, columns);
+                std::array::from_fn(|i| u16::from(pixels[at * 4 + i]) << 8)
+            });
+            let mut wider: Vec<[u16; 4]> = wider.collect();
+            blur(&mut wider, width, deviation);
+            let rows = wider.chunks(width).skip(far).take(rows);
+            let own = rows.flat_map(|row| &row[far..far + columns]);
+            return own.flatten().map(|channel| near(*channel)).collect();
+        }
         let [width, height] = self.size.map(|side| side as usize);
         let sharp = Self {
             size: self.size.map(|side| side - 2 * far as u32),
@@ -642,7 +704,6 @@ impl RasterKey {
         if far > 0 {
             blur(&mut soft, width, deviation);
         }
-        let near = |channel: u16| ((channel + 128) >> 8) as u8;
         soft.into_iter().flatten().map(near).collect()
     }
 

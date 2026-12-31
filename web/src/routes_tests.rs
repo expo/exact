@@ -835,6 +835,17 @@ component App:
         .replace("group.id + 1", "group.rows")
         .replace("change(i)", "change(item)");
     assert_eq!(omitted(&alias), Some(0));
+    // The section heading reads the list. Its buttons have a separate source.
+    let section = between.replace(
+        "for item, i in group.rows",
+        "text `${group.rows.length}`\n                for item, i in range(n)",
+    );
+    assert_eq!(omitted(&section), Some(2));
+    assert!(emit(&section.replace("change(i)", "change(i + group.id)")).contains("i===2?[v[0]]:v)"));
+    assert!(
+        !emit(&section.replace("change(i)", "change(group.rows.length)"))
+            .contains("items.map((v,i)=>")
+    );
     let projected = "items.map((v,i)=>i?v:[v[0]])";
     assert!(emit(&source.replace("change(i)", "change(group.id)")).contains(projected));
     assert!(emit(&filtered.replace("change(i)", "change(group.id)")).contains(projected));

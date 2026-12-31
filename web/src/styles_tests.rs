@@ -1435,7 +1435,7 @@ fn a_press_changes_opacity_and_scale() {
         let (before, _) = page.split_once(&format!("{{{css}}}")).unwrap();
         let selector = before.rsplit(['}', '>']).next().unwrap();
         assert!(
-            selector.starts_with(":active[data-exact-control="),
+            selector.starts_with(":active[data-exact-control-"),
             "{selector}"
         );
         assert!(

@@ -106,6 +106,7 @@ fn seeded_keyboard_record_keeps_the_key_modifiers_and_repeat() {
             control,
             alt,
             meta,
+            locks: 0,
         };
         app.dispatch(Stroke("ArrowDown", held, repeat), |f, _| Ok(f))
             .unwrap();

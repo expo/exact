@@ -144,10 +144,11 @@ let uniformFont: UniformFont = { session, face, size in
     behind: colour.map { [$0] } ?? [])
 }
 
-/// Puts what the renderer has drawn in a view into pictures of its own, because AppKit's picture of the
-/// view leaves out what a GPU has drawn. Returns what the layers held.
-@MainActor func uniformStill(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)] {
+/// Makes a view ready for AppKit's picture of it: that leaves out what a GPU has drawn, and draws the
+/// layers in a view before all of its subviews. Returns what puts everything back.
+@MainActor func uniformStill(_ host: SessionView, _ view: NSView) -> () -> Void {
   UniformPages.of(host)?.finish()
+  let shades = uniformShades(view)
   var drawn: [(CALayer, Any?)] = []
   var layers = [view.layer].compactMap { $0 }
   while let layer = layers.popLast() {
@@ -159,7 +160,48 @@ let uniformFont: UniformFont = { session, face, size in
     drawn.append((layer, contents))
     layer.contents = uniformImage(contents as! IOSurfaceRef, view.window?.colorSpace?.cgColorSpace)
   }
-  return drawn
+  return {
+    for (layer, contents) in drawn { layer.contents = contents }
+    for shade in shades { shade.close() }
+  }
+}
+
+/// Stands for a layer that is over a subview, for as long as a picture takes.
+private final class UniformShade: NSView {
+  private let shown: CALayer, under: CALayer
+  override var isFlipped: Bool { true }
+
+  init(_ shown: CALayer, over subview: NSView, _ under: CALayer, in view: NSView) {
+    (self.shown, self.under) = (shown, under)
+    super.init(frame: view.bounds)
+    wantsLayer = true
+    view.addSubview(self, positioned: .above, relativeTo: subview)
+    layer?.zPosition = shown.zPosition
+    layer?.addSublayer(shown)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  func close() {
+    superview?.layer?.insertSublayer(shown, above: under)
+    removeFromSuperview()
+  }
+}
+
+@MainActor private func uniformShades(_ view: NSView) -> [UniformShade] {
+  var shades = view.subviews.flatMap(uniformShades)
+  var last: NSView?
+  var under: CALayer?
+  for layer in view.layer?.sublayers ?? [] {
+    if let owner = view.subviews.first(where: { $0.layer === layer }) {
+      last = owner
+    } else if let subview = last, let under, layer.delegate == nil {
+      shades.append(UniformShade(layer, over: subview, under, in: view))
+      last = shades.last
+    }
+    under = layer
+  }
+  return shades
 }
 
 /// `window` has the colours of a surface that does not say its own.
