@@ -255,12 +255,20 @@ fn only_appkit_passes_the_press_through_the_account_view() {
     extern "C" fn cancel(_: *mut c_void, _: u64) {}
 
     let world = world();
-    let mut app = App::launch(&world);
-    let stream = app.begun(A, "loginItem", false);
-    assert!(app
+    let mut host = world.launch(Startup::Active);
+    let mount = host.origin.mount();
+    let notices = host.origin.take(mount, &[]);
+    let [Notice::Start { id, .. }] = notices.as_slice() else {
+        panic!("expected the login setting");
+    };
+    assert!(host.origin.perform(*id, Operation::Live));
+    // Keep the frame for the host press even when the sample waits for the store.
+    host.presents = |_| false;
+    assert!(host
         .origin
-        .perform(stream, Operation::Sample(&setting("notRegistered"))));
-    let engine = app.engine(A);
+        .perform(*id, Operation::Sample(&setting("notRegistered"))));
+    host.settle();
+    let engine = host.engine();
     let shown = engine.take_revision().unwrap().unwrap().header;
     let ack = Acknowledgement::new(shown.session, shown.revision, shown.generation);
     assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
@@ -278,13 +286,13 @@ fn only_appkit_passes_the_press_through_the_account_view() {
     let context = std::ptr::from_mut(&mut gestures).cast();
     // Each view borrows the origin only until the host frees it.
     unsafe {
-        let view = AccountOrigin::view_in(NonNull::from(&mut app.origin), A);
+        let view = AccountOrigin::view(NonNull::from(&mut host.origin));
         assert!(crate::exact_account_view_press(view, &target));
         assert!(exact_account_view_run(view));
         exact_origin_modules_take(view, context, true, receive, cancel);
         exact_account_view_free(view);
-        app.settle();
-        let view = AccountOrigin::view_in(NonNull::from(&mut app.origin), A);
+        host.settle();
+        let view = AccountOrigin::view(NonNull::from(&mut host.origin));
         exact_origin_modules_take(view, context, false, receive, cancel);
         exact_account_view_free(view);
     }
