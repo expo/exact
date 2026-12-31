@@ -4,8 +4,8 @@
 
 use crate::{
     apple_target, apple_triple, cached, codegen::ContractPlans, codegen_swift, collect_ext,
-    depends, direct, direct_swift, env_value, fingerprint, ir, is_system_path, run, write_changed,
-    write_depfile, xcrun_sdk_path, Built, Language, Package,
+    depends, direct, direct_swift, env_value, fingerprint, ir, is_system_path, run, swift_pkg,
+    write_changed, write_depfile, xcrun_sdk_path, Built, Language, Package,
 };
 use std::{
     collections::BTreeSet,
@@ -43,6 +43,47 @@ fn swiftc_base(
     cmd
 }
 
+/// Discovers `app.swift`, all sibling `.swift` files directly in `app` (excluding
+/// `Package.swift`), and explicit `code.swift.sources`.
+pub(crate) fn collect_swift_sources(
+    app: &Path,
+    main_source: &Path,
+    cfg: &swift_pkg::SwiftConfig,
+) -> Result<Vec<PathBuf>, String> {
+    let main_canon = main_source
+        .canonicalize()
+        .unwrap_or_else(|_| main_source.to_path_buf());
+    let mut out = vec![main_canon.clone()];
+    let mut siblings = Vec::new();
+    if let Ok(entries) = fs::read_dir(app) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("swift") {
+                if p.file_name().and_then(|n| n.to_str()) == Some("Package.swift") {
+                    continue;
+                }
+                let canon = p.canonicalize().unwrap_or(p);
+                if canon != main_canon {
+                    siblings.push(canon);
+                }
+            }
+        }
+    }
+    siblings.sort();
+    for s in siblings {
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    for s in &cfg.sources {
+        let canon = s.canonicalize().unwrap_or_else(|_| s.clone());
+        if !out.contains(&canon) {
+            out.push(canon);
+        }
+    }
+    Ok(out)
+}
+
 /// Renders `(ExactTypes.swift, ExactEntry.swift)` for `app.swift` from `plans` via the shared
 /// language-neutral [`ir::AppIr`].
 pub(crate) fn render_swift_generated(
@@ -54,7 +95,16 @@ pub(crate) fn render_swift_generated(
         fs::read_to_string(&swift_path).map_err(|e| format!("{}: {e}", swift_path.display()))?;
     let decl = direct_swift::parse_swift_export_header(&text)?;
     let shapes = direct::contract_shapes(app)?;
-    let (direct_surface, labels) = direct_swift::inspect_swift_direct(&text, &decl, &shapes)?;
+    let cfg = swift_pkg::load_swift_config(app, "aarch64-apple-darwin")?;
+    let sources = collect_swift_sources(app, &swift_path, &cfg)?;
+    let mut combined = text;
+    for extra in sources.iter().skip(1) {
+        if let Ok(s) = fs::read_to_string(extra) {
+            combined.push('\n');
+            combined.push_str(&s);
+        }
+    }
+    let (direct_surface, labels) = direct_swift::inspect_swift_direct(&combined, &decl, &shapes)?;
     let app_ir = ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_swift::render_swift_types(&app_ir);
     let entry_src = codegen_swift::render_swift_entry(&app_ir, &labels);
@@ -68,7 +118,7 @@ pub fn swift_types_source(app: &Path, plans: &ContractPlans) -> Result<String, S
 }
 
 impl Package<'_> {
-    pub(crate) fn check_swift(&self, source: &Path) -> Result<(), String> {
+    pub(crate) fn check_swift(&self, source: &Path, release: bool) -> Result<(), String> {
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
         })?;
@@ -85,6 +135,16 @@ impl Package<'_> {
         for dir in [&module_cache, &sdk_out, &out_dir, &types_out] {
             fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
+
+        let cfg = swift_pkg::load_swift_config(self.app, self.target)?;
+        let deps = swift_pkg::prepare_swift_deps(
+            self.app,
+            self.work,
+            &sdk_path,
+            &swift_target,
+            &cfg,
+            release,
+        )?;
 
         let swift_root = self.root.join("app-library/swift");
         let c_include = swift_root.join("Sources/CExactLibrary");
@@ -113,9 +173,7 @@ impl Package<'_> {
             false,
         )?;
 
-        let source = source
-            .canonicalize()
-            .map_err(|e| format!("{}: {e}", source.display()))?;
+        let all_sources = collect_swift_sources(self.app, source, &cfg)?;
         let entry_swift = out_dir.join("ExactEntry.swift");
         write_changed(&entry_swift, &entry_src)?;
 
@@ -124,7 +182,8 @@ impl Package<'_> {
             .arg(&sdk_out)
             .arg("-I")
             .arg(&types_out)
-            .arg(&source)
+            .args(&deps.swiftc_flags)
+            .args(&all_sources)
             .arg(&entry_swift);
         run(cmd, "check app.swift")
     }
@@ -143,6 +202,16 @@ impl Package<'_> {
         for dir in [&module_cache, &sdk_out, &out_dir, &types_out] {
             fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
+
+        let cfg = swift_pkg::load_swift_config(self.app, self.target)?;
+        let deps = swift_pkg::prepare_swift_deps(
+            self.app,
+            self.work,
+            &sdk_path,
+            &swift_target,
+            &cfg,
+            release,
+        )?;
 
         let swift_root = self.root.join("app-library/swift");
         let c_include = swift_root.join("Sources/CExactLibrary");
@@ -171,9 +240,7 @@ impl Package<'_> {
             release,
         )?;
 
-        let source = source
-            .canonicalize()
-            .map_err(|e| format!("{}: {e}", source.display()))?;
+        let all_sources = collect_swift_sources(self.app, source, &cfg)?;
         let entry_swift = out_dir.join("ExactEntry.swift");
         write_changed(&entry_swift, &entry_src)?;
 
@@ -189,9 +256,10 @@ impl Package<'_> {
         .arg(&sdk_out)
         .arg("-I")
         .arg(&types_out)
+        .args(&deps.swiftc_flags)
         .args(["-emit-dependencies", "-o"])
         .arg(&app_obj)
-        .arg(&source)
+        .args(&all_sources)
         .arg(&entry_swift);
         run(cmd, "compile app.swift")?;
 
@@ -215,18 +283,20 @@ impl Package<'_> {
             .arg(&app_obj)
             .arg(&types_lib)
             .arg(&sdk_lib)
+            .args(&deps.archives)
             .arg("-L")
             .arg(sdk_path.join("usr/lib/swift"));
             if self.target.ends_with("-darwin") {
                 link.args(["-L", "/usr/lib/swift", "-Wl,-rpath,/usr/lib/swift"]);
             }
-            link.args([
-                "-Wl,-adhoc_codesign",
-                "-Wl,-dead_strip",
-                "-Wl,-exported_symbol,_exact_library_swift",
-                "-o",
-            ])
-            .arg(&library);
+            link.args(&deps.link_flags)
+                .args([
+                    "-Wl,-adhoc_codesign",
+                    "-Wl,-dead_strip",
+                    "-Wl,-exported_symbol,_exact_library_swift",
+                    "-o",
+                ])
+                .arg(&library);
             run(link, "link app.swift")?;
         } else {
             let mut libtool = Command::new("xcrun");
@@ -235,7 +305,8 @@ impl Package<'_> {
                 .arg(&library)
                 .arg(&app_obj)
                 .arg(&types_lib)
-                .arg(&sdk_lib);
+                .arg(&sdk_lib)
+                .args(&deps.archives);
             run(libtool, "archive app.swift")?;
         }
 
@@ -244,7 +315,10 @@ impl Package<'_> {
             .canonicalize()
             .unwrap_or_else(|_| self.work.into());
         let sdk_canon = sdk_path.canonicalize().unwrap_or_else(|_| sdk_path.clone());
-        let mut watched = BTreeSet::from([source]);
+        let mut watched: BTreeSet<PathBuf> = all_sources.into_iter().collect();
+        for w in deps.watch_files {
+            watched.insert(w.canonicalize().unwrap_or(w));
+        }
         for cf in &plans.contract_files {
             watched.insert(cf.canonicalize().unwrap_or_else(|_| cf.clone()));
         }
@@ -264,7 +338,7 @@ impl Package<'_> {
         Ok(Built {
             library,
             files,
-            link_flags: Vec::new(),
+            link_flags: deps.link_flags,
         })
     }
 }

@@ -662,14 +662,44 @@ fn resident_preflight_and_check_enforce_app_swift_minimum_os_and_stamp_plist() {
         "16.0"
     );
 
-    // A second `.swift` file directly beside `app.swift` is refused with one sentence.
+    // A sibling `.swift` file beside `app.swift` is compiled alongside it, and `code.swift`
+    // Info.plist + entitlements entries propagate cleanly into iOS stamping.
     fs::write(dir.path().join("Helper.swift"), "struct Helper {}\n").unwrap();
-    let err = Resident::preflight_interactive("test-swift", dir.path())
-        .unwrap_err()
-        .to_string();
+    Resident::check("test-swift", dir.path()).unwrap();
+    let preview_sib = Resident::preflight_interactive("test-swift", dir.path()).unwrap();
+    assert!(matches!(preview_sib.host, InteractiveHost::Resident));
+
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{
+            "app": {"id": "dev.exact.swift.resident", "name": "SwiftResident"},
+            "code": {
+                "swift": {
+                    "infoPlist": {"NSHealthShareUsageDescription": "Read workouts"},
+                    "entitlements": {"com.apple.developer.healthkit": true}
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let health_manifest = contract::Manifest::read(dir.path()).unwrap();
+    let ios_keys = exact_apple_stamp::plist::ios_info_keys(&health_manifest.json).unwrap();
+    assert_eq!(
+        ios_keys.get("NSHealthShareUsageDescription"),
+        Some(&serde_json::Value::String("Read workouts".into()))
+    );
+    let ents = exact_apple_stamp::plist::Entitlements::new(
+        &health_manifest,
+        "dev.exact.swift.resident",
+        exact_apple_stamp::SdkTarget::Device,
+        false,
+        false,
+        false,
+    );
+    let ents_xml = ents.plist(false);
     assert!(
-        err.contains("app.swift") && err.contains("Helper.swift"),
-        "expected refusal naming app.swift and Helper.swift, got: {err}"
+        ents_xml.contains("<key>com.apple.developer.healthkit</key><true/>"),
+        "expected HealthKit entitlement in iOS entitlements plist:\n{ents_xml}"
     );
 }
 

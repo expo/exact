@@ -265,16 +265,11 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     )
     .unwrap();
     fs::write(dir.path().join("Helper.swift"), "struct Helper {}\n").unwrap();
-    let sw_sib = check_all_sources(dir.path(), &declared).unwrap_err();
-    assert!(
-        sw_sib.contains("app.swift") && sw_sib.contains("Helper.swift"),
-        "{sw_sib}"
-    );
-    fs::remove_file(dir.path().join("Helper.swift")).unwrap();
     assert_eq!(
         check_all_sources(dir.path(), &declared).unwrap(),
         vec![(Language::Swift, vec!["greeting".into()])]
     );
+    fs::remove_file(dir.path().join("Helper.swift")).unwrap();
 
     fs::remove_file(dir.path().join("app.swift")).unwrap();
     fs::write(

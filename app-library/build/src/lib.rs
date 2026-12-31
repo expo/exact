@@ -35,6 +35,9 @@ mod kotlin_maven;
 mod laser;
 pub mod rust_naming;
 mod swift;
+mod swift_pkg;
+#[cfg(test)]
+mod swift_pkg_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -724,9 +727,9 @@ fn resolve_local_ts(dir: &Path, spec: &str) -> Option<PathBuf> {
 }
 
 /// Shared source-ownership check for all hosts across every compiled file in `app`: refuses
-/// sibling `.swift`/`.kt` files, refuses `exact:app` / `exact:table` imports when no compiled
-/// language present supports direct functions, refuses duplicate source ownership between two
-/// compiled files or between a compiled file and `app.ts`, and validates direct function uniqueness.
+/// `exact:app` / `exact:table` imports when no compiled language present supports direct
+/// functions, refuses duplicate source ownership between two compiled files or between a compiled
+/// file and `app.ts`, and validates direct function uniqueness.
 pub fn check_all_sources(
     app: &Path,
     plan_sources: &[String],
@@ -734,30 +737,6 @@ pub fn check_all_sources(
     let langs = detect_all(app)?;
     if langs.is_empty() {
         return Ok(Vec::new());
-    }
-    for (lang, _) in &langs {
-        let file = lang.file_name();
-        if *lang == Language::Swift {
-            let ext = "swift";
-            if let Ok(entries) = fs::read_dir(app) {
-                let mut extras: Vec<String> = entries
-                    .flatten()
-                    .filter(|entry| entry.path().is_file())
-                    .filter_map(|entry| {
-                        let name = entry.file_name().to_str()?.to_owned();
-                        (name != file
-                            && Path::new(&name).extension().and_then(|s| s.to_str()) == Some(ext))
-                        .then_some(name)
-                    })
-                    .collect();
-                extras.sort();
-                if let Some(extra) = extras.first() {
-                    return Err(format!(
-                        "Exact compiles only {file} and does not compile {extra}; move its code into {file} or remove {extra}."
-                    ));
-                }
-            }
-        }
     }
     if !langs.iter().any(|(l, _)| l.supports_direct()) && ts_imports_direct(app)? {
         return Err(refuse_non_direct_lang(langs[0].0));
@@ -1269,7 +1248,7 @@ impl Package<'_> {
                 }
                 Language::Swift => {
                     if cfg!(target_os = "macos") && apple_target(self.target).is_ok() {
-                        self.check_swift(&source)?;
+                        self.check_swift(&source, release)?;
                     }
                 }
                 Language::Kotlin => {

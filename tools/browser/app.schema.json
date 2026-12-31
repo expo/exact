@@ -2814,6 +2814,9 @@
         },
         "kotlin": {
           "$ref": "#/$defs/codeKotlin"
+        },
+        "swift": {
+          "$ref": "#/$defs/codeSwift"
         }
       },
       "additionalProperties": false,
@@ -3864,6 +3867,152 @@
         },
         "web": {
           "$ref": "#/$defs/codeKotlinOverride"
+        }
+      },
+      "additionalProperties": false
+    },
+    "codeSwiftPackage": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "url": {
+              "type": "string",
+              "minLength": 1
+            },
+            "from": {
+              "type": "string",
+              "minLength": 1
+            },
+            "exact": {
+              "type": "string",
+              "minLength": 1
+            },
+            "branch": {
+              "type": "string",
+              "minLength": 1
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "products": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "codeSwiftOverride": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codeSwiftPackage"
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "libraries": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "entitlements": {
+          "type": "object"
+        },
+        "infoPlist": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "codeSwift": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codeSwiftPackage"
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "libraries": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "entitlements": {
+          "type": "object"
+        },
+        "infoPlist": {
+          "type": "object"
+        },
+        "macos": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "ios": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "watchos": {
+          "$ref": "#/$defs/codeSwiftOverride"
         }
       },
       "additionalProperties": false

@@ -447,6 +447,12 @@ fn classify_compiled(
         entitlements.enable_passkeys(domain);
     }
     let mut needs_entitlements = false;
+    if !crate::plist::swift_code_dict(&manifest.json, "ios", "entitlements")
+        .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
+        .is_empty()
+    {
+        needs_entitlements = true;
+    }
     if development && req.sdk == SdkTarget::Simulator {
         for (field, kind) in simulator_link_fields(&manifest) {
             needs_entitlements = true;

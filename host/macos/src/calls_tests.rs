@@ -406,4 +406,37 @@ fn direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused
         "app.swift exporting a direct function must stay built and linked"
     );
     fs::remove_file(dir.path().join("app.swift")).unwrap();
+
+    // `code.swift.infoPlist` and `code.swift.entitlements` merge into macOS Info.plist and
+    // entitlements plist cleanly.
+    write(
+        "app.json",
+        r#"{
+            "app":{"id":"dev.exact.macswift","name":"MacSwift"},
+            "code":{
+                "swift":{
+                    "infoPlist":{"NSBluetoothAlwaysUsageDescription":"Talk to sensors"},
+                    "entitlements":{"com.apple.security.device.bluetooth":true}
+                }
+            }
+        }"#,
+    );
+    let swift_cfg = MacosAppConfig::load(dir.path()).unwrap();
+    let plist_xml = crate::plist::render_info_plist(&swift_cfg).unwrap();
+    assert!(
+        plist_xml.contains("NSBluetoothAlwaysUsageDescription")
+            && plist_xml.contains("Talk to sensors"),
+        "{plist_xml}"
+    );
+    let ent_xml = crate::plist::module_entitlements_with_extra(
+        &Default::default(),
+        &swift_cfg.bundle_id,
+        false,
+        &[],
+        &swift_cfg.swift_entitlements,
+    );
+    assert!(
+        ent_xml.contains("<key>com.apple.security.device.bluetooth</key><true/>"),
+        "{ent_xml}"
+    );
 }

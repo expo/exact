@@ -258,6 +258,10 @@ fn compute_stamp(
         if lock.is_file() {
             content.push(lock);
         }
+    } else if lang == Language::Swift {
+        let cfg = crate::swift_pkg::load_swift_config(app, target)?;
+        content.extend(crate::swift::collect_swift_sources(app, source, &cfg)?);
+        content.extend(cfg.watch);
     }
     let mut meta: Vec<PathBuf> = deps.to_vec();
     let abi_h = root.join("app-library/abi/include/exact_library.h");
