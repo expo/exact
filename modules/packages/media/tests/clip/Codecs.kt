@@ -21,6 +21,7 @@ class AudioRecord(source: Int, rate: Int, channels: Int, format: Int, bytes: Int
         const val RECORDSTATE_RECORDING = 3
         const val STATE_INITIALIZED = 1
         const val SUCCESS = 0
+        var dry = false
         var minimum = 1
         var available = true
         fun getMinBufferSize(rate: Int, channels: Int, format: Int) = minimum
@@ -32,7 +33,7 @@ class AudioRecord(source: Int, rate: Int, channels: Int, format: Int, bytes: Int
     private var reads = 0
     fun read(data: ShortArray, offset: Int, size: Int, mode: Int): Int {
         // The first poll at stop finds the microphone between packets.
-        if (++reads == 2 || reads == 3) return 0
+        if (++reads == 2 || reads == 3 || dry && reads > 1) return 0
         data.fill(42)
         return size
     }
@@ -87,7 +88,7 @@ class MediaCodec(private val video: Boolean) {
     fun start() {
         if (video) {
             videoReady = false
-            origin = System.nanoTime() - 200_000_000
+            origin = exact.modules.exact_media.System.nanoTime()
             for (us in listOf(0, 35_000)) outputs.add(BufferInfo().apply { set(0, 1, origin / 1000 + shift + us, 0) })
         } else if (earlyAudio) {
             outputs.add(BufferInfo().apply { set(0, 1, 0, 0) })

@@ -8,6 +8,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.os.Handler
 import android.os.HandlerThread
+import exact.android.ExactCallFailure
 import exact.android.ExactModuleContext
 import exact.android.ExactPermissionDenied
 import java.io.File
@@ -31,7 +32,11 @@ internal class VideoProvider : AutoCloseable {
     private val clips = ArrayList<File>()
 
     suspend fun <T> onThread(block: () -> T): T =
-        suspendCoroutine { reply -> thread.post { reply.resumeWith(runCatching(block)) } }
+        suspendCoroutine { reply ->
+            if (!thread.post { reply.resumeWith(runCatching(block)) }) {
+                reply.resumeWith(Result.failure(ExactCallFailure("NotRecording", NOT_RECORDING)))
+            }
+        }
 
     suspend fun startVideoRecording(context: ExactModuleContext,
         facingMode: VideoFacingMode?,

@@ -2973,7 +2973,8 @@ with `NotRecording`. You can still collect the file with `stopVideoRecording()`.
 
 The MP4 keeps one AAC track. To keep earlier sound from bleeding into a mute,
 the recorder can silence about a tenth of a second before the tap.
-Android keeps capturing while the recorder
+After a mute, packets without a reliable capture time stay silent until
+Android supplies timestamps again. Android keeps capturing while the recorder
 writes silence, so the microphone privacy indicator stays on where available.
 Muting a take leaves other apps, system microphone settings and audio focus
 alone. Apps without a mute call keep using Android’s `MediaRecorder`.

@@ -12,6 +12,7 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
@@ -20,13 +21,17 @@ import exact.android.ExactModuleContext
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
+import kotlin.coroutines.suspendCoroutine
 
 private const val RATE = 48_000
 private const val SECOND = 1_000_000L
 
 internal suspend fun VideoProvider.setVideoRecordingMuted(context: ExactModuleContext, muted: Boolean) {
     fun inactive(): Nothing = throw ExactCallFailure("NotRecording", VideoProvider.NOT_RECORDING)
-    val take = current ?: inactive()
+    // Start runs on the main queue. A worker can reach mute before that queue runs Start.
+    val take = current ?: suspendCoroutine<Take?> { reply ->
+        Handler(Looper.getMainLooper()).post { reply.resumeWith(Result.success(current)) }
+    } ?: inactive()
     onThread {
         if (take.ended) inactive()
         val recorder = take.activeRecorder
@@ -233,28 +238,39 @@ internal class MovieRecorder(
         val stopUs = System.nanoTime() / 1000
         drain(video)
         check(firstUs >= 0) { "Unavailable: no picture" }
-        limitUs = minOf(limitUs, maxOf(stopUs - originUs, latestUs + 1))
+        limitUs = minOf(limitUs, maxOf(1_000L, stopUs - originUs, latestUs + 1))
         // A slow encoder may still be consuming a long queue. Time out only a stall.
         var deadline = SystemClock.uptimeMillis() + 10_000
         var emptySince: Long? = null
+        var padding = false
         while (true) {
             check(SystemClock.uptimeMillis() < deadline) { "Unavailable: audio encoder did not finish" }
             drain(audio)
             if (input < 0) input = audio.dequeueInputBuffer(10_000)
             if (input < 0) continue
             if (frames >= limitUs * RATE / SECOND) break
+            if (padding && pending == 0) {
+                pending = pcm.size
+                cursor = 0
+                atFrame = frames
+            }
             if (feed(finishing = true)) {
                 deadline = SystemClock.uptimeMillis() + 10_000
                 emptySince = null
             } else {
                 val now = SystemClock.uptimeMillis()
-                if (now - (emptySince ?: now) >= 100) break
+                if (now - (emptySince ?: now) >= 100) {
+                    // Keep buffered pictures through stop even if the microphone ended first.
+                    check(frames > 0) { "Unavailable: no sound" }
+                    pcm.fill(0)
+                    padding = true
+                    continue
+                }
                 if (emptySince == null) emptySince = now
                 Thread.sleep(2)
             }
         }
         microphone.stop()
-        check(frames > 0) { "Unavailable: no sound" }
         val duration = maxOf(latestUs + 1, frames * SECOND / RATE)
         limitUs = duration
         audio.queueInputBuffer(input, 0, 0, duration, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
