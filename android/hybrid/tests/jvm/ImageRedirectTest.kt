@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
@@ -23,6 +24,7 @@ internal object ImageRedirectTest {
     private class Redirects : HttpBackend {
         val asked: MutableList<String> = Collections.synchronizedList(ArrayList())
 
+        val answered = CountDownLatch(1)
         val validators = ArrayList<Map<String, String>>()
 
         override fun execute(
@@ -37,12 +39,15 @@ internal object ImageRedirectTest {
             validators.add(headers.filter { it.first.startsWith("If-") }.toMap())
             asked += url
             val next = when {
+                url.endsWith("/return") && asked.size == 1 -> "https://a.test/back"
+                url.endsWith("/back") -> "https://a.test/return"
                 "?to=" in url -> url.substringAfter("?to=")
                 "/loop/" in url -> "https://a.test/loop/${url.substringAfterLast('/').toInt() + 1}"
                 else -> null
             }
             val fresh = listOf("Cache-Control" to "max-age=600")
             onDone(if (next == null) HttpReply(200, fresh, png) else HttpReply(0, emptyList(), null, redirect = next))
+            answered.countDown()
             return object : HttpCallHandle {
                 override fun cancel() {}
             }
@@ -54,6 +59,7 @@ internal object ImageRedirectTest {
         root: File,
         url: String,
         backend: Redirects = Redirects(),
+        background: Boolean = false,
         address: (String) -> String = { it },
     ): Pair<List<String>, Boolean> {
         val context: Context = object : ContextWrapper(null) {
@@ -66,6 +72,7 @@ internal object ImageRedirectTest {
         try {
             store.getOrFetch(url, 32, 32)
             val delivered = ready.poll(if (backend.asked.isEmpty()) 5 else 2, TimeUnit.SECONDS) != null
+            if (background) check(backend.answered.await(5, TimeUnit.SECONDS))
             val bitmap = if (delivered) store.getOrFetch(url, 32, 32) else null
             if (bitmap != null && backend.asked.size > 1) {
                 store.give(url)
@@ -87,8 +94,18 @@ internal object ImageRedirectTest {
             // The second process asks again, because the redirect can lead elsewhere by then.
             repeat(2) { check(show(root, moved) == listOf(moved, far) to true) { "redirect $it" } }
             check(show(root, far) == listOf(far) to true)
+            val start = "https://a.test/return"
+            repeat(2) { check(show(root, start) == listOf(start, "https://a.test/back", start) to true) }
             val cache = ImageDiskCache(root)
             try {
+                val swr = "https://a.test/background?to=$far"
+                val policy = "max-age=0, stale-while-revalidate=600"
+                cache.storeAsync(swr, listOf("Cache-Control" to policy, "ETag" to "old"), png)
+                check(cache.awaitIdle())
+                val background = Redirects()
+                check(show(root, swr, background, background = true) == listOf(swr) to true)
+                check(background.validators.single()["If-None-Match"] == "old")
+                check(cache.get(swr)!!.meta.maxAgeMs == 0L)
                 val stale = listOf("Cache-Control" to "max-age=0", "ETag" to "tag", "Last-Modified" to "date")
                 cache.storeAsync(moved, stale, png)
                 check(cache.awaitIdle())

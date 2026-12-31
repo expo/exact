@@ -315,10 +315,12 @@ final class ImageLoader {
           #endif
           if case .success(let loaded) = accepted {
             self.failureBackoff.clear(url)
+            // A redirected picture leaves the old disk entry in place.
+            if flight.redirected { self.delivered?.remove(url as NSURL) }
             // LLP 1240.003 D2: only an image that a visible view asked for counts as delivered.
             if !flight.noStore, !tickets.isEmpty || !flight.diskOnly {
               self.remember(loaded, key)
-              if statusError == nil, (self.delivered?.count ?? 0) < 1024 {
+              if !flight.redirected, statusError == nil, (self.delivered?.count ?? 0) < 1024 {
                 self.rememberDelivery(url)
               }
             }

@@ -712,7 +712,7 @@ extension ImageLoader {
     {
       return
     }
-    guard error == nil, let data = data else {
+    guard error == nil, status != 304, let data else {
       let isCancelled =
         (error as? URLError)?.code == .cancelled
         || (error as NSError?)?.code == NSURLErrorCancelled

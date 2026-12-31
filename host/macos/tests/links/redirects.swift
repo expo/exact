@@ -8,10 +8,13 @@ final class FakeWeb: URLProtocol {
   override func stopLoading() {}
 
   override func startLoading() {
-    let trace = Self.property(forKey: "trace", in: request) as! Trace
+    let trace = Self.property(forKey: "trace", in: request) as? Trace ?? Trace()
     trace.asked.append(request)
     let url = request.url!
     var next: String?
+    if url.path == "/disk", request.value(forHTTPHeaderField: "Returned") == nil {
+      next = url.absoluteString
+    }
     if let to = url.query { next = to }
     if url.path == "/return" && trace.asked.count == 1 { next = "https://a.test/back" }
     if url.path == "/back" { next = "https://a.test/return" }
@@ -20,15 +23,20 @@ final class FakeWeb: URLProtocol {
     }
     guard let next else {
       let found = HTTPURLResponse(
-        url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        url: url, statusCode: 200, httpVersion: nil, headerFields: ["Cache-Control": "max-age=600"])!
       client?.urlProtocol(self, didReceive: found, cacheStoragePolicy: .notAllowed)
-      client?.urlProtocol(self, didLoad: Data("picture".utf8))
+      let bytes =
+        url.path == "/disk"
+        ? try! Data(contentsOf: URL(fileURLWithPath: "tests/mail/assets/sender.png"))
+        : Data("picture".utf8)
+      client?.urlProtocol(self, didLoad: bytes)
       client?.urlProtocolDidFinishLoading(self)
       return
     }
     let moved = HTTPURLResponse(
       url: url, statusCode: 302, httpVersion: nil, headerFields: ["Location": next])!
     var request = request
+    if url.path == "/disk" { request.setValue("1", forHTTPHeaderField: "Returned") }
     request.url = URL(string: next)!
     client?.urlProtocol(self, wasRedirectedTo: request, redirectResponse: moved)
     client?.urlProtocol(self, didReceive: moved, cacheStoragePolicy: .notAllowed)
@@ -89,3 +97,24 @@ let appKit = MacImageSessionDelegate()
 check(appKit) { appKit.register($0, done: $1) }
 let uiKit = ImageSessionDelegate()
 check(uiKit) { uiKit.register($0, done: $1) }
+
+extension MacImageLoader {
+  func checkRedirectDisk() {
+    cacheDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: cacheDir) }
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [FakeWeb.self]
+    session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+    let url = URL(string: "https://a.test/disk")!
+    var loaded = false
+    loadRemote(url, pixels: ImagePixels.whole, fit: 2) { result in
+      guard case .success = result else { fatalError("redirect failed: \(result)") }
+      loaded = true
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while !loaded && Date() < deadline { RunLoop.main.run(mode: .default, before: deadline) }
+    precondition(loaded)
+    precondition(!FileManager.default.fileExists(atPath: diskFile(for: url).path))
+  }
+}
+MacImageLoader().checkRedirectDisk()
