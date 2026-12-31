@@ -33,6 +33,7 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
 @inline(__always) func mountMacLinks(_ host: SessionView, at point: NSPoint, in window: NSWindow?) -> Bool { false }
 @inline(__always) func mountMacStops(_ host: SessionView) {}
 @inline(__always) func macDrawsBoxAlone(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) -> Bool { false }
+@inline(__always) func macChildViews(_ host: SessionView, _ scene: Snapshot, _ owner: UInt32, in parent: NSView) -> [(UInt32, NSView)]? { nil }
 @inline(__always) func hearMacReader(_ host: SessionView?) {}
 "#,
         );

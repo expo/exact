@@ -22,5 +22,17 @@ final class Observe: XCTestCase {
       result.wait(for: \.label, toEqual: "2 push https://example.com/notes", timeout: 20),
       app.debugDescription)
     XCTAssertTrue(app.buttons["Turned"].exists)
+    func expect(_ id: String, _ report: String) {
+      XCTAssertTrue(
+        app.descendants(matching: .any)[id].wait(for: \.label, toEqual: report, timeout: 20),
+        app.debugDescription)
+    }
+    expect("refresh", "1 automatic https://example.com/refresh")
+    expect("attempt", "1 automatic https://example.com/script")
+    app.buttons["Reply"].tap()
+    expect("attempt", "2 form https://example.com/form")
+    app.links["More"].tap()
+    expect("attempt", "3 push https://example.com/link")
+    XCTAssertEqual(result.label, "2 push https://example.com/notes")
   }
 }

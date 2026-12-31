@@ -794,9 +794,18 @@ component List
   view
 {WINDOW}"#
     );
-    contract_types::check(&parse(&source).unwrap(), |_| false)
-        .map_err(|e| e.to_string())
-        .unwrap();
+    // The second source also opens the list from another route.
+    let shared = source
+        .replace("    when signedIn else redirect login\n", "")
+        .replace(
+            "  list \"/\" List:",
+            "  list \"/\" List\n  all \"/all\" List",
+        );
+    for source in [source, shared] {
+        contract_types::check(&parse(&source).unwrap(), |_| false)
+            .map_err(|e| e.to_string())
+            .unwrap();
+    }
 }
 
 #[test]

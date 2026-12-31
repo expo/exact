@@ -34,6 +34,10 @@ use std::time::{Duration, Instant};
 pub(super) mod links;
 pub(super) mod startup;
 
+/// The program of a collection beside compiled code calls this, whatever else the build links.
+#[cfg(feature = "app-code")]
+const _: fn(bool) -> Result<(), String> = super::app_code::run_origin::<false, false>;
+
 impl Options {
     pub(super) fn collection(
         _id: &str,
@@ -84,7 +88,7 @@ pub fn run_script_product<S: crate::worker::Requests + Default>() -> Result<(), 
     run_presenter::<false>(provider, true, read, script::connect::<S>)
 }
 
-fn run_presenter<const MOTION: bool>(
+pub(super) fn run_presenter<const MOTION: bool>(
     provider: api::Provider,
     commands: bool,
     read: impl Fn(&[u8]) -> Result<Opened, String> + Sync,
@@ -506,21 +510,16 @@ impl<D: Store> Backend for Device<D> {
     }
     fn settle(&mut self) -> Result<(), String> {
         #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
-        if let Some(calls) = &mut self.calls {
-            let engine = &mut self.session.engine.0;
-            calls.receive(|capability, arrived| match arrived {
-                script::Arrived::Reply(reply) => engine.deliver(capability, reply),
-                #[cfg(feature = "providers")]
-                script::Arrived::Value(sequence, value) => {
-                    let verdict = engine.publish_module_value(capability, sequence, value);
-                    while engine.run() != Verdict::Idle {}
-                    verdict
-                }
-            });
-        }
+        self.receive();
         turn(&mut self.session);
         #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
-        self.dispatch(false);
+        {
+            // The client's values come once, since a stream can send faster than the page settles.
+            let mut streams = true;
+            while self.dispatch(false, std::mem::take(&mut streams)) {
+                turn(&mut self.session);
+            }
+        }
         // The view keeps the first scene that it reads until the window shows it.
         if self.awaits_records() {
             return Ok(());
@@ -550,7 +549,7 @@ impl<D: Store> Backend for Device<D> {
         if press {
             // The replies that `settle` delivers can release calls that are not of this press.
             while self.session.engine.0.run() != Verdict::Idle {}
-            self.dispatch(true);
+            self.dispatch(true, false);
         }
         self.settle()
     }
@@ -585,13 +584,32 @@ impl<D: Store> Device<D> {
         self.session.outstanding > 0 && self.session.engine.0.collection_opening()
     }
 
-    /// Send the calls that the engine released. Only those of a `press` can read the clipboard,
-    /// and only its texts are written.
+    /// Give the engine the replies and values that arrived.
     #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
-    fn dispatch(&mut self, press: bool) {
-        use exact_engine_api::Calls;
+    fn receive(&mut self) {
         let Some(calls) = &mut self.calls else {
             return;
+        };
+        let engine = &mut self.session.engine.0;
+        calls.receive(|capability, arrived| match arrived {
+            script::Arrived::Reply(reply) => engine.deliver(capability, reply),
+            #[cfg(feature = "providers")]
+            script::Arrived::Value(sequence, value) => {
+                let verdict = engine.publish_module_value(capability, sequence, value);
+                while engine.run() != Verdict::Idle {}
+                verdict
+            }
+        });
+    }
+
+    /// Send the calls that the engine released. Only those of a `press` can read the clipboard,
+    /// and only its texts are written. With `streams`, the client of `dataActor` also gives what
+    /// waits. Returns whether the client gave the engine something new.
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+    fn dispatch(&mut self, press: bool, streams: bool) -> bool {
+        use exact_engine_api::Calls;
+        let Some(calls) = &mut self.calls else {
+            return false;
         };
         let engine = &mut self.session.engine.0;
         let mut sent = engine.take_calls();
@@ -599,6 +617,13 @@ impl<D: Store> Device<D> {
         // An action can cancel the call that it has just sent.
         sent.retain(|call| !cancelled.contains(&Collecting::info(&call.capability).ticket));
         calls.retire(|capability| cancelled.contains(&Collecting::info(capability).ticket));
+        #[cfg(feature = "data-actor")]
+        let acted = calls.run_actor(engine, &mut sent, press, streams);
+        #[cfg(not(feature = "data-actor"))]
+        let acted = {
+            let _ = streams;
+            false
+        };
         let kind = |capability: &_| Some(Collecting::info(capability).kind);
         #[cfg(feature = "providers")]
         {
@@ -609,6 +634,7 @@ impl<D: Store> Device<D> {
         }
         #[cfg(not(feature = "providers"))]
         calls.dispatch(sent, |_| press, kind);
+        acted
     }
 }
 

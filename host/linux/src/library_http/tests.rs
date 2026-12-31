@@ -60,7 +60,7 @@ fn start_buffered(
     client: &Arc<dyn AsyncHttpClient>,
     id: u64,
     req: HopRequest,
-    done: impl FnOnce(Result<CollectedReply, String>) + Send + 'static,
+    done: impl FnOnce(Result<CollectedReply, exact_service_http::HopError>) + Send + 'static,
 ) {
     let client_ref = client.clone();
     let state = Arc::new(Mutex::new((
@@ -116,7 +116,7 @@ fn start_buffered(
                     let cb = st.3.take();
                     drop(st);
                     if let Some(cb) = cb {
-                        cb(Err(err.message));
+                        cb(Err(err));
                     }
                 }
                 HopEvent::BodyWant { .. } | HopEvent::Progress { .. } => {}
@@ -1221,3 +1221,7 @@ fn verify_background_transfers_and_relaunch() {
     server.join().unwrap();
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(feature = "web-writes")]
+#[path = "writes_once.rs"]
+mod writes_once;

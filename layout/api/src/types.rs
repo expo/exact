@@ -74,6 +74,8 @@ small_ids! { ExclusionSpaceId, BreakTokenId }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EstimateRevision(core::num::NonZeroU64);
 impl EstimateRevision {
+    /// Of the part of a box's layout that a column holds: it stays, but answers for no box.
+    pub const PART: Self = Self(core::num::NonZeroU64::MAX);
     pub fn new(serial: u64) -> Self {
         Self(core::num::NonZeroU64::new(serial + 1).expect("serials exhausted"))
     }
