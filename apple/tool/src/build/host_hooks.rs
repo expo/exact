@@ -70,7 +70,10 @@ impl SwiftHooks {
             (self.custom_controls, "SceneControlBase"),
         ] {
             if linked {
-                let _ = writeln!(swift, "extension {class} {{ override var canBecomeFocused: Bool {{ isEnabled && isUserInteractionEnabled && !accessibilityElementsHidden }} }}");
+                let _ = writeln!(
+                    swift,
+                    "extension {class} {{ override var canBecomeFocused: Bool {{ isEnabled && isUserInteractionEnabled && !accessibilityElementsHidden }} }}"
+                );
             }
         }
     }
@@ -253,7 +256,10 @@ impl SwiftHooks {
                 );
                 if let Some(width) = width {
                     // Leave the full presentation height available to UIKit's detents.
-                    let _ = writeln!(out, "    nav.preferredContentSize = CGSize(width: {width:?}, height: view.bounds.height)");
+                    let _ = writeln!(
+                        out,
+                        "    nav.preferredContentSize = CGSize(width: {width:?}, height: view.bounds.height)"
+                    );
                 }
             }
             out.push_str("  default: nav.modalPresentationStyle = .automatic\n  }\n}\n");
@@ -284,7 +290,10 @@ impl SwiftHooks {
         let contained: Vec<_> = contained.iter().filter(|c| c.0).map(|c| c.1).collect();
         if !contained.is_empty() {
             let contained = contained.join(" || ");
-            let _ = writeln!(out, "@MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool {{ {contained} }}");
+            let _ = writeln!(
+                out,
+                "@MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool {{ {contained} }}"
+            );
         }
         swift_sources! { out;
             self.back_display => [include_str!("../../../title/BackTitle.swift")]
@@ -457,8 +466,28 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
         let ibex_http = self.app_http && (self.ibex_carrier || !self.app_code);
         let library_http = self.app_http && self.app_code;
+        let library_services = self.app_code && self.app_services;
         out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
         out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
+        out.when(
+            worker && !library_services,
+            crate::build::LIBRARY_SERVICES_STUB,
+        );
+        out.when(
+            library_services && (self.background_tasks.is_empty() || self.ibex_carrier),
+            crate::build::LIBRARY_BG_OP_STUB,
+        );
+        if library_services {
+            let group = self
+                .app_group
+                .as_deref()
+                .map(|g| format!("{g:?}"))
+                .unwrap_or_else(|| "nil".into());
+            let _ = writeln!(
+                out,
+                "@inline(__always) func exactLibraryAppGroupId() -> String? {{ {group} }}"
+            );
+        }
         out.when(worker && !self.app_socket, crate::build::APP_SOCKET_STUB);
         if worker {
             out.push_str(match (self.app_code, self.app_code_loaded) {
@@ -572,12 +601,13 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             ]));
         }
         out.push_str("}\n");
-        background::emit_hooks(
+        background::emit_hooks_for_host(
             out,
             &self.background_tasks,
             &self.activity_presses,
             self.background_calls,
             self.app_http,
+            self.app_code && !self.ibex_carrier,
         );
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");

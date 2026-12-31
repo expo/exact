@@ -4,17 +4,23 @@
 //! batches of events, and starts the work that the library returns. No other thread enters the library.
 mod batch;
 mod opening;
+mod service_ops;
 mod table;
 
 pub use exact_library_abi as abi;
 use exact_plan::Value;
+pub use service_ops::{
+    BgReply, BgRequest, ClockSample, FileChangeEvent, FileReply, FileRequest, LifeEvent,
+    LifeTaskReply, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp,
+    ServiceReply, refuse_unsupported_service,
+};
 use std::{
     ffi::c_void,
     fmt,
     sync::{
-        atomic::{AtomicU64, AtomicUsize, Ordering},
-        mpsc::{channel, Sender},
         Arc,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        mpsc::{Sender, channel},
     },
     thread::JoinHandle,
 };
@@ -217,9 +223,12 @@ impl Token {
     pub fn call_id(self) -> u64 {
         self.call
     }
-}
 
-impl Token {
+    /// The per-opening request sequence number.
+    pub fn request_id(self) -> u64 {
+        self.request
+    }
+
     pub fn opening(self) -> u64 {
         self.opening
     }
@@ -233,12 +242,21 @@ pub trait Services: Send {
     fn stop(&mut self, token: Token);
     /// This opening of the library has closed; release any per-opening client and connections.
     fn close_opening(&mut self, opening: u64);
+    /// Snapshot of the host or test clock and per-turn entropy for `EXACT_CLOCK`, or `None` for
+    /// minimal hosts that do not expose timers/clock.
+    fn clock(&mut self) -> Option<ClockSample>;
+    /// Handle one Step 5a service operation (timers, life task, secrets, files, background).
+    fn service(&mut self, op: ServiceOp);
 }
 
 pub(crate) enum Message {
     Ask(Asked),
     Drop(u64),
     Reply(Token, Result<Reply, String>),
+    TimerFired(u64, u64),
+    Life(Option<u64>, LifeEvent),
+    FileChanged(u64, FileChangeEvent),
+    ServiceReply(Token, ServiceReply),
     Wake(u64),
     Reset(String),
     Close,
@@ -304,8 +322,32 @@ pub struct Replies {
 impl Replies {
     /// A reply that nobody waits for any more is dropped.
     pub fn give(&self, token: Token, reply: Result<Reply, String>) {
+        self.send(Message::Reply(token, reply));
+    }
+
+    /// Delivers a fired timer to `opening` (ignored if already cancelled or closed).
+    pub fn fire_timer(&self, opening: u64, timer_id: u64) {
+        self.send(Message::TimerFired(opening, timer_id));
+    }
+
+    /// Delivers a lifecycle event to `opening` (or to the currently open library when `None`).
+    pub fn push_life(&self, opening: Option<u64>, event: LifeEvent) {
+        self.send(Message::Life(opening, event));
+    }
+
+    /// Delivers a file watcher change notification to `opening`.
+    pub fn push_file_changed(&self, opening: u64, event: FileChangeEvent) {
+        self.send(Message::FileChanged(opening, event));
+    }
+
+    /// Delivers the reply to a service request (`LIFE_BEGIN_TASK`, `SECRET`, `FILE`, `BG`).
+    pub fn give_service(&self, token: Token, reply: ServiceReply) {
+        self.send(Message::ServiceReply(token, reply));
+    }
+
+    fn send(&self, message: Message) {
         self.activity.add();
-        if self.messages.send(Message::Reply(token, reply)).is_err() {
+        if self.messages.send(message).is_err() {
             self.activity.finish(1);
         }
     }
@@ -399,6 +441,12 @@ impl Carrier {
     /// Nobody waits for this call any more. Its `answer` does not run.
     pub fn drop_call(&self, id: u64) {
         self.send(Message::Drop(id));
+    }
+
+    /// Pushes a host lifecycle event (foreground, background, memory warning, or expiring task)
+    /// to the open library if one is currently open.
+    pub fn push_life(&self, event: LifeEvent) {
+        self.send(Message::Life(None, event));
     }
 
     /// Closes the current opening, stops its requests, fails any unanswered calls with `why`, and

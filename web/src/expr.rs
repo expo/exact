@@ -154,7 +154,7 @@ pub(crate) struct Scope {
     shift: u32,
 }
 
-/// A printed value: its script, whether it is a number, string or bool,
+/// A printed value: its script, whether it is a number, string, bool or null,
 /// whether it is an option, a failure record, and its value when the build
 /// knows it.
 #[derive(Clone, Default)]
