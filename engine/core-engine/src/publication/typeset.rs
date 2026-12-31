@@ -37,6 +37,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         core: &exact_core_plan::paint::Reader<'_>,
         sides: &mut exact_scene::Sides,
         node: u32,
+        _paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
         of: Typeset<'_>,
     ) -> Result<(), String> {
         #[cfg_attr(
@@ -67,6 +68,24 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(exact_host_appkit)]
                 ink: (selection_ink, run),
         } = of;
+        #[cfg(any(
+            exact_text_line_ink,
+            all(
+                not(exact_core_product),
+                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+            )
+        ))]
+        if let Some(p) = _paint.filter(|p| p.text_stroke_width > 0.) {
+            let [light, dark] = p.text_stroke_color.unwrap_or_else(|| {
+                row.layout
+                    .filter(|l| l.text.colour() && !l.text.role_ink())
+                    .map_or([0x000000ff, 0xffffffff], |l| l.text.ink(l.color, l.dark))
+            });
+            side(
+                sides,
+                exact_scene::TextStroke::new(node, p.text_stroke_width, light, dark),
+            );
+        }
         #[cfg(any(
             exact_text_language,
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
