@@ -97,6 +97,9 @@ pub(super) fn compile_loaded_once(
         sources.manifest = Some(manifest);
         sources.manifest_bytes = bytes;
     }
+    if sources.watch_entry {
+        sources.manifest = sources.manifest.as_ref().map(Manifest::without_renderer);
+    }
     let manifest = sources
         .manifest
         .as_ref()
@@ -315,15 +318,6 @@ pub(super) fn compile_loaded_once(
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
-        if manifest.json["renderer"] == "uniform"
-            && matches!(host, Some("ios" | "macos"))
-            && exact_core_plan::image_fade(plan)
-        {
-            return Err(invalid_manifest(
-                "The uniform renderer cannot show an image’s `placeholder` or `fadeDuration`. Remove `renderer` from app.json to use the platform’s image view.".into(),
-                &app_root.join("app.json"),
-            ));
-        }
         if plan.publishes_handoff() {
             if host.is_some_and(|target| target != "ios") || account {
                 return Err(invalid_manifest(

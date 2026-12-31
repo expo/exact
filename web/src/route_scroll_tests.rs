@@ -2,10 +2,18 @@
 use crate::{plan, projection, regressions_tests::fixture, route_scroll};
 
 #[test]
-fn scroll_restoration_manual_opts_out_of_scroll_kinds() {
-    let source = r#"component App
-  view
-    column
+fn a_route_saves_only_automatic_scroll_boxes_that_can_appear() {
+    let source = r#"type Facts = { arrangementAvailable: bool, prefersReducedMotion: bool }
+component App:
+  resource viewport = exactViewport() as shape Facts
+  view:
+    column:
+      if viewport.arrangementAvailable:
+        scroll height=120 testId="native":
+          text "Native"
+      if viewport.prefersReducedMotion:
+        scroll height=120 testId="conditional":
+          text "Conditional"
       scroll height=120 testId="default"
         text "Default"
       scroll height=120 scroll-restoration="auto" testId="auto"
@@ -21,7 +29,7 @@ fn scroll_restoration_manual_opts_out_of_scroll_kinds() {
         .into_iter()
         .map(|i| projection::props::literal(&plan, i, exact_kernel_style::PropId::TestId).unwrap())
         .collect();
-    assert_eq!(ids, ["default", "auto"]);
+    assert_eq!(ids, ["conditional", "default", "auto"]);
 }
 
 #[test]
@@ -304,11 +312,14 @@ component App:
         route_scroll::scroll_session(&plan, true, false, false, (false, false)).unwrap()
     };
     let beside = "      One(id=\"a\")\n      Two(id=\"b\")\n";
+    let sibling =
+        format!("{beside}      dialog id=\"d\" aria-label=\"D\":\n        text \"Notice\"\n");
     let dialog =
         "      One(id=\"a\")\n      dialog id=\"d\" aria-label=\"D\":\n        Two(id=\"b\")\n";
     let rows = "      for id in [\"a\", \"b\"] key=id:\n        One(id=id)\n      column:\n        Two(id=\"c\")\n";
     for (calls, overlay, repeated) in [
         (beside, false, false),
+        (sibling.as_str(), false, false),
         (dialog, true, false),
         (rows, false, true),
     ] {
@@ -321,6 +332,7 @@ component App:
                 overlay,
                 "{calls}"
             );
+            assert_eq!(session.contains("dialog:not([open])"), overlay, "{calls}");
             assert_eq!(
                 session.contains("index=saved&&new Map()"),
                 repeated,

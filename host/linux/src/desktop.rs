@@ -15,7 +15,7 @@ pub mod documents;
     all(feature = "providers", feature = "origin"),
     all(feature = "app-code", feature = "origin")
 ))]
-mod script;
+pub mod script;
 #[cfg(feature = "documents")]
 pub use documents::run as run_documents;
 #[cfg(feature = "script")]
@@ -1216,7 +1216,21 @@ async fn session(
     }
     #[cfg(feature = "uniform")]
     state.stages.prefer_vulkan();
-    window.present();
+    #[cfg(feature = "tray")]
+    let hidden = state.tray.as_ref().is_some_and(|tray| {
+        tray.open_hidden(|width, height| {
+            #[cfg(feature = "custom-sidebar")]
+            if state.sidebar.is_some() {
+                sidebar::foretell(&state.input);
+            }
+            let _ = state.input.send(Action::Size(width, height));
+        })
+    });
+    #[cfg(not(feature = "tray"))]
+    let hidden = false;
+    if !hidden {
+        window.present();
+    }
     let receipt_tx = state.input.clone();
     #[cfg(feature = "signed-live")]
     let clock_display = display.clone();

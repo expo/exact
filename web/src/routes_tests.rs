@@ -323,10 +323,14 @@ component App
             ))
         });
         assert_eq!([pane, frame], [marked, !marked]);
+        if source == stack {
+            assert!(script.contains("focusFrame:node.closest('[data-route-pane]')?"));
+            assert!(!script.contains("const routeOwner="));
+        }
         let owner = |mark| {
-            script.contains(&format!(
-                "routeOwner=node=>node.closest('[data-route-{mark}]')"
-            ))
+            let test = format!("node.closest('[data-route-{mark}]')?");
+            script.contains(&format!("focusFrame:{test}"))
+                || script.contains(&format!("routeOwner=node=>{test}"))
         };
         assert_eq!(
             owner("frame") || script.contains("getAttribute('data-route-frame')"),
@@ -963,5 +967,16 @@ component App:
         for input in [source, &independent] {
             assert_eq!(omitted(&input.replace(from, to)), None, "{to}");
         }
+    }
+    // A label that prints a field as text keeps that field of the group.
+    let labelled = source.replace("\"Choose\"", "caption");
+    for read in ["`${group.id}`", "group.id.toString()"] {
+        let inner = labelled.replace(
+            "key=item:\n",
+            &format!("key=item:\n                  let caption = {read}\n"),
+        );
+        let js = emit(&inner);
+        assert!(js.contains("String(items[2][0])"), "{read}: {js}");
+        assert!(js.contains(projected), "{read}: {js}");
     }
 }

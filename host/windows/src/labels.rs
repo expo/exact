@@ -1124,9 +1124,14 @@ fn heading(view: &View<'_>, id: u32, text: &str) -> (Runs, Style) {
 impl Native for Labels {
     #[cfg(feature = "dialog-blur")]
     fn blur_backdrop(&mut self, frame: &mut Frame, radius: f32) {
-        if !self.composes() {
-            crate::backdrop::blur(frame, radius, self.grid, self.blur);
+        #[cfg(all(windows, feature = "uniform"))]
+        if let Some(uniform) = &mut self.uniform {
+            if self.blur {
+                uniform.blur(frame, radius * self.grid.scale().1);
+            }
+            return;
         }
+        crate::backdrop::blur(frame, radius, self.grid, self.blur);
     }
 
     #[cfg(feature = "titlebar")]
@@ -1159,9 +1164,9 @@ impl Native for Labels {
     }
 
     #[cfg(all(windows, feature = "uniform"))]
-    fn delegate_scoped(&mut self, id: u32, kind: Kind, _: Rect, palette: Palette) -> bool {
+    fn delegate_scoped(&mut self, _: u32, kind: Kind, _: Rect, palette: Palette) -> bool {
         let uniform = self.uniform.as_mut();
-        uniform.is_some_and(|uniform| uniform.draws(id, kind, palette))
+        uniform.is_some_and(|uniform| uniform.draws(kind, palette))
     }
 
     #[cfg(all(windows, feature = "uniform"))]
@@ -1172,9 +1177,35 @@ impl Native for Labels {
     }
 
     #[cfg(all(windows, feature = "uniform"))]
-    fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) {
+    fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) -> bool {
+        let uniform = self.uniform.as_mut();
+        uniform.is_some_and(|uniform| uniform.shows(id, kind, seen, hides))
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn shows_posed(&mut self, id: u32, seen: Rect, paints: bool) -> bool {
+        let uniform = self.uniform.as_mut();
+        uniform.is_some_and(|uniform| uniform.shows_posed(id, seen, paints))
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn turn(&mut self, frame: &mut Frame) {
         if let Some(uniform) = &mut self.uniform {
-            uniform.shows(id, kind, seen, hides);
+            uniform.turn(frame);
+        }
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn sticks(&mut self, id: u32, from: f32, to: f32) {
+        if let Some(uniform) = &mut self.uniform {
+            uniform.sticks(id, from, to);
+        }
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn leaves(&mut self, left: Option<&display::host::motion::exits::Leaving>) {
+        if let Some(uniform) = &mut self.uniform {
+            uniform.leaves(left);
         }
     }
 

@@ -152,9 +152,10 @@ pub fn decode_http_headers(bytes: &[u8]) -> Result<Vec<(String, String)>, String
             .map_err(|_| "http.header-frame: invalid UTF-8".to_owned())
     };
     let count = read_u32(&mut at)? as usize;
-    if count > 256 {
+    let remaining = bytes.len().saturating_sub(at);
+    if count > remaining / 8 {
         return Err(format!(
-            "http.header-frame: header count {count} exceeds 256"
+            "http.header-frame: header count {count} exceeds frame capacity"
         ));
     }
     let mut out = Vec::with_capacity(count);

@@ -114,6 +114,7 @@ pub struct InputWatch {
     readers: BTreeMap<PathBuf, u8>,
     seen: Snapshot,
     scratch: Snapshot,
+    watch_ios: bool,
     ts_imports: Option<Vec<(PathBuf, Option<Stamp>)>>,
     data: Option<Data>,
     /// The last capture began before the build read any inputs.
@@ -211,6 +212,7 @@ impl InputWatch {
             data_dir: data_dir.map(Path::to_owned),
             surface_path,
             readers: BTreeMap::new(),
+            watch_ios: false,
             ts_imports: None,
             data: None,
             captured,
@@ -309,6 +311,7 @@ impl InputWatch {
     /// Watch what `exact dev` builds for `host`. The web build reports the files that it read.
     pub fn opens(&mut self, host: Option<&str>) {
         if matches!(host, Some("macos" | "ios" | "android")) {
+            self.watch_ios |= host == Some("ios");
             self.watch_typescript();
             self.remember();
         }
@@ -323,8 +326,15 @@ impl InputWatch {
     }
 
     pub fn watch_typescript(&mut self) {
+        let mut paths = exact_js_ts_build::calls::watch_inputs(&self.root);
+        if self.watch_ios && self.root.join("watchos.ts").is_file() {
+            paths.extend(exact_js_ts_build::watch_hoisted_inputs(
+                &self.root,
+                "watchos.ts",
+            ));
+        }
         self.ts_imports = Some(
-            exact_js_ts_build::calls::watch_inputs(&self.root)
+            paths
                 .into_iter()
                 .map(|path| {
                     let stamp = probe(&path);

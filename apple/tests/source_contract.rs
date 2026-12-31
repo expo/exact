@@ -33,6 +33,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "accessibility",
     "appearance",
     "backdrop",
+    "bar-customization",
     "calendar",
     "uniform",
     "confirmation",
@@ -315,10 +316,10 @@ fn swift_preprocessor_flags_do_not_grow() {
         }
         all_flags.extend(flags);
     }
-    // Twelve choose what the uniform renderer draws in place of the applier's views.
+    // Eleven choose what the uniform renderer draws in place of the applier's views.
     assert!(
-        total_directives <= 536,
-        "apple/swift has {total_directives} #if/#elseif directives, ceiling 536; use generated Links.swift hooks instead of new #if matrices"
+        total_directives <= 535,
+        "apple/swift has {total_directives} #if/#elseif directives, ceiling 535; use generated Links.swift hooks instead of new #if matrices"
     );
     assert!(
         all_flags.len() <= 54,

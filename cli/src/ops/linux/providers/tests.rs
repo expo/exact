@@ -77,7 +77,7 @@ fn an_app_links_the_login_item() {
 }
 
 #[test]
-fn a_collection_refuses_the_login_item_by_name() {
+fn a_collection_links_the_login_item() {
     let source = r#"use setLoginItem, LoginItem from "@exact/login-item"
 type Note = { id: string, title: string }
 collection notes: Note key id origin:
@@ -118,15 +118,31 @@ component App:
         );
     let device = r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
     let login = "@exact/login-item";
-    for (source, manifest, packages, grants) in [
-        (source, device, vec![login], vec![]),
+    for (source, manifest, packages, grants, service, lock) in [
+        (
+            source,
+            device,
+            vec![login],
+            vec![],
+            r#"desktop", "commands", "origin", "login-item"#,
+            "commands-origin-Provider.lock",
+        ),
         (
             &*reminders,
             device,
             vec![login, local::NOTIFICATIONS],
             vec!["notifications.deliver"],
+            r#"desktop", "notifications", "origin", "login-item"#,
+            "origin-Provider.lock",
         ),
-        (&*account, &*read("app.json"), vec![login], vec![]),
+        (
+            &*account,
+            &*read("app.json"),
+            vec![login],
+            vec![],
+            r#"reads", "commands", "account", "login-item"#,
+            "commands-account-Provider.lock",
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -135,10 +151,159 @@ component App:
         manifest["grants"] = grants.into();
         fs::write(root.join("app.json"), manifest.to_string()).unwrap();
         fs::write(root.join("app.contract"), source).unwrap();
-        let reason = linux::compile(root, false, None).err().unwrap();
+        let (app, plan, _) = linux::compile(root, false, None).unwrap();
+        linux::tests::open(&app, &plan, root).unwrap();
+        let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+        let linked = linked(&sources, &app, &plan);
+        assert_eq!(linked, (service.to_owned(), lock.to_owned()));
+        sources.main(b"");
+        let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+        assert!(main.contains("Package::login_item("), "{main}");
+    }
+
+    let compiled = source
+        .replace(
+            "  mutation saved",
+            "  resource total = counted() as shape number\n  mutation saved",
+        )
+        .replace("\"Open at login\"", "`Open at login ${total}`");
+    let rust = r#"use exact_app::Error;
+#[derive(Default)]
+struct App;
+exact_app::export!(App: counted);
+impl App {
+    async fn counted(&self) -> Result<f64, Error> { Ok(1.0) }
+}
+"#;
+    let named = device.replace("}}", "},\"packages\":[\"@exact/login-item\"]}");
+    for script in [false, true] {
+        if script && exact_js_ts_build::Tools::resolve().is_err() {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("app.json"), &named).unwrap();
+        fs::write(root.join("app.rs"), rust).unwrap();
+        let mut source = compiled.clone();
+        if script {
+            fs::write(
+                root.join("app.ts"),
+                "export const trimmed = (s: string) => s.trim();",
+            )
+            .unwrap();
+            source = source.replace(
+                "  mutation saved",
+                "  resource tidy = trimmed(\"Tea\") as shape string else empty()\n  mutation saved",
+            );
+        }
+        fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = linux::compile(root, false, None)
+            .unwrap_or_else(|reason| panic!("app.ts {script}: {reason}"));
+        assert_eq!(app.app_code.as_ref().unwrap().sources, ["counted"]);
+        linux::tests::open(&app, &plan, root).unwrap();
+    }
+
+    let fetch = source
+        .replace(
+            "component App:",
+            "source count() -> number:\n  url \"https://example.org/count\"\ncomponent App:",
+        )
+        .replace(
+            "  mutation saved",
+            "  resource total = count() as shape number\n  mutation saved",
+        );
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("app.json"), named).unwrap();
+    fs::write(root.join("app.contract"), fetch).unwrap();
+    assert_eq!(
+        linux::compile(root, false, None).err().unwrap(),
+        "To use the login item in an app with a collection on Linux, omit network requests and remote images."
+    );
+}
+
+/// The status example of the guide (`modules/PACKAGES.md`) with and without its questions.
+#[test]
+fn only_an_app_that_asks_links_the_permission_read() {
+    let fixture = contract::root::checkout().join("modules/packages/notifications/tests/status");
+    let source = fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let posts = r#"use scheduleLocal from "@exact/notifications"
+component App:
+  action remind:
+    scheduleLocal(id="42", title="Cards ready")
+  view:
+    button "Remind" press=remind
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
+    for (source, asks) in [(&*source, true), (posts, false)] {
+        fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = linux::compile(root, false, None).unwrap();
+        linux::tests::open(&app, &plan, root).unwrap();
+        let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+        sources.main(b"");
+        let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+        let read = "reminders.with_permission(exact_linux::providers::allowed)";
+        assert_eq!(main.contains(read), asks, "{main}");
+        assert_eq!(main.contains("permission"), asks, "{main}");
+        if asks {
+            // The answer to a question is part of the release too.
+            let host = root.join("linux-sdk/host/linux");
+            let part = host.join("src/providers/reminders.rs");
+            fs::create_dir_all(part.parent().unwrap()).unwrap();
+            fs::write(host.join("src/providers/notifications.rs"), "").unwrap();
+            let missing = sources.bind_standard(&host).unwrap_err();
+            assert!(missing.contains(part.to_str().unwrap()), "{missing}");
+        }
+    }
+}
+
+#[test]
+fn a_refusal_names_the_package_of_an_app_that_only_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = r#"use notificationStatus, NotificationStatus from "@exact/notifications"
+component App:
+  resource permission = notificationStatus() as shape NotificationStatus
+  view:
+    text permission.state
+"#;
+    fs::write(root.join("app.contract"), source).unwrap();
+    for (key, setting) in [
+        ("drawing", r#"{"drawers":["Chart"]}"#),
+        ("updates", r#"{"mode":"nextLaunch"}"#),
+    ] {
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.example.notes","name":"Notes"}},"packages":["@exact/notifications"],"grants":["notifications.deliver"],"host":{{"linux":{{"{key}":{setting}}}}}}}"#
+        );
+        fs::write(root.join("app.json"), manifest).unwrap();
+        let reason = linux::compile(root, false, None).err().expect(key);
+        let remedy = format!("omit host.linux.{key} from app.json.");
         assert_eq!(
             reason,
-            "An app with the collection `notes` cannot use @exact/login-item on Linux. Remove its calls from the Linux entry."
+            format!("To use @exact/notifications on Linux, {remedy}")
         );
+    }
+}
+
+#[test]
+fn a_window_with_reminders_links_the_browser_for_an_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("app.json"), r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
+    for (action, features, lock) in [
+        ("", r#"desktop", "notifications"#, "Provider.lock"),
+        (
+            "\n    openURL(\"https://help.example/\")",
+            r#"desktop", "commands", "notifications", "web-links"#,
+            "commands-Provider.lock",
+        ),
+    ] {
+        let source = format!("use cancelLocal from \"@exact/notifications\"\ncomponent Notes:\n  action clear:\n    cancelLocal(id=\"one\"){action}\n  view:\n    button \"Clear\" press=clear\n");
+        fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = linux::compile(root, false, None).unwrap();
+        let linked = services(&app, &plan, false);
+        assert_eq!(linked, (features.to_owned(), lock.to_owned()));
     }
 }

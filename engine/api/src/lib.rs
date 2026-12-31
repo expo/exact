@@ -261,7 +261,10 @@ pub enum Event {
     },
     /// The motion of `motion("id", then=action)` with this ticket ended while the host showed
     /// `revision`. Another motion or a removal can stop it before it has finished.
-    #[cfg(feature = "motion-results")]
+    #[cfg(any(
+        feature = "motion-results",
+        not(any(exact_core_no_std, exact_core_product))
+    ))]
     MotionEnd {
         revision: u64,
         ticket: u32,

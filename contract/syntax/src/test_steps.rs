@@ -453,7 +453,8 @@ pub enum Step {
         /// Where.
         span: Span,
     },
-    /// An immediate HTTP response supplied by the test at request delivery.
+    /// An HTTP response supplied by the test at request delivery (whole body, or streamed in
+    /// timed parts with optional trailing error).
     AnswerFetch {
         /// Prefix of the released request URL.
         prefix: String,
@@ -465,8 +466,10 @@ pub enum Step {
         status: u16,
         /// Ordered header fields, including the body's content type.
         headers: Vec<(String, String)>,
-        /// UTF-8 text or serialized JSON.
+        /// UTF-8 text or serialized JSON (empty when `parts` is `Some`).
         body: String,
+        /// Optional scheduled response chunks (`parts [at MS "chunk", ...] [error at MS]`).
+        parts: Option<Vec<(u32, StreamEvent)>>,
         /// Where.
         span: Span,
     },

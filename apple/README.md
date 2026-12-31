@@ -428,6 +428,29 @@ frames to zero. Every mutation must fail its corresponding comparison.
 
 ## Launch
 
+A shared Core window on iOS or macOS can pass its decoded plan to the
+TypeScript worker. Keep the app source and its call in the same release.
+For example, this resource calls the function in the adjacent `app.ts`.
+
+```contract
+component Notes
+  state body = "hi"
+  resource out = formatNote(body) as shape string else empty()
+  view
+    text out
+```
+
+```ts
+export function formatNote(body: string): string {
+  return body;
+}
+```
+
+The worker keeps its own runtime. A reload or a start without a shared
+app decodes the supplied plan. Run
+`cargo test -p exact-apple-session --features ibex-carrier --lib worker_uses_the_windows_decode`
+to check plan identity and refusal of truncated replacement bytes.
+
 `launchProxy` reads kernel process start to the target time of the first
 post-commit display-link callback. It estimates a display opportunity; an
 outside observation is needed to establish presentation. Simulator checks

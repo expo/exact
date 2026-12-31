@@ -1003,6 +1003,40 @@ fn a_page_of_many_layers_is_one_that_a_scroll_draws_again() {
 }
 
 #[test]
+fn a_list_of_many_views_that_move_still_scrolls_without_drawing() {
+    // A card that a view of its own shows, and a title under it or on it.
+    let page = |title: f32| {
+        let rows = (0..20).flat_map(|at| {
+            let top = at as f32 * 50.;
+            let card = Drawing {
+                node: 100 + at,
+                rectangle: (0., top, 200., 30.),
+                unread: Some(exact_painted::APART),
+                within: Some(5),
+                ..boxed(filled())
+            };
+            let title = Drawing {
+                rectangle: (0., top + title, 200., 10.),
+                within: Some(5),
+                ..boxed(filled())
+            };
+            [card, title]
+        });
+        let list = clipper(5, (0., 0., 256., 640.), 1000.);
+        let (pictures, vectors) = (Pictures::default(), Vectors::default());
+        let rows: Vec<_> = rows.collect();
+        lower(&rows, &[list], &pictures, &vectors, Scheme::Light, 1.).unwrap()
+    };
+    let mut window = Window::new(&page(35.));
+    window.rest(-10);
+    assert_eq!(window.layers.len(), 1);
+    assert_eq!(window.rest(-20), 0);
+    window.tiles.show(&page(10.)).unwrap();
+    window.rest(-10);
+    assert!(window.layers.len() > 1 && window.rest(-20) > 0);
+}
+
+#[test]
 fn textures_come_free_when_a_page_goes() {
     let mut window = Window::new(&rows(100, &[]));
     window.rest(0);

@@ -107,7 +107,7 @@ final class UniformTests: XCTestCase {
   /// The system continues a box or a picture into the safe area with a reflection of this renderer's drawing.
   func continues() throws {
     let sea = app.images["Sea"].frame
-    let below = [CGPoint(x: 40, y: sea.maxY + 20), CGPoint(x: sea.midX, y: sea.maxY + 20)]
+    let below = [CGPoint(x: 60, y: sea.maxY + 20), CGPoint(x: sea.midX, y: sea.maxY + 20)]
     XCTAssertGreaterThan(app.frame.maxY, below[0].y)
     let screen = XCUIScreen.main.screenshot().image
     XCTAssertEqual(try below.map { try colour(at: $0, of: screen) }, ["800080", "0000ff"])
@@ -116,6 +116,7 @@ final class UniformTests: XCTestCase {
   /// The colour of a shape goes through those between.
   func turns() throws {
     try expect("Turning", "ff0000", "at first")
+    try expect("Kept", "804080", "in a picture")
     app.buttons["turn"].tap()
     let end = Date(timeIntervalSinceNow: 10)
     var seen: [String] = []
@@ -123,6 +124,30 @@ final class UniformTests: XCTestCase {
     let between = seen.filter { $0 != "ff0000" && $0 != "0000ff" }
     XCTAssertFalse(between.isEmpty, "\(seen)")
     XCTAssertEqual(seen.last, "0000ff", "\(seen)")
+    try expect("Kept", "804080", "in a picture whose new source does not load")
+  }
+
+  /// A list with many groups has the card of each, and one line between two rows.
+  func groups() throws {
+    try expect("Over 0", "ffffff", "in a long list")
+    var seen: Set<String> = []
+    for _ in 0..<20 {
+      let (over, below) = (app.staticTexts["Over 0"].frame, app.staticTexts["Below 0"].frame)
+      let screen = XCUIScreen.main.screenshot().image
+      let down = stride(from: over.midY, to: below.midY, by: 1 / screen.scale)
+      seen = Set(try down.map { try colour(at: CGPoint(x: over.midX, y: $0), of: screen) })
+      if seen == ["ffffff", "e7e7e8"] { return }
+      Thread.sleep(forTimeInterval: 0.1)
+    }
+    XCTFail("between two rows is \(seen)")
+  }
+
+  /// A text that can be pressed is a control of UIKit, and its words are drawn once.
+  func presses() throws {
+    let words = app.descendants(matching: .any)["█████"].firstMatch
+    XCTAssertTrue(words.waitForExistence(timeout: 10), app.debugDescription)
+    let first = CGPoint(x: words.frame.minX + 8, y: words.frame.midY)
+    XCTAssertEqual(try colour(at: first, of: XCUIScreen.main.screenshot().image), "ccccff")
   }
 
   func testDrawing() throws {
@@ -139,6 +164,7 @@ final class UniformTests: XCTestCase {
     try expect("Green", "00ff00", "after a scroll")
     try expect("Yellow", "ffff00", "after a scroll")
     try holds()
+    try presses()
     try follows()
     app.buttons["ask-button"].tap()
     try expect("Cyan", "00ffff", "in the dialog")
@@ -162,7 +188,13 @@ final class UniformTests: XCTestCase {
     app.buttons["titled"].tap()
     XCTAssertTrue(app.navigationBars.staticTexts["Title"].waitForExistence(timeout: 10))
     try expect("Under", "ff0000", "under a navigation bar")
+    try expect("Orange", "ffa500", "beside the pages")
+    let corner = CGPoint(x: 1, y: app.staticTexts["Purple"].frame.minY + 59)
+    XCTAssertEqual(
+      try colour(at: corner, of: XCUIScreen.main.screenshot().image), "ffffff",
+      "past the round corner of a page")
     try spins()
+    try groups()
     app.buttons["untitle"].tap()
     try expect("Green", "00ff00", "after a page with a bar")
     XCUIDevice.shared.press(.home)

@@ -176,6 +176,8 @@ pub(super) fn engine<C: crate::Sources>(
         let playback = audio.map(|files| {
             let players = playback::Players::connect(&mut display, &files);
             let slot = targets.playback.clone();
+            #[cfg(feature = "video-feed")]
+            let rates = playback::Rates::default();
             let start_player = move || {
                 let slot = slot.clone();
                 let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
@@ -185,6 +187,8 @@ pub(super) fn engine<C: crate::Sources>(
                     files.clone(),
                     C::MEDIA_TIME,
                     C::MEDIA_SEEK,
+                    #[cfg(feature = "video-feed")]
+                    rates.clone(),
                     wake.clone(),
                     publish,
                 )
@@ -297,9 +301,7 @@ pub(super) fn engine<C: crate::Sources>(
                 }
             }
             #[cfg(feature = "system-theme")]
-            display
-                .host
-                .set_dark(targets.dark.load(std::sync::atomic::Ordering::Acquire));
+            display.host.set_dark(targets.dark.get());
             #[cfg(feature = "post-attention")]
             if matches!(input.input, Input::Size(..) | Input::Resize(..)) {
                 minimized_at = input.minimized_at;

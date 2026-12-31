@@ -184,6 +184,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_services.secrets, "exact_app_library_secrets"),
         (plan.app_services.files, "exact_app_files"),
         (plan.app_services.background, "exact_app_background"),
+        (plan.app_services.sockets, "exact_app_sockets"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.uikit.push_wakes, "exact_push_wakes"),
         (plan.app_upload, "exact_app_upload"),
@@ -291,6 +292,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             (plan.uikit.tab_customization, "exact_tab_customization"),
             (plan.uikit.sidebar_content, "exact_sidebar_content"),
             (plan.uikit.compact_tabs, "exact_compact_tabs"),
+            (plan.uikit.bar_customization, "exact_bar_customization"),
             (plan.uikit.title_editor, "exact_title_editor"),
             (plan.title_segments, "exact_title_segments"),
             (plan.uikit.title_group, "exact_title_group"),
@@ -385,6 +387,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_tab_customization"),
         (true, "exact_sidebar_content"),
         (true, "exact_compact_tabs"),
+        (true, "exact_bar_customization"),
         (true, "exact_title_editor"),
         (true, "exact_title_segments"),
         (true, "exact_title_group"),
@@ -591,6 +594,7 @@ pub struct UIKitFeatures {
     pub(super) brightness: bool,
     pub(super) scene_capture: bool,
     pub(super) bar_menus: bool,
+    pub(super) bar_customization: bool,
     pub(super) title_editor: bool,
     pub(super) title_group: bool,
     pub(super) split_detail_bar: bool,
@@ -748,6 +752,7 @@ pub struct CoreArchivePlan {
     pub focus_pairs: bool,
     pub event_facts: bool,
     pub mac_characters: bool,
+    pub mac_before_unload: bool,
     pub mac_text_export: bool,
     pub mac_show_file: bool,
     pub document_commands: bool,
@@ -1001,7 +1006,7 @@ impl CoreArchivePlan {
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.visibility =
-            mask & exact_core_plan::HIDDEN_TEXT != 0 && exact_core_link::canvas_visibility(plan);
+            mask & exact_core_plan::HIDDEN_TEXT != 0 && exact_core_link::apple_visibility(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
         Ok(links)
     }
@@ -1231,6 +1236,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linkage: Linkage) -> impl Iterator<Item = &
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.toolbar_changes, "exact_mac_toolbar_changes"),
+        (mac && plan.mac_before_unload, "exact_mac_before_unload"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (plan.document_commands, "exact_document_commands"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),

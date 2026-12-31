@@ -23,6 +23,21 @@ impl Host {
     }
 }
 
+/// A fixed accent is already a pair of sRGB literals. A dial publishes its
+/// current pair on the root and each auto scope, so it needs no default here.
+#[cfg(not(feature = "contrast"))]
+fn design_accent(plan: &Plan) -> Option<[u32; 2]> {
+    let row = plan
+        .theme
+        .iter()
+        .find(|r| plan.str(r.role).eq_ignore_ascii_case("AccentColor"))?;
+    let value = plan.str(row.value);
+    Some([
+        exact_core_plan::scheme_colour(value, false)?,
+        exact_core_plan::scheme_colour(value, true)?,
+    ])
+}
+
 pub(super) fn inputs(size: (u32, u32), platform: Box<dyn StyledPlatform>) -> HostInputs {
     HostInputs {
         viewport: viewport(size),
@@ -111,12 +126,17 @@ impl<
             placed: status::uses(engine.plan()).then(Default::default),
             #[cfg(feature = "text-cuts")]
             cuts: exact_core_engine::Cuts::of(engine.plan()),
+            #[cfg(feature = "contrast")]
+            desktop: stage::WindowColours {
+                design: exact_core_link::app_accent(engine.plan()),
+                ..Default::default()
+            },
+            #[cfg(not(feature = "contrast"))]
+            design: design_accent(engine.plan()).map(Box::new),
             engine,
             #[cfg(all(target_os = "linux", feature = "signed-live"))]
             delivery: None,
             windowed: false,
-            #[cfg(feature = "contrast")]
-            contrast: None,
             #[cfg(feature = "clear-ground")]
             clear: false,
             #[cfg(feature = "toggles")]

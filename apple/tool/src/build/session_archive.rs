@@ -385,6 +385,7 @@ impl SessionArchive {
             ),
             (self.app_services.files, "-files", "exact_app_files"),
             (self.app_services.background, "-bg", "exact_app_background"),
+            (self.app_services.sockets, "-sockets", "exact_app_sockets"),
             (self.app_direct, "-app-direct", "exact_app_direct"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),

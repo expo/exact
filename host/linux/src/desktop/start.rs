@@ -292,7 +292,7 @@ pub(super) struct Linked<'a> {
 #[cfg(feature = "providers")]
 #[derive(Default)]
 pub(super) struct Launch<'a> {
-    entry: LaunchUrl,
+    pub entry: LaunchUrl,
     dev: bool,
     /// The first argument of a packaged program.
     flag: Option<std::ffi::OsString>,
@@ -674,7 +674,8 @@ pub(super) fn show<const MOTION: bool, H: Http + 'static>(
     window(name, options, start)
 }
 
-#[cfg(all(test, feature = "notifications", feature = "clipboard"))]
+#[cfg(all(test, feature = "notifications"))]
+#[cfg_attr(not(feature = "clipboard"), allow(dead_code))]
 #[path = "reminder_click_tests.rs"]
 mod reminder_click_tests;
 

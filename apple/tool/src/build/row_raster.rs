@@ -2,15 +2,16 @@ use super::{SwiftFiles, SwiftHooks, SwiftSource};
 use std::path::{Path, PathBuf};
 
 /// C header declarations for the opt-in `ibex3` app carrier (`exact-apple-session --features ibex-carrier`).
-pub(super) const IBEX_CARRIER_C_HEADER: &str = "\
+pub(in crate::build) const IBEX_CARRIER_C_HEADER: &str = "\
 void *exact_ibex_carrier_create(const uint8_t *, size_t, const uint8_t *, size_t);\n\
 bool exact_ibex_carrier_call(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t **, size_t *);\n\
 const uint8_t *exact_ibex_carrier_error(void *, size_t *);\n\
 void exact_ibex_carrier_free(void *);\n";
 pub(in crate::build) const APP_WORKER_HEADER: &str = "void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
+void *exact_mac_calls_start_in_app(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
 bool exact_mac_calls_pump(void *, void *);\n\
 void exact_mac_calls_close(void *);\n";
-const ORIGIN_WORKER_HEADER: &str = "void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
+const ORIGIN_WORKER_HEADER: &str = "void *exact_mac_calls_start_in_app(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
 bool exact_origin_app_calls_pump(void *, void *);\n\
 void exact_mac_calls_close(void *);\n";
 
@@ -123,8 +124,11 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
         out.when(hooks.middle_ellipsis, " && !cutsMiddle(row.overflow)");
         // It draws no small capitals and tightens no line.
         out.when(hooks.face_options || hooks.numerals, " && row.numeric <= 1");
-        // It also stacks lines without room between them.
-        out.when(hooks.line_room, " && row.line_height >= 0");
+        // The painter only understands ordinary line heights.
+        out.when(
+            hooks.line_room || hooks.font_leading,
+            " && row.line_height >= 0",
+        );
         out.push_str(
             " else { return nil }\n\
              \x20 let align: UInt8 = row.alignment == 1 ? 4 : (row.alignment == 2 ? 1 : (row.alignment == 3 ? 2 : (row.alignment == 4 ? 3 : 0)))\n\
@@ -310,15 +314,24 @@ impl SwiftHooks {
         let ibex_http =
             !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code);
         let library_http = self.app_http && self.app_code;
+        let library_transfers = library_http && self.app_services.transfers;
+        let library_sockets = self.app_services.sockets && self.app_code;
         let library_services = self.app_code && self.app_services.any();
         header.when(ibex_http, super::super::APP_HTTP_HEADER);
         sources.swift(ibex_http, "native-views/HttpSender");
         header.when(library_http, super::super::LIBRARY_HTTP_HEADER);
         header.when(
+            library_transfers,
+            super::super::LIBRARY_TRANSFER_WAKE_HEADER,
+        );
+        header.when(
             self.account_view && library_http,
             super::super::app_code::ACCOUNT_HTTP_HEADER,
         );
         sources.swift(library_http, "native-views/LibraryHttp");
+        sources.swift(library_transfers, "native-views/LibraryHttpTransfers");
+        header.when(library_sockets, super::super::LIBRARY_SOCKETS_HEADER);
+        sources.swift(library_sockets, "native-views/LibrarySockets");
         header.when(library_services, super::super::LIBRARY_SERVICES_HEADER);
         sources.swift(library_services, "native-views/LibraryServices");
         header.when(self.app_upload, super::super::APP_UPLOAD_HEADER);

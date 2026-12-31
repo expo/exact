@@ -94,6 +94,8 @@ struct Armed {
     at: Span,
     unmet: bool,
     reply: Result<Reply, Failure>,
+    /// Scheduled response chunks when armed by `answer fetch ... parts [...]`.
+    parts: Option<Vec<(u32, contract_syntax::StreamEvent)>>,
     // None means every release; Some(0) means exhausted.
     left: Option<u32>,
 }
@@ -773,6 +775,14 @@ impl Table {
         self.fetch.matching(work, |_| ()).is_some()
     }
 
+    /// Scheduled streaming parts for a matching `answer fetch ... parts [...]` rule, if any.
+    pub fn fetch_parts(
+        &mut self,
+        work: &Work<CapabilityInfo>,
+    ) -> Option<Vec<(u32, contract_syntax::StreamEvent)>> {
+        self.fetch.matching(work, |_| ())?.parts.clone()
+    }
+
     /// The reply that a step has for a request from `app.ts`.
     pub fn scripted(&mut self, work: &Work<CapabilityInfo>) -> Option<Reply> {
         let (armed, name) = self.lookup(Release::Fetch(work))?;
@@ -937,6 +947,7 @@ impl Table {
             at: step.span(),
             unmet: left.is_some(),
             reply,
+            parts: None,
             left,
         };
         let failure = || step.failure_line().expect("a failure step");
@@ -987,18 +998,32 @@ impl Table {
                 status,
                 headers,
                 body,
+                parts,
                 span,
             } => {
                 if let Some(Err(why)) = request.as_deref().map(Body::parse) {
                     self.error(format!("{span}: answer fetch {prefix:?}: {why}"));
                     return true;
                 }
+                let assembled = match parts {
+                    Some(events) => {
+                        let mut out = Vec::new();
+                        for (_, ev) in events {
+                            if let contract_syntax::StreamEvent::Value(chunk) = ev {
+                                out.extend_from_slice(chunk.as_bytes());
+                            }
+                        }
+                        out
+                    }
+                    None => body.as_bytes().to_vec(),
+                };
                 let reply = Reply::Response {
                     status: *status,
                     headers: headers.clone(),
-                    body: body.as_bytes().to_vec(),
+                    body: assembled,
                 };
-                let rule = armed(format!("answer fetch {prefix:?}"), Ok(reply), None);
+                let mut rule = armed(format!("answer fetch {prefix:?}"), Ok(reply), None);
+                rule.parts = parts.clone();
                 let request = request.clone().map(|text| (text.len(), text));
                 let filters = self.fetch.filters(prefix);
                 let filter = filters.entry((request, method.clone())).or_default();

@@ -1,4 +1,23 @@
 //! Sources copied into the app by the module installer.
+/// The authored Windows provider implements the installed screen capture interface.
+pub fn check_display_fixture(schema: &crate::ModuleSchema) -> Result<(), String> {
+    let (installed, _) = super::parse::read(
+        include_str!("install/screen-capture/module.contract"),
+        "local/screen-capture",
+    )?;
+    let expected = installed.schema;
+    if schema.operations != expected.operations
+        || schema.shapes != expected.shapes
+        || !schema.enums.is_empty()
+        || !schema.streams.is_empty()
+        || !schema.views.is_empty()
+        || !schema.published_values.is_empty()
+    {
+        return Err("Windows tests need the installed captureScreens and releaseScreens interface. Restore modules/screen-capture/module.contract from `exact module install screen-capture`.".into());
+    }
+    Ok(())
+}
+
 pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
     macro_rules! apple {
         ($name:literal) => {
@@ -45,8 +64,15 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
         ],
         "face-tracking" => {
-            let mut files = apple!("face-tracking", "ios");
+            let mut files: Vec<(String, String)> = apple!("face-tracking", "ios");
             files.push(("macos/Provider.swift".into(), include_str!("install/face-tracking/Mac.swift").into()));
+            for (path, source) in &mut files {
+                if !path.ends_with(".swift") {
+                    continue;
+                }
+                source.push('\n');
+                source.push_str(include_str!("install/face-tracking/Start.swift"));
+            }
             macro_rules! adapter {
                 ($path:literal) => {
                     (concat!("android/", $path).into(), include_str!(concat!("../../../examples/face-tracking/", $path)).into())

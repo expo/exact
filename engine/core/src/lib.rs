@@ -814,10 +814,12 @@ impl Turn<'_> {
         field: u16,
         mut value: impl FnMut(SlotId, Option<&scene_delta::columns::Value>),
         mut choice: impl FnMut(SlotId, Option<u32>),
+        mut create: impl FnMut(SlotId),
         mut remove: impl FnMut(SlotId),
     ) {
         for write in &self.session.scratch.writes {
             match write {
+                Write::Create(id, _) => create(*id),
                 Write::Remove(id) => remove(*id),
                 Write::Property(id, PropertyWrite::Section(part)) => {
                     if let Some((key, v)) = part.column() {

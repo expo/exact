@@ -106,6 +106,7 @@ impl LayoutJob {
                 self.state.txn.retired.clear();
                 self.state.memos_from = Epoch(u64::MAX);
                 self.state.drop_resizes_of_turn();
+                self.state.deferred.disturb();
                 if let Some(work) = &mut self.state.spare_work {
                     work.memos_of = Default::default();
                 }
@@ -277,9 +278,7 @@ impl LayoutJob {
         }
         // An edit held below the box leaves its epoch, so a later layout of the turn may have
         // cached answers at the epoch it has again.
-        if let Some(cache) = self.state.caches.get_mut(&key) {
-            cache.evict_older_epochs(Epoch(u64::MAX));
-        }
+        self.state.drop_answers(key);
     }
 
     #[inline(never)]
@@ -393,6 +392,11 @@ impl LayoutJob {
                     obs.parent_run = parent_run;
                 }
                 self.state.txn.pending_obs.remove(&key);
+            }
+            TxnUndo::Held { key, old } => {
+                if let Some(obs) = self.state.caches.observation_mut(&key) {
+                    obs.held = old;
+                }
             }
             TxnUndo::AcceptedRoot { key, old } => self.restore_root(key, old.map(|old| *old)),
             TxnUndo::PatchedFragment(key, old) => {
