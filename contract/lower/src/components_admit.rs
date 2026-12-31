@@ -1077,10 +1077,9 @@ pub(crate) fn prepare_with_expanded_tier(
             None => {
                 #[cfg(test)]
                 EXPANSIONS.set(EXPANSIONS.get() + 1);
-                contract_syntax::progress::phase(
-                    "select",
-                    &[("pass", pass), ("retained", keep.len())],
-                );
+                let phase = contract_syntax::progress::phase("select", || {
+                    [("pass", pass), ("retained", keep.len())]
+                });
                 let (ex, mut called, errors) =
                     contract_syntax::inline::expand_selective_sites_with_guards(
                         file,
@@ -1091,6 +1090,7 @@ pub(crate) fn prepare_with_expanded_tier(
                         &empty_guard_props,
                     );
                 crate::components_inputs::bind_nested_inputs(&mut called, &keep, &nested_inputs);
+                phase.end(|| ex.counts());
                 (ex, called, errors)
             }
         };

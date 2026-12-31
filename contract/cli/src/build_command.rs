@@ -1,5 +1,6 @@
 //! The build CLI's human and structured diagnostics. @ref LLP 1035.005 D2.
 
+use contract_syntax::progress;
 use exact_plan::collection::CollectionPlan;
 use std::{io::Write, path::Path, process::ExitCode};
 
@@ -10,7 +11,7 @@ macro_rules! println {
 mod ts;
 
 /// How to call `contract build`.
-pub const USAGE: &str = "usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]";
+pub const USAGE: &str = "usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]";
 /// How to call `contract preflight`.
 pub const PREFLIGHT_USAGE: &str = "contract preflight <app-directory> [--target <ios|macos|tvos|android|web|linux|windows>] [--json]";
 
@@ -169,6 +170,8 @@ fn options(args: &[String]) -> Option<Options<'_>> {
             "--errors-only" if !errors_only => errors_only = true,
             "--map" if map.is_none() => map = Some(Map::Source),
             "--map-detail" if map.is_none() => map = Some(Map::Detail),
+            // `main` reads it before any thread starts.
+            "--progress" => {}
             "--stdin" if !stdin => stdin = true,
             "--dev" if !dev => dev = true,
             "--skip-typecheck" if !skip_typecheck => skip_typecheck = true,
@@ -572,6 +575,7 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
         if all_in_app_code {
             None
         } else {
+            let _phase = progress::phase("typescript", || []);
             match ts::build(
                 options,
                 source_plan,
@@ -594,6 +598,7 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
         .filter(|types| {
             refresh_local && std::fs::read(&declaration).ok().as_deref() != Some(types.as_bytes())
         });
+    let phase = progress::phase("encode", || [("nodes", plan.nodes.len())]);
     let bytes = plan.encode();
     let map_json = match options.map {
         Some(Map::Detail) => Some(source_map.detailed_plan_map(&plan, &bytes)),
@@ -644,6 +649,7 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
             }
         }
     }
+    phase.end(|| [("plan_bytes", bytes.len())]);
     if refresh.is_some() && !json {
         eprintln!("{declaration}: regenerated, since a source's signature changed (the types app.ts imports)");
     }
