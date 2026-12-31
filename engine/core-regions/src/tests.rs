@@ -58,8 +58,24 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
     let reg = forest.region_exec(&p, region).unwrap();
     assert_eq!(reg.key.as_ref().unwrap().direct_item0(), Some(Some(1)));
 
-    // Direct item-0 field key extracts field 1, rejects missing fields with BadField at pc=3,
-    // rejects non-key types at return_pc=6, and enforces the MAX_STRING key budget.
+    let refusal = |scope: &mut ListScope| {
+        let err = forest
+            .occurrences(region, &p, scope, &template::Fresh(0))
+            .err()
+            .unwrap();
+        let mounted = forest.render(
+            &p,
+            scope,
+            &Default::default(),
+            &Default::default(),
+            &mut None,
+        );
+        assert_eq!(mounted.err().as_ref(), Some(&err));
+        let Trap::Reader { cause, .. } = err else {
+            panic!("{err:?}")
+        };
+        *cause
+    };
     let mut scope = ListScope {
         list: Value::list(vec![
             Value::record(vec![Value::Number(0.), Value::str("alpha")]),
@@ -75,50 +91,20 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
     assert!(occ.keyed.iter().all(|(_, r)| r.own));
 
     scope.list = Value::list(vec![Value::record(vec![Value::Number(0.)])]);
-    let bad_field = forest
-        .occurrences(region, &p, &mut scope, &template::Fresh(0))
-        .err()
-        .expect("expected BadField error");
-    assert!(
-        matches!(
-            bad_field,
-            Trap::Reader { ref cause, .. }
-                if matches!(**cause, Trap::BadField { pc: 3, index: 1 })
-        ),
-        "expected BadField at pc 3, got {bad_field:?}"
-    );
+    assert_eq!(refusal(&mut scope), Trap::BadField { pc: 3, index: 1 });
 
     scope.list = Value::list(vec![Value::record(vec![Value::Number(0.), Value::Unit])]);
-    let bad_type = forest
-        .occurrences(region, &p, &mut scope, &template::Fresh(0))
-        .err()
-        .expect("expected TypeMismatch error");
-    assert!(
-        matches!(
-            bad_type,
-            Trap::Reader { ref cause, .. }
-                if matches!(**cause, Trap::TypeMismatch { pc: 6, .. })
-        ),
-        "expected TypeMismatch at key return_pc 6, got {bad_type:?}"
-    );
+    assert!(matches!(
+        refusal(&mut scope),
+        Trap::TypeMismatch { pc: 6, .. }
+    ));
 
     let huge = Value::str(&"k".repeat(exact_plan::strings::MAX_STRING / 2));
     scope.list = Value::list(vec![
         Value::record(vec![Value::Number(0.), huge.clone()]),
         Value::record(vec![Value::Number(1.), huge]),
     ]);
-    let too_large = forest
-        .occurrences(region, &p, &mut scope, &template::Fresh(0))
-        .err()
-        .expect("expected ValueTooLarge error");
-    assert!(
-        matches!(
-            too_large,
-            Trap::Reader { ref cause, .. }
-                if matches!(**cause, Trap::ValueTooLarge { pc: 6 })
-        ),
-        "expected ValueTooLarge at key return_pc 6, got {too_large:?}"
-    );
+    assert_eq!(refusal(&mut scope), Trap::ValueTooLarge { pc: 6 });
 
     // Bare `key=item` (field=None) also takes the direct item-0 path and preserves duplicate numbering.
     let (p_bare, region_bare) = keyed_region_plan(None);
