@@ -276,12 +276,7 @@ impl Service for Reminders {
         let mut ticket = None;
         let tap = match args.get("tapUrl").and_then(Json::as_str) {
             Some(url) => Some(url.into()),
-            None => ctx.clicks.then(|| {
-                let body = body.unwrap_or_default();
-                serde_json::json!({
-                    "id": own, "title": title, "body": body, "action": "", "reply": "", "data": "{}",
-                })
-            }),
+            None => ctx.reminder_event(own, title, body),
         };
         if let Some(tap) = tap {
             let folder = tickets(ctx.data_dir()?);

@@ -124,6 +124,22 @@ fn the_page_and_the_native_hosts_share_one_limit() {
     assert!(source.contains(&format!("$left={limit}")));
 }
 
+/// A style record can read a derive that the page skips. The page's own read of it still stops.
+#[test]
+fn an_uncounted_read_does_not_hide_the_limit_from_the_page() {
+    let script = format!(
+        r#"{}{}{}
+        const big=n=>$derive(true,run=>derived(0,'',[n],()=>$each(Array(n).fill(0),true,()=>true).length,0,run));
+        const said=read=>{{try{{return read()}}catch(e){{return e.message.split(':')[0]}}}};
+        for(const n of [65536,65537])console.log(said(()=>$uncounted(()=>big(n))),said(()=>big(n)),said(()=>$each([1],true,()=>true).length));"#,
+        crate::expr::Helper::ListSteps.source(),
+        crate::bindings::EQUALITY,
+        cache_runtime(false, false, false, false, true),
+    );
+    let said = String::from_utf8(crate::tests::run_js(&script)).unwrap();
+    assert_eq!(said, "65536 65536 1\n65537 IterationLimit 1\n");
+}
+
 #[test]
 fn seeded_published_page_has_no_counter() {
     let source = app(REPEATED, true);
