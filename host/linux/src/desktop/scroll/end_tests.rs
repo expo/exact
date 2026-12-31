@@ -92,7 +92,7 @@ async fn frames_of(text: &'static str, across: bool) -> Rc<RefCell<Vec<[f64; 2]>
     seen
 }
 
-async fn use_a_chat() {
+async fn use_a_chat(hears: bool) {
     let frames = frames_of("Message 499", false).await;
     let hand = Hand::opened("Message 499").await;
     let press = |text: &str| press(&hand, text);
@@ -112,6 +112,10 @@ async fn use_a_chat() {
         press("Send");
         hand.shows(&format!("Message {n}")).await;
         rests(&hand, &port, &format!("Message {n}"), at_end(n, PORT)).await;
+    }
+    if hears {
+        // As in a browser, the action runs once for the opening and once for each move.
+        hand.shows("Heard 4").await;
     }
     for _ in 0..3 {
         press("Send");
@@ -173,7 +177,7 @@ fn seeded_a_chat_opens_at_its_end_and_follows_it() {
     in_window(
         "scroll::end_tests::seeded_a_chat_opens_at_its_end_and_follows_it",
         chat(BOTH),
-        use_a_chat(),
+        use_a_chat(false),
     );
 }
 
@@ -183,7 +187,7 @@ fn seeded_a_chat_with_a_scroll_action_opens_at_its_end_and_follows_it() {
     in_window(
         "scroll::end_tests::seeded_a_chat_with_a_scroll_action_opens_at_its_end_and_follows_it",
         chat(&format!("{BOTH} scroll=moved")),
-        use_a_chat(),
+        use_a_chat(true),
     );
 }
 
@@ -350,5 +354,80 @@ fn seeded_a_leftward_scroll_opens_at_its_left_edge() {
         "scroll::end_tests::seeded_a_leftward_scroll_opens_at_its_left_edge",
         chart("rtl"),
         use_a_chart(true),
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_an_empty_list_that_follows_its_end_fills_there() {
+    let page = r#"component App
+  state count = 0
+  action fill
+    count = 30
+  action clear
+    count = 0
+  view
+    column width=300
+      row
+        button "Fill" press=fill
+        button "Clear" press=clear
+      list id="log" virtualized=true listStyle="none" height=120 estimated-item-height=30 scrollFollowEnd=true
+        for i in range(count) key=i
+          row height=40
+            text `Line ${i}`
+"#;
+    in_window(
+        "scroll::end_tests::seeded_an_empty_list_that_follows_its_end_fills_there",
+        contract::compile(page).unwrap(),
+        async {
+            let hand = Hand::opened("Fill").await;
+            for _ in 0..2 {
+                press(&hand, "Fill");
+                hand.shows("Line 29").await;
+                let port = port_of(&hand, "Line 29");
+                rests(&hand, &port, "Line 29", 80).await;
+                press(&hand, "Clear");
+                hand.eventually(|w| labelled(w.upcast_ref(), "Line 29").is_none())
+                    .await;
+            }
+            hand.0.close();
+        },
+    );
+}
+
+/// Nothing in this page reads the offset of a scroll.
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_sideways_scroll_that_nothing_reads_opens_at_its_end() {
+    let chart = |name: &str, direction: &str| {
+        format!(
+            r#"      scroll overflow-x="scroll" overflow-y="hidden" scroll-start="end" width=300 height=60 direction="{direction}"
+        row
+          for i in range(10) key=i
+            text `{name} ${{i}}` width=100 flex-shrink=0
+"#
+        )
+    };
+    let page = "component App\n  view\n    column width=300\n".to_owned()
+        + &chart("Week", "ltr")
+        + &chart("Day", "rtl");
+    in_window(
+        "scroll::end_tests::seeded_a_sideways_scroll_that_nothing_reads_opens_at_its_end",
+        contract::compile(&page).unwrap(),
+        async {
+            let frames = [
+                frames_of("Week 9", true).await,
+                frames_of("Day 9", true).await,
+            ];
+            let hand = Hand::opened("Week 9").await;
+            for (text, edge) in [("Week 9", 1), ("Day 9", 0)] {
+                let port = port_of(&hand, text);
+                hand.eventually(|_| gaps(&hand, &port, text).is_some_and(|gaps| gaps[edge] == 0))
+                    .await;
+                let frames = frames[1 - edge].borrow();
+                assert!(!frames.is_empty() && frames.iter().all(|left| left[edge] == 0.));
+            }
+            hand.0.close();
+        },
     );
 }

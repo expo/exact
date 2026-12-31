@@ -691,3 +691,57 @@ fn a_sideways_scroll_opens_at_its_end_each_time_its_content_outgrows_it() {
         }
     }
 }
+
+#[test]
+fn an_empty_list_that_follows_its_end_fills_there() {
+    let page = CHAT
+        .replace("last = 500", "last = 0")
+        .replace("last = last + 1", "last = last + 30");
+    let mut display = open(&page.replace("END", "scrollFollowEnd=true"));
+    let [_, list, ..] = bounds(&display, "rows");
+    click(&mut display, "send");
+    assert_eq!(within(&display, "row-29", list).1, 300);
+    click(&mut display, "clear");
+    click(&mut display, "send");
+    assert_eq!(within(&display, "row-59", list).1, 300);
+}
+
+/// The rows on screen have the estimated height, and those that arrive below them do not.
+#[test]
+fn a_list_follows_its_end_past_rows_that_it_has_not_shown() {
+    let page = r#"component App:
+  state count = 100
+  action send:
+    count = count + 100
+  view:
+    column width=390:
+      button "Send" press=send testId="send"
+      list id="rows" virtualized=true listStyle="none" height=300 estimated-item-height=30 scroll-start="end" scrollFollowEnd=true:
+        for i in range(count) key=i:
+          button `Message ${i}` testId=`row-${i}` width="100%" height=(i < 120 ? 30 : 70) flex-shrink=0
+"#;
+    let mut display = open(page);
+    let [_, list, ..] = bounds(&display, "rows");
+    assert_eq!(within(&display, "row-99", list).1, 300);
+    click(&mut display, "send");
+    assert_eq!(within(&display, "row-199", list).1, 300);
+}
+
+#[test]
+fn a_sideways_scroll_that_nothing_reads_opens_at_its_end() {
+    let page = r#"component App:
+  view:
+    column width=390:
+      scroll overflow-x="scroll" overflow-y="hidden" scroll-start="end" direction="DIRECTION" width=300 height=60:
+        row:
+          for i in range(10) key=i:
+            button `Week ${i}` testId=`week-${i}` width=100 height=40 flex-shrink=0
+"#;
+    for (direction, x) in [("ltr", 200), ("rtl", 0)] {
+        let display = open(&page.replace("DIRECTION", direction));
+        let node = display.host.find("week-9").unwrap();
+        let shown = display.host.presented().unwrap();
+        let week = shown.controls.iter().find(|c| c.node == node).unwrap();
+        assert_eq!(week.rect.x, x, "{direction}");
+    }
+}

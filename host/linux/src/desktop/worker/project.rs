@@ -693,7 +693,10 @@ pub(super) fn project<const MOTION: bool>(
                     extent.1,
                 );
                 compiled |= program.is_some();
-                let across = host.engine.reports_scroll_x(node);
+                let opens = host.engine.display_opens_at_end(node);
+                // Only a sideways `scroll` opens at its end. The engine names no axis for one
+                // that nothing reads.
+                let across = host.engine.reports_scroll_x(node) || opens && list.is_none();
                 port = Some(Port {
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
@@ -705,7 +708,7 @@ pub(super) fn project<const MOTION: bool>(
                     },
                     across,
                     end: End {
-                        opens: host.engine.display_opens_at_end(node),
+                        opens,
                         follows: list.is_some_and(|list| list.end_slack > 0.),
                         page: if across { rect.w } else { rect.h },
                     },

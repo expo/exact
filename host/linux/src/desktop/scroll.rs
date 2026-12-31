@@ -187,6 +187,8 @@ struct Rows {
     shift: Cell<i32>,
     /// The list has gone to the end that it opens at.
     opened: Cell<bool>,
+    /// Where the content of the last frame ended. GTK has yet to measure the first one.
+    end: Cell<Option<f64>>,
     pins: RefCell<Vec<Pin>>,
 }
 
@@ -460,19 +462,19 @@ impl Scroll {
     /// Where the axis goes with content that ends at `end`, or none if it stays. Its values count
     /// from the left, so leftward content ends at 0.
     fn next_end(&self, port: &worker::Port, axis: &Adjustment, end: f64) -> Option<f64> {
-        let old = axis.upper() - axis.page_size();
+        let old = self.rows.end.replace(Some(end));
         let opens = port.end.opens
             && match port.rows {
                 Some(_) => !self.rows.opened.replace(true),
-                None => old <= 0. && end > 0.,
+                None => old.unwrap_or(0.) <= 0. && end > 0.,
             };
-        let follows = port.end.follows && self.rows.bounds.get().is_some();
+        let follows = port.end.follows && old.is_some_and(|old| old - axis.value() < 1.);
         let end = if port.across && port.leftward {
             0.
         } else {
             end
         };
-        (opens || follows && old - axis.value() < 1.).then_some(end)
+        (opens || follows).then_some(end)
     }
 
     pub fn apply(&self, port: &worker::Port) {

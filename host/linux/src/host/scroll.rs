@@ -67,14 +67,15 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let ends: Vec<_> = ends.filter(placed).collect();
         for node in ends {
             let list = self.engine.holds_window(node);
+            // The engine names no axis for a sideways `scroll` that nothing reads.
             #[cfg(feature = "pointing")]
-            if self.engine.reports_scroll_x(node) {
+            if !list || self.engine.reports_scroll_x(node) {
                 let most = furthest(&self.snapshot, node, true).unwrap_or(0.);
                 if most == 0. {
                     self.across.remove(&node);
                 } else if !self.across.contains_key(&node) {
                     self.across.insert(node, if list { 0. } else { most });
-                    if !list {
+                    if !list && self.engine.reports_scroll_x(node) {
                         let owner = &self.snapshot.item(node).unwrap().node;
                         let left = crate::paint::from_start(owner, most, most);
                         self.report_offset(node, left, most);
