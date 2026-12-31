@@ -1,6 +1,6 @@
 //! APK verification for compiled Rust app code (`libexact_app_code.so`, LLP 1279).
 
-use super::{collection, delivery, native, HybridTools, HybridVerifyOptions, HYBRID_LIB};
+use super::{native, HybridTools, HybridVerifyOptions, HYBRID_LIB};
 use crate::app_code::{
     self, DEV_CLASS, EXPORT, JNI_EXPORTS, JNI_EXPORT_PREFIX, KOTLIN_DEV_CLASS, LIB, NATIVE_CLASS,
     STUB_CLASS,
@@ -42,13 +42,13 @@ pub(super) fn check(
             "APK without app.kt leaked {KOTLIN_DEV_CLASS} in DEX (violates P9)");
         reject_if!(dex.contains(STUB_CLASS) =>
             "DEX leaked compile-only {STUB_CLASS}");
-        if let Some(leaked) = android_exports.iter().find(|&&sym| {
-            sym.starts_with(JNI_EXPORT_PREFIX)
-                || sym.starts_with("Java_exact_android_LibraryServicesNative_")
-        }) {
-            bail!(
-                "APK without compiled app code leaked JNI export {leaked} in {HYBRID_LIB} (violates P9)"
-            );
+        if !options.host_dev {
+            if let Some(leaked) = android_exports.iter().find(|&&sym| {
+                sym.starts_with(JNI_EXPORT_PREFIX)
+                    || sym.starts_with("Java_exact_android_LibraryServicesNative_")
+            }) {
+                bail!("APK without compiled app code leaked JNI export {leaked} in {HYBRID_LIB} (violates P9)");
+            }
         }
         return Ok(None);
     };
@@ -57,12 +57,6 @@ pub(super) fn check(
         reject_if!(!app_code::uses_any(app, plan) =>
             "APK packed {LIB} without used compiled app code (violates P9)");
     }
-    reject_if!(entries.contains_key(delivery::BOOTSTRAP) =>
-        "APK cannot pack {LIB} alongside signed updates ({})", delivery::BOOTSTRAP);
-    reject_if!(entries.contains_key(collection::ASSET) =>
-        "APK cannot pack {LIB} alongside a collection ({})", collection::ASSET);
-    reject_if!(dex.contains("exact.android.RustSources") =>
-        "APK cannot pack {LIB} alongside RustSources");
     reject_if!(!dex.contains(NATIVE_CLASS) =>
         "{LIB} is present but DEX is missing {NATIVE_CLASS}");
     reject_if!(dex.contains(STUB_CLASS) =>

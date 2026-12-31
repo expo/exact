@@ -657,3 +657,88 @@ fn aside_custom_sidebar_compiles_for_all_hosts() {
         }
     }
 }
+#[test]
+fn customizable_header_needs_a_native_bar_and_stable_ids() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state locked = false
+  action toggle:
+    locked = !locked
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header id="editor" toolbarPlacement="customizable":
+            head title="Editor"
+            h2 "Document"
+            dialog id="options" aria-label="Options"
+            column id="tools" popover="auto"
+            button "Share" id="share" press=toggle
+            button "Annotate" id="mark" disabled=locked press=toggle
+            button "Print" id="print" press=toggle
+"#;
+    let path = app("", "", source);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    check("ios").unwrap();
+    let refused = |host| {
+        let errors = check(host).err().expect("invalid customizable header");
+        assert!(
+            errors.iter().any(|e| e.message.contains("customizable")),
+            "{host}: {errors:?}"
+        );
+    };
+    for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
+        refused(host);
+    }
+    for invalid in [
+        source.replace(r#"id="editor""#, ""),
+        source.replace(r#"id="share""#, r#"id="mark""#),
+        source.replace(r#"id="print""#, r#"id=(locked ? "print" : "other")"#),
+        source.replace(r#"id="mark""#, ""),
+        source.replace("header id", "text \"Before\"\n          header id"),
+        source.replace("header id", "header appearance=\"none\" id"),
+        source.replace("header id", "row id"),
+        source.replace("\"customizable\"", r#"(locked ? "customizable" : "")"#),
+        source.replace(
+            "button \"Print\"",
+            "if !locked:\n              button \"Print\"",
+        ),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        refused("ios");
+    }
+}
+
+#[test]
+fn customizable_header_counts_invokers_and_keeps_back_separate() {
+    let source = r#"routes nav:
+  home "/":
+    edit "/edit"
+component App:
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationBack="cancel" navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header id="editor" toolbarPlacement="customizable":
+            button "Cancel" id="cancel" press=leave
+            h2 "Document"
+            BUTTON
+          dialog id="options" aria-label="Options"
+          column id="tools" popover="auto"
+"#;
+    let path = app("", "", source);
+    let check = |item| {
+        std::fs::write(&path, source.replace("BUTTON", item)).unwrap();
+        contract::compile_path_ported_for_target(&path, "ios")
+    };
+    check(r#"button "Tools" id="show" popovertarget="tools""#).unwrap();
+    check(r#"button "Options" id="open" commandfor="options" command="show-modal""#).unwrap();
+    let errors = check("").err().expect("only the system Back button");
+    assert!(
+        errors.iter().any(|e| e.message.contains("navigationBack")),
+        "{errors:?}"
+    );
+}

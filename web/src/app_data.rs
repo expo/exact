@@ -290,34 +290,6 @@ fn specialize_app_code(
         .into_iter()
         .map(|(lang, bytes)| (lang.file_name(), bytes))
         .collect();
-    if contract::delivery_file(app).exists() {
-        return Err(refuse(
-            diagnostic::STATIC,
-            format!("An app with {file} takes no signed updates yet; remove delivery.json."),
-            "Remove delivery.json or move the app sources to app.ts",
-        ));
-    }
-    if !manifest["dataActor"].is_null() {
-        return Err(refuse(
-            diagnostic::STATIC,
-            format!("An app with {file} cannot use dataActor on the web; remove dataActor from app.json or move its sources to app.ts."),
-            "Remove dataActor from app.json or remove compiled app code",
-        ));
-    }
-    if !manifest["rust"]["module"].is_null() && !exact_library_build::drawing_only_module(app) {
-        return Err(refuse(
-            diagnostic::STATIC,
-            format!("An app with {file} cannot also use rust.module; remove rust.module from app.json or remove {file}."),
-            "Remove rust.module from app.json or remove compiled app code",
-        ));
-    }
-    if crate::modules::app_sources(manifest) {
-        return Err(refuse(
-            diagnostic::STATIC,
-            format!("An app with {file} cannot use modules \"app-sources\" on the web; remove \"app-sources\" from app.json or move its sources to app.ts."),
-            "Remove \"app-sources\" from modules in app.json or remove compiled app code",
-        ));
-    }
     let grants = code::parse_fetch_grants(manifest)
         .map_err(|why| refuse(diagnostic::INPUT, why, "Check grants in app.json"))?;
     let offered_by_lang = exact_library_build::check_all_sources(app, names).map_err(|why| {
@@ -327,19 +299,78 @@ fn specialize_app_code(
             "Check exported sources in compiled app code and app.ts",
         )
     })?;
+    if let Some((owner, overlap)) = manifest["dataActor"]["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .find_map(|name| {
+            offered_by_lang
+                .iter()
+                .find(|(_, srcs)| srcs.iter().any(|s| s == name))
+                .map(|(lang, _)| (lang.file_name(), name))
+        })
+    {
+        return Err(refuse(
+            diagnostic::STATIC,
+            format!(
+                "dataActor names `{overlap}`, which is exported by {owner}; remove `{overlap}` from dataActor.sources ({owner} keeps its own state) or export `{overlap}` from app.ts."
+            ),
+            "Keep dataActor.sources for app.ts sources only",
+        ));
+    }
+    let client = client::Client::read(manifest, app)?;
     if names.is_empty() {
         return Ok(None);
     }
 
+    let trusted_owned = crate::modules::app_sources(manifest);
     let has_ts = app.join(MODULE).is_file();
     let mut lang_sources: Vec<(code::Language, Vec<String>, Vec<String>)> = offered_by_lang
         .into_iter()
         .map(|(lang, offered)| (lang, Vec::new(), offered))
         .collect();
     let mut ts_sources = Vec::new();
+    let mut owned_sources = Vec::new();
     let mut ts_entry = None;
 
-    if has_ts {
+    if trusted_owned {
+        for name in names {
+            if let Some((_, used, _)) = lang_sources
+                .iter_mut()
+                .find(|(_, _, offered)| offered.iter().any(|s| s == name))
+            {
+                used.push(name.clone());
+            } else {
+                owned_sources.push(name.clone());
+            }
+        }
+        if !owned_sources.is_empty()
+            && !resolve(&app.join("modules/web/index.mjs"))
+                .is_ok_and(|p| p.starts_with(app) && p.is_file())
+        {
+            if app.join("modules/web").exists() {
+                return Err(refuse(
+                    diagnostic::STATIC,
+                    format!(
+                        "App source {} needs modules/web/index.mjs because modules/web takes precedence over app.ts.",
+                        owned_sources[0]
+                    ),
+                    "Export implementation() from modules/web/index.mjs with all non-compiled source methods, or move them to app.ts",
+                ));
+            }
+            if !has_ts {
+                return Err(refuse(
+                    diagnostic::STATIC,
+                    format!(
+                        "App source {} needs modules/web/index.mjs, app.ts, or {file}.",
+                        owned_sources[0]
+                    ),
+                    "Export the source from compiled app code, app.ts, or modules/web/index.mjs",
+                ));
+            }
+        }
+    } else if has_ts {
         let ts_path = resolve(&app.join(MODULE)).map_err(|_| {
             refuse(
                 diagnostic::INPUT,
@@ -401,7 +432,7 @@ fn specialize_app_code(
         }
     }
 
-    let ts_uses_direct = has_ts && exact_js_ts_build::calls::imports_direct(app);
+    let ts_uses_direct = !trusted_owned && has_ts && exact_js_ts_build::calls::imports_direct(app);
     let inspected_direct = exact_library_build::direct::inspect(app).map_err(|why| {
         refuse(
             diagnostic::APP_CODE,
@@ -421,9 +452,9 @@ fn specialize_app_code(
     };
     let has_direct = !direct_surface.functions.is_empty();
 
-    let all_compiled_sources: Vec<String> = lang_sources
+    let source_owners: std::collections::BTreeMap<String, code::Language> = lang_sources
         .iter()
-        .flat_map(|(_, used, _)| used.iter().cloned())
+        .flat_map(|(lang, used, _)| used.iter().map(move |name| (name.clone(), *lang)))
         .collect();
     let langs_present: Vec<code::Language> = lang_sources.iter().map(|(l, _, _)| *l).collect();
     code_bake::specialize_build_time(
@@ -432,7 +463,7 @@ fn specialize_app_code(
         app,
         manifest,
         &langs_present,
-        &all_compiled_sources,
+        &source_owners,
         &ts_sources,
         ts_uses_direct,
         has_direct,
@@ -447,6 +478,7 @@ fn specialize_app_code(
         .flat_map(|(_, used, _)| used.iter().cloned())
         .collect();
     remaining_names.extend(ts_sources.iter().cloned());
+    remaining_names.extend(owned_sources.iter().cloned());
     if !remaining_names.is_empty() {
         esm::admit_resources(compiled, &remaining_names)
             .map_err(|why| refuse(diagnostic::STATIC, why, "Check resource declarations"))?;
@@ -456,6 +488,99 @@ fn specialize_app_code(
     let release = !development && !check_only;
 
     let any_compiled_sources = lang_sources.iter().any(|(_, used, _)| !used.is_empty());
+    if trusted_owned {
+        if !any_compiled_sources {
+            let module = if owned_sources.is_empty() {
+                esm::AppModule::default()
+            } else {
+                esm::AppModule::owned(owned_sources, client)
+            };
+            return Ok(Some(Input::AppCode {
+                ts_inputs: esm::Inputs::new(),
+                ts_sources,
+                code_files,
+                direct: None,
+                module,
+            }));
+        }
+        let mut compiled_by_lang = Vec::new();
+        for (lang, used, _) in &lang_sources {
+            if used.is_empty() {
+                continue;
+            }
+            let built = code::compile_code_lang(
+                app,
+                *lang,
+                Some(compiled),
+                release,
+                code_cache.as_deref_mut(),
+                resolve,
+            )
+            .map_err(|why| {
+                refuse(
+                    diagnostic::APP_CODE,
+                    why,
+                    "Fix the compiler error in compiled app code",
+                )
+            })?;
+            compiled_by_lang.push((*lang, built));
+        }
+        let single_wasm = compiled_by_lang.len() == 1;
+        let use_factory = account || (!owned_sources.is_empty() && client.is_some());
+        let mut built_mods = Vec::new();
+        for (lang, used, offered) in &lang_sources {
+            if used.is_empty() {
+                continue;
+            }
+            let code_val = compiled_by_lang
+                .iter()
+                .find_map(|(l, c)| (*l == *lang).then(|| c.clone()))
+                .expect("compiled above");
+            let wasm_prefix = if single_wasm {
+                "app".to_owned()
+            } else {
+                format!("app-{}", lang.id())
+            };
+            let prefix = if single_wasm && owned_sources.is_empty() {
+                "app".to_owned()
+            } else {
+                format!("app-{}", lang.id())
+            };
+            let m = code::build_code_module(
+                compiled,
+                used,
+                offered,
+                code_val,
+                &grants,
+                use_factory,
+                &prefix,
+                &wasm_prefix,
+            )
+            .map_err(|why| {
+                refuse(
+                    diagnostic::INPUT,
+                    why,
+                    "Check compiled app code and app.contract",
+                )
+            })?;
+            built_mods.push((m, used.clone()));
+        }
+        let mut module = code::combine_all_modules(None, built_mods, use_factory)
+            .map_err(|why| refuse(diagnostic::INPUT, why, "Check compiled app code modules"))?;
+        if !owned_sources.is_empty() {
+            module.owned_sources = true;
+            module.exports.extend(owned_sources);
+            module.client = client;
+        }
+        return Ok(Some(Input::AppCode {
+            ts_inputs: esm::Inputs::new(),
+            ts_sources,
+            code_files,
+            direct: None,
+            module,
+        }));
+    }
+
     if !any_compiled_sources && ts_sources.is_empty() && (!has_direct || !ts_uses_direct) {
         return Ok(Some(Input::AppCode {
             ts_inputs: esm::Inputs::new(),
@@ -473,7 +598,7 @@ fn specialize_app_code(
             &ts_path,
             ts_bytes,
             &ts_sources,
-            None,
+            client,
             compiled,
             resolve,
             private,
@@ -609,7 +734,7 @@ fn specialize_app_code(
         &ts_path,
         ts_bytes,
         &ts_sources,
-        None,
+        client,
         compiled,
         resolve,
         private,
@@ -628,6 +753,7 @@ fn specialize_app_code(
         }));
     }
 
+    let use_factory = (account || ts_module.client.is_some()) && !ts_module.local_imports;
     let mut built_mods = Vec::new();
     for (lang, used, offered) in &lang_sources {
         if used.is_empty() {
@@ -643,7 +769,7 @@ fn specialize_app_code(
             offered,
             code_val,
             &grants,
-            account && !ts_module.local_imports,
+            use_factory,
             &format!("app-{}", lang.id()),
             &wasm_prefix_for(*lang),
         )

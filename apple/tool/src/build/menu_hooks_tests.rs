@@ -498,3 +498,30 @@ fn list_menu_links_row_interactions() {
         assert!(sources.iter().any(|path| path.ends_with(name)), "{name}");
     }
 }
+
+#[test]
+fn customization_links_only_for_editable_bars_and_reloadable_hosts() {
+    let source = include_str!("../../tests/navigation/customizable/app.contract");
+    let plain = source.replace(r#" toolbarPlacement="customizable""#, "");
+    for (app, reloadable, linked) in [
+        (source, false, true),
+        (&plain, false, false),
+        (&plain, true, true),
+    ] {
+        let plan = contract::compile(app).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        let mut config = CoreArchivePlan::default();
+        let mut links = String::new();
+        hooks.select_plan_chrome(
+            &mut links,
+            &mut Vec::new(),
+            &plan,
+            &mut config,
+            true,
+            reloadable,
+        );
+        hooks.emit(&mut links);
+        assert_eq!(config.uikit.bar_customization, linked);
+        assert_eq!(links.contains("creatingOptionalGroup("), linked);
+    }
+}

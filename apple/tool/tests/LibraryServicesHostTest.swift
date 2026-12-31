@@ -388,28 +388,76 @@ struct LibraryServicesHostTest {
     let host = ExactLibraryServicesHost(presenter: nil)
     // Requesting an unregistered task with empty source must fail instead of scheduling "".
     let unregErr = host.macBackgroundOp(
-      action: 2, taskId: "missing", source: "", earliestMs: 10_000, invoke: { _ in })
+      action: 2, taskId: "missing", source: "", earliestMs: 10_000, invoke: { _, _ in })
     check(unregErr != nil, "macBackgroundOp(request) on unregistered task must return an error")
 
     // Registering records the source so action=2 with empty source succeeds without clobbering.
     let regErr = host.macBackgroundOp(
-      action: 1, taskId: "sync", source: "bg_sync", earliestMs: 60_000, invoke: { _ in })
+      action: 1, taskId: "sync", source: "bg_sync", earliestMs: 60_000, invoke: { _, _ in })
     check(regErr == nil, "macBackgroundOp(register) failed: \(String(describing: regErr))")
     let reqErr = host.macBackgroundOp(
-      action: 2, taskId: "sync", source: "", earliestMs: 10_000, invoke: { _ in })
+      action: 2, taskId: "sync", source: "", earliestMs: 10_000, invoke: { _, _ in })
     check(
       reqErr == nil,
       "macBackgroundOp(request) for registered task failed: \(String(describing: reqErr))")
+
+    // Active macOS background runs receive a live ExactBgCancel that unregister/stop trigger
+    // immediately without leaking handles.
+    let beforeLive = test_bg_cancel_live_count()
+    let beforeTriggers = test_bg_cancel_trigger_count()
+    let started = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let finished = DispatchSemaphore(value: 0)
+    var sawPtr = false
+    DispatchQueue.global(qos: .userInitiated).async {
+      _ = host.runTrackedMacBackground(taskId: "sync", source: "bg_sync") { _, cancel in
+        sawPtr = cancel.pointer != nil
+        started.signal()
+        _ = release.wait(timeout: .now() + .seconds(2))
+      }
+      finished.signal()
+    }
+    check(started.wait(timeout: .now() + .seconds(2)) == .success, "tracked mac bg did not start")
     let unregOk = host.macBackgroundOp(
-      action: 3, taskId: "sync", source: "", earliestMs: -1, invoke: { _ in })
+      action: 3, taskId: "sync", source: "", earliestMs: -1, invoke: { _, _ in })
     check(unregOk == nil, "macBackgroundOp(unregister) failed")
+    check(
+      test_bg_cancel_trigger_count() == beforeTriggers + 1,
+      "unregister must trigger active macOS ExactBgCancel")
+    release.signal()
+    check(finished.wait(timeout: .now() + .seconds(2)) == .success, "tracked mac bg did not end")
+    check(sawPtr, "tracked mac bg must pass live cancel pointer")
+    check(test_bg_cancel_live_count() == beforeLive, "tracked mac bg leaked ExactBgCancel")
+
     let afterUnreg = host.macBackgroundOp(
-      action: 2, taskId: "sync", source: "", earliestMs: 10_000, invoke: { _ in })
+      action: 2, taskId: "sync", source: "", earliestMs: 10_000, invoke: { _, _ in })
     check(afterUnreg != nil, "macBackgroundOp(request) after unregister must fail")
 
+    // stop() cancels any in-flight macOS background run and refuses new ones.
+    let beforeStopTriggers = test_bg_cancel_trigger_count()
+    let started2 = DispatchSemaphore(value: 0)
+    let release2 = DispatchSemaphore(value: 0)
+    let finished2 = DispatchSemaphore(value: 0)
+    DispatchQueue.global(qos: .userInitiated).async {
+      _ = host.runTrackedMacBackground(taskId: "stop-sync", source: "bg_sync") { _, _ in
+        started2.signal()
+        _ = release2.wait(timeout: .now() + .seconds(2))
+      }
+      finished2.signal()
+    }
+    check(
+      started2.wait(timeout: .now() + .seconds(2)) == .success, "second tracked bg did not start")
     host.stop()
+    check(
+      test_bg_cancel_trigger_count() == beforeStopTriggers + 1,
+      "stop() must trigger active macOS ExactBgCancel")
+    release2.signal()
+    check(
+      finished2.wait(timeout: .now() + .seconds(2)) == .success, "second tracked bg did not end")
+    check(test_bg_cancel_uaf_count() == 0, "stop() triggered freed ExactBgCancel")
+    check(test_bg_cancel_live_count() == beforeLive, "stop() leaked ExactBgCancel")
     let afterStop = host.macBackgroundOp(
-      action: 1, taskId: "sync", source: "bg_sync", earliestMs: 60_000, invoke: { _ in })
+      action: 1, taskId: "sync", source: "bg_sync", earliestMs: 60_000, invoke: { _, _ in })
     check(afterStop == "session closed", "macBackgroundOp after stop must return session closed")
   }
 }

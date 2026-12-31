@@ -71,6 +71,10 @@ private object ProbeNative {
     @JvmStatic external fun bgUafCount(): Int
     @JvmStatic external fun bgDoubleFreeCount(): Int
     @JvmStatic external fun bgLiveCount(): Int
+    @JvmStatic external fun bgRunHttpCount(): Int
+    @JvmStatic external fun bgRunStartedCount(): Int
+    @JvmStatic external fun bgTriggerCount(): Int
+    @JvmStatic external fun bgSetRunDelayMs(ms: Int)
 }
 
 private class FakeActivity(rootDir: File) : Activity() {
@@ -351,6 +355,7 @@ object LibraryServicesTest {
         runNew("hardwareKeyAgreeBiometryCryptoObject") { testHardwareKeyAgreeBiometryCryptoObject(root) }
         runNew("promptUsesLocalizedSystemStrings") { testPromptUsesLocalizedSystemStrings(root) }
         runNew("backgroundServiceRejectedStartCleansCancel") { testBackgroundServiceRejectedStartCleansCancel(root) }
+        runNew("backgroundServicePassesHttpFactoryAndCancelsOnStopJob") { testBackgroundServicePassesHttpFactoryAndCancelsOnStopJob(root) }
         if (failures.isNotEmpty()) {
             throw AssertionError("Failed checks:\n" + failures.joinToString("\n"))
         }
@@ -746,5 +751,60 @@ object LibraryServicesTest {
         check(!started, "rejected onStartJob must return false")
         check(svc.finishedCount == 1 && svc.lastWantsReschedule, "rejected onStartJob must call jobFinished(params, true)")
         check(ProbeNative.bgLiveCount() == beforeLive, "rejected onStartJob leaked native BgCancelHandle")
+    }
+
+    private fun testBackgroundServicePassesHttpFactoryAndCancelsOnStopJob(root: File) {
+        val beforeLive = ProbeNative.bgLiveCount()
+        val beforeHttp = ProbeNative.bgRunHttpCount()
+        val svc = LibraryBackgroundService()
+        svc.appContext = FakeAppContext(File(root, "bg-svc-live").apply { mkdirs() })
+        try {
+            // 1. Normal completion delivers non-null httpFactory, folders, and host without reschedule.
+            ProbeNative.bgSetRunDelayMs(0)
+            val extras = PersistableBundle().apply { putString("source", "sync") }
+            val p1 = JobParameters(7, extras)
+            check(svc.onStartJob(p1), "onStartJob must accept valid background job")
+            val deadline1 = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (svc.finishedCount < 1 && System.nanoTime() < deadline1) {
+                Thread.sleep(2)
+            }
+            check(svc.finishedCount == 1, "background job did not finish")
+            check(!svc.lastWantsReschedule, "rc=0 must not request reschedule")
+            check(
+                ProbeNative.bgRunHttpCount() == beforeHttp + 1,
+                "LibraryBackgroundService must pass non-null httpFactory to runBackground",
+            )
+            check(ProbeNative.bgLiveCount() == beforeLive, "completed job leaked native BgCancelHandle")
+
+            // 2. Stopping mid-flight triggers BgCancelHandle, unblocks runBackground, and requests reschedule.
+            val beforeStarted = ProbeNative.bgRunStartedCount()
+            val beforeTriggers = ProbeNative.bgTriggerCount()
+            ProbeNative.bgSetRunDelayMs(2000)
+            val p2 = JobParameters(8, extras)
+            check(svc.onStartJob(p2), "second onStartJob must start")
+            val deadlineStart = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (ProbeNative.bgRunStartedCount() <= beforeStarted && System.nanoTime() < deadlineStart) {
+                Thread.sleep(2)
+            }
+            check(ProbeNative.bgRunStartedCount() > beforeStarted, "second background job never entered runBackground")
+            check(svc.onStopJob(p2), "onStopJob must request reschedule")
+            val deadline2 = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (svc.finishedCount < 2 && System.nanoTime() < deadline2) {
+                Thread.sleep(2)
+            }
+            check(svc.finishedCount == 2, "cancelled background job did not finish promptly")
+            check(svc.lastWantsReschedule, "cancelled background job must request reschedule")
+            check(ProbeNative.bgTriggerCount() > beforeTriggers, "onStopJob did not trigger BgCancelHandle")
+            check(
+                ProbeNative.bgRunHttpCount() == beforeHttp + 2,
+                "second background job must also pass non-null httpFactory",
+            )
+            check(ProbeNative.bgLiveCount() == beforeLive, "cancelled job leaked native BgCancelHandle")
+            check(ProbeNative.bgUafCount() == 0, "BgCancelHandle UAF during stop")
+            check(ProbeNative.bgDoubleFreeCount() == 0, "BgCancelHandle double free during stop")
+        } finally {
+            ProbeNative.bgSetRunDelayMs(0)
+            svc.onDestroy()
+        }
     }
 }

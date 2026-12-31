@@ -241,13 +241,15 @@ impl Calls for Standard {
                 .set(modules::foreground(std::process::id()));
             return modules.call(source, args, answer);
         }
+        #[cfg(feature = "queries")]
+        if let Some(queries) = self.queries.as_mut().filter(|q| q.names.contains(&source)) {
+            if let Some(worker) = queries.worker.as_mut() {
+                return worker.call(source, args, answer);
+            }
+        }
         #[cfg(feature = "script")]
         if let Some(script) = &mut self.script {
             return script.call(source, args, answer);
-        }
-        #[cfg(feature = "queries")]
-        if let Some(worker) = self.queries.as_mut().and_then(|q| q.worker.as_mut()) {
-            return worker.call(source, args, answer);
         }
         ().call(source, args, answer);
     }
@@ -319,7 +321,9 @@ impl Sources for Standard {
         }
         #[cfg(feature = "queries")]
         if let Some(queries) = &self.queries {
-            return queries.names.contains(&_name);
+            if queries.names.contains(&_name) {
+                return true;
+            }
         }
         #[cfg(feature = "script")]
         if self.script.is_some()

@@ -66,7 +66,7 @@ pub fn run_product<const MOTION: bool>(commands: bool) -> Result<(), String> {
         provider,
         commands,
         |bytes| decode(bytes, provider),
-        #[cfg(any(feature = "script", feature = "providers"))]
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         |_| None,
     )
 }
@@ -88,16 +88,16 @@ fn run_presenter<const MOTION: bool>(
     provider: api::Provider,
     commands: bool,
     read: impl Fn(&[u8]) -> Result<Opened, String> + Sync,
-    #[cfg(any(feature = "script", feature = "providers"))] connect: impl FnOnce(
-        &mut api::App,
-    ) -> Option<
-        script::Connect,
-    >,
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+    connect: impl FnOnce(&mut api::App) -> Option<script::Connect>,
 ) -> Result<(), String> {
     let Some((bundle, dev, entry)) = package_for::<MOTION>(provider)? else {
         return Ok(());
     };
-    #[cfg_attr(not(any(feature = "script", feature = "providers")), allow(unused_mut))]
+    #[cfg_attr(
+        not(any(feature = "script", feature = "providers", feature = "app-code")),
+        allow(unused_mut)
+    )]
     let (mut app, plan) = bundle.decode(read)?;
     // `package_for` leaves a package with a client to this check.
     if std::env::args_os()
@@ -128,7 +128,7 @@ fn run_presenter<const MOTION: bool>(
     {
         options.surfaces = surface::App::new(&app);
     }
-    #[cfg(any(feature = "script", feature = "providers"))]
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
     let calls = connect(&mut app);
     window(app.name.clone(), options, move |font, channels| {
         run::<MOTION>(
@@ -139,7 +139,7 @@ fn run_presenter<const MOTION: bool>(
             font,
             channels,
             dev,
-            #[cfg(any(feature = "script", feature = "providers"))]
+            #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
             calls,
         )
     })
@@ -265,7 +265,9 @@ pub(super) fn run<const MOTION: bool>(
     font: text::Font,
     mut channels: worker::Channels,
     dev: bool,
-    #[cfg(any(feature = "script", feature = "providers"))] calls: Option<script::Connect>,
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))] calls: Option<
+        script::Connect,
+    >,
 ) -> Result<(), String> {
     let Some(size) = first_size(&channels.events, &mut channels.seen)? else {
         return Ok(());
@@ -277,7 +279,7 @@ pub(super) fn run<const MOTION: bool>(
     let Some(session) = startup.connect(&app, envelope, path, font, dev)? else {
         return Ok(());
     };
-    #[cfg(any(feature = "script", feature = "providers"))]
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
     let calls = calls
         .map(|open| open(session.engine.0.engine().plan(), channels.input.clone()))
         .transpose()?;
@@ -290,7 +292,7 @@ pub(super) fn run<const MOTION: bool>(
         app.images,
         symbol,
         channels,
-        #[cfg(any(feature = "script", feature = "providers"))]
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         calls,
     )
 }
@@ -303,7 +305,7 @@ fn serve<const MOTION: bool, D: Store>(
     images: api::Images,
     symbol: f32,
     mut channels: worker::Channels,
-    #[cfg(any(feature = "script", feature = "providers"))] calls: Option<
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))] calls: Option<
         script::CollectionCalls<exact_engine_origin::Capability>,
     >,
 ) -> Result<(), String> {
@@ -312,7 +314,7 @@ fn serve<const MOTION: bool, D: Store>(
     let timed = startup::Startup::new(&channels, size).open(&mut session.engine.0, &wall)?;
     let mut host = Device {
         wall: timed.then_some(wall),
-        #[cfg(any(feature = "script", feature = "providers"))]
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         calls,
         session,
         input: channels.input.clone(),
@@ -418,7 +420,7 @@ impl<D: exact_origin_start::Door<CollectionCapability> + exact_origin_start::Asy
 
 struct Device<D> {
     wall: Option<WallPoll>,
-    #[cfg(any(feature = "script", feature = "providers"))]
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
     calls: Option<script::CollectionCalls<exact_engine_origin::Capability>>,
     session: Started<Local, D>,
     input: Sender<Action>,
@@ -501,7 +503,7 @@ impl<D: Store> Backend for Device<D> {
         self.settle()
     }
     fn settle(&mut self) -> Result<(), String> {
-        #[cfg(any(feature = "script", feature = "providers"))]
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         if let Some(calls) = &mut self.calls {
             let engine = &mut self.session.engine.0;
             calls.receive(|capability, arrived| match arrived {
@@ -515,7 +517,7 @@ impl<D: Store> Backend for Device<D> {
             });
         }
         turn(&mut self.session);
-        #[cfg(any(feature = "script", feature = "providers"))]
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         self.dispatch(false);
         // The view keeps the first scene that it reads until the window shows it.
         if self.awaits_records() {
@@ -564,7 +566,7 @@ impl<D: Store> Backend for Device<D> {
         events: &Receiver<Action>,
         #[cfg(feature = "commands")] _: &super::windows::Ticket,
     ) -> Result<(), String> {
-        #[cfg(any(feature = "script", feature = "providers"))]
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         drop(self.calls);
         let notify = self.input;
         let closing = self.session.begin_close(move || {
@@ -583,7 +585,7 @@ impl<D: Store> Device<D> {
 
     /// Send the calls that the engine released. Only those of a `press` can read the clipboard,
     /// and only its texts are written.
-    #[cfg(any(feature = "script", feature = "providers"))]
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
     fn dispatch(&mut self, press: bool) {
         use exact_engine_api::Calls;
         let Some(calls) = &mut self.calls else {
