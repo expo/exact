@@ -5,7 +5,7 @@ use crate::{
     controls::{Controls, is_control},
     fields::Fields,
     first::{Ahead, First, Look, symbols},
-    letters::{Drawn, Font},
+    letters::{Drawn, Font, form},
     looks::Looks,
     pace::Due,
     screen::Screen,
@@ -144,6 +144,8 @@ pub struct View {
     own: HashMap<String, Option<Font>>,
     /// The letters whose fonts the host is to give.
     waits: Vec<LetterKey>,
+    /// Whether the host draws every letter.
+    by_host: bool,
     /// The letters that the host is to draw, and the one that it draws.
     wanted: Vec<LetterKey>,
     drawing: Option<LetterKey>,
@@ -200,6 +202,7 @@ impl View {
             fonts: QuickMap::default(),
             own: HashMap::new(),
             waits: vec![],
+            by_host: false,
             wanted: vec![],
             drawing: None,
             scrolled: QuickMap::default(),
@@ -230,12 +233,17 @@ impl View {
         self.gpu.surface().tiles
     }
 
-    /// Gives a font of the app, by the name of its face: its file, its number in it and its axes.
-    pub fn font(&mut self, face: String, file: Option<Vec<u8>>, index: u32, axes: &str) {
-        let font = file.map(|file| Font::of(Arc::new(file), index, axes));
-        let font = font.unwrap_or_else(|| Err("the app has no such file".into()));
-        let font = font.map_err(|why| self.say(format!("the font {face}: {why}")));
-        self.own.insert(face, font.ok());
+    /// Gives a font of the app, by the name of its face: its file, its number in it and its axes. Without a
+    /// number the host draws each letter of it.
+    pub fn font(&mut self, face: String, file: Option<Vec<u8>>, index: Option<u32>, axes: &str) {
+        self.by_host = index.is_none();
+        let font = index.and_then(|index| {
+            let font = file.map(|file| Font::of(Arc::new(file), index, axes));
+            let font = font.unwrap_or_else(|| Err("the app has no such file".into()));
+            font.map_err(|why| self.say(format!("the font {face}: {why}")))
+                .ok()
+        });
+        self.own.insert(face, font);
         let waits = std::mem::take(&mut self.waits);
         self.letters(waits);
     }
@@ -276,6 +284,11 @@ impl View {
             self.fonts.insert(face, font);
         }
         let Some(Some(font)) = self.fonts.get(&face) else {
+            if self.by_host {
+                self.wanted.push(key);
+                // Nothing, until the host gives it.
+                self.pictures.letter(key, Letter::Form([].into()));
+            }
             return;
         };
         let letter = match font.draw(key.glyph, f32::from_bits(key.size)) {
@@ -313,6 +326,14 @@ impl View {
         self.workers.insert(number, Kept::Bitmap(bitmap));
         self.pictures.letter(key, Letter::Picture(number, edges));
         self.again();
+    }
+
+    /// Gives the edges of that letter in the place of a picture.
+    pub fn edges(&mut self, edges: &[f32]) {
+        if let Some(key) = self.drawing.take() {
+            self.pictures.letter(key, Letter::Form(form(edges).into()));
+            self.again();
+        }
     }
 
     /// Takes a revision, and the letters of its new lines that [`lent`] gives.

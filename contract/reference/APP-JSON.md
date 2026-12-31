@@ -176,7 +176,6 @@ Leave the key out, or write `"platform"`, for an app that is refused because of 
 
 - **On every platform:** the background, border and corners of a `text` inside another `text`. Its words are drawn.
 - **On iOS, macOS and Android:** an `image` with `-exact-safe-area-extend`.
-- **On Android 10 and 11:** text in a font that the app brings.
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 

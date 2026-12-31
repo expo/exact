@@ -290,7 +290,8 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_face(
 }
 
 /// Gives a font of the app by that name: its file, or null if the app has none, the number of the
-/// font in the file, and its axes as the end of a name has them.
+/// font in the file, and its axes as the end of a name has them. With -1 for the number the host draws each
+/// letter of it.
 ///
 /// # Safety
 /// The view is open, and the buffer is direct.
@@ -310,7 +311,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_font(
             true => None,
             false => Some(unsafe { bytes(env, &file) }?.to_vec()),
         };
-        unsafe { held(view) }.font(face, file, index as u32, &axes);
+        unsafe { held(view) }.font(face, file, index.try_into().ok(), &axes);
         Ok(())
     })
     .resolve::<LogErrorAndDefault>()
@@ -349,6 +350,26 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_letter(
         if let Some(bitmap) = Bitmap::of(env, &bitmap)? {
             unsafe { held(view) }.draw(bitmap, at);
         }
+        Ok(())
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
+/// Gives the edges of that glyph, as [`letters::form`] reads them, in the place of a bitmap.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_edges(
+    mut env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    edges: JFloatArray,
+) {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let mut numbers = vec![0.; edges.len(env)?];
+        edges.get_region(env, 0, &mut numbers)?;
+        unsafe { held(view) }.edges(&numbers);
         Ok(())
     })
     .resolve::<LogErrorAndDefault>()

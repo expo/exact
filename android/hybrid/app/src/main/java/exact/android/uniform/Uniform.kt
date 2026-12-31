@@ -73,6 +73,7 @@ internal object UniformNative {
     @JvmStatic external fun drop(view: Long, source: String): Boolean
     @JvmStatic external fun wanted(view: Long): String?
     @JvmStatic external fun letter(view: Long, bitmap: Bitmap, edges: FloatArray)
+    @JvmStatic external fun edges(view: Long, edges: FloatArray)
     @JvmStatic external fun scroll(view: Long, node: Int, x: Float, y: Float)
     @JvmStatic external fun place(view: Long, revision: Long, boxes: IntArray)
     @JvmStatic external fun refresh(
@@ -338,7 +339,7 @@ internal class UniformPage {
         if (looked != scene.revision || SCROLL_ZOOM) givePictures(host)
         looked = scene.revision
         val density = host.resources.displayMetrics.density
-        giveLetters(fonts, density)
+        giveLetters(host, fonts, density)
         val top = host.renderRootOverride
         if (top !in shows) begin(host, top)
         if (KEYBOARD_MOTION) place(scene)
@@ -809,18 +810,29 @@ internal class UniformPage {
     private fun giveFonts(fonts: GlyphTextRenderer, revision: Long) {
         while (true) {
             val face = UniformNative.face(view, revision) ?: return
-            val font = if (Build.VERSION.SDK_INT >= 31) fonts.resolveApi31Font(face) else null
+            if (Build.VERSION.SDK_INT < 31) {
+                UniformNative.font(view, face, null, -1, "")
+                continue
+            }
+            val font = fonts.resolveApi31Font(face)
             val axes = font?.axes.orEmpty().joinToString(",") { "'${it.tag}' ${it.styleValue}" }
             UniformNative.font(view, face, font?.buffer, font?.ttcIndex ?: 0, axes)
         }
     }
 
-    /** Draws the glyphs in colours of their own that the renderer asks for. */
-    private fun giveLetters(fonts: GlyphTextRenderer, density: Float) {
+    /** Draws the glyphs that the renderer asks for: those in colours of their own, and before Android 12 all. */
+    private fun giveLetters(host: ExactCanvasView, fonts: GlyphTextRenderer, density: Float) {
         while (true) {
             val (glyph, size, face) = UniformNative.wanted(view)?.split(' ', limit = 3) ?: return
+            if (Build.VERSION.SDK_INT < 31) {
+                val shaper = host.primitives.measurer.tier2Shaper as? Tier2Shaper ?: continue
+                val letter = HostLetters.of(glyph.toInt())
+                val paint = shaper.makePaint(face, size.toFloat() * density, letter.weight, letter.language)
+                giveLetter(paint, letter.text, density)
+                continue
+            }
             // A font has such glyphs from Android 13 on, and this draws them from Android 12 on.
-            val font = (if (Build.VERSION.SDK_INT >= 31) fonts.resolveApi31Font(face) else null) ?: continue
+            val font = fonts.resolveApi31Font(face) ?: continue
             paint.textSize = size.toFloat() * density
             val edges = RectF()
             font.getGlyphBounds(glyph.toInt(), paint, edges)
@@ -829,12 +841,22 @@ internal class UniformPage {
             val picture = Bitmap.createBitmap(whole.width(), whole.height(), Bitmap.Config.ARGB_8888)
             val at = floatArrayOf(-whole.left.toFloat(), -whole.top.toFloat())
             Canvas(picture).drawGlyphs(intArrayOf(glyph.toInt()), 0, at, 0, 1, font, paint)
-            val points = floatArrayOf(
-                whole.left / density, whole.top / density, whole.right / density, whole.bottom / density,
-            )
-            UniformNative.letter(view, picture, points)
+            UniformNative.letter(view, picture, around(whole, density))
         }
     }
+
+    private fun giveLetter(paint: Paint, letter: String, density: Float) {
+        val edges = HostLetters.edges(paint, letter, density)
+        if (edges.isNotEmpty()) return UniformNative.edges(view, edges)
+        paint.getTextBounds(letter, 0, letter.length, whole)
+        if (whole.isEmpty) return
+        val picture = Bitmap.createBitmap(whole.width(), whole.height(), Bitmap.Config.ARGB_8888)
+        Canvas(picture).drawText(letter, -whole.left.toFloat(), -whole.top.toFloat(), paint)
+        UniformNative.letter(view, picture, around(whole, density))
+    }
+
+    private fun around(box: Rect, density: Float) =
+        floatArrayOf(box.left / density, box.top / density, box.right / density, box.bottom / density)
 
     /** A tile's picture, in the memory that the renderer drew it into. */
     private fun tile(texture: Int): Bitmap? =
