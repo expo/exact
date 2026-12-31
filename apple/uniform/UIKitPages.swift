@@ -181,6 +181,15 @@ private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView {
   }
 }
 
+/// What the page draws of a node, by itself.
+@MainActor func uniformStill(
+  _ host: SessionView, _ node: UInt32, _ size: CGSize, _ scale: CGFloat, whole: Bool
+) -> UIImage? {
+  let dark = host.traitCollection.userInterfaceStyle == .dark
+  let still = UniformPages.of(host)?.still(node, size, scale: scale, dark: dark, whole: whole)
+  return still.map { UIImage(cgImage: $0, scale: scale, orientation: .up) }
+}
+
 @MainActor func uniformLook(_ host: SessionView, _ view: UIView, _ last: UniformLook?)
   -> UniformLook
 {

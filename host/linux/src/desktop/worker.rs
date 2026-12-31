@@ -290,7 +290,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let ends = input.clone();
     let mut cache = raster::Cache::new(images, input);
     #[cfg(feature = "uniform")]
-    let mut painter = uniform::Painter::new(&catalogue, scale);
+    let mut painter = uniform::Painter::new(&catalogue, &symbols, scale);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
     let mut hours = seen.system.hours;
     #[cfg(feature = "tray")]
@@ -797,7 +797,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "uniform")]
                 let sheets = {
-                    let page = (scene, surface.view.companion);
+                    let page = (scene, surface.view.companion, surface.nav);
                     let edges = |node: u32| surface.engine.grouped_edges(node);
                     let bits = lines.is_some().then_some(edges);
                     let boxes = (&controls[..], &parts, dialog.as_ref());

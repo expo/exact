@@ -116,7 +116,7 @@ impl From<Refusals> for String {
     }
 }
 
-fn only(p: &Plan, b: &BindingsRow, words: &[&str]) -> bool {
+pub(super) fn only(p: &Plan, b: &BindingsRow, words: &[&str]) -> bool {
     let known = |v: Value| match v {
         // An arm without the declaration leaves the initial value.
         Value::Option(None) => Some(()),

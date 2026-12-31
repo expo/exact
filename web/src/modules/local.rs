@@ -314,7 +314,7 @@ fn decoder(
 }
 
 /// Publishes the worker that decodes pictures with `web/image-decoder` of the module, if it has one
-/// and the app has an `image`.
+/// and the app displays an `image` or requests an `Image`.
 pub(super) fn image_decoder(
     plan: &Plan,
     app: &Path,
@@ -336,7 +336,7 @@ pub(super) fn image_decoder(
     if let Some(other) = found.next() {
         return Err(format!("Keep one of {file} and {other}").into());
     }
-    let tools = crate::app_data::types::required(&app)
+    let tools = crate::app_data::types::required_for_module(&app)
         .map_err(|e| Refused::build(e, |e| format!("{pkg}: {e}")))?;
     let source = format!(
         "import {{decode}} from {};\n{}",
@@ -377,7 +377,7 @@ pub(super) fn bundle(
     let mut workers = scanner && !schema.views.is_empty();
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let in_package = |e| Refused::build(e, |e| format!("{pkg}: {e}"));
-    let tools = crate::app_data::types::required(&app).map_err(in_package)?;
+    let tools = crate::app_data::types::required_for_module(&app).map_err(in_package)?;
     let release = !plan.facts.development;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let meta = dir.path().join("graph.json");

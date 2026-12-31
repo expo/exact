@@ -339,6 +339,13 @@ fn link_product<const EMIT: bool>(
             &NativeTables::UIKIT_WINDOW
         });
         base_links = split_readers(base_links, false);
+    } else if host == AdmissionHost::AndroidCanvas
+        && exact_core_plan::host_facts::navigation_reader(p).is_some()
+    {
+        return Err(format!(
+            "Android {}",
+            exact_core_plan::host_facts::NAVIGATION_REMEDY
+        ));
     } else if p.reads_split() {
         return Err(Plan::SPLIT_REMEDY.into());
     } else if p.visits_follow_split() {

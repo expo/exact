@@ -6064,6 +6064,8 @@ component Child:
 ### `route-split-target`
 
 ```text
+On …, `exact.navigation` needs a routed pane. Use an `outlet` or give the root a `navigationKey` and bind each pane’s `navigationKey` to its visit ID.
+The shape of `exact.navigation` does not match its record. Declare `entries` as a list of `{ id: string, interactive: bool, width: number }`.
 This host cannot read splitCollapsed. Use empty= for the initial detail or a host bridge for the split state.
 This host shows one screen of a split at a time, so `visitVisible()` cannot follow the panes. Remove `split` from the route in this entry, or move the task or request to the root component and compare `top(nav).name` in its `when`.
 `…` cannot hide a split's pane. Keep … for iOS and macOS.…
@@ -7367,6 +7369,23 @@ component App:
 
 ```text
 8:3 warning [lower-first-page-only] only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`. If an answer can hold only a few rows, give its list a maximum below 50, as in `Row[10]`
+```
+
+### `lower-fixed-height`
+
+```contract
+component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column gap=8:
+      button "Save the letter" height=46 press=save
+      text (saved ? "Saved" : "Not saved")
+```
+
+```text
+7:39 warning [lower-fixed-height] This button has `height=46`, and its title grows when a reader sets larger text in the system or the browser, so the height can then cut the words. Write `min-height=46` instead: the button has this height at the usual text size and grows with its title. Where the height must stay, `height="46px"` says so
 ```
 
 ### `lower-fixed-text`

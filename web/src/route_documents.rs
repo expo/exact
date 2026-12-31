@@ -684,10 +684,10 @@ pub(crate) fn project(
         let html = if let Some(embed) = &census.embed {
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())
                 .map_err(projection::unsupported)?
-        } else if let Some(root) = &options.fragment {
+        } else if options.fragment.is_some() {
             let mut frag_html = std::mem::take(&mut page.html);
             frag_html.push_str(&page.activation);
-            embed_build::fragment_document(root, scheme, &layout_css, &frag_html)
+            embed_build::fragment_document(scheme, &layout_css, &frag_html)
         } else {
             if page.boot.split.is_some() || page.boot.cold {
                 page.boot.cold &= viewport.is_empty();

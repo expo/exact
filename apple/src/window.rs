@@ -522,7 +522,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::RevealTicket(ticket, target) => (kind_at(100..=101, target as u32), ticket),
         #[cfg(exact_motion_transaction)]
         HostCommand::StillTransitions => unreachable!("the revision owns its transition policy"),
-        #[cfg(exact_motion_results)]
+        #[cfg(any(not(exact_core_product), exact_motion_results))]
         HostCommand::AwaitMotion(ticket, node) => fixed(112..=113, ticket, &[node]),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
         HostCommand::SeekMedia(node, bits) => {

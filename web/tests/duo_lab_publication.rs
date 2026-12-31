@@ -403,25 +403,26 @@ fn a_literal_popover_fits_its_byte_ceiling() {
     let app = temp.path().join("popover");
     fs::create_dir(&app).unwrap();
     fs::write(app.join("app.json"), "{\"name\":\"Popover\",\"app\":{\"id\":\"org.exact.fixture.popover\",\"name\":\"Popover\"},\"host\":{}}\n").unwrap();
-    fs::write(
-        app.join("app.contract"),
-        r#"component App
+    for (role, mode, development, max_raw, max_brotli) in [
+        // P9 exception (LLP 1172.011 E6). A closed menu with its own display was visible.
+        // A column supplies display:flex, so it needs the 52-byte guard.
+        ("", "release", false, 570, 218),
+        ("", "development", true, 35717, 10086),
+        // A menu carries its place and its look. A panel pays for neither.
+        (r#" role="menu""#, "release", false, 880, 373),
+        (r#" role="menu""#, "development", true, 36255, 9248),
+    ] {
+        let page = r#"component App
   view
     main
       button popovertarget="menu"
         text "Show menu"
-      column id="menu" popover="auto" role="menu"
+      column id="menu" popover="auto"
         text "Menu"
-"#,
-    )
-    .unwrap();
-    for (mode, development, max_raw, max_brotli) in [
-        // P9 exception (LLP 1172.011 E6). A closed menu with its own display was visible.
-        // A column supplies display:flex, so it needs the 52-byte guard.
-        ("release", false, 570, 218),
-        ("development", true, 35717, 10086),
-    ] {
-        let out = temp.path().join(mode);
+"#
+        .replace(r#"popover="auto""#, &format!(r#"popover="auto"{role}"#));
+        fs::write(app.join("app.contract"), page).unwrap();
+        let out = temp.path().join(format!("{mode}{}", role.len()));
         let result = build(&Build {
             app: app.clone(),
             out: out.clone(),

@@ -84,6 +84,7 @@ pub(super) struct SessionArchive {
     pub localized: bool,
     pub wall_clock: bool,
     pub page: bool,
+    pub visible_visits: bool,
     pub frame_counts: bool,
     pub activities: bool,
     pub markdown_runs: bool,
@@ -212,6 +213,7 @@ impl SessionArchive {
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: crate::selection::reads_wall_clock(plan),
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
+            visible_visits: exact_core_plan::host_facts::reads_visible_visits(plan),
             frame_counts: exact_core_plan::host_facts::reads_frames(plan),
             activities: exact_core_plan::uses_activities(plan),
         };
@@ -435,6 +437,11 @@ impl SessionArchive {
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
             (self.update_refusals, "-refusals", "exact_update_refusals"),
             (self.page || self.frame_counts, "-page", "exact_page"),
+            (
+                self.visible_visits,
+                "-visible-visits",
+                "exact_visible_visits",
+            ),
             (self.frame_counts, "-frame-counts", "exact_frame_counts"),
             (self.activities, "-activities", "exact_activities"),
         ] {
