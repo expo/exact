@@ -1394,7 +1394,11 @@ pub(super) fn lower_ops(
                     && !matches!(ops, [_, ret] if ret.op == Opcode::Return)
                     && crate::derive::read_may_refuse(plan, id)
                 {
-                    if action && callbacks.is_empty() && crate::derive::share_checked_read(plan, id)
+                    let reader =
+                        scope.pending_derives.is_some() && !scope.page && scope.budget.is_none();
+                    if (action || reader)
+                        && callbacks.is_empty()
+                        && crate::derive::share_checked_read(plan, id)
                     {
                         if let Some((_, name)) = reads.get(&id).filter(|(end, _)| i.pc < *end) {
                             value.js.clone_from(name);
