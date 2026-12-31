@@ -160,6 +160,7 @@ pub(super) fn keys(
     children: &[Node],
     span: Span,
     controlled: &Controlled<'_>,
+    host: Option<&str>,
 ) -> Option<LowerError> {
     const COMPOSITES: &[&str] = &[
         "radiogroup",
@@ -179,6 +180,14 @@ pub(super) fn keys(
             .iter()
             .any(|row| row.role == role)
     };
+    let choice = matches!(written, "listbox" | "tree");
+    if choice
+        && host == Some("web")
+        && (written == "listbox" || !has(attrs, "virtualized"))
+        && !has(attrs, "aria-activedescendant")
+    {
+        return None;
+    }
     let supplied = has_keys(written);
     if !COMPOSITES.contains(&role)
         || supplied && (role != "grid" || may_hold_row(children))
@@ -190,13 +199,16 @@ pub(super) fn keys(
     let message = if supplied {
         r#"this `role="grid"` holds no `role="row"`, so the arrows do nothing. Put each line of cells in a `row role="row"`, and give a cell the role `gridcell`, `columnheader` or `rowheader`"#.into()
     } else {
+        let where_on = host
+            .filter(|_| choice)
+            .map_or(String::new(), |h| format!(" on {h}"));
         let exactly = if has_keys(role) {
             format!("; or write `role=\"{role}\"`, in lower case and alone, for the keys Exact supplies")
         } else {
             ".".into()
         };
         format!(
-            "Exact supplies no keys for `role=\"{written}\"`: the arrows do nothing. Give the group one Tab stop (a `tabindex=0` that follows the active member, or `aria-activedescendant` on the group) and write the keys in a `keydown` action{exactly}"
+            "Exact supplies no keys for `role=\"{written}\"`{where_on}: the arrows do nothing. Give the group one Tab stop (a `tabindex=0` that follows the active member, or `aria-activedescendant` on the group) and write the keys in a `keydown` action{exactly}"
         )
     };
     Some(LowerError {

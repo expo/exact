@@ -175,6 +175,7 @@ pub(crate) fn runtime(
             ("indexed", selection.indexed),
             ("lazy-scopes", selection.lazy && scoped),
             ("lazy", selection.lazy),
+            ("options", selection.options),
             ("fresh", kept && selection.measured_reach),
             (
                 "either-items",
@@ -200,6 +201,7 @@ pub(crate) fn runtime(
                 selection.reach || selection.measured_element,
             ),
             ("fragment-children", selection.fragment_children),
+            ("landing", selection.fragments || selection.options),
             ("fragments", selection.fragments),
             ("either-images", images && selection.no_images),
             ("images", images),

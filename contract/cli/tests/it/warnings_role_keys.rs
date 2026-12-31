@@ -208,3 +208,28 @@ fn a_group_is_named_by_what_an_aria_controls_can_evaluate_to() {
     );
     assert_eq!(warned(&rows), [], "{rows}");
 }
+
+#[test]
+fn list_and_tree_keys_are_supplied_only_on_the_web() {
+    for (group, item) in [("listbox", "option"), ("tree", "treeitem")] {
+        let src = source(&format!(
+            "column role=\"{group}\"\n  text \"Bold\" role=\"{item}\""
+        ));
+        for host in ["web", "ios", "macos", "android", "windows", "linux"] {
+            let report = contract::CompileSession::new().check_path_source_for_target(
+                std::path::Path::new("app.contract"),
+                &src,
+                Some(host),
+            );
+            assert!(report.ok, "{:?}", report.diagnostics);
+            let warning = report
+                .diagnostics
+                .iter()
+                .find(|d| d.error.id == "lower-role-keys");
+            assert_eq!(warning.is_some(), host != "web", "{host} {group}");
+            if let Some(d) = warning {
+                assert!(d.error.message.contains(host), "{}", d.error.message);
+            }
+        }
+    }
+}

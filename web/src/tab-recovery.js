@@ -23,7 +23,73 @@ const widgets='button,a[href],summary,input[type=checkbox],[data-exact-press]:no
 const inside=(n,p)=>[...n.querySelectorAll(widgets)].filter(w=>w.closest('[popover],dialog,'+groups)===p);
 /*}else{*//*}widgets*/
 /*grid{*//*grid-keys*//*}else{*//*}grid*/
+/*choices{*/
+const choice=p=>p?.role==='listbox'||p?.role==='tree';
+let prefix='',typedAt=0,typedOn;
+function navigate(e,p,n,i){
+    if(!supplied(p)||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.keyCode===229||
+        e.defaultPrevented||/*local{*/e.cancelBubble||/*}else{*//*}local*/e.exactTabs||n!==doc.activeElement||n.isContentEditable)return;
+    const letter=i<0&&e.key!==' '&&[...e.key].length===1;
+    if(!letter&&(i<0||i>5||e.shiftKey))return;
+    const items=p._options||members(p),at=items.indexOf(n);
+    if(at<0||!eligible(n))return;
+    const focus=item=>{
+        if(!item||!eligible(item))return;
+        if(p._options&&!item.hasAttribute('tabindex'))item.tabIndex=-1;
+        e.preventDefault();
+        item.focus();
+        return true;
+    };
+    let step=1,start=at+1;
+    if(letter){
+        const key=e.key.toLocaleLowerCase();
+        const more=typedOn===n&&e.timeStamp-typedAt<700&&prefix!==key;
+        prefix=more?prefix+key:key;
+        typedAt=e.timeStamp;
+        typedOn=n;
+        if(more)start=at;
+    }else{
+        typedOn=null;
+        if(i>3){
+            step=i===4?1:-1;
+            start=i===4?0:items.length-1;
+        }else /*tree{*/if(p.role==='tree'&&i%2){
+            const open=(i===3)!==(getComputedStyle(p).direction==='rtl');
+            const expanded=n.getAttribute('aria-expanded');
+            if(expanded===String(!open)){
+                e.preventDefault();
+                if(!e.repeat)n.click();
+                return;
+            }
+            const parent=item=>{
+                const group=item.parentElement.closest('[role=group],[role=treeitem]');
+                if(group?.role==='treeitem')return group;
+                return group&&p.contains(group)?group.parentElement.closest('[role=treeitem]')||group.previousElementSibling:null;
+            };
+            if(open&&expanded==='true')focus(items.find(item=>parent(item)===n&&eligible(item)));
+            const up=parent(n);
+            if(!open&&items.includes(up))focus(up);
+            return;
+        }else /*}else{*//*}tree*/{
+            if((p.ariaOrientation==='horizontal')!==!!(i%2))return;
+            if((i<2)!==!!(i%2&&getComputedStyle(p).direction==='rtl'))step=-1;
+            start=at+step;
+        }
+    }
+    for(let j=0;j<items.length;j++){
+        const index=letter?(start+j)%items.length:start+j*step;
+        if(index<0||index>=items.length)return;
+        const item=p._options?items.item(index,letter&&prefix):items[index];
+        if(letter&&!p._options&&!(item.ariaLabel||item.textContent).trim().toLocaleLowerCase().startsWith(prefix))continue;
+        if(focus(item)){
+            if(letter)typedOn=item;
+            return;
+        }
+    }
+}
+/*}else{*//*}choices*/
 function members(p){
+    /*choices{*/if(choice(p))return [...p.querySelectorAll(rules[p.role].selector)].filter(n=>group(n)===p);/*}else{*//*}choices*/
     /*widgets{*/if(supplied(p))return inside(p,p);/*}else{*//*}widgets*/
     const {selector,direct}=rules[p.role];
     return [...p.querySelectorAll('button,a[href]')].filter(n=>
@@ -51,8 +117,9 @@ function uniquePanel(all,stop){
 const state=new WeakMap();
 let focused=doc.activeElement;
 function update(p){
-    if(!p?.isConnected||!root.contains(p)||p.hasAttribute('data-exact-key')||/*grid{*/p.role==='grid'&&!supplied(p)||/*}else{*//*}grid*//*bound{*/p.role==='grid'||/*}else{*//*}bound*/
+    if(!p?.isConnected||/*choices{*/choice(p)&&!supplied(p)||/*}else{*//*}choices*/!root.contains(p)||p.hasAttribute('data-exact-key')||/*grid{*/p.role==='grid'&&!supplied(p)||/*}else{*//*}grid*//*bound{*/p.role==='grid'||/*}else{*//*}bound*/
         p.closest('[data-exact-tabs]')!==mount)return;
+    /*choices{*/if(choice(p)&&p.getAttribute('tabindex')!=='-1')p.tabIndex=-1;/*}else{*//*}choices*/
     /*grid{*/const grid=p.role==='grid'&&rows(p);/*}else{*//*}grid*/
     const all=/*panels{*/p.role==='tablist'?members(p):[]/*}else{*//*grid{*/grid?grid.all:/*}else{*//*}grid*/members(p)/*}panels*/;
     const active=doc.activeElement;

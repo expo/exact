@@ -1,3 +1,4 @@
+import {publishedPages} from './support/published-pages.mjs';
 import {registerPublishedRows} from './support/published-rows.mjs';
 import {registerSelectionRegressions} from './support/selection-regressions.mjs';
 import {expect, test} from 'bun:test';
@@ -1223,4 +1224,98 @@ for (const mode of modes) {
       });
     }
   });
+}
+
+const choices = `component App:
+  state selected = "Bold"
+  state opened = false
+  resource items = formats(selected) as shape string[]
+  action pick(name: string):
+    selected = name
+  action toggle:
+    opened = !opened
+  view:
+    column:
+      input aria-label="Before"
+      column role="listbox" aria-label="Formatting":
+        for name in items key=name:
+          text name role="option" aria-selected=(selected == name) aria-disabled=(name == "Italic") press=pick(name)
+      column role="tree" aria-label="Files":
+        text "Folder" role="treeitem" aria-expanded=opened press=toggle
+        if opened:
+          column role="group":
+            text "Notes" role="treeitem"
+        text "Readme" role="treeitem"
+      text selected testId="selection"
+`;
+const formats = `export function formats(selected: string) {
+  return selected === "Code" ? ["Bold", "Italic", "Color", "Underline"] : ["Bold", "Italic", "Code", "Color"];
+}`;
+const {published} = publishedPages();
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`${engine} listbox and tree keys`, 'choices-' + engine, choices, '/', async page => {
+    const move = async (key, label) => {
+      await page.keyboard.press(key);
+      if (key === 'Enter') await page.getByText('Underline', {exact: true}).waitFor();
+      expect(await page.locator(':focus').textContent(), key).toBe(label);
+    };
+    await page.locator('[role=option]').first().waitFor();
+    await page.locator('input').focus();
+    await move('Tab', 'Bold');
+    await move('ArrowDown', 'Code');
+    await move('End', 'Color');
+    await move('Home', 'Bold');
+    await move('c', 'Code');
+    await move('o', 'Code');
+    await move('l', 'Color');
+    await move('Space', 'Color');
+    expect(await page.locator('[data-testid=selection]').textContent()).toBe('Color');
+    await move('ArrowUp', 'Code');
+    await move('Enter', 'Color');
+    expect(await page.locator('[data-testid=selection]').textContent()).toBe('Code');
+    await move('ArrowDown', 'Underline');
+    await page.locator('[role=listbox]').evaluate(n => {
+      n.setAttribute('aria-orientation', 'horizontal');
+      n.dir = 'rtl';
+    });
+    await move('ArrowRight', 'Color');
+    await move('ArrowLeft', 'Underline');
+    await move('Tab', 'Folder');
+    await move('ArrowRight', 'Folder');
+    await move('ArrowRight', 'Notes');
+    await move('ArrowLeft', 'Folder');
+    await page.locator('[role=tree]').evaluate(n => n.dir = 'rtl');
+    await move('ArrowRight', 'Folder');
+    expect(await page.locator('[role=treeitem]').count()).toBe(2);
+    await move('ArrowLeft', 'Folder');
+    await move('ArrowLeft', 'Notes');
+    await move('r', 'Readme');
+    await move('Home', 'Folder');
+  }, [], {'app.ts': formats}, engine);
+}
+
+const windowedChoices = `component App:
+  state picked = 1
+  action pick(i: number):
+    picked = i
+  view:
+    column:
+      input aria-label="Before"
+      list virtualized=true role="listbox" aria-label="Options" height=96 estimated-item-height=24:
+        for i in range(200) key=i:
+          text (i == 150 ? "Zoom" : i.toString()) height=24 role="option" aria-selected=(i == picked) aria-disabled=(i == 198) press=pick(i)
+      input aria-label="After"
+`;
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`${engine} virtual listbox keys`, 'windowed-' + engine, windowedChoices, '/', async page => {
+    await page.locator('input').first().focus();
+    for (const [key, value] of [['Tab', '1'], ['End', '199'], ['ArrowUp', '197'], ['Home', '0'],
+      ['z', 'Zoom'], ['ArrowDown', '151']]) {
+      await page.keyboard.press(key);
+      expect(await page.evaluate(() => document.querySelector('[role=option]:focus')?.textContent), key).toBe(value);
+    }
+    expect(await page.locator('[role=option]').count()).toBeLessThan(50);
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').getAttribute('aria-label')).toBe('After');
+  }, [], {}, engine);
 }

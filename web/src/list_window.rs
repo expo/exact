@@ -25,6 +25,7 @@ pub(crate) enum Widget {
 #[derive(Clone, Copy)]
 pub(crate) struct Window {
     pub widget: Option<Widget>,
+    options: bool,
     pub pitch: f64,
     pub section_spacing: Option<(f64, f64)>,
     /// Set where a section label chooses the margin next to it.
@@ -572,8 +573,10 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         Some("listbox" | "menu" | "tree" | "tablist" | "radiogroup" | "feed") => Some(Widget::Set),
         _ => None,
     };
+    let options = role.as_deref() == Some("listbox");
     Some(Window {
         widget,
+        options,
         pitch,
         section_spacing,
         section_gap,
@@ -595,7 +598,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         padded,
         keep,
         estimate,
-        pins,
+        pins: pins || options,
         start,
         scroll,
         hold,
@@ -1282,6 +1285,7 @@ macro_rules! window_flags {
 window_flags! {
     window,
     widgets => window.widget.is_some(),
+    options => window.options,
     sections => window.section_spacing.is_some(),
     pub section_gaps => window.section_gap.is_some(),
     section_headers => window.section_gap.is_some_and(|gap|gap.following.is_some()),

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct Selection {
     pub(crate) script: Option<Script>,
     pub(crate) authored: BTreeSet<u32>,
-    /// The toolbars and grids whose keys Exact supplies.
+    /// The groups marked with data-exact-arrows.
     supplied: BTreeSet<u32>,
     guarded_openers: BTreeSet<u32>,
     /// The elements whose keys keep Up and Down for the grid or vertical toolbar around them.
@@ -43,9 +43,11 @@ pub(crate) struct Script {
     pub(crate) replace: bool,
     /// A menu takes Home, End, Page Up and Page Down.
     pub(crate) menu_ends: bool,
-    /// Exact supplies the keys of a toolbar or a grid.
+    /// At least one group uses data-exact-arrows.
     pub(crate) widgets: bool,
     pub(crate) grid: bool,
+    pub(crate) listbox: bool,
+    pub(crate) tree: bool,
     /// A grid with authored keys separates its controls from toolbar and menu keys.
     pub(crate) own_grid: bool,
     /// A group or menu button hears arrows before an enclosing action can stop them.
@@ -181,8 +183,12 @@ struct Member {
     handles_keys: bool,
     focusable: bool,
     button: bool,
-    /// Arrows can reach it in a toolbar or a grid.
+    /// The element can take an arrow key in its group.
     stop: bool,
+}
+
+fn choices(roles: &BTreeSet<String>) -> bool {
+    roles.contains("listbox") || roles.contains("tree")
 }
 
 fn grid_cell(plan: &Plan, site: usize, roles: &BTreeSet<String>) -> bool {
@@ -227,7 +233,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     // A fixed grid or vertical toolbar reserves Up and Down for the app's own keys.
     let mut vertical_sites = BTreeSet::new();
     let mut authored = BTreeSet::new();
-    // The toolbars and grids whose keys the app writes.
+    // The groups that keep their own arrow keys.
     let mut keyed = BTreeSet::new();
     let mut supplied = BTreeSet::new();
     let mut seen_toolbars = BTreeSet::new();
@@ -286,9 +292,10 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         {
             automatic.insert(id as u32);
         }
-        if ROLE_KEYS.iter().any(|k| roles.contains(k.role)) {
+        if choices(&roles) || ROLE_KEYS.iter().any(|k| roles.contains(k.role)) {
             if handles_keys {
-                let own = if roles.contains("toolbar") || roles.contains("grid") {
+                let own = if choices(&roles) || roles.contains("toolbar") || roles.contains("grid")
+                {
                     &mut keyed
                 } else {
                     &mut authored
@@ -299,7 +306,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         } else {
             let stop = button && !own_arrows(plan, id, &node)
                 || crate::press_keys::widget(plan, &node)
-                || grid_cell(plan, id, &roles);
+                || grid_cell(plan, id, &roles)
+                || roles.contains("option")
+                || roles.contains("treeitem");
             if focusable || stop || handles_keys {
                 members.push(Member {
                     site: id,
@@ -312,7 +321,26 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             }
         }
     }
-    if !(lists.values()).any(|r| r.contains("toolbar") || r.contains("grid")) {
+    // A field keeps focus while it drives its popup. A virtual tree can omit ancestors.
+    if lists.values().any(choices) {
+        let mut controlled = BTreeSet::new();
+        for (site, _) in plan.view_nodes() {
+            for names in values(&guarded, site, PropId::AccessibilityControls) {
+                controlled.extend(names.split_ascii_whitespace().map(str::to_owned));
+            }
+        }
+        for (&id, roles) in &lists {
+            let site = id as usize;
+            if choices(roles)
+                && (roles.contains("tree") && props::has_prop(plan, site, PropId::Virtualized)
+                    || props::has_prop(plan, site, PropId::AccessibilityActiveDescendant)
+                    || !controlled.is_disjoint(&values(&guarded, site, PropId::Id)))
+            {
+                keyed.insert(id);
+            }
+        }
+    }
+    if !(lists.values()).any(|r| choices(r) || r.contains("toolbar") || r.contains("grid")) {
         members.retain(|member| member.focusable);
     }
     let controls_panel = |site| {
@@ -513,10 +541,13 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let groups = &lists[&parent.0];
             let changing = changing || owner.changing;
             let (toolbar, grid) = (groups.contains("toolbar"), groups.contains("grid"));
-            if handles_keys && (toolbar || grid) {
+            if handles_keys && (toolbar || grid || choices(groups)) {
                 keyed.insert(parent.0);
             } else if member.stop
-                && (grid || toolbar && (owner.replaceable || !seen_toolbars.insert(parent.0)))
+                && (groups.contains("listbox") && roles.contains("option")
+                    || groups.contains("tree") && roles.contains("treeitem")
+                    || grid
+                    || toolbar && (owner.replaceable || !seen_toolbars.insert(parent.0)))
             {
                 supplied.insert(parent.0);
             }
@@ -544,7 +575,10 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     }
     let supplied = &supplied - &keyed;
     let widgets = !supplied.is_empty();
-    let grid = supplied.iter().any(|id| lists[id].contains("grid"));
+    let supplies = |role: &str| supplied.iter().any(|id| lists[id].contains(role));
+    let grid = supplies("grid");
+    let listbox = supplies("listbox");
+    let tree = supplies("tree");
     let keyed_grid = !grid && keyed.iter().any(|id| lists[id].contains("grid"));
     let mut own_groups = false;
     let dialogs = crate::control::holds_dialog(plan, false, |id| lists.contains_key(&(id as u32)));
@@ -602,6 +636,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         menu_ends,
         widgets,
         grid,
+        listbox,
+        tree,
         own_grid: keyed_grid
             && (widgets || !group_keys.is_empty() || own_groups && keys == Some(Keys::Menus)),
         own_groups,
@@ -683,11 +719,16 @@ pub(crate) fn emit(
     html.extend_from_slice(keys.as_bytes());
 }
 
-// The web projects only focusable button and link members. A toolbar with
-// authored keys identifies its roving buttons with an explicit index.
+// A toolbar with authored keys identifies its roving buttons with an explicit index.
 fn rules(script: Script) -> String {
     let panels = script.keys == Some(Keys::Panels);
     let mut rules = serde_json::json!({});
+    if script.listbox {
+        rules["listbox"] = serde_json::json!({"selector":"[role=option]", "entry":"aria-selected"});
+    }
+    if script.tree {
+        rules["tree"] = serde_json::json!({"selector":"[role=treeitem]", "entry":"aria-selected"});
+    }
     if script.own_grid {
         rules["grid"] = serde_json::json!({});
     }
@@ -774,6 +815,9 @@ fn install(script: Script, fragment: bool) -> String {
         let mut recovery = include_str!("tab-recovery.js").to_owned();
         for (part, selected) in [
             ("panels", selected == Keys::Panels),
+            ("local", script.own_groups),
+            ("tree", script.tree),
+            ("choices", script.tree || script.listbox),
             ("widgets", script.widgets),
             ("toolbar", toolbar),
             ("grid", script.grid),
@@ -809,9 +853,10 @@ fn install(script: Script, fragment: bool) -> String {
     for (part, selected) in [
         // These parts hold others in their second half.
         ("pages", script.menu_ends),
+        ("fragment", fragment),
+        ("choices", script.tree || script.listbox),
         ("widgets", script.widgets),
         ("grid", script.grid),
-        ("fragment", fragment),
         ("claim", fragment || script.own_groups),
         // This part is also inside the next one, so it is selected first.
         ("ends", script.menu_ends || script.widgets),

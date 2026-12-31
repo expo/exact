@@ -168,12 +168,21 @@ fn a_group_ships_only_the_keys_it_takes() {
 }
 
 #[test]
-fn a_toolbar_or_a_grid_without_authored_keys_gets_its_keys() {
+fn only_groups_without_authored_keys_or_a_controlling_field_get_arrow_keys() {
     let toolbar = |body: &str| format!("row role=\"toolbar\":\n        {body}");
     let grid =
         |body: &str| format!("column role=\"grid\":\n        row role=\"row\":\n          {body}");
     let two = "button \"One\"\n        button \"Two\"";
     for (view, widgets, grids) in [
+        (r#"column role="listbox":
+        text "Bold" role="option""#.into(), true, false),
+        (r#"column role="tree":
+        text "Folder" role="treeitem""#.into(), true, false),
+        (r#"column role="tree":
+        text "Folder" role="treeitem" keydown=hear"#.into(), false, false),
+        (r#"input aria-label="Type" aria-controls="popup"
+      column role="listbox" id="popup":
+        text "Bold" role="option""#.into(), false, false),
         (toolbar(two), true, false),
         (toolbar("button \"One\"\n        text \"Two\" role=\"button\" press=hear(\"press\")"), true, false),
         (toolbar("for n in [1, 2] key=n:\n          button `${n}`"), true, false),
@@ -204,6 +213,7 @@ fn a_toolbar_or_a_grid_without_authored_keys_gets_its_keys() {
         assert_eq!(page.contains("data-exact-arrows"), widgets, "{view}");
         assert!(!page.contains("cancelBubble"), "{view}");
         assert_eq!(page.contains("gridcell"), grids, "{view}");
+        assert_eq!(page.contains("typedOn"), script.listbox || script.tree, "{view}");
         // A line comment would hide the rest of the script, whose lines are joined.
         assert!(!page.contains("/*") && !page.contains("//"), "{view}");
     }
@@ -677,6 +687,8 @@ component Item:
         replace: false,
         menu_ends: true,
         widgets: false,
+        tree: false,
+        listbox: false,
         grid: false,
         own_grid: false,
         own_groups: false,
