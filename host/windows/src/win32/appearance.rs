@@ -327,7 +327,13 @@ impl Look {
     }
 
     /// True when the engine has something new to read.
-    pub(super) fn message(&self, hwnd: HWND, message: u32, wparam: WPARAM) -> bool {
+    pub(super) fn message(
+        &self,
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        settings: Option<&UISettings>,
+    ) -> bool {
         match message {
             // A window can move to a display that is turned another way.
             WM_DISPLAYCHANGE | WM_MOVE if self.turn().is_some() => {
@@ -353,7 +359,7 @@ impl Look {
             | WM_SYSCOLORCHANGE
             | WM_SETTINGCHANGE
             | WM_THEMECHANGED => {
-                let changed = self.read_colours(theme::settings().ok().as_ref());
+                let changed = self.read_colours(settings);
                 #[cfg(feature = "motion")]
                 let changed = {
                     let now = still();

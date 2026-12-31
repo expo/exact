@@ -204,16 +204,17 @@ impl<
 
     /// Whether the page is dark, by the app's choice or else the system's.
     pub fn dark(&self) -> bool {
-        self.palette().dark
+        #[cfg(feature = "web-links")]
+        if let Some(dark) = self.scheme {
+            return dark;
+        }
+        self.dark
     }
 
     /// The colours of the window, before any scope in the page changes them.
     pub fn palette(&self) -> crate::paint::Palette {
         crate::paint::Palette {
-            #[cfg(not(feature = "web-links"))]
-            dark: self.dark,
-            #[cfg(feature = "web-links")]
-            dark: self.scheme.unwrap_or(self.dark),
+            dark: self.dark(),
             window: self.windowed,
             #[cfg(feature = "contrast")]
             contrast: self.desktop.contrast.as_deref().copied(),
@@ -223,7 +224,7 @@ impl<
                 .design
                 .or_else(|| self.desktop.accent.map(|c| [c; 2])),
             #[cfg(not(feature = "contrast"))]
-            default_accent: exact_core_link::app_accent(self.engine.plan()),
+            default_accent: self.design.as_deref().copied(),
             #[cfg(feature = "clear-ground")]
             clear: self.clear,
             ..Default::default()

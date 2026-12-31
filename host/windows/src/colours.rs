@@ -57,7 +57,9 @@ fn a_colour_notification_during_startup_wins_over_the_initial_read() {
         let next = [255, 204, 0];
         let old = accent.replace(next);
         if old != next {
-            assert!(update(&current, || None, || Some(next), || None));
+            std::thread::scope(|scope| {
+                scope.spawn(|| assert!(update(&current, || None, || Some(next), || None)));
+            });
         }
         Some(old)
     };
