@@ -153,12 +153,6 @@ fn collection(
             declaration.name
         ).into());
     }
-    if api::providers::login_item(plan.plan()) {
-        return Err(format!(
-            "An app with the collection `{}` cannot use @exact/login-item on Linux. Remove its calls from the Linux entry.",
-            declaration.name
-        ).into());
-    }
     let root = map.compiled_app_root();
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan())?;
     let used_code = app_code.as_ref().filter(|c| c.used);
@@ -182,8 +176,9 @@ fn collection(
     if reminders && account {
         return Err("Use @exact/notifications with a device-local collection on Linux. Omit the account partition.".into());
     }
-    let clipboard = api::providers::clipboard(plan.plan());
-    if reminders || clipboard && !account {
+    let packages =
+        api::providers::clipboard(plan.plan()) || api::providers::login_item(plan.plan());
+    if reminders || packages && !account {
         let app = providers::window(map, plan.plan(), dev, release, Some(bytes), used_code)?;
         return Ok((app, plan.plan().clone()));
     }
@@ -247,7 +242,7 @@ fn collection(
             .transpose()
             .map_err(|error| format!("app.json auth.tokenRequest: {error}"))?,
     };
-    let linked = clipboard
+    let linked = packages
         .then(|| providers::input(root, plan.plan()))
         .transpose()?;
     if let Some(code) = used_code {

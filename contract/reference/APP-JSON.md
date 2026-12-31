@@ -166,13 +166,11 @@ Signed updates also belong to one identity. The app reads `delivery.json`, and t
 
 ### Draw the app with Exact's renderer
 
-Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures and buttons in place of the platform. Text fields stay the platform's. A button without a look of its own gets Exact's one look, which is filled while `aria-pressed`, `aria-checked` or `aria-selected` is true. The buttons in an alert dialog and in a navigation bar or toolbar that iOS or macOS draws stay the platform's. Text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans. A text or a button with `text-fit` is in the platform’s font.
+Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures and buttons in place of the platform. Text fields stay the platform's. A button without a look of its own gets Exact's one look, which is filled while `aria-pressed`, `aria-checked` or `aria-selected` is true. Its words follow the reader's text size on iOS and Android. The buttons in an alert dialog and in a navigation bar or toolbar that iOS or macOS draws stay the platform's. Text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans. A text or a button with `text-fit` is in the platform’s font.
 
 On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
 
-`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS and Linux (`exact check ios` does not report that build refusal), and on Linux an app with live activities, a query in Rust or signed updates is refused too. On Windows, `exact check` refuses [`-exact-exit-animation`](../../docs/site/pages/platforms/windows.md#move-an-awning) with this renderer.
-
-In an app with this setting, `exact check ios` and `exact check macos` refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads). Both attributes work there with the default renderer, and on Android with either.
+`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS and Linux (`exact check ios` does not report that build refusal), and on Linux an app with live activities, a query in Rust or signed updates is refused too.
 
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
@@ -182,9 +180,8 @@ Leave the key out, or write `"platform"`, for an app that is refused because of 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
 - **On iOS and macOS:** the curve of `corner-shape="squircle"` and `"-exact-continuous"`. The corners are round.
-- **On iOS and macOS:** the hyphens that `hyphens="auto"` adds. A soft hyphen in the text works.
-- **On iOS and macOS:** the course of a `transition` of a colour or an opacity that a state such as `:hover` sets. These change at once.
 - **On Android:** the course of a `transition` of `stroke-dashoffset` in an `svg`. The dashes change at once.
+- **On iOS:** the old picture of an `image` with a `fadeDuration` while the picture of its new `src` fades in. The new one fades in over the `placeholder` or the background.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
 - **On Windows:** the course of a `transition` of `color` or `border-color` that a state such as `:hover` sets.
 - **On Linux:** an `image`'s `placeholder` stand-in.
@@ -988,11 +985,48 @@ from compiled app code such as `app.rs`. Both entries can import shared helpers.
 Read a public build setting as `import.meta.env.NAME` and list the name in `app.json` under
 `env`. Its value ships in the binary.
 Keep state in Contract. Each resource or mutation call starts with fresh module state.
-The watch entry can use local functions without host grants. Keep requests, secrets and
-the session data actor on the phone. Use `watch.sync` to send ordinary values to the watch.
+The watch entry can use local functions without host grants. Keep secrets and
+the session data actor on the phone.
 The build ships bytecode and an interpreter only when the watch calls TypeScript.
 To run these calls on a worker, set
 `"typescript": {"platforms": {"watchos": {"placement": "worker"}}}` in `app.json`.
+
+To check whether the workout server is available, add this to `watchos.ts`.
+Replace the origin in both places. The watch uses its own grants.
+
+```ts
+import { fetch } from "exact:http";
+export const grants = "net.fetch https://api.example.test";
+
+export function checkSet(): string {
+  try {
+    return "Status " + fetch("https://api.example.test/set", { method: "GET" }).status;
+  } catch {
+    return "Unavailable";
+  }
+}
+```
+
+Send the request from an action in `watch.contract`. For example, this
+screen shows the HTTP status, including an error such as 503. It shows
+“Unavailable” if the watch cannot reach the server.
+
+```text
+component Workout:
+  mutation note as shape string
+  action load:
+    send note = checkSet()
+  view:
+    column:
+      text note ?? "Ready"
+      button "Check" press=load
+```
+
+Importing `exact:http` moves the watch entry's calls to a worker so the screen
+can respond during the request. Only a non-durable mutation can send one.
+The phone does not retry a failed watch request. For completed sets, keep
+`finished` in `watch.sync.watchState` and let the phone alone save the
+workout to the server.
 
 Build from an Exact checkout on an Apple silicon Mac with Xcode and the
 [TypeScript tools](../../docs/site/pages/start.md#typescript-tools). In your app's directory, run
@@ -1124,7 +1158,7 @@ Contract accepts these standard package streams.
 - [`networkChanges`](../../modules/PACKAGES.md#send-again-after-a-reconnect) from `@exact/device` on the web and in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`exitReasons`](../../modules/PACKAGES.md#read-how-the-app-ended-before) from `@exact/device` in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`clipboardKinds`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) from `@exact/clipboard` on iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, build a standalone app without collections, and on iOS also omit Canvas drawers in `data/`.
-- [`loginItem`](../../modules/PACKAGES.md#exactlogin-item) from `@exact/login-item` in standalone macOS, [Windows](../../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area) and [Linux](../../docs/site/pages/platforms/linux.md#open-at-login) apps without collections.
+- [`loginItem`](../../modules/PACKAGES.md#exactlogin-item) from `@exact/login-item` in standalone macOS and [Windows](../../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area) apps without collections, and in [Linux](../../docs/site/pages/platforms/linux.md#open-at-login) apps.
 - [`nearbyServices`](../../modules/PACKAGES.md#exactlocal-network) from `@exact/local-network` in standalone iOS, macOS, Android and Linux apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`promptStreaming`](../../modules/PACKAGES.md#exactlanguage-model) from `@exact/language-model` in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`hingeChanges`](../../modules/PACKAGES.md#exactsensors) from `@exact/sensors` in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.

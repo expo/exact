@@ -566,7 +566,7 @@ test('the host requires the policy of a client shell whose only script is a file
   try {
     writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.exact.shell', name: 'Shell'}, name: 'Shell',
       web_live_markdown: true, web_routes: {client_shell: true}}));
-    // The button uses the route, so its press waits for the script and nothing inline records it.
+    // Focus starts the read without a button that needs an inline press recorder.
     writeFileSync(join(app, 'app.contract'), `routes nav:
   home "/"
 
@@ -582,13 +582,15 @@ component App:
     nav = select(nav, "home")
   view:
     column:
-      button "Ask" press=ask
+      input aria-label="Question" focus=ask
       text reply.text markup="markdown"
 `);
     const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', out, '--json']);
     expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
     writeFileSync(out + '.json', built.stdout);
     const record = JSON.parse(built.stdout);
+    const html = readFileSync(join(out, 'index.html'), 'utf8');
+    expect(html.match(/<script\b[^>]*>/g)).toEqual([expect.stringContaining(' src=')]);
     const policy = record.result.reader_policies['index.html'];
     expect(policy).toStartWith("script-src 'self' 'wasm-unsafe-eval';");
     expect((await staticPublication(out)('/')).found.policy).toBe(policy);

@@ -3539,7 +3539,7 @@ suite = false
 
 [[capability.limit]]
 name = "Host support for dataActor"
-reason = "dataActor is supported on hostless exact test, macOS, iOS, and the web; Android, Linux, Windows, and watchOS do not offer dataActor for any language."
+reason = "dataActor is supported on hostless exact test, macOS, iOS, and the web; Linux offers it without compiled app code beside it; Android, Windows, and watchOS do not offer it."
 
 [capability.cells.ts]
 hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_data_actor_in_app_ts_beside_app_rs_and_direct_functions"] }

@@ -437,6 +437,7 @@ fn a_symbol_is_drawn_in_its_colour_where_the_host_gives_its_drawing() {
             source: name.into(),
             fit: 0,
             tint,
+            stand_in: None,
         })));
         let page = lower(&[drawing], &[], &Pictures::default(), &vectors, scheme, 1.).unwrap();
         assert!(page.lacks.is_empty());

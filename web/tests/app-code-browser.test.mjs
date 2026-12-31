@@ -1259,6 +1259,7 @@ export function nextScore(step: number): number {
       await page.getByTestId('bump').click();
       await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'home:rs#2@2:30');
       await page.getByTestId('leave').click();
+      // Both actors answer the open reads again as soon as the session resets.
       await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'signedOut:rs#1@2:20');
       await page.getByTestId('bump').click();
       await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'signedOut:rs#2@3:50');

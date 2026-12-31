@@ -396,6 +396,7 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(scopes, "controls/SearchSegments");
         if scopes && (self.owner.search_tokens || self.owner.reloadable) {
             sources.swift(true, "scene/SearchFilters");
+            sources.swift(self.field_suggestions, "scene/TokenSuggestions");
             sources.swift(true, "search/SearchTokens");
         }
         sources.swift(detail, "search/SearchResults");
