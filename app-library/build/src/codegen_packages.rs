@@ -2,9 +2,19 @@
 //! device package declarations in `modules/registry/declarations/*.json`, emitting code ONLY for
 //! packages that the app uses (LLP 1279 step 5c, P9, P11).
 
+#[path = "codegen_packages_langs.rs"]
+mod langs;
+#[path = "codegen_packages_script.rs"]
+mod script;
+
+pub use langs::{render_packages_cpp, render_packages_zig};
+pub use script::{render_packages_blood, render_packages_laser};
+
 use crate::codegen::ContractPlans;
 use crate::rust_naming::{field_name, type_name, variant_name};
-use crate::services::{collect_c_sources, collect_rust_sources, strip_comments_and_strings_for};
+use crate::services::{
+    collect_c_sources, collect_lang_sources, collect_rust_sources, strip_comments_and_strings_for,
+};
 use crate::{detect_all, Language};
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -143,9 +153,10 @@ pub fn used_packages(app: &Path, plans: Option<&ContractPlans>) -> BTreeSet<Stri
     used
 }
 
-/// Scans compiled source files (`app.rs`, `app.c`, `app.cpp` and the files beside them) for references
-/// to `exact_packages::<mod>` or `exact_pkg_<mod>_<op>`, returning `(package_id, op_or_stream_names)`
-/// where an empty `BTreeSet` means the whole package module was referenced.
+/// Scans compiled source files (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`
+/// and the files beside them) for references to generated package bindings, returning
+/// `(package_id, op_or_stream_names)` where an empty `BTreeSet` means the whole package module
+/// was referenced.
 pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let Ok(entries) = detect_all(app) else {
@@ -153,11 +164,17 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     };
     let mut rust_code = String::new();
     let mut c_code = String::new();
+    let mut zig_code = String::new();
+    let mut laser_code = String::new();
+    let mut blood_code = String::new();
     let mut has_rust = false;
     let mut has_c = false;
+    let mut has_zig = false;
+    let mut has_laser = false;
+    let mut has_blood = false;
     for (lang, path) in entries {
         if let Ok(raw) = fs::read_to_string(&path) {
-            let nested_block = !matches!(lang, Language::C | Language::Cpp);
+            let nested_block = !matches!(lang, Language::C | Language::Cpp | Language::Zig);
             let stripped = strip_comments_and_strings_for(&raw, nested_block);
             match lang {
                 Language::Rust => {
@@ -170,6 +187,21 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
                     c_code.push('\n');
                     c_code.push_str(&stripped);
                 }
+                Language::Zig => {
+                    has_zig = true;
+                    zig_code.push('\n');
+                    zig_code.push_str(&stripped);
+                }
+                Language::Laser => {
+                    has_laser = true;
+                    laser_code.push('\n');
+                    laser_code.push_str(&stripped);
+                }
+                Language::Blood => {
+                    has_blood = true;
+                    blood_code.push('\n');
+                    blood_code.push_str(&stripped);
+                }
                 _ => {}
             }
         }
@@ -180,11 +212,30 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     if has_c {
         collect_c_sources(app, app, &mut c_code);
     }
+    if has_zig {
+        collect_lang_sources(app, app, "zig", "app.zig", false, &mut zig_code);
+    }
+    if has_laser {
+        collect_lang_sources(app, app, "lsr", "app.lsr", false, &mut laser_code);
+    }
+    if has_blood {
+        collect_lang_sources(app, app, "blood", "app.blood", true, &mut blood_code);
+    }
     if !rust_code.is_empty() {
         scan_rust_exact_packages(&rust_code, &mut out);
     }
     if !c_code.is_empty() {
         scan_c_exact_packages(&c_code, &mut out);
+        langs::scan_cpp_exact_packages(&c_code, &mut out);
+    }
+    if !zig_code.is_empty() {
+        langs::scan_zig_exact_packages(&zig_code, &mut out);
+    }
+    if !laser_code.is_empty() {
+        langs::scan_prefixed_packages(&laser_code, "pkg_", &mut out);
+    }
+    if !blood_code.is_empty() {
+        langs::scan_prefixed_packages(&blood_code, "exact_packages.", &mut out);
     }
     out
 }
@@ -1205,5 +1256,86 @@ mod tests {
             c.contains("exact_pkg_local_auth_authenticate"),
             "local_auth authenticate must be generated for C"
         );
+    }
+
+    #[test]
+    fn generates_and_scans_packages_for_cpp_zig_laser_and_blood() {
+        let empty = BTreeSet::new();
+        assert!(!render_packages_cpp(&empty)
+            .unwrap()
+            .contains("namespace exact::packages::"));
+        assert!(!render_packages_zig(&empty)
+            .unwrap()
+            .contains("pub const device"));
+        assert!(!render_packages_laser(&empty).unwrap().contains("fn pkg_"));
+        assert!(!render_packages_blood(&empty)
+            .unwrap()
+            .contains("pub fn device_"));
+
+        let only_dev: BTreeSet<String> = ["@exact/device".to_owned()].into_iter().collect();
+        let dev_cpp = render_packages_cpp(&only_dev).unwrap();
+        assert!(dev_cpp.contains("namespace exact::packages::device"));
+        assert!(dev_cpp.contains("exact_pkg_device_get_info"));
+        assert!(!dev_cpp.contains("namespace exact::packages::location"));
+
+        let dev_zig = render_packages_zig(&only_dev).unwrap();
+        assert!(dev_zig.contains("pub const device = struct"));
+        assert!(dev_zig.contains("pub fn getInfo("));
+        assert!(!dev_zig.contains("pub const location"));
+
+        let dev_lsr = render_packages_laser(&only_dev).unwrap();
+        assert!(dev_lsr.contains("record DeviceInfo:"));
+        assert!(dev_lsr.contains("fn pkg_device_get_info("));
+        assert!(!dev_lsr.contains("pkg_location_"));
+
+        let dev_bld = render_packages_blood(&only_dev).unwrap();
+        assert!(dev_bld.contains("pub struct DeviceInfo"));
+        assert!(dev_bld.contains("pub fn device_get_info("));
+        assert!(!dev_bld.contains("location_"));
+
+        // Every shipped package renders cleanly in all four languages, disambiguating
+        // `DetectedBarcode` across `@exact/barcode-scanner` and `@exact/vision`.
+        let all: BTreeSet<String> = PACKAGE_DECLARATIONS
+            .iter()
+            .map(|&(pkg, _, _)| pkg.to_owned())
+            .collect();
+        let all_cpp = render_packages_cpp(&all).unwrap();
+        let all_zig = render_packages_zig(&all).unwrap();
+        let all_lsr = render_packages_laser(&all).unwrap();
+        let all_bld = render_packages_blood(&all).unwrap();
+        assert!(all_cpp.contains("namespace exact::packages::barcode_scanner"));
+        assert!(all_zig.contains("pub const barcode_scanner = struct"));
+        assert!(all_lsr.contains("record BarcodeScanner_DetectedBarcode:"));
+        assert!(all_lsr.contains("record Vision_DetectedBarcode:"));
+        assert!(all_bld.contains("pub struct BarcodeScanner_DetectedBarcode"));
+        assert!(all_bld.contains("pub struct Vision_DetectedBarcode"));
+
+        // Verify scanner picks up C++, Zig (including import alias), Laser S, and Blood.
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(
+            tmp.path().join("app.cpp"),
+            "auto x = co_await exact::packages::device::get_info();\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("app.zig"),
+            "const pkgs = @import(\"exact_packages\");\npkgs.location.current(call, null, cb, null);\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("app.lsr"),
+            "pkg_local_auth_can_authenticate(call, 1, 0)\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("app.blood"),
+            "exact_packages.clipboard_read_text(call, 1, 0)\n",
+        )
+        .unwrap();
+        let refs = scan_compiled_package_refs(tmp.path());
+        assert!(refs["@exact/device"].contains("getInfo"));
+        assert!(refs["@exact/location"].contains("getCurrentPosition"));
+        assert!(refs["@exact/local-auth"].contains("canAuthenticate"));
+        assert!(refs["@exact/clipboard"].contains("readText"));
     }
 }

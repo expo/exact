@@ -37,6 +37,8 @@ typedef struct {
 typedef void (*exact_timer_cb)(exact_call *call, uint64_t timer_id, void *userdata);
 typedef void (*exact_life_cb)(exact_runtime *rt, int kind, uint64_t task_id, void *userdata);
 typedef void (*exact_svc_cb)(exact_call *call, const exact_svc_reply *reply, void *userdata);
+typedef void (*exact_file_watch_cb)(
+    exact_runtime *rt, uint64_t watch_id, int change_kind, exact_str path, void *userdata);
 typedef void (*exact_pkg_cb)(exact_call *call, const exact_pkg_reply *reply, void *userdata);
 typedef void (*exact_pkg_event_cb)(
     exact_call *call, int event_kind, const exact_pkg_reply *ev, void *userdata);
@@ -84,6 +86,8 @@ struct exact_svc_state_ {
     int life_state;
     exact_life_cb life_cb;
     void *life_ud;
+    exact_file_watch_cb file_watch_cb;
+    void *file_watch_ud;
     uint64_t next_timer;
     uint64_t next_pkg_sub;
     exact_svc_timer_ *timers;
@@ -131,16 +135,23 @@ static inline void exact_life_on_event(exact_runtime *rt, exact_life_cb cb, void
     svc->life_ud = userdata;
 }
 
-static inline uint64_t exact_timer_set(
-    exact_call *call, uint64_t delay_ms,
+static inline void exact_file_on_change(
+    exact_runtime *rt, exact_file_watch_cb cb, void *userdata
+) {
+    struct exact_svc_state_ *svc = exact_svc_ensure_(rt);
+    svc->file_watch_cb = cb;
+    svc->file_watch_ud = userdata;
+}
+
+static inline uint64_t exact_timer_set_rt(
+    exact_runtime *rt, uint64_t call_id, uint64_t delay_ms,
     exact_timer_cb on_fire, exact_drop_cb on_drop, void *userdata
 ) {
-    exact_runtime *rt = call->rt;
     struct exact_svc_state_ *svc = exact_svc_ensure_(rt);
     uint64_t tid = ++svc->next_timer;
     exact_svc_timer_ *t = (exact_svc_timer_ *)calloc(1, sizeof(exact_svc_timer_));
     if (!t) abort();
-    t->call_id = call->id;
+    t->call_id = call_id;
     t->timer_id = tid;
     t->on_fire = on_fire;
     t->on_drop = on_drop;
@@ -150,16 +161,23 @@ static inline uint64_t exact_timer_set(
 
     exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
     if (!item) abort();
-    item->call_id = call->id;
+    item->call_id = call_id;
     item->kind = EXACT_TIMER_SET;
     exact_val_w_list(&item->record, 5u);
     exact_val_w_f64(&item->record, (double)EXACT_TIMER_SET);
-    exact_val_w_f64(&item->record, (double)call->id);
+    exact_val_w_f64(&item->record, (double)call_id);
     exact_val_w_f64(&item->record, (double)tid);
     exact_val_w_f64(&item->record, (double)(delay_ms / 1000u));
     exact_val_w_f64(&item->record, (double)((delay_ms % 1000u) * 1000000u));
     exact_work_push_(rt, item);
     return tid;
+}
+
+static inline uint64_t exact_timer_set(
+    exact_call *call, uint64_t delay_ms,
+    exact_timer_cb on_fire, exact_drop_cb on_drop, void *userdata
+) {
+    return exact_timer_set_rt(call->rt, call->id, delay_ms, on_fire, on_drop, userdata);
 }
 
 static inline void exact_timer_clear(exact_runtime *rt, uint64_t timer_id) {
@@ -316,6 +334,115 @@ static inline void exact_bg_send(
         exact_val_w_unit(&item->record);
     }
     exact_work_push_(rt, item);
+}
+
+static inline void exact_secret_opts_write(
+    exact_buf *out, int accessible, int unlock, const char *prompt, const char *access_group
+) {
+    exact_val_w_list(out, 4u);
+    exact_val_w_f64(out, (double)accessible);
+    exact_val_w_f64(out, (double)unlock);
+    if (prompt && prompt[0]) {
+        exact_val_w_some(out);
+        exact_val_w_cstr(out, prompt);
+    } else {
+        exact_val_w_none(out);
+    }
+    if (access_group && access_group[0]) {
+        exact_val_w_some(out);
+        exact_val_w_cstr(out, access_group);
+    } else {
+        exact_val_w_none(out);
+    }
+}
+
+static inline void exact_bg_register(
+    exact_call *call, const char *task_id, const char *kind, const char *handler,
+    bool has_min_ms, double min_ms, bool requires_network, bool requires_charging,
+    exact_svc_cb on_reply, exact_drop_cb on_drop, void *userdata
+) {
+    exact_buf extra;
+    exact_buf_init(&extra);
+    exact_val_w_list(&extra, 5u);
+    exact_val_w_cstr(&extra, kind ? kind : "refresh");
+    exact_val_w_cstr(&extra, handler ? handler : "");
+    if (has_min_ms) {
+        exact_val_w_some(&extra);
+        exact_val_w_f64(&extra, min_ms);
+    } else {
+        exact_val_w_none(&extra);
+    }
+    exact_val_w_bool(&extra, requires_network);
+    exact_val_w_bool(&extra, requires_charging);
+    exact_bg_send(
+        call, EXACT_BG_REGISTER, task_id, extra.data, extra.len, on_reply, on_drop, userdata);
+    exact_buf_free(&extra);
+}
+
+static inline bool exact_svc_meta_bool(exact_bytes meta) {
+    return meta.length >= 2u && meta.data && meta.data[0] == EXACT_BOOL && meta.data[1] != 0u;
+}
+
+static inline bool exact_svc_meta_is_none(exact_bytes meta) {
+    return meta.length >= 1u && meta.data && meta.data[0] == EXACT_NONE;
+}
+
+static inline exact_str exact_svc_meta_first_str(exact_bytes meta) {
+    exact_val_r r = { meta.data, meta.length, 0u };
+    uint32_t n = 0u;
+    exact_str out = { "", 0u };
+    if (exact_val_r_list(&r, &n) && n > 0u) {
+        (void)exact_val_r_str(&r, &out);
+    }
+    return out;
+}
+
+/* Resolves a package `bytes` wire text field (`@<index>` sidecar view or base64 text) into
+ * turn-arena bytes so C, C++, Zig, Laser S, and Blood share one decoder. */
+static inline bool exact_pkg_resolve_bytes(
+    exact_runtime *rt, exact_str text, const exact_bytes *views, size_t view_count,
+    exact_bytes *out
+) {
+    if (!out) return false;
+    out->data = NULL;
+    out->length = 0u;
+    if (text.len >= 2u && text.data && text.data[0] == '@') {
+        size_t idx = 0u;
+        for (size_t i = 1u; i < text.len; i++) {
+            char c = text.data[i];
+            if (c < '0' || c > '9') return false;
+            if (idx > (SIZE_MAX - 9u) / 10u) return false;
+            idx = idx * 10u + (size_t)(c - '0');
+        }
+        if (idx >= view_count) return false;
+        *out = views[idx];
+        return true;
+    }
+    size_t cap = (text.len * 3u) / 4u + 1u;
+    uint8_t *dst = (uint8_t *)exact_arena_alloc(rt, cap);
+    size_t written = 0u;
+    uint32_t acc = 0u;
+    unsigned bits = 0u;
+    for (size_t i = 0u; i < text.len; i++) {
+        uint8_t b = (uint8_t)text.data[i];
+        if (b == '=' || b == ' ' || b == '\t' || b == '\r' || b == '\n') continue;
+        uint8_t v = 0u;
+        if (b >= 'A' && b <= 'Z') v = (uint8_t)(b - 'A');
+        else if (b >= 'a' && b <= 'z') v = (uint8_t)(b - 'a' + 26u);
+        else if (b >= '0' && b <= '9') v = (uint8_t)(b - '0' + 52u);
+        else if (b == '+' || b == '-') v = 62u;
+        else if (b == '/' || b == '_') v = 63u;
+        else return false;
+        acc = (acc << 6) | (uint32_t)v;
+        bits += 6u;
+        if (bits >= 8u) {
+            bits -= 8u;
+            dst[written++] = (uint8_t)((acc >> bits) & 0xffu);
+        }
+    }
+    out->data = dst;
+    out->length = written;
+    return true;
 }
 
 /* --- Device packages (LLP 1279 step 5c) --- */
@@ -1022,6 +1149,17 @@ static inline int exact_svc_handle_event_(
                 if (hit->on_reply) hit->on_reply(c, &rep, hit->userdata);
             } else if (hit->on_drop) hit->on_drop(hit->userdata);
             free(hit);
+            return 1;
+        }
+        return 2;
+    }
+    if (kind == EXACT_FILE_CHANGED && fields == 4u) {
+        double widf = 0.0, ckf = 0.0;
+        exact_str path = { NULL, 0u };
+        if (!exact_val_r_f64(r, &widf) || !exact_val_r_f64(r, &ckf)
+            || !exact_val_r_str(r, &path)) return -1;
+        if (rt->svc && rt->svc->file_watch_cb) {
+            rt->svc->file_watch_cb(rt, (uint64_t)widf, (int)ckf, path, rt->svc->file_watch_ud);
             return 1;
         }
         return 2;

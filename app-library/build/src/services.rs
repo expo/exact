@@ -278,6 +278,48 @@ pub(crate) fn collect_c_sources(dir: &Path, root: &Path, out: &mut String) {
     }
 }
 
+pub(crate) fn collect_lang_sources(
+    dir: &Path,
+    root: &Path,
+    ext_want: &str,
+    entry_name: &str,
+    nested_block: bool,
+    out: &mut String,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if dir != root || name == "src" {
+                if !matches!(name, "target" | ".exact" | "node_modules" | ".git") {
+                    collect_lang_sources(&path, root, ext_want, entry_name, nested_block, out);
+                }
+            }
+            continue;
+        }
+        if path.extension().and_then(|s| s.to_str()) != Some(ext_want) {
+            continue;
+        }
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if dir == root
+            && (name == entry_name
+                || name.starts_with("exact_types.")
+                || name.starts_with("exact_entry.")
+                || name.starts_with("exact_packages."))
+        {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(&path) {
+            out.push('\n');
+            out.push_str(&strip_comments_and_strings_for(&text, nested_block));
+        }
+    }
+}
+
 fn compiled_code_text(app: &Path) -> Option<String> {
     let entries = detect_all(app).ok()?;
     if entries.is_empty() {
@@ -286,16 +328,22 @@ fn compiled_code_text(app: &Path) -> Option<String> {
     let mut code = String::new();
     let mut has_rust = false;
     let mut has_c = false;
+    let mut has_zig = false;
+    let mut has_laser = false;
+    let mut has_blood = false;
     for (lang, entry) in entries {
-        let nested_block = !matches!(lang, Language::C | Language::Cpp);
+        let nested_block = !matches!(lang, Language::C | Language::Cpp | Language::Zig);
         if let Ok(raw) = fs::read_to_string(&entry) {
             code.push('\n');
             code.push_str(&strip_comments_and_strings_for(&raw, nested_block));
         }
-        if lang == Language::Rust {
-            has_rust = true;
-        } else if matches!(lang, Language::C | Language::Cpp) {
-            has_c = true;
+        match lang {
+            Language::Rust => has_rust = true,
+            Language::C | Language::Cpp => has_c = true,
+            Language::Zig => has_zig = true,
+            Language::Laser => has_laser = true,
+            Language::Blood => has_blood = true,
+            _ => {}
         }
     }
     if has_rust {
@@ -303,6 +351,15 @@ fn compiled_code_text(app: &Path) -> Option<String> {
     }
     if has_c {
         collect_c_sources(app, app, &mut code);
+    }
+    if has_zig {
+        collect_lang_sources(app, app, "zig", "app.zig", false, &mut code);
+    }
+    if has_laser {
+        collect_lang_sources(app, app, "lsr", "app.lsr", false, &mut code);
+    }
+    if has_blood {
+        collect_lang_sources(app, app, "blood", "app.blood", true, &mut code);
     }
     Some(code)
 }
@@ -342,8 +399,28 @@ fn uses_http_code(code: &str) -> bool {
             "exact_http_send(",
             "exact_http_send_with_drop(",
             "exact_http_spawn(",
-            "exact_transfer_forget(",
+            "exact_http_open(",
+            "exact_http_read(",
+            "exact_http_body_chunk(",
+            "exact_http_cancel(",
+            "exact_transfer_",
             "exact::http::",
+            "exact::transfers::",
+            "exact.http.",
+            "exact.transfers.",
+            "http_get(",
+            "http_post(",
+            "http_put(",
+            "http_patch(",
+            "http_del(",
+            "http_request(",
+            "http_open(",
+            "transfer_start_",
+            "transfer_status(",
+            "transfer_list(",
+            "transfer_cancel(",
+            "transfer_forget(",
+            "transfer_on_event(",
             "EXACT_SEND",
             "EXACT_HTTP_OPEN",
             "EXACT_TRANSFER",
@@ -365,6 +442,13 @@ fn uses_sockets_code(code: &str) -> bool {
         &[
             "exact_app::socket",
             "socket::connect(",
+            "exact::socket::",
+            "exact.ws.",
+            "exact_ws_",
+            "ws_connect(",
+            "ws_send(",
+            "ws_read(",
+            "ws_close(",
             "EXACT_WS_CONNECT",
             "EXACT_WS_SEND",
             "EXACT_WS_READ",
@@ -392,7 +476,15 @@ fn uses_background_transfer_code(code: &str) -> bool {
             "cancel_background_transfer(",
             "forget_background_transfer(",
             "transfer_events(",
-            "exact_transfer_forget(",
+            "exact::transfers::",
+            "exact.transfers.",
+            "exact_transfer_",
+            "transfer_start_",
+            "transfer_status(",
+            "transfer_list(",
+            "transfer_cancel(",
+            "transfer_forget(",
+            "transfer_on_event(",
             "EXACT_TRANSFER",
             "EXACT_TRANSFER_START_DOWNLOAD",
             "EXACT_TRANSFER_START_UPLOAD",
@@ -411,6 +503,12 @@ fn uses_tcp_udp_code(code: &str) -> bool {
             "TcpListener::",
             "TcpStream::",
             "UdpSocket::",
+            "std.posix.socket",
+            "std.net.",
+            "exact_tcp_",
+            "exact_udp_",
+            "tcp_echo(",
+            "udp_echo(",
             "AF_INET",
             "AF_INET6",
             "SOCK_STREAM",
@@ -445,6 +543,16 @@ fn uses_timers_code(code: &str) -> bool {
             "exact_app::Instant",
             "exact_app::random_bytes",
             "exact_app::random_array",
+            "exact::sleep",
+            "exact::clock",
+            "exact::now_ms",
+            "exact::mono_ns",
+            "exact::random_bytes",
+            "exact.timers.",
+            "exact.clock(",
+            "timer_set(",
+            "timer_clear(",
+            "clock_now(",
             "sleep(",
             "sleepMs(",
             "interval(",
@@ -471,8 +579,14 @@ fn uses_life_code(code: &str) -> bool {
         code,
         &[
             "exact_app::life",
+            "exact::life::",
+            "exact.life.",
             "life::",
             "life()",
+            "life_state(",
+            "life_on_event(",
+            "life_begin_task(",
+            "life_end_task(",
             "lifeState(",
             "nextLifeEvent(",
             "beginBackgroundTask(",
@@ -492,7 +606,13 @@ fn uses_secrets_code(code: &str) -> bool {
         code,
         &[
             "exact_app::secrets",
+            "exact::secrets::",
+            "exact.secrets.",
             "secrets::",
+            "secret_read(",
+            "secret_write(",
+            "secret_delete(",
+            "secret_key_",
             "Secrets.",
             "EXACT_SECRET",
             "EXACT_SECRET_",
@@ -510,7 +630,16 @@ fn uses_files_code(code: &str) -> bool {
         code,
         &[
             "exact_app::files",
+            "exact::files::",
+            "exact.files.",
             "files::",
+            "file_private_",
+            "file_dirs(",
+            "file_asset(",
+            "file_pick(",
+            "file_open_picked(",
+            "file_close_picked(",
+            "file_watch_",
             "exact_app::blocking",
             "blocking(",
             "Files.",
@@ -531,7 +660,13 @@ fn uses_background_api(code: &str) -> bool {
         code,
         &[
             "exact_app::background",
+            "exact::background::",
+            "exact.background.",
             "background::",
+            "bg_availability(",
+            "bg_register(",
+            "bg_request(",
+            "bg_unregister(",
             "Background.",
             "EXACT_BG",
             "EXACT_BG_",
@@ -549,9 +684,17 @@ fn uses_packages_code(code: &str) -> bool {
         code,
         &[
             "exact_packages::",
+            "exact::packages::",
+            "exact_packages.",
+            "exact.packages.",
             "exact_app::packages",
             "packages::call(",
             "packages::subscribe(",
+            "package_call(",
+            "package_call_empty(",
+            "package_call_raw(",
+            "package_subscribe(",
+            "package_subscribe_raw(",
             "exact_pkg_",
             "exact_package_call(",
             "exact_package_subscribe(",
@@ -566,7 +709,10 @@ fn uses_platform_code(code: &str) -> bool {
         code,
         &[
             "exact_app::platform",
+            "exact::platform::",
+            "exact.platform.",
             "platform::main_thread(",
+            "platform_main_thread(",
             "exact_platform_main_thread(",
             "EXACT_PLATFORM_MAIN",
             "Platform.mainThread",
@@ -582,6 +728,12 @@ fn uses_streams_code(code: &str) -> bool {
             "Stream<",
             "EveryStream<",
             "exact_app::stream",
+            "exact::Stream<",
+            "exact::EveryStream<",
+            "exact.stream.",
+            "stream_open(",
+            "stream_emit",
+            "stream_end(",
             "exact_stream_open(",
             "exact_stream_emit",
             "EXACT_STREAM_OPEN",
@@ -599,6 +751,8 @@ fn uses_refresh_code(code: &str) -> bool {
             "exact_app::refresh_many",
             "exact_app::refresher",
             "exact_app::Refresher",
+            "exact::refresh",
+            "exact.refresh",
             "refresh(",
             "refresh_all(",
             "refresh_many(",
@@ -617,11 +771,18 @@ fn schedules_background_tasks(code: &str) -> bool {
         &[
             "background::register(",
             "background::request(",
+            "exact::background::register(",
+            "exact::background::request(",
+            "exact.background.register(",
+            "exact.background.request(",
+            "bg_register(",
+            "bg_request(",
             "Background.register(",
             "Background.request(",
             "EXACT_BG_REGISTER",
             "EXACT_BG_REQUEST",
             "exact_bg_send(",
+            "exact_bg_register(",
             "BG_REGISTER",
             "BG_REQUEST",
         ],
@@ -699,13 +860,15 @@ pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
     };
     let background =
         uses_background_api(&code) || exports_manifest_background_handler(app, manifest);
+    let packages = uses_packages_code(&code)
+        || !crate::codegen_packages::scan_compiled_package_refs(app).is_empty();
     ServicesNeed {
         timers: uses_timers_code(&code),
         life: uses_life_code(&code),
         secrets: uses_secrets_code(&code),
         files: uses_files_code(&code),
         background,
-        packages: uses_packages_code(&code),
+        packages,
         platform: uses_platform_code(&code),
         streams: uses_streams_code(&code),
         refresh: uses_refresh_code(&code),

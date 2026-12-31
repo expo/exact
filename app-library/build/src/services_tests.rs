@@ -288,3 +288,85 @@ fn services_need_detects_transfers_ignores_non_src_dirs_and_handles_c_comments()
             .contains("http::get")
     );
 }
+
+#[test]
+fn services_need_detects_cpp_zig_laser_and_blood_including_sibling_files() {
+    let empty = serde_json::json!({});
+
+    // C++20: detects timers, secrets, transfers, sockets, packages without false positives.
+    let cpp = tempfile::tempdir().unwrap();
+    fs::write(
+        cpp.path().join("app.cpp"),
+        "// exact::secrets::read(\"x\")\nexact::Task<void> go() { co_await exact::sleep(1); auto s = co_await exact::socket::connect(\"wss://a.test\"); auto d = co_await exact::packages::device::get_info(); }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(cpp.path(), &empty),
+        ServicesNeed {
+            timers: true,
+            sockets: true,
+            packages: true,
+            ..Default::default()
+        }
+    );
+
+    // Zig: detects sibling .zig file, secrets, files, background transfers.
+    let zig = tempfile::tempdir().unwrap();
+    fs::write(zig.path().join("app.zig"), "pub const App = struct {};\n").unwrap();
+    fs::write(
+        zig.path().join("helper.zig"),
+        "// exact.timers.sleep\nfn f() void { exact.secrets.read(call, \"k\", null, cb, null); exact.transfers.list(call, null, cb, null); }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(zig.path(), &empty),
+        ServicesNeed {
+            secrets: true,
+            transfers: true,
+            ..Default::default()
+        }
+    );
+    let err_net = check_service_grants(zig.path(), &empty, Some(Host::Ios)).unwrap_err();
+    assert!(err_net.contains("net.fetch"), "{err_net}");
+    let with_net = serde_json::json!({ "grants": ["net.fetch https://a.test"] });
+    let err_sec = check_service_grants(zig.path(), &with_net, Some(Host::Ios)).unwrap_err();
+    assert!(err_sec.contains("secret.keep"), "{err_sec}");
+
+    // Laser S: detects files, background, ws, and packages in sibling .lsr files.
+    let lsr = tempfile::tempdir().unwrap();
+    fs::write(lsr.path().join("app.lsr"), "use exact_app\n").unwrap();
+    fs::write(
+        lsr.path().join("worker.lsr"),
+        "fn go(call: u64):\n\tfile_private_read(call, \"a\", 1, 0)\n\tbg_register(call, \"sync\", 0, \"tick\", 0, false, false, 1, 0)\n\tws_connect(call, \"wss://a.test\", 1, 0)\n\tpkg_device_get_info(call, 1, 0)\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(lsr.path(), &empty),
+        ServicesNeed {
+            files: true,
+            background: true,
+            sockets: true,
+            packages: true,
+            ..Default::default()
+        }
+    );
+
+    // Blood: detects timers, life, http, and packages.
+    let bld = tempfile::tempdir().unwrap();
+    fs::write(
+        bld.path().join("app.blood"),
+        "fn go(call: exact.Call) { exact.timer_set(call, 1, 1, 0); exact.life_state(call); exact.http_open(call, \"GET\", \"https://a.test\", 1, 0); exact_packages.device_get_info(call, 1, 0); }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(bld.path(), &empty),
+        ServicesNeed {
+            timers: true,
+            life: true,
+            packages: true,
+            ..Default::default()
+        }
+    );
+    let err = check_service_grants(bld.path(), &empty, Some(Host::Ios)).unwrap_err();
+    assert!(err.contains("net.fetch"), "{err}");
+}

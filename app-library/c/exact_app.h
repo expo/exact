@@ -419,6 +419,7 @@ typedef struct {
 } exact_hooks_;
 
 struct exact_svc_state_;
+struct exact_net_state_;
 
 struct exact_runtime {
     exact_shared_ *shared;
@@ -432,6 +433,7 @@ struct exact_runtime {
     exact_call *calls;
     exact_pending_req_ *reqs;
     struct exact_svc_state_ *svc;
+    struct exact_net_state_ *net;
     exact_work_item_ *work_head;
     exact_work_item_ *work_tail;
     exact_arena_node_ *arena;
@@ -807,7 +809,16 @@ static inline void exact_work_free_(exact_work_item_ *d) {
     free(d);
 }
 
+static inline bool exact_f64_to_u64_(double v, uint64_t *out) {
+    if (!exact_is_finite_(v) || v < 0.0 || v >= 9007199254740992.0) return false;
+    uint64_t u = (uint64_t)v;
+    if ((double)u != v) return false;
+    *out = u;
+    return true;
+}
+
 #include "exact_services.h"
+#include "exact_net.h"
 
 static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
     for (exact_work_item_ **p = &rt->work_head; *p; ) {
@@ -833,16 +844,9 @@ static inline void exact_rt_drop_call_(exact_runtime *rt, uint64_t call_id) {
         }
     }
     exact_svc_drop_call_(rt, call_id);
+    exact_net_drop_call_(rt, call_id);
     exact_call *c = exact_call_find_(rt, call_id);
     if (c) exact_call_unlink_(rt, c, true);
-}
-
-static inline bool exact_f64_to_u64_(double v, uint64_t *out) {
-    if (!exact_is_finite_(v) || v < 0.0 || v >= 9007199254740992.0) return false;
-    uint64_t u = (uint64_t)v;
-    if ((double)u != v) return false;
-    *out = u;
-    return true;
 }
 
 static inline int32_t exact_turn_bad_(exact_runtime *rt) {
@@ -1036,6 +1040,9 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
         } else {
             size_t ev_start = r.pos;
             int handled = exact_svc_handle_event_(rt, events, kind, fields, &r);
+            if (handled == 0) {
+                handled = exact_net_handle_event_(rt, events, kind, fields, &r);
+            }
             if (handled < 0) return exact_turn_bad_(rt);
             if (handled == 0) {
                 for (uint32_t f = 1u; f < fields; f++) {
@@ -1085,6 +1092,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
             + (item->kind == 0u && item->has_body ? 10u : 0u);
         size_t extra_body = item->has_body ? item->body_len : 0u;
         exact_svc_item_extra_(item, &extra_rec, &extra_body);
+        exact_net_item_extra_(item, &extra_rec, &extra_body);
         size_t projected = rt->out_records.len + extra_rec + body_bytes + extra_body
             + keep_byte_reserve + 64u;
         if (emitted >= work_room || projected > max_bytes) {
@@ -1110,7 +1118,9 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                         }
                         free(hit);
                     }
-                } else if (!exact_svc_refuse_wasm_(rt, item) && item->call_id != EXACT_SESSION) {
+                } else if (!exact_svc_refuse_wasm_(rt, item)
+                    && !exact_net_refuse_wasm_(rt, item)
+                    && item->call_id != EXACT_SESSION) {
                     exact_val_w_list(&rt->out_records, 4u);
                     exact_val_w_f64(&rt->out_records, (double)EXACT_FAIL);
                     exact_val_w_f64(&rt->out_records, (double)item->call_id);
@@ -1158,6 +1168,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
             item->held_table = NULL;
         } else {
             exact_svc_emit_work_item_(rt, item, &view_cap, &body_bytes);
+            exact_net_emit_work_item_(rt, item, &view_cap, &body_bytes);
         }
         emitted++;
         exact_work_free_(item);
@@ -1269,6 +1280,7 @@ static inline void exact_rt_close_(void *raw) {
         free(p);
     }
     exact_svc_close_(rt);
+    exact_net_close_(rt);
     while (rt->calls) exact_call_unlink_(rt, rt->calls, true);
     while (rt->work_head) {
         exact_work_item_ *w = rt->work_head;
@@ -1404,7 +1416,5 @@ static inline void exact_rt_close_(void *raw) {
 
 #define EXACT_EMIT_LIBRARY_C_(OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
     EXACT_EMIT_LIBRARY_NAMED_(exact_library_c, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS)
-
-#include "exact_net.h"
 
 #endif

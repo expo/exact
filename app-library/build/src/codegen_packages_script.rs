@@ -1,0 +1,686 @@
+//! Typed Laser S (`exact_packages.lsr`) and Blood (`exact_packages.blood`) package bindings
+//! generated from `modules/registry/declarations/*.json`, emitting code ONLY for used packages
+//! (P9, P15).
+
+use super::langs::{enum_variant_ident, parse_used};
+use super::{c_snake, rust_mod_name, ParsedPackage, WireType};
+use crate::rust_naming::{field_name, type_name};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+// ============================================================================
+// Laser S: exact_packages.lsr
+// ============================================================================
+
+fn lsr_pkg_ident(name: &str) -> String {
+    const KEYWORDS: &[&str] = &[
+        "and", "as", "assert", "break", "const", "continue", "each", "edit", "else", "extern",
+        "false", "fast", "fn", "for", "gives", "if", "in", "inline", "keep", "law", "let", "match",
+        "needs", "not", "note", "open", "or", "pass", "pub", "read", "record", "return", "shared",
+        "ships", "sum", "true", "try", "unset", "use", "var", "wait", "while", "with", "u8", "u16",
+        "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "bool", "str", "copy", "take",
+        "bits", "of_bits", "whole", "floor", "ceil", "trunc", "abs", "min", "max",
+    ];
+    let mut s = String::new();
+    for (i, ch) in name.chars().enumerate() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            if i == 0 && ch.is_ascii_digit() {
+                s.push('_');
+            }
+            s.push(ch);
+        } else {
+            s.push('_');
+        }
+    }
+    if s.is_empty() || KEYWORDS.contains(&s.as_str()) {
+        format!("f_{s}")
+    } else {
+        s
+    }
+}
+
+fn lsr_pkg_ty(
+    ty: &WireType,
+    pkg_prefix: &str,
+    dup_shapes: &BTreeSet<String>,
+    pkg: &ParsedPackage,
+) -> String {
+    match ty {
+        WireType::Unit => "u8".into(),
+        WireType::Bool => "bool".into(),
+        WireType::Number => "f64".into(),
+        WireType::String | WireType::Bytes => "u8[+]".into(),
+        WireType::Named(name) => {
+            if pkg.enums.contains_key(name) {
+                "u8[+]".into()
+            } else if dup_shapes.contains(name) {
+                format!("{pkg_prefix}_{}", type_name(name))
+            } else {
+                type_name(name)
+            }
+        }
+        WireType::Option(inner) => format!(
+            "PkgOpt_{}",
+            lsr_pkg_suffix(inner, pkg_prefix, dup_shapes, pkg)
+        ),
+        WireType::List(inner) => format!("{}[+]", lsr_pkg_ty(inner, pkg_prefix, dup_shapes, pkg)),
+    }
+}
+
+fn lsr_pkg_suffix(
+    ty: &WireType,
+    pkg_prefix: &str,
+    dup_shapes: &BTreeSet<String>,
+    pkg: &ParsedPackage,
+) -> String {
+    match ty {
+        WireType::Unit => "Unit".into(),
+        WireType::Bool => "Bool".into(),
+        WireType::Number => "Num".into(),
+        WireType::String | WireType::Bytes => "Str".into(),
+        WireType::Named(name) => {
+            if pkg.enums.contains_key(name) {
+                "Str".into()
+            } else if dup_shapes.contains(name) {
+                format!("{pkg_prefix}_{}", type_name(name))
+            } else {
+                type_name(name)
+            }
+        }
+        WireType::Option(inner) => {
+            format!("Opt_{}", lsr_pkg_suffix(inner, pkg_prefix, dup_shapes, pkg))
+        }
+        WireType::List(inner) => format!(
+            "List_{}",
+            lsr_pkg_suffix(inner, pkg_prefix, dup_shapes, pkg)
+        ),
+    }
+}
+
+fn collect_lsr_pkg_opts(
+    ty: &WireType,
+    pkg_prefix: &str,
+    dup_shapes: &BTreeSet<String>,
+    pkg: &ParsedPackage,
+    opts: &mut BTreeMap<String, String>,
+) {
+    match ty {
+        WireType::Option(inner) => {
+            collect_lsr_pkg_opts(inner, pkg_prefix, dup_shapes, pkg, opts);
+            let name = format!(
+                "PkgOpt_{}",
+                lsr_pkg_suffix(inner, pkg_prefix, dup_shapes, pkg)
+            );
+            let val_ty = lsr_pkg_ty(inner, pkg_prefix, dup_shapes, pkg);
+            opts.entry(name).or_insert(val_ty);
+        }
+        WireType::List(inner) => collect_lsr_pkg_opts(inner, pkg_prefix, dup_shapes, pkg, opts),
+        _ => {}
+    }
+}
+
+fn emit_lsr_read(
+    out: &mut String,
+    ty: &WireType,
+    var: &str,
+    pkg_prefix: &str,
+    dup_shapes: &BTreeSet<String>,
+    pkg: &ParsedPackage,
+    tabs: &str,
+    depth: usize,
+) {
+    match ty {
+        WireType::Unit => {
+            let _ = writeln!(out, "{tabs}try pv_r_unit(data, edit p)");
+            let _ = writeln!(out, "{tabs}let {var}: u8 = 0");
+        }
+        WireType::Bool => {
+            let _ = writeln!(out, "{tabs}let {var} = try pv_r_bool(data, edit p)");
+        }
+        WireType::Number => {
+            let _ = writeln!(out, "{tabs}let {var} = try pv_r_f64(data, edit p)");
+        }
+        WireType::String => {
+            let _ = writeln!(out, "{tabs}var {var} = try pv_r_str(data, edit p)");
+        }
+        WireType::Bytes => {
+            let _ = writeln!(out, "{tabs}let {var}_s = try pv_r_str(data, edit p)");
+            let _ = writeln!(out, "{tabs}var {var} = pkg_resolve_bytes(rep, {var}_s)");
+        }
+        WireType::Named(name) => {
+            if pkg.enums.contains_key(name) {
+                let _ = writeln!(out, "{tabs}var {var} = try pv_r_str(data, edit p)");
+            } else {
+                let sname = if dup_shapes.contains(name) {
+                    format!("{pkg_prefix}_{}", type_name(name))
+                } else {
+                    type_name(name)
+                };
+                let _ = writeln!(
+                    out,
+                    "{tabs}var {var} = try {sname}_decode_pv(data, edit p, rep)"
+                );
+            }
+        }
+        WireType::Option(inner) => {
+            let oname = format!(
+                "PkgOpt_{}",
+                lsr_pkg_suffix(inner, pkg_prefix, dup_shapes, pkg)
+            );
+            let _ = writeln!(out, "{tabs}var {var}: {oname} = {oname}.None");
+            let _ = writeln!(out, "{tabs}if try pv_r_opt(data, edit p):");
+            let iv = format!("iv_{depth}");
+            emit_lsr_read(
+                out,
+                inner,
+                &iv,
+                pkg_prefix,
+                dup_shapes,
+                pkg,
+                &format!("{tabs}\t"),
+                depth + 1,
+            );
+            let move_expr = if lsr_is_copy(inner, pkg) {
+                iv
+            } else {
+                format!("take(edit {iv})")
+            };
+            let _ = writeln!(out, "{tabs}\t{var} = {oname}.Some(v: {move_expr})");
+        }
+        WireType::List(inner) => {
+            let it = lsr_pkg_ty(inner, pkg_prefix, dup_shapes, pkg);
+            let nvar = format!("n_{depth}");
+            let idx = format!("i_{depth}");
+            let iv = format!("el_{depth}");
+            let _ = writeln!(out, "{tabs}var {var}: {it}[+]");
+            let _ = writeln!(out, "{tabs}let {nvar} = try pv_r_list(data, edit p)");
+            let _ = writeln!(out, "{tabs}for {idx} in 0..<{nvar}:");
+            emit_lsr_read(
+                out,
+                inner,
+                &iv,
+                pkg_prefix,
+                dup_shapes,
+                pkg,
+                &format!("{tabs}\t"),
+                depth + 1,
+            );
+            let move_expr = if lsr_is_copy(inner, pkg) {
+                iv
+            } else {
+                format!("take(edit {iv})")
+            };
+            let _ = writeln!(out, "{tabs}\t{var}.add({move_expr})");
+        }
+    }
+}
+
+fn lsr_is_copy(ty: &WireType, pkg: &ParsedPackage) -> bool {
+    matches!(ty, WireType::Unit | WireType::Bool | WireType::Number)
+        || matches!(ty, WireType::Named(n) if !pkg.enums.contains_key(n) && pkg.shapes.get(n).is_some_and(|fs| fs.iter().all(|f| lsr_is_copy(&f.ty, pkg))))
+}
+
+/// Renders `exact_packages.lsr` for Laser S app code, emitting ONLY used packages (P9).
+pub fn render_packages_laser(used: &BTreeSet<String>) -> Result<String, String> {
+    let mut out = String::from(
+        "// @generated from modules/registry/declarations; do not edit.\n\
+         use exact_app\n\n",
+    );
+    let pkgs = parse_used(used)?;
+    if pkgs.is_empty() {
+        return Ok(out);
+    }
+    let mut shape_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for pkg in &pkgs {
+        for name in pkg.shapes.keys() {
+            *shape_counts.entry(name.clone()).or_default() += 1;
+        }
+    }
+    let dup_shapes: BTreeSet<String> = shape_counts
+        .into_iter()
+        .filter_map(|(k, c)| (c > 1).then_some(k))
+        .collect();
+
+    // Emit records in topo order per package (and collect needed PkgOpt_* sums).
+    let mut opts = BTreeMap::new();
+    for pkg in &pkgs {
+        let pfx = enum_variant_ident(&pkg.slug);
+        for fields in pkg.shapes.values() {
+            for f in fields {
+                collect_lsr_pkg_opts(&f.ty, &pfx, &dup_shapes, pkg, &mut opts);
+            }
+        }
+    }
+    for (oname, val_ty) in &opts {
+        let _ = writeln!(out, "sum {oname}:\n\tNone\n\tSome(v: {val_ty})\n");
+    }
+
+    for pkg in &pkgs {
+        let prefix = rust_mod_name(&pkg.slug);
+        let pfx = enum_variant_ident(&pkg.slug);
+        for (sname, fields) in &pkg.shapes {
+            let rname = if dup_shapes.contains(sname) {
+                format!("{pfx}_{}", type_name(sname))
+            } else {
+                type_name(sname)
+            };
+            let _ = writeln!(out, "record {rname}:");
+            if fields.is_empty() {
+                out.push_str("\t_: u8\n\n");
+            } else {
+                for f in fields {
+                    let fid = lsr_pkg_ident(&field_name(&f.wire_name));
+                    let fty = lsr_pkg_ty(&f.ty, &pfx, &dup_shapes, pkg);
+                    let _ = writeln!(out, "\t{fid}: {fty}");
+                }
+                out.push('\n');
+            }
+        }
+        for (sname, fields) in &pkg.shapes {
+            let rname = if dup_shapes.contains(sname) {
+                format!("{pfx}_{}", type_name(sname))
+            } else {
+                type_name(sname)
+            };
+            let _ = writeln!(
+                out,
+                "fn {rname}_decode_pv(data: u8[], edit p: PvPos, rep: PkgReply) -> {rname} or ExactErr:\n\
+                 \tlet n = try pv_r_rec(data, edit p)\n\
+                 \tif n != {}: return ExactErr.Value",
+                fields.len()
+            );
+            let mut field_inits = Vec::new();
+            for (idx, f) in fields.iter().enumerate() {
+                let fid = lsr_pkg_ident(&field_name(&f.wire_name));
+                let var = format!("f_{idx}");
+                emit_lsr_read(&mut out, &f.ty, &var, &pfx, &dup_shapes, pkg, "\t", idx * 4);
+                let val_expr = if lsr_is_copy(&f.ty, pkg) {
+                    var
+                } else {
+                    format!("take(edit {var})")
+                };
+                field_inits.push(format!("{fid}: {val_expr}"));
+            }
+            if field_inits.is_empty() {
+                let _ = writeln!(out, "\treturn {rname}(_: 0)\n");
+            } else {
+                let _ = writeln!(out, "\treturn {rname}({})\n", field_inits.join(", "));
+            }
+            let _ = writeln!(
+                out,
+                "fn {rname}_decode(rep: PkgReply) -> {rname} or ExactErr:\n\
+                 \tlet data = pkg_reply_value(rep)\n\
+                 \tvar p = PvPos(at: 0)\n\
+                 \treturn try {rname}_decode_pv(data, edit p, rep)\n"
+            );
+        }
+
+        for op in &pkg.operations {
+            let cname = c_snake(&op.wire_name);
+            if op.options.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "fn pkg_{prefix}_{cname}(call: u64, tag: u64, ctx: u64):\n\
+                     \tpackage_call_empty(call, {:?}, {:?}, tag, ctx)\n",
+                    pkg.package_id, op.wire_name
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "fn pkg_{prefix}_{cname}(call: u64, args_pv: u8[], tag: u64, ctx: u64):\n\
+                     \tpackage_call_raw(call, {:?}, {:?}, args_pv, tag, ctx)\n",
+                    pkg.package_id, op.wire_name
+                );
+            }
+        }
+        if pkg.package_id == "@exact/location" {
+            out.push_str(
+                "fn pkg_location_current(call: u64, tag: u64, ctx: u64):\n\
+                 \tpkg_location_get_current_position(call, tag, ctx)\n\n",
+            );
+        }
+        for st in &pkg.streams {
+            let cname = c_snake(&st.wire_name);
+            let _ = writeln!(
+                out,
+                "fn pkg_{prefix}_{cname}(call: u64, args_pv: u8[], tag: u64, ctx: u64) -> u64:\n\
+                 \treturn package_subscribe_raw(call, {:?}, {:?}, args_pv, tag, ctx)\n",
+                pkg.package_id, st.wire_name
+            );
+        }
+    }
+    Ok(out)
+}
+
+// ============================================================================
+// Blood 0.0.28: exact_packages.blood
+// ============================================================================
+
+fn bld_pkg_ident(name: &str) -> String {
+    const KEYWORDS: &[&str] = &[
+        "as",
+        "assert",
+        "break",
+        "catch",
+        "const",
+        "continue",
+        "defer",
+        "else",
+        "enum",
+        "errdefer",
+        "extern",
+        "fail",
+        "fails",
+        "false",
+        "fn",
+        "for",
+        "from",
+        "if",
+        "impl",
+        "in",
+        "is",
+        "let",
+        "linear",
+        "loop",
+        "match",
+        "move",
+        "mut",
+        "namespace",
+        "needs",
+        "priv",
+        "provide",
+        "pub",
+        "requires",
+        "return",
+        "service",
+        "shareable",
+        "struct",
+        "test",
+        "trait",
+        "true",
+        "try",
+        "type",
+        "use",
+        "view",
+        "where",
+        "while",
+        "bool",
+        "f32",
+        "f64",
+        "i8",
+        "i16",
+        "i32",
+        "i64",
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "str",
+        "Vec",
+        "Option",
+        "Result",
+    ];
+    let mut s = String::new();
+    for (i, ch) in name.chars().enumerate() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            if i == 0 && ch.is_ascii_digit() {
+                s.push('_');
+            }
+            s.push(ch);
+        } else {
+            s.push('_');
+        }
+    }
+    if s.is_empty() || KEYWORDS.contains(&s.as_str()) {
+        format!("f_{s}")
+    } else {
+        s
+    }
+}
+
+fn bld_pkg_ty(
+    ty: &WireType,
+    pfx: &str,
+    dup_shapes: &BTreeSet<String>,
+    pkg: &ParsedPackage,
+) -> String {
+    match ty {
+        WireType::Unit => "()".into(),
+        WireType::Bool => "bool".into(),
+        WireType::Number => "f64".into(),
+        WireType::String => "str".into(),
+        WireType::Bytes => "std.bytes.Bytes".into(),
+        WireType::Named(name) => {
+            if pkg.enums.contains_key(name) {
+                "str".into()
+            } else if dup_shapes.contains(name) {
+                format!("{pfx}_{}", type_name(name))
+            } else {
+                type_name(name)
+            }
+        }
+        WireType::Option(inner) => format!("Option<{}>", bld_pkg_ty(inner, pfx, dup_shapes, pkg)),
+        WireType::List(inner) => format!("Vec<{}>", bld_pkg_ty(inner, pfx, dup_shapes, pkg)),
+    }
+}
+
+fn emit_bld_read(
+    out: &mut String,
+    ty: &WireType,
+    var: &str,
+    pfx: &str,
+    dup_shapes: &BTreeSet<String>,
+    pkg: &ParsedPackage,
+    indent: &str,
+    depth: usize,
+) {
+    match ty {
+        WireType::Unit => {
+            let _ = writeln!(out, "{indent}exact.pv_r_unit(data, mut p)?");
+            let _ = writeln!(out, "{indent}let {var} = ()");
+        }
+        WireType::Bool => {
+            let _ = writeln!(out, "{indent}let {var} = exact.pv_r_bool(data, mut p)?");
+        }
+        WireType::Number => {
+            let _ = writeln!(out, "{indent}let {var} = exact.pv_r_f64(data, mut p)?");
+        }
+        WireType::String => {
+            let _ = writeln!(out, "{indent}let {var} = exact.pv_r_str(data, mut p)?");
+        }
+        WireType::Bytes => {
+            let _ = writeln!(out, "{indent}let {var}_s = exact.pv_r_str(data, mut p)?");
+            let _ = writeln!(
+                out,
+                "{indent}let {var} = exact.pkg_resolve_bytes(rep, {var}_s)"
+            );
+        }
+        WireType::Named(name) => {
+            if pkg.enums.contains_key(name) {
+                let _ = writeln!(out, "{indent}let {var} = exact.pv_r_str(data, mut p)?");
+            } else {
+                let sname = if dup_shapes.contains(name) {
+                    format!("{pfx}_{}", type_name(name))
+                } else {
+                    type_name(name)
+                };
+                let _ = writeln!(
+                    out,
+                    "{indent}let {var} = {sname}_decode_pv(data, mut p, rep)?"
+                );
+            }
+        }
+        WireType::Option(inner) => {
+            let bty = bld_pkg_ty(inner, pfx, dup_shapes, pkg);
+            let iv = format!("iv_{depth}");
+            let _ = writeln!(
+                out,
+                "{indent}let {var}: Option<{bty}> = if exact.pv_r_opt(data, mut p)? {{"
+            );
+            emit_bld_read(
+                out,
+                inner,
+                &iv,
+                pfx,
+                dup_shapes,
+                pkg,
+                &format!("{indent}    "),
+                depth + 1,
+            );
+            let _ = writeln!(
+                out,
+                "{indent}    .Some({iv})\n{indent}}} else {{\n{indent}    .None\n{indent}}}"
+            );
+        }
+        WireType::List(inner) => {
+            let bty = bld_pkg_ty(inner, pfx, dup_shapes, pkg);
+            let nvar = format!("n_{depth}");
+            let idx = format!("i_{depth}");
+            let iv = format!("el_{depth}");
+            let _ = writeln!(out, "{indent}let {var}: Vec<{bty}> = []");
+            let _ = writeln!(out, "{indent}let {nvar} = exact.pv_r_list(data, mut p)?");
+            let _ = writeln!(out, "{indent}let {idx}: u32 = 0");
+            let _ = writeln!(out, "{indent}while {idx} < {nvar} {{");
+            emit_bld_read(
+                out,
+                inner,
+                &iv,
+                pfx,
+                dup_shapes,
+                pkg,
+                &format!("{indent}    "),
+                depth + 1,
+            );
+            let _ = writeln!(out, "{indent}    {var}.push({iv})");
+            let _ = writeln!(out, "{indent}    {idx} = {idx} + 1");
+            let _ = writeln!(out, "{indent}}}");
+        }
+    }
+}
+
+/// Renders `exact_packages.blood` for Blood app code, emitting ONLY used packages (P9).
+pub fn render_packages_blood(used: &BTreeSet<String>) -> Result<String, String> {
+    let mut out = String::from(
+        "// @generated from modules/registry/declarations; do not edit.\n\
+         namespace exact_packages\n\n",
+    );
+    let pkgs = parse_used(used)?;
+    if pkgs.is_empty() {
+        return Ok(out);
+    }
+    let mut shape_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for pkg in &pkgs {
+        for name in pkg.shapes.keys() {
+            *shape_counts.entry(name.clone()).or_default() += 1;
+        }
+    }
+    let dup_shapes: BTreeSet<String> = shape_counts
+        .into_iter()
+        .filter_map(|(k, c)| (c > 1).then_some(k))
+        .collect();
+
+    for pkg in &pkgs {
+        let prefix = rust_mod_name(&pkg.slug);
+        let pfx = enum_variant_ident(&pkg.slug);
+        for (sname, fields) in &pkg.shapes {
+            let rname = if dup_shapes.contains(sname) {
+                format!("{pfx}_{}", type_name(sname))
+            } else {
+                type_name(sname)
+            };
+            let _ = writeln!(out, "pub struct {rname} {{");
+            if fields.is_empty() {
+                out.push_str("    pub _unit: u8\n");
+            } else {
+                for f in fields {
+                    let fid = bld_pkg_ident(&field_name(&f.wire_name));
+                    let fty = bld_pkg_ty(&f.ty, &pfx, &dup_shapes, pkg);
+                    let _ = writeln!(out, "    pub {fid}: {fty}");
+                }
+            }
+            out.push_str("}\n\n");
+        }
+        for (sname, fields) in &pkg.shapes {
+            let rname = if dup_shapes.contains(sname) {
+                format!("{pfx}_{}", type_name(sname))
+            } else {
+                type_name(sname)
+            };
+            let _ = writeln!(
+                out,
+                "pub fn {rname}_decode_pv(data: [u8], mut p: exact.PvPos, rep: exact.PkgReply) -> {rname} needs {{ exact.Host }} fails {{ exact.Error }} {{\n\
+                 \x20   let _ = rep\n\
+                 \x20   let n = exact.pv_r_rec(data, mut p)?\n\
+                 \x20   if n != {} {{ fail exact.error(\"E_VALUE\", \"record length mismatch\") }}",
+                fields.len()
+            );
+            let mut inits = Vec::new();
+            for (idx, f) in fields.iter().enumerate() {
+                let fid = bld_pkg_ident(&field_name(&f.wire_name));
+                let var = format!("f_{idx}");
+                emit_bld_read(
+                    &mut out,
+                    &f.ty,
+                    &var,
+                    &pfx,
+                    &dup_shapes,
+                    pkg,
+                    "    ",
+                    idx * 4,
+                );
+                inits.push(format!("{fid}: {var}"));
+            }
+            if inits.is_empty() {
+                let _ = writeln!(out, "    {rname} {{ _unit: 0 }}\n}}\n");
+            } else {
+                let _ = writeln!(out, "    {rname} {{ {} }}\n}}\n", inits.join(", "));
+            }
+            let _ = writeln!(
+                out,
+                "pub fn {rname}_decode(rep: exact.PkgReply) -> {rname} needs {{ exact.Host }} fails {{ exact.Error }} {{\n\
+                 \x20   let data = exact.pkg_reply_value(rep)\n\
+                 \x20   let p = exact.PvPos {{ at: 0 }}\n\
+                 \x20   {rname}_decode_pv(data.view_of(), mut p, rep)?\n\
+                 }}\n"
+            );
+        }
+        for op in &pkg.operations {
+            let cname = c_snake(&op.wire_name);
+            if op.options.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "pub fn {prefix}_{cname}(call: exact.Call, tag: u64, ctx: u64) needs {{ exact.Host }} {{\n\
+                     \x20   exact.package_call_empty(call, {:?}, {:?}, tag, ctx)\n\
+                     }}\n",
+                    pkg.package_id, op.wire_name
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "pub fn {prefix}_{cname}(call: exact.Call, args_pv: [u8], tag: u64, ctx: u64) needs {{ exact.Host }} {{\n\
+                     \x20   exact.package_call_raw(call, {:?}, {:?}, args_pv, tag, ctx)\n\
+                     }}\n",
+                    pkg.package_id, op.wire_name
+                );
+            }
+        }
+        if pkg.package_id == "@exact/location" {
+            out.push_str(
+                "pub fn location_current(call: exact.Call, tag: u64, ctx: u64) needs { exact.Host } {\n\
+                 \x20   location_get_current_position(call, tag, ctx)\n\
+                 }\n\n",
+            );
+        }
+        for st in &pkg.streams {
+            let cname = c_snake(&st.wire_name);
+            let _ = writeln!(
+                out,
+                "pub fn {prefix}_{cname}(call: exact.Call, args_pv: [u8], tag: u64, ctx: u64) -> u64 needs {{ exact.Host }} {{\n\
+                 \x20   exact.package_subscribe_raw(call, {:?}, {:?}, args_pv, tag, ctx)\n\
+                 }}\n",
+                pkg.package_id, st.wire_name
+            );
+        }
+    }
+    Ok(out)
+}
