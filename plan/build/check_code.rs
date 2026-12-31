@@ -48,18 +48,17 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
         #[cfg(exact_code_shapes)]
         if let Some((shape, changed)) = code.changed(c) {
             let valid = self.check_instructions_in::<PAGES>(code, shape, scratch).is_ok()
-                && self.check_body::<PAGES>(&changed, scratch).is_ok();
+                && self.check_body::<PAGES>(&changed, scratch, (slot, key)).is_ok();
             if valid {
-                scratch.validated()[slot] = key;
                 return Ok(());
             }
         }
         let bytes = code.get(c).ok_or(CodeError::Truncated { pc: 0 })?;
-        self.check_body::<PAGES>(&bytes, scratch)?;
-        scratch.validated()[slot] = key;
-        Ok(())
+        self.check_body::<PAGES>(bytes.as_slice(), scratch, (slot, key))
     }
-    fn check_body<const PAGES: bool>(&self, bytes: &[u8], scratch: &mut JumpChecks) -> Result<(), CodeError> {
+    // The storage of pages has several callers, which would each get a copy of this loop.
+    #[cfg_attr(not(exact_flat_code), inline(never))]
+    fn check_body<const PAGES: bool>(&self, bytes: &[u8], scratch: &mut JumpChecks, (slot, key): (usize, u64)) -> Result<(), CodeError> {
         if bytes.is_empty() { return Err(CodeError::Empty); }
         let mut at = 0usize;
         let mut last = 0;
@@ -127,7 +126,9 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
                 return Err(CodeError::BadJump { pc: pc as usize, target });
             }
         }
-        check_callbacks(jumps, bodies)
+        check_callbacks(jumps, bodies)?;
+        scratch.validated()[slot] = key;
+        Ok(())
     }
 "#,
     );
