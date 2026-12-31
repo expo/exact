@@ -1077,10 +1077,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "android")
         }
         (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
-        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
-            matches!(target, "ios" | "macos" | "linux" | "windows")
-        }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT | clipboard::WRITE_HTML)
+        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES)
+        | (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT | clipboard::WRITE_HTML)
         | (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE)
         | (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE) => {
             matches!(target, "ios" | "macos" | "android" | "linux" | "windows")

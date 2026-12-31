@@ -67,6 +67,7 @@ fn rich_clipboard_calls_answer_on_supported_hosts() {
         "exact check ios",
         "exact check macos",
         "exact check linux",
+        "exact check android",
         "exact test",
     ] {
         let (out, _) = run(op, &files);
@@ -88,7 +89,7 @@ component App:
 "#;
     let ungranted =
         r#"{"app":{"id":"dev.exact.copy","name":"Copy"},"packages":["@exact/clipboard"]}"#;
-    for host in ["ios", "macos", "linux", "web", "windows"] {
+    for host in ["ios", "macos", "android", "linux", "web", "windows"] {
         let check = |manifest: &str| {
             let files = [
                 ("app.json", manifest.as_bytes()),
@@ -108,29 +109,31 @@ component App:
     else {
         panic!()
     };
-    for (host, refused, instead) in [
-        ("android", 2, "`readText`"),
-        ("web", 1, "asking to read it"),
+    let (out, _) = run("exact check web", &files[..2]);
+    let errors = contract::check_plan_target(&plan, "web", None, &app).unwrap_err();
+    for text in [
+        out.findings
+            .iter()
+            .map(|f| f.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        errors
+            .iter()
+            .map(|e| e.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
     ] {
-        let check = format!("exact check {host}");
-        let (out, _) = run(&check, &files[..2]);
-        let findings: Vec<_> = out.findings.iter().map(|f| f.message.clone()).collect();
-        let errors = contract::check_plan_target(&plan, host, None, &app).unwrap_err();
-        let saved: Vec<_> = errors.iter().map(|e| e.message.clone()).collect();
-        for reports in [findings, saved] {
-            let text = reports.join("\n");
-            let calls = ["clipboardKinds", "writeHtml", "writeUrl"];
-            let named = calls.iter().filter(|call| {
-                let refusal =
-                    format!("`{call}` from `@exact/clipboard` is not available on `{host}`");
-                text.matches(&refusal).count() == 1
-            });
-            let total = text
-                .matches("from `@exact/clipboard` is not available")
-                .count();
-            assert_eq!((named.count(), total), (refused, refused), "{host}: {text}");
-            assert!(text.contains(instead), "{host}: {text}");
-        }
+        assert_eq!(
+            text.matches("from `@exact/clipboard` is not available")
+                .count(),
+            1,
+            "{text}"
+        );
+        assert!(
+            text.contains("`clipboardKinds` from `@exact/clipboard`"),
+            "{text}"
+        );
+        assert!(text.contains("asking to read it"), "{text}");
     }
 }
 
@@ -172,7 +175,7 @@ export async function linked(): Promise<boolean> {
             assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
         }
         for (host, instead) in [
-            ("android", "call `readText`"),
+            ("android", "`clipboardKinds`"),
             ("linux", "`clipboardKinds`"),
             ("web", "asking to read it"),
             ("windows", "`clipboardKinds`"),

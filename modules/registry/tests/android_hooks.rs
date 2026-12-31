@@ -221,15 +221,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         Called("Library.kt", &["android.permission.READ_MEDIA_IMAGES"], &[]),
     ),
     ("@exact/clipboard", "core", Served("ExactClipboard.kt", &[])),
-    (
-        "@exact/clipboard",
-        "link",
-        Refused("Linux, Windows and the web"),
-    ),
+    ("@exact/clipboard", "link", Called("WriteUrl.kt", &[], &[])),
     (
         "@exact/clipboard",
         "kinds",
-        Refused("clipboardKinds on iOS, macOS, Linux and Windows"),
+        Called("ClipboardKinds.kt", &[], &[]),
     ),
     (
         "@exact/clipboard",
@@ -239,7 +235,7 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/clipboard",
         "detect",
-        Refused("hasProbableWebURL on iOS and macOS"),
+        Refused("hasProbableWebURL works on iOS and macOS"),
     ),
     (
         "@exact/clipboard",

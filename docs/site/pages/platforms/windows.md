@@ -564,7 +564,7 @@ $to.Dispose(); $copy.Dispose()
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), `hover`, and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
-| Video | [One bundled MP4](#play-part-of-a-video), playback of a part, loops, `fastSeek`, and the events `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Remote video, built-in controls, a separate `audio` element, and the events `play`, `pause` and `playing` |
+| Video | [One bundled MP4](#play-part-of-a-video), playback of a part, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Remote video, built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these, `opacity` and `background-color`. | Transitions and `keyframes` of other properties, `-exact-exit-animation`, 3D transforms, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), and menus of [buttons](#open-a-menu-from-a-button) and [icons](#put-an-icon-in-the-notification-area) | Popovers other than a hint and a menu, and a menu inside a menu |
@@ -661,20 +661,29 @@ Show the returned path in an `image`. Here `7` identifies the account. Give each
 
 ## Play part of a video
 
-Put one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path directly on one `video` in the main view. Give it a width and height. The video uses the same part of the window as pictures, so leave `image`, `svg`, `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `"renderer": "uniform"` or `pictureCache` cannot play one.
+Put one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path directly on one `video` in the main view. Give it a width and height. You can show a bundled `image` or an `svg` beside the video. Leave `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `"renderer": "uniform"` or `pictureCache` cannot play one.
 
 ```contract
 component App:
   state start = 0
   state stop = 2.5
+  state status = "Starting"
+  action started(seconds: number):
+    status = "Playing"
+  action stopped:
+    status = "Paused"
   action wave:
     start = 2.5
     stop = 4
   view:
     column:
-      video "assets/character.mp4" muted=true autoplay=true startTime=start endTime=stop loop=true width=240 height=320
+      image "assets/badge.png" alt="" width=24 height=24
+      video "assets/character.mp4" muted=true autoplay=true startTime=start endTime=stop loop=true playing=started pause=stopped width=240 height=320
+      text status
       button "Wave" press=wave
 ```
+
+Put a PNG named `badge.png` beside the movie. The player sends `play` when it starts or resumes. Once a frame arrives, `playing` gives the position in seconds. Use `pause` to update your controls when playback stops and `seeked` to clear a seek indicator. A loop or a move to the next part sends no `seeked`.
 
 The first 2.5 seconds repeat until you press Wave. The current pass finishes, then the next part plays from 2.5 seconds up to, but excluding, 4 seconds. It repeats until you choose another part. The app receives `ended` when a part finishes without repeating. To change parts immediately, give the video an `id` and call `fastSeek` with that id and a time inside the new part.
 

@@ -1183,7 +1183,7 @@ impl Native {
         }
         #[cfg(feature = "videos")]
         if let Some(view) = w.downcast_ref::<video::View>() {
-            view.apply(c);
+            view.apply(c, sources);
         }
         #[cfg(feature = "uniform")]
         class(uniform::DRAWN, drawn);

@@ -1,10 +1,6 @@
 use crate::{Blurred, Item, Outline, QuickMap, Ramp, quick::Quick};
 use exact_uniform_text::{GlyphKey, Mask, rasterize};
-use std::{
-    cell::RefCell,
-    collections::{VecDeque, hash_map::Entry},
-    sync::Arc,
-};
+use std::{cell::RefCell, collections::VecDeque, sync::Arc};
 
 /// How many bytes of letters stay for the next atlas: more than the letters of a few pages.
 const LETTERS: usize = 512 << 10;
@@ -122,19 +118,20 @@ impl Atlas {
 
     /// Has a mask, and gives `new` one that was not here yet. None when it does not fit, and the atlas is
     /// then to be replaced.
+    #[inline]
     pub fn hold(&mut self, key: MaskKey, new: &mut Vec<(Place, Mask)>) -> Option<Held> {
-        let entry = match self.masks.entry(key) {
-            Entry::Occupied(held) => return Some(*held.get()),
-            Entry::Vacant(entry) => entry,
-        };
-        let mask = entry.key().rasterize();
+        if let Some(held) = self.masks.get(&key) {
+            return Some(*held);
+        }
+        let mask = key.rasterize();
         let place = match &mask {
             Some(mask) => Some(shelve(self.side, &mut self.shelves, mask)?),
             None => None,
         };
         new.extend(place.zip(mask));
-        let name = Quick::of(entry.key());
-        Some(*entry.insert(Held { place, name }))
+        let name = Quick::of(&key);
+        self.masks.insert(key, Held { place, name });
+        Some(Held { place, name })
     }
 }
 

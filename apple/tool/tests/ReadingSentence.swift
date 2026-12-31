@@ -402,5 +402,75 @@ import ExactAppModules
     let rows = lines()
     precondition(rows[1].minY - rows[0].maxY == wrapped[1].minY - wrapped[0].maxY)
     precondition(rows.last!.maxY + page.origin.y <= page.bounds.height)
+    let quiz = [
+      ReadingRun(
+        id: "today", base: "今日", reading: "きょう",
+        spans: [
+          ReadingSpan(id: "first", start: 0, end: 1),
+          ReadingSpan(id: "second", start: 1, end: 2),
+        ]),
+      ReadingRun(
+        id: "read", base: "読む", reading: nil,
+        spans: [
+          ReadingSpan(id: "verb", start: 0, end: 1)
+        ]),
+      kana("other", "明"),
+    ]
+    try replace(quiz)
+    props["revealed"] = #"["today"]"#
+    try instance.setProps(props)
+    fit(60)
+    let places = (0..<5).map(box)
+    text.selectAll(nil)
+    props["placeholder"] = "空欄"
+    try instance.setProps(props)
+    precondition(text.selectedRange() == NSRange(0..<5))
+    for (ids, expected, name, help) in [
+      (#"["first","second","verb"]"#, "空欄空欄空欄む明", "空欄 1", "空欄空欄 きょう"),
+      (#"["second","verb"]"#, "今空欄空欄む明", "今 1", "今空欄 きょう"),
+      ("[]", "今日読む明", "今 1", "今日 きょう"),
+    ] {
+      props["hiddenSpans"] = ids
+      try instance.setProps(props)
+      fit(60)
+      precondition((0..<5).map(box) == places)
+      precondition(
+        text.accessibilityValue() == expected, "\(String(describing: text.accessibilityValue()))")
+      precondition(text.accessibilityHelp() == help)
+      precondition(text.accessibilityCustomActions()?.first?.name == name)
+      text.selectAll(nil)
+      board.clearContents()
+      precondition(text.writeSelection(to: board, types: text.writablePasteboardTypes))
+      precondition(board.string(forType: .string) == expected)
+      text.setSelectedRange(NSRange(0..<0))
+      if name == "空欄 1" {
+        messages.removeAll()
+        point = text.convert(CGPoint(x: places[0].midX, y: places[0].midY), to: nil)
+        click()
+        awaitClick()
+        precondition(messages.count == 1 && messages[0].contains("first"))
+        text.setSelectedRange(NSRange(0..<0))
+        precondition(!text.writeSelection(to: board, types: [.string]))
+        text.selectedRanges = [NSValue(range: NSRange(0..<1)), NSValue(range: NSRange(2..<4))]
+        props["hiddenSpans"] = #"["verb","first","second"]"#
+        try instance.setProps(props)
+        precondition(text.selectedRanges.count == 2)
+        precondition(!text.writeSelection(to: board, types: [.rtf]))
+        precondition(board.string(forType: .string) == expected)
+        precondition(text.writeSelection(to: board, types: text.writablePasteboardTypes))
+        precondition(board.string(forType: .string) == "空欄空欄む")
+      }
+    }
+    try replace([kana("word", "今日", end: 2), kana("end", "も")])
+    props["hiddenSpans"] = #"["word-part"]"#
+    for placeholder in [nil, ""] {
+      props["placeholder"] = placeholder
+      try instance.setProps(props)
+      text.selectAll(nil)
+      precondition(text.accessibilityValue() == "□も")
+      precondition(text.accessibilityCustomActions()?.first?.name == "□ 1")
+      precondition(text.writeSelection(to: board, types: [.string]))
+      precondition(board.string(forType: .string) == "□も")
+    }
   }
 }

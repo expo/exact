@@ -275,7 +275,8 @@ fn the_arrows_leave_a_control_disabled_under_the_focus() {
     );
     assert_eq!(arrow(&mut host, Direction::Down), "go");
     key(&mut host, Key::Ok);
-    assert_eq!(focused(&host), "go");
+    let kept = if cfg!(feature = "dialogs") { "" } else { "go" };
+    assert_eq!(focused(&host), kept);
     assert_eq!(arrow(&mut host, Direction::Down), "next");
 }
 
