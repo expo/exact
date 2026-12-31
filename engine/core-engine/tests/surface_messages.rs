@@ -837,6 +837,7 @@ fn model_sends_follow_the_shown_canvas() {
       canvas surface=other() width=80 height=48
       if visible:
         canvas surface=world() width=80 height=48 testId="game"
+        canvas surface=world() width=40 height=24 testId="second"
       button "Load" press=load("https://example.org/fox.model") testId="load"
       button "Clear" press=clear testId="clear"
       button "Replace" press=replace testId="replace"
@@ -855,6 +856,7 @@ fn model_sends_follow_the_shown_canvas() {
         texts.join("")
     };
     let game = node(&mut engine, "game");
+    assert_ne!(game, node(&mut engine, "second"));
     let generation = engine.node_generation(game).unwrap();
     let load = engine.pop_model_send().unwrap();
     assert_eq!(engine.model_target(&load), Some((game, generation)));
@@ -888,7 +890,7 @@ fn model_sends_follow_the_shown_canvas() {
     tap(&mut engine, "toggle");
     assert_eq!(engine.model_target(&old), None);
     assert_eq!(engine.answer_model(old, Ok(true)), Verdict::Accepted);
-    assert!(read(&mut engine).contains("world"));
+    assert!(read(&mut engine).contains("canvas `world` closed"));
 
     tap(&mut engine, "toggle");
     tap(&mut engine, "load");
@@ -897,6 +899,32 @@ fn model_sends_follow_the_shown_canvas() {
     assert_eq!(engine.model_target(&missing), None);
     assert_eq!(engine.answer_model(missing, Ok(true)), Verdict::Accepted);
     assert!(read(&mut engine).contains("world"));
+
+    tap(&mut engine, "load");
+    let superseded = engine.pop_model_send().unwrap();
+    tap(&mut engine, "clear");
+    let clear = engine.pop_model_send().unwrap();
+    assert_eq!(engine.model_target(&superseded), None);
+    assert_eq!(engine.answer_model(clear, Ok(false)), Verdict::Accepted);
+    assert_eq!(
+        engine.answer_model(superseded, Ok(true)),
+        Verdict::Cancelled
+    );
+    assert_eq!(read(&mut engine), "empty");
+
+    tap(&mut engine, "load");
+    let pending = engine.pop_model_send().unwrap();
+    tap(&mut engine, "toggle");
+    assert_eq!(
+        engine.answer_model(pending, Err(why.into())),
+        Verdict::Accepted
+    );
+    let message = read(&mut engine);
+    assert!(
+        message.contains("world") && message.contains(why),
+        "{message}"
+    );
+    tap(&mut engine, "toggle");
 
     tap(&mut engine, "replace");
     let clear = engine.pop_model_send().unwrap();

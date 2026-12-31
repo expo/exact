@@ -99,10 +99,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Check both the mutation owner and the original mount before dispatch.
     pub fn model_target(&self, send: &ModelSend) -> Option<(u32, u32)> {
+        self.check_reply_admitted(&send.capability).ok()?;
+        self.model_mount(send)
+    }
+
+    fn model_mount(&self, send: &ModelSend) -> Option<(u32, u32)> {
         let (node, generation) = send.canvas?;
-        (self.accepts_reply(&send.capability)
-            && self.surface_name(node, generation)? == send.name.as_deref()?)
-        .then_some((node, generation))
+        (self.surface_name(node, generation)? == send.name.as_deref()?)
+            .then_some((node, generation))
     }
 
     /// A replacement with the same name cannot answer for the earlier canvas.
@@ -112,10 +116,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 CallFailureKind::BadArguments,
                 "Pass a canvas name, a place and, for a load, a URL.",
             )),
-            Some(name) if self.model_target(&send).is_none() => Err(CallFailure::new(
+            Some(name) if send.canvas.is_none() => Err(CallFailure::new(
                 CallFailureKind::Unavailable,
                 format!("Show game canvas `{name}` before loading or clearing a model."),
             )),
+            Some(name) if self.model_mount(&send).is_none() => {
+                let mut message =
+                    format!("Game canvas `{name}` closed before the request finished.");
+                if let Err(why) = answer {
+                    message.push(' ');
+                    message.push_str(&why);
+                }
+                Err(CallFailure::new(CallFailureKind::Unavailable, message))
+            }
             Some(_) => answer
                 .map(|shown| Value::Bool(shown).to_bytes())
                 .map_err(|why| CallFailure::new(CallFailureKind::Unavailable, why)),

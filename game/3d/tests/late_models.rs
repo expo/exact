@@ -346,6 +346,9 @@ impl Run {
     fn load(&mut self, place: &str, model: &Converted) -> usize {
         let mut load = self.start(place, model).unwrap();
         for frames in 1.. {
+            if let Models::Moving(state) = &self.models {
+                assert_eq!(state.clips(Model::named(place)), None);
+            }
             let done = self.step(&mut load).unwrap();
             self.shoot();
             if done {
