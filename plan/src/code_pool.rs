@@ -247,7 +247,7 @@ impl CodePool {
             #[cfg(not(exact_flat_code))]
             Storage::Paged(pages) => pages.get(start, len),
             #[cfg(not(exact_flat_code))]
-            Storage::Shaped(shapes) => shapes.get_with(c, |c| shapes.stored().range(c)),
+            Storage::Shaped(shapes) => shapes.get(c),
         }
     }
 
@@ -269,7 +269,10 @@ pub(crate) enum CodeReader<'a> {
     #[cfg(not(exact_flat_code))]
     Paged(usize, pages::ReadRange<'a>),
     #[cfg(not(exact_flat_code))]
-    Shaped(&'a Shapes, alloc::boxed::Box<CodeReader<'a>>),
+    Shaped(
+        &'a Shapes,
+        alloc::boxed::Box<(CodeReader<'a>, shapes::LastLock)>,
+    ),
 }
 
 impl<'a> CodeReader<'a> {
@@ -293,7 +296,10 @@ impl<'a> CodeReader<'a> {
             #[cfg(not(exact_flat_code))]
             Self::Paged(_, read) => read(start, len),
             #[cfg(not(exact_flat_code))]
-            Self::Shaped(shapes, read) => shapes.get_with(c, |c| read.get(c)),
+            Self::Shaped(shapes, own) => {
+                let (read, last) = &mut **own;
+                shapes.get_with(c, last, |c| read.get(c))
+            }
         }
     }
 
@@ -301,7 +307,7 @@ impl<'a> CodeReader<'a> {
     #[cfg(not(any(exact_flat_code, exact_text_root)))]
     pub(crate) fn changed(&mut self, c: Code) -> Option<(Code, Vec<u8>)> {
         match self {
-            Self::Shaped(shapes, read) => shapes.changed(c, |c| read.get(c)),
+            Self::Shaped(shapes, own) => shapes.changed(c, |c| own.0.get(c)),
             _ => None,
         }
     }
@@ -315,6 +321,7 @@ impl Plan {
 
     /// Store one body for all the long ones that differ only in their operands, if that makes
     /// the plan at least 32 KiB smaller. Every [`Code`] keeps its address and reads as before.
+    /// A pool below 64 KiB stays as it is, so that its host needs no reader of parts.
     /// An edit of the bytecode stores each body in full again.
     #[cfg(not(exact_flat_code))]
     pub fn share_code_shapes(&mut self) {

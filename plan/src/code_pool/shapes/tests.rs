@@ -261,6 +261,90 @@ fn a_malformed_section_is_refused() {
     assert!(Plan::decode(&longer).is_err(), "a word after the values");
 }
 
+/// A use of an empty shape would have the address and length of the shape itself.
+#[test]
+fn an_empty_shape_is_refused() {
+    let mut plan = in_full(&shared());
+    plan.derives[0].body = Code { offset: 0, len: 0 };
+    let words = [1u32, 1, 0, 0, 0, 0, 0, 0];
+    let wire: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    plan.code = CodePool(super::super::Storage::Shaped(
+        Shapes {
+            len: plan.code_len(),
+            stored: plan.code.clone(),
+            wire: wire.into(),
+            shapes: Vec::new(),
+            uses: Vec::new(),
+            last: LastLock::default(),
+            materialized: OnceBox::new(),
+        }
+        .into(),
+    ));
+    assert_eq!(Plan::decode(&plan.encode()), Err(refuse(0, "code")));
+}
+
+/// Validation of a running plan leaves the body that was read last in its place.
+#[test]
+fn validation_leaves_the_last_body_of_a_running_plan() {
+    let plan = Plan::decode(&shared().encode()).unwrap();
+    let last = || with(&shapes(&plan).last, |last| last.as_ref().map(|(at, _)| *at));
+    let body = plan.derives[5].body;
+    plan.code_at(body);
+    assert_eq!(last(), Some(body.offset));
+    plan.validate().unwrap();
+    assert_eq!(last(), Some(body.offset));
+}
+
+#[test]
+fn a_continued_plan_refuses_a_body_outside_the_pool() {
+    let plan = shared();
+    let len = plan.code_len() as u32;
+    for body in [
+        Code {
+            offset: len,
+            len: 2048,
+        },
+        Code {
+            offset: u32::MAX,
+            len: 2048,
+        },
+    ] {
+        // The new constant edits the pool, so finishing the plan shares its bodies again.
+        let finish = |plan: Plan| {
+            let mut builder = PlanBuilder::from_plan(plan);
+            builder.constant(&Value::Number(12345.));
+            builder.set_action_body(crate::ActionsId(3), body);
+            builder.finish().unwrap_err()
+        };
+        assert_eq!(finish(plan.clone()), finish(in_full(&plan)));
+    }
+}
+
+/// A pool that no plan can hold is left for the decoder to refuse.
+#[test]
+fn a_pool_past_the_size_limit_is_not_shared() {
+    let len = 1 << 20;
+    let mut pool = Vec::new();
+    while pool.len() <= crate::bytes::MAX_COUNT {
+        let mut asm = Asm::new();
+        asm.number(pool.len() as f64);
+        let mut body = asm.finish();
+        body.pop();
+        let word = body.clone();
+        while body.len() + word.len() < len {
+            body.extend_from_slice(&word);
+        }
+        body.resize(len - 1, Opcode::Unit as u8);
+        body.push(Opcode::Return as u8);
+        pool.extend(body);
+    }
+    let bodies = (0..pool.len() / len).map(|i| Code {
+        offset: (i * len) as u32,
+        len: len as u32,
+    });
+    assert!(share(&pool, bodies.collect()).is_none());
+}
+
 /// A few bytes cannot name more bytecode than a plan can hold.
 #[test]
 fn a_small_section_cannot_make_a_huge_pool() {
@@ -284,4 +368,23 @@ fn a_plan_that_would_save_little_keeps_its_bytes() {
     small.share_code_shapes();
     assert!(!small.shares_code_shapes());
     assert_eq!(small.encode(), bytes);
+}
+
+/// The host of a pool below the paging threshold links no reader of parts.
+#[test]
+fn a_small_pool_keeps_each_body_whatever_it_would_save() {
+    let mut plan = in_full(&shared());
+    plan.actions.clear();
+    plan.derives.truncate(14);
+    let last = plan.derives[13].body;
+    plan.code_mut().truncate((last.offset + last.len) as usize);
+    assert!(
+        (48 * 1024..64 * 1024).contains(&plan.code_len()),
+        "{}",
+        plan.code_len()
+    );
+    let bodies = plan.derives.iter().map(|derive| derive.body).collect();
+    assert!(share(&plan.code, bodies).is_some());
+    plan.share_code_shapes();
+    assert!(!plan.shares_code_shapes());
 }

@@ -125,9 +125,9 @@ fn places(op: Opcode) -> impl Iterator<Item = (usize, usize)> {
 /// The use that was read last and its body. The checks of one style read its body dozens of times.
 type Last = Option<(u32, SharedPage)>;
 #[cfg(not(exact_core_no_std))]
-type LastLock = std::sync::Mutex<Last>;
+pub(super) type LastLock = std::sync::Mutex<Last>;
 #[cfg(exact_core_no_std)]
-type LastLock = core::cell::RefCell<Last>;
+pub(super) type LastLock = core::cell::RefCell<Last>;
 
 /// A pool with shared shapes.
 #[derive(Debug)]
@@ -139,6 +139,14 @@ pub(crate) struct Shapes {
     len: usize,
     last: LastLock,
     materialized: OnceBox,
+}
+
+fn with<R>(last: &LastLock, f: impl FnOnce(&mut Last) -> R) -> R {
+    #[cfg(not(exact_core_no_std))]
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(exact_core_no_std)]
+    let mut last = last.borrow_mut();
+    f(&mut last)
 }
 
 fn refuse(row: usize, field: &'static str) -> PlanError {
@@ -205,7 +213,10 @@ impl Shapes {
             return Err(refuse(use_count, "values"));
         }
         for (i, shape) in shapes.iter_mut().enumerate() {
-            let body = stored.range(shape.stored).ok_or(refuse(i, "code"))?;
+            // A use of an empty shape could have the same range as the shape.
+            let body = (stored.range(shape.stored))
+                .filter(|body| !body.is_empty())
+                .ok_or(refuse(i, "code"))?;
             let next = uses.partition_point(|u| u.stored() <= shape.stored.offset);
             let end = shape.stored.offset + shape.stored.len;
             if uses.get(next).is_some_and(|u| u.stored() < end) {
@@ -251,16 +262,10 @@ impl Shapes {
         };
         let rows = size_of_val(&self.shapes[..]) + size_of_val(&self.uses[..]);
         let full = self.materialized.get().map_or(0, |bytes| bytes.len());
-        let last = self.with_last(|last| last.as_ref().map_or(0, |(_, body)| body.len()));
+        let last = with(&self.last, |last| {
+            last.as_ref().map_or(0, |(_, body)| body.len())
+        });
         self.stored.owned_bytes() + wire + rows + full + last
-    }
-
-    fn with_last<R>(&self, f: impl FnOnce(&mut Last) -> R) -> R {
-        #[cfg(not(exact_core_no_std))]
-        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        #[cfg(exact_core_no_std)]
-        let mut last = self.last.borrow_mut();
-        f(&mut last)
     }
 
     fn values(&self, used: &Use) -> &[u8] {
@@ -277,11 +282,17 @@ impl Shapes {
         self.uses.partition_point(|u| u.at as usize <= at)
     }
 
-    /// The body at `code`, whose stored bytes come from `read`. A range that covers a part of
-    /// a use is no body.
+    /// The body at `code`.
+    pub(super) fn get(&self, code: Code) -> Option<CodeSlice<'_>> {
+        self.get_with(code, &self.last, |c| self.stored.range(c))
+    }
+
+    /// The body at `code`, whose stored bytes come from `read`. `last` keeps the use that was
+    /// read. A range that covers a part of a use is no body.
     pub(super) fn get_with<'a>(
         &'a self,
         code: Code,
+        last: &LastLock,
         read: impl FnOnce(Code) -> Option<CodeSlice<'a>>,
     ) -> Option<CodeSlice<'a>> {
         let (start, len) = (code.offset as usize, code.len as usize);
@@ -295,7 +306,7 @@ impl Shapes {
                 if used.at != code.offset || used.len != code.len {
                     return None;
                 }
-                let held = self.with_last(|last| match last {
+                let held = with(last, |last| match last {
                     Some((at, body)) if *at == used.at => Some(body.clone()),
                     _ => None,
                 });
@@ -303,7 +314,7 @@ impl Shapes {
                     Some(body) => body,
                     None => {
                         let body = self.fill(used, read)?;
-                        self.with_last(|last| *last = Some((used.at, body.clone())));
+                        with(last, |last| *last = Some((used.at, body.clone())));
                         body
                     }
                 };
@@ -370,7 +381,7 @@ impl Shapes {
     }
 
     pub(super) fn reader(&self) -> CodeReader<'_> {
-        CodeReader::Shaped(self, Box::new(self.stored.reader()))
+        CodeReader::Shaped(self, Box::new((self.stored.reader(), LastLock::default())))
     }
 
     /// Append every body in full.
@@ -510,9 +521,15 @@ impl Found {
     }
 }
 
-/// Share the bodies at `ranges`, all the bodies of `pool`, or none if that saves too little.
+/// Share the bodies at `ranges`, all the bodies of `pool`, or none if that saves too little or
+/// no plan can hold them.
 pub(super) fn share(pool: &[u8], mut ranges: Vec<Code>) -> Option<Shapes> {
     use alloc::collections::BTreeMap;
+    let inside =
+        |c: &Code| (c.offset.checked_add(c.len)).is_some_and(|end| end as usize <= pool.len());
+    if pool.len() > crate::bytes::MAX_COUNT || !ranges.iter().all(inside) {
+        return None;
+    }
     ranges.retain(|c| c.len != 0);
     ranges.sort_unstable_by_key(|c| (c.offset, c.len));
     ranges.dedup();

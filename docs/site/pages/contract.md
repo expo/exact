@@ -431,7 +431,7 @@ A `fn` can call other `fn`s, up to 32 deep. Every call counts the steps of the b
 
 A web page can write a long `fn` once and call it when that takes fewer bytes. Pages that use only simple scalar state and expressions that count list steps for paged resources keep the body at each call.
 
-A native build writes a `fn` out in each style that calls it. When those copies differ only in the values you pass, the app stores the code once and the values of each call. It does this for code of at least 1 KB if the app gets 32 KB or more smaller. In a large app, call one `fn` with different values, as these two boxes do, instead of writing a similar `fn` for each:
+A native build writes a `fn` out in each style that calls it. When those copies differ only in the values you pass, the app stores the code once and the values of each call. It does this for code of at least 1 KB, in an app with at least 64 KB of compiled code, if that makes the app 32 KB or more smaller. In a large app, call one `fn` with different values, as these two boxes do, instead of writing a similar `fn` for each:
 
 ```contract
 fn ring(score: number, silver: number, gold: number) -> number:
