@@ -49,14 +49,15 @@ fn macos_account_controls_link() {
 
 /// The app with a switch above its sign-in that opens it at login.
 fn with_login_setting(app: tempfile::TempDir) -> tempfile::TempDir {
+    use exact_module_schema::local::login_item::PACKAGE_ID;
     let manifest = app.path().join("app.json");
     let mut json: serde_json::Value =
         serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    json["packages"] = serde_json::json!(["@exact/login-item"]);
+    json["packages"] = serde_json::json!([PACKAGE_ID]);
     fs::write(manifest, json.to_string()).unwrap();
     let path = app.path().join("app.contract");
     let mut source = fs::read_to_string(&path).unwrap();
-    let import = "use loginItem, setLoginItem, LoginItem from \"@exact/login-item\"\n";
+    let import = format!("use loginItem, setLoginItem, LoginItem from \"{PACKAGE_ID}\"\n");
     let setting = r#"  resource opens = loginItem() as shape LoginItem
   mutation opening as shape LoginItem
   action toggle:
@@ -65,7 +66,7 @@ fn with_login_setting(app: tempfile::TempDir) -> tempfile::TempDir {
     let button =
         "      button \"Open at login\" aria-checked=opens.enabled press=toggle testId=\"toggle\"\n";
     for (at, added) in [
-        ("type Note", import),
+        ("type Note", import.as_str()),
         ("  action ", setting),
         ("      if account.state", button),
     ] {

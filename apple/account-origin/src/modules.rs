@@ -8,9 +8,6 @@ use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
 use std::collections::BTreeMap;
 
-/// Its answers belong to the device, so the page of a signed-out person has them too.
-const DEVICE: &str = "local/@exact/login-item";
-
 struct Request {
     cap: DoorCapability,
     device: bool,
@@ -69,7 +66,7 @@ impl Providers {
             if !package.starts_with("local/") {
                 return true;
             }
-            let device = package == DEVICE;
+            let device = exact_auth_door::answers_for_device(package);
             if !admitted || !device && door.phase() != Phase::Inside {
                 return false;
             }
