@@ -636,11 +636,13 @@ impl SimpleBox {
     pub(super) fn resolve_container(
         &mut self,
         s: &BoxStyle,
+        no_edges: bool,
         space: &ConstraintSpace,
         calc: &CalcTable,
     ) -> Option<()> {
         self.resolve(
             s,
+            no_edges,
             space.percent_basis,
             space.padding_basis(),
             space.ignore_own_bounds,
@@ -665,23 +667,28 @@ impl SimpleBox {
         debug_assert!(
             {
                 let mut own = Self::default();
-                own.resolve_container(s, space, calc).is_some() && own == *self
+                own.resolve_container(s, false, space, calc).is_some() && own == *self
             },
             "the box of {:?}",
             it.node
         );
     }
 
+    /// `no_edges`: the box has neither padding nor border.
     #[inline(always)]
     pub(super) fn resolve(
         &mut self,
         s: &BoxStyle,
+        no_edges: bool,
         basis: [Option<U>; 2],
         inline: Option<U>,
         ignore_bounds: [bool; 2],
         calc: &CalcTable,
     ) -> Option<()> {
-        (self.padding, self.edges) = pad_and_edges(&s.padding, s.border, inline, calc).ok()?;
+        debug_assert!(self.padding == [ZERO; 4] && self.edges == [ZERO; 2]);
+        if !no_edges {
+            (self.padding, self.edges) = pad_and_edges(&s.padding, s.border, inline, calc).ok()?;
+        }
         self.min = self.edges;
         for a in 0..2 {
             let edges = self.edges[a];
