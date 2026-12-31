@@ -339,18 +339,6 @@ fn only_page_toolbars_link_toolbar_keys() {
         (r#"role=(open ? "toolbar" : "group")"#, true, true, true),
         (
             r#"role="toolbar" toolbarPlacement="bottom""#,
-            false,
-            false,
-            false,
-        ),
-        (
-            r#"role="toolbar" toolbarPlacement="bottom" appearance="none""#,
-            true,
-            true,
-            true,
-        ),
-        (
-            r#"role="toolbar" toolbarPlacement="bottom" appearance=(open ? "none" : "auto")"#,
             true,
             true,
             true,
@@ -369,6 +357,44 @@ fn only_page_toolbars_link_toolbar_keys() {
         assert_eq!(linked("GridKeys.swift"), groups, "{attributes}");
         assert_eq!(linked("ToolbarKeys.swift"), toolbar, "{attributes}");
         assert_eq!(selection::accessibility(&plan), access, "{attributes}");
+    }
+}
+
+#[test]
+fn only_the_last_row_of_a_route_can_be_a_native_bottom_toolbar() {
+    for (appearance, after, inline) in [
+        ("", "", false),
+        ("", r#"button "After" press=toggle"#, true),
+        (r#"appearance="none""#, "", true),
+        (r#"appearance=(on ? "none" : "auto")"#, "", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Home(visitId: string):
+  state on = false
+  action toggle:
+    on = !on
+  view:
+    column:
+      row role="toolbar" toolbarPlacement="bottom" {appearance}:
+        button "Bold" press=toggle
+      {after}
+"#
+        ))
+        .unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_event_fields(&plan, false);
+        assert_eq!(hooks.toolbar_keys, inline, "{appearance} {after}");
+        assert_eq!(
+            selection::accessibility(&plan),
+            inline,
+            "{appearance} {after}"
+        );
     }
 }
 

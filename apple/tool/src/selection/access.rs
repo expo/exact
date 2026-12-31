@@ -151,12 +151,23 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
             .any(|b| may_name_role(plan, &b, &names))
 }
 
-/// A bottom toolbar with appearance="none" stays in the page.
+/// UIKit takes a bottom toolbar only at the end of a navigation page.
+/// With appearance="none" even that row stays in the page.
 pub(crate) fn page_toolbars(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         crate::admit::last_prop(plan, &node, PropId::AccessibilityRole)
             .is_some_and(|binding| may_name_role(plan, &binding, &["toolbar"]))
-            && (!super::has_prop(plan, &node, PropId::ToolbarPlacement)
+            && (plan.router.is_none()
+                || !super::has_prop(plan, &node, PropId::ToolbarPlacement)
+                || node.parent.is_none_or(|id| {
+                    let page = plan.node(id);
+                    !super::has_prop(plan, &page, PropId::NavigationKey)
+                        || super::has_prop(plan, &page, PropId::NavigationBack)
+                        || plan
+                            .nodes
+                            .iter()
+                            .any(|other| other.parent == Some(id) && other.order > node.order)
+                })
                 || super::node_styles(plan, &node).any(|b| {
                     b.is_style(StyleId::Appearance) && super::may_return_word(plan, &b, "none")
                 }))

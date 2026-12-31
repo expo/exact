@@ -178,6 +178,8 @@ component Home(visitId: string):
 component Deck(visitId: string):
   state hidden = false
   state next = false
+  state mark = false
+  state mute = false
   action hide:
     hidden = true
   action add:
@@ -202,6 +204,18 @@ component Deck(visitId: string):
         :focus-visible:
           background-color="#00ff00"
           outline="4px solid #ff00ff"
+      column inert=(!next):
+        row role="toolbar" aria-label="Settings":
+          button "Apply" appearance="none" class=Tool press=add
+          input type="checkbox" bind=mark aria-label="Mark"
+          input type="checkbox" switch bind=mute aria-label="Mute"
+      column opacity=(next ? 1 : 0):
+        row role="toolbar" aria-label="Opacity":
+          button "Visible" press=add
+      column pointer-events=(next ? "auto" : "none"):
+        row role="toolbar" aria-label="Interaction":
+          button "Enabled" press=add
+      text `Mark ${mark} Mute ${mute}`
       list height=80:
         for title in ["One", "Two"] key=title:
           text title

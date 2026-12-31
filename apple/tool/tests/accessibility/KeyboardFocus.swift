@@ -16,7 +16,7 @@ private final class GridPress: UIPress {
 
 extension AccessibilityChecks {
   func checkKeyboardFocus(_ host: SessionView, _ scene: Snapshot) {
-    if step == 23 {
+    if step == 27 {
       guard let titles = MainActor.assumeIsolated({ OpenMenu.of(host)?.items.map(\.title) })
       else { return poll() }
       if titles != ["Add"] { failures.append("Expected the Add menu") }
@@ -466,6 +466,38 @@ extension AccessibilityChecks {
         failures.append("Kept focus paint on the pooled card")
       }
       press("Start")
+    case 22:
+      for name in ["Apply", "Visible", "Enabled"] {
+        if (control(name)?.focusGroupPriority ?? .ignored) == .ignored {
+          failures.append("Missing Tab priority after revealing \(name)")
+        }
+      }
+      guard focus("Apply") else {
+        failures.append("Could not focus Apply")
+        return finish()
+      }
+      send(" ")
+      paint("Apply", [0, 255, 0])
+      control("Apply")?.removeTarget(nil, action: nil, for: .allEvents)
+      if host.gridCommands?.contains(where: { $0.input == " " || $0.input == "\r" }) == true {
+        failures.append("A button without a target took the activation keys")
+      }
+      move(UIKeyCommand.inputRightArrow, "Mark")
+      press("Mark", key: " ")
+    case 23...26:
+      let status = "Mark \(step == 23) Mute \(step == 25)"
+      if !scene.all.contains(where: { scene.text($0) == status }) {
+        failures.append("Expected \(status) at step \(step)")
+      }
+      switch step {
+      case 23: return press("Mark", key: "\r")
+      case 24:
+        move(UIKeyCommand.inputRightArrow, "Mute")
+        return press("Mute", key: " ")
+      case 25: return press("Mute", key: "\r")
+      default: break
+      }
+      fallthrough
     default:
       guard let plain = control("Plain"), let finishButton = control("Finish") else {
         return poll()

@@ -25,3 +25,16 @@ fn search_and_widget_roles_pass_without_landmarks() {
     );
     assert!(!crate::selection::accessibility(&native_dialog));
 }
+
+#[test]
+fn toolbar_needs_a_container_even_with_bottom_placement() {
+    for placement in ["", r#" toolbarPlacement="bottom""#] {
+        let (dir, plan) = compile_ios_plan(&format!(
+            "component App:\n  state on = false\n  action toggle:\n    on = !on\n  view:\n    button \"Format\" press=toggle role=\"toolbar\"{placement}\n"
+        ));
+        let errors = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|error| error.key.as_deref() == Some("host.ios.unpresented-role.toolbar")));
+    }
+}

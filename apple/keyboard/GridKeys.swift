@@ -53,8 +53,13 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
   return (controls, supplied)
 }
 
-/// A role change need not publish the controls below it. Read the old membership before applying it.
-@MainActor func retiringGridMembers(_ host: SessionView, _ revision: Revision) -> Set<UInt32>? {
+struct GroupChanges {
+  let retired: Set<UInt32>
+  let entries: [UInt32]
+}
+
+/// A role or ancestor change need not publish the controls below it.
+@MainActor func groupChanges(_ host: SessionView, _ revision: Revision) -> GroupChanges? {
   guard let scene = host.snapshot else { return nil }
   var roots = Set<UInt32>()
   func retire(_ id: UInt32, _ next: SceneRole?) {
@@ -68,14 +73,18 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
   for row in revision.removals where row.table == SceneTable.authored.rawValue {
     if let id = UInt32(exactly: row.key) { retire(id, nil) }
   }
-  guard !roots.isEmpty else { return nil }
-  return Set(roots.flatMap { members(scene, $0).controls.map { $0.stop.id } })
+  let entries = changedToolbarEntries(scene, revision)
+  guard !roots.isEmpty || !entries.isEmpty else { return nil }
+  let retired = Set(roots.flatMap { members(scene, $0).controls.map { $0.stop.id } })
+  return GroupChanges(retired: retired, entries: entries)
 }
 
 @MainActor func bindGrids(
-  _ host: SessionView, _ changed: Set<UInt32>, _ ancestors: Set<UInt32>, _ retired: Set<UInt32>?
+  _ host: SessionView, _ changed: Set<UInt32>, _ ancestors: Set<UInt32>, _ gates: Set<UInt32>,
+  _ previous: GroupChanges?
 ) {
   guard let scene = host.snapshot else { return }
+  let retired = previous?.retired
   // A nil identifier would make the control inherit its parent's Tab stop.
   func individualGroup(_ view: UIControl) -> String { String(describing: ObjectIdentifier(view)) }
   for id in retired.map(changed.union) ?? changed {
@@ -87,7 +96,10 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
       view.focusGroupPriority = .ignored
     }
   }
-  for root in ancestors.union(changed)
+  var roots = ancestors.union(changed)
+  roots.formUnion(gates)
+  if let previous { roots.formUnion(previous.entries) }
+  for root in roots
   where scene.role(root) == .grid || scene.role(root).pageToolbar {
     let (controls, supplied) = members(scene, root)
     let identifier = supplied ? nil : "exact.\(ObjectIdentifier(host)).\(root)"
@@ -173,7 +185,9 @@ extension SessionView {
       return key
     }
     var inputs = arrows + ends
-    if scene.role(group.id).pageToolbar {
+    if scene.role(group.id).pageToolbar, let control = focusView(stop, scene),
+      control.canActivateToolbarItem
+    {
       inputs += [" ", "\r"]
     }
     let keys = inputs.map { command($0, []) }
@@ -199,6 +213,7 @@ extension SessionView {
       next = key.modifierFlags == .control ? group.stops.last : at.after.last
     case _ where scene.role(group.id).pageToolbar:
       if key.input == " " || key.input == "\r" {
+        showKeyboardLook(self)
         focusView(stop, scene)?.activateToolbarItem()
         return
       }
