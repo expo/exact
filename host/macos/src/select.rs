@@ -1096,8 +1096,7 @@ fn handles(plan: &Plan, events: &[EventKind]) -> bool {
     plan.handlers.iter().any(|h| events.contains(&h.event))
 }
 
-/// Whether an element without a press listens for a double-click. It then takes the pointer
-/// itself.
+/// A double-click listener without a press handler takes the pointer itself.
 fn double_clicks_unpressed(plan: &Plan) -> bool {
     exact_core_plan::native_tables::listeners(plan, EventKind::Dblclick).any(|(_, node)| {
         node.node_type != NodeType::Pressable as u8
