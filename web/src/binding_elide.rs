@@ -82,9 +82,33 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
     if allow_derive && literal_choice(&ops) {
         return Some(());
     }
+    let scalar = |ty| {
+        matches!(
+            plan.type_(ty).kind,
+            TypeKind::Number | TypeKind::Bool | TypeKind::String
+        )
+    };
     if allow_derive && ops[0].op == Opcode::LoadDerive {
         use Opcode as Op;
         let (end, body) = ops[1..].split_last()?;
+        // A label can read a scalar field from the row's cached item.
+        // A computed record may do work of its own, so keep its label cache.
+        if body.first().is_some_and(|field| field.op == Op::Field) {
+            let record = plan.derives.get(ops[0].args[0] as usize)?;
+            let ty = plan.field_type(record.ty, body[0].args[0] as usize)?;
+            let text = matches!(&body[1..], [cast]
+                if cast.op == Op::Call && cast.args[0] == Stdlib::ToString as u64);
+            (record.owner.is_some()
+                && scalar(ty)
+                && end.op == Op::Return
+                && (body.len() == 1 || text))
+                .then_some(())?;
+            let source = crate::plan::decode(plan, record.body).ok()?;
+            return matches!(&source[..], [item, path @ .., ret]
+                if item.op == Op::LoadItem && ret.op == Op::Return
+                    && path.iter().all(|op| op.op == Op::Field))
+            .then_some(());
+        }
         // Formatting a cached boolean depends only on that flag.
         if matches!(body, [call] if call.op == Op::Call
             && call.args[0] == Stdlib::ToString as u64 && end.op == Op::Return
@@ -93,12 +117,6 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
             return Some(());
         }
     }
-    let scalar = |ty| {
-        matches!(
-            plan.type_(ty).kind,
-            TypeKind::Number | TypeKind::Bool | TypeKind::String
-        )
-    };
     let mut remaining = MAX_LEAF_OPS - ops.len();
 
     // Abstract stack tracks whether each value is statically proven to be a primitive scalar

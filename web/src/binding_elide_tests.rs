@@ -307,3 +307,40 @@ fn scalar_work_can_use_one_eager_derive_without_another_cache() {
     scope.visit = Some("visit");
     assert_eq!(decisions(&scope, false), [false; 8]);
 }
+
+#[test]
+fn a_row_keeps_the_record_without_caching_each_label() {
+    let compiled = contract::compile(
+        r#"type Product = { title: string, price: number, tags: string[] }
+component App:
+  state selected = ["sale"]
+  view:
+    column:
+      for item in [Product(title="Hat", price=5, tags=["sale"])] key=item.title:
+        let product = item
+        text product.title
+        text product.price.toString()
+        text (product.tags == selected ? "Yes" : "No")
+        let quote = Product(title=product.title, price=1 / product.price, tags=selected)
+        text quote.price.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.flat = true;
+    let fields = |dev| {
+        plan.bindings
+            .iter()
+            .filter(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_kernel_style::PropId::Text as u16
+            })
+            .map(|b| elide_value_binding(&plan, b.expr, &scope, dev).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fields(false), [false; 4]);
+    plan.facts.derive_cache.set(true);
+    assert_eq!(fields(true), [false; 4]);
+    assert_eq!(fields(false), [true, true, false, false]);
+}
