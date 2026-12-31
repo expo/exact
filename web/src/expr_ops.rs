@@ -605,15 +605,15 @@ pub(super) fn lower_ops(
                         counted,
                         query.map(|(_, query)| query),
                     );
-                    let at = locals.len();
+                    let local = locals.len();
                     locals.push(Entry {
                         style_type: source.style_type,
                         empty: source.empty,
-                        ..entry(format!("a{at}"), false)
+                        ..entry(format!("a{local}"), false)
                     });
                     locals.push(Entry {
                         style_type: Some(StyleType::Number),
-                        ..entry(format!("a{}", at + 1), true)
+                        ..entry(format!("a{}", local + 1), true)
                     });
                     callbacks.push((
                         end,
