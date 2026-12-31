@@ -1,9 +1,9 @@
 //! The admission rules that identify a compatible runner (LLP 1271.000).
+use super::styles::{ANY, ONLY, UNFRAMED, VALUES};
 use super::*;
 use sha2::{Digest, Sha256};
 
-/// Each rule that no list above holds. A program built before the rule then has
-/// another digest.
+/// Include rules outside the admission tables so an older runner has a different digest.
 const STANDARD: &[&str] = &[
     "translated",
     "menu bar",

@@ -16,7 +16,6 @@ mod protocol;
 mod styles;
 use menus::{Menus, MENU};
 pub(crate) use protocol::digest;
-use styles::{ANY, ONLY, UNFRAMED, VALUES};
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
