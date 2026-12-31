@@ -115,6 +115,13 @@ struct MacAnimationStart {
             );
         }
     }
+    let retire_observer = optional(
+        selected.fades && selected.animation_start,
+        r#"if host.retired {
+    NSWorkspace.shared.notificationCenter.removeObserver(
+      host, name: NSWorkspace.didWakeNotification, object: nil)
+  }"#,
+    );
     let frame_paced = selected.frame_timers;
     swift_sources!(swift; selected.clock => [&format!(r#"@MainActor func installAppClock(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{
   {observer}
@@ -124,7 +131,8 @@ struct MacAnimationStart {
 func rearmAppClock(_ host: SessionView) {{
   (host.wakeStorage as? MacWakeHost)?.rearm(host)
 }}
-func cancelAppClock(_ host: SessionView) {{
+@MainActor func cancelAppClock(_ host: SessionView) {{
+  {retire_observer}
   (host.wakeStorage as? MacWakeHost)?.cancel()
   host.wakeStorage = nil
 }}

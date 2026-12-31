@@ -91,9 +91,11 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       progress = Self.finalDirectedProgress(spec)
       before = spec.finalBefore
     } else {
-      guard let p = Self.directedProgress(spec, atLocalTime: time) else { return nil }
+      guard let p = Self.directedProgress(spec, atLocalTime: time, earliest: -.infinity) else {
+        return nil
+      }
       progress = p
-      before = spec.beforeFlag(at: time)
+      before = spec.beforeFlag(at: time, earliest: -.infinity)
     }
     return sampleTrack(
       spec: spec, progress: progress, before: before,
@@ -187,9 +189,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     }
   }
 
-  func apply(
-    _ host: SessionView, _ snapshot: Snapshot, _ updates: [UInt32], afterSleep: Bool = false
-  ) {
+  func apply(_ host: SessionView, _ snapshot: Snapshot, _ updates: [UInt32]) {
     guard !states.isEmpty || snapshot.hasTable(.keyframeanim) else { return }
     lazy var reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     for id in updates {
@@ -226,19 +226,25 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       }
       let start = MacAnimationStart(row)
       let changed = old?.start.ms != start.ms
-      if !afterSleep, !changed, let old, old.wire == wire, previous == basis { continue }
+      // Newly mounted layers can still be waiting for AppKit to attach
+      // their ancestors. Start them on the window's existing clock.
+      lazy var now = (host.layer ?? layer).convertTime(CACurrentMediaTime(), from: nil)
+      lazy var sinceStart = start.elapsed(host)
+      // A layout can arrive before the wake notification. Allow for the time between clock reads.
+      let restart =
+        start.ms != nil
+        && (changed
+          || old?.clocks.contains {
+            $0.pause == nil && abs(now - $0.start - (sinceStart ?? 0)) > 0.005
+          } == true)
+      if !restart, !changed, let old, old.wire == wire, previous == basis { continue }
       guard let decoded = MotionWire.decode(wire) else {
         timelines.remove(id)
         states.removeValue(forKey: id)?.clear()
         continue
       }
-      // Newly mounted layers can still be waiting for AppKit to attach
-      // their ancestors. Start them on the window's existing clock.
-      let now = (host.layer ?? layer).convertTime(CACurrentMediaTime(), from: nil)
       let wasDriven = timelines.drives(id)
       let driven = timelines.update(id, decoded.timeline, decoded.enter)
-      let restart = start.ms != nil && (changed || afterSleep)
-      lazy var sinceStart = start.elapsed(host)
       let clocks =
         driven
         ? []
@@ -256,7 +262,9 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       var channels = Channels(decoded.enter)
       let moves = driven ? channels.translate : nil
       if driven { channels.translate = nil }
-      if restart || driven || wasDriven || old?.enter != decoded.enter || previous != basis {
+      if restart || driven || wasDriven || old?.enter != decoded.enter
+        || previous != basis
+      {
         old?.clear()
         if !driven {
           play(decoded.enter, layer, basis, now, clocks: clocks, channels: channels) {
@@ -321,12 +329,14 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       let paused = pause != nil || spec.paused
       if paused || b.reduced || spec.activeDuration == 0 || delay + spec.activeDuration <= 0 {
         let delayed = !paused && !b.reduced && delay > 0
-        let current = Self.directedProgress(spec, atLocalTime: elapsed)
+        let current = Self.directedProgress(spec, atLocalTime: elapsed, earliest: -.infinity)
         let final =
           spec.fillsAfter && spec.activeDuration.isFinite ? Self.finalDirectedProgress(spec) : nil
         let progress = paused || delayed ? current : final
         if delayed || progress != nil {
-          let before = paused || delayed ? spec.beforeFlag(at: elapsed) : spec.finalBefore
+          let before =
+            paused || delayed
+            ? spec.beforeFlag(at: elapsed, earliest: -.infinity) : spec.finalBefore
           let list = progress.map { listValue(spec, $0, before: before) } ?? MotionList()
           let value = NSValue(caTransform3D: matrix(list))
           let hold = CAKeyframeAnimation(keyPath: "transform")
@@ -339,7 +349,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
           layer.add(hold, forKey: key)
         }
         if delayed { fill(at: now + delay) }
-      } else if let tr = listTrack(spec, matrix) {
+      } else if let tr = listTrack(spec, delayed: delay > 0, matrix) {
         let (anim, _) = makeAppleKeyframe(
           spec, "transform", tr.times, tr.values, tr.timings, layer, delay, clocks == nil, now: now)
         if delay == 0 { anim.beginTime = now }
@@ -444,12 +454,16 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       let held = CAKeyframeAnimation(keyPath: path)
       (held.duration, held.fillMode, held.isRemovedOnCompletion) = (0.0001, .both, false)
       if paused {
-        guard let p = Self.directedProgress(spec, atLocalTime: elapsed) else { return }
-        held.values = Array(repeating: sample(p, before: spec.beforeFlag(at: elapsed)), count: 2)
+        guard let p = Self.directedProgress(spec, atLocalTime: elapsed, earliest: -.infinity) else {
+          return
+        }
+        held.values = Array(
+          repeating: sample(p, before: spec.beforeFlag(at: elapsed, earliest: -.infinity)), count: 2
+        )
       } else if !reduced && active == 0 && delay > 0 {
         let before =
-          Self.directedProgress(spec, atLocalTime: elapsed).map {
-            sample($0, before: spec.beforeFlag(at: elapsed))
+          Self.directedProgress(spec, atLocalTime: elapsed, earliest: -.infinity).map {
+            sample($0, before: spec.beforeFlag(at: elapsed, earliest: -.infinity))
           } ?? resting
         (held.calculationMode, held.keyTimes) = (.discrete, [0, 1])
         held.values = [before, forward ? sample(final, before: spec.finalBefore) : resting]
@@ -465,8 +479,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     }
     guard
       let frames = buildTrack(
-        spec: spec, reverse: spec.direction == 1 || spec.direction == 3, resting: resting,
-        extract: track.value)
+        spec: spec, reverse: spec.direction == 1 || spec.direction == 3, delayed: delay > 0,
+        resting: resting, extract: track.value)
     else { return }
     let (anim, _) = makeAppleKeyframe(
       spec, path, frames.times, frames.values, frames.timings, layer, delay, exit, now: now)

@@ -18,8 +18,8 @@ struct MacAnimationStart {
 extension SessionView {
   // Core Animation stops during sleep. The session counts it.
   @objc func resumeTimedAnimations() {
-    guard let snapshot else { return }
-    fades.apply(self, snapshot, fades.timedNodes, afterSleep: true)
+    guard !retired, let snapshot else { return }
+    fades.apply(self, snapshot, fades.timedNodes)
   }
 }
 
