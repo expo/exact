@@ -796,3 +796,133 @@ for (const flags of [[], ['--dev']]) {
     expect(await page.locator('body').textContent()).toContain('"detail":"/missing"');
   }, flags), 120000);
 }
+
+published('a path choice checks the segment after choosing the first matching prefix',
+  'path-choice', await Bun.file(join(import.meta.dir, 'path-choice.contract')).text(), '/', async (page, mode) => {
+    for (const [button, path] of [
+      ['Red', '/red/a%20b'],
+      ['Blue', '/blue/%E6%9D%B1%E4%BA%AC'],
+      ['Gold', '/gold/42'],
+      ['Empty', '/gold/42'],
+      ['Slash', '/gold/42'],
+      ['Half', '/gold/%EF%BF%BD'],
+    ]) {
+      await press(page, button);
+      expect(new URL(page.url()).pathname).toBe(path);
+      expect(await page.getByTestId('address').textContent()).toBe(path);
+      expect(await page.getByTestId('url').textContent()).toBe(path);
+    }
+    await page.getByLabel('Segment').evaluate(field => {
+      field.value = '\ud800';
+      field.dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    await press(page, 'Red');
+    expect(new URL(page.url()).pathname).toBe('/gold/%EF%BF%BD');
+    expect(await page.getByTestId('address').textContent()).toBe('/gold/%EF%BF%BD');
+    if (mode === 'release') {
+      // Each inlined copy of the action needs one segment check.
+      const script = await page.evaluate(() => fetch('/').then(r => r.text()));
+      const copies = script.match(/"\/red\/"/g)?.length;
+      expect(copies).toBeGreaterThan(0);
+      expect(script.match(/PathParameter:/g)).toHaveLength(copies);
+    }
+  });
+
+for (const browser of ['chromium', 'firefox', 'webkit']) {
+  published(`a refused href clears only the link in ${browser}`, `href-trap-${browser}`, `routes nav:
+  home "/"
+    chat "/chat/:id"
+component App:
+  state id = ""
+  action change(value: string):
+    id = value
+  view:
+    column:
+      text:
+        text "Inline" role="link" href=path("chat", id) testId="inline"
+      link href=(id == "東京" ? id : path("chat", id)) testId="other":
+        column:
+          text "Other"
+      link href=path("chat", id) testId="chat":
+        text "Chat"
+      button "Restore" press=change("東京")
+      button "Clear" press=change("")
+      text top(nav).url testId="address"
+`, '/', async page => {
+    const inline = await page.getByTestId('inline').elementHandle();
+    expect(await inline.evaluate(node => node.localName)).toBe('a');
+    const other = page.getByTestId('other');
+    const chat = page.getByTestId('chat');
+    for (const button of [null, 'Clear']) {
+      if (button) await press(page, button);
+      expect(await chat.textContent()).toBe('Chat');
+      expect(await inline.getAttribute('href')).toBeNull();
+      expect(await inline.getAttribute('role')).toBeNull();
+      expect(await other.getAttribute('data-exact-away')).toBeNull();
+      expect(await chat.getAttribute('data-exact-local')).toBeNull();
+      expect(await chat.getAttribute('href')).toBeNull();
+      expect(await page.getByRole('link', {name: 'Chat'}).count()).toBe(0);
+      await press(page, 'Restore');
+      expect(await other.getAttribute('data-exact-away')).toBe('0');
+      expect(await chat.getAttribute('data-exact-local')).toBe('0');
+      expect(await inline.getAttribute('href')).toBe('/chat/%E6%9D%B1%E4%BA%AC');
+      expect(await chat.getAttribute('href')).toBe('/chat/%E6%9D%B1%E4%BA%AC');
+    }
+    await chat.click();
+    expect(new URL(page.url()).pathname).toBe('/chat/%E6%9D%B1%E4%BA%AC');
+  }, [], {'app.json': JSON.stringify({app: {id: 'test.paths', name: 'Paths'},
+    web_routes: {external_paths: ['/outside']}})}, browser);
+}
+
+for (const browser of ['chromium', 'firefox', 'webkit']) {
+  published(`a refused href keeps the server reply in ${browser}`, `href-reply-${browser}`, `routes nav:
+  home "/"
+  chat "/chat/:id"
+source names() -> string[]:
+  url "https://site.example/names"
+component App:
+  resource rows = names() as shape string[] else empty()
+  view:
+    column:
+      for name in rows key=name:
+        link href=path("chat", name) testId="row":
+          text (name == "" ? "Empty" : name)
+      text top(nav).url testId="address"
+`, null, async (page, mode, html) => {
+    const warnings = [];
+    page.on('console', message => {
+      if (message.type() === 'warning') warnings.push(message.text());
+    });
+    await page.route('https://site.example/', route => route.fulfill({contentType: 'text/html', body: html}));
+    await page.route('https://site.example/names', route => route.fulfill({json: ['a/b', '', '%2F']}));
+    await page.goto('https://site.example/');
+    await page.getByText('Empty', {exact: true}).waitFor();
+    expect(await rows(page)).toEqual(['a/b', 'Empty', '%2F']);
+    expect(await page.getByTestId('row').evaluateAll(nodes => nodes.map(n => n.getAttribute('href'))))
+      .toEqual([null, null, '/chat/%252F']);
+    expect(await page.getByRole('link').count()).toBe(1);
+    if (mode === 'development') expect(warnings.join(' ')).toMatch(/Unset href on node \d+.*PathParameter/);
+    await page.getByRole('link').click();
+    expect(new URL(page.url()).pathname).toBe('/chat/%252F');
+  }, [], {}, browser);
+}
+
+published('URL validation still rejects an unsafe turn inside a guarded href', 'href-validation', `routes nav:
+  home "/"
+  chat "/chat/:id"
+component App:
+  state id = "first"
+  action change:
+    id = "javascript:abc"
+  view:
+    column:
+      link href=(id == "first" ? path("chat", id) : id) testId="chat":
+        column:
+          text "Chat"
+      button "Change" press=change
+      text id testId="id"
+`, '/', async page => {
+  await press(page, 'Change');
+  expect(await page.getByTestId('chat').getAttribute('href')).toBe('/chat/first');
+  expect(await page.getByTestId('id').textContent()).toBe('first');
+});

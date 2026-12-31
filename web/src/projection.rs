@@ -93,6 +93,7 @@ pub(crate) struct Page {
     pub(crate) has_inline_script: bool,
     /// The page holds a script that needs nothing from the app (`run_fixed`).
     pub(crate) fixed_script: bool,
+    pub(crate) bound_scroll: bool,
     pub(crate) press_haptic: bool,
     pub(crate) file_symbol: Option<props::artwork::Retry>,
     pub(crate) command_key: bool,
@@ -209,6 +210,59 @@ struct Context<'a> {
     /// The key of the one page that a document without a session draws.
     top: Option<&'a str>,
     ids: props::MountedIds,
+    /// Only the finished document tells us whether startup can pause.
+    pending_offsets: Vec<(usize, Opening)>,
+}
+
+enum Opening {
+    Attributes(String),
+    Place,
+}
+
+fn place_box(live: bool) -> String {
+    // Adoption compares the request with the opening value even if the reader has moved on.
+    let remember = pick(
+        live,
+        "n._opened={scrollLeft:left&&+left,scrollTop:top&&+top};",
+    );
+    format!(
+        "const {{exactLeft:left,exactTop:top}}=n.dataset;{remember}\
+         n.scrollTo({{top,left,behavior:'instant'}})"
+    )
+}
+
+pub(crate) fn placement_script() -> String {
+    let place = crate::sanitize::escape_inline_script(&place_box(true));
+    format!(
+        "<script>{{const s=document.currentScript,n=s.previousElementSibling;s.remove();{place}}}</script>"
+    )
+}
+
+// A large document can paint while its last rows are still arriving. Place each box
+// as soon as its own children are parsed, before yielding to either startup task.
+fn place_before_pause(page: &mut Page, openings: Vec<(usize, Opening)>) {
+    if openings.is_empty() {
+        return;
+    }
+    let script = placement_script();
+    let inserts = openings.iter().map(|(at, opening)| {
+        let text = match opening {
+            Opening::Attributes(attrs) => attrs,
+            Opening::Place => &script,
+        };
+        (*at, text)
+    });
+    let extra: usize = inserts.clone().map(|(_, text)| text.len()).sum();
+    let mut html = String::with_capacity(page.html.len() + extra);
+    let mut start = 0;
+    for (at, text) in inserts {
+        html.push_str(&page.html[start..at]);
+        html.push_str(text);
+        start = at;
+    }
+    html.push_str(&page.html[start..]);
+    page.html = html;
+    page.fixed_script = true;
 }
 
 pub(crate) fn frame_region<'a>(
@@ -399,6 +453,7 @@ pub(crate) fn project_plan<'p>(
         outlet: ColdOutlet::Absent,
         top: None,
         ids: props::MountedIds::default(),
+        pending_offsets: Vec::new(),
     };
     for (index, root) in runner.roots().iter().enumerate() {
         let node = runner.view_node(*root).expect("A snapshot root exists");
@@ -434,6 +489,9 @@ pub(crate) fn project_plan<'p>(
         );
     }
     if context.census.markup_only {
+        if context.census.request_placement {
+            place_before_pause(&mut page, context.pending_offsets);
+        }
         context.ids.check(runner, context.census);
         return Ok(page);
     }
@@ -507,6 +565,10 @@ pub(crate) fn project_plan<'p>(
             .script(plan, page.cold, context.census)
             .map_err(unsupported)?
             .into();
+    }
+    // The offsets refer to the original markup, before any edits or leading scripts.
+    if page.boot.paused {
+        place_before_pause(&mut page, context.pending_offsets);
     }
     if page.activation.is_empty() {
         plan.facts.motion.drop_layout_marks(&mut page.html);
@@ -587,6 +649,17 @@ pub(crate) fn project_plan<'p>(
     let motion = &plan.facts.motion;
     let exits = motion.publish_closing(&mut page, plan, context.census);
     motion.publish_layouts(&mut page, plan, context.census);
+    // Decide after the shared activation. Only a document showing a bound box
+    // needs its position in place before the first gesture.
+    page.boot.cold &= !page.bound_scroll;
+    let waits = context.census.split_regions || context.census.data_regions;
+    if page.bound_scroll && (!live || waits) {
+        let place = place_box(live);
+        let leave = pick(live && !page.adopts, "document.currentScript.remove();");
+        page.run_fixed(&format!(
+            "for(const n of ({root}).querySelectorAll('[data-exact-top],[data-exact-left]')){{{place}}}{leave}"
+        ));
+    }
     crate::page_scroll::publish(plan, &mut page);
     crate::scroll_start::SCRIPT.publish(plan, &mut page, context.census);
     crate::animation_start::SCRIPT.publish(plan, &mut page, context.census);

@@ -3,6 +3,7 @@ import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {decodePng} from '../../tools/browser/png.mjs';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {webPublisher} from './support/browser.mjs';
 
@@ -127,6 +128,57 @@ async function open(name, source, {width = 900, flags = [], path = '/', init} = 
     },
   };
 }
+
+test('a fullscreen page paints over the default detail and Back reveals it', async () => {
+  const at = await open('default-detail', `routes nav:
+  root "/" split Sidebar width=280 minPane=240 maxPane=360 default=detail render=build:
+    detail "/detail" Detail render=request
+    focus "/focus" fullscreen Focus render=request
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  provide:
+    show = follow
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow width="100%" height="100%" position="relative":
+      outlet
+component Sidebar:
+  view:
+    text "Sidebar"
+component Detail:
+  inject:
+    show: action(string)
+  view:
+    column height="100%" background-color="red" testId="detail":
+      button "Open" testId="open" press=show("/focus")
+component Focus(entry: Entry):
+  view:
+    column navigationKey=\`\${entry.id}\` position="absolute" inset=0 background-color="green":
+      text "Focus" testId="focus"
+`, {width: 1180});
+  const pixel = async () => {
+    await at.page.waitForFunction(() => !document.activeViewTransition && !document.getAnimations().length);
+    const shot = await at.page.screenshot({clip: {x: 700, y: 350, width: 1, height: 1}});
+    return [...decodePng(shot).data];
+  };
+  await at.press('open');
+  await at.node('focus').waitFor();
+  expect(await at.drawn('detail')).toBe('div 280 1180 shown inert');
+  expect(await at.page.evaluate(() => getComputedStyle(document.elementFromPoint(700, 350)).backgroundColor)).toBe('rgb(0, 128, 0)');
+  expect(await pixel()).toEqual([0, 128, 0, 255]);
+  await at.page.goBack();
+  await at.node('open').waitFor();
+  expect(await pixel()).toEqual([255, 0, 0, 255]);
+  // A direct load must paint the same frame before the session starts.
+  await at.page.route('**/focus', route => route.fulfill({
+    path: join(dir, 'default-detail/site/focus/index.html'),
+    headers: {'Content-Security-Policy': "script-src 'none'"},
+  }));
+  await at.page.goto('https://app.test/focus');
+  await at.node('focus').waitFor();
+  expect(await pixel()).toEqual([0, 128, 0, 255]);
+  await at.close();
+}, 60000);
 
 const home = '  home "/" Home:\n';
 const split = '  home "/" split Home width=320:\n';

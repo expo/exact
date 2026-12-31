@@ -18,6 +18,10 @@ const APP_DESIGN: &str = "forma app\n\naxes\n  density = roomy | tight\n";
 /// entry is `card` (a `Card` component's source); `private` and `design`
 /// say whether it is a library.
 fn build(card: &str, private: bool, design: bool) -> Vec<CompileError> {
+    build_call(card, private, design, "Card()")
+}
+
+fn build_call(card: &str, private: bool, design: bool, call: &str) -> Vec<CompileError> {
     let dir = Folder::new();
     let at = "app/node_modules/@acme/lib";
     dir.write(
@@ -33,7 +37,7 @@ fn build(card: &str, private: bool, design: bool) -> Vec<CompileError> {
     dir.write("app/app.forma", APP_DESIGN);
     let app = dir.write(
         "app/app.contract",
-        "use Card from \"@acme/lib\"\n\ncomponent App\n  view\n    Card()\n      text \"fill\"\n",
+        &format!("use Card from \"@acme/lib\"\n\ncomponent App\n  view\n    {call}\n      text \"fill\"\n"),
     );
     let src = std::fs::read_to_string(&app).unwrap();
     match contract::compile_path_source_all(Path::new(&app), &src, false) {
@@ -1004,4 +1008,108 @@ fn slot_chains_follow_export_maps_and_type_token_leading() {
             .any(|e| e.message.contains("line-height")),
         "{all:?}"
     );
+}
+
+#[test]
+fn a_slot_transform_must_leave_visible_area() {
+    for (turn, hidden) in [
+        ("scale(0)", true),
+        ("translateX(30%) scale(0)", true),
+        ("translateX(30%) scale(50%)", false),
+        ("matrix(1, 2, 2, 4, 0, 0)", true),
+        ("perspective(800px) rotateY(6deg)", false),
+        ("perspective(0px) rotateY(6deg)", false),
+        ("rotateX(89.99deg)", false),
+        ("perspective(800px) rotateX(90deg)", true),
+        ("rotateY(89.99deg)", false),
+        ("rotateY(1.5707963rad)", true),
+        ("rotateY(-1.5707964rad)", true),
+        ("rotateY(90deg)", true),
+        ("rotateY(-270deg)", true),
+    ] {
+        let errors = build(
+            &card(&format!(
+                "    column transform=\"{turn}\"\n      children\n"
+            )),
+            true,
+            true,
+        );
+        assert_eq!(!errors.is_empty(), hidden, "{turn}: {errors:?}");
+        if hidden {
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains("collapses its area")),
+                "{errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn slot_transforms_are_checked_after_prop_substitution() {
+    let source = r#"component Card
+  props
+    turn: TYPE
+  slot
+  view
+    column transform=turn
+      children
+"#;
+    for ty in [
+        r#"enum<"rotateY(90deg)", "rotateY(6deg)", "scale(0)", "scale(2)">"#,
+        "string",
+    ] {
+        let card = source.replace("TYPE", ty);
+        for (value, hidden) in [
+            ("rotateY(90deg)", true),
+            ("rotateY(6deg)", false),
+            ("scale(0)", true),
+            ("scale(2)", false),
+        ] {
+            let call = format!(r#"Card(turn="{value}")"#);
+            let errors = build_call(&card, true, true, &call);
+            assert_eq!(!errors.is_empty(), hidden, "{ty} {call} {errors:?}");
+            if hidden {
+                assert!(
+                    errors
+                        .iter()
+                        .any(|e| e.message.contains("collapses its area")),
+                    "{errors:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_slot_transform_can_choose_between_a_prop_and_a_literal() {
+    for (prop, literal, hidden) in [
+        ("scale(2)", "none", false),
+        ("scale(0)", "none", true),
+        ("scale(2)", "scale(0)", true),
+    ] {
+        let card = format!(
+            r#"component Card
+  props
+    enabled: bool
+    turn: string
+  slot
+  view
+    column transform=(enabled ? turn : "{literal}")
+      children
+"#
+        );
+        let call = format!(r#"Card(enabled=true, turn="{prop}")"#);
+        let errors = build_call(&card, true, true, &call);
+        assert_eq!(!errors.is_empty(), hidden, "{errors:?}");
+        if hidden {
+            assert!(
+                with(&errors, "lower-anatomy-slot")
+                    .iter()
+                    .any(|e| e.message.contains("scale(0)")),
+                "{errors:?}"
+            );
+        }
+    }
 }

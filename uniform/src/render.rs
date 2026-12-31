@@ -1,6 +1,6 @@
 use crate::{
     Bytes, Corners, Gradient, Group, Image, Item, Page, Quad, QuickMap, QuickSet, RasterKey,
-    Shadow, Shape,
+    Shadow, Shape, Wash,
     atlas::{Atlas, Place},
     lower::{Placed, placed},
     parts::{Cross, Edges, Making, Needs, Part, meet, parts_of, splits_pixels},
@@ -15,7 +15,7 @@ use std::{
 mod instances;
 mod pictures;
 use {
-    instances::{Instances, Room},
+    instances::{Instances, KeptTexts, Room},
     pictures::Kept,
 };
 
@@ -225,6 +225,7 @@ pub(crate) struct Cover {
 }
 
 /// An instance's edges, and a hash of what it draws there that no place on the atlas changes.
+#[derive(Clone, Copy)]
 pub(crate) struct Mark {
     pub edges: [f32; 4],
     pub hash: u64,
@@ -305,6 +306,8 @@ pub struct Renderer {
     /// shows it to the first room share one handle.
     textures: Vec<(u32, u32)>,
     pictures: QuickMap<RasterKey, Kept>,
+    /// The pictures of the page that it makes by itself.
+    washes: QuickMap<RasterKey, Wash>,
     /// How many times [`Self::forget`] was called.
     forgets: u64,
     next_texture: u32,
@@ -320,6 +323,7 @@ pub struct Renderer {
     pub(crate) chunks: Vec<Chunk>,
     pub(crate) covers: Vec<Cover>,
     pub(crate) marks: Vec<Mark>,
+    kept: KeptTexts,
     /// The page's fades, each after the one it is in.
     fades: Vec<Drawn>,
     /// The handle and size of each texture that fades are drawn into, and those outgrown.
@@ -434,6 +438,7 @@ impl Renderer {
             atlas: Atlas::new(SIDES[0]),
             textures: vec![],
             pictures: QuickMap::default(),
+            washes: QuickMap::default(),
             forgets: 0,
             next_texture: first_handle,
             drawing: 0,
@@ -444,6 +449,7 @@ impl Renderer {
             chunks: vec![],
             covers: vec![],
             marks: vec![],
+            kept: KeptTexts::default(),
             fades: vec![],
             sheets: vec![],
             outgrown: vec![],
@@ -481,9 +487,7 @@ impl Renderer {
         placed: &[Placed],
     ) -> Vec<(usize, [f32; 4], bool)> {
         let shown = self.chunks.iter().enumerate().filter_map(|(at, chunk)| {
-            let has = chunk
-                .picture()
-                .is_none_or(|key| self.pictures.contains_key(&key));
+            let has = chunk.picture().is_none_or(|key| self.has(&key));
             Some((at, chunk.shown(screen, placed)?, has))
         });
         shown.collect()
@@ -497,8 +501,9 @@ impl Renderer {
         self.covers.clear();
         self.marks.clear();
         self.fades.clear();
-        self.instances = None;
         self.groups.clone_from(&page.groups);
+        let washes = page.washes.iter().map(|wash| (wash.key, wash.clone()));
+        self.washes = washes.collect();
         let made = self.instances(page)?;
         if made.rooms.iter().any(|room| room.places() > PLACES) {
             return Err("more rounded boxes in each other cut one thing than the uniform renderer has room for; fix: take rounded corners from some of them".into());
@@ -509,6 +514,7 @@ impl Renderer {
         self.marks = made.marks;
         self.fades = made.fades;
         self.instances = Some(made.data);
+        self.kept = made.kept;
         Ok(())
     }
 
@@ -525,7 +531,7 @@ impl Renderer {
             .chunks
             .iter()
             .filter_map(|chunk| Some((chunk.away(screen, placed), chunk.picture()?)))
-            .filter(|(away, key)| *away <= WANTED && !self.pictures.contains_key(key))
+            .filter(|(away, key)| *away <= WANTED && !self.has(key))
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut seen = QuickSet::default();
@@ -549,6 +555,7 @@ impl Renderer {
         let near = near.filter_map(Chunk::picture).collect();
         let mut frame = self.begin();
         self.forget(&mut frame, &near, 0);
+        self.make_shown(screen, &placed);
         self.upload(&mut frame);
         let [red, green, blue] = background;
         let pass = self.pass(
@@ -571,6 +578,11 @@ impl Renderer {
             frame.bytes.clear();
             self.spare = frame;
         }
+    }
+
+    /// Lets go of what it keeps of the texts on its page, which only makes the next page slower.
+    pub(crate) fn forget_texts(&mut self) {
+        self.kept = KeptTexts::default();
     }
 
     /// Lets go of the memory kept for the next frame, which then takes new.
@@ -598,6 +610,23 @@ impl Renderer {
 
     /// Adds what makes that to a frame.
     pub(crate) fn prepare(&mut self, frame: &mut Frame) {
+        if let Some(data) = self.instances.take().filter(|data| !data.is_empty()) {
+            let buffer = self.buffer(frame, data.len() as u32 / STRIDE);
+            // An empty frame takes them where they are: those of a long page are more than a megabyte.
+            let bytes = match frame.bytes.is_empty() {
+                true => {
+                    let length = data.len() as u32;
+                    frame.bytes = data;
+                    ByteRange { offset: 0, length }
+                }
+                false => append(frame, &data),
+            };
+            frame.commands.push(Command::WriteBuffer {
+                buffer,
+                offset: 0,
+                bytes,
+            });
+        }
         if !self.ready {
             self.create(frame);
             self.ready = true;
@@ -610,26 +639,32 @@ impl Renderer {
             destroy(frame, index);
         }
         self.make_textures(frame);
-        for (place, mask) in std::mem::take(&mut self.masks) {
-            let bytes = append(frame, &mask.coverage);
+        let mut new = std::mem::take(&mut self.masks);
+        new.sort_unstable_by_key(|(place, _)| (place.texture, place.at[1], place.at[0]));
+        // A write is a copy of its own for the driver and the GPU, and new masks are mostly side by side.
+        for run in new.chunk_by(|(left, _), (right, _)| left.is_beside(right)) {
+            let (Place { texture, at, .. }, _) = run[0];
+            let width: u32 = run.iter().map(|(place, _)| place.size[0]).sum();
+            let height = run.iter().map(|(place, _)| place.size[1]).max();
+            let (offset, length) = (frame.bytes.len() as u32, width * height.unwrap_or(0));
+            frame.bytes.resize((offset + length) as usize, 0);
+            for (place, mask) in run {
+                let left = offset + place.at[0] - at[0];
+                let rows = frame.bytes[left as usize..].chunks_mut(width as usize);
+                for (row, part) in rows.zip(mask.coverage.chunks_exact(mask.width as usize)) {
+                    row[..part.len()].copy_from_slice(part);
+                }
+            }
             let region = Rect {
-                x: place.at[0],
-                y: place.at[1],
-                width: mask.width,
-                height: mask.height,
+                x: at[0],
+                y: at[1],
+                width,
+                height: length / width,
             };
-            let texture = Handle::new(self.textures[place.texture].0, 1);
-            let write = Command::WriteTexture(texture, region, bytes, mask.width, 0);
+            let texture = Handle::new(self.textures[texture].0, 1);
+            let bytes = ByteRange { offset, length };
+            let write = Command::WriteTexture(texture, region, bytes, width, 0);
             frame.commands.push(write);
-        }
-        if let Some(data) = self.instances.take().filter(|data| !data.is_empty()) {
-            let buffer = self.buffer(frame, data.len() as u32 / STRIDE);
-            let bytes = append(frame, &data);
-            frame.commands.push(Command::WriteBuffer {
-                buffer,
-                offset: 0,
-                bytes,
-            });
         }
     }
 
@@ -1121,8 +1156,12 @@ impl Renderer {
     /// that does not hold them has more textures.
     fn instances<'a>(&mut self, page: &'a Page) -> Result<Instances<'a>, String> {
         if self.atlas.masks.is_empty() {
-            let has_mask = |item: &&Item| !matches!(item, Item::Quad(_) | Item::Image(_));
-            if page.items.iter().filter(has_mask).nth(FEW).is_some() {
+            let masks = |item: &Item| match item {
+                Item::Quad(_) | Item::Image(_) => 0,
+                Item::Letters(index) => page.texts[*index as usize].letters.items.len(),
+                _ => 1,
+            };
+            if page.items.iter().map(masks).sum::<usize>() > FEW {
                 self.atlas.side = self.atlas.side.max(MANY);
             }
         }
@@ -1131,7 +1170,12 @@ impl Renderer {
         let one = self.atlas.textures() == 1;
         let mut sides = SIDES.into_iter().filter(|side| one && *side >= next);
         loop {
-            if let Some(made) = Instances::of(page, &mut self.atlas, &mut self.masks) {
+            // In the memory of those that no frame took, or of a frame that came back.
+            let old = self.instances.take();
+            let data = old.unwrap_or_else(|| std::mem::take(&mut self.spare.bytes));
+            let kept = std::mem::take(&mut self.kept);
+            let made = Instances::of(page, &mut self.atlas, &mut self.masks, data, kept);
+            if let Some(made) = made {
                 self.atlas.close();
                 return Ok(made);
             }

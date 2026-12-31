@@ -504,15 +504,13 @@ fn colour_roles(table: &Value, kernel: &Value, rust: &mut String) {
         .collect::<Vec<Value>>();
     enumeration_with_default(rust, &mut String::new(), "ColourRole", &roles, Some("none"));
     let roles = lines(fields(), |f| format!("({:?}, self.{}),", s(&f[2]), s(&f[0])));
-    w!(rust, "impl ColourRoles {{\n\
+    w!(
+        rust,
+        "impl ColourRoles {{\n\
         /// The authored property and its role, in field order.\n\
         pub fn roles(&self) -> impl Iterator<Item = (&'static str, ColourRole)> {{\n\
-        [{roles}].into_iter().filter(|&(_, role)| role != ColourRole::None)\n}}\n\
-        #[cold]\npub fn refusal(&self, reader: &str) -> Option<String> {{\n\
-        let (property, role) = self.roles().next()?;\n\
-        let name = role.name();\n\
-        let prefix = if name.starts_with(|c: char| c.is_ascii_lowercase()) {{ \"-exact-\" }} else {{ \"\" }};\n\
-        Some(format!(\"{{reader}} does not present platform colour role `{{prefix}}{{name}}` for {{property}} (node {{}}); select a reader for that role\", self.node))\n}}\n}}\n");
+        [{roles}].into_iter().filter(|&(_, role)| role != ColourRole::None)\n}}\n}}\n"
+    );
 }
 
 fn swift_traits(v: &Value) -> String {
@@ -634,9 +632,12 @@ fn main() {
         "sdui",
         "text_language",
         "inset_clip",
+        "apple_backdrop",
+        "backdrop_colour",
         "mac_meter",
         "shared_labels",
         "route_motion",
+        "glass_unions",
         "split_detail_bar",
         "box_edges",
         "scroll_clip",
@@ -739,11 +740,17 @@ fn main() {
     if !optional::named("focus_look") {
         omit(&mut table, &["tables"], "focus_look");
     }
+    if !optional::named("backdrop_colour") {
+        omit(&mut table, &["tables"], "backdrop_colour");
+    }
     if !optional::named("shared_labels") {
         omit(&mut table, &["tables"], "shared_labels");
     }
     if !optional::named("route_motion") {
         omit(&mut table, &["tables"], "route_motion");
+    }
+    if !optional::named("glass_unions") {
+        omit(&mut table, &["tables"], "glass_unions");
     }
     if !optional::named("box_edges") {
         omit(&mut table, &["tables"], "box_edges");
@@ -1108,6 +1115,7 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
         "shortcuts",
         "advisory",
         "markdown_labels",
+        "box_paint",
         "field_decorations",
         "access_sets",
     ] {

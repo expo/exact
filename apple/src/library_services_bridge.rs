@@ -4,14 +4,24 @@
 //! Every mutable object hangs off the session's `ExactLibraryServicesHost` pointer retained by
 //! `SwiftServicesHost` and released once via `release_host` when the last Rust consumer drops.
 
-use super::{AppleBackgroundHooks, AppleLifeHooks, AppleServiceConfig};
-use exact_library_session::{LifeEvent, Replies, ServiceError};
+use super::{AppleBackgroundHooks, AppleLifeHooks, ApplePlatformMainHook, AppleServiceConfig};
+use exact_library_session::{abi, LifeEvent, MainClosure, Replies, ServiceError};
 use std::ffi::c_void;
+#[cfg(any(test, all(exact_app_library, exact_app_files)))]
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 
 pub type ExpireCb = unsafe extern "C" fn(*mut c_void, bool, u64);
 pub type BytesDoneCb = unsafe extern "C" fn(*mut c_void, bool, *const u8, usize);
+pub type PlatformInvokeCb = unsafe extern "C" fn(
+    *mut c_void,
+    u8,
+    *const c_void,
+    *const c_void,
+    *const c_void,
+    *const c_void,
+);
+pub type PlatformDropCb = unsafe extern "C" fn(*mut c_void);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -68,6 +78,14 @@ pub struct ExactAppleServicesHooks {
         *mut c_void,
         BytesDoneCb,
     ) -> bool,
+    pub platform_main: unsafe extern "C" fn(
+        *mut c_void,
+        *mut c_void,
+        PlatformInvokeCb,
+        PlatformDropCb,
+        *mut c_void,
+        BytesDoneCb,
+    ),
 }
 
 #[repr(C)]
@@ -91,10 +109,27 @@ pub struct ExactAppleFolders {
 pub struct ExactAppleHttpHooks {
     pub open: unsafe extern "C" fn(
         *mut c_void,
-        unsafe extern "C" fn(*mut c_void, u64, bool, u16, *const u8, usize, *const u8, usize),
+        unsafe extern "C" fn(*mut c_void, u64, u8, u16, *const u8, usize, u64),
         unsafe extern "C" fn(*mut c_void),
     ) -> *mut c_void,
-    pub start: unsafe extern "C" fn(*mut c_void, u64, *const u8, usize, *const u8, usize, u8, u64),
+    pub start: unsafe extern "C" fn(
+        *mut c_void,
+        u64,
+        *const u8,
+        usize,
+        u8,
+        *const u8,
+        usize,
+        u64,
+        i64,
+        u8,
+        *const u8,
+        usize,
+        u8,
+        u64,
+    ),
+    pub read_next: unsafe extern "C" fn(*mut c_void, u64),
+    pub push_body: unsafe extern "C" fn(*mut c_void, u64, *const u8, usize, bool),
     pub cancel: unsafe extern "C" fn(*mut c_void, u64),
     pub close: unsafe extern "C" fn(*mut c_void),
 }
@@ -199,6 +234,67 @@ unsafe extern "C" fn sync_bytes_cb(ctx: *mut c_void, ok: bool, ptr: *const u8, l
     } else {
         Err(String::from_utf8_lossy(&bytes).into_owned())
     };
+}
+
+unsafe extern "C" fn platform_invoke_trampoline(
+    ctx: *mut c_void,
+    kind: u8,
+    h0: *const c_void,
+    h1: *const c_void,
+    h2: *const c_void,
+    h3: *const c_void,
+) {
+    if ctx.is_null() {
+        return;
+    }
+    // SAFETY: `ctx` was allocated by `Box::into_raw(Box::new(closure))` and Swift's
+    // `MainClosureBox` invokes either `platform_invoke_trampoline` or `platform_drop_trampoline`
+    // strictly once.
+    let closure: Box<MainClosure> = Box::from_raw(ctx.cast());
+    let mut handles = abi::PlatformHandles::empty(kind);
+    if kind == abi::platform_kind::IOS {
+        handles.ios_window_scene = h0.cast_mut();
+        handles.ios_window = h1.cast_mut();
+        handles.ios_view_controller = h2.cast_mut();
+    } else if kind == abi::platform_kind::MACOS {
+        handles.macos_window = h0.cast_mut();
+    }
+    let _ = h3;
+    (*closure).run_with(&handles);
+}
+
+unsafe extern "C" fn platform_drop_trampoline(ctx: *mut c_void) {
+    if !ctx.is_null() {
+        // SAFETY: Drops the unexecuted `MainClosure` once when the session closes first.
+        drop(Box::from_raw(ctx.cast::<MainClosure>()));
+    }
+}
+
+unsafe extern "C" fn platform_done_trampoline(
+    ctx: *mut c_void,
+    ok: bool,
+    ptr: *const u8,
+    len: usize,
+) {
+    if ctx.is_null() {
+        return;
+    }
+    // SAFETY: `ctx` was allocated by `Box::into_raw(Box::new(done))` and invoked once.
+    let done: Box<Box<dyn FnOnce(Result<(), ServiceError>) + Send>> = Box::from_raw(ctx.cast());
+    if ok {
+        done(Ok(()));
+    } else {
+        let raw = if ptr.is_null() || len == 0 {
+            "platform main thread request cancelled".to_owned()
+        } else {
+            String::from_utf8_lossy(std::slice::from_raw_parts(ptr, len)).into_owned()
+        };
+        let err = match raw.split_once(':') {
+            Some((code, msg)) => ServiceError::new(code, msg.trim()),
+            None => ServiceError::new("E_UNAVAILABLE", raw),
+        };
+        done(Err(err));
+    }
 }
 
 unsafe extern "C" fn async_bytes_cb(ctx: *mut c_void, ok: bool, ptr: *const u8, len: usize) {
@@ -540,14 +636,35 @@ pub unsafe fn config_from_swift(
         })),
     };
 
+    let pm_host = shared_host.clone();
+    let platform_main: ApplePlatformMainHook = Arc::new(move |closure, done| {
+        let closure_ctx = Box::into_raw(Box::new(closure)).cast::<c_void>();
+        let reply_ctx = Box::into_raw(Box::new(done)).cast::<c_void>();
+        // SAFETY: Swift's `MainClosureBox` owns both boxes and invokes invoke/drop + done strictly once.
+        unsafe {
+            (pm_host.hooks.platform_main)(
+                pm_host.raw,
+                closure_ctx,
+                platform_invoke_trampoline,
+                platform_drop_trampoline,
+                reply_ctx,
+                platform_done_trampoline,
+            );
+        }
+    });
+
     let _ = (folders, access_group, access_group_len);
     AppleServiceConfig {
         life: Some(life),
         background: Some(background),
+        platform_main: Some(platform_main),
+        packages: None,
         #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
         access_group: access_group_from_c(access_group, access_group_len),
         #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
         la_host: Some(Arc::new(SwiftLaAuthHost(shared_host.clone()))),
+        #[cfg(test)]
+        secrets_override: None,
         #[cfg(any(test, all(exact_app_library, exact_app_files)))]
         folders: folders_from_c(folders),
         #[cfg(any(test, all(exact_app_library, exact_app_files)))]

@@ -470,7 +470,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         }
         let range = if horizontal {
-            port.maximum
+            Self::authored_bottom(session, id, port.maximum).1
         } else {
             port.horizontal_maximum
         };
@@ -580,7 +580,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let port = session.core().scroll_port(id).expect("a scroller");
         let ([along, across], range) = match horizontal {
-            true => (by, port.maximum),
+            true => (by, Self::authored_bottom(session, id, port.maximum).1),
             false => ([by[1], by[0]], port.horizontal_maximum),
         };
         let numbers = &mut self.view.numbers;
@@ -591,7 +591,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             numbers.remember_offsets(id, numbers.scroll_offset(id), f64::NAN);
             self.view.forget_frames();
         }
-        self.scroll_event(node, ScrollMotion::By(-along), writes)
+        self.scroll_event(node, ScrollMotion::By(-along), false, writes)
             .map_or_else(|v| v, |_| Verdict::Accepted)
     }
 
@@ -692,8 +692,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let low = y - f64::from(port.top);
                     aligned(top, port.height, [low - mt, low + h + mb], [pt, pb], block)
                 };
-                let Some(pos) = self.scroll_event(node, ScrollMotion::Offset(offset), writes)?
-                else {
+                let motion = ScrollMotion::Offset(offset);
+                let Some(pos) = self.scroll_event(node, motion, false, writes)? else {
                     break;
                 };
                 if pos.offset != if horizontal { left } else { top } {

@@ -362,6 +362,7 @@ pub fn native_hints(plan: &Plan) -> bool {
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
+        || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "shortcut")
         || icon_rows(plan)
         || selection_actions(plan)
         || keyboard_actions(plan)
@@ -377,7 +378,6 @@ pub fn native_hints(plan: &Plan) -> bool {
         || !plan.result_actions().is_empty()
 }
 
-// MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
 pub fn menu_commands(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         // A computed placement is that of a selection action.
@@ -390,6 +390,7 @@ pub fn menu_commands(plan: &Plan) -> bool {
                             | "dock"
                             | "status"
                             | "selection"
+                            | "shortcut"
                             | "only"
                             | "search"
                             | "separator"
@@ -768,10 +769,10 @@ pub use exact_core_plan::native_tables::uses_text_popover as text_popover;
 pub use exact_engine_origin::plan_reads_wall_clock as reads_wall_clock;
 pub use exact_origin_state::time::reads_region;
 pub use fields::{
-    alert_default, bare_field, block_handles, block_moves, date_picker, field_graphemes,
-    field_submit, field_without_value, growing_textarea, header_default, markdown_editor,
-    markdown_format, password_field, prompt_fields, search_field, spaced_field, textarea,
-    textarea_input,
+    alert_default, bare_field, block_handles, block_moves, date_picker, editor_lines,
+    field_graphemes, field_submit, field_without_value, growing_textarea, header_default,
+    markdown_editor, markdown_format, password_field, prompt_fields, search_field, spaced_field,
+    textarea, textarea_input,
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
@@ -823,7 +824,7 @@ pub(crate) fn smart_typing(plan: &Plan) -> bool {
 }
 
 pub fn writing_suggestions(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::WritingSuggestions])
+    native_property(plan, &[PropId::WritingSuggestions, PropId::WritingTools])
 }
 
 pub(crate) fn next_on_pad(plan: &Plan) -> bool {
@@ -963,7 +964,8 @@ pub(crate) fn style_refusals_for_product(
     // inherited by the row or introduced within its content cannot.
     let mut promoted = std::collections::BTreeSet::new();
     let mut parents = std::collections::BTreeSet::new();
-    if tier2 && (requires_label_breaks(plan) || line_room(plan) || numerals(plan)) {
+    let native_lines = || line_room(plan) || exact_core_plan::font_leading(plan);
+    if tier2 && (requires_label_breaks(plan) || native_lines() || numerals(plan)) {
         promoted.extend(
             exact_core_plan::tier2_text_promotions(plan, &vectors)
                 .into_iter()
@@ -994,6 +996,7 @@ pub(crate) fn style_refusals_for_product(
     let projected = mounts.apple_visibility(true);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
     let gaps_lines = &exact_core_plan::gaps_lines(plan);
+    let leading = &exact_core_plan::requests_leading(plan);
     classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
@@ -1020,7 +1023,8 @@ pub(crate) fn style_refusals_for_product(
                     let conflicts = (id == StyleId::Hyphens as u32
                         || id == StyleId::ContentTransition as u32
                         || id == StyleId::TextBoxTrim as u32
-                        || gaps_lines(b))
+                        || gaps_lines(b)
+                        || leading(b))
                         && !promoted.is_empty()
                         && *promoted_here;
                     let (name, carried) = style(&b, conflicts);
@@ -1102,11 +1106,13 @@ pub(crate) fn scroll_drag_end(plan: &Plan) -> bool {
     listens(plan, EventKind::Scrolldragend)
 }
 
-/// Lists read offsets for windowing and edges. Plain scrollers need reports
-/// only for authored callbacks (LLP 1172.005 E2), such as the `toggle` of a row's swipe.
+/// Lists read offsets for windowing and edges. A plain scroller can move a pane
+/// across its clip even when the app has no scroll handler.
 pub fn reports(plan: &Plan) -> bool {
     exact_core_plan::geometry_scroll_phase(plan)
         || has_node(plan, NodeType::List)
+        || has_node(plan, NodeType::ScrollView)
+            && exact_core_plan::host_facts::reads_visible_visits(plan)
         || exact_core_plan::uses_scroll_metrics(plan)
         || exact_core_plan::snap_changes(plan)
         || exact_core_plan::presentation::has_swipe_toggles(plan)
@@ -1167,10 +1173,9 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         node.node_type == NodeType::Image as u8
             && mounts.ancestors(&node).into_iter().any(|parent| {
-                matches!(
-                    NodeType::from_wire(plan.node(parent).node_type),
-                    Some(NodeType::Control | NodeType::Pressable)
-                )
+                let parent = plan.node(parent);
+                parent.node_type == NodeType::Control as u8
+                    || keys::custom_control(plan, &parent, native_kind(plan, &parent))
             })
     })
 }
@@ -1189,7 +1194,7 @@ mod access;
 use access::names_role;
 pub(crate) use access::{
     access_disabled, accessibility_focus, disclosures, element_access, may_have_role,
-    radio_segments, status_announcements,
+    radio_segments, scroll_status, status_announcements,
 };
 pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
 mod keys;
@@ -1387,8 +1392,8 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    back_title, context_menu_actions, large_titles, late_bar, leading_titles,
-    prominent_header_button, split_detail_bar, tab_targets, uikit_navigation_chrome,
+    back_title, context_menu_actions, large_titles, late_bar, leading_titles, prominent_bar_button,
+    split_detail_bar, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
     clear_bars, header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,

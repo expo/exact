@@ -294,6 +294,14 @@ impl Model {
             }
             hit => Some(hit).filter(retained),
         });
+        // Tab goes on from the place of a control that has gone or is off.
+        let lost = focused.filter(|_| self.focused.is_none() && old.url == self.frame.url);
+        let own = match lost {
+            Some(Hit::Control(t)) => Some(places::Place::own(node(t))),
+            _ => None,
+        };
+        let start = own.or(self.start.filter(|_| old.url == self.frame.url));
+        self.start = start.map(|place| tabs::Order::read(&old).follow(place, controls));
         for c in controls {
             let Some(port) = &c.port else { continue };
             let top = self.offsets.entry(c.target).or_default();
@@ -745,9 +753,13 @@ impl Model {
     }
     pub fn focus(&mut self, hit: Option<Hit>) {
         self.suspended = None;
+        self.start = None;
         self.change_focus(hit);
     }
     fn change_focus(&mut self, hit: Option<Hit>) {
+        if hit.is_some() {
+            self.start = None;
+        }
         if self.focused == hit {
             return;
         }
@@ -1007,8 +1019,20 @@ impl Model {
         self.moved = true;
         self.show_bar(t);
     }
-    /// Scroll the innermost port under the pointer that can still move.
+    #[cfg(test)]
     pub fn scroll_by(&mut self, x: f32, y: f32, amount: Amount) -> Option<Target> {
+        self.scroll_held(x, y, amount, None)
+    }
+
+    /// Scroll the innermost port under the pointer that can still move, or only the port that has
+    /// the gesture.
+    pub fn scroll_held(
+        &mut self,
+        x: f32,
+        y: f32,
+        amount: Amount,
+        held: Option<Target>,
+    ) -> Option<Target> {
         let under = |p: &&Placed| {
             let c = &self.frame.controls[p.index];
             inside(p.clip, x, y) && (!c.passive || c.port.is_some()) && !c.meta.pointer_ignored
@@ -1022,6 +1046,9 @@ impl Model {
         };
         let (target, to) = self.lineage(top).flat_map(ports).find_map(|c| {
             let port = c.port.as_ref()?;
+            if held.is_some_and(|held| held != c.target) {
+                return None;
+            }
             let delta = match amount {
                 Amount::Pixels(dy) => f64::from(dy),
                 Amount::Notches(n) => f64::from(n) * f64::from(c.rect.h).powf(2. / 3.),
@@ -1029,7 +1056,7 @@ impl Model {
             let from = self.offsets[&c.target];
             let end = f64::from((port.extent.1 - c.rect.h).max(0));
             let to = (from + delta).clamp(0., end);
-            (to != from).then_some((c.target, to))
+            (to != from || port.end.contains).then_some((c.target, to))
         })?;
         self.scroll_to(target, to);
         Some(target)
@@ -1104,32 +1131,7 @@ impl Model {
             self.focus(Some(Hit::Row(t, i)));
             return;
         }
-        // A pinned box paints late and keeps its place in the page.
-        let passed = self.passed();
-        let mut placed: Vec<_> = self.placed.iter().map(|p| p.index).collect();
-        placed.sort_unstable();
-        let items: Vec<_> = placed
-            .into_iter()
-            .map(|i| &self.frame.controls[i])
-            .filter(|c| c.enabled && !c.passive && c.interactive())
-            .filter(|c| !passed.contains(&c.target))
-            .map(|c| Hit::Control(c.target))
-            .chain(self.back_button())
-            .collect();
-        let n = items.len();
-        if n == 0 {
-            return;
-        }
-        let i = items.iter().position(|h| Some(*h) == self.focused);
-        let next = if reverse {
-            (i.unwrap_or(0) + n - 1) % n
-        } else {
-            i.map_or(0, |j| (j + 1) % n)
-        };
-        self.focus(Some(items[next]));
-        if let Hit::Control(target) = items[next] {
-            self.reveal(target);
-        }
+        self.step_in_page(reverse);
     }
     /// Move to the next of the tabs or ungrouped radios beside the focused one.
     fn choose_beside(&mut self, forward: bool) -> bool {

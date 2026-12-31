@@ -33,6 +33,8 @@ pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest
 mod runs;
 #[cfg(exact_markdown_runs)]
 pub use runs::run_decorations;
+#[cfg(exact_run_room)]
+pub use runs::run_room;
 #[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
 pub type MarkdownRuns = fn(&str, &ComputedStyle) -> Vec<OwnedTextRun>;
 /// The reader also takes the text's declared atoms and the faces its app supplies.
@@ -196,7 +198,7 @@ pub struct MeasureFont<'a> {
     pub typography: Option<&'a TypographyRows>,
     pub runs: Option<&'a [OwnedTextRun]>,
 }
-pub use points::{font_size, point_units};
+pub use points::{collapses, font_size, point_units};
 /// The host boundary of text measurement. Every method is the host's to answer; a hostless
 /// grid measurer answers through [`Grid`].
 pub trait TextMeasurer {

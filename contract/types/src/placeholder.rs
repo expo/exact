@@ -5,7 +5,7 @@
 //! stores the value it builds.
 
 use crate::{Shapes, Ty, TypeError};
-use contract_syntax::{Expr, Span, TemplatePart, UnOp};
+use contract_syntax::{Expr, Placeholder, ResourceDecl, Span, TemplatePart, UnOp};
 use exact_plan::Value;
 
 /// The source name that means "the zero, with these fields", in `else`.
@@ -42,6 +42,23 @@ pub fn zero(ty: &Ty, shapes: &Shapes) -> Option<Value> {
         ),
         Ty::Action(_) | Ty::Unknown => return None,
     })
+}
+
+/// A lifted route resource exposes a list, but its placeholder describes one visit.
+pub fn for_resource(
+    resource: &ResourceDecl,
+    read: &Ty,
+    placeholder: &Placeholder,
+    shapes: &Shapes,
+) -> Result<Value, Vec<TypeError>> {
+    let answer = crate::each::answer(resource, read);
+    materialize(
+        &answer,
+        &placeholder.args,
+        shapes,
+        &resource.name,
+        placeholder.span,
+    )
 }
 
 /// `empty(args…)` as a value of `ty`, or every refusal it earns. `path`

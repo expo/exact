@@ -1,7 +1,10 @@
 //! The seam's own tests, and the driver double other modules' tests mount.
 use super::*;
 use crate::{CoreFault, CoreSession, CoreVerdict, RefusalCause};
+use core::ops::Range;
 
+#[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
+mod markdown_fragments;
 mod moves;
 
 /// Every box is 100 points wide at its declared height; a scroll box's port is inset
@@ -79,6 +82,22 @@ impl LayoutDriver for MockDriver {
                 .collect(),
         );
         Ok(())
+    }
+    fn run_fragments(
+        &self,
+        _: SlotId,
+        runs: &[(SlotId, Range<usize>)],
+    ) -> Option<driver::PlacedRuns> {
+        let part = |texts: &Range<usize>| driver::RunFragment {
+            x: texts.start as f32,
+            width: texts.len() as f32,
+            ..Default::default()
+        };
+        Some(
+            (runs.iter())
+                .map(|(id, texts)| (*id, alloc::vec![part(texts)]))
+                .collect(),
+        )
     }
     fn set_kind(&mut self, _: SlotId, _: LayoutKind) -> Result<(), CoreFault> {
         Ok(())
@@ -802,6 +821,34 @@ fn platform_text_preserves_run_order_across_the_inline_limit() {
         };
         let (answer, _) = platform.unwrapped("", font, i32::MAX).unwrap();
         assert_eq!(answer.width, n as i32 * 64);
+    }
+}
+
+/// A host can report less than no width for a letter with a large negative letter spacing.
+#[test]
+fn a_host_width_below_zero_is_zero_and_one_that_is_no_number_is_refused() {
+    let refused = Err(CoreFault::OutOfBounds);
+    for (width, expected) in [
+        (-5., Ok((0, 0.))),
+        (5., Ok((5 * 64, 5.))),
+        (f32::NAN, refused),
+        (f32::INFINITY, refused),
+        (f32::NEG_INFINITY, refused),
+    ] {
+        let platform = points::PlatformText(alloc::rc::Rc::new(move |_| [width, 20., 15.]));
+        let font = MeasureFont {
+            size: font_size(LayoutKind::Text, &ComputedStyle::default()),
+            typography: None,
+            runs: None,
+        };
+        let reply = platform.unwrapped("a", font, i32::MAX);
+        assert_eq!(
+            reply.map(|(m, p)| (m.width, p.unwrap()[0])),
+            expected,
+            "{width}"
+        );
+        let least = platform.min_content("a", font);
+        assert_eq!(least.map(|m| m.width), expected.map(|e| e.0), "{width}");
     }
 }
 

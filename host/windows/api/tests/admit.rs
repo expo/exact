@@ -4,6 +4,8 @@ use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[path = "admit/effects.rs"]
+mod effects;
 #[path = "admit/events.rs"]
 mod events;
 #[path = "admit/fields.rs"]
@@ -14,6 +16,12 @@ mod iframes;
 mod menus;
 #[path = "admit/motion.rs"]
 mod motion;
+#[path = "admit/panes.rs"]
+mod panes;
+#[path = "admit/pans.rs"]
+mod pans;
+#[path = "admit/share.rs"]
+mod share;
 
 fn plan(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"))
@@ -299,45 +307,35 @@ fn only_a_slider_takes_suggestions() {
     assert_eq!(refused(&input("")), field);
 }
 
+#[test]
+fn only_a_spinbutton_that_takes_the_arrow_keys_has_a_value() {
+    let refused = |element: &str| {
+        refused(&plan(&format!(
+            "component App:\n  state n = 1\n  action adjust(key: string):\n    n = n + 1\n  view:\n    {element} aria-label=\"Boxes\" aria-valuenow=n aria-valuemin=0 aria-valuemax=9 aria-valuetext=`${{n}} boxes`:\n      text \"Boxes\"\n"
+        )))
+    };
+    assert_eq!(
+        refused(r#"row role="spinbutton" tabindex=0 keydown=adjust"#),
+        ""
+    );
+    for element in [
+        r#"row role="spinbutton" tabindex=0"#,
+        r#"row role="slider" tabindex=0 keydown=adjust"#,
+    ] {
+        let refusal = refused(element);
+        for name in ["now", "min", "max", "text"] {
+            let says = format!("Windows gives a screen reader `aria-value{name}` only");
+            assert!(refusal.contains(&says), "{element}: {refusal}");
+        }
+    }
+}
+
 /// Each construct used to be accepted without being performed.
 /// A page that names the element it grows out of opens as usual here.
 #[test]
 fn a_page_with_a_source_is_an_ordinary_page() {
     let page = view(r#"column navigationKey="1" navigationSource="photo""#);
     assert_eq!(refused(&page), "");
-}
-
-/// Pages change at once here, so a route may say how it moves elsewhere. The rest of a dataset is
-/// refused.
-#[test]
-fn a_route_may_say_how_it_enters_and_leaves() {
-    let page = |class: &str, more: &str| {
-        plan(&format!(
-            r#"routes nav:
-  home "/":
-    more "/more"
-keyframes appear:
-  from opacity=0
-style Fades:
-  ::view-transition-new:
-    animation="appear 180ms both"
-  ::view-transition-old:
-    animation="none"
-component App:
-  view:
-    column navigationKey=`${{top(nav).id}}` navigationBack="back":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${{e.id}}` class={class}{more}:
-          text e.name
-"#
-        ))
-    };
-    let chosen = r#"(e.name == "more" ? Fades : none)"#;
-    for class in ["Fades", chosen] {
-        assert_eq!(refused(&page(class, "")), "");
-        let more = refused(&page(class, r#" data-kind="page""#));
-        assert!(more.contains("Dataset"), "{more}");
-    }
 }
 
 #[test]
@@ -427,10 +425,6 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         (
             r#"image "symbol:star" -exact-symbol-scale="small""#,
             "Remove `-exact-symbol-scale`",
-        ),
-        (
-            "box -exact-animation-start-time=500",
-            "Remove `-exact-animation-start-time`",
         ),
         (
             r#"image "symbol:star" -exact-symbol-variable-value-mode="draw""#,
@@ -581,42 +575,16 @@ fn seeded_hover_press_and_links_work_inside_a_paragraph() {
 }
 
 #[test]
-fn decimal_binding_names_the_missing_blur_and_a_working_draft() {
-    let source = r#"component App:
-  state speed = 1.25
-  view:
-    input bind=speed inputmode="decimal" aria-label="Speed"
-"#;
-    let why = refused(&plan(source));
-    for word in ["`blur`", "`bind`", "decimal", "string", "`parseNumber`"] {
-        assert!(why.contains(word), "{why}");
-    }
-    let draft = plan(&source.replace("1.25", r#""1.25""#));
-    admit(&draft, &App::default()).unwrap();
-}
-
-#[test]
 fn a_drag_of_a_list_is_refused_with_what_windows_has() {
     for event in ["scrolldragstart", "scrolldragend"] {
         let why = refused(&plan(&format!(
             "component App:\n  state held = false\n  action drag:\n    held = true\n  view:\n    list height=80 {event}=drag:\n      text \"Hello\"\n"
         )));
         assert!(
-            why.contains("Scrolldrag") && why.contains("`reachend`"),
+            why.contains("Scrolldrag") && why.contains("`scrollend`"),
             "{why}"
         );
     }
-}
-
-#[test]
-fn a_snap_change_is_refused_with_what_windows_has() {
-    let why = refused(&plan(
-        "component App:\n  state stops = 0\n  action settled:\n    stops = stops + 1\n  view:\n    scroll height=80 scrollsnapchange=settled:\n      text \"Hello\"\n",
-    ));
-    assert!(
-        why.contains("`scrollsnapchange`") && why.contains("button"),
-        "{why}"
-    );
 }
 
 #[test]
@@ -858,8 +826,7 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         element,
         "Windows does not run `requestFullscreen` with these arguments yet."
     );
-    let motion = using("motion(transition=\"none\")");
-    assert!(motion.contains("bind `transition` to a state"), "{motion}");
+    assert_eq!(using("motion(transition=\"none\")"), "");
     let ended = using("motion(\"a\", then=seen)\n  action seen:\n    focus(\"a\")");
     assert_eq!(ended, "");
     // Nobody could bring back the window of an app that does not keep running.
@@ -876,25 +843,37 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
 }
 
 #[test]
-fn show_picker_opens_a_file_input_alone() {
-    let page = |ids: &str, input: &str| {
+fn show_picker_opens_a_file_input_a_shown_colour_or_a_shown_select() {
+    let page = |id: &str, hidden: &str| {
         plan(&format!(
-            "component App:\n  state more = false\n  action choose:\n    showPicker({ids})\n  view:\n    column:\n      button \"Import\" press=choose\n      {input}\n      input id=\"day\" type=\"color\" value=\"#123456\" aria-label=\"Tint\"\n"
+            r##"component App:
+  action choose:
+    showPicker("{id}")
+  view:
+    column:
+      button "Choose" press=choose
+      input id="docs" type="file" {hidden} aria-label="Documents"
+      input id="tint" type="color" value="#123456" {hidden} aria-label="Tint"
+      select id="kind" value="a" {hidden} aria-label="Kind":
+        option "A" value="a"
+"##
         ))
     };
-    let file = "input id=\"docs\" type=\"file\" display=\"none\" aria-label=\"Documents\"";
-    let runner = admit(&page("\"docs\"", file), &App::default());
-    assert_eq!(runner.unwrap(), Runner::Standard);
-    let select =
-        "select id=\"docs\" value=\"a\" aria-label=\"Kind\":\n        option \"A\" value=\"a\"";
-    for (ids, input) in [
-        ("\"docs\"", select),
-        ("\"day\"", file),
-        ("more ? \"docs\" : \"day\"", select),
-    ] {
-        let message = refused(&page(ids, input));
-        assert!(message.contains("`input type=\"file\"`"), "{message}");
+    for id in ["docs", "tint", "kind"] {
+        let runner = admit(&page(id, ""), &App::default());
+        assert_eq!(runner.unwrap(), Runner::Standard, "{id}");
+        let hidden = page(id, "display=\"none\"");
+        if id == "docs" {
+            let runner = admit(&hidden, &App::default());
+            assert_eq!(runner.unwrap(), Runner::Standard);
+        } else {
+            let message = refused(&hidden);
+            assert!(message.contains("`display=\"none\"`"), "{message}");
+        }
     }
+    // A computed id needs a control on the page that opens.
+    let hidden = plan("component App:\n  state more = false\n  action choose:\n    showPicker(more ? \"a\" : \"b\")\n  view:\n    column:\n      button \"Choose\" press=choose\n      input id=\"a\" type=\"color\" value=\"#123456\" display=\"none\" aria-label=\"A\"\n      input id=\"b\" type=\"color\" value=\"#123456\" display=\"none\" aria-label=\"B\"\n");
+    assert!(refused(&hidden).contains("`display=\"none\"`"));
 }
 
 /// The plain program names few of the characters that a person types.
@@ -1419,20 +1398,14 @@ fn cursor_needs_a_window_target() {
         "text:\n        text \"run\" cursor=\"move\"",
     ];
     let reason = "pointer target for `cursor`";
+    assert_eq!(
+        targets.map(|body| refused(&view(body)).contains(reason)),
+        [true; 2]
+    );
     let mut app = App::default();
     app.uniform = true;
-    let uniform = admit(&view(r#"box cursor="move""#), &app)
-        .err()
-        .unwrap_or_default()
-        .iter()
-        .any(|r| r.message.contains(reason));
-    assert_eq!(
-        (
-            targets.map(|body| refused(&view(body)).contains(reason)),
-            uniform
-        ),
-        ([true; 2], true)
-    );
+    let uniform = admit(&view(r#"button "Go" cursor="move""#), &app);
+    assert_eq!(uniform.unwrap(), Runner::Standard);
 }
 
 #[test]

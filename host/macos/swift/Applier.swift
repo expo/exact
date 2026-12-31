@@ -70,7 +70,7 @@ protocol MacAccessibilityLeaf: AnyObject {
 extension SessionView {
   var rowRecycleAllowed: Bool {
     batchRecycleAllowed
-      ?? (!NSWorkspace.shared.isVoiceOverEnabled && !NSWorkspace.shared.isSwitchControlEnabled)
+      ?? (!assistance.voiceOver && !assistance.switchControl)
   }
 
   // Only inherited input and accessibility changed. Leave the content and frame alone.
@@ -284,6 +284,7 @@ extension SessionView {
     let unpaired = macTokenFields(snapshot, removed)
     accessibilityRoots += try snapshot.apply(revision)
     pruneMacURLQueries(self, snapshot, removed, whole)
+    textMounts.alone.removeAll(keepingCapacity: true)
     applyMacUniform(self, revision, snapshot)
     defer { showMacUniform(self) }
     // A view that changed under another page took its inert state.
@@ -409,6 +410,7 @@ extension SessionView {
       }
       set.formUnion(unpaired)
       set.formUnion(macTokenFields(snapshot, set))
+      addMacParagraphs(self, snapshot, &set)
       // Even unchanged frames depend on the absolute pixel grid. A fractional
       // move can change a local edge at any depth below a mounted view.
       if newScale {
@@ -483,7 +485,7 @@ extension SessionView {
         ? .nothing
         : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
           || macTemplateScale(snapshot, id) != nil
-          ? .view : snapshot.tier(node)
+          ? .view : macTier(snapshot, node)
       // A layout-only box needs a view while hidden to contain its mounted descendants.
       if tier == .nothing,
         !(node.kind == SceneKind.box.rawValue && snapshot.firstChild(id) != nil
@@ -701,6 +703,7 @@ extension SessionView {
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
     syncMacListShadows(self, snapshot, placementIds)
+    settleMacGlassUnions(self, revision, snapshot, touched, placementIds)
     landLabels?()
     applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
@@ -1128,6 +1131,7 @@ extension SessionView {
     let pointerNone = effect?.interactive == 0
     if (!fresh || opacity != 1) && view.alphaValue != opacity { view.alphaValue = opacity }
 
+    defer { applyMacTextShadow(view, node, snapshot) }
     applyMacAccessSet(view, snapshot, id)
     let identifier = testIds[id]
     if !(view is SceneTextView || type(of: view) == SceneBoxView.self
@@ -1205,6 +1209,8 @@ extension SessionView {
         text: rawText, font: font,
         lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil,
         alignment: macTextAlignment(ts),
+        // Zero is a text with no authored direction, whose first letter decides.
+        direction: NSWritingDirection(rawValue: Int(clampInfo.direction) - 1) ?? .natural,
         decoration: clampInfo.decoration, spacing: clampInfo.spacing,
         lineHeight: clampInfo.line_height_set != 0 ? CGFloat(clampInfo.line_height) : nil,
         clamp: Int(clampInfo.clamp),
@@ -1260,7 +1266,8 @@ extension SessionView {
         let value = authored.flatMap {
           $0.state & macValuedMask != 0 ? Double($0.value) / 1_000_000 : nil
         }
-        progress.configureProgress(value, rtl: node.flags & SceneFlag.layoutRtl != 0)
+        progress.configureProgress(
+          value, rtl: node.flags & SceneFlag.layoutRtl != 0, ink: snapshot.row(id, .textcolour))
         role = value == nil ? .busyIndicator : .progressIndicator
         subrole = nil
       }
@@ -1295,7 +1302,9 @@ extension SessionView {
           let ts: ExactSceneTextStyle? = snapshot.row(owner, .textstyle)
           let font = fonts.resolve(size: size, weight: ts?.weight ?? 0, slant: 0, numeric: 0)
           let hasBackdrop =
-            macosHasMaterial && control.subviews.first.map(isAppBackdropSubview) == true
+            macosHasMaterial
+            && (control.subviews.first.map(isAppBackdropSubview) == true
+              || macSharesGlass(snapshot, id))
           let bezel = faceSpec?.bezel
           let drawBezel = paint == nil && !hasBackdrop && bezel != .borderless
           let nativeDisabled = disabled && macButtonDrawsDisabled(snapshot, id)
@@ -1397,6 +1406,12 @@ private let axRoles: [SceneRole: MacAXRole] = [
 /// The texts that have a view although the renderer draws them.
 struct MacTextMounts {
   var all = false, nodes = Set<UInt32>()
+  /// What was found of each paragraph of the scene that is shown.
+  var alone: [UInt32: Bool] = [:]
+  /// The texts without views that had a link when they were last looked at.
+  var linked: Set<UInt32> = []
+  /// Whether Tab was used, which goes through the links.
+  var stops = false
 }
 
 @inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
@@ -1440,6 +1455,7 @@ struct MacUpdateFonts {
 
 @inline(__always) private func refreshMacSelectionGroup<T>(_: T) {}
 @inline(__always) private func refreshSliderLists<T>(_: T, _: Snapshot, _: Set<UInt32>, _: Bool) {}
+@inline(__always) private func applyMacTextShadow<T>(_: T, _: ExactSceneNode, _: Snapshot) {}
 @inline(__always) private func applyMacAccessSet<T>(_: T, _: Snapshot, _: UInt32) {}
 
 private func boxEdges<T>(_: T, _: UInt32) -> UInt32 { 0 }

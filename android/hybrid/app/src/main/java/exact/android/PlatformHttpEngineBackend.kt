@@ -8,6 +8,7 @@ import android.net.http.UploadDataProvider
 import android.net.http.UploadDataSink
 import android.net.http.UrlRequest
 import android.net.http.UrlResponseInfo
+import java.net.SocketException
 import java.net.URL
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
@@ -37,25 +38,29 @@ internal fun isValidHttpRequestUrl(url: String): Boolean {
     return (scheme == "https" || scheme == "http") && !parsed.host.isNullOrEmpty()
 }
 
-internal fun classifyNetworkExceptionErrorCode(errorCode: Int): Pair<Int, String> = when (errorCode) {
+internal fun classifyNetworkExceptionErrorCode(
+    errorCode: Int,
+    unsentAllowed: Boolean,
+): Pair<Int, String> = when (errorCode) {
     NetworkException.ERROR_TIMED_OUT,
     NetworkException.ERROR_CONNECTION_TIMED_OUT,
     -> HTTP_FAIL_TIMEOUT to HTTP_FAIL_CATEGORY_TIMEOUT
     NetworkException.ERROR_QUIC_PROTOCOL_FAILED -> HTTP_FAIL_NETWORK to HTTP_FAIL_CATEGORY_PROTOCOL
     NetworkException.ERROR_HOSTNAME_NOT_RESOLVED,
     NetworkException.ERROR_INTERNET_DISCONNECTED,
+    NetworkException.ERROR_CONNECTION_REFUSED,
+    NetworkException.ERROR_ADDRESS_UNREACHABLE,
+    -> (if (unsentAllowed) HTTP_FAIL_UNSENT else HTTP_FAIL_NETWORK) to HTTP_FAIL_CATEGORY_NETWORK
     NetworkException.ERROR_NETWORK_CHANGED,
     NetworkException.ERROR_CONNECTION_CLOSED,
-    NetworkException.ERROR_CONNECTION_REFUSED,
     NetworkException.ERROR_CONNECTION_RESET,
-    NetworkException.ERROR_ADDRESS_UNREACHABLE,
     -> HTTP_FAIL_NETWORK to HTTP_FAIL_CATEGORY_NETWORK
     else -> HTTP_FAIL_NETWORK to HTTP_FAIL_CATEGORY_UNKNOWN
 }
 
-internal fun classifyHttpEngineError(error: HttpException): Pair<Int, String> {
+internal fun classifyHttpEngineError(error: HttpException, unsentAllowed: Boolean = false): Pair<Int, String> {
     if (error is NetworkException) {
-        return classifyNetworkExceptionErrorCode(error.errorCode)
+        return classifyNetworkExceptionErrorCode(error.errorCode, unsentAllowed)
     }
     val category = classifyHttpFailureCategory(error.cause)
     val kind = if (category == HTTP_FAIL_CATEGORY_TIMEOUT) HTTP_FAIL_TIMEOUT else HTTP_FAIL_NETWORK
@@ -163,7 +168,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
         maxBytes: Int,
         priority: Int,
         onDone: (HttpReply) -> Unit,
-    ): HttpCallHandle = executeWithin(0, method, url, headers, body, maxBytes, priority, { false }, onDone)
+    ): HttpCallHandle = executeWithin(0, method, url, headers, body, false, maxBytes, priority, { false }, onDone)
 
     override fun executeWithin(
         limitMs: Int,
@@ -171,6 +176,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
         url: String,
         headers: List<Pair<String, String>>,
         body: ByteArray,
+        writes: Boolean,
         maxBytes: Int,
         priority: Int,
         withdrawn: () -> Boolean,
@@ -178,9 +184,11 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
     ): HttpCallHandle {
         val finished = AtomicBoolean(false)
         val refusal = AtomicReference<String?>(null)
+        val redirect = AtomicReference<String?>()
         val timedOut = AtomicBoolean(false)
         val reqRef = AtomicReference<UrlRequest?>(null)
         var out = ReplyBody(0)
+        var upload: RequestUploadProvider? = null
         val readBuf = ByteBuffer.allocateDirect(16 * 1024)
 
         var timeoutGuard: RequestTimeoutGuard? = null
@@ -248,6 +256,8 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                 info: UrlResponseInfo,
                 newLocationUrl: String,
             ) {
+                val location = info.headers.asList.firstOrNull { it.key.equals("Location", ignoreCase = true) }
+                redirect.set(redirectDestination(info.httpStatusCode, info.url, location?.value))
                 refusal.compareAndSet(
                     null,
                     "redirect-admission: the engine must admit the next hop before a redirect; request the destination explicitly",
@@ -309,10 +319,14 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                             HTTP_FAIL_REFUSED,
                             msg,
                             HTTP_FAIL_CATEGORY_REFUSED,
+                            redirect.get(),
                         ),
                     )
                 } else {
-                    val (kind, category) = classifyHttpEngineError(error)
+                    // Linux also reports an unreachable host for a connection in use, so the code
+                    // alone is no proof. `info` is never null here, whatever its documentation says.
+                    val unsentAllowed = writes && upload?.asked == false
+                    val (kind, category) = classifyHttpEngineError(error, unsentAllowed)
                     deliverOnce(
                         HttpReply(
                             0,
@@ -337,6 +351,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                             HTTP_FAIL_REFUSED,
                             msg,
                             HTTP_FAIL_CATEGORY_REFUSED,
+                            redirect.get(),
                         ),
                     )
                 } else if (timedOut.get()) {
@@ -370,11 +385,13 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                 if (k.equals("content-type", ignoreCase = true)) hasContentType = true
                 builder.addHeader(k, v)
             }
-            if (body.isNotEmpty()) {
+            if (body.isNotEmpty() || writes) {
                 if (!hasContentType) {
                     builder.addHeader("Content-Type", "application/octet-stream")
                 }
-                builder.setUploadDataProvider(ByteArrayUploadProvider(body), callbackExecutor)
+                val provider = RequestUploadProvider(body, writes)
+                upload = provider
+                builder.setUploadDataProvider(provider, callbackExecutor)
             }
 
             val built = builder.build()
@@ -412,22 +429,44 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
     }
 }
 
-private class ByteArrayUploadProvider(private val bytes: ByteArray) : UploadDataProvider() {
+/**
+ * `HttpEngine` sends any request again when a reused connection closes before the reply. It asks
+ * for a [rewind] first, so a write that refuses is sent once. It repeats a body of length 0
+ * without asking, so an empty write declares no length.
+ */
+internal class RequestUploadProvider(
+    private val bytes: ByteArray,
+    private val writes: Boolean,
+) : UploadDataProvider() {
+    private val chunkedEmpty = writes && bytes.isEmpty()
     private var offset = 0
 
-    override fun getLength(): Long = bytes.size.toLong()
+    /**
+     * Whether the engine asked for the body. It asks after it has a connection and has sent the
+     * headers, so no server has the whole of a write that it never asked for.
+     */
+    @Volatile var asked = false
+        private set
+
+    override fun getLength(): Long = if (chunkedEmpty) -1L else bytes.size.toLong()
 
     override fun read(uploadDataSink: UploadDataSink, byteBuffer: ByteBuffer) {
+        asked = true
         val count = minOf(byteBuffer.remaining(), bytes.size - offset)
         if (count > 0) {
             byteBuffer.put(bytes, offset, count)
             offset += count
         }
-        uploadDataSink.onReadSucceeded(false)
+        uploadDataSink.onReadSucceeded(chunkedEmpty)
     }
 
     override fun rewind(uploadDataSink: UploadDataSink) {
-        offset = 0
-        uploadDataSink.onRewindSucceeded()
+        asked = true
+        if (writes) {
+            uploadDataSink.onRewindError(SocketException("the connection closed before the reply to a write"))
+        } else {
+            offset = 0
+            uploadDataSink.onRewindSucceeded()
+        }
     }
 }

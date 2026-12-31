@@ -38,6 +38,8 @@ pub(crate) enum Attachment {
     /// A listener of what an image, a frame, a video or a sound reports. It can report before the page's script runs.
     Media,
     Capture,
+    DownCapture,
+    EveryDownCapture,
     Hover,
     Pointer,
     /// A pointer event of every pointer, for an action that reads `isPrimary`.
@@ -184,6 +186,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Input => Disposition::Lowered(Lowered { dom: "input", inline: true, carried: Carried::Text, attachment: Attachment::Listener }),
         E::Cancel => Disposition::Lowered(Lowered { dom: "cancel", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Panrelease => Disposition::Lowered(Lowered { dom: "panrelease", inline: false, carried: Carried::Fixed(PAN_RELEASE_ARGS), attachment: Attachment::LayoutPan }),
+        E::Pointerdowncapture => Disposition::Lowered(Lowered { dom: "pointerdown", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::DownCapture }),
         E::Pointerdown => Disposition::Lowered(Lowered { dom: "pointerdown", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Pointerup => Disposition::Lowered(Lowered { dom: "pointerup", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Pointercancel => Disposition::Lowered(Lowered { dom: "pointercancel", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
@@ -376,12 +379,18 @@ pub(crate) fn on_node(
             row.attachment = Attachment::Clipboard;
         }
     }
-    if row.attachment == Attachment::Pointer
-        && (node.handlers.iter())
-            .map(|id| plan.handler(id))
-            .any(|h| h.event == kind && plan.reads_primary(h))
+    if matches!(
+        row.attachment,
+        Attachment::Pointer | Attachment::DownCapture
+    ) && (node.handlers.iter())
+        .map(|id| plan.handler(id))
+        .any(|h| h.event == kind && plan.reads_primary(h))
     {
-        row.attachment = Attachment::EveryPointer;
+        row.attachment = if kind == EventKind::Pointerdowncapture {
+            Attachment::EveryDownCapture
+        } else {
+            Attachment::EveryPointer
+        };
     }
     if kind == EventKind::Copy {
         if !is_field(&node) && !takes_focus(plan, id) {
@@ -618,23 +627,24 @@ pub(crate) fn arguments(
 }
 
 pub(crate) fn event_field(kind: EventKind) -> String {
-    attached_field(admit_for(kind, true).expect("admission checked the event row"))
-}
-
-/// The field of a handler on this element, which can decide how the event is heard.
-pub(crate) fn node_field(plan: &Plan, id: NodesId, kind: EventKind) -> String {
     let row = admit_for(kind, true).expect("admission checked the event row");
-    attached_field(on_node(plan, id, kind, row).unwrap_or(row))
+    format!(",event:{}", event_descriptor(row))
 }
 
-fn attached_field(row: Lowered) -> String {
+/// The element can change how the event is heard.
+pub(crate) fn node_event(plan: &Plan, id: NodesId, kind: EventKind) -> String {
+    let row = admit_for(kind, true).expect("admission checked the event row");
+    event_descriptor(on_node(plan, id, kind, row).unwrap_or(row))
+}
+
+fn event_descriptor(row: Lowered) -> String {
     // An ordinary listener needs only its DOM name. A capture of the same event
     // keeps its own entry in the element's handler table.
     let event = match row.attachment {
         Attachment::Listener => serde_json::json!([row.dom]),
         mode => serde_json::json!([row.dom, format!("{mode:?}")]),
     };
-    format!(",event:{event}")
+    event.to_string()
 }
 #[path = "drops.rs"]
 pub(crate) mod drops;
@@ -646,7 +656,10 @@ use drops::DropTokens;
 pub(crate) fn stop(kind: EventKind) -> &'static str {
     let passes = matches!(
         kind,
-        EventKind::Pointerdown | EventKind::Pointerup | EventKind::Pointercancel
+        EventKind::Pointerdowncapture
+            | EventKind::Pointerdown
+            | EventKind::Pointerup
+            | EventKind::Pointercancel
     );
     pick(!passes, "e.stopPropagation();")
 }
@@ -659,36 +672,6 @@ pub(crate) fn form(plan: &Plan, node: &NodesRow) -> bool {
     node.node_type == exact_kernel_style::NodeType::TextInput as u8
         && handles(plan, node, EventKind::Submit)
 }
-pub(crate) fn extended_events(
-    mut nodes: impl Iterator<Item = NodesRow>,
-    mut events: impl Iterator<Item = EventKind>,
-) -> bool {
-    const EXTENDED: &[EventKind] = &[
-        EventKind::Dblclick,
-        EventKind::Submit,
-        EventKind::Select,
-        EventKind::Selectionchange,
-        EventKind::Compositionstart,
-        EventKind::Compositionend,
-        EventKind::Beforeinput,
-        EventKind::Copy,
-        EventKind::Cut,
-        EventKind::Paste,
-        EventKind::Dragenter,
-        EventKind::Dragleave,
-        EventKind::Fullscreenchange,
-        EventKind::Wheel,
-        EventKind::Resize,
-        EventKind::Truncationchange,
-        EventKind::Intersect,
-        EventKind::Pointerdown,
-        EventKind::Pointermove,
-        EventKind::Pointerup,
-        EventKind::Pointercancel,
-    ];
-    nodes.any(|n| n.handlers.len > 1) || events.any(|event| EXTENDED.contains(&event))
-}
-
 pub(crate) fn refresh_style(plan: &Plan, css: &mut String) {
     css.push_if(plan.handlers.iter().any(|h| h.event == EventKind::Refresh), "[data-exact-pull]{overscroll-behavior-y:contain}[data-exact-pull=ready],[data-exact-refreshing=true]{box-shadow:inset 0 3px currentColor}");
 }
@@ -707,6 +690,7 @@ pub(crate) fn direct_form_runtime() -> String {
 pub(crate) struct Mount {
     pub(crate) hosted: bool,
     pub(crate) embedded: bool,
+    pub(crate) styled_markdown: bool,
     pub(crate) pointer_fields: String,
 }
 
@@ -743,6 +727,7 @@ pub(crate) fn runtime_for_plan(
             source_selection: selects_source(plan),
             hosted: mount.hosted,
             embedded: mount.embedded,
+            styled_markdown: mount.styled_markdown,
             formats: selects_formats(plan),
             choices: chooses_several(plan),
             field_press: presses_field(plan),
@@ -814,6 +799,7 @@ fn runtime_for(
         removal.push_str(&compact_script(&intersect));
     }
     if pointers
+        || has(Attachment::DownCapture)
         || (hover && hooks.hover_pointer)
         || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu))
     {
@@ -919,6 +905,12 @@ fn runtime_for(
         hooks.text_input,
         "if(n._control&&row.event[0]==='input')return;",
     );
+    const HOVER: &str = "if(row.event[1]==='Hover'){attachHover(n,row);return;}";
+    if hover {
+        removal.push_str(include_str!("hover.js"));
+        removal.push_if(hooks.hover_record, include_str!("hover-box.js"));
+        out.push_if(!hooks.native_views, HOVER);
+    }
     // A window scroll callback belongs to the list state the continuation replaces.
     // Its own key leaves the continuation to install its callback.
     let handoff = owned && hooks.window_scroll;
@@ -1041,6 +1033,8 @@ fn runtime_for(
         Press, Change, Hover, Focus, Blur, Key, Submit, Load, Message,
     ];
     out.push_if(hooks.native_views && kinds.iter().any(|kind| MODULE_EVENTS.contains(kind)), "const mv=row.press.moduleEvent?'exact:event:'+row.press.moduleEvent:{click:'press',change:'change',pointerenter:'hover',focus:'focus',blur:'blur',keydown:'key',submit:'submit',load:'load',message:'message'}[row.event[0]];if(mv)(n._modEvents??={})[mv]=row.press;");
+    // Native views also need the handler in their module event table.
+    out.push_if(hover && hooks.native_views, HOVER);
     if hooks.text_input && controls == Some(true) {
         out.push_str(&format!("{attach}const run=e=>{guard}{dispatch};"));
     } else {
@@ -1212,6 +1206,9 @@ fn runtime_for(
         out.push_if(hooks.after_scroll, ";viewportAfterScroll()");
         out.push_str("},{passive:true});return;}");
     }
+    if has(Attachment::DownCapture) {
+        out.push_str("if(row.event[1]?.endsWith('DownCapture')){n.addEventListener('pointerdown',e=>{if(!n._retired&&(e.isPrimary||row.event[1]==='EveryDownCapture'))run(e)},true);return;}");
+    }
     if pointers {
         out.push_str(choose(
             hooks.every_pointer,
@@ -1291,11 +1288,6 @@ fn runtime_for(
         intersect,
         "if(row.event[1]==='Intersection'){observeIntersection(n,run);return;}",
     );
-    if hover {
-        removal.push_str(include_str!("hover.js"));
-        removal.push_if(hooks.hover_record, include_str!("hover-box.js"));
-        out.push_str(&format!("if(row.event[1]==='Hover'){{const deliver=e=>{call}?.call(n,e),sample=e=>queueHover(n,deliver,e);n.addEventListener(row.event[0],sample);n.addEventListener('pointerleave',sample);return;}}"));
-    }
     removal.push_if(
         hooks.layout_pan || kinds.contains(&EventKind::Heightrelease),
         include_str!("drag-velocity.js"),
@@ -1359,8 +1351,16 @@ fn runtime_for(
     out.push_str("n.addEventListener(row.event[0],");
     // A short key handler stops propagation implicitly. A stopped key still
     // gets its default action unless the handler canceled it.
-    if hooks.press_keys && (kinds.contains(&Key) || kinds.contains(&EventKind::Keycapture)) {
-        out.push_str("e=>{run(e);if(e.cancelBubble&&e.type==='keydown')(n.closest('[data-exact-tabs],[data-exact-inst]')??n.getRootNode())._exactPress?.(e)}");
+    if (hooks.press_keys || hooks.styled_markdown)
+        && (kinds.contains(&Key) || kinds.contains(&EventKind::Keycapture))
+    {
+        out.push_str("e=>{run(e);");
+        out.push_if(
+            hooks.styled_markdown,
+            "if(e.cancelBubble&&e.type==='keydown')e.target._styled?.backspace(e);",
+        );
+        out.push_if(hooks.press_keys, "if(e.cancelBubble&&e.type==='keydown')(n.closest('[data-exact-tabs],[data-exact-inst]')??n.getRootNode())._exactPress?.(e)");
+        out.push('}');
     } else {
         out.push_str(choose(hooks.text_input, "run", "e=>{run(e)}"));
     }

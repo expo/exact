@@ -105,6 +105,7 @@ mod live_time;
 mod match_view;
 mod media;
 mod media_rows;
+mod menu_look;
 mod menu_rows;
 mod menus;
 pub use menus::opposite as opposite_shortcut;
@@ -138,6 +139,7 @@ mod shape_types;
 mod sharing;
 mod shorthands;
 mod sites;
+mod skipped_lists;
 mod sounds;
 mod spelling;
 mod state_looks;
@@ -240,7 +242,7 @@ pub use theme::packages::{banded as package_band_line, unband as package_unband}
 pub use theme::retained::DesignScan;
 pub use theme::rows;
 pub use warnings::described::undescribed;
-pub use warnings::{visits::walks_visits, warnings, MAX_WARNINGS};
+pub use warnings::{unshown_app, visits::walks_visits, warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
 use contract_types::{Ref, Scope, Ty, Types};
@@ -899,12 +901,11 @@ fn lower_body<'a>(
         let Some(p) = &r.placeholder else { continue };
         // @ref LLP 1054.000.002 D3 — `empty(…)` rides the resource's row.
         if p.source == contract_types::placeholder::EMPTY {
-            let value = contract_types::placeholder::materialize(
+            let value = contract_types::placeholder::for_resource(
+                r,
                 &root_types.resources[i],
-                &p.args,
+                p,
                 &l.types.shapes,
-                &r.name,
-                p.span,
             )
             .map_err(|errors| LowerError {
                 id: errors[0].id,
@@ -1250,6 +1251,7 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
+                self.mark_skipped_fields(name, id);
                 self.ty_ids.insert(name.clone(), id);
                 id
             }
@@ -1362,8 +1364,8 @@ impl<'a> Lowerer<'a> {
         self.swap_inside(&mut inside);
         let mut next = 0;
         let depth = self.inherited_styles.len();
-        if let Some(size) = step.control_size {
-            self.inherited_styles.push(vec![*size]);
+        if !step.carried.is_empty() {
+            self.inherited_styles.push(step.carried);
         }
         for (nodes, scope) in fieldset::parts(&step.children, scope, step.group.as_deref()) {
             self.nodes_ordered(

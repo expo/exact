@@ -237,6 +237,7 @@ component App:
   state label = "Ready"
   derive available = count > 0
   derive total = count + 2
+  derive title = label.toUpperCase()
   view:
     column width=(available ? 96 : "100%") color=(available ? none : "#123456"):
       text (available ? "Open" : "Closed")
@@ -244,10 +245,14 @@ component App:
       text (available ? label : "Closed")
       text available.toString()
       text total.toString()
+      text title
+      text (title + "!")
       for product in products key=product.name:
         text (available ? product.name : "Sold")
         text (available ? "" : product.price)
         text (available ? product.price : label)
+        let status = badge(product.name == label)
+        text status
 "##,
     )
     .unwrap();
@@ -261,14 +266,20 @@ component App:
             .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(elides(&scope, false), [false; 10]);
+    assert_eq!(elides(&scope, false), [false; 13]);
     plan.facts.derive_cache.set(true);
-    assert_eq!(elides(&Scope::default(), false), [false; 10]);
-    assert_eq!(elides(&scope, true), [false; 10]);
+    assert_eq!(elides(&Scope::default(), false), [false; 13]);
+    assert_eq!(elides(&scope, true), [false; 13]);
     assert_eq!(
         elides(&scope, false),
-        [true, true, true, true, false, true, true, true, true, false]
+        [true, true, true, true, false, true, true, true, false, true, true, false, false]
     );
+    let mut row = Scope::at_arm(&plan, plan.derives.last().unwrap().owner);
+    row.flat = true;
+    row.enclosing_kept = Some("[s0,s1,items]".into());
+    let code = plan.bindings.iter().last().unwrap().expr;
+    assert!(elide_value_binding(&plan, code, &row, false).unwrap());
+    assert!(!elide_value_binding(&plan, code, &row, true).unwrap());
 }
 
 #[test]
@@ -326,4 +337,192 @@ component Badge(total: number):
     assert_eq!(decisions(&scope, true), [false; 13]);
     scope.visit = Some("visit");
     assert_eq!(decisions(&scope, false), [false; 13]);
+}
+
+#[test]
+fn a_row_keeps_the_record_without_caching_each_label() {
+    let compiled = contract::compile(
+        r#"type Product = { title: string, price: number, tags: string[] }
+component App:
+  state selected = ["sale"]
+  view:
+    column:
+      for item in [Product(title="Hat", price=5, tags=["sale"])] key=item.title:
+        let product = item
+        text product.title
+        text product.price.toString()
+        text (product.tags == selected ? "Yes" : "No")
+        let quote = Product(title=product.title, price=1 / product.price, tags=selected)
+        text quote.price.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.flat = true;
+    let fields = |dev| {
+        plan.bindings
+            .iter()
+            .filter(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_kernel_style::PropId::Text as u16
+            })
+            .map(|b| elide_value_binding(&plan, b.expr, &scope, dev).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fields(false), [false; 4]);
+    plan.facts.derive_cache.set(true);
+    assert_eq!(fields(true), [false; 4]);
+    assert_eq!(fields(false), [true, true, false, false]);
+}
+
+#[test]
+fn a_viewport_elsewhere_does_not_give_a_prefix_label_its_own_cache() {
+    let compiled = contract::compile(
+        r#"type Screen = { width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state mode = "sale"
+  derive label = mode.startsWith("sa") ? "Sale" : "Open"
+  action edit(text: string):
+    mode = text
+  view:
+    column:
+      text `${screen.width}`
+      input aria-label="Mode" input=edit value=mode
+      text label
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.enclosing_kept = Some(r#"[s0.startsWith("sa")]"#.into());
+    let code = plan.derives[0].body;
+    assert!(elide_value_binding(&plan, code, &scope, false).unwrap());
+    assert!(!elide_value_binding(&plan, code, &scope, true).unwrap());
+}
+
+#[test]
+fn row_labels_use_short_predicates_but_cache_list_comparisons() {
+    let compiled = contract::compile(
+        r#"type Part = { name: string, stock: number, tags: string[] }
+component App:
+  state show = true
+  state tags = ["sale"]
+  state parts = [Part(name="Spool", stock=1, tags=["sale"])]
+  view:
+    column:
+      for part in parts key=part.name:
+        let available = show && part.stock > 0
+        let matched = part.tags == tags
+        text (available && part.stock > 1 ? part.name : "Hold")
+        text (!matched ? part.name : "Other")
+        text (available && available && available ? part.name : "Hold")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::at_arm(&plan, plan.derives[0].owner);
+    scope.flat = true;
+    let elided = |development| {
+        plan.bindings
+            .iter()
+            .filter(|b| crate::plan::decode(&plan, b.expr).unwrap()[0].op == Opcode::LoadDerive)
+            .map(|b| elide_value_binding(&plan, b.expr, &scope, development).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(elided(true), [false; 3]);
+    assert_eq!(elided(false), [true, false, false]);
+}
+
+#[test]
+fn a_nested_label_can_keep_its_item_when_its_parent_changes() {
+    let compiled = contract::compile(
+        r#"type Screen = { width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  view:
+    column:
+      for group in ["red", "blue"] key=group:
+        let title = group
+        for item, i in ["a", "b"] key=item:
+          let name = item
+          text name width=screen.width
+          text `#${i}`
+          text title
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.release_single_session = true;
+    plan.facts.binding_graph.set(true);
+    plan.facts.flat_view.set(true);
+    let arm = plan.derives.last().unwrap().owner;
+    let mut scope = Scope::at_arm(&plan, arm);
+    scope.flat = true;
+    let mut census = crate::census::Census::default();
+    let mut rows = Vec::new();
+    for (id, _) in plan.nodes_at(None, arm) {
+        let (row, _) = enter_row(&plan, id, false, &scope, false).unwrap();
+        let body = format!("({{text:items[{}]}})", rows.len());
+        rows.push(row_with(&plan, id, &scope, row.unwrap(), body, &mut census).unwrap());
+    }
+    crate::tests::run_js(&format!(
+        r#"{}{}{}
+const resources=[{{value:[700]}}];
+const draw=(items,k='row')=>[{}];
+const [name,index,title]=draw(['a',0,'red',0]);
+const [same,position,next]=draw(['a',1,'blue',0]);
+if(same!==name||next===title||next.text!=='blue')throw Error('parent change');
+if(position===index||position.text!==1)throw Error('index change');
+if(draw(['a',0,'red',0],'other')[0]===name||draw(['b',1,'blue',0])[0].text!=='b')throw Error('item change');
+const old=draw(['a',0,'red',0])[0];
+resources[0].value=[300];
+if(draw(['a',0,'red',0])[0]===old)throw Error('viewport change');
+"#,
+        crate::bindings::EQUALITY,
+        crate::bindings::cache_runtime(&plan, false, false, false, false),
+        census.view_functions.take(),
+        rows.join(",")
+    ));
+}
+
+#[test]
+fn a_label_in_a_single_loop_compares_its_row() {
+    let compiled = contract::compile(
+        r#"component App:
+  state show = true
+  view:
+    column:
+      for group in ["red", "blue"] key=group:
+        let title = group
+        if show:
+          text title
+        for item in ["a", "b"] key=item:
+          let name = item
+          text name
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.release_single_session = true;
+    plan.facts.binding_graph.set(true);
+    plan.facts.flat_view.set(true);
+    let labels: Vec<_> = (0..plan.nodes.len())
+        .filter(|&id| {
+            plan.node(exact_plan::NodesId(id as u32)).node_type
+                == exact_kernel_style::NodeType::Text as u8
+        })
+        .map(|id| {
+            let mut scope = Scope::at_arm(&plan, plan.node(exact_plan::NodesId(id as u32)).arm);
+            scope.flat = true;
+            let (row, _) = enter_row(&plan, id, false, &scope, false).unwrap();
+            matches!(row, Some(RowPlan::Label(_)))
+        })
+        .collect();
+    assert_eq!(labels, [false, true]);
 }

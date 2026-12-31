@@ -103,6 +103,29 @@ fn refused(view: &str, hint: &str, mapped: bool) {
     );
 }
 
+#[test]
+fn video_cuts_refuse_conflicting_settings_and_invalid_intervals() {
+    let video = |list: &str| format!(r#"video "assets/clip.mp4" -exact-video-cuts="{list}""#);
+    for setting in [
+        "startTime=1",
+        "endTime=4",
+        "loop=true",
+        "controls=true",
+        r#"metadata=MediaMetadata(title="Film", artist="", album="", artwork="")"#,
+        r#"-exact-video-start="best""#,
+    ] {
+        let (name, _) = setting.split_once('=').unwrap();
+        refused(
+            &format!("{} {setting}", video("1:5,7:10")),
+            &format!("Remove `{name}` to play a list with `-exact-video-cuts`"),
+            false,
+        );
+    }
+    for list in ["", "1", "-1:2", "1:1", "3:2", "1:3,2:4", "1:inf", "0:2,"] {
+        refused(&video(list), "increasing, non-overlapping", false);
+    }
+}
+
 // Plans emitted by the legacy spellings in their matching SVG contexts.
 const SVG_DIGESTS: &[&str] = &[
     "277fac6382a6bdb200046e77064cfef8d7116f68553bd284acd0a47de0704fac",
@@ -757,6 +780,43 @@ fn writing_suggestions_belong_to_a_text_field() {
                 errs.iter()
                     .any(|e| e.message.contains("writingsuggestions")),
                 "{bad}: {errs:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn writing_tools_require_a_text_field_and_a_boolean() {
+    for mapped in [false, true] {
+        for tag in ["input", "textarea"] {
+            let field = format!("{tag} aria-label=\"Draft\" -exact-writing-tools");
+            for value in ["true", "false", "(1 > 0)"] {
+                lower(&format!("{field}={value}"), mapped).unwrap();
+            }
+        }
+        for (view, id) in [
+            (
+                "input type=\"checkbox\" aria-label=\"On\" -exact-writing-tools=false",
+                "lower-attr-tag",
+            ),
+            (
+                "text \"Draft\" -exact-writing-tools=false",
+                "lower-attr-tag",
+            ),
+            (
+                "input aria-label=\"Draft\" -exact-writing-tools=\"off\"",
+                "lower-attr-type",
+            ),
+            (
+                "textarea aria-label=\"Draft\" -exact-writing-tools=0",
+                "lower-attr-type",
+            ),
+        ] {
+            let errs = lower(view, mapped).err().expect("invalid use");
+            assert!(
+                errs.iter()
+                    .any(|e| e.id == id && e.message.contains("-exact-writing-tools")),
+                "{view}: {errs:?}"
             );
         }
     }

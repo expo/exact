@@ -59,13 +59,21 @@ pub fn hears_pan(plan: &Plan) -> bool {
 
 /// A native pan reads its dataset when a condition or a start band governs recognition.
 pub fn conditional_pan(plan: &Plan) -> bool {
-    ["exact-pan", "exact-pan-start"].into_iter().any(|key| {
-        plan.strings.iter().any(|s| s == key)
-            && crate::native_tables::listeners(plan, EventKind::Pan).any(|(_, node)| {
-                dataset_key::<false>(plan, &node, key, None) != Some(DatasetKey::Absent)
-            })
-    })
+    let reads = |node: &NodesRow, key| {
+        dataset_key::<false>(plan, node, key, None) != Some(DatasetKey::Absent)
+    };
+    hears_pan(plan)
+        && (plan.strings.iter().any(|s| s == "exact-pan")
+            && crate::native_tables::listeners(plan, EventKind::Pan)
+                .any(|(_, node)| reads(&node, "exact-pan"))
+            || plan.strings.iter().any(|s| s == PAN_START)
+                && plan.nodes.iter().any(|node| reads(&node, PAN_START)))
 }
+
+const PAN_START: &str = "exact-pan-start";
+
+/// The bits of [`pan_start`] for `none`: a side without a length.
+pub const PAN_STOP: u32 = 1 << 6;
 
 pub(crate) fn owns_drag(plan: &Plan, node: &NodesRow) -> bool {
     may_have_gesture(plan, node)
@@ -543,13 +551,13 @@ fn layout_policy(plan: &Plan, binding: &BindingsRow) -> Option<Presentation> {
 /// A layout declaration that can move a box selects the Android presenter.
 pub fn uses_layout_motion(plan: &Plan) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|b| layout_policy(plan, &b).is_some_and(|p| p.transitions & 16 != 0))
 }
 
 /// A full turn leaves the canvas at identity, even in a computed arm.
 pub fn uses_planar_rotation(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_style(StyleId::Rotate)
             && matches!(
                 angles::<ROTATION_GUARDS>(plan, &b, true),
@@ -586,7 +594,7 @@ pub(crate) fn android_motion_refusal(
 
 /// AppKit plays box geometry, height, planar transforms, opacity and background color on native
 /// layers.
-pub(crate) fn transition_supported(
+pub fn transition_supported(
     plan: &Plan,
     binding: &BindingsRow,
     host: AdmissionHost,
@@ -692,13 +700,13 @@ pub fn has_section_disclosures(plan: &Plan) -> bool {
 }
 
 pub fn has_grouped_counts(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| grouped_count(&b))
+    plan.bindings.unique_iter().any(|b| grouped_count(&b))
 }
 
 pub use crate::translate::grouped_margin;
 
 pub fn has_grouped_rows(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| grouped_row(&b))
+    plan.bindings.unique_iter().any(|b| grouped_row(&b))
 }
 
 pub fn grouped_row(b: &BindingsRow) -> bool {
@@ -822,6 +830,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     let selection = crate::uses_selection_group(plan, uikit);
     let grouped = host == AdmissionHost::UIKit && has_grouped_rows(plan);
     let canvas = host.presenter() == AdmissionHost::AndroidCanvas;
+    let stops_pan = hears_pan(plan) && plan.strings.iter().any(|s| s == PAN_START);
     let mut photos = Vec::new();
     for (i, node) in plan.nodes.iter().enumerate() {
         // A part of a drawing has no box to present.
@@ -955,6 +964,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             if hears(EventKind::Pancancel) {
                 row.touch |= 16;
             }
+        } else if stops_pan
+            && dataset_key::<false>(plan, &node, PAN_START, None) != Some(DatasetKey::Absent)
+        {
+            // The engine reads whether the value is `none` now.
+            row.touch |= PAN_STOP;
         }
         if selection {
             let id = NodesId(i as u32);
@@ -1090,6 +1104,12 @@ pub fn fits_document(plan: &Plan, node: &NodesRow) -> bool {
 #[cfg(not(exact_core_no_std))]
 pub fn only_fits_document(plan: &Plan, node: &NodesRow) -> bool {
     fits_document(plan, node) && crate::page_motion::only_keys(plan, node, [FRAME_SIZING])
+}
+
+/// Whether the dataset of `node` can say where its `pan` starts.
+#[cfg(not(exact_core_no_std))]
+pub fn starts_pan_at_side(plan: &Plan, node: &NodesRow) -> bool {
+    may_have_dataset_key(plan, node, "exact-pan-start")
 }
 
 /// A data value may spell the reserved key. Only fall back to the string pool
@@ -1255,12 +1275,15 @@ fn pan_policy(open: u32) -> u32 {
 }
 
 /// Bits 6 and 7 of the transform's touch policy name the physical side. The high
-/// 22 bits carry a positive length rounded to 14 fraction bits. Zero means auto.
+/// 22 bits carry a positive length rounded to 14 fraction bits. Zero means auto. Bit 6 without a
+/// length is `none`: a pan around the element does not start in it.
 pub fn pan_start(dataset: &str, rtl: bool) -> u32 {
-    let Some(value) = exact_core_eval::native_props::string_property(dataset, "exact-pan-start")
-    else {
+    let Some(value) = exact_core_eval::native_props::string_property(dataset, PAN_START) else {
         return 0;
     };
+    if value == "none" {
+        return PAN_STOP;
+    }
     let Some((side, length)) = value.split_once(' ') else {
         return 0;
     };

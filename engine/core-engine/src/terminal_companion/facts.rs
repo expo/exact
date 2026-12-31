@@ -197,6 +197,8 @@ pub(super) fn tint(
 pub struct SnapFacts {
     pub axes: (bool, bool, bool),
     pub align: [u8; 2],
+    /// Whether a swipe stops here rather than pass this element (`scroll-snap-stop`).
+    pub always: bool,
     /// Whether this container's inline axis starts at the right.
     pub rtl: bool,
     pub margin: [i32; 4],
@@ -218,6 +220,7 @@ pub(super) fn presentation<const SPARSE: bool>(
             margin: exact_core_plan::native_tables::scroll_edges(core, row.id, true),
             padding: exact_core_plan::native_tables::scroll_edges(core, row.id, false),
             align: [false, true].map(|y| scroll_snap_align_along(snap >> 4, y)),
+            always: snap & exact_core::style_ir::literal::SNAP_STOP_ALWAYS != 0,
             rtl: style.direction == exact_core_plan::Direction::Rtl,
         });
     }
@@ -360,6 +363,11 @@ pub struct PointerHandlers {
     pub keeps_touch: bool,
     /// Its `hover` action takes a `PointerEvent`.
     pub crosses: bool,
+    /// It handles `pan`, which no condition has turned off.
+    pub pan: bool,
+    /// The directions of [`exact_core_plan::presentation::open_pans`], from which a drag of a
+    /// `pan` stays away.
+    pub scrolls: u8,
 }
 
 #[cfg(feature = "pointer-events")]
@@ -370,6 +378,11 @@ impl PointerHandlers {
     }
 
     pub fn any(self) -> bool {
+        self.listens() || self.pan
+    }
+
+    /// Whether it handles one of the four pointer events.
+    pub fn listens(self) -> bool {
         self.down || self.moves || self.up || self.cancel
     }
 }
@@ -632,9 +645,17 @@ pub struct TerminalCompanion {
 pub(super) struct Presentation {
     pub scopes: BTreeMap<u32, exact_core_plan::paint::ColourScope>,
     pub custom_sidebar: Option<u32>,
+    pub still_transitions: bool,
 }
 
 impl TerminalCompanion {
+    /// Whether this update jumps straight to changed transition targets.
+    pub fn still_transitions(&self) -> bool {
+        self.presentation
+            .as_ref()
+            .is_some_and(|p| p.still_transitions)
+    }
+
     /// The visible aside selected for this revision.
     pub fn custom_sidebar(&self) -> Option<u32> {
         self.presentation.as_ref()?.custom_sidebar
@@ -749,11 +770,11 @@ pub(super) fn popover(
         });
     Some(Box::new(terminal_menus::Popover {
         system_menu: menu,
+        anchored: root
+            && columns.is_some_and(|set| set.get(PropId::PositionAnchor as u16).is_some()),
         panel: (root && !menu && !row.properties.has_role_token("tooltip")).then(|| {
             terminal_menus::Panel {
                 manual: text(columns, PropId::Popover).as_deref() == Some("manual"),
-                anchored: columns
-                    .is_some_and(|set| set.get(PropId::PositionAnchor as u16).is_some()),
                 default_surface: carried_bool(columns, PropId::DefaultSurface),
             }
         }),
@@ -833,7 +854,11 @@ pub(super) fn widget(columns: Columns<'_>) -> Option<Box<carried::WidgetFacts>> 
     if set.get(PropId::ListItemKey as u16).is_some() {
         return None;
     }
-    carried::WidgetFacts::read(set).map(Box::new)
+    let mut facts = carried::WidgetFacts::read(set).map(Box::new);
+    if let Some(spin) = carried::SpinFacts::read(set) {
+        facts.get_or_insert_default().spin = Some(Box::new(spin));
+    }
+    facts
 }
 
 // List identity and accessibility ordinals belong to the scene. They do
@@ -881,4 +906,44 @@ pub(super) fn carried_metadata(
     meta.disabled_styled = carried_bool(columns, PropId::DisabledStyled);
     meta.toggle = set.get(PropId::AccessibilityPressed as u16).is_some();
     true
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+{
+    pub(super) fn take_companion<const SPARSE: bool>(
+        &mut self,
+        previous: Option<&TerminalCompanion>,
+    ) -> Result<Option<(Revision, TerminalCompanion)>, String> {
+        // The first publication selects the presenter for this scene. Both
+        // companion hosts resolve menu targets and track open modals themselves.
+        #[cfg(exact_native)]
+        if self.view.last.is_none() {
+            self.view.sites.dialogs = false;
+        }
+        // Consume the policy even when this turn publishes nothing.
+        let still = self.session.as_mut().is_some_and(|s| {
+            !s.drain_matching_commands(|name| name == "motion")
+                .is_empty()
+        });
+        let mut walked = false;
+        let rev = match self.take_revision_observing_edits(|_| walked = true)? {
+            Some(rev) => rev,
+            None if walked
+                && previous.is_some_and(|p| self.has_terminal_metadata_change::<SPARSE>(p)) =>
+            {
+                self.metadata_revision()?
+            }
+            None => return Ok(None),
+        };
+        let mut companion =
+            self.extract_terminal_companion::<SPARSE>(rev.header.revision, previous);
+        if still {
+            companion
+                .presentation
+                .get_or_insert_default()
+                .still_transitions = true;
+        }
+        Ok(Some((rev, companion)))
+    }
 }

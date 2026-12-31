@@ -194,6 +194,16 @@ fn canvas_worker_owns_each_stream_and_answer() {
             ));
         }
         exact_world_model_finish(second, true, context, answer);
+        let raw = triangle::glb(false);
+        let upload = begin(raw.len());
+        for chunk in raw.chunks(3) {
+            assert!(exact_world_model_append(
+                upload,
+                chunk.as_ptr(),
+                chunk.len()
+            ));
+        }
+        exact_world_model_finish(upload, true, context, answer);
         let bad = begin(8);
         assert!(exact_world_model_append(bad, triangle.as_ptr(), 8));
         exact_world_model_finish(bad, true, context, answer);
@@ -205,11 +215,57 @@ fn canvas_worker_owns_each_stream_and_answer() {
         let stale = begin(0);
         exact_world_close(canvas);
         exact_world_model_finish(stale, false, context, answer);
-        assert_eq!(results.len(), 5);
-        assert_eq!(results[0], Ok(true));
-        assert!(results[1].as_ref().unwrap_err().starts_with("E0533:"));
-        assert!(results[2].as_ref().unwrap_err().contains("8 bytes"));
-        assert_eq!(results[3], Ok(false));
-        assert!(results[4].as_ref().unwrap_err().contains("closed"));
+        let [bundle, glb, bad, over, clear, stale] = results.as_slice() else {
+            panic!("expected one answer per submission: {results:?}");
+        };
+        assert_eq!(bundle, &Ok(true));
+        assert_eq!(glb, &Ok(true));
+        assert!(bad.as_ref().unwrap_err().starts_with("E0533:"));
+        assert!(over.as_ref().unwrap_err().contains("8 bytes"));
+        assert_eq!(clear, &Ok(false));
+        assert!(stale.as_ref().unwrap_err().contains("closed"));
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn swift_canvas_replaces_bounds_and_cancels_downloads() {
+    use std::process::Command;
+    let exe = std::env::temp_dir().join(format!("world-models-{}", std::process::id()));
+    let bridge = Command::new("xcrun")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "swiftc",
+            "-typecheck",
+            "-import-objc-header",
+            "include/exact_world_models.h",
+            "swift/WorldModels.swift",
+        ])
+        .status()
+        .unwrap();
+    assert!(bridge.success());
+    let build = Command::new("xcrun")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "swiftc",
+            "-parse-as-library",
+            "-enable-actor-data-race-checks",
+            "-swift-version",
+            "5",
+            "swift/WorldModels.swift",
+            "tests/swift/WorldModelsTests.swift",
+            "-o",
+        ])
+        .arg(&exe)
+        .status()
+        .unwrap();
+    let result = if build.success() {
+        Command::new(&exe).status()
+    } else {
+        Ok(build)
+    };
+    if exe.try_exists().unwrap() {
+        std::fs::remove_file(exe).unwrap();
+    }
+    assert!(result.unwrap().success());
 }

@@ -100,10 +100,10 @@ compile_tools() {
 host_tool() (
     name=$1
     shift
+    export EXACT_ROOT="$root"
     if [ "$installed" = 1 ]; then
         exec "$root/bin/android/$name" "$@"
     fi
-    export EXACT_ROOT="$root"
     # `exact` holds the code of these programs and runs it itself.
     [ -z "${EXACT_ANDROID_TOOLS:-}" ] || exec "$EXACT_ANDROID_TOOLS" --android-tool "$name" "$@"
     exec "${CARGO_TARGET_DIR:-$root/target}/host-dev/$name" "$@"
@@ -330,9 +330,19 @@ app_code_life=0
 app_code_secrets=0
 app_code_files=0
 app_code_background=0
-if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
+app_code_packages=0
+app_code_platform=0
+app_code_streams=0
+app_code_refresh=0
+app_code_sockets=0
+app_code_transfers=0
+if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
     app_code_pack=0
-    if [ "$installed" = 1 ] || [ -n "$export_kit" ]; then app_code_pack=1; fi
+    if [ -n "$export_kit" ] && [ "$profile" != host-dev ]; then
+        app_code_pack=1
+    elif [ "$installed" = 1 ] && [ ! -f "$root/app-library/sdk/Cargo.toml" ]; then
+        app_code_pack=1
+    fi
     host_tool exact-android-tool app-code-info \
         "$app_dir" "$stage/assets/app.plan" "$has_collection" "$app_code_pack" > "$stage/app-code.meta"
     has_app_code=$(awk -F= '$1=="has_app_code"{print $2}' "$stage/app-code.meta")
@@ -344,6 +354,12 @@ if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.swi
     app_code_secrets=$(awk -F= '$1=="keeps_secrets"{print $2}' "$stage/app-code.meta")
     app_code_files=$(awk -F= '$1=="uses_files"{print $2}' "$stage/app-code.meta")
     app_code_background=$(awk -F= '$1=="has_background"{print $2}' "$stage/app-code.meta")
+    app_code_packages=$(awk -F= '$1=="uses_packages"{print $2}' "$stage/app-code.meta")
+    app_code_platform=$(awk -F= '$1=="uses_platform"{print $2}' "$stage/app-code.meta")
+    app_code_streams=$(awk -F= '$1=="uses_streams"{print $2}' "$stage/app-code.meta")
+    app_code_refresh=$(awk -F= '$1=="uses_refresh"{print $2}' "$stage/app-code.meta")
+    app_code_sockets=$(awk -F= '$1=="uses_sockets"{print $2}' "$stage/app-code.meta")
+    app_code_transfers=$(awk -F= '$1=="uses_transfers"{print $2}' "$stage/app-code.meta")
 fi
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
@@ -372,6 +388,8 @@ for row in \
     has_quiet_push:quiet-push \
     has_share_pictures:SharedPngs.kt \
     has_show_file:ShownFiles.kt \
+    has_share_target:ShareTarget.kt \
+    has_share_files:share-files \
     has_canvas_capture:capture/CaptureGrants.kt \
     has_reminder_clicks:reminder-clicks \
     has_local_calls:calls.kt \
@@ -390,15 +408,17 @@ done
 if [ "$has_app_code" = 1 ]; then
     has_ibc=$app_code_ts
     # An app to give to someone opens only the library in its APK.
-    if [ "$development$profile$installed$export_kit" = 1host-dev0 ]; then app_code_dev=1; fi
+    if [ "$development$profile$export_kit" = 1host-dev ]; then app_code_dev=1; fi
 fi
 app_ibc=$has_ibc app_vectors=$has_vectors
-dev_host=0
+# The app's own Kotlin opens the records, so only an app with `app.collection` gets that part.
+dev_host=0 links_records=$has_collection
 # An edit of a development build compiles no host for a feature that the last build lacked
 # (LLP 1172.008.002 D1). The engine that shapes all text cannot draw pills, so its apps keep a
 # host of their own.
-if [ "$all_features$profile$installed$has_tier2$drawn$export_kit" = 1host-dev00 ]; then
+if [ "$all_features$profile$has_tier2$drawn" = 1host-dev0 ]; then
     dev_host=1 child_order=1 gestures=1 viewport_scheme=1 has_inputs=1 has_keyboard=1 has_field_toolbar=1
+    links_records=1
     [ "$sound_session" != 0 ] || sound_session=ambient
     for feature in $plan_variables; do
         case $feature in
@@ -575,7 +595,7 @@ for option in \
     "$has_page:--cfg exact_page" \
     "$has_live_updates:--cfg exact_activities" \
     "$has_delivery_refusals:--cfg exact_update_refusals" \
-    "$has_collection:--cfg exact_collection" \
+    "$links_records:--cfg exact_collection" \
     "$has_frame_counts:--cfg exact_frame_counts" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_display_corner:--cfg exact_display_corner" \
@@ -584,6 +604,7 @@ for option in \
     "$has_resize:--cfg exact_geometry_observers" \
     "$has_video_policy:--cfg exact_video_policy" \
     "$has_video_alpha:--cfg exact_video_alpha" \
+    "$has_video_cuts:--cfg exact_video_cuts" \
     "$has_video_part:--cfg exact_video_part" \
     "$has_video_start:--cfg exact_video_start" \
     "$has_background_playback:--cfg exact_now_playing" \
@@ -596,6 +617,7 @@ for option in \
     "$has_video_picture:--cfg exact_video_picture" \
     "$has_canvas_capture:--cfg exact_canvas_capture" \
     "$has_show_file:--cfg exact_show_file" \
+    "$has_share_files:--cfg exact_share_files" \
     "$has_file_folders:--cfg exact_file_folders" \
     "$has_file_drops:--cfg exact_file_error --cfg exact_android_file_drops" \
     "$has_file_input:--cfg exact_file_input --cfg exact_file_cancel --cfg exact_file_error" \
@@ -607,9 +629,11 @@ for option in \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_set_range_text:--cfg exact_set_range_text" \
     "$has_markdown_field:--cfg exact_markdown_field" \
-    "$has_event_facts:--cfg exact_event_facts" \
+    "$has_pointer_facts:--cfg exact_android_pointer_facts" \
+    "$((has_event_facts | has_pointer_facts)):--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
+    "$has_list_pins:--cfg exact_list_pins" \
     "$has_list_strip:--cfg exact_list_strip" \
     "$has_list_transitions:--cfg exact_list_transitions" \
     "$has_forget:--cfg exact_forget" \
@@ -642,6 +666,7 @@ for option in \
     "$has_option_groups:--cfg exact_option_groups" \
     "$has_option_lines:--cfg exact_option_lines" \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
+    "$has_hint_size:--cfg exact_hint_size" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
     "$has_text_groups:--cfg exact_android_groups" \
@@ -698,6 +723,7 @@ for option in \
     "$has_placement:android_placement" \
     "$has_press_detail:press_detail" \
     "$has_exit_motion:exit_motion" \
+    "$has_animation_start:android_animation_start" \
     "$has_keyframes:android_keyframes" \
     "$has_drag_timelines:android_drag_timelines" \
     "$has_layout_motion:layout_motion" \
@@ -745,15 +771,22 @@ if [ "$has_local_calls" = 1 ] || { [ "$has_ibc" = 1 ] && [ "$has_app_http" = 1 ]
     rustflags="--cfg exact_local_calls $rustflags"
     [ "$has_local_calls" = 1 ] || rustflags="--cfg exact_no_module_calls $rustflags"
 fi
-if [ "$has_app_code" = 1 ]; then
+host_app_code=0
+if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then
+    host_app_code=1
     rustflags="--cfg exact_app_library $rustflags"
-    [ "$app_code_dev" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
-    [ "$has_ibc$has_app_direct" != 11 ] || rustflags="--cfg exact_app_direct $rustflags"
-    [ "$app_code_timers" = 0 ] || rustflags="--cfg exact_app_timers $rustflags"
-    [ "$app_code_life" = 0 ] || rustflags="--cfg exact_app_life $rustflags"
-    [ "$app_code_secrets" = 0 ] || rustflags="--cfg exact_app_library_secrets $rustflags"
-    [ "$app_code_files" = 0 ] || rustflags="--cfg exact_app_files $rustflags"
-    [ "$app_code_background" = 0 ] || rustflags="--cfg exact_app_background $rustflags"
+    [ "$app_code_dev" = 0 ] && [ "$dev_host" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
+    { [ "$has_ibc$has_app_direct" != 11 ] && [ "$dev_host" = 0 ]; } || rustflags="--cfg exact_app_direct $rustflags"
+    [ "${app_code_timers:-0}" = 0 ] || rustflags="--cfg exact_app_timers $rustflags"
+    [ "${app_code_life:-0}" = 0 ] || rustflags="--cfg exact_app_life $rustflags"
+    [ "${app_code_secrets:-0}" = 0 ] || rustflags="--cfg exact_app_library_secrets $rustflags"
+    [ "${app_code_files:-0}" = 0 ] || rustflags="--cfg exact_app_files $rustflags"
+    [ "${app_code_background:-0}" = 0 ] || rustflags="--cfg exact_app_background $rustflags"
+    [ "${app_code_packages:-0}" = 0 ] || rustflags="--cfg exact_app_packages $rustflags"
+    [ "${app_code_platform:-0}" = 0 ] || rustflags="--cfg exact_app_platform $rustflags"
+    [ "${app_code_streams:-0}" = 0 ] || rustflags="--cfg exact_app_streams $rustflags"
+    [ "${app_code_refresh:-0}" = 0 ] || rustflags="--cfg exact_app_refresh $rustflags"
+    [ "${app_code_sockets:-0}" = 0 ] || rustflags="--cfg exact_app_sockets $rustflags"
 fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
@@ -774,9 +807,9 @@ cargo_feature_flags=""
 if [ "$back_to_first_tab" = "1" ]; then
     cargo_feature_flags="--features back-to-first-tab"
 fi
-if [ "$has_native_views$has_local_calls$has_event_streams" != 000 ]; then
+if [ "$has_native_views$has_local_calls$has_event_streams$app_code_streams" != 0000 ]; then
     cargo_feature_flags="$cargo_feature_flags --features app-modules"
-    if [ "$profile" != host-dev ] && [ "$lossless_changes" = 0 ]; then
+    if [ "$profile" != host-dev ] && [ "$lossless_changes" = 0 ] && [ "$app_code_streams" = 0 ]; then
         rustflags="--cfg exact_no_lossless_changes $rustflags"
     fi
     if [ "$profile" != host-dev ] && [ "$shared_streams" = 0 ]; then
@@ -826,9 +859,11 @@ fi
 has_ibex_http=0
 [ "${has_app_http:-0}${has_ibc:-0}" != 11 ] || has_ibex_http=1
 has_library_http=0
-[ "${has_app_http:-0}${has_app_code:-0}" != 11 ] || has_library_http=1
+[ "${has_app_http:-0}${host_app_code:-0}" != 11 ] || has_library_http=1
+has_library_sockets=0
+[ "${app_code_sockets:-0}${host_app_code:-0}" != 11 ] || has_library_sockets=1
 has_library_services=0
-if [ "${has_app_code:-0}" = 1 ] && [ "${app_code_timers:-0}${app_code_life:-0}${app_code_secrets:-0}${app_code_files:-0}${app_code_background:-0}" != 00000 ]; then
+if [ "${has_app_code:-0}" = 1 ] && [ "${app_code_timers:-0}${app_code_life:-0}${app_code_secrets:-0}${app_code_files:-0}${app_code_background:-0}${app_code_packages:-0}${app_code_platform:-0}${app_code_streams:-0}${app_code_refresh:-0}" != 000000000 ]; then
     has_library_services=1
 fi
 jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
@@ -843,7 +878,7 @@ for option in \
     "$((has_motion_results * gestures)):motion-results:Java_exact_android_MotionResultsNative_*;" \
     "$has_page_keyframes:page-keyframes:Java_exact_android_PageKeyframesNative_sample;" \
     "$rust_queries:queries:Java_exact_android_RustSources_*;" \
-    "$has_app_code:app-code:Java_exact_android_AppCodeNative_*;" \
+    "$host_app_code:app-code:Java_exact_android_AppCodeNative_*;" \
     "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
     "$has_colour_roles:colours:Java_exact_android_DynamicPaletteNative_*;" \
     "$has_hrefs:hrefs:Java_exact_android_HrefNative_*;" \
@@ -852,6 +887,7 @@ for option in \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_ibex_http:http:Java_exact_android_AppHttpNative_*;" \
     "$has_library_http:library-http:Java_exact_android_LibraryHttpNative_*;" \
+    "$has_library_sockets:library-sockets:Java_exact_android_LibrarySocketsNative_*;" \
     "$has_library_services:library-services:Java_exact_android_LibraryServicesNative_*;" \
     "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
@@ -868,7 +904,9 @@ for option in \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_live_updates:activities:Java_exact_android_LiveUpdateNative_*;" \
     "$has_uniform:uniform:Java_exact_android_UniformScenes_*; exact_uniform_font;" \
-    "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
+    "$((has_uniform * has_colour_roles)):uniform-colours:exact_uniform_colour;" \
+    "$((has_uniform * has_images)):uniform-symbols:exact_uniform_symbol;" \
+    "$links_records:collection:Java_exact_android_CollectionNative_bind;" \
     "$has_frame_counts:frame-counts:Java_exact_android_FrameCountNative_*;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
     "$has_video_picture:picture:Java_exact_android_PictureNative_unavailable;" \
@@ -982,6 +1020,8 @@ if [ "$use_core" = 1 ] && [ "$dev_host$has_delivery$has_collection" = 000 ] && {
         host_tool exact-android-tool ibex-links "$stage/assets/app.ibc" >> "$links"
     fi
     rustflags="--cfg exact_core_product $rustflags"
+    # A stream of compiled app code stays open as an iterator of `app.ts` does.
+    [ "$has_data_actor${app_code_streams:-0}" = 00 ] || rustflags="--cfg exact_data_actor $rustflags"
     if [ "$viewport_scheme" = 1 ]; then
         rustflags="--cfg exact_viewport_scheme $rustflags"
     fi
@@ -1111,7 +1151,8 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
         app_code_work="${EXACT_APP_CODE_WORK:-$storage/app-code-$pkg}"
         host_tool exact-android-tool build-app-code \
             "$app_dir" "$app_code_work" "$rust_target" "$api_level" "$app_code_mode" \
-            "$stage/lib/$abi/libexact_app_code.so"
+            "$stage/lib/$abi/libexact_app_code.so" \
+            --unstripped "$stage/unstripped/libexact_app_code.so"
         if [ "$app_code_kotlin" = 1 ] && [ -d "$app_code_work/kotlin/jni/$abi" ]; then
             for kso in "$app_code_work/kotlin/jni/$abi"/*.so; do
                 [ ! -f "$kso" ] || cp "$kso" "$stage/lib/$abi/"
@@ -1160,6 +1201,8 @@ has_ibex_http=0
 [ "$has_app_http$has_ibc" != 11 ] || has_ibex_http=1
 has_library_http=0
 [ "$has_app_http$has_app_code" != 11 ] || has_library_http=1
+has_library_sockets=0
+[ "${app_code_sockets:-0}$has_app_code" != 11 ] || has_library_sockets=1
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 . "$root/android/hybrid/host-sources.sh"
@@ -1337,8 +1380,8 @@ elif [ "$has_surfaces" = 1 ]; then
 fi
 [ "$has_quiet_push" = 0 ] || set -- "$@" "$host_dir/push/QuietPush.kt"
 # release.kt constructs the messaging service. Compile them together when the app has modules.
-module_inputs=$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file
-if [ "$module_inputs" = 00000 ] && [ -f "$nv_stage/src/CarMessagingService.kt" ]; then
+module_inputs=$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file$has_share_target
+if [ "$module_inputs" = 000000 ] && [ -f "$nv_stage/src/CarMessagingService.kt" ]; then
     set -- "$@" "$nv_stage/src/CarMessagingService.kt"
 fi
 if [ "$has_native_views$has_local_calls" = 00 ]; then
@@ -1365,7 +1408,7 @@ else
         compile_host "$@"
     fi
 
-    if [ "$module_inputs" != "00000" ]; then
+    if [ "$module_inputs" != "000000" ]; then
         mkdir -p "$stage/app-module-classes"
         app_module_cp="$android_jar:$kotlin_stdlib"
         for lib in "$nv_stage/exact-native-api.jar" "$nv_stage"/src/*.jar; do

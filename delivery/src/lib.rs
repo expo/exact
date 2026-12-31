@@ -627,6 +627,7 @@ fn validated_blobs(assets: &BTreeMap<String, Blob>) -> Result<Vec<&Blob>> {
 /// A host whose build lists the features it linked. Its updates carry the list too, and the
 /// signer checks that the list describes the plan they bring.
 pub struct FeatureHost {
+    pub target: &'static str,
     /// Marks a list, and begins each feature in it.
     pub name: &'static str,
     /// Begins the entry with the digest of the plan the list describes.
@@ -687,13 +688,26 @@ pub const IOS_WORLDS: &str = "host.ios.v1.worlds:";
 pub const MAC_WORLDS: &str = "host.macos.v1.worlds:";
 /// The button, unsaved indicator, mutation and app source compiled into Mac close review.
 pub const MAC_WORKSPACE_SAVE: &str = "host.macos.v1.workspaceSave#";
+/// The digest of compiled app code (`app.rs`, `app.c`, `app.swift`, `app.kt`) and its ABI boundary
+/// compiled into the binary (LLP 1172.014 E7). An update cannot replace the compiled library.
+pub const IOS_APP_CODE: &str = "host.ios.v1.app-code#";
+/// The same for a Mac build.
+pub const MAC_APP_CODE: &str = "host.macos.v1.app-code#";
+/// The same for an Android build.
+pub const ANDROID_APP_CODE: &str = "host.android.v1.app-code#";
+/// The same for a Linux build.
+pub const LINUX_APP_CODE: &str = "host.linux.v1.app-code#";
 /// Bindings and tables compiled into the binary, and what a refusal calls them.
-const FIXED_TABLES: [(&str, &str); 5] = [
+const FIXED_TABLES: [(&str, &str); 9] = [
     ("route settings", IOS_ROUTES),
     ("route settings", MAC_ROUTES),
     ("workspace Save binding", MAC_WORKSPACE_SAVE),
     ("canvas worlds", IOS_WORLDS),
     ("canvas worlds", MAC_WORLDS),
+    ("compiled app code", IOS_APP_CODE),
+    ("compiled app code", MAC_APP_CODE),
+    ("compiled app code", ANDROID_APP_CODE),
+    ("compiled app code", LINUX_APP_CODE),
 ];
 pub const IOS_FILES: [HostFile; 1] = [HostFile {
     feature: IOS_VECTORS,
@@ -714,6 +728,7 @@ pub const ANDROID_COLLECTION: HostFile = HostFile {
 };
 pub const FEATURE_HOSTS: [FeatureHost; 2] = [
     FeatureHost {
+        target: "macos-arm64",
         name: MAC_HOST,
         plan: MAC_PLAN,
         asset: "plan.bin",
@@ -725,6 +740,7 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
         starts_embedded: false,
     },
     FeatureHost {
+        target: "android-arm64",
         name: ANDROID_HOST,
         plan: ANDROID_PLAN,
         asset: "app.plan",
@@ -755,5 +771,22 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
     },
 ];
 
+/// The plan files this target can open from a release.
+pub fn plan_asset_names(manifest: &BundleManifest) -> impl Iterator<Item = &'static str> + '_ {
+    FEATURE_HOSTS
+        .iter()
+        .filter(|h| h.target == manifest.target)
+        .map(|h| h.asset)
+        .chain(
+            ["hello.plan", "origin.plan"]
+                .into_iter()
+                .filter(|_| manifest.target == "ios-arm64"),
+        )
+        .filter(|name| manifest.assets.contains_key(*name))
+}
+
 #[cfg(all(feature = "refusals", not(target_arch = "wasm32")))]
 pub use store::{Refusal, RefusedReason};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod host_read;

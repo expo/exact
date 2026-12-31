@@ -161,7 +161,7 @@ The source is drawn above the title. VoiceOver reads the title, the source and t
 
 - `order` takes a whole number and works among the children of one `row`, `column`, flex or grid box. Lower numbers come first, and the default is 0. It cannot move an element out of its row.
 - Where two of them overlap, the one with the higher `order` is drawn on top and takes the touch. A `z-index` still decides first.
-- On the web and macOS, Tab also follows the order in the view, so moving a button with `order` does not change when Tab reaches it.
+- On the web, macOS and Linux, Tab also follows the order in the view, so moving a button with `order` does not change when Tab reaches it.
 - On macOS, give a `popover` an `aria-label`. Without a name, AppKit reads its texts in the order they are drawn.
 - Keep the two orders the same unless the reading order makes better sense on its own. A sighted person who uses a screen reader or Tab sees the focus jump where they differ.
 
@@ -356,7 +356,7 @@ The hosts move the screen reader themselves when a screen changes:
 
 - **iOS:** opening a sheet moves VoiceOver into it. When the sheet closes, VoiceOver returns to the opener if it is still available and scrolls its row into view if needed. A banner leaves VoiceOver where it is. You can reach its controls after those of the page or dialog it covers. If folding the phone hides a pane, VoiceOver can still reach any dialog or banner that stays on screen. Put `role="status"` or `role="alert"` on the banner to announce its text once each time it opens. When you go back to a screen, VoiceOver returns to the element it was on there.
 - **Android:** TalkBack goes to the first item of a new sheet. Each screen remembers where TalkBack was and returns there when you come back.
-- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it. If that control is gone, disabled or `inert`, Tab goes on from where it was.
+- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it. If that control is gone, hidden, disabled or `inert`, Tab goes on from where it was. In a toolbar or grid, its neighbour gets the focus instead.
 - **Web:** the browser handles dialogs and popovers.
 
 `tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts `tabindex` without effect.
@@ -364,6 +364,28 @@ The hosts move the screen reader themselves when a screen changes:
 On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="group" aria-label="Board" keydown=move`. Tab then stops at the box, and a click on it gives it the focus. A click on a button or field inside the box focuses that control instead. [Keyboard](interactions.md#keyboard) describes the keys that the box hears.
 
 `exact check linux` refuses any other value, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as a `button`, `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it.
+
+On Linux, Tab follows the order in the view. It finishes one column before it enters the next, wherever they are drawn:
+
+```contract
+component App:
+  state sent = false
+  action send:
+    sent = true
+  view:
+    column gap=8:
+      row gap=16:
+        column gap=8:
+          button "Name"
+          button "Address"
+        column gap=8:
+          button "Card"
+          button "Expiry date"
+      button "Send" visibility=(sent ? "hidden" : "visible") press=send
+      button "Help"
+```
+
+Tab goes to "Name", "Address", "Card", "Expiry date", "Send" and "Help". "Send" hides itself and loses the focus, and the next Tab goes to "Help". The same happens when the focused control leaves the page or is turned off. In a toolbar or grid, its neighbour gets the focus instead. An `iframe` takes its place in this order too: Tab goes through the links and fields of its page, and then to the control after it.
 
 On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. A [toolbar or grid](controls.md#toolbars-and-grids) is one stop, whatever the `tabindex` of its buttons. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
 
@@ -624,6 +646,35 @@ component App:
 - iOS uses the point from version 17. Before that, and for a computed text that is no point, the touch starts in the middle.
 - Every other host refuses the attribute.
 
+On iOS and iPadOS, give VoiceOver names for the places where a [drag](interactions.md#drag-and-drop) can start or end. A clip can offer two destinations and keep its usual double tap.
+
+```contract
+component App:
+  state clip = "Take 1"
+  state timeline = "Take 2"
+  state playing = false
+  state width = 0
+  action sized(w: number, h: number):
+    width = w
+  action play:
+    playing = !playing
+  action insert(e: DragEvent):
+    let name = match e.items.at(0) { case some(item) => item.data, case none => "" }
+    if name != "":
+      timeline = (e.offsetX < width / 2 ? `${name} · ${timeline}` : `${timeline} · ${name}`)
+  view:
+    column gap=20:
+      link href="/" draggable=true dataTransfer=DataTransfer(type="x-exact/clip", data=clip) -exact-accessibility-drag-points="center: Move clip":
+        text clip
+      column role="button" aria-label=timeline resize=sized press=play dropAccept="x-exact/clip" drop=insert -exact-accessibility-drop-points="5% 50%: Insert before; 95% 50%: Insert after":
+        text timeline
+        text (playing ? "Playing" : "Paused")
+```
+
+Write a position as for the activation point, then a colon and the name VoiceOver should speak. Separate choices with a semicolon. Each position follows the element as it moves or resizes. An empty string clears the choices. Other hosts refuse both attributes.
+
+The names describe the drag and drop actions you already provide. Here the drop action uses `e.offsetX` to tell which half of the timeline received the clip.
+
 ### Keep details behind a short name
 
 A row in a vocabulary list should say "猫, Cat" and move on. When you last saw the word is worth hearing only when you ask. Write such facts as a `dl` and name it with `aria-details`:
@@ -728,10 +779,11 @@ component App:
       button "Reset" id="reset" press=reset
 ```
 
-This app passes `exact check` on the web, iOS, macOS and Android. Linux and Windows refuse the value of an element of your own, such as `aria-valuenow`.
+This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows.
 
 - VoiceOver and TalkBack read "Boxes, 2 boxes". Swiping up or down on iOS and Android, and increasing or decreasing the value on macOS, sends `ArrowUp` or `ArrowDown` to the `keydown` action. A keyboard sends the same keys once the count has focus. On Android, a tap on the count gives it the focus.
-- iOS, macOS and Android need `tabindex` and `keydown` on the element, and no `press`. iOS and macOS refuse any other spinbutton. Without `aria-valuetext`, all three read `aria-valuenow`.
+- On Linux and Windows a screen reader gets the value, its limits and its text, and is told when `aria-valuenow` changes. When assistive technology sets another value, the host sends `ArrowUp` or `ArrowDown` until `aria-valuenow` reaches or passes it. It stops early when a key does not bring the value closer, when the action disables, hides or covers the element, or after 100 keys. Change `aria-valuenow` in the `keydown` action itself, not after a request.
+- Every host but the web needs `tabindex` and `keydown` on the element, and no `press`. iOS and macOS refuse any other spinbutton. Linux and Windows refuse `aria-valuenow`, `aria-valuemin`, `aria-valuemax` and `aria-valuetext` on any other element. Without `aria-valuetext`, they read `aria-valuenow`.
 - With both `aria-valuemin` and `aria-valuemax`, TalkBack sends no key past either end. Leave one of them out if your value starts again at the other end.
 - VoiceOver and TalkBack do not enter a spinbutton. Put its buttons beside it, not inside.
 - For a slider, use `input type="range"`. iOS and macOS refuse `role="slider"` on an element of your own.

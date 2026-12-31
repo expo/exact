@@ -805,16 +805,18 @@ pub fn linux_providers(
 ) -> Result<(Release, Vec<ModuleSchema>), String> {
     let mut standard = vec![];
     for id in provider_ids(plan) {
-        let mut schema = if provider_interface(id) == app_icon::PACKAGE_ID {
-            app_icon::desktop_provider(plan, id)?
-        } else {
-            let Some(schema) = declared(provider_interface(id)) else {
-                continue;
-            };
-            match provider_interface(id) {
-                clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema, Target::Linux)?,
-                local_network::PACKAGE_ID => local_network_provider(plan, id, schema)?,
-                _ => reminder_provider(plan, id, schema)?,
+        let mut schema = match provider_interface(id) {
+            app_icon::PACKAGE_ID => app_icon::desktop_provider(plan, id)?,
+            login_item::PACKAGE_ID => login_item::desktop_provider(plan, id)?,
+            interface => {
+                let Some(schema) = declared(interface) else {
+                    continue;
+                };
+                match interface {
+                    clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema, Target::Linux)?,
+                    local_network::PACKAGE_ID => local_network_provider(plan, id, schema)?,
+                    _ => reminder_provider(plan, id, schema)?,
+                }
             }
         };
         finish_selection(id, &mut schema)?;

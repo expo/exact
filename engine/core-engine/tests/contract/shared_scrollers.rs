@@ -407,3 +407,202 @@ fn a_child_with_a_position_is_checked_at_each_place() {
         }
     }
 }
+
+#[test]
+fn shared_virtual_lists_scroll_independently() {
+    let source = r#"component App:
+  state focus = ""
+  action hear(key: string, event: KeyboardEvent):
+    focus = event.target
+  view:
+    column width=300 height=400 testId="page" keydown=hear:
+      text focus testId="focus"
+      Feed(id="a")
+      Feed(id="b")
+component Feed(id: string):
+  state selected = -1
+  action pick(item: number):
+    selected = item
+  view:
+    list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
+      for item in range(100) key=item:
+        button id=`${id}-${item}` press=pick(item) height=30 appearance="none" testId=`${id}-${item}`:
+          text `${item} ${selected}`
+"#;
+    let [shared, copied] = both_forms(source);
+    assert_eq!(missing(&shared), missing(&copied));
+    let [ours, theirs] = [&shared, &copied].map(|plan| {
+        let mut engine = exact_core_engine::CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
+        #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+        engine.install_key_receiver();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        present(&mut engine, &mut scene);
+        let mut seen = vec![shown(&scene)];
+        for (id, offset) in [("a", 900.), ("b", 1500.), ("a-30", 0.), ("b-50", 0.)] {
+            let node = find(&mut engine, id).unwrap_or_else(|| panic!("missing {id}"));
+            let event = if offset == 0. {
+                Event::Press { node }
+            } else {
+                Event::Scroll {
+                    node,
+                    motion: exact_engine_api::ScrollMotion::Offset(offset),
+                    position: None,
+                }
+            };
+            assert_eq!(engine.post(event), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            present(&mut engine, &mut scene);
+            #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+            if offset == 0. {
+                use exact_scene::{NativeEvent, Target};
+                let page = find(&mut engine, "page").unwrap();
+                let generation = scene.item(page).unwrap().node.generation;
+                let event = Event::Native {
+                    target: Target::new(scene.header.revision, page, generation),
+                    kind: NativeEvent::Key,
+                    request: 0,
+                    value: format!("\n@{node}\na\nKeyA\nfalse\nfalse"),
+                };
+                assert_eq!(engine.post(event), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                present(&mut engine, &mut scene);
+                let focus = find(&mut engine, "focus").unwrap();
+                assert_eq!(scene.row::<Text>(focus).unwrap().1, id);
+            }
+            seen.push(shown(&scene));
+        }
+        seen
+    });
+    assert_eq!(ours, theirs);
+    assert_eq!(shared.component_uses.len(), 2);
+}
+
+/// A header above each feed and a composer below it change the height that is left for the feed.
+#[test]
+fn shared_windows_follow_the_height_that_their_parents_give_them() {
+    let list = |size: &str| {
+        format!(
+            r#"list id=id testId=id {size} listStyle="none" virtualized=true estimated-item-height=30:
+  for item in range(100) key=item:
+    button testId=`${{id}}-${{item}}` press=pick(item) height=30 appearance="none":
+      text `${{item}} ${{selected}}`"#
+        )
+    };
+    let fill = "flex=1 min-height=0";
+    let either = format!(
+        "if h == \"\":\n  {}\nelse:\n  {}",
+        list(fill).replace('\n', "\n  "),
+        list("height=h").replace('\n', "\n  ")
+    );
+    for (body, ty, heights) in [
+        (list(fill), "string", [r#""""#; 4]),
+        (list("height=\"100%\" min-height=0"), "string", [r#""""#; 4]),
+        (list("class=fill"), "string", [r#""""#; 4]),
+        (
+            list("height=h"),
+            "string",
+            [r#""""#, r#""90px""#, r#""unset""#, r#""50%""#],
+        ),
+        (list("height=h"), "number", ["90", "150", "90", "60"]),
+        (
+            list("height=h"),
+            "string",
+            [r#""90px""#, r#""50%""#, r#""150px""#, r#""90px""#],
+        ),
+        (
+            either,
+            "string",
+            [r#""""#, r#""90px""#, r#""""#, r#""50%""#],
+        ),
+    ] {
+        let [a, b, c, d] = heights;
+        let body = format!("    {}\n", body.replace('\n', "\n    "));
+        let source = format!(
+            r#"style fill:
+  flex=1
+  min-height=0
+component App:
+  state header = 400
+  state composer = 0
+  action open:
+    header = 40
+    composer = 60
+  action grow:
+    composer = 160
+  action close:
+    header = 400
+  action jump:
+    scrollIntoView("b", 70, block="start")
+  view:
+    column width=300 height=600:
+      row height=0:
+        button "Open" press=open testId="open" appearance="none"
+        button "Grow" press=grow testId="grow" appearance="none"
+        button "Close" press=close testId="close" appearance="none"
+        button "Jump" press=jump testId="jump" appearance="none"
+      row height=400:
+        column flex=1 height=400:
+          view height=header flex-shrink=0
+          Feed(id="a", h={a})
+          view height=composer flex-shrink=0
+        column flex=1 height=400:
+          view height=20 flex-shrink=0
+          Feed(id="b", h={b})
+          view height=composer flex-shrink=0
+      column height=100:
+        Feed(id="c", h={c})
+      column height=100:
+        Feed(id="d", h={d})
+component Feed(id: string, h: {ty}):
+  state selected = -1
+  action pick(item: number):
+    selected = item
+  view:
+{body}"#
+        );
+        let [shared, copied] = both_forms(&source);
+        assert_eq!(shared.component_uses.len(), 4, "{source}");
+        assert_eq!(missing(&shared), missing(&copied), "{source}");
+        let [ours, theirs] = [&shared, &copied].map(|plan| {
+            let mut engine = exact_core_engine::CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            present(&mut engine, &mut scene);
+            let mut seen = vec![(shown(&scene), rows(&scene))];
+            for (id, offset) in [
+                ("open", None),
+                ("a", Some(900.)),
+                ("b", Some(1500.)),
+                ("grow", None),
+                ("b-50", None),
+                ("close", None),
+                ("open", None),
+                ("jump", None),
+                ("a", Some(300.)),
+            ] {
+                let node = find(&mut engine, id).unwrap_or_else(|| panic!("missing {id}"));
+                let event = match offset {
+                    None => Event::Press { node },
+                    Some(offset) => Event::Scroll {
+                        node,
+                        motion: exact_engine_api::ScrollMotion::Offset(offset),
+                        position: None,
+                    },
+                };
+                assert_eq!(engine.post(event), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                if let Some(revision) = engine.take_revision().unwrap() {
+                    scene.apply(&revision).unwrap();
+                    let ack = receipt(revision.header);
+                    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+                }
+                seen.push((shown(&scene), rows(&scene)));
+            }
+            seen
+        });
+        assert_eq!(ours, theirs, "{source}");
+        // Each step but the last few changes what the page shows.
+        assert!(ours.windows(2).filter(|pair| pair[0] != pair[1]).count() >= 5);
+    }
+}

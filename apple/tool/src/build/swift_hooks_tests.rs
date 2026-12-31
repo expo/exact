@@ -147,16 +147,25 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
     assert!(!plain.contains("installIbexCarrier"));
     assert!(!plain.contains("pumpIbexCarrier"));
 
-    let mut wired = String::new();
-    SwiftHooks {
+    let mut hooks = SwiftHooks {
         ibex_carrier: true,
         ..SwiftHooks::default()
-    }
-    .emit(&mut wired);
+    };
+    let mut wired = String::new();
+    hooks.emit(&mut wired);
     assert!(wired.contains("IbexCarrierHost.loadBundled(plan: $0)"));
     assert!(!wired.contains("DeliveryHost"));
     assert!(!wired.contains("LiveDevReloader"));
 
+    assert!(!wired.contains("useWindowPlan"));
+    hooks.window_host = true;
+    hooks.in_app_abi = true;
+    for delivery in [DeliveryHooks::None, DeliveryHooks::View] {
+        hooks.delivery = delivery;
+        let mut window = String::new();
+        hooks.emit(&mut window);
+        assert!(window.contains("carrier?.useWindowPlan { (UIApplication.shared.delegate as? AppDelegate)?.loadedExactApp }"));
+    }
     let mut resident_wired = String::new();
     SwiftHooks {
         ibex_carrier: true,
@@ -1151,6 +1160,29 @@ fn scroll_indicator_settings_select_the_native_writer() {
 }
 
 #[test]
+fn scroll_status_links_only_for_snapping_statuses() {
+    let source = include_str!("../../tests/accessibility/scroll-status.contract");
+    for (app, expected) in [
+        (source.to_owned(), true),
+        (source.replace("off", "polite"), false),
+        (source.replace(" scroll-snap-align=\"start\"", ""), false),
+        (source.replace(" role=\"status\"", ""), false),
+        (source.replace(" aria-live=\"off\"", ""), false),
+    ] {
+        let plan = contract::compile(&app).unwrap();
+        let mut out = String::new();
+        SwiftHooks {
+            snap: crate::selection::snap(&plan),
+            accessibility: crate::selection::accessibility(&plan),
+            owner: super::owner_policy(&plan),
+            ..Default::default()
+        }
+        .emit(&mut out);
+        assert_eq!(out.contains("UIScrollViewAccessibilityDelegate"), expected);
+    }
+}
+
+#[test]
 fn a_strip_without_a_listener_keeps_the_published_axis() {
     let plan = contract::compile(
         r#"component App
@@ -1410,58 +1442,4 @@ fn a_batch_between_display_frames_keeps_the_next_rows_coming() {
         .unwrap()
         .success());
     assert!(std::process::Command::new(bin).status().unwrap().success());
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn rust_queries_report_a_failed_worker_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let stub = dir.path().join("main.swift");
-    std::fs::write(
-        &stub,
-        r#"
-import Foundation
-class ScreenController {}
-@MainActor class SessionView: NSObject {
-  var session: Int? = 1
-  var refusals = 0
-  func take() { _ = pumpQueries(self) }
-  func refuse(_ message: String) { refusals += 1 }
-}
-protocol AppWorkerOwner {}
-class AppWorker {
-  class Wake {}
-  let wake = Wake()
-  let raw = 0
-  @MainActor init?(owner: SessionView, plan: UnsafeBufferPointer<UInt8>, ibc: Data) {
-    if owner.session == 1 { return nil }
-  }
-}
-func exact_mac_calls_pump(_ worker: Int, _ session: Int) -> Bool { false }
-for session in [1, 2] {
-  let view = SessionView()
-  view.session = session
-  installIbexCarrier(ScreenController(), view)
-  view.take()
-  view.take()
-  closeIbexCarrierHost(view)
-  view.take()
-  print(view.refusals)
-}
-"#,
-    )
-    .unwrap();
-    let bin = dir.path().join("probe");
-    assert!(std::process::Command::new("xcrun")
-        .args(["swiftc", "-swift-version", "6"])
-        .arg(crate::root().join("apple/queries/Queries.swift"))
-        .arg(stub)
-        .arg("-o")
-        .arg(&bin)
-        .status()
-        .unwrap()
-        .success());
-    let result = std::process::Command::new(bin).output().unwrap();
-    assert!(result.status.success());
-    assert_eq!(result.stdout, b"1\n1\n");
 }

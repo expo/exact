@@ -39,6 +39,9 @@ pub const ROUTE_RESULTS: &str = "// route results\n";
 /// Follow each parallel send by its local key.
 pub const SEND_KEYS: &str = "// send keys\n";
 
+/// Leave the items that do not match out of a marked list.
+pub const SKIPPED_LISTS: &str = "// skipped lists\n";
+
 /// Select coalesced HTTP reads for a fixed product or a session archive.
 pub const REREADS: &str = "// HTTP rereads\n";
 /// Marker after the optional live source marker in an archive.
@@ -104,10 +107,14 @@ pub struct Archive {
     pub shared_answers: bool,
     /// Follow each parallel send by its local key.
     pub send_keys: bool,
+    /// Leave the items that do not match out of a marked list.
+    pub skipped_lists: bool,
     /// Keep a repeatable result for later readers in the same pass.
     pub shared_derives: bool,
     /// Keep room beside the text of an element inside a paragraph.
     pub run_room: bool,
+    /// Read the leading requested from a named font.
+    pub font_leading: bool,
     /// Carry the language of a text.
     pub text_language: bool,
     /// Hold the text of a subtree below a text size category.
@@ -135,7 +142,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 28] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 30] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -153,6 +160,7 @@ impl Archive {
             (&mut self.send_keys, "+send-keys"),
             (&mut self.shared_derives, SHARED_SUFFIX),
             (&mut self.run_room, "+run-room"),
+            (&mut self.font_leading, "+font-leading"),
             (&mut self.text_language, "+text-language"),
             (&mut self.text_size_limit, "+text-size-limit"),
             (&mut self.decoration_ink, "+decoration-ink"),
@@ -165,6 +173,7 @@ impl Archive {
             (&mut self.swipe_groups, "+swipe-groups"),
             (&mut self.action_calls, "+action-calls"),
             (&mut self.bottom_bar, "+bottom-bar"),
+            (&mut self.skipped_lists, "+skipped-lists"),
         ]
     }
 
@@ -195,6 +204,7 @@ impl Archive {
             FIRST_DAY => self.first_day,
             LOCALE_CHOICE => self.locale_choice,
             RUN_ROOM => self.run_room,
+            FONT_LEADING => self.font_leading,
             TEXT_LANGUAGE => self.text_language,
             TEXT_SIZE_LIMIT => self.text_size_limit,
             DECORATION_INK => self.decoration_ink,
@@ -207,6 +217,7 @@ impl Archive {
             DIALS => self.dials,
             ACTION_CALLS => self.action_calls,
             BOTTOM_BAR => self.bottom_bar,
+            SKIPPED_LISTS => self.skipped_lists,
             _ => true,
         }
     }
@@ -310,6 +321,8 @@ pub const FORMAT_HOURS: &str = "// format hours\n";
 pub const LIVE_TIME: &str = "// live time\n";
 /// A visibility deadline updates an Apple scene through its presentation clock.
 pub const VISIBILITY_MOTION: &str = "// visibility motion\n";
+/// A mounted visibility track owns the scene column.
+pub const VISIBILITY_KEYFRAMES: &str = "// visibility keyframes\n";
 /// CSS and layout transitions share a parser.
 pub const TRANSITIONS: &str = "// transition parser\n";
 /// JSON and GraphQL sources encode their arguments in the request body.
@@ -323,6 +336,9 @@ pub const NATIVE_SLOTS: &str = "// native slots\n";
 
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
+
+/// Fixed products only divide words when a text has `hyphens="auto"`.
+pub const HYPHENS: &str = "// divided words\n";
 
 /// Fixed products only choose among the children of a box when one has `-exact-view-that-fits`.
 pub const VIEW_THAT_FITS: &str = "// first child that fits\n";
@@ -349,6 +365,9 @@ pub const DECORATION_INK: &str = "// decoration inks\n";
 
 /// Fixed products only keep room beside a run when an element inside a paragraph has padding.
 pub const RUN_ROOM: &str = "// room beside runs\n";
+
+/// A text style with tight or loose leading.
+pub const FONT_LEADING: &str = "// font leading\n";
 
 /// Fixed products only keep a mode on each box when the design has axes.
 pub const THEME_MODES: &str = "// theme modes\n";

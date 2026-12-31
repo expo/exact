@@ -94,7 +94,7 @@ export async function imageAlternatives(publish, visit) {
   });
 }
 
-export function symbolTests(publish, visit, build) {
+export function symbolTests(publish, visit, build, suiteBrowser) {
   const literal = 'image "symbol:icon.mark" alt="Mark" width=24 height=24 color="#123456"';
   const counter = `component App:
   state n = 0
@@ -105,6 +105,15 @@ export function symbolTests(publish, visit, build) {
       ${literal}
       button n.toString() press=count
 `;
+  test('a file symbol alone retries its mask in WebKit', async () => {
+    const app = markApp(build, 'file-mask', counter);
+    const host = await suiteBrowser('webkit');
+    try {
+      await visitMark((html, run, answer) => visit(html, run, answer, host), app);
+    } finally {
+      await host.close();
+    }
+  });
   // A large route defers activation until the first input.
   const routed = `routes nav:
   home "/" render=build
@@ -637,6 +646,7 @@ component App:
     };
     const green = [0, 128, 0], red = [255, 0, 0], blue = [0, 0, 255], pink = [255, 0, 255];
     await expectInks(green, green, pink);
+    expect(await page.getByRole('img', {name: 'Fixed tint'}).locator('image').count()).toBe(0);
     expect(requests).toBe(1);
     await change.click();
     await expectInks(red, blue, pink);
@@ -677,6 +687,7 @@ icons
     expect(await badge.locator('image').getAttribute('href')).toMatch(/stamp/);
     await page.getByRole('textbox').fill('seal');
     expect(await badge.locator('image').getAttribute('href')).toMatch(/seal/);
+    expect(await tinted.locator('image').count()).toBe(0);
     const {data, width} = decodePng(await tinted.screenshot());
     const inside = 4 * (8 * width + 3);
     expect(Array.from(data.subarray(inside, inside + 3))).toEqual([255, 0, 255]);

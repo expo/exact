@@ -98,6 +98,22 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.restoration_state, "exact_restoration_state"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
+        (plan.app_code, "exact_app_library"),
+        (plan.app_code && plan.app_http, "exact_app_http"),
+        (
+            plan.app_code && plan.app_services.timers,
+            "exact_app_timers",
+        ),
+        (plan.app_code && plan.app_services.life, "exact_app_life"),
+        (
+            plan.app_code && plan.app_services.secrets,
+            "exact_app_library_secrets",
+        ),
+        (plan.app_code && plan.app_services.files, "exact_app_files"),
+        (
+            plan.app_code && plan.app_services.background,
+            "exact_app_background",
+        ),
     ]));
     flags
 }
@@ -130,6 +146,9 @@ pub(super) fn target_directory(
     let mut directory =
         archive_directory(out, private.as_deref(), false, (selected.collection, timer));
     directory.as_mut_os_string().push(selected.colour_suffix());
+    if plan.app_modules {
+        directory.as_mut_os_string().push("-app-modules");
+    }
     if plan.app_socket {
         directory.as_mut_os_string().push("-socket");
     }
@@ -195,6 +214,9 @@ pub fn build_target_origin_archive_with_options(
         }
     }
     super::streams::archive(&plan.event_streams, &mut args, &mut flags);
+    if account && plan.app_modules {
+        args.extend(strings(&["--features", "account-modules"]));
+    }
     if account && !plan.data_actor.is_empty() {
         account_actor(&plan.data_actor, plan.app_socket, &mut args);
     }
@@ -262,8 +284,11 @@ pub(super) fn account_archive<'a>(
     hooks: &swift_hooks::SwiftHooks,
 ) -> delivery::AccountArchive<'a> {
     delivery::AccountArchive {
+        app_modules: hooks.app_modules,
         opening_display: hooks.owner.insets.opening_display,
         app_socket: hooks.app_socket,
+        app_code: hooks.app_code,
+        app_http: hooks.app_http,
         restoration_state: hooks.state_only_scene,
         catalogue,
         archive,
@@ -273,6 +298,7 @@ pub(super) fn account_archive<'a>(
         pointer_titles: hooks.pointer_titles,
         access_options: hooks.access_options,
         list_rotors: hooks.list_rotors,
+        glass_unions: hooks.glass_unions,
         window_rotors: hooks.window_rotors,
         route_motion: hooks.route_motion,
         accessibility_actions: hooks.accessibility_actions,
@@ -288,6 +314,7 @@ pub(super) fn account_archive<'a>(
         touch_facts: hooks.touch_facts,
         context_events: hooks.context_events,
         apple_backdrop: hooks.apple_backdrop,
+        backdrop_colour: hooks.backdrop_colour,
         popover_side: hooks.popover_side,
         popover_anchor: hooks.popover_anchor,
         popover_rect: hooks.popover_rect,
@@ -323,6 +350,7 @@ pub(super) fn command(
         || selected.markdown_runs
         || selected.slider_limits
         || hooks.list_rotors
+        || hooks.glass_unions
         || hooks.route_motion
         || selected.keyboard_context
         || selected.suggestions
@@ -354,6 +382,9 @@ pub(super) fn command(
     if catalogue != "rust" {
         directory.as_mut_os_string().push(format!("-{catalogue}"));
     }
+    if hooks.account_windows {
+        directory.as_mut_os_string().push("-windows");
+    }
     if hooks.app_modules {
         directory.as_mut_os_string().push("-app-modules");
     }
@@ -374,6 +405,11 @@ pub(super) fn command(
             hooks.apple_backdrop,
             "-apple-backdrop",
             "exact_apple_backdrop",
+        ),
+        (
+            hooks.backdrop_colour,
+            "-backdrop-colour",
+            "exact_backdrop_colour",
         ),
         (hooks.popover_side, "-popover-side", "exact_popover_side"),
         (
@@ -410,6 +446,7 @@ pub(super) fn command(
         (hooks.pointer_titles, "-titles", "exact_pointer_titles"),
         (hooks.access_options, "-access", "exact_access_options"),
         (hooks.list_rotors, "-list-rotors", "exact_list_rotors"),
+        (hooks.glass_unions, "-glass-unions", "exact_glass_unions"),
         (hooks.window_rotors, "-window-rotors", "exact_window_rotors"),
         (hooks.route_motion, "-route-motion", "exact_route_motion"),
         (
@@ -483,6 +520,37 @@ pub(super) fn command(
             "-list-selection",
             "exact_list_selection",
         ),
+        (hooks.app_code, "-app-code", "exact_app_library"),
+        (
+            hooks.app_code && hooks.app_http,
+            "-app-http",
+            "exact_app_http",
+        ),
+        (
+            hooks.app_code && hooks.app_services.timers,
+            "-app-timers",
+            "exact_app_timers",
+        ),
+        (
+            hooks.app_code && hooks.app_services.life,
+            "-app-life",
+            "exact_app_life",
+        ),
+        (
+            hooks.app_code && hooks.app_services.secrets,
+            "-app-secrets",
+            "exact_app_library_secrets",
+        ),
+        (
+            hooks.app_code && hooks.app_services.files,
+            "-app-files",
+            "exact_app_files",
+        ),
+        (
+            hooks.app_code && hooks.app_services.background,
+            "-app-bg",
+            "exact_app_background",
+        ),
         (selected.list_primary, "-list-primary", "exact_list_primary"),
     ] {
         if needed {
@@ -503,6 +571,9 @@ pub(super) fn command(
         args.extend(strings(&["--features", "startup-probe"]));
     }
     args.extend(strings(selected.collection.features()));
+    if hooks.account_windows {
+        args.extend(strings(&["--features", "windows"]));
+    }
     if hooks.app_modules {
         args.extend(strings(&["--features", "app-modules"]));
     }
@@ -592,6 +663,31 @@ pub fn origin_session_links(header: &mut String, swift: &mut String, clock: bool
     }
 }
 
+pub(super) fn navigation(header: &mut String, registry: &mut String, windows: bool) {
+    header.push_str("bool exact_origin_view_back(void *);\n\
+        int32_t exact_origin_view_attach_inspector(void *, uint64_t, ExactContentOwnerId, bool);\n\
+        bool exact_origin_view_traverse(void *, ExactSceneAcknowledgement, uint32_t, uint64_t, uint64_t);\n\
+        bool exact_origin_view_dismiss_modal(void *, uint64_t, uint32_t);\n\
+        int32_t exact_origin_view_set_modal_bounds(void *, uint32_t, float, float);\n\
+        const uint8_t *exact_origin_view_url(void *, size_t *);\n");
+    for entry in [
+        "back",
+        "attach_inspector",
+        "traverse",
+        "dismiss_modal",
+        "set_modal_bounds",
+        "url",
+    ] {
+        registry.push_str(&format!(
+            "let exact_session_{entry} = exact_origin_view_{entry}\n"
+        ));
+    }
+    if windows {
+        header.push_str("void *exact_origin_view_join(void *, uint64_t, float, float, float, ExactStyledMeasure);\n\
+            uint32_t exact_origin_view_take_window_intent(void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *);\n");
+    }
+}
+
 pub(super) fn startup(
     header: &mut String,
     swift: &mut String,
@@ -613,7 +709,7 @@ pub(super) fn startup(
 }
 "#;
     }
-    *swift += r#"@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass { OriginStartup.self }
+    *swift += r#"@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass { originSceneDelegate(OriginStartup.self) }
 @inline(__always) func defersAppSession(_: SessionView.Type) -> Bool { true }
 func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { preconditionFailure("mount a certified origin session") }
 let exact_session_scroll_quiet = exact_origin_view_scroll_quiet

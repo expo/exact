@@ -114,6 +114,13 @@ const TAKES_BYTES: bool = cfg!(feature = "clipboard-image");
 pub trait Service: Send {
     fn invoke(&mut self, context: &Context, operation: &str, args: &Fields)
         -> Result<Json, String>;
+
+    /// Do what is due without a call, and say how long to wait before the next time. This runs at
+    /// the start of an app whose reminders have times, and after each of its calls.
+    #[cfg(feature = "reminders")]
+    fn tick(&mut self, _: &Context) -> Option<std::time::Duration> {
+        None
+    }
 }
 
 pub struct Package {
@@ -144,20 +151,30 @@ mod commands;
 pub(crate) use commands::*;
 #[cfg(feature = "script-worker")]
 mod arrays;
+#[cfg(feature = "app-code")]
+mod compiled;
 mod later;
 mod library;
+#[cfg(feature = "login-item")]
+pub(crate) mod login;
 #[cfg(feature = "nearby")]
 mod nearby;
 #[cfg(feature = "notifications")]
 pub(crate) mod notifications;
+#[cfg(feature = "notifications")]
+pub use notifications::allowed;
 #[cfg(all(test, feature = "notifications"))]
 mod portal_tests;
 #[cfg(feature = "reminders")]
 pub(crate) mod reminders;
 #[cfg(feature = "reminder-clicks")]
 pub use reminders::Opener;
+#[cfg(feature = "reminders")]
+pub mod schedule;
 #[cfg(feature = "script-worker")]
 mod script;
+#[cfg(all(feature = "data-actor", feature = "services"))]
+pub(crate) use script::{Packages, FROM_ACTOR};
 mod stream;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -177,6 +194,8 @@ struct Export {
     /// The fields that hold bytes.
     bytes: Vec<String>,
     present: bool,
+    /// The call is admitted only while the window is in front.
+    in_front: bool,
     /// The window reads and writes the clipboard. Nothing shows, so it holds no presentation's place.
     reads_clipboard: bool,
     result: Shape,
@@ -184,6 +203,9 @@ struct Export {
     /// The module as declared, where the door and the plan have text for each `bytes`.
     #[cfg(feature = "script-worker")]
     declared: Option<Arc<ModuleSchema>>,
+    /// The declared module schema before `bytes_as_text`, used to substitute only `bytes` fields.
+    #[cfg(feature = "app-code")]
+    schema: Arc<ModuleSchema>,
 }
 
 impl Export {
@@ -390,6 +412,9 @@ struct Worker {
     open: Option<Box<dyn FnOnce() -> Box<dyn Service> + Send>>,
     tx: Option<mpsc::Sender<Job>>,
     retired: Arc<AtomicBool>,
+    /// For what the service does without a call.
+    #[cfg(feature = "reminders")]
+    standing: Option<Context>,
 }
 
 impl Worker {
@@ -411,12 +436,22 @@ impl Worker {
         if let Some(open) = self.open.take() {
             let (tx, rx) = mpsc::channel::<Job>();
             let retired = self.retired.clone();
+            #[cfg(feature = "reminders")]
+            let standing = self.standing.take();
             thread::Builder::new()
                 .name("module".into())
                 .spawn(move || {
                     let mut factory = Some(open);
                     let mut service = None;
-                    for mut job in rx {
+                    loop {
+                        #[cfg(feature = "reminders")]
+                        let next = reminders::next(&rx, standing.as_ref(), &retired, |context| {
+                            let open = || factory.take().unwrap()();
+                            service.get_or_insert_with(open).tick(context)
+                        });
+                        #[cfg(not(feature = "reminders"))]
+                        let next = rx.recv().ok();
+                        let Some(mut job) = next else { break };
                         // Calls to one package run in order. The preceding reply or
                         // cancellation grants the next queued request its lease.
                         let leased = !job.queued
@@ -534,7 +569,7 @@ impl Presentation {
 }
 
 /// The one way in for a module call, from Contract or from app.ts.
-struct Gate {
+pub(crate) struct Gate {
     foreground: Arc<Foreground>,
     present: Mutex<Option<Present>>,
     shared: Arc<Mutex<Session>>,
@@ -551,6 +586,12 @@ pub struct Services {
     app_code: Option<crate::app_code::AppCode>,
     #[cfg(feature = "script-worker")]
     script: Option<script::Script>,
+    /// The client that `dataActor` keeps for the window.
+    #[cfg(all(feature = "data-actor", feature = "services"))]
+    actor: Option<Box<crate::data_actor::Actor>>,
+    /// What `exact:http` can send.
+    #[cfg(all(feature = "data-actor", feature = "services"))]
+    files: Option<Arc<crate::app_files::AppFiles>>,
     #[cfg(all(feature = "queries", feature = "providers"))]
     queries: Option<crate::live::Queries>,
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
@@ -571,9 +612,16 @@ impl Services {
         self.gate.exports.contains_key(source)
     }
 
+    /// Session-owned bridge allowing compiled app code to call and subscribe to linked packages.
+    #[cfg(feature = "app-code")]
+    pub fn package_host(&self) -> Arc<dyn crate::app_code::DesktopPackageHost> {
+        Arc::new(compiled::GatePackageHost::new(self.gate.clone()))
+    }
+
     /// Answer compiled app-code sources (`app.rs` / `app.c`) beside linked packages.
     #[cfg(all(target_os = "linux", feature = "app-code"))]
     pub fn run_app_code(&mut self, app_code: crate::app_code::AppCode) {
+        app_code.set_package_host(self.package_host());
         self.app_code = Some(app_code);
     }
 
@@ -603,6 +651,40 @@ impl Services {
         Ok(())
     }
 
+    /// Answer the plan's other sources with an app.ts whose `sources` share a client. Both parts
+    /// can call the linked packages. Give the client to [`Services::keep`], or to the calls of a
+    /// collection.
+    #[cfg(all(feature = "data-actor", feature = "services"))]
+    pub(crate) fn run_client<C>(
+        &mut self,
+        plan: &Plan,
+        module: Vec<u8>,
+        sources: Vec<String>,
+        files: Arc<crate::app_files::AppFiles>,
+        keep: impl crate::data_actor::Keep,
+        network: crate::data_actor::Network,
+    ) -> Result<crate::data_actor::Actor<C>, String> {
+        let gate = self.gate.clone();
+        let actor = crate::data_actor::Actor::open(
+            plan,
+            &module,
+            sources,
+            files.clone(),
+            keep.clone(),
+            network,
+            Some(gate.clone()),
+        )?;
+        self.files = Some(files.clone());
+        let script = script::Script::open_sending(plan.clone(), module, gate, files, keep)?;
+        self.script = Some(script);
+        Ok(actor)
+    }
+
+    #[cfg(all(feature = "data-actor", feature = "services"))]
+    pub(crate) fn keep(&mut self, actor: crate::data_actor::Actor) {
+        self.actor = Some(Box::new(actor));
+    }
+
     #[cfg(feature = "script-worker")]
     pub fn runs_script(&self) -> bool {
         self.script.is_some()
@@ -621,9 +703,11 @@ impl Services {
         Ok(supervisor)
     }
 
+    /// Whether a call works only while the window is in front. A view command reaches its view
+    /// only then.
     #[cfg(feature = "providers")]
-    pub(crate) fn commands_views(&self) -> bool {
-        !self.methods.is_empty()
+    pub(crate) fn needs_focus(&self) -> bool {
+        !self.methods.is_empty() || self.gate.exports.values().any(|export| export.in_front)
     }
 
     /// The numbers that the app puts on its icon, oldest first.
@@ -680,6 +764,8 @@ impl Services {
             let local = schema.kind == exact_module_schema::ModuleKind::AppLocal;
             #[cfg(feature = "script-worker")]
             let declared = local.then(|| Arc::new(schema.clone()));
+            #[cfg(feature = "app-code")]
+            let raw_schema = Arc::new(schema.clone());
             if local {
                 schema.bytes_as_text();
             }
@@ -750,6 +836,7 @@ impl Services {
                         // The number on the icon needs the main thread only where the toolkit shows it.
                         present: op.affinity == ExecutionAffinity::Main
                             && *package != NOTIFICATIONS,
+                        in_front: op.requires_foreground,
                         reads_clipboard: target == Target::Linux
                             && *package == clipboard::PACKAGE_ID,
                         result: Shape::from_plan(plan, result.ty)?,
@@ -760,6 +847,8 @@ impl Services {
                             .map(|stream| stream.contract),
                         #[cfg(feature = "script-worker")]
                         declared: declared.clone(),
+                        #[cfg(feature = "app-code")]
+                        schema: raw_schema.clone(),
                     },
                 );
             }
@@ -769,6 +858,8 @@ impl Services {
                     open: Some(open),
                     tx: None,
                     retired: Arc::default(),
+                    #[cfg(feature = "reminders")]
+                    standing: None,
                 },
             );
             schemas.push(schema);
@@ -811,6 +902,10 @@ impl Services {
             app_code: None,
             #[cfg(feature = "script-worker")]
             script: None,
+            #[cfg(all(feature = "data-actor", feature = "services"))]
+            actor: None,
+            #[cfg(all(feature = "data-actor", feature = "services"))]
+            files: None,
             #[cfg(all(feature = "queries", feature = "providers"))]
             queries: None,
             foreground: foreground.clone(),
@@ -841,7 +936,7 @@ impl Gate {
         present.as_ref().is_some_and(|send| send(notice))
     }
 
-    fn cancel(&self, key: u64) {
+    pub(crate) fn cancel(&self, key: u64) {
         let (presented, line) = self.shared.lock().unwrap().retire(key);
         if let Some(line) = line {
             line.close();
@@ -911,7 +1006,7 @@ impl Gate {
             job.context.clicks = self.reminders.as_ref().is_some_and(|d| d.clicks);
             #[cfg(feature = "reminder-clicks")]
             {
-                job.context.opener = Some(Opener(Arc::downgrade(answer.mailbox())));
+                job.context.opener = Some(Opener::to(answer.mailbox()));
             }
         }
         job.context.output = line.clone().map(|line| {
@@ -987,6 +1082,25 @@ impl Calls for Services {
         })
     }
 
+    #[cfg(all(feature = "data-actor", feature = "services"))]
+    fn actor(&mut self) -> Option<&mut crate::data_actor::Actor> {
+        self.actor.as_deref_mut()
+    }
+
+    #[cfg(all(feature = "data-actor", feature = "services"))]
+    fn picked(&self, name: &str, copy: &Arc<std::fs::File>, bytes: std::ops::Range<u64>) {
+        if let Some(files) = &self.files {
+            crate::worker::Requests::pick(files, name, copy, bytes);
+        }
+    }
+
+    #[cfg(all(feature = "data-actor", feature = "services"))]
+    fn revoke_files(&self) {
+        if let Some(files) = &self.files {
+            crate::worker::Requests::revoke(files);
+        }
+    }
+
     #[cfg(feature = "clipboard")]
     fn write_text(&self, text: &str) {
         let owner = self.foreground.interval();
@@ -1031,8 +1145,29 @@ impl Calls for Services {
     }
 
     #[cfg(all(target_os = "linux", feature = "app-code"))]
+    fn poll_frame(&mut self) {
+        if let Some(app_code) = &mut self.app_code {
+            app_code.poll_frame();
+        }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    fn has_pending_latest_streams(&self) -> bool {
+        self.app_code
+            .as_ref()
+            .is_some_and(|c| c.has_pending_latest_streams())
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
     fn dev_nav_dir(&self) -> Option<&Path> {
         self.app_code.as_ref().and_then(|c| c.dev_nav_dir())
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    fn attach_platform_main(&self, hook: crate::app_code::DesktopPlatformMainHook) {
+        if let Some(app_code) = &self.app_code {
+            app_code.attach_platform_main(hook);
+        }
     }
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
@@ -1064,6 +1199,14 @@ impl Calls for Services {
     }
 
     #[cfg(feature = "reminders")]
+    fn begin(&mut self, #[cfg(feature = "reminder-clicks")] opener: Opener) {
+        self.gate.begin(
+            #[cfg(feature = "reminder-clicks")]
+            opener,
+        );
+    }
+
+    #[cfg(feature = "reminders")]
     fn flush_reminders(&mut self) {
         #[cfg_attr(not(feature = "notifications"), allow(unused_mut))]
         for mut job in self.reminders.drain(..) {
@@ -1079,6 +1222,9 @@ impl Calls for Services {
 
 impl Drop for Services {
     fn drop(&mut self) {
+        // The client can still ask a package until it ends.
+        #[cfg(all(feature = "data-actor", feature = "services"))]
+        drop(self.actor.take());
         let mut session = self.gate.shared.lock().unwrap();
         let keys: Vec<_> = session.pending.keys().copied().collect();
         let lines: Vec<_> = keys

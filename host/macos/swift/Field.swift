@@ -42,7 +42,7 @@ struct MacWritingSettings: Equatable {
     set(\.smartInsertDeleteEnabled, spacing, old?.spacing)
     set(\.isAutomaticSpellingCorrectionEnabled, correction, old?.correction)
     set(\.isContinuousSpellCheckingEnabled, spelling, old?.spelling)
-    if old?.suggestions != suggestions { suggestions.apply(to: view) }
+    suggestions.apply(to: view, replacing: old?.suggestions)
   }
 }
 
@@ -237,6 +237,34 @@ extension NSTextField {
   }
 }
 
+/// The clip can be tall enough while TextKit's backing layer still cuts off stacked marks.
+/// Extend only the drawing surface. The field's baseline and insertion point stay in place.
+private final class FieldFragment: NSTextLayoutFragment {
+  override var renderingSurfaceBounds: CGRect {
+    let bounds = super.renderingSurfaceBounds
+    guard let paragraph = textElement as? NSTextParagraph,
+      !paragraph.attributedString.string.utf8.allSatisfy({ $0 < 128 }),
+      let first = textLineFragments.first
+    else {
+      return bounds
+    }
+    let line = CTLineCreateWithAttributedString(paragraph.attributedString)
+    let ink = CTLineGetImageBounds(line, nil)
+    return bounds.union(
+      CGRect(x: ink.minX, y: first.glyphOrigin.y - ink.maxY, width: ink.width, height: ink.height)
+        .integral)
+  }
+}
+
+extension SceneTextField: NSTextLayoutManagerDelegate {
+  nonisolated func textLayoutManager(
+    _ manager: NSTextLayoutManager, textLayoutFragmentFor location: NSTextLocation,
+    in element: NSTextElement
+  ) -> NSTextLayoutFragment {
+    FieldFragment(textElement: element, range: element.elementRange)
+  }
+}
+
 /// AppKit clips the editor of a field to the line of the field's font. Extend the clip where a glyph
 /// of another font, such as a Thai or Arabic mark, reaches past that line. The line stays in place.
 @MainActor private func showTallGlyphs(_ editor: NSTextView, in clip: NSClipView, _ line: NSRect) {
@@ -300,6 +328,9 @@ extension MacInsetCell {
   // AppKit sizes the editor of a bare field without this padding, so the end of a long line
   // and its caret would lie outside the editor.
   func removeLinePadding(of editor: NSText) {
+    if let layout = (editor as? NSTextView)?.textLayoutManager, layout.delegate == nil {
+      layout.delegate = controlView as? SceneTextField
+    }
     guard !isBezeled, !isBordered, let container = (editor as? NSTextView)?.textContainer
     else { return }
     if linePadding == nil { linePadding = container.lineFragmentPadding }
@@ -307,6 +338,9 @@ extension MacInsetCell {
   }
 
   func restoreLinePadding(of editor: NSText) {
+    if let layout = (editor as? NSTextView)?.textLayoutManager, layout.delegate is SceneTextField {
+      layout.delegate = nil
+    }
     if let editor = editor as? NSTextView, editor.textContainerInset.height != 0 {
       editor.textContainerInset.height = 0
     }
@@ -528,7 +562,7 @@ extension MacSingleLine {
     composition.focus(self, activeEditor)
     paintMacLine(self)
     selectionWatch.focus(host, nodeId, self, activeEditor)
-    watchMacChoices(self)
+    watchChoices()
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
 
@@ -562,7 +596,7 @@ extension MacSingleLine {
   }
 
   func lineChanged() {
-    watchMacChoices(self)
+    watchChoices()
     fitTallGlyphs()
     guard !isComposing else { return }
     cutCommittedLine(self)
@@ -571,6 +605,7 @@ extension MacSingleLine {
     publishDraftChange()
   }
 
+  func watchChoices() { watchMacChoices(self) }
   func stopChoices() { stopMacChoices(self) }
 
   func lineEnded() {
@@ -1084,8 +1119,8 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
     var size = clip.bounds.size
     size.height -= clip.contentInsets.top + clip.contentInsets.bottom
     if size.width > 0 {
-      let minimum = NSSize(width: 0, height: size.height)
-      if size.height > 0, textArea.minSize != minimum { textArea.minSize = minimum }
+      let minimum = NSSize(width: 0, height: max(0, size.height))
+      if textArea.minSize != minimum { textArea.minSize = minimum }
       let target = NSSize(width: size.width, height: max(size.height, textArea.frame.height))
       if textArea.frame.size != target { textArea.setFrameSize(target) }
     }

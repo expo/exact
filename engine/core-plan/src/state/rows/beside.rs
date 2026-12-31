@@ -15,7 +15,7 @@ use exact_plan::RegionKind;
 /// renders the rows after it.
 pub(in crate::state) const LEAST: usize = 64;
 
-/// The root's kept lists, in document order.
+/// The root's kept lists. Those of one node are in document order.
 #[derive(Default)]
 struct Root {
     lists: Vec<List>,
@@ -273,7 +273,12 @@ impl Root {
                 };
                 let Some(mut turned) = turned else {
                     // Conditions around a list leave its rows no sites of their own.
-                    if list.at.frames.is_empty() {
+                    if list
+                        .at
+                        .frames
+                        .iter()
+                        .all(|frame| frame.index.is_some() && pages(p, frame.region))
+                    {
                         split.insert(rows.region);
                     }
                     return Ok(None);

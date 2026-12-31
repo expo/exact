@@ -94,6 +94,8 @@ use engine::engine;
 
 const STOPPED: u32 = WM_APP + 1;
 const CAPTION: u32 = WM_APP + 4;
+#[cfg(feature = "app-code")]
+const PLATFORM_MAIN: u32 = WM_APP + 55;
 #[cfg(feature = "post-attention")]
 const ATTENTION: u32 = WM_APP + 10;
 #[cfg(feature = "copy-text")]
@@ -108,6 +110,8 @@ pub(super) mod playback;
 mod preview;
 #[cfg(feature = "text-export")]
 pub(crate) mod save;
+#[cfg(feature = "share")]
+pub(crate) mod share;
 #[cfg(feature = "player")]
 mod transport;
 #[cfg(feature = "semantics")]
@@ -334,7 +338,77 @@ pub unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 #[cfg(feature = "slider")]
 pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
+#[cfg(feature = "app-code")]
+struct Win32MainQueue {
+    inner: std::sync::Arc<
+        std::sync::Mutex<Option<(isize, Vec<display::app_code::PendingMainClosure>)>>,
+    >,
+}
+
+#[cfg(feature = "app-code")]
+impl Win32MainQueue {
+    fn new(hwnd: HWND) -> Self {
+        Self {
+            inner: std::sync::Arc::new(std::sync::Mutex::new(Some((hwnd as isize, Vec::new())))),
+        }
+    }
+
+    fn hook(&self) -> display::app_code::DesktopPlatformMainHook {
+        let inner = self.inner.clone();
+        std::sync::Arc::new(move |closure, done| {
+            let pending = display::app_code::PendingMainClosure::new(closure, done);
+            let target = {
+                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                // One message drains the whole queue, so a burst cannot fill the window's own.
+                guard.as_mut().and_then(|(hwnd, queue)| {
+                    queue.push(pending);
+                    (queue.len() == 1).then_some(*hwnd)
+                })
+            };
+            if let Some(hwnd) = target {
+                if unsafe { PostMessageW(hwnd as HWND, PLATFORM_MAIN, 0, 0) } == 0 {
+                    // Window message queue is gone; cancel queued jobs if still present.
+                    let leftover = {
+                        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.take().map(|(_, q)| q).unwrap_or_default()
+                    };
+                    for job in leftover {
+                        job.cancel("Win32 window closed");
+                    }
+                }
+            }
+        })
+    }
+
+    fn drain(&self, hwnd: HWND) {
+        let jobs = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .as_mut()
+                .map(|(_, q)| std::mem::take(q))
+                .unwrap_or_default()
+        };
+        for job in jobs {
+            job.run_windows(hwnd.cast());
+        }
+    }
+
+    fn close(&self) {
+        let leftover = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.take().map(|(_, q)| q).unwrap_or_default()
+        };
+        for job in leftover {
+            job.cancel("Win32 window closed");
+        }
+    }
+}
+
 struct Port {
+    #[cfg(feature = "app-code")]
+    platform_main: Win32MainQueue,
+    #[cfg(feature = "appearance")]
+    settings: Option<windows::UI::ViewManagement::UISettings>,
     #[cfg(feature = "taskbar-badge")]
     taskbar: taskbar::Taskbar,
     #[cfg(feature = "surfaces")]
@@ -404,6 +478,8 @@ impl Port {
 
 impl Drop for Port {
     fn drop(&mut self) {
+        #[cfg(feature = "app-code")]
+        self.platform_main.close();
         // Free the chord first, while the window can still answer it.
         #[cfg(feature = "global-shortcuts")]
         drop(self.hotkey.take());
@@ -493,6 +569,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
                         match files {
                             crate::MediaFiles::Snapshots(items) => items.len(),
                             crate::MediaFiles::Selected(items) => items.len(),
+                            #[cfg(feature = "video-feed")]
+                            crate::MediaFiles::Online(items, _) => items.len(),
                         },
                     )
                     .into(),
@@ -532,7 +610,19 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let (guard, decisions) = closing::pair(app.program.guarded);
     #[cfg(feature = "global-shortcuts")]
     let mut app = app;
+    #[cfg(feature = "app-code")]
+    let platform_main = {
+        let queue = Win32MainQueue::new(hwnd);
+        app.calls.attach_platform_main(queue.hook());
+        queue
+    };
+    #[cfg(feature = "system-theme")]
+    let settings = theme::settings().ok();
     let port = Box::new(Port {
+        #[cfg(feature = "app-code")]
+        platform_main,
+        #[cfg(feature = "appearance")]
+        settings: settings.clone(),
         #[cfg(feature = "taskbar-badge")]
         taskbar: taskbar::Taskbar::new(hwnd)?,
         #[cfg(feature = "surfaces")]
@@ -633,9 +723,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
     #[cfg(feature = "system-theme")]
-    let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
+    let _theme = theme::watch(settings.as_ref(), targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
     let _look = targets.look.watch(
+        settings,
         hwnd,
         exact_core_plan::plan_reads_orientation(app.program.app.plan()),
     );
@@ -768,12 +859,33 @@ unsafe extern "system" fn procedure(
     })
 }
 
+/// Snapshot modifiers and toggles together on the thread that took the message.
+unsafe fn message_keys() -> Held {
+    let mut state = [0; 256];
+    let ready = GetKeyboardState(state.as_mut_ptr()) != 0;
+    let key = |vk: u16| {
+        if ready {
+            state[usize::from(vk)]
+        } else {
+            let value = GetKeyState(vk.into());
+            (value as u8 & 1) | if value < 0 { 0x80 } else { 0 }
+        }
+    };
+    let down = |vk| key(vk) & 0x80 != 0;
+    let held = Held {
+        shift: down(VK_SHIFT),
+        control: down(VK_CONTROL),
+        alt: down(VK_MENU),
+        meta: down(VK_LWIN) || down(VK_RWIN),
+        locks: 0,
+    };
+    crate::turns::with_locks(held, key(VK_CAPITAL), key(VK_NUMLOCK), key(VK_SCROLL))
+}
+
 unsafe fn modifiers() -> Held {
     Held {
-        shift: GetKeyState(VK_SHIFT as i32) < 0,
-        control: GetKeyState(VK_CONTROL as i32) < 0,
-        alt: GetKeyState(VK_MENU as i32) < 0,
-        meta: GetKeyState(VK_LWIN as i32) < 0 || GetKeyState(VK_RWIN as i32) < 0,
+        locks: 0,
+        ..message_keys()
     }
 }
 
@@ -836,6 +948,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         if let Some(result) = shell::handle(&*sender, message, wparam, lparam) {
             return result;
         }
+    }
+    #[cfg(feature = "share")]
+    if hwnd == (*sender).hwnd && share::handle(&*sender, message, wparam) {
+        return 0;
     }
     #[cfg(feature = "text-drag")]
     if hwnd == (*sender).hwnd {
@@ -1021,6 +1137,13 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     let post = |input| {
         let event = targets.capture(input);
+        #[cfg(feature = "pointers")]
+        let event = match input {
+            Input::MouseUp(x, y, _) => {
+                event.with_speed((*sender).moved.speed((x, y), targets.look.dpi(hwnd)))
+            }
+            _ => event,
+        };
         #[cfg(feature = "copy-text")]
         let event = {
             let mut event = event;
@@ -1060,7 +1183,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
     }
     #[cfg(feature = "appearance")]
-    if hwnd == (*sender).hwnd && targets.look.message(hwnd, message, wparam) {
+    if hwnd == (*sender).hwnd
+        && targets
+            .look
+            .message(hwnd, message, wparam, (*sender).settings.as_ref())
+    {
         post(Input::Tick);
     }
     let x = lparam as i16 as i32;
@@ -1075,12 +1202,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             #[cfg(feature = "storage")]
             finish(hwnd);
         }
+        #[cfg(feature = "app-code")]
+        PLATFORM_MAIN => {
+            (*sender).platform_main.drain(hwnd);
+            return 0;
+        }
         STOPPED => {
             // The loop of an open menu does not end with the thread's own.
             EndMenu();
             PostQuitMessage(0);
         }
         WM_NCDESTROY => {
+            #[cfg(feature = "app-code")]
+            (*sender).platform_main.close();
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
@@ -1141,7 +1275,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             #[cfg(feature = "slider")]
             (*sender).drag.take();
             #[cfg(feature = "pointers")]
-            post(Input::MouseDown(x, y, modifiers()));
+            post(Input::MouseDown(x, y, message_keys()));
             #[cfg(not(feature = "pointers"))]
             post(Input::Down(x, y));
             SetCapture(hwnd);
@@ -1166,7 +1300,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             let held = Held {
                 shift: wparam & MK_SHIFT != 0,
                 control: wparam & MK_CONTROL != 0,
-                ..modifiers()
+                ..message_keys()
             };
             post(Input::MouseUp(x, y, held));
             if GetCapture() == hwnd {
@@ -1236,7 +1370,8 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
-            let held = modifiers();
+            let sample = message_keys();
+            let held = Held { locks: 0, ..sample };
             #[cfg(any(feature = "surfaces", feature = "tray"))]
             let typed = keys::typed(hwnd);
             #[cfg(feature = "surfaces")]
@@ -1257,7 +1392,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             match typed.filter(|_| held.types()) {
                 Some(Value::Character(' ')) | None => {}
                 Some(Value::Character(typed)) => {
-                    post(Input::Typed(typed, held, repeat));
+                    post(Input::Typed(typed, sample, repeat));
                     return 0;
                 }
                 Some(Value::Name(_)) => return 0,
@@ -1265,7 +1400,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);
             };
-            post(Input::Stroke(name, held, repeat));
+            post(Input::Stroke(name, sample, repeat));
         }
         _ => return DefWindowProcW(hwnd, message, wparam, lparam),
     }

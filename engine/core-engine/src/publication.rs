@@ -6,19 +6,21 @@ use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
 #[cfg(exact_accent_roles)]
 pub(crate) mod accents;
-#[cfg(all(exact_native, exact_bottom_bar))]
+#[cfg(any(exact_engine_development, all(exact_native, exact_bottom_bar)))]
 pub(crate) mod bottom_bar;
 #[cfg(exact_translate_math)]
 pub(crate) mod offsets;
 mod project;
 #[cfg(all(exact_native, exact_window_rotors))]
 pub(crate) mod rotors;
+#[cfg(all(exact_tier2_text, feature = "uniform"))]
+mod run_boxes;
 mod sites;
 mod structure;
 mod typeset;
 mod update;
 pub(crate) mod visibility;
-pub(super) use sites::Sites;
+pub(super) use sites::{binds_href, Sites};
 
 impl<const SELECT: u32> Sites<SELECT> {
     fn row_with_site(
@@ -109,6 +111,17 @@ impl<const SELECT: u32> Sites<SELECT> {
                     sides,
                     exact_scene::RouteMotion::new(node),
                     format!("{enter}\n{exit}"),
+                );
+            }
+        }
+        #[cfg(all(exact_native, exact_glass_unions))]
+        if kind == Kind::Button {
+            let name = carried_ref.and_then(|set| carried::column_text(set, PropId::GlassUnion));
+            if let Some(name) = name.filter(|name| name.with_str(|n| !matches!(n, "" | "none"))) {
+                insert(
+                    sides,
+                    exact_scene::GlassUnion::new(node),
+                    name.try_string().map_err(fault)?,
                 );
             }
         }
@@ -232,8 +245,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .is_some_and(|(parent, _)| parent == Kind::Text);
         #[cfg(exact_host_appkit)]
         if let Some(paint) = paint.as_mut().filter(|p| p.roles[0] != 0) {
-            if cfg!(feature = "uniform")
-                || kind == Kind::Scroll
+            if kind == Kind::Scroll
                 || run
                 || helpers::header_flags::<SELECT>(&self.plan, site, row) != 0
             {
@@ -332,17 +344,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_accent_roles)]
         let computed_style = paired.as_ref().or(computed_style.as_deref());
         #[cfg(feature = "development")]
-        if !self.unsupported_colours.is_empty() {
-            if let Some((_, prop, raw)) = self
-                .unsupported_colours
-                .iter()
-                .find(|(decl, _, _)| *decl == site.declaration)
-            {
-                return Err(format!(
-                    "node {node} has an unsupported colour for {prop} ({raw:?}); add its colour record to the scene"
-                ));
-            }
-        }
+        self.admit_colours(node, site.declaration)?;
         if let Some(style) = computed_style.as_ref() {
             let symbol = cfg!(exact_canvas_images)
                 && row
@@ -354,8 +356,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 crate::border::paint::<false>
             };
-            let text_like = matches!(kind, Kind::Text | Kind::Field)
-                || (cfg!(exact_native) && kind == Kind::Button);
+            let text_like =
+                crate::carried::draws_text(kind) || (cfg!(exact_native) && kind == Kind::Button);
             let border = extended.map_or_else(Default::default, |e| e.border);
             #[cfg(exact_accent_roles)]
             let border = accented.as_ref().map_or(border, |row| row.border(border));
@@ -398,18 +400,25 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_geometry_observers)]
         input::observations::project(&self.plan, site.declaration, core, row, node, sides);
+        #[cfg(any(exact_native, exact_box_paint))]
+        if let Some(paint) = &paint {
+            let style = computed_style.as_deref();
+            crate::box_paint::publish(sides, node, [width, height], row, style, paint);
+        }
         #[cfg(exact_native)]
         crate::native::present::<SELECT>(
             core,
             sides,
-            [width, height],
             node,
             kind,
+            site.declaration,
             row,
             computed_style.as_deref(),
             paint.as_ref(),
             presentation,
         )?;
+        #[cfg(all(exact_native, feature = "uniform"))]
+        self.spinner_ink(core, sides, node, kind, row);
         #[cfg(exact_native)]
         if let Some(owner) = paint.as_ref().and_then(|p| p.press_owner) {
             self.place_press(sides, node, core, row.id, owner);
@@ -561,10 +570,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 SELECT & exact_core_plan::PROPERTY_WORDS != 0,
             ) {
                 let rank = i64::from(positioned || policy);
-                side(
-                    sides,
-                    exact_scene::PaintOrder::new(node, rank, 0, policy.into()),
-                );
+                let order = exact_scene::PaintOrder::new(node, rank, 0, policy.into());
+                side(sides, order);
             }
         }
         // An authored direction sets the inline start of text, progress and a button's caption, and
@@ -716,6 +723,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => crate::carried::separator_role(kind, row, core),
         };
+        #[cfg(exact_native)]
+        let unset_href = row.properties.string(StringProperty::Href).is_none()
+            && (kind == Kind::Pressable
+                || row.properties.role() == Some(exact_scene::Role::Link as u32))
+            && binds_href(&self.plan, site.declaration);
+        #[cfg(exact_native)]
+        if unset_href && !site.press {
+            flags &= !(exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE);
+        }
         #[cfg(exact_canvas_images)]
         let loading = if kind == Kind::Image {
             crate::carried::ImageLoading::read(carried_ref)
@@ -827,6 +843,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                         && exact_core_plan::photo_input(
                             &self.plan,
                             &self.plan.node(exact_plan::NodesId(site.declaration)),
+                            !cfg!(exact_host_appkit),
                         )
                     {
                         fc.flags |= 1 << 10;
@@ -834,10 +851,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                     #[cfg(exact_slider_limits)]
                     if kind == Kind::Range {
                         if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {
-                            side(
-                                sides,
-                                exact_scene::SliderLimits::new(node, low as f32, high as f32),
-                            );
+                            let [low, high] = [low, high].map(|limit| limit as f32);
+                            side(sides, exact_scene::SliderLimits::new(node, low, high));
                         }
                     }
                     side(sides, fc);
@@ -1150,6 +1165,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                     fields.text = Some(text.try_string().map_err(fault)?);
                 }
             }
+            if unset_href && fields.role == Some(exact_scene::Role::Link as u32) {
+                fields.role = (!site.press).then_some(exact_scene::Role::None as u32);
+            }
             fields.role = fields.role.or(implicit_role);
             #[cfg(exact_access_sets)]
             if fields.role.is_none() {
@@ -1423,7 +1441,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_tier2_text)]
         if kind == Kind::Text {
-            if let Some(wire) = core.glyph_lines(row.id) {
+            #[cfg_attr(not(feature = "uniform"), allow(unused_mut))]
+            if let Some(mut wire) = core.glyph_lines(row.id) {
+                #[cfg(feature = "uniform")]
+                self.run_boxes(core, row.id, &mut wire)?;
                 insert(sides, exact_scene::GlyphLines::new(node, 0), wire);
             }
         }

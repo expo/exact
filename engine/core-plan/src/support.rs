@@ -177,6 +177,9 @@ pub(crate) fn held_kind(prop: u16) -> Option<K> {
     if prop == crate::vocab::PropId::ConfirmLeave as u16 {
         return Some(K::Bool);
     }
+    if WRITING_SUGGESTIONS && prop == crate::vocab::PropId::WritingTools as u16 {
+        return Some(K::Bool);
+    }
     if WINDOW_REQUESTS && prop == crate::vocab::PropId::Screenbrightness as u16 {
         return Some(K::Float);
     }
@@ -246,6 +249,9 @@ pub(crate) fn lookup_for(
                 K::Str,
             ))
         }
+        "prop.writingTools" if WRITING_SUGGESTIONS && apple => {
+            Some(Column(crate::vocab::PropId::WritingTools as u16, K::Bool))
+        }
         "prop.writingSuggestions" if WRITING_SUGGESTIONS && (apple || windows_fields) => Some(
             Column(crate::vocab::PropId::WritingSuggestions as u16, K::Str),
         ),
@@ -310,12 +316,17 @@ pub(crate) fn lookup_for(
         "handlers.event.intersect" if !appkit && host != crate::AdmissionHost::UIKit => None,
         "handlers.event.toggle"
             if !appkit
+                && !windows_fields
                 && host != crate::AdmissionHost::UIKit
                 && !(canvas && crate::SWIPE_TOGGLES) =>
         {
             None
         }
-        "command.showPopover" | "command.togglePopover" | "command.hidePopover" if !apple => None,
+        "command.showPopover" | "command.togglePopover" | "command.hidePopover"
+            if !apple && !windows_fields =>
+        {
+            None
+        }
         "style.symbol_effect"
         | "style.symbol_scale"
         | "style.symbol_color_rendering_mode"
@@ -326,7 +337,7 @@ pub(crate) fn lookup_for(
             None
         }
         "style.resize" if !apple => None,
-        "style.overscroll_behavior_y" if !appkit => None,
+        "style.overscroll_behavior_y" if !appkit && host != crate::AdmissionHost::Gtk => None,
         "style.content_transition"
         | "style.font_variant_caps"
         | "style.symbol_variant"
@@ -358,7 +369,7 @@ pub(crate) fn lookup_for(
             None
         }
         "style.field_sizing" if !apple_canvas => None,
-        "style.scroll_behavior" if !uikit => None,
+        "style.scroll_behavior" if !apple => None,
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !apple => None,
         #[cfg(all(exact_view_timelines, any(not(exact_core_product), exact_native)))]
@@ -377,8 +388,11 @@ pub(crate) fn lookup_for(
         {
             None
         }
-        "style.animation_start_time" if !uikit => None,
-        "style.scroll_snap_stop" if !apple_canvas => None,
+        "style.animation_start_time" | "style.scroll_snap_stop"
+            if !apple_canvas && host != crate::AdmissionHost::Gtk =>
+        {
+            None
+        }
         "style.press_haptic" if !apple => Some(Metadata),
         _ => lookup(key),
     }

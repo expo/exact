@@ -40,7 +40,7 @@ private final class MacMaterialView: NSView {
     let next = make()
     next.autoresizingMask = [.width, .height]
     next.setAccessibilityElement(false)
-    addSubview(next)
+    addSubview(next, positioned: .below, relativeTo: nil)
     effect = next
     return next
   }
@@ -284,7 +284,7 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 ) {
   let row: ExactSceneMaterial? = snapshot.row(id, .material)
   let face: ExactSceneButtonFace? = row == nil ? snapshot.row(id, .buttonface) : nil
-  if row == nil && face == nil {
+  if row == nil && (face == nil || macSharesGlass(snapshot, id)) {
     removeAppMaterialFromBox(box, savingFor: host)
     return
   }

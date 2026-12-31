@@ -80,6 +80,13 @@ pub(crate) fn check_view_that_fits(tag: &str, a: &Attr, attrs: &[Attr]) -> Resul
             a.span,
         );
     }
+    if matches!(tag, "table" | "thead" | "tbody" | "tfoot" | "tr") {
+        return err(
+            "lower-attr-tag",
+            format!("`{name}` does not work on a `{tag}`; put it on a `view`, with a `table` of its own for each version"),
+            a.span,
+        );
+    }
     let view = tags::tag(tag).is_some_and(|tag| tag.node_type == NodeType::View);
     let display = attrs.iter().rfind(|a| a.name == "display");
     let block = display.is_none_or(|a| {

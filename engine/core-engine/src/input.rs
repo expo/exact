@@ -5,7 +5,7 @@ use exact_scene::Snapshot;
 use exact_scene::{NativeDecision, Observed};
 #[cfg(all(exact_native, exact_access_focus))]
 mod access_focus;
-mod delivery;
+pub(crate) mod delivery;
 pub(crate) mod fields;
 #[cfg(any(
     all(exact_native, exact_android_frames),
@@ -279,7 +279,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if Self::mounted_item(scene, t).is_none() {
                 return false;
             }
-            if finish.is_some() || ends_press {
+            if finish.is_some()
+                || ends_press
+                || cfg!(exact_mac_before_unload) && kind == E::Beforeunload
+            {
                 return true;
             }
             // A page loads on behind other content.
@@ -392,11 +395,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let ends = false;
             // Nobody gives this input, so an inert or a disabled element hears it too.
             #[cfg(feature = "intersections")]
-            let ends =
-                ends || matches!(action, FieldAction::Intersect { .. } | FieldAction::Resize);
+            let ends = ends
+                || matches!(
+                    action,
+                    FieldAction::Intersect { .. } | FieldAction::Resize | FieldAction::Truncation
+                );
             let kind = match action {
                 #[cfg(feature = "intersections")]
-                FieldAction::Intersect { .. } | FieldAction::Resize => None,
+                FieldAction::Intersect { .. } | FieldAction::Resize | FieldAction::Truncation => {
+                    None
+                }
                 #[cfg(feature = "context-input")]
                 FieldAction::ContextMenu => None,
                 FieldAction::Hover(..) => None,
@@ -573,6 +581,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | Event::Capture(_)
             | Event::View(_)
             | Event::Module { .. } => Verdict::AppRefused,
+            #[cfg(not(any(feature = "motion-results", exact_core_product, exact_core_no_std)))]
+            Event::MotionEnd { .. } => Verdict::AppRefused,
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
@@ -779,7 +789,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 motion,
                 position,
             } => {
-                let result = self.scroll_event(*node, *motion, writes);
+                let result = self.scroll_event(*node, *motion, position.is_none(), writes);
                 *position = result.ok().flatten();
                 result.map_or_else(|v| v, |_| Verdict::Accepted)
             }
@@ -823,14 +833,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         event: EventKind,
         record: Value,
         writes: &mut Vec<Write>,
-    ) -> Verdict {
-        // The host already decided the navigation. Spend only this action's veto.
+    ) -> (Verdict, bool) {
+        // Spend only this action's veto. A remote Apple page waits for the result.
         let prior = self.session.as_mut().unwrap().drain_commands();
         let result = self.deliver_action(id, event, Some(record), writes);
         let session = self.session.as_mut().unwrap();
-        session.drain_named_commands("preventDefault");
+        let allowed = session.drain_named_commands("preventDefault").is_empty();
         session.restore_commands(prior);
-        result
+        (result, allowed)
     }
 
     #[cfg(exact_native)]
@@ -968,13 +978,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     else {
                         return Verdict::Dropped;
                     };
-                    let (event_kind, record) = kinds::reader_navigation(request, value);
+                    let Some((event_kind, record)) = kinds::reader_navigation(request, value)
+                    else {
+                        return Verdict::AppRefused;
+                    };
                     if session.handler(id, event_kind).is_none()
                         || !self.webview_source_matches(scene.header.session, target, source)
                     {
                         return Verdict::Dropped;
                     }
-                    return self.deliver_reader_action(id, event_kind, record, writes);
+                    let waiting = (request >> 63 != 0).then(|| source.to_owned());
+                    let (verdict, allow) =
+                        self.deliver_reader_action(id, event_kind, record, writes);
+                    if let Some(previous) = waiting {
+                        let allow = allow
+                            && verdict == Verdict::Accepted
+                            && self.document_source(id).as_deref() == Some(previous.as_str());
+                        #[cfg(all(exact_document_commands, not(exact_core_no_std)))]
+                        let allow = allow && !self.reloads_page(target.node);
+                        self.view.native_decision = NativeDecision::new(
+                            request,
+                            target.node,
+                            target.generation,
+                            u32::from(allow),
+                        );
+                    }
+                    return verdict;
                 }
                 let link_target = session
                     .reader()
@@ -989,6 +1018,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         NativeDecision::new(request, target.node, target.generation, 0);
                 }
                 verdict
+            }
+            #[cfg(exact_mac_before_unload)]
+            NativeEvent::Beforeunload => {
+                self.dispatch_native_dialog(target, event_kind, request, value, writes)
             }
             NativeEvent::Activate
             | NativeEvent::Close

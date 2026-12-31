@@ -10,6 +10,8 @@ mod captions;
 mod composition;
 #[path = "count.rs"]
 mod count;
+#[path = "cuts.rs"]
+mod cuts;
 #[path = "dialogs.rs"]
 mod dialogs;
 #[cfg(feature = "commands")]
@@ -58,6 +60,8 @@ mod text_selection;
 
 #[path = "sizes.rs"]
 mod sizes;
+#[path = "spin.rs"]
+mod spin;
 
 #[test]
 fn seeded_modal_suspend_keeps_the_page_and_retires_the_dialog() {
@@ -862,6 +866,8 @@ pub(in crate::desktop) fn worker_frames(
         commands: options.commands.is_some(),
         #[cfg(feature = "commands")]
         port: None,
+        #[cfg(feature = "app-code")]
+        platform_main: None,
         input,
         events,
         frames,

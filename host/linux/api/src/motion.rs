@@ -10,9 +10,28 @@ use exact_motion::{
 };
 use exact_plan::NodesId;
 
+/// Whether the app's window has a runner for motion. With the uniform renderer more windows have one,
+/// because their program is linked for the app.
+pub(super) fn plays(app: &App, presenter: Provider) -> bool {
+    let linked = app.uniform
+        && match &app.payload {
+            None => true,
+            #[cfg(feature = "providers")]
+            Some(Payload::Providers(data)) => data.collection.is_none(),
+            #[cfg(feature = "facts")]
+            Some(Payload::Facts(_)) => true,
+            #[cfg(feature = "activities")]
+            Some(Payload::Activities(_)) => true,
+            #[cfg(feature = "activity-queries")]
+            Some(Payload::ActivityQueries(..)) => true,
+            _ => false,
+        };
+    linked || presenter.supports_motion()
+}
+
 /// Refuse what the app's window has no runner for, by the part of the app that chose the window.
 pub(super) fn owned(app: &App, p: &Plan, presenter: Provider, drags: bool) -> Result<(), String> {
-    if presenter.supports_motion() || !drags && !used(p) {
+    if plays(app, presenter) || !drags && !used(p) {
         return Ok(());
     }
     let part = match &app.payload {
@@ -40,7 +59,7 @@ pub(super) fn owned(app: &App, p: &Plan, presenter: Provider, drags: bool) -> Re
     if drags {
         return Err(no_drags(part));
     }
-    Err(format!("The Linux window of an app with {part} plays no transition, animation, exit animation or transform, and hides nothing by its visibility. Remove transition, animation, -exact-exit-animation, visibility, scale, translate, rotate, transform, transform-origin and the styles of a drag timeline from its Linux entry"))
+    Err(format!("The Linux window of an app with {part} plays no transition, animation, exit animation or transform, and hides nothing by its visibility. Remove transition, animation, -exact-animation-start-time, -exact-exit-animation, visibility, scale, translate, rotate, transform, transform-origin and the styles of a drag timeline from its Linux entry"))
 }
 
 pub(super) fn no_drags(part: &str) -> String {
@@ -129,6 +148,7 @@ pub(super) fn moves(style: StyleId) -> bool {
             | TransformOrigin
             | Transition
             | Animation
+            | AnimationStartTime
             | ExitAnimation
             | Visibility
     ) || names_drag(style)
@@ -278,8 +298,8 @@ fn lists(
 pub(super) fn check(p: &Plan) -> Result<(), String> {
     for n in p.nodes.iter().filter(|n| gestured(p, n)) {
         let played = |b: exact_plan::BindingsRow| {
-            use StyleId::{Animation, ExitAnimation, Transition};
-            [Transition, Animation, ExitAnimation]
+            use StyleId::{Animation, AnimationStartTime, ExitAnimation, Transition};
+            [Transition, Animation, AnimationStartTime, ExitAnimation]
                 .into_iter()
                 .any(|style| b.is_style(style))
         };
@@ -320,7 +340,9 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
             Ok(())
         };
         let played = played(p, &n);
-        let timed = b.is_style(StyleId::Transition) || b.is_style(StyleId::Animation);
+        let timed = b.is_style(StyleId::Transition)
+            || b.is_style(StyleId::Animation)
+            || b.is_style(StyleId::AnimationStartTime);
         match sole(played) {
             Some("a popover") if b.is_style(StyleId::Visibility) => continue,
             Some("a popover") if !timed => return Err("A popover only shows and hides on Linux, by its visibility and a transition or keyframes of it. Put an exit animation or a transform on a box inside it".into()),

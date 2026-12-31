@@ -7,7 +7,8 @@
 #[cfg(exact_native)]
 use exact_engine_api::InsetViewport;
 use exact_engine_api::{
-    Engine, Event, FailureKind, KeptAnswers, Reply, SafeAreaInsets, ScrollMotion, Verdict, Viewport,
+    Engine, Event, FailureKind, KeptAnswers, Reply, SafeAreaInsets, ScrollMotion, ScrollPosition,
+    Verdict, Viewport,
 };
 use exact_loader::Loader;
 use exact_route::loc::is_web_url;
@@ -82,7 +83,11 @@ pub mod library_http;
             exact_app_life,
             exact_app_library_secrets,
             exact_app_files,
-            exact_app_background
+            exact_app_background,
+            exact_app_packages,
+            exact_app_platform,
+            exact_app_streams,
+            exact_app_refresh
         )
     )
 ))]
@@ -321,6 +326,22 @@ fn resize_error(engine: &ActiveEngine, name: &str, verdict: Verdict) -> Option<S
     Some(format!("{name} refused: {verdict:?} {why}"))
 }
 
+/// Gives the page the whole window with its insets, or the part inside them. A page that opens in the size that the
+/// host's first [`Session::resize_window`] reports is laid out once.
+#[cfg(exact_native)]
+fn fit(
+    engine: &mut ActiveEngine,
+    window: Viewport,
+    bars: SafeAreaInsets,
+    cover: bool,
+) -> Option<String> {
+    let inside =
+        Some(window::inside(window, bars)).filter(|it| !cover && it.width > 0. && it.height > 0.);
+    let (page, edges) = inside.map_or((window, bars), |page| (page, SafeAreaInsets::default()));
+    let verdict = engine.resize_with_insets(page, edges);
+    resize_error(engine, "resize", verdict)
+}
+
 impl Session {
     #[inline]
     fn engine(&self) -> &ActiveEngine {
@@ -466,10 +487,9 @@ impl Session {
         // The window opens without what it refuses, and the host logs why.
         let mut errors = Vec::new();
         #[cfg(exact_native)]
-        if insets != SafeAreaInsets::default() {
-            let verdict = engine.resize_with_insets(viewport, insets);
-            errors.extend(resize_error(&engine, "resize", verdict));
-        }
+        let cover = engine.viewport_cover();
+        #[cfg(exact_native)]
+        errors.extend(fit(&mut engine, viewport, insets, cover));
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
         let kept = inputs.kept.filter(|b| !b.is_empty());
@@ -498,6 +518,11 @@ impl Session {
         };
         if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
             errors.extend(engine.restore_nav_snapshot(bytes).err());
+        }
+        // The plan told only what the root always has. A conditional value is known now.
+        #[cfg(exact_native)]
+        if engine.viewport_cover() != cover {
+            errors.extend(fit(&mut engine, viewport, insets, !cover));
         }
         #[cfg(exact_native)]
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(core(&mut engine));
@@ -1149,7 +1174,11 @@ impl Session {
         let event = Event::Scroll {
             node,
             motion: ScrollMotion::Offset(offset),
-            position: None,
+            // The engine replaces the maximum with its own.
+            position: Some(ScrollPosition {
+                offset,
+                maximum: offset,
+            }),
         };
         self.post_one(event, now_ms)
     }

@@ -19,10 +19,11 @@ pub(super) fn uniform(root: &Path) -> Result<bool, String> {
 }
 
 /// The flags of a program with the uniform renderer: the engine lays the text out, and the scene
-/// keeps the pictures and vectors that the renderer reads. A host whose controls are the platform's
-/// adds `exact_native`. With it the engine leaves a press on a checkbox to the platform.
-pub(super) const UNIFORM_FLAGS: &str =
-    "--cfg exact_tier2_text --cfg exact_typography --cfg exact_canvas_images --cfg exact_vectors";
+/// keeps the pictures, vectors, gradients and shadows that the renderer reads. A host whose controls
+/// are the platform's adds `exact_native`. With it the engine leaves a press on a checkbox to the
+/// platform.
+pub(super) const UNIFORM_FLAGS: &str = "--cfg exact_tier2_text --cfg exact_typography \
+    --cfg exact_canvas_images --cfg exact_vectors --cfg exact_box_paint --cfg exact_background_layers";
 
 /// The files of a generated program. It reads no others.
 #[derive(Clone, Default)]
@@ -30,11 +31,15 @@ pub(super) struct Stage {
     pub files: BTreeMap<String, Vec<u8>>,
     pub packages: Vec<String>,
     pub custom_sidebar: bool,
+    /// Link the share panel of Windows.
+    pub share: bool,
     pub provider_images: bool,
     /// A packaged picture that requires a decoder in a compiled Windows library.
     pub decoder_for: Option<String>,
     pub taskbar_badge: bool,
     pub toasts: bool,
+    pub toast_identity: bool,
+    pub toast_activation: bool,
     pub clipboard_rgba: bool,
     pub clipboard_read_text: bool,
     pub clipboard_rich: bool,
@@ -146,7 +151,7 @@ pub fn package() -> Result<Package, String> {{
         Ok(())
     }
 
-    fn place(
+    pub fn place(
         &mut self,
         schema: &ModuleSchema,
         mut files: Vec<(&str, Vec<u8>)>,
@@ -166,6 +171,9 @@ pub fn package() -> Result<Package, String> {{
         digest.update(protocol);
         if self.custom_sidebar {
             digest.update(b"custom-sidebar");
+        }
+        if self.share {
+            digest.update(b"share");
         }
         for (path, data) in &self.files {
             digest.update(Sha256::digest(path.as_bytes()));

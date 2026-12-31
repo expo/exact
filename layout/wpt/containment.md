@@ -57,6 +57,39 @@ With `contain-intrinsic-width: 42px`, the entire column set contributes
 42 px at both limits. An explicit zero sets both limits to zero.
 [CSS Multi-column Layout 1 §3](https://drafts.csswg.org/css-multicol-1/#the-number-and-width-of-columns)
 
+## Balanced columns
+
+A count alone in `columns` resets `column-width` to `auto`. Use horizontal
+left-to-right blocks of definite width and automatic height directly
+under an unstyled body. Require whole pixel lengths and at least 1 px
+per track after subtracting the gaps. A normal gap uses the default
+16 px font size.
+
+The column solver balances a single wrapper with block-axis padding
+and borders. Require zero inline borders after resolving the style.
+A solid border with no width takes 3 px. The wrapper can be empty or
+hold one or two empty blocks of positive height with `contain: size`.
+A populated wrapper can have a nonnegative
+top margin. In three columns, 9 px above a 36 px block and 13 px below
+a 15 px block require 45 px. With just the 36 px block, both edges stay
+with it and the height is 58 px.
+
+Alternatively, separate direct children of positive height with
+`break-after: column`. Require a size-contained last child at least as
+tall as its siblings so each fits in one piece. Forced breaks can create
+overflow columns. With two columns across 118 px and a 6 px gap, the
+third child starts 124 px from the left.
+
+Check only column container border-box sizes and offsets of these
+unfragmented children from a relatively positioned container.
+An unstyled sibling paragraph can move the container without changing
+either measurement. Keep its text in both browser documents. Require
+one static check and exclude generated boxes and selectors that can
+change when the harness appends its log.
+
+[CSS Multi-column Layout 1 §7](https://www.w3.org/TR/css-multicol-1/#filling-columns)
+· [CSS Fragmentation 3 §5.4](https://www.w3.org/TR/css-break-3/#break-decoration)
+
 ## Skipping contents
 
 With `width` and `height` both set to `max-content`, a box that

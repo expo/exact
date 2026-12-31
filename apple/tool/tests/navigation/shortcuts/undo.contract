@@ -4,12 +4,15 @@ routes nav:
 
 component App:
   state score = 0
+  state hidden = false
   state undone = 0
   state shown = 0
   state cards = 1
   state answer = ""
   action edit(value: string):
     answer = value
+  action toggle:
+    hidden = !hidden
   action grade:
     score = score + 1
     undone = 0
@@ -40,14 +43,17 @@ component App:
           column navigationKey=`${entry.id}` navigationBar="none" position="absolute" inset=0 padding=60 gap=12:
             text `Score ${score}`
             text `Shown ${shown}`
+            button "Undo last grade" -exact-menu="shortcut only" aria-keyshortcuts="Meta+z Control+z" disabled=(score == 0) press=undo
             row gap=12:
               button "Grade" press=grade
-              button "Undo last grade" aria-keyshortcuts="Meta+z Control+z" disabled=(score == 0) press=undo
+              row inert=hidden aria-hidden=hidden opacity=(hidden ? 0 : 1):
+                button "Undo" disabled=(score == 0) press=undo
               button "Grade again" aria-keyshortcuts="Meta+Shift+z" disabled=(undone == 0) press=redo
             row gap=12:
               input aria-label="Answer" value=answer input=edit width="10rem" height=44
               button "Cards" command="show-modal" commandfor="cards"
               button "Review" press=review
+            button "Toggle" press=toggle
             button "Tip" popovertarget="tip"
             scroll flex=1:
               text "Top"

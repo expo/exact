@@ -8,6 +8,9 @@ use exact_windows::{
 use exact_windows_editor::draft::{Draft, Sent};
 use exact_windows_editor::{AfterReplacement, Document};
 
+#[path = "fields/pasting.rs"]
+mod pasting;
+
 struct Page;
 
 impl Calls for Page {
@@ -95,14 +98,21 @@ impl Window {
     fn answer(&mut self) {
         let published = self.active().published;
         if let Some(written) = self.draft().receive(&published, 1000) {
-            let sent = written.sent;
-            if let Some(sent) = sent.clone() {
+            if let Some(sent) = written.sent {
                 self.give(sent);
             }
-            if let Some(sent) = sent.filter(|_| written.submit) {
-                self.submit(&sent);
+            if written.submit {
+                self.enter();
             }
         }
+    }
+
+    /// Press Enter in the field.
+    fn enter(&mut self) {
+        let field = self.active().face.field;
+        let at = self.draft().submit();
+        let message = self.display.targets().submit(field, 1, at);
+        self.deliver(message);
     }
 
     fn node(&self, name: &str) -> u32 {
@@ -113,12 +123,17 @@ impl Window {
         self.display.host.field_text(self.node(name)).to_owned()
     }
 
-    fn click(&mut self, name: &str) {
+    fn down(&mut self, name: &str) -> (i32, i32) {
         let node = self.node(name);
         let shown = self.display.host.presented().unwrap();
         let r = shown.controls.iter().find(|c| c.node == node).unwrap().rect;
         self.send(Input::Down(r.x + 4, r.y + 4));
-        self.send(Input::Up(r.x + 4, r.y + 4));
+        (r.x + 4, r.y + 4)
+    }
+
+    fn click(&mut self, name: &str) {
+        let (x, y) = self.down(name);
+        self.send(Input::Up(x, y));
     }
 }
 
@@ -336,6 +351,144 @@ fn seeded_an_action_can_leave_the_field() {
     window.give(sent);
     assert_eq!(window.display.host.focus(), None);
     assert_eq!(window.text("code"), "12");
+}
+
+#[test]
+fn a_field_reports_its_focus_once_as_the_window_leaves_and_returns() {
+    let mut window = Window::open(
+        r#"component App:
+  state log = ""
+  state draft = ""
+  action note(what: string):
+    log = `${log}${what} `
+  action type(value: string):
+    draft = value
+  view:
+    column width=300:
+      input value=draft input=type focus=note("in") blur=note("out") testId="a" aria-label="A" width=200 height=32
+      textarea focus=note("IN") blur=note("OUT") testId="b" aria-label="B" width=200 height=60
+      button "Leave" press=note("press") testId="leave"
+      text log testId="log"
+"#,
+    );
+    let heard = |window: &mut Window, new: &str| {
+        window.send(Input::Expose);
+        window.send(Input::Expose);
+        let log = window.display.host.text("log").unwrap_or_default();
+        window.display.host.press(window.node("leave")).unwrap();
+        window.send(Input::Expose);
+        let rest = log.rsplit("press ").next().unwrap().trim().to_owned();
+        assert_eq!(rest, new, "{log}");
+    };
+    heard(&mut window, "");
+    window.click("a");
+    heard(&mut window, "in");
+    let sent = window.append("x");
+    window.give(sent);
+    window.display.follow_keyboard(false);
+    heard(&mut window, "out");
+    // The page keeps its focus and the text while another window has the keyboard.
+    assert_eq!(window.display.host.focus(), Some(window.node("a")));
+    assert_eq!(window.active().published.text, "x");
+    window.display.follow_keyboard(true);
+    heard(&mut window, "in");
+    window.click("b");
+    heard(&mut window, "out IN");
+    // A focus that moves while the window is away is heard on its return.
+    window.display.follow_keyboard(false);
+    heard(&mut window, "OUT");
+    let a = window.node("a");
+    window.display.host.set_focus(Some(a));
+    heard(&mut window, "");
+    window.display.follow_keyboard(true);
+    heard(&mut window, "in");
+    window.display.host.set_focus(None);
+    heard(&mut window, "out");
+}
+
+#[test]
+fn a_focus_event_names_the_element_on_the_other_side() {
+    let mut window = Window::open(
+        r#"component App:
+  state log = ""
+  action left(e: FocusEvent):
+    log = `${log}${e.target}>${e.relatedTarget ?? "-"} `
+  action entered(e: FocusEvent):
+    log = `${log}${e.target}<${e.relatedTarget ?? "-"} `
+  action go:
+    log = ""
+  view:
+    column width=300:
+      input id="a" testId="a" focus=entered blur=left aria-label="A" width=200 height=32
+      input id="b" testId="b" focus=entered blur=left aria-label="B" width=200 height=32
+      button "Go" id="go" testId="go" press=go
+      text log testId="log"
+"#,
+    );
+    for name in ["a", "b", "go", "a"] {
+        let node = window.node(name);
+        window.display.host.set_focus(Some(node));
+        window.send(Input::Expose);
+    }
+    for here in [false, true] {
+        window.display.follow_keyboard(here);
+        window.send(Input::Expose);
+    }
+    let log = window.display.host.text("log").unwrap();
+    assert_eq!(log.trim(), "a<- a>b b<a b>go a<go a>- a<-");
+}
+
+#[test]
+fn a_blur_that_moves_the_focus_on_passes_the_field_it_was_going_to() {
+    for (then, to, heard) in [
+        ("focus(\"c\")", Some("c"), "a> c<a"),
+        ("blur()", None, "a>"),
+    ] {
+        let mut window = Window::open(&format!(
+            r#"component App:
+  state log = ""
+  action left(e: FocusEvent):
+    log = `${{log}}${{e.target}}> `
+  action entered(e: FocusEvent):
+    log = `${{log}}${{e.target}}<${{e.relatedTarget ?? "-"}} `
+  action on(e: FocusEvent):
+    log = `${{e.target}}> `
+    {then}
+  view:
+    column width=300:
+      input id="a" testId="a" blur=on aria-label="A" width=200 height=32
+      input id="b" testId="b" focus=entered blur=left aria-label="B" width=200 height=32
+      input id="c" testId="c" focus=entered blur=left aria-label="C" width=200 height=32
+      text log testId="log"
+"#
+        ));
+        window.click("a");
+        window.click("b");
+        window.send(Input::Expose);
+        let log = window.display.host.text("log").unwrap();
+        assert_eq!(log.trim(), heard, "{then}");
+        let to = to.map(|name| window.node(name));
+        assert_eq!(window.display.host.focus(), to, "{then}");
+    }
+}
+
+#[test]
+fn a_decimal_bind_takes_its_number_when_the_field_is_left() {
+    let mut window = Window::open(
+        r#"component App:
+  state speed = 1.25
+  view:
+    column width=300:
+      input bind=speed inputmode="decimal" testId="speed" aria-label="Speed" width=200 height=32
+      text `${speed * 2}` testId="twice"
+"#,
+    );
+    window.click("speed");
+    let sent = window.append("5");
+    window.give(sent);
+    window.display.host.set_focus(None);
+    window.send(Input::Expose);
+    assert_eq!(window.display.host.text("twice").as_deref(), Some("2.51"));
 }
 
 #[test]
@@ -1125,5 +1278,90 @@ fn a_textarea_changes_its_face_without_an_edit() {
             heavy.then_some(700)
         );
         w.click("toggle");
+    }
+}
+
+#[test]
+fn markdown_toolbar_keeps_the_draft() {
+    let mut window = Window::open(
+        r#"component App:
+  state body = "Hello **world**"
+  action bold:
+    format("editor", "bold")
+  view:
+    column:
+      button "Bold" press=bold retainFocus=true testId="bold"
+      textarea id="editor" aria-label="Message" bind=body markup="markdown" testId="editor" width=200 height=60
+"#,
+    );
+    window.click("editor");
+    let active = window.active();
+    assert!(active.face.markdown);
+    let (x, y) = window.down("bold");
+    assert_eq!(window.active().face.field, active.face.field);
+    window.send(Input::Up(x, y));
+    assert_eq!(window.active().face.field, active.face.field);
+    assert_eq!(
+        window.display.field_commands(),
+        [EditorCommand::Format(Box::new([
+            "bold".into(),
+            String::new()
+        ]))]
+    );
+}
+
+#[path = "../../../../markdown/tests/commands/cases.rs"]
+mod cases;
+
+#[test]
+fn markdown_commands_use_the_same_source_ranges_as_linux() {
+    fn read(marked: &str) -> (String, std::ops::Range<usize>) {
+        let (prefix, rest) = marked.split_once('|').unwrap();
+        let start = prefix.encode_utf16().count();
+        let end = start
+            + rest
+                .split_once('|')
+                .map_or(0, |(s, _)| s.encode_utf16().count());
+        (marked.replace('|', ""), start..end)
+    }
+    let field = exact_windows_editor::Field {
+        session: 1,
+        generation: 1,
+        node: 1,
+    };
+    for &[before, name, value, after] in cases::CASES {
+        let (source, selection) = read(before);
+        let mut doc = Document::new(field, 1, &source).unwrap().with_markdown();
+        #[cfg(windows)]
+        {
+            use exact_windows_editor::tsf::Store;
+            let store = Store::multiline(
+                Default::default(),
+                Document::new(field, 1, &source).unwrap().with_markdown(),
+            );
+            store.enable_history();
+            store.select_span(selection.clone()).unwrap();
+            let state = || (store.value().unwrap(), store.selection());
+            let changed = before != after;
+            assert_eq!(store.toolbar(name, value).unwrap(), changed);
+            assert_eq!(state(), read(after));
+            assert_eq!(store.undo().unwrap(), changed);
+            assert_eq!(state(), read(before));
+            assert!(!store.undo().unwrap());
+            assert_eq!(store.redo().unwrap(), changed);
+            assert_eq!(state(), read(after));
+        }
+        doc.select(selection).unwrap();
+        if let Some(edit) = doc.toolbar(name, value) {
+            doc.replace(edit.at, &edit.text).unwrap().unwrap();
+            doc.select(edit.selection).unwrap();
+        }
+        let mut units = vec![0; doc.units()];
+        doc.read(0..doc.units(), &mut units).unwrap();
+        assert_eq!(
+            (String::from_utf16(&units).unwrap(), doc.selection()),
+            read(after),
+            "{name} on {before}"
+        );
     }
 }

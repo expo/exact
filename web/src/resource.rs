@@ -763,7 +763,7 @@ impl<'a> NodeContext<'a> {
             editor_rows.map(|v| format!("(({v})>=1?'--exact-rows:'+Math.trunc({v})+';':'')")),
         );
         if let Some(number) = census.control_number(id) {
-            attrs.push(format!("'data-exact-control':'{number}'"));
+            attrs.push(format!("'data-exact-control-{number}':''"));
         }
         let layout = census.layout_marker(plan, node_id, tag, is_heading, pressable, declared);
         if let Some(marker) = layout.filter(|_| !editable_button) {
@@ -902,7 +902,7 @@ impl<'a> NodeContext<'a> {
                     event
                 }
                 Ok(event) if node.node_type == NodeType::Video as u8 => {
-                    census.media.recorded.player_event(event)
+                    census.media.recorded.player_event(plan, event)
                 }
                 Ok(event) if node.node_type == NodeType::Text as u8 => events::on_text(plan, event),
                 Ok(event) if crate::projection::nodes::several(plan, node_site) => {
@@ -927,6 +927,7 @@ impl<'a> NodeContext<'a> {
                     body.insert_str(0, &crate::routes::dev_link_press(plan));
                 }
             }
+            let setter = crate::shapes::local_setter(plan, scope, &h, shape.is_some(), &mut body);
             let extra = events::extended(h.event);
             let mut capture = String::new();
             let read = plan.event_field_read(h.action, events::WITHIN);
@@ -998,16 +999,17 @@ impl<'a> NodeContext<'a> {
                     format!("e=>{{{stop}{capture}{result}{turn}}}")
                 }
             };
+            press = census.view_functions.flag_handler(setter, press);
             if captures_row {
                 press = format!("(($ids)=>{press})($ids.slice())");
             }
             press = crate::modules::handler(plan, &h, event, press)?;
             if node.handlers.len > 1 {
-                handlers.push(format!(
-                    "{{press:{press}{}{}}}",
-                    events::node_field(plan, node_id, h.event),
-                    std::mem::take(&mut within)
-                ));
+                let shares = scope.flat && shape.is_none() && !census.data_regions;
+                let event = events::node_event(plan, node_id, h.event);
+                let event = census.view_functions.event(plan, shares, event);
+                let focus = std::mem::take(&mut within);
+                handlers.push(format!("{{press:{press},event:{event}{focus}}}"));
             }
             let key = format!("handler {}", id.0);
             if !census.drops(&key) {
@@ -1182,12 +1184,13 @@ impl<'a> NodeContext<'a> {
                             && (!(census.development || transactional(plan))
                                 || crate::modules::is_file_input(plan, id, &node)))
                 })
-                .map(|kind| events::node_field(plan, node_id, kind))
+                .map(|kind| format!(",event:{}", events::node_event(plan, node_id, kind)))
                 .unwrap_or_default();
             let own_site = level.is_none()
                 && shell_children.is_none()
                 && range_rows::own_site(plan, scope, row_plan.as_ref());
             let mut fields = range_rows::fields(census, scope, id, level, own_site, &attrs);
+            fields.push_if(props::moves(plan, &node), ",offsets:1");
             fields.push_str(&plan.facts.motion.exit_row(
                 plan,
                 scope,
@@ -1402,7 +1405,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         let source = optional(extended || !plan.refusals.is_empty(), || {
             format!("source:{},", quote(plan.str(r.source)))
         });
-        js.push_str(&format!("{{{source}value:{initial},pending:false,failed:false,failure:null,gate:{},decode:v=>{},{request}}},",crate::mutation::resource_gate(&gate,&initial),decode(plan,r.ty,&sources::selected(plan,fetch.pointer,"v"),extended.then(|| plan.str(r.name)))?));
+        js.push_str(&format!("{{{source}value:{initial},pending:false,failed:false,failure:null,gate:{},decode:v=>{},{request}}},",crate::mutation::resource_gate(&gate,&initial),sources::decode_answer(plan,r,&sources::selected(plan,fetch.pointer,"v"),extended.then(|| plan.str(r.name)))?));
         let key = format!("resource {id}");
         if !census.drops(&key) {
             census.record(key, "script");

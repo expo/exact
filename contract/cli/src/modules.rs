@@ -867,7 +867,10 @@ pub(crate) fn programs(
     let granted: Vec<_> = local::programs(manifest).collect();
     // The check of the package reports a missing grant and hosts that run no program.
     if granted.is_empty()
-        || !(hosts.is_empty() || hosts.contains(&"linux") || hosts.contains(&"macos"))
+        || !(hosts.is_empty()
+            || hosts
+                .iter()
+                .any(|host| matches!(*host, "linux" | "macos" | "windows")))
     {
         return Ok(());
     }
@@ -1028,10 +1031,11 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
                 {
                     continue;
                 }
-                found
-                    .entry(m.name.clone())
-                    .or_default()
-                    .push((option.clone(), true.into(), *at));
+                let found = found.entry(m.name.clone()).or_default();
+                found.push((option.clone(), true.into(), *at));
+                if option == local::REMINDER_ACTIONS && crate::reminders::replies(value) {
+                    found.push((local::REMINDER_REPLIES.into(), true.into(), *at));
+                }
             } else if declares.is_some_and(|d| d.contains_key(option)) {
                 if let Some(v) = written_out(value) {
                     found

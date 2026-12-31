@@ -42,12 +42,18 @@ impl Clicks {
 }
 
 impl Held {
-    /// Shift, Control, Alt and Meta in bits 0 through 3.
+    #[cfg(feature = "pointer-events")]
+    pub(crate) fn pointer_bits(self) -> u8 {
+        self.bits() | (self.locks & exact_core_plan::POINTER_SCROLL_LOCK)
+    }
+
+    /// Four held modifiers and the two lock keys of a press.
     pub(crate) fn bits(self) -> u8 {
         self.shift as u8
             | (self.control as u8) << 1
             | (self.alt as u8) << 2
             | (self.meta as u8) << 3
+            | (self.locks & (exact_core_plan::CAPS_LOCK | exact_core_plan::NUM_LOCK))
     }
 
     pub(crate) fn release(
@@ -69,6 +75,8 @@ impl Held {
 mod slider;
 #[cfg(feature = "slider")]
 pub(super) use slider::Slider;
+#[cfg(feature = "slider")]
+pub use slider::SliderValue;
 
 /// How far a finger may drift from where it came down and still tap, in pixels: Android's
 /// touch slop (`ViewConfiguration.getScaledTouchSlop`, 8 dp).
@@ -157,6 +165,15 @@ impl<
 
     /// A press already checked against the page or the system menu's live rows.
     pub(super) fn press_command(&mut self, node: u32, event: Event) -> Result<(), String> {
+        #[cfg(all(feature = "status-item", feature = "dialogs"))]
+        let (presser, serial) = (self.mount(node), self.menus.serial);
+        self.press_target(node, event)?;
+        #[cfg(all(feature = "status-item", feature = "dialogs"))]
+        self.note_presser(presser, serial);
+        Ok(())
+    }
+
+    fn press_target(&mut self, node: u32, event: Event) -> Result<(), String> {
         let meta = self.companion.nodes.get(&node);
         #[cfg(feature = "toggles")]
         if matches!(
@@ -345,6 +362,10 @@ impl<
             }
         }
         self.pressed = None;
+        #[cfg(feature = "dialogs")]
+        if let Some(dialogs) = &mut self.dialogs {
+            dialogs.outside = None;
+        }
         self.click_canceled = false;
     }
 
@@ -365,7 +386,7 @@ impl<
     ) -> Result<(), String> {
         if let Some((node, single)) = self.scroll_target((x, y), dy) {
             #[cfg(feature = "pointing")]
-            if self.snaps(node, crate::bars::Axis::Down) {
+            if self.stopped_swipe() || self.snaps(node, crate::bars::Axis::Down) {
                 return self.wheel_turn(x, y, crate::bars::Axis::Down, dy);
             }
             if let Some((_, most)) = self.port(node) {
@@ -552,6 +573,14 @@ impl<
     /// focus, and from everything for a press on none. A disabled control leaves the
     /// focus where it is. A focus a pointer placed is not shown, but on a field.
     fn aim(&mut self, target: Option<u32>) {
+        #[cfg(feature = "native-fields")]
+        if self.engine.windows_forms()
+            && target.is_some_and(|n| {
+                !self.editable(n) && self.companion.retains_focus(&self.snapshot, n)
+            })
+        {
+            return;
+        }
         #[cfg(feature = "focus-groups")]
         self.leave_stop();
         let flags = |node: u32| self.snapshot.item(node).map_or(0, |item| item.node.flags);

@@ -87,7 +87,7 @@ export const sections: NavSection[] = [
         route: 'packages',
         path: '/docs/packages',
         source: '@main/modules/PACKAGES.md',
-        description: 'Call standard packages from Contract and follow changes such as the angle of a folding screen.',
+        description: 'Call standard packages from Contract to check age requirements on iOS or follow the angle of a folding screen.',
       },
       {
         route: 'builtins',
@@ -177,10 +177,16 @@ export const sections: NavSection[] = [
         description: 'Trace a checkout across screens and requests, investigate hangs and replay a masked screen in Sentry.',
       },
       {
+        route: 'softwear',
+        path: '/docs/examples/softwear',
+        source: 'site/pages/softwear.md',
+        description: 'Run Exact’s e-commerce showcase, filter a clothing catalog, check live stock and place a demo order.',
+      },
+      {
         route: 'shop',
         path: '/docs/examples/shop',
         source: 'site/pages/shop.md',
-        description: 'Browse a shop app with collections, search, products and a cart, and answer its requests from files.',
+        description: 'Test paginated collections, search and cart updates against recorded storefront replies.',
       },
       {
         route: 'sdui',
@@ -283,7 +289,7 @@ export const sections: NavSection[] = [
         route: 'swift',
         path: '/docs/learn/swift',
         source: 'site/pages/swift.md',
-        description: 'Write app logic in Swift: async sources, zero-copy tables, strict JSON, Swift packages, system frameworks and direct functions.',
+        description: 'Write app logic in Swift: async sources, zero-copy tables, strict JSON, Swift packages, system frameworks and a language picker called from TypeScript.',
       },
       {
         route: 'kotlin',
@@ -301,7 +307,7 @@ export const sections: NavSection[] = [
         route: 'styles',
         path: '/docs/learn/styles',
         source: 'site/pages/styles.md',
-        description: 'Reuse styles, bundle fonts, draw small capitals, tighten text before truncation, choose symbol variants and lay out around safe areas and folds.',
+        description: 'Reuse styles, bundle fonts, draw small capitals, tighten text before truncation, choose symbol variants, share one glass shape between buttons and lay out around safe areas and folds.',
       },
       {
         route: 'motion',
@@ -453,7 +459,7 @@ export const sections: NavSection[] = [
         route: 'platformLinux',
         path: '/docs/platforms/linux',
         source: 'site/pages/platforms/linux.md',
-        description: 'Check an app against the Linux alpha, then run it in a GTK 4 window and package it for Debian.',
+        description: 'Check an app against the Linux alpha, then run it in a GTK 4 window, show reminders and package it for Debian.',
       },
       {
         route: 'platformWindows',

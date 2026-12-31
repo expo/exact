@@ -152,6 +152,8 @@ private final class ParagraphContainer: NSTextContainer {
   return columnReader(host, paragraphType(host, id, type))
 }
 
+@MainActor func isParagraph(_ view: UIView) -> Bool { view is SelectableParagraph }
+
 @MainActor func applySelectableParagraph(_ host: SessionView, _ id: UInt32, _ view: UIView) {
   guard let paragraph = view as? SelectableParagraph, let snapshot = host.snapshot else { return }
   defer { observeParagraph(paragraph, host, id) }

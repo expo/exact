@@ -44,6 +44,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot offer a VoiceOver rotor. Remove `-exact-rotor` to keep ordinary row navigation",
     },
     AppleOnly {
+        hosts: APPLE,
+        used: exact_core_plan::glass_unions,
+        site: |sites| sites.glass_unions,
+        message: "cannot join the glass of buttons. Remove `-exact-glass-union`, and give the row around them the background",
+    },
+    AppleOnly {
         hosts: (&["macos"], "a macOS"),
         used: |plan| plan.nodes.iter().any(|node| {
             exact_core_plan::literal_text(plan, &node, PropId::TransferEffect) == Some("copyMove")
@@ -83,9 +89,21 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::title_menu,
+        site: |sites| sites.title_menu,
+        message: r#"cannot use toolbarPlacement="title-menu". Use a button with a popovertarget that opens a menu"#,
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::customizable_bar,
+        site: |sites| sites.bar_customization,
+        message: r#"cannot use toolbarPlacement="customizable". Remove the placement to keep the header buttons in their declared order"#,
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::bar_placement,
         site: |sites| sites.bar_placement,
-        message: r#"cannot use toolbarPlacement="pinned-trailing" or toolbarPlacement="overflow". On macOS prefer -exact-visibility-priority="high" for a pin. For overflow use a button that opens a menu"#,
+        message: r#"cannot use toolbarPlacement="editor", "browser", "center", "pinned-trailing" or "overflow". Remove toolbarPlacement to keep actions on either side of the heading. On macOS prefer -exact-visibility-priority="high" for a pin. For overflow use a button that opens a menu"#,
     },
     AppleOnly {
         hosts: IOS,
@@ -226,9 +244,27 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::drag_points,
+        site: |sites| sites.drag_points,
+        message: "cannot name drag points for VoiceOver. Remove `-exact-accessibility-drag-points`",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::drop_points,
+        site: |sites| sites.drop_points,
+        message: "cannot name drop points for VoiceOver. Remove `-exact-accessibility-drop-points`",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::activation_point,
         site: |sites| sites.activation_point,
         message: "has no touch of VoiceOver to place. Remove `-exact-accessibility-activation-point`",
+    },
+    AppleOnly {
+        hosts: (&["macos"], "a macOS"),
+        used: exact_core_plan::alert_quit,
+        site: |sites| sites.alert_quit,
+        message: "cannot set Quit behavior for an alert. Remove `-exact-prevents-app-termination`",
     },
     AppleOnly {
         hosts: APPLE,
@@ -388,8 +424,10 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
     let actions = local::reminds_with(plan, local::REMINDER_ACTIONS);
     let message = if local::push_messages(plan) && target != "ios" {
         local::PUSH_MESSAGE_REFUSAL.into()
-    } else if actions && !matches!(target, "ios" | "macos" | "windows") {
-        format!("Remove actions from scheduleLocal on {target}. iOS, macOS and Windows support local reminder buttons.")
+    } else if actions && !matches!(target, "ios" | "macos" | "linux" | "windows") {
+        format!("Remove actions from scheduleLocal on {target}. iOS, macOS, Linux and Windows support local reminder buttons.")
+    } else if target == "linux" && local::reminds_with(plan, local::REMINDER_REPLIES) {
+        "Set `placeholder=none` in each ReminderAction on linux, and open a page with a text field from the button. Only iOS, macOS and Windows put a text field in a reminder.".into()
     } else if actions && !clicks {
         "Bind notificationclick on the root to receive scheduleLocal actions.".into()
     } else if clicks
@@ -420,10 +458,9 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
         format!("Remove tapUrl from scheduleLocal on {target}. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
-        let shows_at_once = matches!(target, "linux" | "windows" | "web");
         let mut times = local::REMINDER_TIMES.iter();
-        let time = times.find(|option| shows_at_once && local::reminds_with(plan, option))?;
-        format!("Remove `{time}` from scheduleLocal on {target}, or make the call under `if page.platform == \"ios\":`, where `page` is the resource `exactPage()`. On {target} a reminder shows when the call runs.")
+        let time = times.find(|option| target == "web" && local::reminds_with(plan, option))?;
+        format!("Remove `{time}` from scheduleLocal on {target}, or make the call under `if page.platform != \"web\":`, where `page` is the resource `exactPage()`. On {target} a reminder shows when the call runs.")
     };
     Some(name_error(
         "contract-module-target-unsupported",
@@ -511,18 +548,11 @@ pub(crate) fn option_refusals<'a>(
         matches!(target, "ios" | "android") && plan.str(v.package) == local::MEDIA_PROVIDER
     });
     calls.chain(preview.into_iter().flat_map(move |view| {
-        let report = target == "ios" && exact_core_plan::native_tables::handles_view_event(
-            plan, plan.str(view.tag), "settingschange",
-        );
-        let refusal = report.then(|| (local::media::VIEW,
-            "Remove `settingschange` from Viewfinder on iOS. Live camera settings are available on Android and the web.".to_owned()));
-        let rate = (target == "ios" && uses_view_prop(plan, plan.str(view.tag), "frameRate"))
-            .then(|| (local::media::VIEW, format!("Remove `frameRate` from Viewfinder on `{target}`. Choose a preview rate on Android or the web.")));
-        refusal.into_iter().chain(rate).chain(local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
+        local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
             uses_view_prop(plan, plan.str(view.tag), prop).then(|| {
                 (local::media::VIEW, format!("Viewfinder supports `{prop}` only on the web. Remove `{prop}` on `{target}` to use the default framing."))
             })
-        }))
+        })
     }))
 }
 
@@ -688,6 +718,50 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
         message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
         span,
     }.into()
+}
+
+pub(crate) fn visible_visits_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    use exact_core_plan::host_facts;
+    if target == "web" {
+        return None;
+    }
+    let id = host_facts::navigation_reader(plan)?;
+    // The navigation root owns the back action. Only a visit ID can match a scene entry.
+    let mut root = false;
+    let mut pane = false;
+    for node in plan.nodes.iter() {
+        let has = |prop| exact_core_plan::node_bindings(plan, &node).any(|b| b.is_prop(prop));
+        if has(PropId::NavigationKey) {
+            if has(PropId::NavigationBack) {
+                root = true;
+            } else {
+                pane |= exact_core_plan::literal_text(plan, &node, PropId::NavigationKey)
+                    .is_none_or(|key| key.parse::<u64>().is_ok());
+            }
+        }
+    }
+    let message = if !matches!(target, "ios" | "macos") {
+        format!("{target} {}", host_facts::NAVIGATION_REMEDY)
+    } else if plan.router.is_none() || !root || !pane {
+        format!("On {target}, `exact.navigation` needs a routed pane. Use an `outlet` or give the root a `navigationKey` and bind each pane’s `navigationKey` to its visit ID.")
+    } else if !host_facts::validate_surface_record(
+        plan,
+        host_facts::NAVIGATION_SURFACE,
+        r#"{"entries":[{"id":"0","interactive":true,"width":320}]}"#,
+    ) {
+        "The shape of `exact.navigation` does not match its record. Declare `entries` as a list of `{ id: string, interactive: bool, width: number }`.".into()
+    } else {
+        return None;
+    };
+    let span = map
+        .and_then(|m| m.resource_source(id))
+        .map(|(_, span)| span)
+        .unwrap_or_default();
+    Some(name_error("route-split-target", message, span))
 }
 
 /// Only the Apple hosts hide a split's pane and hear the system hide it.

@@ -34,6 +34,10 @@ use std::time::{Duration, Instant};
 pub(super) mod links;
 pub(super) mod startup;
 
+/// The program of a collection beside compiled code calls this, whatever else the build links.
+#[cfg(feature = "app-code")]
+const _: fn(bool) -> Result<(), String> = super::app_code::run_origin::<false, false>;
+
 impl Options {
     pub(super) fn collection(
         _id: &str,
@@ -66,7 +70,7 @@ pub fn run_product<const MOTION: bool>(commands: bool) -> Result<(), String> {
         provider,
         commands,
         |bytes| decode(bytes, provider),
-        #[cfg(any(feature = "script", feature = "providers"))]
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         |_| None,
     )
 }
@@ -84,20 +88,20 @@ pub fn run_script_product<S: crate::worker::Requests + Default>() -> Result<(), 
     run_presenter::<false>(provider, true, read, script::connect::<S>)
 }
 
-fn run_presenter<const MOTION: bool>(
+pub(super) fn run_presenter<const MOTION: bool>(
     provider: api::Provider,
     commands: bool,
     read: impl Fn(&[u8]) -> Result<Opened, String> + Sync,
-    #[cfg(any(feature = "script", feature = "providers"))] connect: impl FnOnce(
-        &mut api::App,
-    ) -> Option<
-        script::Connect,
-    >,
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+    connect: impl FnOnce(&mut api::App) -> Option<script::Connect>,
 ) -> Result<(), String> {
     let Some((bundle, dev, entry)) = package_for::<MOTION>(provider)? else {
         return Ok(());
     };
-    #[cfg_attr(not(any(feature = "script", feature = "providers")), allow(unused_mut))]
+    #[cfg_attr(
+        not(any(feature = "script", feature = "providers", feature = "app-code")),
+        allow(unused_mut)
+    )]
     let (mut app, plan) = bundle.decode(read)?;
     // `package_for` leaves a package with a client to this check.
     if std::env::args_os()
@@ -128,7 +132,7 @@ fn run_presenter<const MOTION: bool>(
     {
         options.surfaces = surface::App::new(&app);
     }
-    #[cfg(any(feature = "script", feature = "providers"))]
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
     let calls = connect(&mut app);
     window(app.name.clone(), options, move |font, channels| {
         run::<MOTION>(
@@ -139,7 +143,7 @@ fn run_presenter<const MOTION: bool>(
             font,
             channels,
             dev,
-            #[cfg(any(feature = "script", feature = "providers"))]
+            #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
             calls,
         )
     })
@@ -225,6 +229,8 @@ pub(super) fn open_collecting(
         },
     )?;
     engine.engine_mut().deliver_list_seeks();
+    #[cfg(feature = "uniform")]
+    uniform::measure(engine.engine_mut());
     Ok(engine)
 }
 
@@ -265,7 +271,9 @@ pub(super) fn run<const MOTION: bool>(
     font: text::Font,
     mut channels: worker::Channels,
     dev: bool,
-    #[cfg(any(feature = "script", feature = "providers"))] calls: Option<script::Connect>,
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))] calls: Option<
+        script::Connect,
+    >,
 ) -> Result<(), String> {
     let Some(size) = first_size(&channels.events, &mut channels.seen)? else {
         return Ok(());
@@ -277,7 +285,7 @@ pub(super) fn run<const MOTION: bool>(
     let Some(session) = startup.connect(&app, envelope, path, font, dev)? else {
         return Ok(());
     };
-    #[cfg(any(feature = "script", feature = "providers"))]
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
     let calls = calls
         .map(|open| open(session.engine.0.engine().plan(), channels.input.clone()))
         .transpose()?;
@@ -290,7 +298,7 @@ pub(super) fn run<const MOTION: bool>(
         app.images,
         symbol,
         channels,
-        #[cfg(any(feature = "script", feature = "providers"))]
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         calls,
     )
 }
@@ -303,7 +311,7 @@ fn serve<const MOTION: bool, D: Store>(
     images: api::Images,
     symbol: f32,
     mut channels: worker::Channels,
-    #[cfg(any(feature = "script", feature = "providers"))] calls: Option<
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))] calls: Option<
         script::CollectionCalls<exact_engine_origin::Capability>,
     >,
 ) -> Result<(), String> {
@@ -312,7 +320,7 @@ fn serve<const MOTION: bool, D: Store>(
     let timed = startup::Startup::new(&channels, size).open(&mut session.engine.0, &wall)?;
     let mut host = Device {
         wall: timed.then_some(wall),
-        #[cfg(any(feature = "script", feature = "providers"))]
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         calls,
         session,
         input: channels.input.clone(),
@@ -418,7 +426,7 @@ impl<D: exact_origin_start::Door<CollectionCapability> + exact_origin_start::Asy
 
 struct Device<D> {
     wall: Option<WallPoll>,
-    #[cfg(any(feature = "script", feature = "providers"))]
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
     calls: Option<script::CollectionCalls<exact_engine_origin::Capability>>,
     session: Started<Local, D>,
     input: Sender<Action>,
@@ -501,22 +509,17 @@ impl<D: Store> Backend for Device<D> {
         self.settle()
     }
     fn settle(&mut self) -> Result<(), String> {
-        #[cfg(any(feature = "script", feature = "providers"))]
-        if let Some(calls) = &mut self.calls {
-            let engine = &mut self.session.engine.0;
-            calls.receive(|capability, arrived| match arrived {
-                script::Arrived::Reply(reply) => engine.deliver(capability, reply),
-                #[cfg(feature = "providers")]
-                script::Arrived::Value(sequence, value) => {
-                    let verdict = engine.publish_module_value(capability, sequence, value);
-                    while engine.run() != Verdict::Idle {}
-                    verdict
-                }
-            });
-        }
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+        self.receive();
         turn(&mut self.session);
-        #[cfg(any(feature = "script", feature = "providers"))]
-        self.dispatch(false);
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+        {
+            // The client's values come once, since a stream can send faster than the page settles.
+            let mut streams = true;
+            while self.dispatch(false, std::mem::take(&mut streams)) {
+                turn(&mut self.session);
+            }
+        }
         // The view keeps the first scene that it reads until the window shows it.
         if self.awaits_records() {
             return Ok(());
@@ -546,7 +549,7 @@ impl<D: Store> Backend for Device<D> {
         if press {
             // The replies that `settle` delivers can release calls that are not of this press.
             while self.session.engine.0.run() != Verdict::Idle {}
-            self.dispatch(true);
+            self.dispatch(true, false);
         }
         self.settle()
     }
@@ -564,7 +567,7 @@ impl<D: Store> Backend for Device<D> {
         events: &Receiver<Action>,
         #[cfg(feature = "commands")] _: &super::windows::Ticket,
     ) -> Result<(), String> {
-        #[cfg(any(feature = "script", feature = "providers"))]
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         drop(self.calls);
         let notify = self.input;
         let closing = self.session.begin_close(move || {
@@ -581,13 +584,32 @@ impl<D: Store> Device<D> {
         self.session.outstanding > 0 && self.session.engine.0.collection_opening()
     }
 
-    /// Send the calls that the engine released. Only those of a `press` can read the clipboard,
-    /// and only its texts are written.
-    #[cfg(any(feature = "script", feature = "providers"))]
-    fn dispatch(&mut self, press: bool) {
-        use exact_engine_api::Calls;
+    /// Give the engine the replies and values that arrived.
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+    fn receive(&mut self) {
         let Some(calls) = &mut self.calls else {
             return;
+        };
+        let engine = &mut self.session.engine.0;
+        calls.receive(|capability, arrived| match arrived {
+            script::Arrived::Reply(reply) => engine.deliver(capability, reply),
+            #[cfg(feature = "providers")]
+            script::Arrived::Value(sequence, value) => {
+                let verdict = engine.publish_module_value(capability, sequence, value);
+                while engine.run() != Verdict::Idle {}
+                verdict
+            }
+        });
+    }
+
+    /// Send the calls that the engine released. Only those of a `press` can read the clipboard,
+    /// and only its texts are written. With `streams`, the client of `dataActor` also gives what
+    /// waits. Returns whether the client gave the engine something new.
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+    fn dispatch(&mut self, press: bool, streams: bool) -> bool {
+        use exact_engine_api::Calls;
+        let Some(calls) = &mut self.calls else {
+            return false;
         };
         let engine = &mut self.session.engine.0;
         let mut sent = engine.take_calls();
@@ -595,6 +617,13 @@ impl<D: Store> Device<D> {
         // An action can cancel the call that it has just sent.
         sent.retain(|call| !cancelled.contains(&Collecting::info(&call.capability).ticket));
         calls.retire(|capability| cancelled.contains(&Collecting::info(capability).ticket));
+        #[cfg(feature = "data-actor")]
+        let acted = calls.run_actor(engine, &mut sent, press, streams);
+        #[cfg(not(feature = "data-actor"))]
+        let acted = {
+            let _ = streams;
+            false
+        };
         let kind = |capability: &_| Some(Collecting::info(capability).kind);
         #[cfg(feature = "providers")]
         {
@@ -605,6 +634,7 @@ impl<D: Store> Device<D> {
         }
         #[cfg(not(feature = "providers"))]
         calls.dispatch(sent, |_| press, kind);
+        acted
     }
 }
 
@@ -726,7 +756,7 @@ impl Display {
             #[cfg(feature = "commands")]
             {
                 let commands = engine.take_host_commands(Some(shown));
-                self.obey(commands);
+                self.obey(engine.engine(), commands);
             }
         }
     }
@@ -750,10 +780,14 @@ impl Display {
         };
         let (placed, hidden) = page.place(commands);
         self.nav.hidden.extend(hidden);
-        self.placed = Some(placed);
+        self.placed.get_or_insert_default().follow(placed);
     }
 
-    fn obey(&mut self, commands: Vec<exact_core_engine::HostCommand>) {
+    fn obey(
+        &mut self,
+        _engine: &exact_core_engine::CoreEngine,
+        commands: Vec<exact_core_engine::HostCommand>,
+    ) {
         for command in commands {
             use exact_core_engine::HostCommand::*;
             match command {
@@ -763,7 +797,30 @@ impl Display {
                 HideWindow => self.asks.push_back(tray::Ask::Hide),
                 Fullscreen(full) => self.fill = Some(full),
                 #[cfg(feature = "commands")]
-                ShowPicker { id, .. } => {
+                ShowPicker {
+                    id,
+                    opener: _opener,
+                    ..
+                } => {
+                    let kind = self.scene.item(id).map(|item| item.node.kind);
+                    // Only a file input opens while the page does not show it.
+                    if kind != Some(exact_scene::Kind::File as u32)
+                        && !crate::host::displayed(&self.scene, id)
+                    {
+                        continue;
+                    }
+                    #[cfg(feature = "tray")]
+                    if self.placed.as_ref().is_some_and(|p| p.pressed(_opener)) {
+                        let (scene, companion) = (&self.scene, &self.companion);
+                        if self.nav.covered(scene, id)
+                            || self.nav.inert(scene, companion, id)
+                            || self.menus.hidden(scene, companion, id)
+                            || !crate::host::opens_picker(scene, companion, _engine, id, true)
+                        {
+                            continue;
+                        }
+                        self.asks.push_back(tray::Ask::Show);
+                    }
                     self.aim.push((id, Aimed::Picker));
                     self.dirty = true;
                 }
@@ -804,7 +861,7 @@ impl Display {
 
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
         let commands = engine.take_host_commands(None);
-        self.obey(commands);
+        self.obey(engine.engine(), commands);
         self.closes |= engine.take_window_close();
         if !self.held && self.revision.is_none() {
             #[cfg(feature = "commands")]
@@ -901,7 +958,7 @@ impl Display {
                 #[cfg(feature = "commands")]
                 {
                     let commands = engine.take_host_commands(None);
-                    self.obey(commands);
+                    self.obey(engine.engine(), commands);
                 }
             }
             self.scroll(engine.engine(), scrolls);
@@ -1100,8 +1157,8 @@ impl Display {
             }
             #[cfg(feature = "tray")]
             Action::Status(_, node, generation) => {
-                let mut rows = self.placed.iter().flat_map(|placed| placed.icons());
-                if !rows.any(|row| row.takes(node, generation)) {
+                let placed = self.placed.as_mut();
+                if !placed.is_some_and(|placed| placed.press(node, generation)) {
                     return Ok(());
                 }
                 return self.shown(engine, generation, Event::Press { node });
@@ -1165,6 +1222,7 @@ impl Display {
                 return self.field(engine, t, FieldAction::Intersect { inside, ratio });
             }
             Action::Resize(t) => return self.field(engine, t, FieldAction::Resize),
+            Action::Truncation(t) => return self.field(engine, t, FieldAction::Truncation),
             #[cfg(feature = "context-menus")]
             Action::Dismiss(_, _, depth) => {
                 self.menus.dismiss(depth);

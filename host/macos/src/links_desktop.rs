@@ -322,9 +322,6 @@ pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) 
 }"#];
         @MainActor "canCloseMacWorkspace(_ window: ExactWindow) -> Bool" =>
             "(window.sessionView?.workspaceStorage as? MacWorkspace)?.windowShouldClose(window) ?? true", "true";
-        @MainActor "reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply" => [r#"{
-  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, quitting: true, completion: completion)
-}"#], ".terminateNow";
     }
     swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
     if selected.workspace {
@@ -526,10 +523,12 @@ struct TextLanguage: Hashable {}
         ),
     ));
     let reader = selected.text_selection && selected.native_hints;
-    swift_sources!(swift; selected.custom_fonts && (selected.growing_textarea || reader) => [
+    let reader_lines = selected.custom_fonts && reader;
+    swift_sources!(swift; selected.growing_textarea || reader_lines => [
+        optional(!selected.custom_fonts, include_str!("../../../apple/fonts/NormalBox.swift")),
         include_str!("../../../apple/fonts/LayoutLines.swift"),
         optional(selected.growing_textarea, include_str!("../../../apple/fonts/EditorLines.swift")),
-        optional(reader, concat!(
+        optional(reader_lines, concat!(
             include_str!("../../../apple/fonts/ReaderLayout.swift"),
             include_str!("../swift/ReaderMetrics.swift")
         ))
@@ -973,20 +972,12 @@ struct MacVideoSeek {{
 "#);
 
     swift_sources!(swift; selected.worlds => [&selected.world_selector]);
-    swift_sources!(swift; selected.surfaces && selected.surface_colours => [r#"
-extension SurfaceView {
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    // A scheme command can follow the last scene of a turn. Read after the scope walk.
-    DispatchQueue.main.async { [weak self] in self?.turned() }
-  }
-}
-"#]);
+    swift_sources!(swift; selected.surfaces && selected.surface_colours => [exact_apple_tool::build::MAC_SURFACE_TRAITS]);
     let surfaces = exact_apple_tool::build::surface_swift_hooks(
         "MacWorldView",
         selected.shaders,
         selected.surface_events,
-        selected.surface_colours,
+        (selected.surface_colours, selected.surface_platform),
         selected.scene_admission,
         "!retired && snapshot != nil",
         r#"
@@ -1278,8 +1269,6 @@ fn emit_box_shadow_links(selected: &SelectedPlan, swift: &mut String) {
 
 fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut String) {
     hooks! { swift, selected.has_menu_host() && selected.native_hints;
-        "appMenuAllowsBack(_ host: SessionView) -> Bool" =>
-            "(host.menuHostStorage as? MacMenuHost)?.allowsBack ?? true", "true";
         "dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool" =>
             "(host.menuHostStorage as? MacMenuHost)?.dispatchKeyEquivalent(event) ?? false", "false";
         "dispatchAppShortcutSpec(_ host: SessionView, _ spec: String) -> Bool" => [r#"{

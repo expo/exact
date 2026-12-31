@@ -264,7 +264,7 @@ fn raster_key<'a>(aliases: &'a HashMap<String, String>, source: &'a str) -> &'a 
 }
 
 /// The source that `row` shows until its own picture is ready, or an empty one.
-fn stand_in<'a>(scene: &'a exact_scene::Snapshot, row: &ImageNodeRow) -> &'a str {
+pub(super) fn stand_in<'a>(scene: &'a exact_scene::Snapshot, row: &ImageNodeRow) -> &'a str {
     let row = scene.row::<exact_scene::ImageStandIn>(row.node);
     row.map_or("", |(_, source)| source)
 }
@@ -482,7 +482,7 @@ impl Cache {
     }
 
     fn permits(&self, url: &str) -> bool {
-        #[cfg(feature = "providers")]
+        #[cfg(any(feature = "providers", feature = "query-files"))]
         if api::own_file(url) {
             let files = self.opening.inputs.folder.as_ref();
             return files.is_some_and(|files| files.root.is_some());
@@ -634,12 +634,14 @@ impl Cache {
                 let file = http.pictures()?.get(url)?;
                 Some((heif::EDGE, Box::new(move || Some(file)) as heif::Read))
             });
-            #[cfg(feature = "providers")]
+            #[cfg(any(feature = "providers", feature = "query-files"))]
             let held = held.or_else(|| {
-                let folder = self.opening.inputs.folder.as_ref()?.root.clone()?;
+                let files = self.opening.inputs.folder.as_ref()?;
+                let folder = files.root.clone()?;
+                let reads = files.reads.clone();
                 let source = api::own_file(url).then(|| url.to_owned())?;
                 let read = move || {
-                    let file = saved(&folder, &source);
+                    let file = saved(&folder, &source, reads.as_deref());
                     file.inspect_err(|e| eprintln!("Linux cannot show {source}: {e}"))
                         .map(Arc::new)
                         .ok()
@@ -669,16 +671,34 @@ impl Cache {
         self.current.insert(key.to_owned(), state);
     }
 
-    /// The file of the picture that `source` names, and its upright size.
+    /// The file of the picture that `source` names, for a `dark` page or a light one, and its upright size.
     #[cfg(feature = "uniform")]
-    pub fn file(&self, source: &str) -> Option<(&Arc<Vec<u8>>, (u32, u32))> {
-        let State::Ready(Asset::Pixels(p)) = self
+    pub fn file(&self, source: &str, dark: bool) -> Option<(super::uniform::File, [u32; 2])> {
+        use super::uniform::File;
+        let State::Ready(asset) = self
             .current
             .get(raster_key(&self.opening.aliases, source))?
         else {
             return None;
         };
-        Some((p.encoded.as_ref()?, p.natural))
+        Some(match asset {
+            Asset::Pixels(p) => (File::Still(p.encoded.clone()?), p.natural.into()),
+            #[cfg(feature = "canvas-trial")]
+            Asset::Canvas(_) => return None,
+            Asset::Illustration((width, height), graphic) => {
+                let size = [width, height].map(|side| side.round().max(1.) as u32);
+                (File::Drawing(graphic.clone(), dark), size)
+            }
+        })
+    }
+
+    /// The source of the last picture that this image showed.
+    #[cfg(feature = "uniform")]
+    pub fn last(&self, scene: &exact_scene::Snapshot, row: &ImageNodeRow) -> Option<&str> {
+        let generation = scene.item(row.node)?.node.generation;
+        self.displayed
+            .get(&(row.node, generation))
+            .map(String::as_str)
     }
 
     /// The state of the picture of `row` itself.
@@ -858,11 +878,11 @@ impl Cache {
     }
 }
 
-/// Read a picture that a module of the app saved in `folder`.
-#[cfg(feature = "providers")]
-fn saved(folder: &std::path::Path, source: &str) -> Result<Vec<u8>, String> {
+#[cfg(any(feature = "providers", feature = "query-files"))]
+fn saved(folder: &std::path::Path, source: &str, reads: Option<&str>) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    let file = exact_fs::open_data_file(folder, source).map_err(|e| e.to_string())?;
+    let file = exact_fs::open_granted_file(folder, reads.unwrap_or("fs.read app:/data"), source)
+        .map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     // The decoder refuses a file above its limit.
     file.take(api::STILL_BYTES as u64 + 1)

@@ -70,13 +70,19 @@ pub(super) fn needs_dialogs(plan: &Plan) -> bool {
             && (exact_core_plan::access_actions(plan) || exact_core_plan::access_details(plan))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct PartInput {
+    press: bool,
+    suppress_menu: bool,
+}
+
 /// The dialog facts a node contributes: whether it is a dialog's root, its id where an
 /// authored close command can name it, and its authored part columns.
 #[derive(Clone)]
 pub(super) struct DialogEntry {
     root: Option<DialogRoot>,
     id: Option<String>,
-    part: Option<(Properties, bool)>,
+    part: Option<(Properties, PartInput)>,
     #[cfg(exact_popover_anchor)]
     names: Option<anchors::Names>,
 }
@@ -84,17 +90,45 @@ pub(super) struct DialogEntry {
 /// The dialogs a projection holds, kept by node so a revision updates the rows it changes.
 #[derive(Clone, Default)]
 pub(super) struct Dialogs {
+    /// What an edit without a row of its own gives, until a revision settles the edit.
+    pub(super) waiting: Vec<(u32, DialogEntry)>,
     #[cfg(test)]
     pub refuse_rebuild: bool,
     roots: BTreeMap<u32, DialogRoot>,
     ids: BTreeMap<u32, String>,
     targets: NamedNodes,
-    parts: BTreeMap<u32, (Properties, bool)>,
+    parts: BTreeMap<u32, (Properties, PartInput)>,
+    /// The elements whose command, menu or description names an id, by that id.
+    named: NamedNodes,
     /// The elements that offer a list as their details, by the id of the list.
     #[cfg(exact_invokers)]
     offers: NamedNodes,
     #[cfg(exact_popover_anchor)]
     names: BTreeMap<u32, anchors::Names>,
+}
+
+/// The ids by which a row's properties name other elements.
+fn named_ids(props: &Properties) -> Vec<String> {
+    let mut ids = Vec::new();
+    let Some(columns) = props.carried() else {
+        return ids;
+    };
+    for &(id, _) in columns.rows() {
+        let list = [
+            PropId::AccessibilityActions as u16,
+            PropId::AccessibilityDetails as u16,
+        ]
+        .contains(&id);
+        let names =
+            dialog_prop(id) && ![PropId::Popover as u16, PropId::Command as u16].contains(&id);
+        if let (true, Some(Value::Str(value))) = (names, columns.get(id)) {
+            value.with_str(|value| match list {
+                true => ids.extend(value.split_ascii_whitespace().map(String::from)),
+                false => ids.push(value.into()),
+            });
+        }
+    }
+    ids
 }
 
 #[cfg(exact_invokers)]
@@ -118,8 +152,10 @@ struct DialogRoot {
     closes: u32,
     detents: String,
     grabber: u32,
-    #[cfg(exact_apple_backdrop)]
+    #[cfg(all(exact_apple_backdrop, not(exact_backdrop_colour)))]
     backdrop: Option<exact_core_plan::backdrops::Backdrop>,
+    #[cfg(exact_backdrop_colour)]
+    backdrop: Option<(exact_core_plan::backdrops::Backdrop, Option<String>)>,
     #[cfg(exact_popover_side)]
     side: u32,
     popover: bool,
@@ -311,7 +347,20 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                 #[cfg(exact_apple_backdrop)]
                 backdrop: match prop(PropId::Dataset) {
                     Some(Value::Str(data)) if kind == 1 => {
-                        data.with_str(|s| exact_core_plan::backdrops::backdrop(&self.plan, s))
+                        #[cfg(not(exact_backdrop_colour))]
+                        let value =
+                            data.with_str(|s| exact_core_plan::backdrops::backdrop(&self.plan, s));
+                        #[cfg(exact_backdrop_colour)]
+                        let host = if cfg!(exact_host_appkit) {
+                            "macos"
+                        } else {
+                            "ios"
+                        };
+                        #[cfg(exact_backdrop_colour)]
+                        let value = data.with_str(|s| {
+                            exact_core_plan::backdrops::named_backdrop(&self.plan, s, host)
+                        });
+                        value
                     }
                     _ => None,
                 },
@@ -334,7 +383,10 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
             entry.id = props
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
-            // Keep named targets above even when the row contributes no dialog properties.
+            // A refused destination disables only the menu. Keep commands and accessibility targets.
+            let suppress_menu = prop(PropId::ContextPopover).is_some()
+                && props.string(StringProperty::Href).is_none()
+                && super::publication::binds_href(&self.plan, site.declaration);
             let press = site.press;
             // A plain menuitem can have a press handler and no carried attributes.
             if columns.map_or_else(
@@ -353,7 +405,13 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                         })
                 },
             ) {
-                entry.part = Some((props.clone(), press));
+                entry.part = Some((
+                    props.clone(),
+                    PartInput {
+                        press,
+                        suppress_menu,
+                    },
+                ));
             }
         }
         Ok(entry)
@@ -361,6 +419,15 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
 }
 
 impl Dialogs {
+    /// Takes what waited for this revision, or forgets it if none settles the edits it is from.
+    pub fn settle(&mut self, is_settled: bool) {
+        for (node, entry) in core::mem::take(&mut self.waiting) {
+            if is_settled {
+                self.apply(node, entry);
+            }
+        }
+    }
+
     /// The node's held facts replaced by its entry.
     pub fn apply(&mut self, node: u32, entry: DialogEntry) {
         self.remove(node);
@@ -375,6 +442,9 @@ impl Dialogs {
             #[cfg(exact_invokers)]
             for id in offered_lists(&part.0) {
                 self.offers.entry(id).or_default().insert(node);
+            }
+            for id in named_ids(&part.0) {
+                self.named.entry(id).or_default().insert(node);
             }
             self.parts.insert(node, part);
         }
@@ -398,15 +468,22 @@ impl Dialogs {
         self.ids.len() != self.targets.len()
     }
 
+    /// Whether a command, a menu or a description of a published element names this id. No
+    /// other id matters to what an element opens, does or says.
+    pub fn names(&self, id: &str) -> bool {
+        self.named.contains_key(id)
+    }
+
     pub fn touches_dialog_binding(&self, node: u32, update: Option<&TextNode>) -> bool {
-        // When several nodes share an id, a reorder can change the first match.
+        let held = self.ids.get(&node);
+        let unnamed = !held.is_some_and(|id| self.names(id));
         let same_target = match update.and_then(|row| row.properties.string(StringProperty::Id)) {
-            Some(id) => id.with_str(|name| {
-                self.targets
-                    .get(name)
-                    .is_some_and(|nodes| nodes.len() == 1 && nodes.contains(&node))
+            // When several nodes share an id, a reorder can change the first match.
+            Some(id) => id.with_str(|id| {
+                unnamed && !self.names(id)
+                    || held.is_some_and(|held| held == id && self.targets[id].len() == 1)
             }),
-            None => !self.ids.contains_key(&node),
+            None => unnamed,
         };
         !same_target
             || self.roots.contains_key(&node)
@@ -432,9 +509,12 @@ impl Dialogs {
 
     pub fn remove(&mut self, node: u32) {
         self.roots.remove(&node);
-        let _part = self.parts.remove(&node);
+        let part = self.parts.remove(&node);
+        for id in part.iter().flat_map(|(props, _)| named_ids(props)) {
+            remove_named_node(&mut self.named, Some(id), node);
+        }
         #[cfg(exact_invokers)]
-        for id in _part.iter().flat_map(|(props, _)| offered_lists(props)) {
+        for id in part.iter().flat_map(|(props, _)| offered_lists(props)) {
             remove_named_node(&mut self.offers, Some(id), node);
         }
         #[cfg(exact_popover_anchor)]
@@ -471,7 +551,7 @@ impl Dialogs {
     }
 
     /// A dialog's title and actions can depend on any other descendant.
-    /// A changed id can retarget a command or menu outside the delta.
+    /// A changed id can retarget a command or menu outside the delta that names it.
     pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
         if self.turns(scene, node) {
             return false;
@@ -486,20 +566,20 @@ impl Dialogs {
         if self.names.get(&node) != next.and_then(|e| e.names.as_ref()) {
             return false;
         }
-        if UIKIT_BAR_MENUS
-            && next
-                .and_then(|e| e.part.as_ref())
-                .and_then(|(p, _)| menus::context_id(p))
-                .is_some_and(|id| {
-                    self.parts
-                        .get(&node)
-                        .and_then(|(p, _)| menus::context_id(p))
-                        != Some(id)
-                })
-        {
-            return false;
+        let context = |part: Option<&(Properties, PartInput)>| {
+            menus::context_id(&part.filter(|(_, input)| !input.suppress_menu)?.0)
+        };
+        if let Some(id) = context(next.and_then(|e| e.part.as_ref())) {
+            // An id that nothing named before can come or go in the same change.
+            if !id.with_str(|id| self.names(id))
+                || (UIKIT_BAR_MENUS || self.ids.len() != self.targets.len())
+                    && context(self.parts.get(&node)) != Some(id)
+            {
+                return false;
+            }
         }
-        if self.ids.get(&node) != next.and_then(|e| e.id.as_ref())
+        let (held, id) = (self.ids.get(&node), next.and_then(|e| e.id.as_ref()));
+        if held != id && held.into_iter().chain(id).any(|id| self.names(id))
             || next.is_some_and(|e| e.root.is_some())
             || self.in_dialog(scene, node)
                 && (next.is_none() || !self.suppression_checkbox(scene, node))
@@ -536,14 +616,17 @@ impl Dialogs {
         node: u32,
         entry: &DialogEntry,
     ) -> Option<ContextMenu> {
-        if UIKIT_BAR_MENUS {
-            let props = &entry.part.as_ref()?.0;
+        let (props, input) = entry.part.as_ref()?;
+        if input.suppress_menu {
+            return None;
+        }
+        if UIKIT_BAR_MENUS || self.ids.len() != self.targets.len() {
             menus::context_id(props)?;
             let mut menu = scene.row::<ContextMenu>(node)?.0;
             menu.menu_order = menus::menu_order(props);
             return Some(menu);
         }
-        self.context_menu(node, &entry.part.as_ref()?.0)
+        self.context_menu(node, props)
     }
 
     /// The dialog, part, context-menu, and command invocation rows, replacing those the tables held.
@@ -577,25 +660,23 @@ impl Dialogs {
                 .filter(|item| item.node.node == node)
                 .ok_or_else(|| format!("dialog node {node} has no matching published row"))
         };
-        let menus = if HOST_POPOVERS {
-            menus::Menus::default()
-        } else {
-            self.menus(reader, &tables.sides, item_at)?
-        };
-        #[cfg(exact_invokers)]
+        #[cfg(any(exact_invokers, exact_list_selection))]
         use exact_core_plan::native_tables::invocation_scope;
         #[cfg(exact_invokers)]
         let scope = |node| {
             let slot = numbers.id(node);
             slot.map_or_else(Vec::new, |slot| invocation_scope(_core, slot))
         };
-        #[cfg(exact_invokers)]
+        #[cfg(any(exact_invokers, exact_list_selection))]
         let find = {
-            let scopes = std::cell::RefCell::new(BTreeMap::new());
-            move |node, id: &str| {
+            let scopes = core::cell::RefCell::new(BTreeMap::new());
+            move |node, id: &str, local: bool| {
                 let slot = numbers.id(node)?;
                 let (name, nodes) = self.targets.get_key_value(id)?;
                 if nodes.len() == 1 {
+                    if local {
+                        return None;
+                    }
                     let target = *nodes.first()?;
                     return numbers.id(target).map(|_| target);
                 }
@@ -616,13 +697,36 @@ impl Dialogs {
                     matches
                 });
                 let path = invocation_scope(_core, slot);
-                let (_, target) = (0..=path.len()).rev().find_map(|i| named.get(&path[..i]))?;
+                let (_, target) = if local {
+                    if path.is_empty() {
+                        return None;
+                    }
+                    named.get(&path)?
+                } else {
+                    (0..=path.len()).rev().find_map(|i| named.get(&path[..i]))?
+                };
                 Some(*target)
             }
         };
+        // A loop mounts the same declaration more than once. Match its menu
+        // in the list's keyed frame before consulting page-wide names.
+        let list_menu = |_sides: &Sides, _node: u32, _name: &Text| -> Option<u32> {
+            #[cfg(any(exact_invokers, exact_list_selection))]
+            if _sides.roles.get(&u64::from(_node))?.0.role == exact_scene::Role::List as u32 {
+                return _name.with_str(|id| find(_node, id, true));
+            }
+            None
+        };
+        let menus = if HOST_POPOVERS {
+            menus::Menus::default()
+        } else {
+            self.menus(reader, &tables.sides, item_at, |node, name| {
+                list_menu(&tables.sides, node, name)
+            })?
+        };
         #[cfg(exact_invokers)]
         let resolve = |node, name: &Text, popover: bool| {
-            let target = name.with_str(|id| find(node, id))?;
+            let target = name.with_str(|id| find(node, id, false))?;
             let root = self.roots.get(&target)?;
             let valid = (popover && root.popover) || (!popover && root.accepts_modal);
             valid.then_some(target)
@@ -656,7 +760,7 @@ impl Dialogs {
             }
             (HOST_POPOVERS || menus.panels.contains(&target)).then_some((target, action))
         };
-        for (&node, (props, _)) in &self.parts {
+        for (&node, (props, input)) in &self.parts {
             #[cfg(exact_invokers)]
             if let Some(columns) = props.carried() {
                 // A row whose own element is not mounted offers no other row's.
@@ -667,7 +771,7 @@ impl Dialogs {
                     let row = scope(node);
                     ids.with_str(|ids| {
                         ids.split_ascii_whitespace()
-                            .filter_map(|id| find(node, id))
+                            .filter_map(|id| find(node, id, false))
                             .filter(|&target| row.starts_with(&scope(target)))
                             .filter_map(read)
                             .collect::<Vec<_>>()
@@ -688,10 +792,19 @@ impl Dialogs {
                     insert(&mut tables.sides, AccessDetails::new(node), items);
                 }
             }
-            let context = if UIKIT_BAR_MENUS {
+            let context = if input.suppress_menu {
+                None
+            } else if UIKIT_BAR_MENUS {
                 menus.resolve(reader, node, props)?
             } else {
-                self.context_menu(node, props)
+                self.context_menu(node, props).map(|mut menu| {
+                    if let Some(target) =
+                        menus::context_id(props).and_then(|id| list_menu(&tables.sides, node, &id))
+                    {
+                        menu.target = target;
+                    }
+                    menu
+                })
             };
             if let Some(menu) = context {
                 side(&mut tables.sides, menu);
@@ -804,8 +917,8 @@ impl Dialogs {
                         && (hides || menu)
                     // A styled button is drawn as a box and is still the alert's action.
                     || matches!(root.kind, 0 | 2)
-                        && authored.is_some_and(|(props, pressed)| {
-                            *pressed || root.popover && popover_target_cmd(props, child).is_some()
+                        && authored.is_some_and(|(props, input)| {
+                            input.press || root.popover && popover_target_cmd(props, child).is_some()
                                 || close_id(props).is_some()
                         })
                 {
@@ -821,7 +934,7 @@ impl Dialogs {
                     } else if destructive {
                         2
                     } else {
-                        u32::from(closes && !authored.is_some_and(|(_, pressed)| *pressed))
+                        u32::from(closes && !authored.is_some_and(|(_, input)| input.press))
                     };
                     let preferred = authored.is_some_and(|(props, _)| {
                         root.kind == 0 && is_return_default(props)
@@ -894,7 +1007,17 @@ impl Dialogs {
                 ..dialog
             };
             #[cfg(exact_apple_backdrop)]
-            let dialog = if let Some(backdrop) = root.backdrop {
+            let dialog = if let Some(backdrop) = &root.backdrop {
+                #[cfg(exact_backdrop_colour)]
+                let (backdrop, name) = backdrop;
+                #[cfg(exact_backdrop_colour)]
+                if let Some(name) = name {
+                    insert(
+                        &mut tables.sides,
+                        exact_scene::BackdropColour::new(node),
+                        name.clone(),
+                    );
+                }
                 let [backdrop_light, backdrop_dark] = backdrop.color.unwrap_or_default();
                 Dialog {
                     backdrop_flags: u32::from(backdrop.color.is_some())

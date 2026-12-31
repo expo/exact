@@ -1,0 +1,10 @@
+--- a/cli/src/ops/release/push.rs
++++ b/cli/src/ops/release/push.rs
+@@ -200,7 +200,6 @@ fn plan_needs(
+         if origin
+             && plan.root_settings_required()
+             && stores(&prior) == Some(false)
+-            && stores(&newest) != Some(true)
+         {
+             return Err("The installed iOS app has no settings store; ship a new build before adding a persisted state.".into());
+         }

@@ -31,6 +31,7 @@ let macosCanHideButtons = true
 let macosHasHiddenTitle = false
 let macosHasWindowBackground = false
 let macosUsesOrigin = false
+let macosIsUniform = false
 let macosHasMultiWindow = false
 let macOpensStore = false
 let readsWindowContent = false
@@ -127,6 +128,7 @@ struct MacInlineHits {
 struct MacBorderLayers {
   func layout(_ view: NSView) {}
 }
+func macShadowBackground(_ view: NSView) -> CALayer? { nil }
 struct MacBackground {
   func reset() {}
   func painted(_ layer: CALayer?) {}

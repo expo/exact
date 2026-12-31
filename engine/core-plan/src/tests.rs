@@ -286,6 +286,22 @@ const APPKIT_WHEEL_KEYS: &str =
     "prop.navigationHistory handlers.event.wheel handlers.event.historyswipe";
 
 #[test]
+fn writing_tools_follow_the_selected_reader_and_repairs_stay_in_tools() {
+    assert_eq!(
+        catalog::PROPS
+            .iter()
+            .any(|&(_, name)| name == "writingTools"),
+        crate::support::WRITING_SUGGESTIONS
+    );
+    for key in ["prop.writingTools", "prop.writingSuggestions"] {
+        assert_eq!(
+            crate::lists::repair_for(key).is_some(),
+            !cfg!(exact_core_product)
+        );
+    }
+}
+
+#[test]
 fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     use exact_core::style_ir::StylePropId;
     let format: serde_json::Value =
@@ -624,6 +640,7 @@ component App:
     positive.insert("table.time_zones".into());
     positive.insert("table.scalar_counts".into());
     positive.insert("table.send_keys".into());
+    positive.insert("table.skipped_lists".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -749,8 +766,14 @@ component App:
         }
         if host != AdmissionHost::UIKit {
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
+                if host == AdmissionHost::AppKit && key == "style.scroll_behavior" {
+                    assert_eq!(lookup(key), Some(Lower::Metadata));
+                    continue;
+                }
                 // The Android canvas blurs images and shades the text of a label.
-                if host == AdmissionHost::AndroidCanvas && key != "style.scroll_behavior" {
+                if host == AdmissionHost::AndroidCanvas && key != "style.scroll_behavior"
+                    || host == AdmissionHost::AppKit && key == "style.text_shadow"
+                {
                     assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
                     continue;
                 }
@@ -781,7 +804,7 @@ component App:
             }
         }
         let stop = "style.scroll_snap_stop";
-        if apple || host == AdmissionHost::AndroidCanvas {
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
             assert_eq!(
                 lookup(stop),
                 Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))
@@ -790,25 +813,20 @@ component App:
             assert!(expected.remove(stop));
             assert_eq!(lookup(stop), None);
         }
-        if !matches!(
-            host,
-            AdmissionHost::AppKit
-                | AdmissionHost::UIKit
-                | AdmissionHost::Gtk
-                | AdmissionHost::AndroidCanvas
-        ) {
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
+            assert!(expected.insert("prop.decorations".into()));
+        } else {
             assert!(expected.remove("style.caret_color"));
         }
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.screencapture".into()));
         }
-        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
-            assert!(expected.insert("prop.decorations".into()));
-        }
-        if matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit) {
+        let mobile = matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit);
+        if mobile {
             assert!(expected.insert("prop.screenbrightness".into()));
         }
-        if apple || host == AdmissionHost::AndroidCanvas {
+        let apple_canvas = apple || host == AdmissionHost::AndroidCanvas;
+        if apple_canvas {
             assert!(expected.insert("prop.textAxis".into()));
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
@@ -817,12 +835,12 @@ component App:
         let offset = matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Portable);
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
-        assert_eq!(lookup("style.max_text_size").is_some(), apple);
-        assert!(apple || expected.remove("style.max_text_size"));
         let start = "style.animation_start_time";
-        assert_eq!(lookup(start).is_some(), host == AdmissionHost::UIKit);
-        assert!(host == AdmissionHost::UIKit || expected.remove(start));
+        let starts = apple_canvas || host == AdmissionHost::Gtk;
+        assert_eq!(lookup(start).is_some(), starts);
+        assert!(starts || expected.remove(start));
         for key in [
+            "style.max_text_size",
             "style.content_transition",
             "style.font_variant_caps",
             "style.symbol_variant",
@@ -843,6 +861,7 @@ component App:
             assert!(expected.insert("prop.keyboardAccessory".into()));
         }
         if apple && crate::support::WRITING_SUGGESTIONS {
+            assert!(expected.insert("prop.writingTools".into()));
             assert!(expected.insert("prop.writingSuggestions".into()));
         }
         for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"]
@@ -881,8 +900,13 @@ component App:
             } else {
                 assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
             }
-            assert!(expected.remove("style.overscroll_behavior_y"));
-            assert!(lookup("style.overscroll_behavior_y").is_none());
+            let contains = "style.overscroll_behavior_y";
+            if host == AdmissionHost::Gtk {
+                assert!(lookup(contains).is_some());
+            } else {
+                assert!(expected.remove(contains));
+                assert!(lookup(contains).is_none());
+            }
         } else {
             if cfg!(any(not(exact_core_product), exact_native)) {
                 expected.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));

@@ -6,7 +6,9 @@ use super::registry::probe_builtin;
 use super::widths::WidthMemos;
 use super::*;
 use crate::incremental::{within, Reads};
-use crate::natural::{keep_that_none_changes, keeps_content_width, may_change_at_content_height};
+use crate::natural::{
+    keep_that_none_changes, keeps_content_width, may_change_at_content_height, Asked,
+};
 use core::cell::Cell;
 use core::num::NonZeroU64;
 
@@ -122,6 +124,14 @@ pub struct ColdObs {
 }
 
 impl ColdObs {
+    /// Whether the layout is all that the parent read, and the record holds it.
+    /// Relies on what the fast paths take: only boxes of the tree, so no anonymous text, and none whose
+    /// style alone makes its record ineligible.
+    pub(crate) fn reads_only_layout(&self) -> bool {
+        !self.ineligible
+            && self.content_height == ContentHeight::Unread
+            && self.intrinsic_sizes.is_none()
+    }
     /// Whether the record lacks something only because a resize left that to the run of an edit.
     pub(crate) fn left_to_edit(&self) -> bool {
         self.ineligible && self.allows && self.parent_solver == Solver::Flex
@@ -284,6 +294,7 @@ pub struct ColdContext<'a> {
     /// expects one once a resize has handed a box over. A first layout notes here that
     /// [`Self::look_for_changes`] has found one.
     may_change: Cell<Option<bool>>,
+    asked: Asked,
     /// The box being solved has no given width, so no child of it is answered generally.
     pub general_held: bool,
     /// Answers so far that this run's cold solvers did not work out themselves.
@@ -534,7 +545,7 @@ impl<'a> ColdContext<'a> {
     pub fn look_for_changes(&self, tree: &dyn LayoutTree, node: NodeKey) {
         if self.answers_generally()
             && self.may_change.get() != Some(true)
-            && !keep_that_none_changes(tree, &self.state.arena, node)
+            && !keep_that_none_changes(tree, &self.state.arena, &self.asked, node)
         {
             self.may_change.set(Some(true));
         }
@@ -557,6 +568,10 @@ impl<'a> ColdContext<'a> {
                 || !may_change_at_content_height(tree, &self.state.arena, self.root),
             "{node:?} may hold a layout of the general solver"
         );
+        if may && !self.resizes() && self.state.deferred.settling.is_none() {
+            // An edit asks of a few boxes, often new ones: the root can hold far more than they do.
+            return may_change_at_content_height(tree, &self.state.arena, node);
+        }
         may && self.finds_a_change(tree, node)
     }
 
@@ -662,12 +677,17 @@ impl<'a> ColdContext<'a> {
     }
 
     /// Notes the layout that measured a child, which `run` of this pass made, before the child is
-    /// laid out again.
+    /// laid out again. A box with none below it asked nothing, so one found again is not noted: it
+    /// would send [`Asking::shared_runs`] through all records for its run.
     #[inline]
-    pub fn note_measured(&mut self, id: FragmentId, run: u64) {
+    pub fn note_measured(&mut self, tree: &dyn LayoutTree, id: FragmentId, run: u64) {
         if self.recording && self.state.notes_measures() {
             let at_once = self.state.txn.recorded_at_once(id);
-            let node = at_once.map(|_| self.state.arena.with(id, |f| f.node));
+            let of = || self.state.arena.with(id, |f| f.node);
+            if run == 0 && at_once.is_none() && tree.children(of()).is_empty() {
+                return;
+            }
+            let node = at_once.map(|_| of());
             let by = (id, at_once.unwrap_or(run), node);
             self.work.cold_obs.measured.push(by);
         }
@@ -1240,7 +1260,9 @@ impl<T: LayoutTree> Asking<'_, T> {
         // A page that breaks its own lines has such a box for each text, and handing those over costs
         // less than the frames around them.
         let edits_lines = record_tx_cold && self.registry.beside_fast_paths;
-        let hands_over = whole || unbounded && (resizes || edits_lines) && !measured;
+        // So it does in the pass that settles a root, where any box can be the declined one.
+        let settling = record_tx_cold && self.state.deferred.settling.is_some();
+        let hands_over = whole || unbounded && (resizes || edits_lines || settling) && !measured;
         let settles = self.state.deferred.settling == Some(q.node);
         let prev_for_node = if record_tx_cold {
             self.state
@@ -1362,6 +1384,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             any_known,
             root: q.node,
             may_change: Cell::new(may_change),
+            asked: Asked::default(),
             general_held: false,
             answers_taken: 0,
             enough: LayoutUnit::MIN,

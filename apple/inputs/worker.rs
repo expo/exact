@@ -74,6 +74,8 @@ struct PublishedMeta {
     error: Option<String>,
     closed: bool,
     wake: Option<Arc<WakeBox>>,
+    #[cfg(all(exact_host_appkit, any(test, feature = "uniform")))]
+    ahead: Option<Arc<ahead::Ahead>>,
     ready_cond: bool,
     publish_seq: u64,
 }
@@ -1304,7 +1306,7 @@ impl WorkerSession {
             _ => false,
         };
         #[cfg(exact_mac_reader)]
-        let reader = mac::reader_target(&input);
+        let (reader, page) = mac::reader_target(&input);
         let event = Event::Shown {
             revision: target.revision,
             generation: target.generation,
@@ -1349,7 +1351,7 @@ impl WorkerSession {
             Err(Verdict::QueueFull | Verdict::Dropped) if measured => false,
             // Only a live reader retains these events for retry.
             #[cfg(exact_mac_reader)]
-            Err(Verdict::QueueFull) if reader.is_some_and(|t| meta.appkit.has_reader(t)) => false,
+            Err(Verdict::QueueFull) if reader.is_some_and(|t| meta.appkit.has_reader(t)) => page,
             Err(v) => {
                 self.error = format!("worker input {v:?}");
                 false
@@ -1454,6 +1456,9 @@ pub unsafe extern "C" fn exact_worker_free(raw: *mut c_void) {
 mod boot;
 #[cfg(target_os = "macos")]
 pub use boot::exact_worker_scroll_active;
+#[cfg(all(exact_host_appkit, any(test, feature = "uniform")))]
+#[path = "worker_ahead.rs"]
+mod ahead;
 #[path = "worker_commands.rs"]
 mod commands;
 #[cfg(any(test, feature = "worker-haptics"))]

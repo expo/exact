@@ -134,29 +134,76 @@ fn refuse(message: String) -> Outcome {
         ))])
 }
 
+pub(super) const PLAN_NEEDS: exact_delivery::prepare::PlanNeeds =
+    exact_delivery::prepare::PlanNeeds {
+        installed: plan_needs,
+        persisted: persisted_pair,
+    };
+
 /// A plan that this toolchain cannot read stays pending, as the receipt says.
-pub(super) fn plan_needs(
+fn read_plan(bytes: &[u8]) -> Result<Option<exact_plan::Plan>, String> {
+    use exact_plan::collection::{Admission, CollectionPlan};
+    let origin = || {
+        CollectionPlan::decode_with_paging(bytes, Admission::Open, |bytes, admission| {
+            CollectionPlan::decode_with_account(bytes, admission, CollectionPlan::decode_extended)
+        })
+    };
+    Ok(exact_macos::build::comparison_plan(bytes)?.or_else(|| Some(origin().ok()?.into_plan())))
+}
+
+pub(super) fn persisted_pair(
+    prior: &[u8],
+    plan: &[u8],
+    newest: Option<&[u8]>,
+) -> Result<bool, String> {
+    match (read_plan(prior)?, read_plan(plan)?) {
+        (Some(prior), Some(plan)) => {
+            let newest = newest.map(read_plan).transpose()?.flatten();
+            exact_plan_observe::check_persisted_change(&prior, &plan, newest.as_ref())?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn plan_needs(
     manifest: &exact_delivery::BundleManifest,
     prior: &[u8],
     plan: &[u8],
     ibc: Option<&[u8]>,
+    newest: Option<&[u8]>,
 ) -> Result<(), String> {
-    use exact_plan::collection::{Admission, CollectionPlan};
+    if manifest.target == "macos-arm64" {
+        if let (Some(prior), Some(plan)) = (read_plan(prior)?, read_plan(plan)?) {
+            if prior.declared_defaults().is_empty() && !plan.declared_defaults().is_empty() {
+                return Err("The first field default needs a new Mac build. Ship a new build before this update.".into());
+            }
+        }
+        return Ok(());
+    }
+    if manifest.target != "ios-arm64" {
+        return Ok(());
+    }
     if let Some(bytes) = ibc {
         exact_apple_tool::build::delivery::check_ios_bytecode(manifest, bytes)?;
     }
-    let read = |bytes: &[u8]| {
-        let origin = || {
-            CollectionPlan::decode_with_paging(bytes, Admission::Open, |bytes, admission| {
-                let read = CollectionPlan::decode_extended;
-                CollectionPlan::decode_with_account(bytes, admission, read)
-            })
+    let origin = manifest
+        .assets
+        .get("origin.plan")
+        .is_some_and(|blob| blob.sha256 == exact_trust::sha256_bytes(plan));
+    let prior = read_plan(prior)?;
+    let newest = newest.map(read_plan).transpose()?.flatten();
+    read_plan(plan)?.map_or(Ok(()), |plan| {
+        let stores = |plan: &Option<exact_plan::Plan>| {
+            plan.as_ref().map(exact_plan::Plan::root_settings_required)
         };
-        let plan = exact_plan::Plan::decode(bytes).ok();
-        plan.or_else(|| Some(origin().ok()?.into_plan()))
-    };
-    let prior = read(prior);
-    read(plan).map_or(Ok(()), |plan| {
+        if origin
+            && plan.root_settings_required()
+            && stores(&prior) == Some(false)
+            && stores(&newest) != Some(true)
+        {
+            return Err("The installed iOS app has no settings store; ship a new build before adding a persisted state.".into());
+        }
         exact_apple_tool::build::delivery::check_ios_update(prior.as_ref(), &plan, manifest)
     })
 }
@@ -207,7 +254,7 @@ fn compare(request: &Request, ios: Option<&dyn exact_delivery::prepare::PlanChec
         &candidate,
         stage,
         ios,
-        plan_needs,
+        PLAN_NEEDS,
         |app, old, new| {
             exact_linux_api::delivery::package::compare(app, old, new)?;
             plan_decoding = "passed";
@@ -215,9 +262,14 @@ fn compare(request: &Request, ios: Option<&dyn exact_delivery::prepare::PlanChec
         },
     ) {
         Ok(receipt) => {
+            let saved = if receipt.saved_states {
+                "checked"
+            } else {
+                "not checked"
+            };
             let text = format!(
                 "{state} {} against recovery {} with supplied bootstrap {} (provenance unverified). \
-                 Plan decoding {plan_decoding}. Comparison {}",
+                 Plan decoding {plan_decoding}. Saved states {saved}. Comparison {}",
                 receipt.target, receipt.recovery.sequence, receipt.bootstrap_sha256, receipt.comparison
             );
             Outcome {
@@ -225,7 +277,8 @@ fn compare(request: &Request, ios: Option<&dyn exact_delivery::prepare::PlanChec
                     "state":state,"target":receipt.target,"bootstrap_sha256":receipt.bootstrap_sha256,
                     "bootstrap_provenance":"unverified","recovery":receipt.recovery,"release":receipt.release,
                     "manifest_sha256":receipt.manifest_sha256,"manifest_bytes":receipt.manifest_bytes,
-                    "comparison":receipt.comparison,"plan_decoding":plan_decoding
+                    "comparison":receipt.comparison,"plan_decoding":plan_decoding,
+                    "saved_states":if receipt.saved_states {"checked"} else {"not checked"}
                 }),
                 text,
                 artifacts: receipt
@@ -241,5 +294,37 @@ fn compare(request: &Request, ios: Option<&dyn exact_delivery::prepare::PlanChec
             }
         }
         Err(e) => refuse(format!("Update comparison refused: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+
+    #[test]
+    fn a_state_that_is_already_out_does_not_hold_a_fix_of_an_app_without_a_store() {
+        let plan = |persist| {
+            let mut b = PlanBuilder::new(1, 1);
+            let number = b.primitive(TypeKind::Number);
+            let init = b.constant(&Value::Number(0.0));
+            let slot = b.slot("count", number, init);
+            b.set_slot_persist(slot, persist);
+            b.finish().unwrap().encode()
+        };
+        let (without, with) = (plan(false), plan(true));
+        let manifest: exact_delivery::BundleManifest = serde_json::from_value(serde_json::json!({
+            "target": "ios-arm64", "runtime_abi": 1, "plan_format": exact_plan::FORMAT_VERSION,
+            "grants": [], "linked_capabilities": [],
+            "schema": {"min_read": 0, "max_read": 0, "writes": 0},
+            "assets": {"origin.plan": exact_delivery::Blob {
+                sha256: exact_trust::sha256_bytes(&with), bytes: with.len() as u64,
+            }},
+        }))
+        .unwrap();
+        let check = |newest| super::plan_needs(&manifest, &without, &with, None, newest);
+        for newest in [None, Some(without.as_slice())] {
+            assert!(check(newest).unwrap_err().contains("settings store"));
+        }
+        check(Some(&with)).unwrap();
     }
 }

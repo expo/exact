@@ -369,15 +369,65 @@ extension MultilineLineHeightMain {
       }
       emoji.frame = area.frame
       emoji.text = "H\n🧩H\nH"
+      emoji.frame.size.height = line + 16
+      emoji.textContainerInset = UIEdgeInsets(top: 6, left: 0, bottom: 10, right: 0)
+      emoji.layoutIfNeeded()
+      host.snapshot!.hints.content_sizing = 0
+      style(font)
+      check(emoji.sizeThatFits(offer).height == 3 * line + 16, "fixed text area ignored padding")
+      host.snapshot!.omitHints = true
+      emoji.frame = area.frame
+      emoji.textContainerInset = .zero
+      emoji.layoutIfNeeded()
+      style(font)
+      let content = emoji.textLayoutManager!.textContentManager as! NSTextContentStorage
+      check(content.delegate != nil, "fixed text area missing hints")
+      emoji.frame.size.height = 0
+      style(font)
+      emoji.frame = area.frame
+      check(emoji.sizeThatFits(offer).height == whole.height, "fixed text area mounted at zero")
+      emoji.frame.size.height = line + 16
+      emoji.layoutIfNeeded()
+      emoji.contentInset = UIEdgeInsets(top: 6, left: 0, bottom: 10, right: 0)
+      emoji.layoutIfNeeded()
+      let layout = emoji.textLayoutManager!
+      layout.ensureLayout(for: layout.documentRange)
+      check(
+        ceil(layout.usageBoundsForTextContainer.height) == 3 * line,
+        "fixed text area ignored scroll insets")
+      emoji.contentInset = .zero
+      emoji.frame = area.frame
+      emoji.layoutIfNeeded()
+      let fixedFrame = emoji.frame
+      emoji.selectedRange = NSRange(location: 2, length: 2)
+      emoji.insertText("H")
+      check(emoji.sizeThatFits(offer).height == 3 * line, "fixed text area kept a removed emoji")
+      emoji.insertText("🧩")
+      check(
+        emoji.sizeThatFits(offer).height == whole.height && emoji.frame == fixedFrame,
+        "fixed text area missed a typed emoji or changed its frame")
+      for height in [line, fixedFrame.height] {
+        emoji.frame.size.height = height
+        emoji.layoutIfNeeded()
+        let expected = height == line ? 3 * line : whole.height
+        check(emoji.sizeThatFits(offer).height == expected, "fixed text area ignored a resize")
+      }
+      host.snapshot!.omitHints = false
+      host.snapshot!.style.line_height_set = 1
+      for height in [Float(line), -Float(bitPattern: 4 * 64)] {
+        host.snapshot!.style.line_height = height
+        style(font)
+        check(content.delegate == nil, "fixed text area overrode authored height")
+      }
+      host.snapshot!.hints.content_sizing = 1
       host.snapshot!.style.line_height_set = 1
       host.snapshot!.style.line_height = Float(line)
       style(font)
       check(emoji.sizeThatFits(offer).height == 3 * line, "text area lost its authored height")
-      let content = emoji.textLayoutManager!.textContentManager as! NSTextContentStorage
       host.snapshot!.style.line_height = -Float(bitPattern: 4 * 64)
       emoji.text = "Hส"
       style(.systemFont(ofSize: CGFloat(size)))
-      check(content.delegate == nil, "system font with a gap uses a fallback delegate")
+      check(content.delegate != nil, "system font with extra line spacing lost its marks")
       host.snapshot!.style.line_height_set = 0
       host.snapshot!.hints.markdown = 1
       emoji.text = "# Café"
@@ -486,5 +536,166 @@ extension MultilineLineHeightMain {
       }
     }
     return 0
+  }
+}
+
+extension MultilineLineHeightMain {
+  static func editorFitting() {
+    let host = SessionView()
+    let offer = CGSize(width: 240, height: CGFloat.greatestFiniteMagnitude)
+    let area = GrowingTextArea(frame: CGRect(x: 0, y: 0, width: 240, height: 120))
+    area.textInputHost = host
+    area.textContainerInset = .zero
+    area.textContainer.lineFragmentPadding = 0
+    var p = ExactSceneMeasureParagraph()
+    (p.field, p.whitespace) = (2, SceneKernelWhiteSpace.prewrap.rawValue)
+    for family: UInt32 in [8, 0] {
+      let font = gapFont(family, 16)
+      for value in ["café ", "ปู่ฎุ๋ "] {
+        let run = GapRun(text: value, family: family, size: 16)
+        let words = NSAttributedString(string: value, attributes: [.font: font])
+        var breaks: CFStringTokenizer?
+        let minimum = fittingWidth(-0.0, words, p.wrap, &breaks)
+        let advance = CTLineGetTypographicBounds(
+          CTLineCreateWithAttributedString(words), nil, nil, nil)
+        for worker in [false, true] {
+          let narrow = gapMeasure([run], p, worker: worker, width: -0.0)
+          let wide = gapMeasure([run], p, worker: worker, width: .infinity)
+          check(
+            narrow.width == minimum && wide.width == layoutAdvance(advance),
+            "editor width \(value) worker \(worker) minimum \(narrow.width) natural \(wide.width)")
+        }
+      }
+
+      host.snapshot!.hints.content_sizing = 1
+      host.snapshot!.style.line_height_set = 1
+      host.snapshot!.style.line_height = 32
+      area.textInputApplyStyle(font: font, adjustsFont: false, color: .black, alignment: nil)
+      area.textInputResetRecycled()
+      host.snapshot!.style.line_height_set = 0
+      // An app write after styling reapplies the editor attributes when letter spacing is set.
+      for (value, size): (String, CGFloat) in [
+        ("café", 16), ("One\nปู่ฎุ๋  بَّْٰٓ\nthree", 16), ("One\nปู่ฎุ๋\nthree", 16), ("ปู่ฎุ๋\n\nthree", 16),
+        ("ปู่ฎุ๋\n", 16), ("🧩", 16),
+        // The first paragraph reaches past Arial's rounded descent.
+        ("gj|\ncafé", 11),
+      ] {
+        let font = gapFont(family, size)
+        host.snapshot!.style.spacing = value == "🧩" ? 2 : 0
+        area.textInputApplyStyle(font: font, adjustsFont: false, color: .black, alignment: nil)
+        area.text = value
+        area.layoutIfNeeded()
+        let fitted = Float(area.sizeThatFits(offer).height)
+        // Layout reserves a caret line after a final newline.
+        let text = value.hasSuffix("\n") ? value + "\u{200b}" : value
+        let run = GapRun(text: text, family: family, size: Float(size))
+        for worker in [false, true] {
+          let m = gapMeasure([run], p, worker: worker, width: Float(offer.width))
+          check(
+            m.height.isFinite && m.height == fitted,
+            "editor fit \(value.debugDescription) worker \(worker) measured \(m.height) fitted \(fitted)"
+          )
+        }
+      }
+    }
+  }
+
+  static func editorMarks() {
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    window.rootViewController = UIViewController()
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+    let host = SessionView()
+    let format = UIGraphicsImageRendererFormat()
+    (format.scale, format.preferredRange) = (UIScreen.main.scale, .standard)
+    func pixels(_ view: UIView) -> [Int] {
+      view.layoutIfNeeded()
+      let image = UIGraphicsImageRenderer(size: view.bounds.size, format: format).image {
+        view.layer.render(in: $0.cgContext)
+      }.cgImage!
+      let bytes = CFDataGetBytePtr(image.dataProvider!.data!)!
+      var points = [Int]()
+      for y in 0..<image.height {
+        let row = bytes + y * image.bytesPerRow
+        for x in 0..<image.width where row[x * 4 + 3] >= 128 {
+          points.append(y * image.width + x)
+        }
+      }
+      // Compare every covered pixel independently of the line's position in the view.
+      guard let first = points.first else { return [] }
+      return points.map { $0 - first }
+    }
+    var p = ExactSceneMeasureParagraph()
+    (p.field, p.whitespace) = (2, SceneKernelWhiteSpace.prewrap.rawValue)
+    for family: UInt32 in [0, 8] {
+      for size: CGFloat in [12, 16, 40] {
+        let font = gapFont(family, size)
+        for text in ["ปู่ฎุ๋", "بَّْٰٓ", "Tiếng Việt", "🧩"] {
+          let label = UILabel(frame: CGRect(x: 0, y: 0, width: 240, height: 140))
+          (label.font, label.text) = (font, text)
+          let whole = pixels(label)
+          let run = GapRun(text: text, family: family, size: Float(size))
+          let main = gapMeasure([run], p, width: 240)
+          let worker = gapMeasure([run], p, worker: true, width: 240)
+          for grows in [true, false] {
+            host.snapshot!.hints.content_sizing = grows ? 1 : 0
+            let rect = CGRect(x: 20, y: 100, width: 240, height: grows ? CGFloat(main.height) : 100)
+            let area = GrowingTextArea(frame: rect)
+            area.textInputHost = host
+            area.textContainer.lineFragmentPadding = 0
+            (area.textContainerInset, area.tintColor, area.backgroundColor) = (
+              .zero, .clear, .clear
+            )
+            area.text = text
+            window.rootViewController!.view.addSubview(area)
+            area.textInputApplyStyle(font: font, adjustsFont: false, color: .black, alignment: nil)
+            area.selectedRange = NSRange()
+            let layout = area.textLayoutManager!
+            let name = "\(font.fontName) \(size) \(text) grows \(grows)"
+            check(
+              main.height == worker.height && main.baseline == worker.baseline,
+              "editor measurement \(name)")
+            var resting: [Int] = []
+            for focused in [false, true] {
+              if focused { check(area.becomeFirstResponder(), "focus text area") }
+              let shown = pixels(area)
+              let caret = area.caretRect(for: area.beginningOfDocument)
+              let height = layout.usageBoundsForTextContainer.height
+              var selection = CGRect.null
+              layout.enumerateTextSegments(in: layout.documentRange, type: .selection, options: [])
+              {
+                _, rect, _, _ in
+                selection = selection.union(rect)
+                return true
+              }
+              let error = abs(shown.count - whole.count)
+              // A colour bitmap can land between pixels. Also compare it with a padded copy below.
+              let matches = text == "🧩" ? error * 200 <= whole.count : shown == whole
+              check(
+                !whole.isEmpty && matches,
+                "editor ink \(name) focused \(focused) \(shown.count) vs \(whole.count)")
+              if !focused { resting = shown }
+              check(
+                area.frame == rect && area.contentOffset == .zero && shown == resting,
+                "editor moved \(name)")
+              check(
+                Float(area.sizeThatFits(rect.size).height) == main.height
+                  && Float(ceil(height * format.scale) / format.scale) == main.height,
+                "editor height \(name) \(height) vs \(main.height)")
+              check(
+                caret.minY <= 0 && caret.maxY >= height && selection.height >= height - 0.01,
+                "editor caret \(name) \(caret) selection \(selection) height \(height)")
+            }
+            area.resignFirstResponder()
+            if text == "🧩" {
+              area.frame.size.height = 140
+              area.textContainerInset.top = 40
+              check(pixels(area) == resting, "editor clips bitmap \(name)")
+            }
+            area.removeFromSuperview()
+          }
+        }
+      }
+    }
   }
 }

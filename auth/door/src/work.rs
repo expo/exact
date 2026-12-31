@@ -33,7 +33,7 @@ pub type ActorBody = std::sync::mpsc::Sender<(std::sync::mpsc::Receiver<Vec<u8>>
 #[cfg(feature = "account-actor")]
 #[derive(Clone, Debug)]
 pub struct ActorFetch {
-    pub peer: std::net::SocketAddr,
+    pub peers: std::sync::Arc<[std::net::SocketAddr]>,
     pub stream: Option<ActorBody>,
     pub answer: std::sync::mpsc::Sender<Reply>,
     /// Held by the realm while it can still resume a shared promise.
@@ -55,8 +55,11 @@ impl DoorWork {
         self.capability.fetch.as_ref()?.stream.clone()
     }
     #[cfg(feature = "account-actor")]
-    pub fn actor_address(&self) -> Option<std::net::SocketAddr> {
-        self.capability.fetch.as_ref().map(|fetch| fetch.peer)
+    pub fn actor_addresses(&self) -> Option<std::sync::Arc<[std::net::SocketAddr]>> {
+        self.capability
+            .fetch
+            .as_ref()
+            .map(|fetch| fetch.peers.clone())
     }
     #[cfg(feature = "account-actor")]
     pub fn actor_owner(&self) -> Option<(u64, std::sync::Weak<()>)> {
@@ -141,9 +144,10 @@ pub(crate) fn credentialed(headers: &[(String, String)]) -> bool {
 /// nothing the carrier said.
 pub(crate) fn scrubbed(kind: FailureKind) -> String {
     match kind {
-        FailureKind::Network => "the request did not reach its server",
+        FailureKind::Network => "the connection failed; the server may have the request",
+        FailureKind::Unsent => "the request was not applied",
         FailureKind::Timeout => "the request timed out",
-        FailureKind::Refused => "the request was refused before it was sent",
+        FailureKind::Refused => "the request was refused",
         FailureKind::Status => "the server answered the request with an error",
         FailureKind::Decode => "the server's answer could not be read",
     }
@@ -379,4 +383,9 @@ where
         self.work.push(work.clone());
         Verdict::Delayed
     }
+}
+
+#[test]
+fn a_refusal_does_not_claim_the_request_was_unsent() {
+    assert_eq!(scrubbed(FailureKind::Refused), "the request was refused");
 }

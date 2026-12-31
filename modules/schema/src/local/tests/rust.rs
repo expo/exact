@@ -482,6 +482,7 @@ fn a_rust_provider_answers_calls_and_streams() {
         Target::Android,
         Target::Linux,
         Target::Windows,
+        Target::Web,
     ] {
         let api = generate(codes, target).unwrap();
         for part in [
@@ -498,6 +499,7 @@ fn a_rust_provider_answers_calls_and_streams() {
         Target::Android,
         Target::Linux,
         Target::Windows,
+        Target::Web,
     ] {
         let api = generate("  stream frames(key: bytes): Image lossless(3)\n", target).unwrap();
         for part in [
@@ -508,8 +510,8 @@ fn a_rust_provider_answers_calls_and_streams() {
         }
     }
     let lists = "  async decode(texts: string[], at: number?) -> string\n";
-    let error = generate(codes, Target::Web).unwrap_err();
-    assert!(error.contains("web refuses `stream codes`"), "{error}");
+    let error = generate(codes, Target::Tvos).unwrap_err();
+    assert!(error.contains("tvos refuses `stream codes`"), "{error}");
     for target in [Target::Linux, Target::Windows, Target::Macos, Target::Web] {
         let api = generate(lists, target).unwrap();
         assert!(api.contains("pub texts: Vec<String>,") && api.contains("pub at: Option<f64>,"));
@@ -536,13 +538,16 @@ fn a_rust_provider_answers_calls_and_streams() {
     };
     let provide = |grant| crate::codegen::generate_rust_provider(&asks(grant), Target::Windows);
     assert!(provide("clipboard.write").is_ok() && provide("device.screen-capture").is_ok());
+    assert!(provide("process.run")
+        .unwrap_err()
+        .contains("command: string"));
     for api in [
         provide("media.camera"),
         crate::codegen::generate_windows(&asks("media.camera")),
     ] {
         assert!(api
             .unwrap_err()
-            .contains("only `clipboard.write` and `device` grants"));
+            .contains("only `clipboard.write`, `process.run` and `device` grants"));
     }
 }
 

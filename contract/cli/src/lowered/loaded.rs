@@ -62,7 +62,7 @@ pub(super) fn compile_loaded_once(
     if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
-        } else if target == "ios" && file.collections().iter().all(|c| c.partition.is_none()) {
+        } else if target == "ios" {
             for module in &mut file.modules {
                 if module.package == exact_module_schema::local::calls::PACKAGE_ID {
                     exact_module_schema::local::bind_provider(module);
@@ -96,6 +96,9 @@ pub(super) fn compile_loaded_once(
         }
         sources.manifest = Some(manifest);
         sources.manifest_bytes = bytes;
+    }
+    if sources.watch_entry {
+        sources.manifest = sources.manifest.as_ref().map(Manifest::outside_window);
     }
     let manifest = sources
         .manifest
@@ -142,8 +145,9 @@ pub(super) fn compile_loaded_once(
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
     let checking = holes_out.is_some();
     // An untargeted check validates the common plan before checking each named host.
-    let account_actor =
-        matches!(requested_host, Some("ios" | "macos")) || (requested_host.is_none() && checking);
+    let common = requested_host.is_none() && checking;
+    let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
+    let device_actor = common || requested_host == Some("linux");
     let streams = manifest.json.get("event_streams").is_some();
     let native = matches!(
         requested_host,
@@ -315,15 +319,6 @@ pub(super) fn compile_loaded_once(
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
-        if manifest.json["renderer"] == "uniform"
-            && matches!(host, Some("ios" | "macos"))
-            && exact_core_plan::image_fade(plan)
-        {
-            return Err(invalid_manifest(
-                "The uniform renderer cannot show an image’s `placeholder` or `fadeDuration`. Remove `renderer` from app.json to use the platform’s image view.".into(),
-                &app_root.join("app.json"),
-            ));
-        }
         if plan.publishes_handoff() {
             if host.is_some_and(|target| target != "ios") || account {
                 return Err(invalid_manifest(
@@ -400,23 +395,6 @@ pub(super) fn compile_loaded_once(
                 })?;
             }
             let shared = exact_core_route::check_open_patterns(plan);
-            if shared == Ok(true) {
-                if let Some(why) = crate::shared_urls_refusal(plan) {
-                    let (span, message) = [true, false]
-                        .into_iter()
-                        .find_map(|captures| contract_types::routes::shared_urls(&file, captures))
-                        .map_or_else(
-                            || (routes.span, why.into()),
-                            |(span, pair)| (span, format!("{pair}. {why}.")),
-                        );
-                    let err = contract_lower::LowerError {
-                        id: "route-pattern",
-                        message,
-                        span,
-                    };
-                    return Err(vec![sources.resolve(err.into())]);
-                }
-            }
             let web = sources.allow_web_options;
             let plain = plan.route_params.is_empty() && plan.redirects.is_empty();
             let reserved = options["reserved_literals"] == true && plain;
@@ -495,7 +473,7 @@ pub(super) fn compile_loaded_once(
             plan,
             manifest,
             &sources,
-            account && account_actor,
+            if account { account_actor } else { device_actor },
         )
     };
     let mut finalization_errors = None;

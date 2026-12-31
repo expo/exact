@@ -1,5 +1,6 @@
 //! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1241` D3, P9, P12).
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
+mod bundler;
 pub(crate) mod local;
 mod runtime;
 mod rust;
@@ -76,7 +77,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("webview"),
 ];
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Modules {
     browser: bool,
     /// The published script that loads the others.
@@ -104,6 +105,8 @@ pub(crate) struct Modules {
     pub(crate) image_decoders: Vec<String>,
     /// The page loads the app's trusted module, which can hold file handlers.
     pub(crate) app_sources: bool,
+    /// The trusted provider was bundled from app.ts.
+    pub(crate) bundled_app_ts: bool,
     pub(crate) file_picker: bool,
     pub(crate) file_input: bool,
     /// An action can share files, and the app has a module to supply them.
@@ -533,7 +536,8 @@ impl Modules {
                 }
             }
         } else if trusted && app.join("app.ts").is_file() {
-            let (text, names) = crate::app_data::types::signatures(plan, map)?;
+            let exclude = exact_library_build::sources(app).unwrap_or_default();
+            let (text, names) = crate::app_data::types::signatures_excluding(plan, map, &exclude)?;
             if file_picker || shares_files || shows_file || saves_file || !names.is_empty() {
                 account_named = account;
                 let handlers: Vec<_> = [
@@ -586,6 +590,7 @@ impl Modules {
                 for (name, bytes) in files {
                     assets.insert(format!("exact-app-modules/{name}"), bytes);
                 }
+                modules.bundled_app_ts = true;
                 loaders.insert("app".into(), "exact-app-modules/index.mjs".into());
             }
         }

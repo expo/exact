@@ -3,7 +3,7 @@ use crate::{reads::Host, Sources};
 #[cfg(feature = "uniform")]
 use display::host::motion::Stated;
 use display::{
-    host::motion::Motion,
+    host::motion::{Motion, TargetPoses},
     paint::{Effect, Painted},
 };
 use exact_core_plan::{literal_value, presentation::transition_text, BindingKey};
@@ -19,7 +19,7 @@ use std::{
 const EARLIER: usize = 16;
 
 pub(crate) struct Player {
-    motion: Motion,
+    pub(crate) motion: Motion,
     /// Milliseconds since the window opened.
     clock: Box<dyn Fn() -> f64>,
     /// The time of the last sample.
@@ -31,7 +31,8 @@ pub(crate) struct Player {
     answered: bool,
     /// Frames without their pixels whose targets only motion has moved since, oldest first. Each
     /// has the number of the last frame with its targets in these places.
-    earlier: VecDeque<(u64, Painted)>,
+    earlier: VecDeque<(u64, Painted, Option<Box<TargetPoses>>)>,
+    reads_target: bool,
     /// The first frame whose targets are still known.
     pub known_since: u64,
     /// The frame that the person saw when they sent the message that the window reads now.
@@ -47,7 +48,12 @@ impl Player {
     /// Nothing for a page in which nothing plays. Its boxes rest where [`Host::pose`] says.
     pub fn of(plan: &exact_plan::Plan) -> Result<Option<Box<Self>>, String> {
         let plays = |b: exact_plan::BindingsRow| {
-            let listed = b.is_style(StyleId::Transition) || b.is_style(StyleId::Animation);
+            if b.is_style(StyleId::Visibility) {
+                return true;
+            }
+            let listed = b.is_style(StyleId::Transition)
+                || b.is_style(StyleId::Animation)
+                || b.is_style(StyleId::ExitAnimation);
             let fixed = || literal_value(plan, &b);
             listed && fixed().is_none_or(|v| transition_text(&v) != Some("none"))
         };
@@ -71,6 +77,9 @@ impl Player {
             change: None,
             answered: false,
             earlier: VecDeque::new(),
+            reads_target: ["MouseEvent", "PointerEvent"]
+                .iter()
+                .any(|name| plan.optional_fields(name).any(|field| field == "target")),
             known_since: 0,
             seen: 0,
             frame: 1000. / 60.,
@@ -81,6 +90,7 @@ impl Player {
     }
 
     /// Whether nothing plays, nor will without something new.
+    #[cfg(feature = "uniform")]
     pub fn rests(&self) -> bool {
         self.change.is_none()
     }
@@ -89,21 +99,31 @@ impl Player {
         self.motion.effect(node)
     }
 
-    /// What the person saw, if the targets have moved since.
-    pub fn seen(&mut self) -> Option<&mut Painted> {
+    pub fn target_poses(&self) -> Option<Box<TargetPoses>> {
+        self.reads_target
+            .then(|| Box::new(self.motion.target_poses()))
+    }
+
+    /// A press can name a moving child even when its button never moved.
+    pub fn swap_seen<C: Sources>(&mut self, host: &mut Host<C>) {
         let seen = self.seen;
-        let (_, painted) = self.earlier.iter_mut().find(|(last, _)| *last >= seen)?;
-        Some(painted)
+        if let Some((_, painted, poses)) = self.earlier.iter_mut().find(|(last, ..)| *last >= seen)
+        {
+            host.swap_presented(painted);
+            if let Some(poses) = poses {
+                host.swap_target_poses(poses);
+            }
+        }
     }
 
     /// Keep the targets of `frame`, which motion has moved.
-    pub fn keep(&mut self, frame: u64, painted: Painted) {
+    pub fn keep(&mut self, frame: u64, painted: Painted, poses: Option<Box<TargetPoses>>) {
         if self.earlier.len() == EARLIER {
-            if let Some((last, _)) = self.earlier.pop_front() {
+            if let Some((last, ..)) = self.earlier.pop_front() {
                 self.known_since = last + 1;
             }
         }
-        self.earlier.push_back((frame, painted));
+        self.earlier.push_back((frame, painted, poses));
     }
 
     /// The page itself moved its targets, so no earlier press counts.
@@ -143,7 +163,7 @@ impl Player {
     /// frame then differs. A layout pixel is `density` pixels of the window.
     pub fn follow<C: Sources>(
         &mut self,
-        host: &Host<C>,
+        host: &mut Host<C>,
         density: (f32, f32),
         timed: bool,
     ) -> Result<bool, String> {
@@ -156,6 +176,7 @@ impl Player {
         self.at = now;
         self.motion.advance(now)?;
         let moved = self.motion.follow(host, density)?;
+        self.motion.apply_visibility(host);
         self.change = self.motion.next_change();
         Ok(moved)
     }
@@ -177,7 +198,8 @@ impl Player {
 }
 
 impl<C: Sources> crate::Display<C> {
-    /// Take the time of the page's motion from `clock`, in milliseconds that never go back.
+    /// Take the time of the page's motion from `clock`, in milliseconds that never go back. An
+    /// animation with a start needs the clock of `performanceNow()`.
     pub fn motion_clock(&mut self, clock: impl Fn() -> f64 + 'static) {
         if let Some(player) = &mut self.view.motion {
             player.clock = Box::new(clock);

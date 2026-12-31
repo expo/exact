@@ -135,6 +135,7 @@ impl SwiftHooks {
             ];
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
+                swift(self.shortcut_only, include_str!("../../../keyboard/ShortcutOnly.swift"), ""),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
                 swift(self.find_button, include_str!("../../../keyboard/FindButton.swift"), ""),
                 swift(self.undo_button, include_str!("../../../keyboard/UndoButton.swift"), ""),
@@ -149,7 +150,12 @@ impl SwiftHooks {
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
                 " }\nprivate func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
-                swift(self.selection_actions, "scene.isMenuOnly(id)", "false"),
+                match (self.shortcut_only, self.selection_actions) {
+                    (true, true) => "scene.isShortcutOnly(id) || scene.isMenuOnly(id)",
+                    (true, false) => "scene.isShortcutOnly(id)",
+                    (false, true) => "scene.isMenuOnly(id)",
+                    (false, false) => "false",
+                },
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
                 swift(covered, " ?? soleSession?.modals.presentedWindow", ""),
                 " } }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
@@ -207,6 +213,7 @@ impl SwiftHooks {
         }
         if self.test_identifiers {
             view_test! { "isSceneContentPublisher", "{}"; self.scene_content => "view is SceneContent" }
+            view_test! { "givesTestList", "{}"; self.scroll => "(view as? SceneScroll)?.givesList == true" }
             let scroll_only = self.scroll_only_automation_seed;
             swift_sources! { out;
                 scroll_only => ["@available(iOS 17.0, *) extension UIView {\n  func rootAutomationList(_ elements: [Any]) -> [Any] { automationList(elements) }\n}\n@available(iOS 17.0, *) @MainActor @inline(__always) func containerAutomationList(_ view: UIView, _ elements: [Any]) -> [Any] { isSceneContentPublisher(view) ? view.automationList(elements) : elements }\n"]
@@ -234,6 +241,7 @@ impl SwiftHooks {
         let record = swift(keeps, "exact_session_keep_turns(session)", "");
         writeln!(out, "@inline(__always) func keepTurnRecords(_ session: UnsafeMutableRawPointer) {{ {record} }}").unwrap();
         out.when(self.typography, "@MainActor @inline(__always) func clearAttributedForTypography(_ view: SessionView, _ label: UILabel) { view.clearAttributedWithoutKernScan(label) }\n");
+        out.when(self.typography && self.button, "@inline(__always) func titleWhiteSpace(_ style: ExactSceneTextStyle) -> UInt32 { style.whitespace }\n");
         out.when(self.typography && self.row_recycle, "@MainActor @inline(__always) func resetRecycledLabel(_ view: SessionView, _ child: UIView) { view.resetRecycledTypography(child) }\n");
         if self.typography && (self.button || self.field || self.select_control) {
             // A native control draws its own title; a label it holds draws nothing.
@@ -395,6 +403,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.symbol_variants => [include_str!("../../../image-pipeline/SymbolVariant.swift")]
                 else include_str!("../../../image-pipeline/SymbolVariantStub.swift");
         }
+        if self.font_leading {
+            out.push_str(&font_leading_swift(true));
+        }
         out.when(
             self.font_lines && self.worker_engine && self.typography,
             include_str!("../../../worker/NormalLine.swift"),
@@ -446,7 +457,8 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.checks_script() =>
                 [include_str!("../../../delivery/swift/ScriptCheck.swift")];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];
-            self.delivery == DeliveryHooks::Origin => [ORIGIN_DELIVERY_HOOKS];
+            self.delivery == DeliveryHooks::Origin && !self.account_windows => [ORIGIN_DELIVERY_HOOKS];
+            self.delivery == DeliveryHooks::Origin && self.account_windows => [SCENE_DELIVERY_HOOKS];
             matches!(self.delivery, DeliveryHooks::Account { .. }) => [account_delivery_hooks()];
             self.delivery != DeliveryHooks::None && self.vectors => [PLAN_FILE_HOOKS];
         }
@@ -462,19 +474,41 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("extension SearchEvents { @inline(__always) func syncSearchScopes(_: SessionView, _: UISearchBar, _: Snapshot, _: ExactSceneChromeItem?) {} }\n");
         }
         window_hooks::emit_owner_hooks(out, self);
-        let worker = self.ibex_carrier || self.rust_queries || self.app_code;
-        let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
-        let ibex_http = self.app_http && (self.ibex_carrier || !self.app_code);
+        let worker =
+            !self.account_view && (self.ibex_carrier || self.rust_queries || self.app_code);
+        let queries =
+            !self.account_view && (self.rust_queries || (self.app_code && !self.ibex_carrier));
+        let ibex_http =
+            !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code);
         let library_http = self.app_http && self.app_code;
-        let library_services = self.app_code && self.app_services;
+        let library_transfers = library_http && self.app_services.transfers;
+        let library_sockets = self.app_services.sockets && self.app_code;
+        let library_services = self.app_code && self.app_services.any();
+        let library_streams = self.app_code && self.app_services.streams;
         out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
         out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
+        out.when(
+            library_http && !library_transfers,
+            crate::build::LIBRARY_TRANSFERS_STUB,
+        );
+        out.when(
+            library_transfers,
+            crate::build::LIBRARY_TRANSFERS_APP_DELEGATE,
+        );
+        out.when(
+            worker && !library_sockets,
+            crate::build::LIBRARY_SOCKETS_STUB,
+        );
         out.when(
             worker && !library_services,
             crate::build::LIBRARY_SERVICES_STUB,
         );
         out.when(
-            library_services && (self.background_tasks.is_empty() || self.ibex_carrier),
+            worker && !library_streams,
+            crate::build::LIBRARY_STREAMS_STUB,
+        );
+        out.when(
+            library_services && self.background_tasks.is_empty(),
             crate::build::LIBRARY_BG_OP_STUB,
         );
         if library_services {
@@ -495,6 +529,15 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 (true, false) => crate::build::app_code::LINKED,
                 (false, _) => crate::build::app_code::NONE,
             });
+            if self.local_collection && self.app_code {
+                out.push_str("let exact_mac_calls_pump = exact_origin_app_calls_pump\n");
+                out.push_str("@MainActor func installOriginAppCode(_ startup: OriginStartup, _ view: SessionView) { installQueriesWorker(view) }\n");
+            }
+        } else if self.account_view && self.app_code {
+            out.push_str(&crate::build::app_code::account_swift(
+                self.app_code_loaded,
+                library_http,
+            ));
         }
         out.when(ibex_http && !self.app_upload, crate::build::APP_UPLOAD_STUB);
         out.when(
@@ -502,10 +545,12 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             crate::build::APP_DOWNLOAD_STUB,
         );
         out.when(self.app_upload || self.app_download, "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
-        out.when(self.ibex_carrier,
-            "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
-             func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",
-        );
+        if self.ibex_carrier {
+            out.push_str("@MainActor func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) {\n  let carrier = screen.prepareIbexCarrier() as? IbexCarrierHost\n");
+            out.when(self.window_host && self.in_app_abi && !self.resident && (shared_delivery || self.delivery == DeliveryHooks::None),
+                "  carrier?.useWindowPlan { (UIApplication.shared.delegate as? AppDelegate)?.loadedExactApp }\n");
+            out.push_str("  IbexCarrierHost.attach(carrier, to: view)\n}\nfunc closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n");
+        }
         out.when(
             self.app_modules,
             crate::build::native_views::calls::notice(self.development),
@@ -601,13 +646,22 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             ]));
         }
         out.push_str("}\n");
-        background::emit_hooks_for_host(
+        let delivery_plan = match self.delivery {
+            DeliveryHooks::None => None,
+            DeliveryHooks::View => Some("hello.plan"),
+            DeliveryHooks::Origin | DeliveryHooks::Account { .. } => Some("origin.plan"),
+        };
+        background::emit_hooks(
             out,
             &self.background_tasks,
             &self.activity_presses,
+            &self.compiled_background_handlers,
             self.background_calls,
-            self.app_http,
-            self.app_code && !self.ibex_carrier,
+            ibex_http,
+            library_http,
+            self.app_code_loaded,
+            delivery_plan,
+            library_services,
         );
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");
@@ -636,6 +690,28 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                     );
                 }
                 out.push_str("  return .unspecified\n}\n");
+                if self.backdrop_colour {
+                    crate::build::emit_backdrop_colours(false, out);
+                    out.push_str(include_str!("../../../backdrop/BackdropColour.swift"));
+                    out.push_str("@MainActor private func dialogTint(_ snapshot: Snapshot, _ dialog: UInt32, _ host: SessionView) -> UIColor? {\n");
+                    if self.colour_scopes {
+                        out.push_str(
+                        "  var at = Int64(dialog)
+  while let node = UInt32(exactly: at) {
+    if let scope: ExactSceneColourScope = snapshot.row(node, .colourscope) {
+      if scope.accent == SceneScopeAccent.rgba.rawValue { return host.dynamicColor(scope.light, scope.dark) }
+      if scope.accent == SceneScopeAccent.auto.rawValue { break }
+    }
+    at = snapshot.parent(node)
+  }
+",
+                    );
+                    }
+                    out.push_str("  return nil\n}\n");
+                } else {
+                    out.push_str("private typealias DialogMaterial = UIVisualEffectView\n\
+                        @inline(__always) private func paintBackdropColour(_: DialogMaterial, _: Snapshot, _: UInt32, _: SessionView) -> Bool { false }\n");
+                }
             }
             if self.alert_default {
                 out.push_str(include_str!("../../../controls/AlertReturn.swift"));

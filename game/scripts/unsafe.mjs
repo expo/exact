@@ -24,6 +24,7 @@ export const rules = {
       '../android/shell/src/android/java_events.rs: #[allow(unsafe_code)] impl NdkEvents',
       '../android/shell/src/android.rs: #[allow(unsafe_code)] pub unsafe fn register<P: Product>(raw: *mut RawJavaVm) -> jint',
       '../android/shell/src/android.rs: #[allow(unsafe_code)] mod world_surface',
+      '../android/shell/src/android.rs: #[cfg(feature = "models")] #[allow(unsafe_code)] mod model_worker',
       '../android/shell/src/android.rs: #[cfg(feature = "surfaces")] #[allow(unsafe_code)] mod app_surface',
       '../android/shell/src/android/events.rs: #[cfg(target_os = "android")] #[allow(unsafe_code)] mod java',
       '../android/shell/src/lib.rs: #[cfg(any(target_os = "android", all(test, target_os = "linux")))] #[allow(unsafe_code)] #[path = "android/thermal.rs"] mod thermal',
@@ -115,6 +116,9 @@ export const rules = {
     ],
     'exact-game-audio-web': [
       'audio/web/src/exports.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn $name($($arg: $ty),*) -> $out',
+    ],
+    'exact-game-glb-web': [
+      'glb/web/src/exports.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn $name($($arg: $ty),*) -> $out',
     ],
     'exact-game-lantern-field': [
       'fixtures/lantern-field/src/lib.rs: #[cfg(all(target_arch = "wasm32", exact_architecture))] #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn exact_scenario_drive_alloc(len: u32) -> u32',

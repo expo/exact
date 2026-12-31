@@ -45,6 +45,7 @@ impl Failure {
                 prefix: name,
                 kind: match kind {
                     FailureKind::Network => None,
+                    FailureKind::Unsent => Some(FetchWord::Unsent),
                     FailureKind::Timeout => Some(FetchWord::Timeout),
                     FailureKind::Refused => Some(FetchWord::Refused),
                     FailureKind::Status => Some(FetchWord::Status),
@@ -94,6 +95,8 @@ struct Armed {
     at: Span,
     unmet: bool,
     reply: Result<Reply, Failure>,
+    /// Scheduled response chunks when armed by `answer fetch ... parts [...]`.
+    parts: Option<Vec<(u32, contract_syntax::StreamEvent)>>,
     // None means every release; Some(0) means exhausted.
     left: Option<u32>,
 }
@@ -282,9 +285,17 @@ fn local(plan: &exact_plan::Plan, m: &exact_plan::ModulesRow) -> bool {
     !m.live && plan.str(m.package).starts_with("local/")
 }
 
-/// Whether TypeScript can make this call while it answers a source.
+/// Whether app code (TypeScript or compiled) can call or subscribe to this module row.
 fn imported(plan: &exact_plan::Plan, m: &exact_plan::ModulesRow) -> bool {
-    m.send && (local(plan, m) || !m.live && plan.str(m.package).starts_with("@exact/"))
+    let pkg = plan.str(m.package);
+    if m.send {
+        return local(plan, m) || pkg.starts_with("@exact/");
+    }
+    if m.live && (pkg.starts_with("@exact/") || pkg.starts_with("local/")) {
+        let source = plan.str(plan.source(m.source).name);
+        return !plan.resources.iter().any(|r| plan.str(r.source) == source);
+    }
+    false
 }
 
 pub(super) fn imported_modules(
@@ -658,6 +669,8 @@ pub(crate) struct Table {
     /// failed. Another call can have made that request.
     pub settled: BTreeMap<Ticket, bool>,
     modules: Vec<String>,
+    /// The sources whose calls this platform refuses unless a press starts them.
+    pub presents: BTreeSet<String>,
     /// The resources whose source answers an `Image`.
     pictures: BTreeSet<String>,
     /// The app's folder, whose pictures `answer fetch` names.
@@ -769,6 +782,14 @@ impl Table {
     /// Whether a step replies to this request, which no filter counts yet.
     pub fn replies_to(&mut self, work: &Work<CapabilityInfo>) -> bool {
         self.fetch.matching(work, |_| ()).is_some()
+    }
+
+    /// Scheduled streaming parts for a matching `answer fetch ... parts [...]` rule, if any.
+    pub fn fetch_parts(
+        &mut self,
+        work: &Work<CapabilityInfo>,
+    ) -> Option<Vec<(u32, contract_syntax::StreamEvent)>> {
+        self.fetch.matching(work, |_| ())?.parts.clone()
     }
 
     /// The reply that a step has for a request from `app.ts`.
@@ -935,6 +956,7 @@ impl Table {
             at: step.span(),
             unmet: left.is_some(),
             reply,
+            parts: None,
             left,
         };
         let failure = || step.failure_line().expect("a failure step");
@@ -985,18 +1007,32 @@ impl Table {
                 status,
                 headers,
                 body,
+                parts,
                 span,
             } => {
                 if let Some(Err(why)) = request.as_deref().map(Body::parse) {
                     self.error(format!("{span}: answer fetch {prefix:?}: {why}"));
                     return true;
                 }
+                let assembled = match parts {
+                    Some(events) => {
+                        let mut out = Vec::new();
+                        for (_, ev) in events {
+                            if let contract_syntax::StreamEvent::Value(chunk) = ev {
+                                out.extend_from_slice(chunk.as_bytes());
+                            }
+                        }
+                        out
+                    }
+                    None => body.as_bytes().to_vec(),
+                };
                 let reply = Reply::Response {
                     status: *status,
                     headers: headers.clone(),
-                    body: body.as_bytes().to_vec(),
+                    body: assembled,
                 };
-                let rule = armed(format!("answer fetch {prefix:?}"), Ok(reply), None);
+                let mut rule = armed(format!("answer fetch {prefix:?}"), Ok(reply), None);
+                rule.parts = parts.clone();
                 let request = request.clone().map(|text| (text.len(), text));
                 let filters = self.fetch.filters(prefix);
                 let filter = filters.entry((request, method.clone())).or_default();
@@ -1014,6 +1050,7 @@ impl Table {
                     Some(FetchWord::Refused) => FailureKind::Refused,
                     Some(FetchWord::Status) => FailureKind::Status,
                     Some(FetchWord::Decode) => FailureKind::Decode,
+                    Some(FetchWord::Unsent) => FailureKind::Unsent,
                 };
                 let rule = armed(failure(), Err(Failure::Fetch(kind)), *times);
                 self.fetch.filter(prefix, &None).rule.replace(rule)

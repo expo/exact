@@ -85,8 +85,8 @@ impl CapturedInputs {
     }
 
     /// The call for a dragged divider, and for a list that the person hides or shows.
-    pub fn emit_split_width(self, header: &mut String, swift: &mut String) {
-        let symbol = format!("{}set_split_width", Self::session_prefix(Some(self), false));
+    pub fn emit_split_width(prefix: &str, header: &mut String, swift: &mut String) {
+        let symbol = format!("{prefix}set_split_width");
         *header += &format!("int32_t {symbol}(void *, uint32_t, uint32_t);\n");
         *swift += &format!("let exact_session_set_split_width = {symbol}\n");
     }
@@ -242,6 +242,8 @@ pub(super) struct DialogEntries {
     pub(super) prefix: &'static str,
     pub commands: bool,
     pub guards: bool,
+    /// A dialog changes which panes `exact.navigation` calls interactive.
+    panes: bool,
 }
 
 pub(super) fn dialog_header(header: &mut String, prefix: &str) {
@@ -265,6 +267,7 @@ impl DialogEntries {
             prefix: CapturedInputs::publisher(companion),
             commands,
             guards,
+            panes: shared || exact_core_plan::host_facts::reads_visible_visits(plan),
         })
     }
 
@@ -282,11 +285,16 @@ impl DialogEntries {
         }
         if self.commands {
             dialog_header(header, prefix);
+            let take = if self.panes {
+                "DispatchQueue.main.async { [weak host = self.host] in host?.take() }\n"
+            } else {
+                ""
+            };
             *swift += &format!(
                 "let takeDialogCommands = {prefix}acknowledge_dialogs\n\
                  extension DialogHost {{\n\
                    func publishDialogStack(_ session: UnsafeMutableRawPointer, _ open: UnsafePointer<UInt32>?, _ count: Int) {{\n\
-                     {prefix}set_presented_dialogs(session, open, count, host?.snapshot?.raw)\n\
+                     {prefix}set_presented_dialogs(session, open, count, host?.snapshot?.raw)\n{take}\
                    }}\n}}\n"
             );
         }
@@ -356,6 +364,15 @@ pub(super) fn add_event_sources(
 }
 
 impl super::swift_hooks::SwiftHooks {
+    pub(super) fn needs_native_input(&self) -> bool {
+        self.reads_input_rows()
+            || self.gesture_commits
+            || self.paste
+            || self.growing_textarea
+            || self.native_views
+            || self.surface_events
+    }
+
     pub(super) fn layout_sources(&self, keyboard: bool, sources: &mut Vec<PathBuf>) {
         sources.swift(
             keyboard || self.viewport || self.growing_textarea,
@@ -396,6 +413,7 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(scopes, "controls/SearchSegments");
         if scopes && (self.owner.search_tokens || self.owner.reloadable) {
             sources.swift(true, "scene/SearchFilters");
+            sources.swift(self.field_suggestions, "scene/TokenSuggestions");
             sources.swift(true, "search/SearchTokens");
         }
         sources.swift(detail, "search/SearchResults");
@@ -417,14 +435,14 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_presses, "fonts/FieldPress");
         sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
-        if self.font_lines {
-            let reader = sources
+        let reader = self.font_lines
+            && sources
                 .iter()
                 .any(|p| p.ends_with("selection/SelectableParagraph.swift"));
-            sources.swift(self.growing_textarea || reader, "fonts/LayoutLines");
-            sources.swift(self.growing_textarea, "fonts/EditorLines");
-            sources.swift(reader, "fonts/ReaderLayout");
-        }
+        sources.swift(self.growing_textarea && !self.font_lines, "fonts/NormalBox");
+        sources.swift(self.growing_textarea || reader, "fonts/LayoutLines");
+        sources.swift(self.growing_textarea, "fonts/EditorLines");
+        sources.swift(reader, "fonts/ReaderLayout");
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
         sources.swift(self.spaced_fields, "swift/FieldSpacing");

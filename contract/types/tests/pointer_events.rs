@@ -18,6 +18,10 @@ fn a_pointer_event_has_the_optional_fields_that_the_app_reads() {
             "component App:\n  state last: PointerEvent? = none\n  state start = -1\n  action inspect(e: PointerEvent):\n    last = some(e)\n    start = {value}\n  view:\n    text \"生\" contextmenu=inspect\n"
         )
     };
+    assert_eq!(
+        fields(&app(r#"e.getModifierState("ScrollLock") ? 1 : 0"#)),
+        Ok(14)
+    );
     assert_eq!(fields(&app("e.offsetX")), Ok(13));
     assert_eq!(fields(&app("e.characterRange?.start ?? -1")), Ok(14));
     assert_eq!(fields(&app("last?.characterRange?.start ?? -1")), Ok(14));
@@ -49,6 +53,14 @@ fn a_key_and_a_press_have_the_optional_fields_that_the_app_reads() {
                 "component App:\n  state seen = \"\"\n  action hear({key}e: {record}):\n    seen = `${{{value}}}`\n  view:\n    button \"Go\" {handler}=hear\n"
             )
         };
+        let error = count(&app(r#"e.getModifierState("ScrollLock")"#), record).unwrap_err();
+        assert!(error.contains("ScrollLock"), "{error}");
+        let trust = count(&app("e.isTrusted"), record);
+        if record == "MouseEvent" {
+            assert_eq!(trust, Ok(10));
+        } else {
+            assert!(trust.unwrap_err().contains("isTrusted"));
+        }
         let caps = r#"e.getModifierState("CapsLock")"#;
         for (value, more) in [
             ("e.shiftKey".to_owned(), 0),

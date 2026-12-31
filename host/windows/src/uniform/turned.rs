@@ -1,14 +1,9 @@
 //! What transforms and motion change of a frame: which boxes are turned, scaled or moved, and what each
 //! node shows in place of what the scene says.
-#[cfg(feature = "scales")]
-use super::uniform::Other;
-#[cfg(feature = "motion")]
-use super::uniform::State;
-use super::uniform::{Look, Pose};
-use crate::Host;
-#[cfg(feature = "motion")]
+use super::uniform::{Look, Other, Pose, State};
 use display::host::motion::Stated;
-use display::{paint::Effect, Calls};
+use display::paint::Effect;
+use exact_scene::Snapshot;
 use std::collections::{HashMap, HashSet};
 
 /// The page of a box is drawn upright, with so many of its pixels for a CSS pixel, and moved by so many CSS
@@ -27,17 +22,14 @@ pub(crate) struct Turned {
 /// Where a frame takes them from.
 pub(crate) struct Changes<'a> {
     /// What transforms and motion change of a node, unless the page has none.
-    #[cfg_attr(not(feature = "scales"), allow(dead_code))]
     pub effect: Option<&'a dyn Fn(u32) -> Effect>,
     /// Whether nothing plays.
-    #[cfg(feature = "motion")]
     pub rests: bool,
 }
 
 /// What the states of elements make of each box while they are in them, for what plays to come from or go
 /// to. `looks` are of `states`, in which a later one covers an earlier one, and `dark` says which colours a
 /// node has.
-#[cfg(feature = "motion")]
 pub(super) fn stated(
     looks: &[Look],
     states: &[(State, u32)],
@@ -63,55 +55,32 @@ pub(super) fn stated(
     stated
 }
 
-#[cfg(not(feature = "scales"))]
-impl Changes<'_> {
-    pub fn find<C: Calls>(
-        &self,
-        _: &Host<C>,
-        _: impl Fn(u32, Option<f32>) -> f32,
-        _: &[Look],
-        _: &Turned,
-        _: f32,
-        _: &HashSet<u32>,
-    ) -> Turned {
-        Turned::default()
-    }
-}
-
-#[cfg(feature = "scales")]
 impl Changes<'_> {
     /// `opacity` gives what the page has as a node's own when nothing plays, and what it has when that is
     /// played. `looks` is what the states of elements change, and `before` what the last frame had. A CSS
-    /// pixel has `scale` of the display's. Each of `layers` is the top of a page.
-    pub fn find<C: Calls>(
+    /// pixel has `scale` of the display's. Each of `layers` is the top of a page. `apart` has other boxes with
+    /// pages of their own, and how far below its place each is.
+    pub fn find(
         &self,
-        host: &Host<C>,
+        (scene, nodes): (&Snapshot, impl Iterator<Item = u32>),
         opacity: impl Fn(u32, Option<f32>) -> f32,
         looks: &[Look],
         before: &Turned,
         scale: f32,
         layers: &HashSet<u32>,
+        apart: &[(u32, f64)],
     ) -> Turned {
-        let Some(effect) = self.effect else {
+        if self.effect.is_none() && apart.is_empty() {
             return Turned::default();
-        };
-        #[cfg(feature = "motion")]
-        let still = self.rests;
-        #[cfg(not(feature = "motion"))]
-        let still = true;
-        let scene = host.snapshot();
+        }
         let (mut poses, mut played) = (HashMap::new(), vec![]);
-        for item in (0..scene.node_count()).filter_map(|place| scene.item_at(place)) {
-            let node = item.node.node;
-            let change = effect(node);
+        let changed = nodes.filter_map(|node| Some((node, self.effect?(node))));
+        for (node, change) in changed {
             if let Some(colour) = change.background {
                 played.push(Look::played(node, Other::Background([colour; 2])));
             }
             let rest = opacity(node, None);
-            #[cfg(feature = "motion")]
             let own = change.opacity;
-            #[cfg(not(feature = "motion"))]
-            let own = None;
             let shown = own.map_or(rest, |own| opacity(node, Some(own)));
             // The page shows what a state says at once, unless what plays is on its way there.
             let fades = || looks.iter().any(|look| look.fades() == Some(node));
@@ -134,6 +103,10 @@ impl Changes<'_> {
             };
             poses.extend(pose.map(|pose| (node, pose)));
         }
+        for (node, by) in apart {
+            let own = poses.remove(node).unwrap_or(Pose::moved([0.; 2]));
+            poses.insert(*node, Pose::moved([0., *by]).after(own));
+        }
         played.sort_by_key(|look| look.node);
         let mut upright = HashMap::new();
         for node in poses.keys() {
@@ -144,7 +117,9 @@ impl Changes<'_> {
             let mut last = (scale, [0.; 2]);
             for node in around.iter().rev() {
                 let pose = poses[node];
-                let rests = still || before.poses.get(node) == Some(&pose);
+                // What only moves with the scroller around it is drawn once.
+                let rests = self.rests || before.poses.get(node) == Some(&pose);
+                let rests = rests && !apart.iter().any(|(other, _)| other == node);
                 last = *upright
                     .entry(*node)
                     .or_insert_with(|| stand(pose, last, rests));
@@ -160,7 +135,6 @@ impl Changes<'_> {
 
 /// How to draw a box upright in a page that is drawn so itself. At rest the pixels of a box that is not turned
 /// are those of the page around it.
-#[cfg(feature = "scales")]
 fn stand(pose: Pose, (around, by): Upright, rests: bool) -> Upright {
     let scale = around * pose.density(rests) as f32;
     let Pose([a, b, c, d, e, f]) = pose;
@@ -172,7 +146,7 @@ fn stand(pose: Pose, (around, by): Upright, rests: bool) -> Upright {
     (scale, part.map(|part| part as f32))
 }
 
-#[cfg(all(test, feature = "scales"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1,10 +1,30 @@
 //! A drag of a range. Its preview is local, and only the release edits the form. A program
 //! that reports the pointer also offers each new value on the way (LLP 1271.005 D12).
 use super::*;
-use crate::{frame::Rect, keys::Held, paint::slider_track};
-use crate::{host::SliderValue, paint::Control};
+use crate::{
+    frame::Rect,
+    keys::Held,
+    paint::{slider_track, Control},
+};
 use exact_core_engine::forms::{ControlEdit, FormState};
 use exact_scene::Kind;
+
+/// Committed form state and the increments used by the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliderValue {
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    pub small_change: f64,
+    pub large_change: f64,
+}
+
+impl SliderValue {
+    /// Core snaps accepted values to the step.
+    pub fn accepts(self, value: f64) -> bool {
+        value.is_finite() && (self.min..=self.max).contains(&value)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(in crate::host) struct Slider {
@@ -195,7 +215,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     /// Whether an open dialog keeps the pointer from `node`, also before the dialog is painted.
     #[cfg(feature = "pointer-events")]
-    fn behind_dialog(&self, node: u32) -> bool {
+    pub(in crate::host) fn behind_dialog(&self, node: u32) -> bool {
         let top = self.companion.open_modals.last();
         top.and_then(|id| self.companion.dialog(id))
             .is_some_and(|dialog| !self.inside(node, dialog))

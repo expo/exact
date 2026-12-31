@@ -9,12 +9,12 @@ use super::{
 };
 use crate::app_library::AppLibraries;
 use crate::library_services::{
-    run_android_background_task, AndroidBackgroundHooks, AndroidServiceConfig, LifePusher,
-    PreparedAndroidServices,
+    run_android_background_task, AndroidBackgroundHooks, AndroidPlatformMainHook,
+    AndroidServiceConfig, LifePusher, PreparedAndroidServices,
 };
 use crate::Session;
 use exact_library_session::{
-    abi, background::BackgroundCancel, LifeEvent, NoNetwork, ServiceError,
+    abi, background::BackgroundCancel, LifeEvent, MainClosure, NoNetwork, ServiceError,
 };
 use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
@@ -42,6 +42,12 @@ const OP_RELEASE_PICKED: i32 = 14;
 const OP_BG_REGISTER: i32 = 15;
 const OP_BG_REQUEST: i32 = 16;
 const OP_BG_UNREGISTER: i32 = 17;
+const OP_PLATFORM_MAIN: i32 = 18;
+
+struct PendingAndroidMain {
+    closure: Option<MainClosure>,
+    done: Option<Box<dyn FnOnce(Result<(), ServiceError>) + Send>>,
+}
 
 struct JniServicesHost {
     vm: JavaVM,
@@ -678,9 +684,32 @@ unsafe fn build_config_from_jni(
         })),
     };
 
+    let pm_host = shared.clone();
+    let platform_main: AndroidPlatformMainHook = Arc::new(move |closure, done| {
+        let boxed = Box::new(PendingAndroidMain {
+            closure: Some(closure),
+            done: Some(done),
+        });
+        let ptr = Box::into_raw(boxed) as usize as u64;
+        match pm_host.invoke(OP_PLATFORM_MAIN, ptr, 0, &[]) {
+            CallOutcome::Ok(_) | CallOutcome::NotFound => {}
+            CallOutcome::Err(code, msg) => {
+                // `LibraryServicesHost.call(OP_PLATFORM_MAIN, ...)` only returns Err if it did
+                // not take ownership of `ptr` (e.g. JVM attach failure); clean up strictly once.
+                let mut pending = unsafe { Box::from_raw(ptr as usize as *mut PendingAndroidMain) };
+                drop(pending.closure.take());
+                if let Some(done) = pending.done.take() {
+                    done(Err(ServiceError::new(static_code(&code), msg)));
+                }
+            }
+        }
+    });
+
     let _ = (&data, &caches, &temp);
     Some(AndroidServiceConfig {
         background: Some(background),
+        platform_main: Some(platform_main),
+        packages: None,
         #[cfg(exact_app_library_secrets)]
         secrets: Some(Arc::new(JniSecretStore(shared.clone()))),
         #[cfg(exact_app_library_secrets)]
@@ -747,6 +776,64 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_freeLife(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_invokeMainClosure(
+    env: JNIEnv,
+    _class: JClass,
+    closure_ptr: JLong,
+    app: JObject,
+    activity: JObject,
+    class_loader: JObject,
+) {
+    if closure_ptr == 0 {
+        return;
+    }
+    let mut pending = Box::from_raw(closure_ptr as usize as *mut PendingAndroidMain);
+    let mut vm: JavaVM = ptr::null();
+    let get_vm: extern "C" fn(JNIEnv, *mut JavaVM) -> JInt =
+        std::mem::transmute(env_fn(env, FN_GET_JAVA_VM));
+    let _ = get_vm(env, &mut vm);
+    if let Some(closure) = pending.closure.take() {
+        let mut handles = abi::PlatformHandles::empty(abi::platform_kind::ANDROID);
+        handles.java_vm = vm as *mut c_void;
+        handles.class_loader = class_loader;
+        handles.android_application = app;
+        handles.android_activity = activity;
+        closure.run_with(&handles);
+    }
+    if let Some(done) = pending.done.take() {
+        done(Ok(()));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_dropMainClosure(
+    env: JNIEnv,
+    _class: JClass,
+    closure_ptr: JLong,
+    code: JString,
+    message: JString,
+) {
+    if closure_ptr == 0 {
+        return;
+    }
+    let mut pending = Box::from_raw(closure_ptr as usize as *mut PendingAndroidMain);
+    drop(pending.closure.take());
+    let code_str = if code.is_null() {
+        "E_CANCELLED".to_owned()
+    } else {
+        try_read_jstring(env, code).unwrap_or_else(|| "E_CANCELLED".to_owned())
+    };
+    let msg_str = if message.is_null() {
+        "session closed".to_owned()
+    } else {
+        try_read_jstring(env, message).unwrap_or_default()
+    };
+    if let Some(done) = pending.done.take() {
+        done(Err(ServiceError::new(static_code(&code_str), msg_str)));
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn Java_exact_android_LibraryServicesNative_bgCancelNew(
     _env: JNIEnv,
     _class: JClass,
@@ -779,9 +866,11 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_bgCancelFree(
 type AppEntry = unsafe extern "C" fn() -> *const AppLibraries;
 
 /// Opens `libexact_app_code.so` headlessly (no Activity, no JS engine), composes full Android
-/// services (timers, files/assets, Keystore secrets/keys), runs `source`, honors cancellation on
-/// `JobService.onStopJob`, and returns `0` on success, `1` on retryable failure, `2` on invalid.
+/// services (timers, files/assets, Keystore secrets/keys, and pooled HTTP when `net.fetch` is
+/// granted), runs `source`, honors cancellation on `JobService.onStopJob`, and returns `0` on
+/// success, `1` on retryable failure, `2` on invalid input.
 #[no_mangle]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
     env: JNIEnv,
     _class: JClass,
@@ -793,6 +882,7 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
     data_dir: JString,
     caches_dir: JString,
     temp_dir: JString,
+    http_factory: JObject,
 ) -> JInt {
     if source.is_null() || class_loader.is_null() || host.is_null() {
         return 2;
@@ -868,11 +958,52 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
     } else {
         Some((&*(cancel_handle as usize as *const BackgroundCancel)).clone())
     };
-    let budget = Duration::from_millis((timeout_ms.max(100)) as u64);
+    let budget = Duration::from_millis(timeout_ms.max(0) as u64);
+    let _ = http_factory;
+    #[cfg(exact_app_http)]
+    let outcome = if !http_factory.is_null() {
+        let Ok(http) = super::app_library_http::factory_from_jni(env, http_factory) else {
+            return 1;
+        };
+        let transfers = (http.make_transfers)(&grants_owned);
+        match exact_library_session::network::Network::new_with_options(
+            &grants_owned,
+            http.make_client,
+            http.data_dir.map(|dir| dir.join("private")),
+            transfers,
+        ) {
+            Ok((make_http, _closes)) => run_android_background_task(
+                library,
+                move |replies| {
+                    let base = make_http(replies.clone());
+                    prepared.compose(base, replies)
+                },
+                None,
+                &source_str,
+                &[],
+                budget,
+                cancel,
+            ),
+            Err(_) => return 1,
+        }
+    } else {
+        run_android_background_task(
+            library,
+            move |replies| prepared.compose(NoNetwork(replies.clone()), replies),
+            None,
+            &source_str,
+            &[],
+            budget,
+            cancel,
+        )
+    };
+    #[cfg(not(exact_app_http))]
     let outcome = run_android_background_task(
         library,
         move |replies| prepared.compose(NoNetwork(replies.clone()), replies),
+        None,
         &source_str,
+        &[],
         budget,
         cancel,
     );

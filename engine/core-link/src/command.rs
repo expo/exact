@@ -11,6 +11,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-accent-color", link::plan_uses_accent_color),
     ("--has-access-actions", features::swipes::android_actions),
     ("--has-access-sets", features::access_sets),
+    ("--has-animation-start", link::plan_uses_animation_start),
     ("--has-app-sources", features::has_app_sources),
     ("--has-atom-faces", features::atom_faces),
     ("--has-atom-press", features::atom_press),
@@ -85,6 +86,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-gradients", link::plan_uses_gradient),
     ("--has-haptic-commands", features::haptic_commands_required),
     ("--has-head", link::plan_uses_head),
+    ("--has-hint-size", native_tables::hint_size),
     ("--has-hit-slop", link::plan_uses_hit_slop),
     ("--has-hover-look", features::hover_looks),
     ("--has-hrefs", link::plan_uses_hrefs),
@@ -105,6 +107,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     }),
     ("--has-line-room", features::line_room),
     ("--has-link-role", link::plan_uses_link_role),
+    ("--has-list-pins", features::lists::uses_pins),
     ("--has-list-placement", features::lists::places),
     ("--has-list-reveals", link::plan_uses_element_scroll),
     ("--has-list-strip", features::lists::uses_strip),
@@ -145,6 +148,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-player-events", native_tables::uses_player_events),
     ("--has-point-reads", exact_core_plan::reads_points),
     ("--has-pointer-events", link::android_pointer_events),
+    ("--has-pointer-facts", link::android_pointer_facts),
     ("--has-pointers", |plan| {
         let mut resources = plan.resources.iter();
         resources.any(|row| features::reads_pointers(plan, &row))
@@ -242,6 +246,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-video", link::plan_uses_video),
     ("--has-video-alpha", native_tables::stacked_video),
     ("--has-video-controls", link::plan_uses_video_controls),
+    ("--has-video-cuts", native_tables::video_cuts),
     ("--has-video-part", |plan| {
         native_tables::video_parts(plan).next().is_some()
     }),

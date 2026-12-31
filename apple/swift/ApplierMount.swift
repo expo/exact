@@ -115,6 +115,7 @@ extension SessionView {
     }
     if n.kind != SceneKind.field.rawValue { applyControlHint(view, n, s) }
     presentAccess(view, id, inert: inert)
+    applySidebarSelection(self, view)
     if isSystemPicker(self, view) {
       view.isAccessibilityElement = true
       view.accessibilityTraits.insert(.button)
@@ -192,9 +193,7 @@ extension SessionView {
         type = inlineTextType(self, n, type)
         type = textBoxType(self, id, type)
       #endif
-      #if !UNIFORM  // The glyph view selects by the glyphs that the renderer draws.
-        if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
-      #endif
+      if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
       type = foregroundTextType(self, id, type)
       if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {
         // A side row can change the view class without changing the node or its frame.
@@ -332,7 +331,8 @@ extension SessionView {
       }
       at = snapshot.parent(at)
     }
-    let resolved = parent.map { nativeSlot(self, id, $0, &frame) ?? mountTarget($0) } ?? self
+    let resolved = glassUnionMount(
+      self, id, parent.map { nativeSlot(self, id, $0, &frame) ?? mountTarget($0) } ?? self)
     var drawn = snapshot.pixelRect(frame, in: anchor)
     // Keep the paragraph offer intact. Rounding a label's width or height
     // down can wrap a word or hide a line that fit during measurement.
@@ -592,6 +592,7 @@ private func scrollBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func stripBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func arrangedParent(_: some UIView, _: UInt32) -> UIView? { nil }
 @inline(__always) private func skipSidebarMount(_: some UIView, _: UInt32) -> Bool { false }
+@inline(__always) private func applySidebarSelection(_: some UIView, _: UIView) {}
 @inline(__always) private func sidebarParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func applyViewMargins(_: some UIView, _: UIView, _: UInt32) {}
 private func hideWithoutBox(_: some UIView, _: UIView, _: UInt32) {}
@@ -618,6 +619,9 @@ private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
 private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func nativeSlot<T>(_: T, _: UInt32, _: UIView, _: inout CGRect) -> UIView?
 { nil }
+@inline(__always) private func glassUnionMount<T>(_: T, _: UInt32, _ view: UIView) -> UIView {
+  view
+}
 
 @inline(__always) private func templateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
 @inline(__always) private func detachTemplate<T>(_: T, _: UInt32) -> Bool { false }

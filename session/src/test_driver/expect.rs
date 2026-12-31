@@ -22,20 +22,33 @@ pub(crate) fn text(
 }
 
 /// `saved` and `pixels` are equal crops, with `channels` bytes in a pixel and `row` pixels in a
-/// row. `size` is that of the crop in the step, whose pixels the message counts.
+/// row. `except` is the share of pixels, in hundredths of a percent, that may differ by more than
+/// `within`. `size` is that of the crop in the step, whose pixels the place in the message counts.
 pub(crate) fn screenshot(
-    (target, name, tolerance): (&str, &str, u8),
+    (target, name, (within, except)): (&str, &str, (u8, u16)),
     (saved, pixels): (&[u8], &[u8]),
     (row, channels): (usize, usize),
     size: (u32, u32),
 ) -> Option<String> {
-    let mut bytes = saved.iter().zip(pixels);
-    let pixel = bytes.position(|(a, b)| a.abs_diff(*b) > tolerance)? / channels;
-    let rows = saved.len() / channels / row;
-    let x = pixel % row * size.0 as usize / row;
-    let y = pixel / row * size.1 as usize / rows;
+    let pairs = saved.chunks(channels).zip(pixels.chunks(channels));
+    let mut differing = pairs
+        .enumerate()
+        .filter(|(_, (a, b))| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > within))
+        .map(|(pixel, _)| pixel);
+    let first = differing.next()?;
+    let count = 1 + differing.count() as u64;
+    let total = (saved.len() / channels) as u64;
+    let allowed = total * u64::from(except) / 10_000;
+    if count <= allowed {
+        return None;
+    }
+    let x = first % row * size.0 as usize / row;
+    let y = first / row * size.1 as usize / (total as usize / row);
+    // Rounded up, so that a limit of the printed share accepts this count.
+    let share = (count * 10_000).div_ceil(total) as f64 / 100.0;
+    let limit = f64::from(except) / 100.0;
     Some(format!(
-        "screenshot {target:?} differs from {name:?} at crop pixel ({x}, {y}) by more than {tolerance}"
+        "screenshot {target:?} differs from {name:?} at crop pixel ({x}, {y}) by more than {within}: {count} of {total} pixels differ ({share}%), and the limit is {allowed} ({limit}%)"
     ))
 }
 
@@ -85,6 +98,11 @@ fn a_narrow_crop_names_its_row_in_the_pixels_of_the_step() {
     let saved = vec![0; 2 * 150 * 3];
     let mut pixels = saved.clone();
     pixels[149 * 2 * 3] = 1;
-    let why = screenshot(("rule", "before", 0), (&saved, &pixels), (2, 3), (1, 100));
+    let why = screenshot(
+        ("rule", "before", (0, 0)),
+        (&saved, &pixels),
+        (2, 3),
+        (1, 100),
+    );
     assert!(why.unwrap().contains("pixel (0, 99)"));
 }

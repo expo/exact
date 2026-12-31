@@ -36,7 +36,7 @@ pub trait WindowsTestHost {
     fn screenshot(&mut self, id: &str, rect: [u32; 4]) -> Result<Shot, Problem>;
 }
 
-pub type Start = Box<dyn Fn() -> Result<Box<dyn WindowsTestHost>, String>>;
+pub type Start = Box<dyn Fn(Option<(&str, &Path)>) -> Result<Box<dyn WindowsTestHost>, String>>;
 pub(super) type Publish = fn(&Path, &Path) -> Result<Start, Unpublished>;
 
 pub fn windows_test(request: &Request, publish: Publish) -> Outcome {
@@ -44,9 +44,10 @@ pub fn windows_test(request: &Request, publish: Publish) -> Outcome {
 }
 
 enum Action<'a> {
+    Display(&'a str, String),
     Input(&'a str, WindowsInput<'a>),
     Check(&'a str, &'a Step),
-    Screenshot(&'a str, [u32; 4], &'a str, Option<u8>),
+    Screenshot(&'a str, [u32; 4], &'a str, Option<(u8, u16)>),
 }
 
 impl<'a> Action<'a> {
@@ -62,6 +63,7 @@ impl<'a> Action<'a> {
         screenshots: &mut BTreeMap<&'a str, Shot>,
     ) -> Result<(), Problem> {
         match self {
+            Self::Display(..) => Ok(()), // Supplied before launch.
             Self::Input(id, input) => {
                 let verb = match input {
                     WindowsInput::Tap => "tap",
@@ -80,9 +82,9 @@ impl<'a> Action<'a> {
                 Step::ExpectDisabled { .. } => expect::disabled(step, Some(disabled)),
                 _ => unreachable!("only admitted checks"),
             }),
-            Self::Screenshot(id, rect, name, within) => {
+            Self::Screenshot(id, rect, name, limits) => {
                 let shot = window.screenshot(id, rect)?;
-                let Some(tolerance) = within else {
+                let Some(limits) = limits else {
                     screenshots.insert(name, shot);
                     return Ok(());
                 };
@@ -95,7 +97,7 @@ impl<'a> Action<'a> {
                     )));
                 };
                 let why = expect::screenshot(
-                    (id, name, tolerance),
+                    (id, name, limits),
                     (&saved.rgb, &shot.rgb),
                     (shot.width, 3),
                     (rect[2], rect[3]),
@@ -150,7 +152,23 @@ fn admit(
             format!("requires a host from {}", test.hosts.join(", ")),
         ));
     }
-    test.steps.iter().map(action).collect()
+    test.steps.iter().enumerate().map(|(index, step)| {
+        match step {
+            Step::AnswerCall { source, body, span } => {
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Display {
+                    image: String,
+                }
+                if index != 0 {
+                    return Err((*span, format!("Put the answer for {source:?} first so captureScreens can run at startup.")));
+                }
+                let display: Display = serde_json::from_str(body).map_err(|_| (*span, format!(r#"Windows tests can answer only captureScreens. Give {source:?} a PNG beside the test, for example `with {{"image":"display.png"}}`."#)))?;
+                Ok(Action::Display(source, display.image))
+            }
+            _ => action(step),
+        }
+    }).collect()
 }
 
 fn action(step: &Step) -> Result<Action<'_>, (contract_syntax::Span, String)> {
@@ -227,8 +245,14 @@ fn action(step: &Step) -> Result<Action<'_>, (contract_syntax::Span, String)> {
             rect,
             name,
             within,
+            except,
             ..
-        } => Ok(Action::Screenshot(target, *rect, name, *within)),
+        } => Ok(Action::Screenshot(
+            target,
+            *rect,
+            name,
+            within.map(|n| (n, *except)),
+        )),
         _ => {
             if let Some(why) = step.host_refusal("windows") {
                 return Err((step.span(), why));
@@ -262,13 +286,31 @@ pub(super) fn run(
                 continue;
             }
         };
+        let display = if let Some(Action::Display(source, image)) = steps.first() {
+            let Some(path) = case
+                .root
+                .canonicalize()
+                .ok()
+                .and_then(|root| crate::test_driver::fixture(&root, image))
+            else {
+                result.unknown = Some((
+                    test.steps[0].span(),
+                    format!("Put {image:?} beside the test file."),
+                ));
+                continue;
+            };
+            Some((*source, path))
+        } else {
+            None
+        };
         let published =
             built.get_or_insert_with(|| case.publish(app, "windows", findings, publish));
         let mut window = match published
             .as_ref()
             .map_err(Clone::clone)
-            .and_then(|(start, _)| start())
-        {
+            .and_then(|(start, _)| {
+                start(display.as_ref().map(|(name, path)| (*name, path.as_path())))
+            }) {
             Ok(window) => window,
             Err(why) => {
                 result.unknown = Some((test.span, why));
@@ -293,6 +335,44 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_answer_precedes_launch() {
+        let file = contract_syntax::parse(
+            r#"test "overlay" on windows:
+  answer call "captureScreens" with {"image":"display.png"}
+  tap "stage" drag 360 220 from 40 40 mouse
+"#,
+        )
+        .unwrap();
+        let mut test = file.tests.into_iter().next().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("display.png"), b"fixture").unwrap();
+        let case = Case {
+            root: dir.path(),
+            source: "",
+            test: &test,
+        };
+        let rows = run(
+            |_, _| {
+                Ok(Box::new(|path| {
+                    assert_eq!(std::fs::read(path.unwrap().1).unwrap(), b"fixture");
+                    Ok(Box::new(Meter(0)))
+                }))
+            },
+            dir.path(),
+            &[case],
+            &mut Vec::new(),
+        );
+        assert_eq!(rows[0].0.unknown, None);
+        assert_eq!(rows[0].1, ["drag stage"]);
+        if let Step::AnswerCall { source, .. } = &mut test.steps[0] {
+            *source = "snap".into();
+        }
+        assert!(admit(&test).is_ok());
+        test.steps.reverse();
+        assert!(admit(&test).is_err());
+    }
 
     #[test]
     fn windows_plans_edits_keys_drags_and_control_checks() {
@@ -421,7 +501,7 @@ test "bad key":
             .map(|test| Case { root, source, test })
             .collect();
         let rows = run(
-            |_, _| Ok(Box::new(|| Ok(Box::new(Meter(0))))),
+            |_, _| Ok(Box::new(|_| Ok(Box::new(Meter(0))))),
             root,
             &cases,
             &mut vec![],
@@ -497,7 +577,7 @@ test "moved":
             .map(|test| Case { root, source, test })
             .collect();
         let rows = run(
-            |_, _| Ok(Box::new(|| Ok(Box::new(Meter(0))))),
+            |_, _| Ok(Box::new(|_| Ok(Box::new(Meter(0))))),
             root,
             &cases,
             &mut vec![],
@@ -511,10 +591,123 @@ test "moved":
                 .map(|(_, why)| why.as_str())
                 .collect::<Vec<_>>(),
             [
-                r#"screenshot "meter" differs from "before" at crop pixel (2, 2) by more than 89"#,
-                r#"screenshot "meter" differs from "before" at crop pixel (2, 2) by more than 0"#,
+                r#"screenshot "meter" differs from "before" at crop pixel (2, 2) by more than 89: 1 of 1728 pixels differ (0.06%), and the limit is 0 (0%)"#,
+                r#"screenshot "meter" differs from "before" at crop pixel (2, 2) by more than 0: 1 of 1728 pixels differ (0.06%), and the limit is 0 (0%)"#,
             ]
         );
+    }
+
+    /// "Ink" in a field until Enter, then drawn by another rasterizer and moved by whole pixels.
+    struct Lettering {
+        drawn: bool,
+        shift: (i32, i32),
+    }
+
+    impl Lettering {
+        /// The share of a sample `w` wide and one pixel high that the strokes cover.
+        fn coverage(x: f32, y: f32, w: f32) -> f32 {
+            const STROKES: [[f32; 4]; 7] = [
+                [4.3, 4.2, 4.3, 19.6],
+                [9.4, 9.1, 9.4, 19.6],
+                [9.4, 11.2, 14.7, 9.8],
+                [14.7, 9.8, 15.6, 19.6],
+                [20.2, 4.2, 20.2, 19.6],
+                [20.2, 14.9, 25.8, 9.3],
+                [21.9, 13.4, 26.3, 19.6],
+            ];
+            let inside = |n: &i32| {
+                let (x, y) = (
+                    x + w * ((n % 8) as f32 + 0.5) / 8.,
+                    y + ((n / 8) as f32 + 0.5) / 8.,
+                );
+                STROKES.iter().any(|[ax, ay, bx, by]| {
+                    let (dx, dy) = (bx - ax, by - ay);
+                    let along = ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy);
+                    let along = along.clamp(0., 1.);
+                    (x - ax - along * dx).hypot(y - ay - along * dy) < 1.1
+                })
+            };
+            (0..64).filter(inside).count() as f32 / 64.
+        }
+    }
+
+    impl WindowsTestHost for Lettering {
+        fn input(&mut self, _: &str, _: WindowsInput<'_>) -> Result<(), Problem> {
+            self.drawn = true;
+            Ok(())
+        }
+
+        fn expect(
+            &mut self,
+            _: &str,
+            _: &dyn Fn(&str, bool, bool) -> Option<String>,
+        ) -> Result<(), Problem> {
+            unreachable!("only crops")
+        }
+
+        fn screenshot(&mut self, _: &str, [.., w, h]: [u32; 4]) -> Result<Shot, Problem> {
+            let mut rgb = Vec::new();
+            for (y, x) in (0..h as i32).flat_map(|y| (0..w as i32).map(move |x| (y, x))) {
+                for channel in 0..3 {
+                    let ink = if self.drawn {
+                        // One alpha for the three channels.
+                        let (x, y) = (x - self.shift.0, y - self.shift.1);
+                        Self::coverage(x as f32, y as f32, 1.)
+                    } else {
+                        // Each channel covers its own third of the pixel.
+                        Self::coverage(x as f32 + channel as f32 / 3., y as f32, 1. / 3.)
+                    };
+                    rgb.push(255 - (ink * 255.) as u8);
+                }
+            }
+            let width = w as usize;
+            Ok(Shot { width, rgb })
+        }
+    }
+
+    #[test]
+    fn a_share_of_the_pixels_tells_aligned_letters_from_shifted_ones() {
+        let check = |shift: (i32, i32), limit: &str| {
+            let source = format!(
+                r#"test "Ink" on windows:
+  remember screenshot "stage" at 0 0 size 30 27 as typed
+  type "field" key "Enter"
+  expect screenshot "stage" at 0 0 size 30 27 matches typed {limit}
+"#
+            );
+            let file = contract_syntax::parse(&source).unwrap();
+            let mut window = Lettering {
+                drawn: false,
+                shift,
+            };
+            let (mut inputs, mut shots) = (Vec::new(), BTreeMap::new());
+            admit(&file.tests[0])
+                .unwrap()
+                .into_iter()
+                .find_map(|action| {
+                    match action.execute(&mut window, &mut inputs, &mut shots).err()? {
+                        Problem::Failed(why) => Some(why),
+                        Problem::Incomplete(why) => panic!("{why}"),
+                    }
+                })
+        };
+        let shifts = [(-1, 0), (1, 0), (0, -1), (0, 1)];
+        assert_eq!(check((0, 0), "except 23%"), None);
+        for shift in shifts {
+            let why = check(shift, "except 23%").expect("a shift passed");
+            assert!(why.ends_with("and the limit is 186 (23%)"), "{why}");
+        }
+        let exact = check((0, 0), "").expect("an exact match");
+        assert!(
+            exact.ends_with("169 of 810 pixels differ (20.87%), and the limit is 0 (0%)"),
+            "{exact}"
+        );
+        assert_eq!(check((0, 0), "except 0%"), Some(exact));
+        // The printed share is the lowest that accepts the count.
+        assert_eq!(check((0, 0), "except 20.87%"), None);
+        assert!(check((0, 0), "except 20.86%").is_some());
+        // `except` counts only the pixels beyond `within`.
+        assert_eq!(check((0, 0), "within 160 except 0%"), None);
     }
 
     #[test]
@@ -540,7 +733,7 @@ test "secret":
             .map(|test| Case { root, source, test })
             .collect();
         let rows = run(
-            |_, _| Ok(Box::new(|| Ok(Box::new(Window)))),
+            |_, _| Ok(Box::new(|_| Ok(Box::new(Window)))),
             root,
             &cases,
             &mut vec![],

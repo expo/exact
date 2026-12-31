@@ -6,6 +6,8 @@ mod compatibility;
 mod prebuilt;
 #[path = "build_signing.rs"]
 mod signing;
+pub use crate::bundle_plan::{comparison_plan, decode as decode_bundled_plan};
+
 use signing::MacSigner;
 #[path = "widgets.rs"]
 mod widgets;
@@ -276,6 +278,9 @@ pub fn embedded_swift_mapped(
     map: Option<&contract::SourceMap>,
     out: &Path,
 ) -> Result<EmbeddedSwift, String> {
+    reject_if!(exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
+        || exact_core_plan::calls_command(plan, "cancelClose") =>
+        "Remove beforeunload and cancelClose() from the embedded session. They require one standalone window.");
     EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
     config.validate_workspace(plan)?;
@@ -369,7 +374,34 @@ fn compile_presentation(
     preview: Option<&str>,
 ) -> Result<PresentedApp, BuildError> {
     let resources = crate::resources::plan(app_dir, release).map_err(BuildError::Admission)?;
-    let (plan, map, envelope, account) = compile_mapped_app(preview, app_dir, inputs)?;
+    let mut inputs = inputs;
+    let (plan, map, envelope, account) =
+        compile_mapped_app(preview, app_dir, inputs.as_deref_mut())?;
+    let manifest = contract::Manifest::read(app_dir)?;
+    if preview.is_some() {
+        let actor = manifest.data_actor();
+        if !actor.is_empty() {
+            let (full, sites, origin, _) = compile_mapped_app(None, app_dir, inputs)?;
+            let config = MacosAppConfig::load_mapped(app_dir, Some(&sites))?;
+            let provider = crate::calls::compile_mapped(
+                &full,
+                app_dir,
+                Some(&sites),
+                &config,
+                origin.is_some(),
+                release,
+                None,
+            )?;
+            exact_apple_tool::build::actor::check_sample(
+                "macos",
+                &plan,
+                &actor,
+                &app_code::sources(app_dir)?,
+                provider.ibc.as_deref(),
+            )
+            .map_err(BuildError::Admission)?;
+        }
+    }
     if let Some((full, sites)) = map.unpruned() {
         crate::admit::check_build_plan(
             full,
@@ -390,7 +422,7 @@ fn compile_presentation(
         release,
     );
     reject_if!(!refusals.is_empty() => presentation(plan, map, refusals));
-    let used = contract::Manifest::read(app_dir)?.check_assets(app_dir, "macos", &plan);
+    let used = manifest.check_assets(app_dir, "macos", &plan);
     used.map_err(BuildError::Admission)?;
     let packages =
         local::macos_mapped(&plan, app_dir, Some(&map)).map_err(BuildError::Admission)?;
@@ -442,7 +474,7 @@ fn admit_manifest(
     account: bool,
     release: bool,
 ) -> Result<(contract::Manifest, String), String> {
-    manifest.admit_data_actor(standalone || account, !release)?;
+    manifest.admit_data_actor(standalone || account, true)?;
     let streams =
         exact_apple_tool::build::streams::rows(&manifest, plan, standalone, account, !release)?;
     Ok((manifest, streams))
@@ -678,8 +710,9 @@ fn build_compiled(
         selected.archive_plan.app_services = app_code::services_need(app_dir, &manifest.json);
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
-    selected.archive_plan.app_http =
-        compiled.account.is_none() && plan::app_http(&config, &manifest, ibc.as_deref());
+    selected.archive_plan.app_http = (compiled.account.is_none()
+        && exact_apple_tool::build::app_http(ibc.as_deref()))
+        || (config.app_code && app_code::sends(&manifest.json));
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
     selected.archive_plan.app_secrets = exact_apple_tool::build::app_secrets(ibc.as_deref());
@@ -932,7 +965,7 @@ fn build_compiled(
     let mut swift_sources = host_sources(
         &selected,
         work_dir,
-        ibex || config.store || live || config.app_code,
+        selected.account.is_none() && (ibex || config.store || live || config.app_code),
     );
     if selected.account.is_some()
         && !selected.archive_plan.data_actor.is_empty()
@@ -1014,7 +1047,11 @@ fn build_compiled(
         (build()?, swift)
     };
     let uniform_archive = apple_tool!("build the uniform renderer" => selected.uniform
-        .then(|| uniform_archive(&selected.archive_plan, &config.minimum_os, options.release, &local_work))
+        .then(|| {
+            let plan = &selected.archive_plan;
+            let recipe = core_archive_recipe("out", plan, Some("links.rs"))?;
+            uniform_archive(&plan.target, &recipe, &config.minimum_os, options.release, &local_work)
+        })
         .transpose());
     let mut swift_args = driver.clone();
     swift_args.extend_from_slice(&clipboard_args);
@@ -1100,6 +1137,11 @@ fn build_compiled(
         true => fs::read(resources_dir.join("vectors.bin")).map_err(|e| e.to_string())?,
         false => delivery::NO_VECTORS.to_vec(),
     };
+    let app_code_digest = if selected.archive_plan.app_code {
+        app_code::delivery_digest(app_dir, plan, &manifest.json)?
+    } else {
+        None
+    };
     let delivery_json = crate::links::updates::record_host(
         delivery_json,
         &selected,
@@ -1107,6 +1149,7 @@ fn build_compiled(
         (plan, &compiled.plan_bytes),
         &vectors,
         is_update,
+        app_code_digest.as_deref(),
     )?;
     apple_tool!("write Mac update manifest" =>
         delivery::record(&resources_dir, delivery_json.as_deref(), "plan.bin",

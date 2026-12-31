@@ -19,7 +19,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app gestures=0 has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_show_file=0 has_live_updates=0 has_reminder_clicks=0
+rustflags= app_dir=app gestures=0 links_records=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_show_file=0 has_share_files=0 has_live_updates=0 has_reminder_clicks=0
 {questions}
 {flags}
 done
@@ -34,6 +34,7 @@ printf '%s' "$rustflags""#
         String::from_utf8(out.stdout).unwrap()
     };
     let built = [
+        "--has-video-cuts",
         "--has-frame-forms",
         "--has-field-commands",
         "--has-set-range-text",
@@ -56,6 +57,8 @@ printf '%s' "$rustflags""#
         "--has-motion-results",
         "--has-scroll-metrics",
         "--has-point-reads",
+        "--has-event-facts",
+        "--has-pointer-facts",
         "--has-pointers",
         "--has-page-scroll",
         "--has-own-spinbutton",
@@ -65,6 +68,7 @@ printf '%s' "$rustflags""#
         "--has-resize",
         "--has-load-sizes",
         "--has-list-strip",
+        "--has-list-pins",
         "--has-list-transitions",
         "",
     ]
@@ -73,6 +77,7 @@ printf '%s' "$rustflags""#
     assert_eq!(
         built,
         [
+            "--cfg exact_video_cuts ",
             "--cfg exact_android_frame_forms ",
             "--cfg exact_field_commands ",
             "--cfg exact_set_range_text ",
@@ -95,6 +100,8 @@ printf '%s' "$rustflags""#
             "--cfg exact_motion_results --cfg exact_reveal_results ",
             "--cfg exact_scroll_metrics ",
             "--cfg exact_point_reads ",
+            "--cfg exact_event_facts ",
+            "--cfg exact_event_facts --cfg exact_android_pointer_facts ",
             "--cfg exact_pointers ",
             "--cfg exact_page_scroll ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
@@ -104,6 +111,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_geometry_observers ",
             "--cfg exact_load_sizes ",
             "--cfg exact_list_strip ",
+            "--cfg exact_list_pins ",
             "--cfg exact_list_transitions ",
             ""
         ]

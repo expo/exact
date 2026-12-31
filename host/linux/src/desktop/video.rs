@@ -1,10 +1,19 @@
 //! The videos of a GTK window (LLP 1042). An element keeps its player while it is mounted.
+#[cfg(test)]
+mod cut_tests;
 #[cfg(all(test, feature = "reads", feature = "context-menus"))]
 mod feed_tests;
+#[cfg(all(
+    test,
+    feature = "activity-trial",
+    feature = "context-menus",
+    feature = "signed-live"
+))]
+mod pair_tests;
 mod player;
 mod stream;
 #[cfg(test)]
-mod stream_tests;
+pub(super) mod stream_tests;
 #[cfg(test)]
 mod tests;
 use super::{raster, worker::Target, Action, Control};
@@ -26,7 +35,7 @@ use stream::{Guide, Room};
 pub(super) struct Packet {
     pub(super) facts: VideoFacts,
     /// Whether the window may read the address.
-    permitted: bool,
+    pub(super) permitted: bool,
     pub(super) poster: Option<raster::Photo>,
     fit: u32,
     /// The widths of the top, right, bottom and left border, which the picture leaves free.
@@ -60,6 +69,7 @@ impl Packet {
 pub(super) struct Event {
     pub(super) target: Target,
     pub(super) source: String,
+    pub(super) cuts: Option<String>,
     pub(super) kind: EventKind,
     pub(super) time: Option<f64>,
 }
@@ -69,13 +79,65 @@ impl Event {
         (self.target.node, self.target.generation)
     }
 
+    fn played(&self) -> (&str, Option<&str>) {
+        (&self.source, self.cuts.as_deref())
+    }
+
     pub fn apply(self, engine: &mut CoreEngine) -> Result<(), String> {
-        engine.video_event(self.key(), &self.source, self.kind, self.time)
+        engine.video_event(self.key(), self.played(), self.kind, self.time)
     }
 
     #[cfg(feature = "origin")]
     pub fn collect(self, engine: &mut exact_engine_origin::Collecting) -> Result<(), String> {
-        engine.video_event(self.key(), &self.source, self.kind, self.time)
+        engine.video_event(self.key(), self.played(), self.kind, self.time)
+    }
+}
+
+/// Keeps what the videos of a replaced page say from the next page, which can give its video the
+/// same node and generation.
+#[derive(Default)]
+pub(super) struct Fence {
+    /// The last visit of a screen that expired or of a release that an update replaced.
+    retired: u64,
+    /// What the videos said since the page froze for an update. A change of the page would end the
+    /// update.
+    #[cfg(feature = "signed-live")]
+    held: Option<Vec<Box<Event>>>,
+}
+
+impl Fence {
+    #[cfg(any(feature = "account", feature = "signed-live"))]
+    pub fn retire(&mut self, visit: u64) {
+        self.retired = visit;
+        #[cfg(feature = "signed-live")]
+        {
+            self.held = None;
+        }
+    }
+
+    #[cfg(feature = "signed-live")]
+    pub fn freeze(&mut self) {
+        self.held = Some(Vec::new());
+    }
+
+    /// The page goes on without the update and hears what its videos said.
+    #[cfg(feature = "signed-live")]
+    pub fn resume(&mut self) -> impl Iterator<Item = Action> {
+        let held = self.held.take();
+        held.into_iter().flatten().map(Action::Played)
+    }
+
+    /// Returns the event if the page hears it now.
+    pub fn pass(&mut self, event: Box<Event>) -> Option<Action> {
+        if event.target.visit <= self.retired {
+            return None;
+        }
+        #[cfg(feature = "signed-live")]
+        if let Some(held) = &mut self.held {
+            held.push(event);
+            return None;
+        }
+        Some(Action::Played(event))
     }
 }
 
@@ -139,18 +201,27 @@ impl ObjectSubclass for ViewData {
 impl ObjectImpl for ViewData {}
 impl WidgetImpl for ViewData {
     fn snapshot(&self, frame: &gtk4::Snapshot) {
-        let view = self.obj();
-        let [top, right, bottom, left] = self.edges.get();
+        // The stage of the uniform renderer shows it.
+        if !cfg!(feature = "uniform") {
+            self.obj().paint(frame);
+        }
+    }
+}
+
+impl View {
+    pub fn paint(&self, frame: &gtk4::Snapshot) {
+        let (view, data) = (self, self.imp());
+        let [top, right, bottom, left] = data.edges.get();
         let (w, h) = (
             view.width() as f32 - left - right,
             view.height() as f32 - top - bottom,
         );
-        if let Some(drawn) = self
+        if let Some(drawn) = data
             .poster
             .borrow()
             .drawn
             .as_ref()
-            .filter(|_| !self.began.get())
+            .filter(|_| !data.began.get())
         {
             let cr = frame.append_cairo(&graphene::Rect::new(left, top, w, h));
             cr.translate(left.into(), top.into());
@@ -161,11 +232,11 @@ impl WidgetImpl for ViewData {
                 .and_then(|_| cr.paint());
             return;
         }
-        let Some(picture) = &*self.picture.borrow() else {
+        let Some(picture) = &*data.picture.borrow() else {
             return;
         };
         let size = [picture.width(), picture.height()].map(f64::from);
-        let place = crate::frame::image_box(self.fit.get(), w as i32, h as i32, size[0], size[1]);
+        let place = crate::frame::image_box(data.fit.get(), w as i32, h as i32, size[0], size[1]);
         let [x, y, width, height] = place.map(|n| n as f32);
         frame.push_clip(&graphene::Rect::new(left, top, w, h));
         frame.append_texture(
@@ -174,9 +245,14 @@ impl WidgetImpl for ViewData {
         );
         frame.pop();
     }
-}
 
-impl View {
+    /// Draws the view again, or the stage that shows it.
+    fn redraw(&self) {
+        self.queue_draw();
+        #[cfg(feature = "uniform")]
+        super::uniform::redraw(self);
+    }
+
     pub fn new(app: Sender<Action>, rates: Rates) -> Self {
         let view: Self = glib::Object::new();
         view.set_overflow(Overflow::Hidden);
@@ -192,7 +268,7 @@ impl View {
         let framed = data.fit.replace(packet.fit) != packet.fit
             || data.edges.replace(packet.edges) != packet.edges;
         if framed {
-            self.queue_draw();
+            self.redraw();
         }
         let size = (c.rect.w, c.rect.h);
         if data.size.replace(size) != size || framed {
@@ -200,7 +276,9 @@ impl View {
         }
         let mut player = data.player.borrow_mut();
         match &mut *player {
-            Some((facts, player)) if facts.source == packet.facts.source => {
+            Some((facts, player))
+                if (&facts.source, &facts.cuts) == (&packet.facts.source, &packet.facts.cuts) =>
+            {
                 if *facts != packet.facts {
                     facts.clone_from(&packet.facts);
                     if let Some(player) = player {
@@ -209,9 +287,13 @@ impl View {
                 }
             }
             player => {
-                data.picture.replace(None);
-                data.began.set(false);
-                self.queue_draw();
+                // Another list of cuts of a file keeps the picture until it has its own.
+                let same = |old: &(VideoFacts, _)| old.0.source == packet.facts.source;
+                if !player.as_ref().is_some_and(same) {
+                    data.picture.replace(None);
+                    data.began.set(false);
+                    self.redraw();
+                }
                 *player = Some((packet.facts.clone(), self.open(c, packet)));
             }
         }
@@ -241,7 +323,7 @@ impl View {
         let Some(photo) = packet.poster.as_ref().filter(|_| !self.imp().began.get()) else {
             if poster.drawn.is_some() {
                 *poster = Poster::default();
-                self.queue_draw();
+                self.redraw();
             }
             return;
         };
@@ -260,7 +342,7 @@ impl View {
         poster.drawn = (size.0 > 0 && size.1 > 0)
             .then(|| photo.compose(size, device, sources, dark, self.color()))
             .flatten();
-        self.queue_draw();
+        self.redraw();
     }
 
     fn open(&self, c: &Control, packet: &Packet) -> Option<Player> {
@@ -271,11 +353,12 @@ impl View {
             return None;
         }
         let app = self.imp().app.borrow().clone().unwrap();
-        let (target, told) = (c.target, source.clone());
+        let (target, told, cuts) = (c.target, source.clone(), packet.facts.cuts.clone());
         let tell = move |kind, time| {
             let _ = app.send(Action::Played(Box::new(Event {
                 target,
                 source: told.clone(),
+                cuts: cuts.clone(),
                 kind,
                 time,
             })));
@@ -319,7 +402,7 @@ impl View {
                     view.imp().began.set(true);
                     view.imp().poster.take();
                 }
-                view.queue_draw();
+                view.redraw();
             }
         });
         Some(player)

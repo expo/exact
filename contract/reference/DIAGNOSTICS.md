@@ -1668,6 +1668,22 @@ unknown field `…` on `redirect`
 a computed `…` in a call's style is a number; write a percentage or a keyword as a literal, or choose between literals: `cond ? "100%" : "50%"`
 ```
 
+### `syntax-skip-invalid`
+
+```contract
+type Post = { id: string skip invalid }
+source posts() -> Post[]:
+  url "https://a.test/posts"
+component App:
+  resource posts = posts() as shape Post[]
+  view:
+    text posts.length.toString()
+```
+
+```text
+1:26 [syntax-skip-invalid] `skip invalid` leaves items out of a list. Write it after a list type, as in `Post[] skip invalid`
+```
+
 ### `syntax-slashdash-placement`
 
 ```contract
@@ -2481,6 +2497,7 @@ component A:
 ### `type-close`
 
 ```text
+`cancelClose()` takes no arguments. It declines a pending quit.
 `close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`, or on iOS the search of a header whose field has it; nothing else
 ```
 
@@ -4872,7 +4889,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, canOpenURL, openURL, restartSession, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, showFile, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, flashScrollIndicators, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, setWindowAlwaysOnTop, setWindowIgnoreMouseEvents, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, canOpenURL, openURL, restartSession, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, showFile, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, flashScrollIndicators, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, cancelClose, setWindowOpacity, setWindowAlwaysOnTop, setWindowIgnoreMouseEvents, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -5766,6 +5783,7 @@ component App:
 `pages=` on route `…` produces `…`, which collides with a declared `redirect`
 `pages=` on route `…` produces `…`, which collides with a page of route `…`
 `pages=` on route `…` produces `…`, which collides with literal route `…`
+… Remove this page from … or declare … first.
 ```
 
 ### `route-pages-duplicate`
@@ -6062,6 +6080,8 @@ component Child:
 ### `route-split-target`
 
 ```text
+On …, `exact.navigation` needs a routed pane. Use an `outlet` or give the root a `navigationKey` and bind each pane’s `navigationKey` to its visit ID.
+The shape of `exact.navigation` does not match its record. Declare `entries` as a list of `{ id: string, interactive: bool, width: number }`.
 This host cannot read splitCollapsed. Use empty= for the initial detail or a host bridge for the split state.
 This host shows one screen of a split at a time, so `visitVisible()` cannot follow the panes. Remove `split` from the route in this entry, or move the task or request to the root component and compare `top(nav).name` in its `when`.
 `…` cannot hide a split's pane. Keep … for iOS and macOS.…
@@ -6337,6 +6357,7 @@ component App:
 
 ```text
 a `…` on the slot's chain in `…`: …, and the slot's fill would not show
+… and hides the slot fill. Choose a transform that leaves the slot visible.
 ```
 
 ### `lower-anatomy-slot-placement`
@@ -6933,6 +6954,12 @@ the rows of `…` come from `…`; write to an origin collection
 field `…` of shape `…` is `…`, which served collection `…` (at …) cannot hold: a served row holds a string, number or bool, or an option of one, in each field; an enum, an id, a nested record or a list is later work
 ```
 
+### `lower-collection-skip-invalid`
+
+```text
+remove `skip invalid` from `source …()`: a collection deletes the stored rows that its reply leaves out
+```
+
 ### `lower-collection-source`
 
 ```text
@@ -7366,6 +7393,23 @@ component App:
 8:3 warning [lower-first-page-only] only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`. If an answer can hold only a few rows, give its list a maximum below 50, as in `Row[10]`
 ```
 
+### `lower-fixed-height`
+
+```contract
+component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column gap=8:
+      button "Save the letter" height=46 press=save
+      text (saved ? "Saved" : "Not saved")
+```
+
+```text
+7:39 warning [lower-fixed-height] This button has `height=46`, and its title grows when a reader sets larger text in the system or the browser, so the height can then cut the words. Write `min-height=46` instead: the button has this height at the usual text size and grows with its title. Where the height must stay, `height="46px"` says so
+```
+
 ### `lower-fixed-text`
 
 ```contract
@@ -7601,6 +7645,18 @@ component App:
 
 ```text
 4:11 [lower-glass-group] Move `glassGroup` from `image` to an enclosing `box`, `row` or `column`.
+```
+
+### `lower-glass-union`
+
+```contract
+component App:
+  view:
+    row -exact-glass-union="pages"
+```
+
+```text
+3:9 [lower-glass-union] `-exact-glass-union` joins the glass of sibling buttons: write it on a `button` with `buttonStyle="glass"` or `"clear-glass"`
 ```
 
 ### `lower-grid-columns`
@@ -8158,6 +8214,7 @@ component App:
 ### `lower-list-height`
 
 ```text
+Use a positive number for `estimated-item-width` or write `estimated-item-width="fit(3)"` with a whole count from 1 to 65535
 `initial-item-count` is one literal whole number of rows, 1 to 64
 `item-height` was the deleted windowed list's; write `virtualized=true estimated-item-height=N`, which measures every row
 row height hints belong on `list`
@@ -8298,7 +8355,8 @@ A command with `alternate` replaces the button directly before it while Option i
 An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`
 Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor.
 `-exact-menu="selection"` on a reader requires iOS or macOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button.
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
+`-exact-menu="shortcut only"` …
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. On iOS use `shortcut only` for a page shortcut. A link takes only `icon`
 `only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
 `only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
 `status` already takes the button out of the window. Use `status` alone and remove `only`
@@ -9351,31 +9409,6 @@ component App:
 
 ```text
 4:33 warning [lower-shared-twice] `sharedElement="label"` is also on the element at line 5, and they show together. A name moves only while one element on the screen has it, so none of them moves. Give each its own name, or show one at a time
-```
-
-### `lower-signed-out-answer`
-
-```contract
-type Orders = { title: string }
-source getOrders(token: string) -> Orders:
-  url "https://notes.example/orders?of={token}"
-routes nav:
-  tab home "/"
-  login "/login"
-component App:
-  state token = "" persist
-  resource orders = getOrders(token) as shape Orders
-  action signOut():
-    token = ""
-    nav = reset(nav, "/login")
-  view:
-    column navigationKey=`${top(nav).id}`:
-      text orders.title
-      button "Sign out" press=signOut
-```
-
-```text
-9:3 warning [lower-signed-out-answer] after a sign-out the next person sees what `orders` loaded for the one who left, until a new answer arrives, or for good if that request fails. The request reads `token`, which `signOut` clears. Add `when token != ""`, which removes the answer as soon as it is false
 ```
 
 ### `lower-single-tab`
@@ -10454,7 +10487,6 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-module-target-unsupported`
 
 ```text
-An iOS account collection needs an active scene to restore the login before it can verify a call's recipient. Remove callEvents or use it with a local collection.
 An iOS collection cannot track HTTP requests from pushmessage before a window opens. Remove pushmessage or use a standalone iOS app with one window.
 Bind notificationclick on the root to receive scheduleLocal actions.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
@@ -10463,15 +10495,17 @@ On …, `…` from `@exact/notifications` runs only from Contract. Remove it fro
 Place a Viewfinder from @exact/media to call … on the active camera.
 Remove `…` from `…` on `…`. …
 Remove `…` from `…` on `…`. ……
-Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
+Remove `…` from scheduleLocal on …, or make the call under `if page.platform != "web":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove `…` on … or use it in a macOS entry.
-Remove actions from scheduleLocal on …. iOS, macOS and Windows support local reminder buttons.
+Remove actions from scheduleLocal on …. iOS, macOS, Linux and Windows support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
+Remove delivery.json or dataActor. Apple updates cannot change the shared sources or WebSocket transport linked into the app.
 Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
+Set `placeholder=none` in each ReminderAction on linux, and open a page with a text field from the button. Only iOS, macOS and Windows put a text field in a reminder.
 The web cannot load `exact:secrets`, because every script of a page can read what the page stores. Remove the import. Let your server keep the login in an HttpOnly cookie.
 Use … from … on … in a standalone app without ….
 Use … with scheduleLocal in the same app.
@@ -10482,6 +10516,7 @@ Use … with scheduleLocal in the same app.
 `…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Move `…` from `launch` to `host.macos.launch` in app.json, which iOS does not read.
+linux loads `exact:secrets` only in an app with `dataActor`. Remove the import from this target's entry, or name the sources that use the secret in `dataActor` in app.json.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
 … is not supported on `…`: …
 ```
@@ -10611,8 +10646,8 @@ component A:
 ### `contract-ts-driver`
 
 ```text
-A confined dataActor needs bytecode alone for iOS or macOS. Rebuild without --map.
-The installed exact-ts-build is older than this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
+A confined dataActor needs bytecode alone for iOS, Linux or macOS. Rebuild without --map.
+The installed exact-ts-build does not match this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal
 invalid TypeScript driver result: expected bundle and manifest
@@ -10651,7 +10686,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-typescript-unsupported`
 
 ```text
-The watch entry cannot run `app.ts` to answer `…`. Move this call to the phone or use Contract state or bundled data on the watch.
+The watch entry cannot run `app.ts` to answer `…`. Export it from `watchos.ts` or use Contract state or bundled data on the watch.
 The … entry does not support TypeScript data modules. Build the main app without `--entry` to use `app.ts`.
 ```
 
@@ -11142,12 +11177,12 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
-/dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor cannot use app.rs.
+/dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
+/dataActor: This target cannot use dataActor beside this collection. On iOS and macOS the collection must belong to an account, and on Linux it must stay on the device. Remove dataActor or the collection.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
-The uniform renderer cannot show an image’s `placeholder` or `fadeDuration`. Remove `renderer` from app.json to use the platform’s image view.
 Use an ordinary iOS window host or remove handoff=true from the route.
 ```
 
@@ -11404,7 +11439,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `strings-table`
 
 ```text
-rename …: it cannot begin with a message that has arms, and then U+001F
+rename …: it cannot begin with U+001F, or with a message that has arms and then U+001F
 ```
 
 ### `strings-unknown-key`
@@ -11532,14 +11567,15 @@ For `requestPermission("accelerometer", …)`, declare the canvas name under `wo
 ### `share-file-target`
 
 ```text
-`…` cannot share files yet. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
-`…` needs an app file under `app:/data`, `app:/cache` or `app:/tmp` with a matching `fs.read` grant in app.json. Add a line such as `fs.read app:/data` to `grants`, or share the contents with `text=`.
+`windows` cannot share a picture of an element yet. Share it only where the `canSharePictures` field of `exactPage()` is true, or share an app file or text.
+`…` cannot share files yet in an app with a collection. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
+`…` needs an app file under … with a matching `fs.read` grant in app.json. Add a line such as `fs.read app:/data` to `grants`, or share the contents with `text=`.
 ```
 
 ### `share-outcome-target`
 
 ```text
-`…` cannot answer `send … = share(…)` yet. iOS, macOS and the web report the outcome. ….
+`…` cannot answer `send … = share(…)` yet. iOS, macOS, Windows and the web report the outcome. ….
 ```
 
 ### `share-preview-target`
@@ -11557,7 +11593,6 @@ For `requestPermission("accelerometer", …)`, declare the canvas name under `wo
 ### `surface-color-target`
 
 ```text
-`…=color("…")` names a token with a `-exact-platform-color()`, which only a surface on the web gets. For …, name a token whose colours the design writes, or a colour role
 `…=color(…)` passes a colour to a surface, which … does not do yet. The web, Android, iOS, macOS, Linux and Windows do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
 ```
 
@@ -12803,6 +12838,7 @@ the iPhone widget draws a `text` in one style; put the pieces beside each other 
 ### `snapshot-value`
 
 ```text
+`…` cannot use `-exact-tight` or `-exact-loose` on `line-height`. …
 `…`: a snapshot cannot scroll or stick; write static, relative or absolute as literal choices
 `…`: a snapshot cannot scroll; write visible, hidden or clip on both axes
 a tap on the Android notification opens one `link` of `lockScreen`, and this one is inside an `if`, a `match` or a `for`: choose the address in one `link` outside of it, such as `path("order", id)` with string fields of the state
@@ -12836,6 +12872,7 @@ a tap on the Android notification opens the first `link` of `lockScreen`: write 
 `…` cannot scale `font-size` with `-exact-scaled()`. Use `font-size=20` for a fixed size or `font-size="-exact-title2"` for the platform size.
 `…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
 `…` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.
+`…` cannot use `-exact-tight` or `-exact-loose` on `line-height`. …
 `…` on `…`: a terminal entry cannot draw `…`…
 ```
 

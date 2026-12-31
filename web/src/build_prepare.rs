@@ -127,6 +127,7 @@ pub(crate) fn prepare_for(
         let mut check = |unpruned| {
             let mut census = census::Census::default();
             census.check_only = true;
+            census.dev_previews = true;
             census.jobs = jobs.clone();
             // Files that the last build published need no new check.
             census.asset_cache.clone_from(&assets);
@@ -189,6 +190,7 @@ pub(crate) fn prepare_for(
             "The navigation bindings emitted no cold activation".into()
         };
         census.check_only = previous.check_only;
+        census.dev_previews = previous.dev_previews;
         census.jobs = previous.jobs;
         census.offline = previous.offline;
         census.surfaces = previous.surfaces;
@@ -197,6 +199,7 @@ pub(crate) fn prepare_for(
         census.asset_cache = previous.asset_cache;
         census.app_bundle = previous.app_bundle;
         census.app_code = previous.app_code;
+        census.dev_site = previous.dev_site;
         census.agent_manifest = previous.agent_manifest;
         census.test_hooks = previous.test_hooks;
         census.session_selection = previous.session_selection;

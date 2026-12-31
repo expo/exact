@@ -57,6 +57,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// Run the `pan` of an element with a distance, or its `panrelease` with a velocity. A
+    /// `pancancel` without an action is a `panrelease` at rest.
+    #[cfg(feature = "pointer-events")]
+    pub fn terminal_pan(
+        &mut self,
+        node: u32,
+        event: EventKind,
+        values: [f32; 2],
+    ) -> Result<(), String> {
+        let Some((session, slot)) = self.mounted_node(node) else {
+            return Ok(());
+        };
+        let (event, values) = match event {
+            EventKind::Pancancel if session.handler(slot, event).is_some() => {
+                return self.companion_dispatch(node, event, None, &[]);
+            }
+            EventKind::Pancancel => (EventKind::Panrelease, [0.; 2]),
+            EventKind::Pan | EventKind::Panrelease => (event, values),
+            _ => return Err("invalid companion pan".into()),
+        };
+        let values = values.map(|v| Value::Number(v.into()));
+        self.companion_dispatch(node, event, None, &values)
+    }
+
     // Text delivery already falls back to change when there is no input
     // handler. Only a field with both handlers needs a separate commit.
     pub fn terminal_needs_commit(&self, node: u32) -> bool {
@@ -80,6 +104,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             None,
             &[Value::str(text), Value::record(vec![Value::str("")])],
         )
+    }
+
+    /// Whether the field hears `paste`, and then whether its action reads the HTML.
+    pub fn terminal_pastes(&self, node: u32) -> Option<bool> {
+        let (session, slot) = self.mounted_node(node)?;
+        session.handler(slot, EventKind::Paste)?;
+        Some(exact_core_plan::paste_html_required(&self.plan))
+    }
+
+    /// `html` counts only where an action reads it. No file comes with the text.
+    pub fn terminal_paste(
+        &mut self,
+        node: u32,
+        text: &str,
+        html: Option<&str>,
+    ) -> Result<(), String> {
+        let Some(reads_html) = self.terminal_pastes(node) else {
+            return Ok(());
+        };
+        let (_, slot) = self.mounted_node(node).expect("a field that hears `paste`");
+        if self.locked_field(slot) {
+            return Ok(());
+        }
+        let mut fields = vec![Value::str(text), Value::list(vec![])];
+        if reads_html {
+            fields.push(html.map_or(Value::NONE, |html| Value::some(Value::str(html))));
+        }
+        let event = Value::record(fields);
+        self.companion_dispatch_at(slot, EventKind::Paste, Some(event), &[])
     }
 
     pub fn terminal_marked(&mut self, node: u32, text: &str) -> Result<(), String> {
@@ -186,6 +239,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         node: u32,
         event: EventKind,
         sample: PointerSample,
+        moved: [f32; 2],
+        captured: bool,
     ) -> Result<(), String> {
         let button = match event {
             EventKind::Pointerdown | EventKind::Pointerup | EventKind::Pointercancel => 0.,
@@ -195,10 +250,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A mouse without a pressure sensor reports 0.5 while a button is down.
         let (buttons, pressure) = if sample.pressed { (1., 0.5) } else { (0., 0.) };
         let session = self.session.as_ref().ok_or("no session")?;
-        let id = self.view.numbers.resolve(&session.reader(), node);
-        let facts = id.map_or_else(Vec::new, |id| {
-            session.pointer_facts(|| Some(id), [0.; 2], sample.border.map(f64::from), 0)
-        });
+        let target = || {
+            if captured {
+                self.view.numbers.resolve(&session.reader(), node)
+            } else {
+                self.under(node, sample.border)
+            }
+        };
+        let facts = session.pointer_facts(
+            target,
+            moved.map(f64::from),
+            sample.border.map(f64::from),
+            sample.modifiers,
+        );
         let record = crate::input::pointer_record(
             ("mouse", 1.),
             sample.border.map(f64::from),

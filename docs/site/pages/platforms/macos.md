@@ -4,6 +4,8 @@ Exact builds a native AppKit app for Macs with Apple silicon. `exact dev macos` 
 
 A slider can set [a run-time dial](../forma.md#let-a-person-change-a-dial) with `setDial("hue", value)`. Add `persist` to the dial in `app.forma` to open in the saved colours.
 
+To [share a TypeScript client across calls](../typescript.md#share-typescript-state-across-calls), list its sources in `dataActor.sources`. Build from source without a host pack or `delivery.json`. Run `exact check macos --release` before `exact build macos --release`. Direct and Mac App Store releases require `wss://`. If you manage sign-in yourself, reset navigation whenever the user changes.
+
 ## Install the tools
 
 On a Mac with Apple silicon, follow [Install Exact](../start.md#install-exact) and install Xcode. An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
@@ -138,8 +140,6 @@ Buttons in a page's `header` go in the window's toolbar. If the first of them ap
 
 The Mac host requires macOS 14.0 or later. Set `host.macos.minimumOS` to a later version if your app needs one. Omitting it targets macOS 14.0.
 
-Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for). To load plain HTTP from local hosts, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`, or `allowsArbitraryLoads` for any host. A plain HTTP request from `app.ts` to [a device on the local network](../typescript.md#talk-to-a-device-on-the-local-network) needs neither setting.
-
 ```json
 {
   "host": {
@@ -150,6 +150,18 @@ Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as
   }
 }
 ```
+
+Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for).
+
+By default, macOS allows plain HTTP to a loopback address, such as `http://127.0.0.1:3000`, and blocks it to other hosts. This applies to pictures, HTTP data sources, web views and native modules. To allow more, set one of these keys to `true` in `host.macos.appTransportSecurity`:
+
+- `allowsLocalNetworking` permits local hosts.
+- `allowsArbitraryLoadsInWebContent` permits any host, only in web views. You can combine it with `allowsLocalNetworking`.
+- `allowsArbitraryLoads` lifts the block for the whole app and takes precedence over the other two.
+
+The [`Browser` view](../../../@main/modules/PACKAGES.md#exactwebview) refuses an `http:` address in `src` with any of these keys, unless the host is `127.0.0.1`. To show another plain HTTP page, create a `WKWebView` in a [native view of your own](../../../@main/modules/AUTHORING.md#build-a-widget).
+
+A plain HTTP request from `app.ts` to [a device on the local network](../typescript.md#talk-to-a-device-on-the-local-network) needs none of these keys. A request from `app.ts` to a public host needs HTTPS even with them.
 
 ### Ignore the click that activates the window
 
@@ -360,6 +372,8 @@ component App:
 - Windows that show this row share the arrangement. Each window supplies its own titles, disabled buttons and actions.
 
 The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
+
+To give a viewer more room in full screen, set `host.macos.window.autoHideToolbar` to `true` in `app.json`. Enter full screen with the green button or `requestFullscreen()`. Move the pointer to the menu bar to reveal the same commands in the order you chose. Leaving full screen restores the toolbar’s previous visibility. A toolbar you hid stays hidden.
 
 To start with text under the icons, put `value="both"` on the window toolbar row. Use `"icons"` for icons alone or `"labels"` for text alone. Omit `value` to keep the usual appearance. AppKit shows icons alone in a compact toolbar.
 
@@ -651,7 +665,7 @@ Run the executable in a built app with these flags to press, type and resize wit
 
 If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1. When it cannot write the report or the picture, or runs with `--exact-background` and cannot open its page, it says why on stderr and exits with status 1.
 
-AppKit can leave a module's native view blank in a page picture, such as a web view that has just loaded. To supply the picture yourself, [override `ExactNativeInstance.snapshot` in the view's Swift class](../../../@main/modules/AUTHORING.md#fit-a-short-html-note-to-the-pane-on-ios-and-macos). Both `--exact-snapshot-png` and the `snapshot` command of the [control socket](#capture-and-measure-a-hidden-window) use it, except with `"scope":"window"`.
+AppKit can leave a module's native view blank in a page picture, such as a web view that has just loaded, and it always leaves out [the video of an `AVPlayerLayer`](../../../@main/modules/AUTHORING.md#show-a-video-in-a-picture-of-a-mac-page). To supply the picture yourself, [override `ExactNativeInstance.snapshot` in the view's Swift class](../../../@main/modules/AUTHORING.md#fit-a-short-html-note-to-the-pane-on-ios-and-macos). Both `--exact-snapshot-png` and the `snapshot` command of the [control socket](#capture-and-measure-a-hidden-window) use it, except with `"scope":"window"`.
 
 The socket asks only the views already mounted. All views together have two seconds to answer. A view that replies with `nil` or misses the deadline keeps AppKit's drawing.
 
@@ -698,7 +712,7 @@ Separate the steps with `;`. The pages of other tabs and the pages under the top
 | `bench-press:<testId>:<count>` | Presses it 1 to 5000 times and times each press. |
 | `wait:<milliseconds>` | Waits for that long. |
 | `wait-for:<testId>:<milliseconds>` | Waits until the element is in sight, for 1 to 60000 milliseconds at most. |
-| `type:<testId>:<text>` | Replaces the text of a field that a person can edit. The text cannot contain `;`. |
+| `type:<testId>:<text>` | Replaces the text of a field that a person can edit. `maxlength` cuts the text, as it cuts a paste. The text cannot contain `;`. |
 | `submit:<testId>` | Submits a field, as Enter does. |
 | `focus:<testId>`, `blur:<testId>` | Moves the focus to the element, or away from the element that has it. |
 | `select:<testId>:<value>`, `range:<testId>:<number>`, `toggle:<testId>` | Changes a menu of options, a slider, or a checkbox or switch. |
@@ -1397,6 +1411,8 @@ The [undo manager](https://developer.apple.com/library/archive/documentation/Coc
 
 ## Exchange messages with an HTML document
 
+For an HTTPS page, set `height`, `sandbox` and `navigate=` on the `iframe`. Call `preventDefault()` in the action to keep the current page. WebKit asks again for a redirect.
+
 An `iframe` with a local HTML file or a `data:text/html` URL runs the scripts of its document when it has `sandbox="allow-scripts"` and a `message` or `navigate` handler. Use `navigate=` to hear which link a person clicks while keeping the document in place. With `message=`, the app and the document send each other texts as they do [on Windows](windows.md#exchange-messages-with-a-document), and the example there runs on a Mac unchanged. On a Mac the scripts cannot reach into an `iframe` inside the document: its `contentDocument` is `null`.
 
 `reload("board")` starts the document in the `iframe` with the `id` `board` again. Its `load` action runs again, and a `postMessage` after it in the same action goes to the new start.
@@ -1438,7 +1454,7 @@ Cancelling leaves the folder unchanged. A failed write shows an alert. The actio
 
 ## Export a prepared file
 
-`exact check macos` refuses the path form of `saveFile` (copy an existing file) and `showSaveFilePicker` (choose a destination). For **Save As**, use the [deck module and Contract button](ios.md#export-a-prepared-file) and implement `exportDeck` in `modules/deck/macos/Deck.swift`.
+`exact check macos` refuses the path form of `saveFile` (copy an existing file) and `showSaveFilePicker` (choose a destination). For **Save As**, use an app-owned export module. The [iOS example](ios.md#export-a-prepared-file) creates a module named `deck` and calls `exportDeck` from a Contract button. To use the same button on Mac, implement `exportDeck` in `modules/deck/macos/Deck.swift`.
 
 Use `self.context.present` to [show an `NSSavePanel` as a sheet](https://developer.apple.com/documentation/appkit/nssavepanel/beginsheetmodal%28for%3Acompletionhandler%3A%29) on the active window. Set `nameFieldStringValue` to `args.suggestedName` before presenting the sheet.
 

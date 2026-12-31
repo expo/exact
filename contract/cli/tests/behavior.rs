@@ -288,16 +288,12 @@ component App:
       button "Clear" press=clear
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["ios", "macos", "web", "linux"] {
+    for host in ["ios", "macos", "web", "linux", "windows"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    for (host, why) in [
-        ("android", "launcher counts the notifications"),
-        ("windows", "windows"),
-    ] {
-        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
-        assert!(errors[0].message.contains(why), "{host}: {errors:?}");
-    }
+    let errors = contract::check_plan_target(&plan, "android", Some(&map), path).unwrap_err();
+    let why = "launcher counts the notifications";
+    assert!(errors[0].message.contains(why), "{errors:?}");
     let refused = |source: &str| {
         let compiled = contract::compile_path_source_mapped(path, source);
         compiled.err().expect("a refusal").message
@@ -321,7 +317,7 @@ fn notification_reads_and_requests_require_a_provider_on_the_target() {
     send answer = requestNotificationPermission()
   view:
     button current.state press=ask"#,
-            &["ios", "macos", "android", "web"][..],
+            &["ios", "macos", "android", "linux", "web", "windows"][..],
         ),
         (
             "pushSubscription, PushSubscription",
@@ -398,15 +394,53 @@ component App:
 "#
         );
         let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
-        for host in ["ios", "macos", "android"] {
+        for host in ["ios", "macos", "android", "linux", "windows"] {
             contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
         }
-        for host in ["linux", "windows", "web"] {
-            let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
-            let expected = format!("Remove `{option}` from scheduleLocal on {host}, or");
-            assert!(errors[0].message.starts_with(&expected), "{errors:?}");
-        }
+        let errors = contract::check_plan_target(&plan, "web", Some(&map), path).unwrap_err();
+        let expected = format!("Remove `{option}` from scheduleLocal on web, or");
+        assert!(errors[0].message.starts_with(&expected), "{errors:?}");
     }
+}
+
+#[test]
+fn linux_takes_reminder_buttons_without_a_text_field() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let check = |placeholder: &str, send: &str, host: &str| {
+        let source = format!(
+            r#"use scheduleLocal, ReminderAction, notificationclick, NotificationEvent from "@exact/notifications"
+component App:
+  state heard = ""
+  action receive(e: NotificationEvent):
+    heard = e.action
+  action remind:
+    scheduleLocal(id="one", title="Review", actions=[ReminderAction(action="done", title="Done", placeholder={placeholder}, textInputButtonTitle={send})])
+  view:
+    column notificationclick=receive:
+      button "Remind" press=remind
+      text heard
+"#
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        contract::check_plan_target(&plan, host, Some(&map), path)
+    };
+    for host in ["ios", "macos", "linux", "windows"] {
+        check("none", "none", host).unwrap();
+    }
+    let reply = ["some(\"Note\")", "some(\"Send\")"];
+    for host in ["ios", "macos", "windows"] {
+        check(reply[0], reply[1], host).unwrap();
+    }
+    for host in ["android", "web"] {
+        let errors = check("none", "none", host).unwrap_err();
+        let expected = format!("Remove actions from scheduleLocal on {host}.");
+        assert!(errors[0].message.starts_with(&expected), "{errors:?}");
+    }
+    let errors = check(reply[0], reply[1], "linux").unwrap_err();
+    assert!(
+        errors[0].message.starts_with("Set `placeholder=none`"),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -435,7 +469,7 @@ fn the_scene_runner_needs_a_presenter_for_computed_outlines() {
 }
 
 #[test]
-fn apple_share_checks_each_literal_against_the_manifest_read_grants() {
+fn a_native_share_checks_each_literal_against_the_manifest_read_grants() {
     let dir = Folder::new();
     let entry = dir.join("app.contract");
     let source = r##"type Page = { canShareFiles: bool }
@@ -462,7 +496,7 @@ component App:
         contract::check_plan_target(&plan, host, Some(&map), &entry)
     };
     let read = "fs.read app:/data";
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android"] {
         check(source, read, host).unwrap();
         check(&direct, read, host).unwrap();
         for other in [
@@ -486,7 +520,6 @@ component App:
             assert!(errors[0].message.contains("fs.read"));
         }
     }
-    assert_eq!(check(&direct, read, "android").unwrap_err().len(), 2);
     let preview = r#"type Page = { canShareFiles: bool, platform: string }
 component App:
   resource page = exactPage() as shape Page
@@ -512,6 +545,83 @@ component App:
 }
 
 #[test]
+fn windows_shares_saved_files_and_no_picture_of_an_element() {
+    let dir = Folder::new();
+    let entry = dir.join("app.contract");
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.words","name":"Words"},"grants":["fs.read app:/"]}"#,
+    )
+    .unwrap();
+    let source = r##"type Page = { canShareFiles: bool, canSharePictures: bool }
+component App:
+  resource page = exactPage() as shape Page
+  state path = "app:/data/words.csv"
+  action send:
+    share(files=["app:/data/words.csv", path])
+    if page.canSharePictures:
+      share(files=["#card"])
+  view:
+    button "Share" id="card" press=send
+"##;
+    let check = |source: &str| {
+        let (plan, map) = contract::compile_path_source_mapped(&entry, source).unwrap();
+        contract::check_plan_target(&plan, "windows", Some(&map), &entry)
+    };
+    check(source).unwrap();
+    for (from, to, line, word) in [
+        (
+            "words.csv\", path",
+            "words.csv\", \"#card\"",
+            6,
+            "canSharePictures",
+        ),
+        ("[\"app:/data", "[\"app:/cache", 6, "`app:/data`"),
+        (
+            "page.canSharePictures",
+            "!page.canSharePictures",
+            8,
+            "canSharePictures",
+        ),
+    ] {
+        let errors = check(&source.replace(from, to)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].id, "share-file-target");
+        assert_eq!(errors[0].span.line, line);
+        assert!(errors[0].message.contains(word), "{}", errors[0]);
+    }
+}
+
+#[test]
+fn a_grant_that_windows_cannot_share_leaves_can_share_files_false() {
+    let dir = Folder::new();
+    let entry = dir.join("app.contract");
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.words","name":"Words"},"grants":["fs.read app:/cache"]}"#,
+    )
+    .unwrap();
+    let source = r#"type Page = { canShareFiles: bool }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    if page.canShareFiles:
+      share(files=["app:/cache/words.csv"])
+  view:
+    button "Share" press=send
+"#;
+    let check = |source: &str, host: &str| {
+        let (plan, map) = contract::compile_path_source_mapped(&entry, source).unwrap();
+        contract::check_plan_target(&plan, host, Some(&map), &entry)
+    };
+    for host in ["ios", "windows"] {
+        check(source, host).unwrap();
+    }
+    let errors = check(&source.replace("if page", "if !page"), "windows").unwrap_err();
+    assert_eq!(errors[0].id, "share-file-target");
+}
+
+#[test]
 fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
     let path = std::path::Path::new("app.contract");
     let source = r##"component App:
@@ -530,11 +640,7 @@ fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
     session.set_contract_overlay(path, source);
     let paths = ["\"app:/data/", "\"app:/cache/", "`app:/data/"];
     for host in ["ios", "macos", "android"] {
-        let words = if host == "android" {
-            ["cannot share files yet", "canShareFiles", "`text=`"]
-        } else {
-            ["fs.read app:/data", "app.json", "`text=`"]
-        };
+        let words = ["fs.read app:/data", "app.json", "`text=`"];
         let errors = session
             .check_target(path, Some(host), &mut Default::default())
             .err()
@@ -683,6 +789,41 @@ fn a_native_backdrop_takes_the_colours_that_the_host_reads() {
             assert_eq!(errors[0].span.line, 8, "{errors:?}");
             let named = format!("`{host}` cannot read `{color}`");
             assert!(errors[0].message.contains(&named), "{errors:?}");
+        }
+    }
+}
+
+#[test]
+fn platform_backdrops_keep_their_fallback_on_every_native_host() {
+    let path = std::path::Path::new("app.contract");
+    let platform = "-exact-platform-color(ios systemTealColor, macos controlAccentColor, web rgb(1, 2, 3), light-dark(#123456, #abcdef80))";
+    for color in [platform, "veil"] {
+        let source = format!(
+            r#"theme:
+  veil="{platform}"
+component App:
+  view:
+    dialog aria-label="Editor" background-color="white":
+      ::backdrop:
+        background-color="{color}"
+      text "Draft"
+"#
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        for target in ["ios", "macos", "android", "linux", "windows", "web"] {
+            for sites in [Some(&map), None] {
+                contract::check_plan_target(&saved, target, sites, path).unwrap();
+            }
+        }
+        let data = format!(r#"{{"exact-backdrop-color":"{color}"}}"#);
+        let backdrop = exact_core_plan::backdrops::backdrop(&saved, &data).unwrap();
+        assert_eq!(backdrop.color, Some([0x123456ff, 0xabcdef80]));
+        for (host, expected) in [("ios", "systemTealColor"), ("macos", "controlAccentColor")] {
+            let (paint, name) =
+                exact_core_plan::backdrops::named_backdrop(&saved, &data, host).unwrap();
+            assert_eq!(paint, backdrop);
+            assert_eq!(name.as_deref(), Some(expected));
         }
     }
 }

@@ -42,11 +42,23 @@ pub(crate) fn signatures(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<(String, Vec<String>), String> {
+    signatures_excluding(plan, map, &[])
+}
+
+pub(crate) fn signatures_excluding(
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    exclude: &[String],
+) -> Result<(String, Vec<String>), String> {
     let declarations = map
-        .publication_declarations(plan, true, false)?
+        .publication_declarations_excluding(plan, true, false, exclude)?
         .ok_or("Missing app.ts source declarations")?;
     let plan = declarations.widget_sources.as_ref().unwrap_or(plan);
-    Ok((declarations.text, source_names(plan)))
+    let mut names = source_names(plan);
+    if !exclude.is_empty() {
+        names.retain(|name| !exclude.iter().any(|skip| skip == name));
+    }
+    Ok((declarations.text, names))
 }
 
 pub(crate) fn check(
@@ -58,8 +70,11 @@ pub(crate) fn check(
     direct: Option<&DirectSurface>,
 ) -> Result<Option<Diagnostic>, Box<Diagnostic>> {
     let installed = pinned(app).map_err(tools_unavailable)?;
-    let tools = match installed.map(Ok).unwrap_or_else(Tools::resolve) {
-        Ok(tools) => tools,
+    let resolved = installed.map_or_else(Tools::resolve_checker, |tools| {
+        Ok(tools.checker().to_owned())
+    });
+    let checker = match resolved {
+        Ok(checker) => checker,
         Err(error) => {
             return Ok(Some(Diagnostic::new(SKIPPED, format!(
                 "TypeScript checking of app.ts and its Contract source signatures was skipped. {error}"
@@ -69,7 +84,7 @@ pub(crate) fn check(
     let (text, all_names) =
         signatures(plan, map).map_err(input_error("Check the Contract sources"))?;
     let names = expected_sources.unwrap_or(&all_names);
-    check_collected_with_direct(&tools, inputs, &text, names, direct).map_err(|error| {
+    check_collected_with_direct(&checker, inputs, &text, names, direct).map_err(|error| {
         if error.code.starts_with("toolchain.") {
             return tools_unavailable(error);
         }

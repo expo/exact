@@ -127,30 +127,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.take_companion::<true>(previous)
     }
 
-    fn take_companion<const SPARSE: bool>(
-        &mut self,
-        previous: Option<&TerminalCompanion>,
-    ) -> Result<Option<(Revision, TerminalCompanion)>, String> {
-        // The first publication selects the presenter for this scene. Both
-        // companion hosts resolve menu targets and track open modals themselves.
-        #[cfg(exact_native)]
-        if self.view.last.is_none() {
-            self.view.sites.dialogs = false;
-        }
-        let mut walked = false;
-        let rev = match self.take_revision_observing_edits(|_| walked = true)? {
-            Some(rev) => rev,
-            None if walked
-                && previous.is_some_and(|p| self.has_terminal_metadata_change::<SPARSE>(p)) =>
-            {
-                self.metadata_revision()?
-            }
-            None => return Ok(None),
-        };
-        let companion = self.extract_terminal_companion::<SPARSE>(rev.header.revision, previous);
-        Ok(Some((rev, companion)))
-    }
-
     #[cfg(feature = "desktop-audio")]
     fn track(&self, node: u32, row: &TextNode) -> Option<AudioTrack> {
         let props = row.properties.carried()?;
@@ -482,7 +458,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
             // A timer or an answer leaves its commands in the session. One can use the last press.
             #[cfg(exact_show_picker)]
-            if self.window.picker.is_some() {
+            if self.calls_picker() {
                 self.collect_host_commands(None);
             }
             let text = |s: &str| alloc::vec![Value::str(s)];
@@ -511,6 +487,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ShowFile(_) => continue,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => continue,
+                    // A build without the results creates none.
+                    #[cfg(not(any(exact_core_product, exact_motion_results)))]
+                    AwaitMotion(..) => continue,
                     // It resolves against the revision that starts the motion.
                     #[cfg(exact_motion_results)]
                     AwaitMotion(..) => {
@@ -537,6 +516,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
                     CloseWindow => ("close", Vec::new()),
+                    CancelClose => ("cancelClose", Vec::new()),
                     Fullscreen(true) => ("requestFullscreen", Vec::new()),
                     Fullscreen(false) => ("exitFullscreen", Vec::new()),
                     SetWindowAlwaysOnTop(on) => {
@@ -586,10 +566,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let pending = &mut self.window.pending_host_commands;
                 pending.extend(crate::HostCommand::await_motion(&args));
             }
-            #[cfg(feature = "desktop-capture")]
-            out.extend(s.drain_matching_commands(|name| name != "captureScreenshot"));
-            #[cfg(not(feature = "desktop-capture"))]
-            out.extend(s.drain_commands());
+            out.extend(s.drain_matching_commands(|name| {
+                name != "motion"
+                    && !(cfg!(feature = "desktop-capture") && name == "captureScreenshot")
+            }));
         }
         out
     }
@@ -742,7 +722,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // The answer to an earlier key says nothing about this one.
         let session = self.session.as_mut().expect("a session delivers the key");
         session.drain_named_commands("preventDefault");
-        let cmds_before = session.commands().len();
+        let mut acted = false;
         let font_before = session.root_font_preference();
         let modals_before = session.open_modals().map(<[String]>::to_vec);
         let work_before = session.queued_terminal_work_count();
@@ -757,6 +737,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let session = self.session.as_mut().expect("a session delivers the key");
             let facts = session.key_facts(target, locks);
+            let before = session.commands().len();
             let turn = session
                 .dispatch_terminal_key(slot, event, key, || {
                     let record = match stroke {
@@ -769,11 +750,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 })
                 .map_err(|e| format!("key dispatch failed: {e:?}"))?;
             changed.extend(turn);
+            acted |= session.commands().len() > before;
+            if event != EventKind::Keyup && crate::input::delivery::key_is_press(key) {
+                self.collect_after_key(slot);
+            }
         }
         let session = self.session.as_ref().expect("a session delivered the key");
-        let acted = !changed.is_empty()
+        acted |= !changed.is_empty()
             || session.root_font_preference() != font_before
-            || session.commands().len() > cmds_before
             || session.open_modals().map(<[String]>::to_vec) != modals_before
             || session.queued_terminal_work_count() > work_before;
         if acted {
@@ -838,6 +822,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn terminal_dialog_event(&mut self, node: u32, cancel: bool) -> Result<(), String> {
         use EventKind::{Cancel, Close};
         self.companion_event(node, if cancel { Cancel } else { Close }, None)
+    }
+
+    /// Tell a popover that is still mounted that it opened or closed.
+    pub fn terminal_popover_event(
+        &mut self,
+        (node, generation): (u32, u32),
+        open: bool,
+    ) -> Result<(), String> {
+        if self.node_generation(node) != Some(generation) {
+            return Ok(());
+        }
+        let mut states = ["closed", "open"];
+        if !open {
+            states.reverse();
+        }
+        let event = Value::record(states.map(Value::str).into());
+        self.companion_event(node, EventKind::Toggle, Some(event))
     }
 
     pub fn terminal_handles_field(&self, node: u32, action: &FieldAction) -> bool {
@@ -1300,6 +1301,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Pointerup => meta.pointer.up = true,
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointercancel => meta.pointer.cancel = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pan => {
+                                use exact_core_plan::presentation::pan_off;
+                                meta.pointer.pan = !meta.dataset.as_deref().is_some_and(pan_off);
+                            }
                             #[cfg(feature = "contact-input")]
                             EventKind::Selectionchange => meta.hears_selection = true,
                             #[cfg(feature = "shortcut-menu")]
@@ -1317,11 +1323,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     #[cfg(feature = "pointer-events")]
                     if meta.pointer.any() {
-                        meta.pointer.keeps_touch = declaration.bindings.iter().any(|id| {
+                        let action = declaration.bindings.iter().find_map(|id| {
                             let b = self.plan.binding(id);
                             b.is_style(exact_schema::StyleId::TouchAction)
-                                && b.direct_text(&self.plan) == Some("none")
+                                .then(|| b.direct_text(&self.plan))?
                         });
+                        let open = action.and_then(exact_core_plan::presentation::open_pans);
+                        meta.pointer.keeps_touch = action == Some("none");
+                        meta.pointer.scrolls = open.unwrap_or_default() as u8;
                     }
                 }
             }

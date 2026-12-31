@@ -325,10 +325,53 @@ fn a_plain_list_reads_the_corrected_offset_after_layout() {
 }
 
 #[test]
+fn a_reader_displays_the_measured_landing_of_an_absolute_jump() {
+    for ranged in [false, true] {
+        let mut host = metrics(
+            "s",
+            r#"      text seen testId="position"
+      list id="s" testId="s" height=200 listStyle="none" virtualized=true estimated-item-height=40:
+        for i in range(80) key=i:
+          column height=(i == 73 ? 20 : 40)
+"#,
+        );
+        if ranged {
+            scroll_within(&mut host, 2990., 3000.);
+        } else {
+            scroll(&mut host, 2990.);
+        }
+        host.apply(&Op::Present);
+        read(&mut host);
+        let node = host.node("position");
+        let Ok(Answered::Texts(text)) = host.engine.sync(Question::Text { node }) else {
+            panic!("missing scroll metrics");
+        };
+        assert_eq!(text.join(""), "0,2980 200x3180 200x200");
+    }
+}
+
+#[test]
 fn a_virtual_list_answers_with_its_whole_height() {
     let list = "      list id=\"s\" testId=\"s\" height=100 virtualized=true estimated-item-height=20:\n        \
                 for n in range(500) key=n:\n          column height=20\n";
     let mut host = metrics("s", list);
+    let session = host.engine.session.as_ref().unwrap();
+    let reader = session.reader();
+    let spacer = (0..reader.len())
+        .map(|i| reader.node_at(i).unwrap().id)
+        .find(|&id| {
+            session
+                .node_site(id)
+                .is_some_and(|site| site.0 == exact_core_plan::lists::VIEW)
+        })
+        .unwrap();
+    let node = host.engine.view.numbers.number(&reader, spacer).unwrap();
+    assert_eq!(host.engine.post(Event::Press { node }), Verdict::Queued);
+    // The spacer has neither a link nor a press handler.
+    assert!(matches!(
+        host.engine.run(),
+        Verdict::Dropped | Verdict::CommitRefused
+    ));
     assert_eq!(read(&mut host), "0,0 200x10000 200x100");
     scroll(&mut host, 4000.);
     host.apply(&Op::Present);

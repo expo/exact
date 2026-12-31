@@ -1053,7 +1053,10 @@ component App
     // An SVG element keeps the property itself.
     let k = r.kernel();
     let svg = k.node_by_key(k.find_by_test_id("svg")[0]).unwrap();
-    assert_eq!(svg.style.transform.matrix(), [0.8, 0.0, 0.0, 0.8, 0.0, 0.0]);
+    let exact_kernel_style::style::space::Transform::Affine(list) = &svg.style.transform else {
+        panic!("SVG requires an affine transform");
+    };
+    assert_eq!(list.matrix(), [0.8, 0.0, 0.0, 0.8, 0.0, 0.0]);
     assert_eq!((svg.style.scale.x, svg.style.scale.y), (1.0, 1.0));
     r.act("change", vec![]).unwrap();
     assert_eq!(rotated(&r), [true; 2]);
@@ -1085,8 +1088,8 @@ fn box_transforms_are_refused_inline_and_through_classes() {
             "`translate3d(…)` is a 3D function",
         ),
         (
-            "transform=\"rotateX(10deg)\"",
-            "`rotateX(…)` is a 3D function",
+            "transform=\"rotate3d(1, 0, 0, 10deg)\"",
+            "`rotate3d(…)` is a 3D function",
         ),
         (
             "transform=\"translate(1px, 2px, 3px)\"",
@@ -1126,10 +1129,10 @@ fn box_transforms_are_refused_inline_and_through_classes() {
             "transform=(small ? \"scale(0.8)\" : \"skewZ(1deg)\")",
             "`skewZ(…)` is not a transform function",
         ),
-        ("class=Turned", "`rotateX(…)` is a 3D function"),
+        ("class=Turned", "`rotate3d(…)` is a 3D function"),
         (
             "class=(small ? Scaled : Turned)",
-            "`rotateX(…)` is a 3D function",
+            "`rotate3d(…)` is a 3D function",
         ),
     ];
     for element in [
@@ -1149,7 +1152,7 @@ fn box_transforms_are_refused_inline_and_through_classes() {
                 r#"style Scaled
   transform="scale(0.8)"
 style Turned
-  transform="rotateX(10deg)"
+  transform="rotate3d(1, 0, 0, 10deg)"
 component App
   state matrix = "scale(0.8)"
   state small = true
@@ -1216,8 +1219,8 @@ fn box_transforms_report_independent_attribute_refusals() {
         "button appearance=\"none\" aria-label=\"probe\" width=20 height=20",
     ] {
         for transform in [
-            "transform=\"rotateX(10deg)\"",
-            "transform=(small ? \"scale(1)\" : \"rotateX(10deg)\")",
+            "transform=\"rotate3d(1, 0, 0, 10deg)\"",
+            "transform=(small ? \"scale(1)\" : \"rotate3d(1, 0, 0, 10deg)\")",
         ] {
             let source =
                 |body: &str| format!("component App\n  state small = true\n  view\n    {body}\n");
@@ -1237,7 +1240,7 @@ fn box_transforms_report_independent_attribute_refusals() {
                 ));
             }
             let mut message = format!(
-                "{}; here `rotateX(…)` is a 3D function",
+                "{}; here `rotate3d(…)` is a 3D function",
                 contract_lower::vocab::BOX_TRANSFORM_REFUSAL
             );
             if tag == "step-strip" {
@@ -1391,11 +1394,12 @@ component App
     );
     let matrix = |r: &Runner<NoData>, id: &str| {
         let k = r.kernel();
-        k.node_by_key(k.find_by_test_id(id)[0])
-            .unwrap()
-            .style
-            .transform
-            .matrix()
+        let node = k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
+        let exact_kernel_style::style::space::Transform::Affine(list) = &node.style.transform
+        else {
+            panic!("SVG requires an affine transform");
+        };
+        list.matrix()
     };
     let scaled = [0.8, 0.0, 0.0, 0.8, 0.0, 0.0];
     let shifted = [1.0, 0.0, 0.0, 1.0, 0.0, 25.0];
@@ -1421,4 +1425,12 @@ component App
         node.props.str(PropId::NativeViewProps),
         Some(r#"{"fx":"bloom","offset":"2"}"#)
     );
+}
+
+#[test]
+fn a_bound_svg_transform_cannot_turn_about_y() {
+    let r = boot("component App:\n  state value = \"rotateY(5deg)\"\n  view:\n    svg:\n      rect testId=\"shape\" transform=value width=10 height=10\n");
+    let k = r.kernel();
+    let node = k.node_by_key(k.find_by_test_id("shape")[0]).unwrap();
+    assert!(node.style.transform.is_none(), "{:?}", node.style.transform);
 }

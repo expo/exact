@@ -149,6 +149,21 @@ pub(crate) fn check_material_placement(
             );
         }
     }
+    if let Some(union) = attrs.iter().find(|a| a.name == "-exact-glass-union") {
+        let style = attrs.iter().find(|a| a.name == "buttonStyle");
+        let glass = style.and_then(|a| literals(&a.value)).is_some_and(|names| {
+            names
+                .iter()
+                .all(|name| matches!(*name, "glass" | "clear-glass"))
+        });
+        if tag != "button" || !glass {
+            return err(
+                "lower-glass-union",
+                "`-exact-glass-union` joins the glass of sibling buttons: write it on a `button` with `buttonStyle=\"glass\"` or `\"clear-glass\"`",
+                union.span,
+            );
+        }
+    }
     let Some(group) = attrs.iter().find(|a| a.name == "glassGroup") else {
         return Ok(());
     };
@@ -448,11 +463,13 @@ pub(crate) fn sized_input(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
 /// The form control an element is (LLP 1069.001 D1), refusing a bound
 /// `type` that could name a control: the node type is chosen when the view
 /// compiles, from the literal. A choice between text fields' types stays a
-/// text field and is bound. A `select` is one; it takes no `type`.
+/// text field and is bound. A `select` is one; it takes no `type`. A button that Exact `drawn`s
+/// is none, and is as wide as the titles it names.
 pub(crate) fn control(
     tag: &str,
     attrs: &[contract_syntax::Attr],
     native_button: bool,
+    drawn: bool,
 ) -> Result<Option<&'static str>, LowerError> {
     text_axis::vertical(tag, attrs)?;
     if tag != "textarea" {
@@ -486,7 +503,8 @@ pub(crate) fn control(
         a.written
             && match a.name.as_str() {
                 "-exact-control-size" => !sized_input(tag, attrs),
-                "-exact-corner-style" | "-exact-sizing-titles" => true,
+                "-exact-sizing-titles" => !drawn,
+                "-exact-corner-style" => true,
                 _ => false,
             }
     }) {

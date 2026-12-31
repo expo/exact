@@ -185,7 +185,9 @@ final class WorkerCoreTextMeasurer {
     _ offer: Float
   ) -> ExactSceneMetrics {
     if let vertical = workerVertical(self, runs, paragraph, bytes, offer) { return vertical }
-    let metrics = fullLines(runs, paragraph, bytes, offer)
+    let metrics = measureLeading(paragraph, resolveFont(paragraph.strut)) { p in
+      fullLines(runs, p, bytes, offer)
+    }
     return trimWorkerMetrics(paragraph, metrics, resolveFont(paragraph.strut))
   }
 
@@ -291,6 +293,7 @@ final class WorkerCoreTextMeasurer {
           return store(section.metrics, advance: section.advance)
         }
         var content = inLanguage(attributed(text, ctFont, run.style.spacing), run, bytes)
+        let normalEditor = paragraph.field >= 2 && fixedLH == nil
         let fixedLH =
           fixedLH
           ?? workerNormalLine(self, &content, ctFont, field: paragraph.field == 1)
@@ -298,6 +301,11 @@ final class WorkerCoreTextMeasurer {
         width = fittingWidth(offer, label, paragraph.wrap, &breaks)
         let labelWidth = offer == 0 ? width : labelOffer
         let measureWidth: Float = preserveNoWrap ? .infinity : width
+        if normalEditor,
+          let metrics = editorMetrics(label as NSAttributedString, ctFont, measureWidth, gap)
+        {
+          return store(metrics)
+        }
         if let measured = workerSingleLabel(
           self, text, label, ctFont, run.style.spacing, CGFloat(labelWidth), clamp,
           authored, alphabetic)
@@ -565,6 +573,10 @@ func measureWorkerCoreText(
 ) -> (metrics: ExactSceneMetrics, advance: CGFloat?)? { nil }
 @inline(__always) private func hashSectionBreaks<T>(_: inout Hasher, _: T) {}
 @inline(__always) private func sectionWorkerFont<T>(_: T, _: CGFloat) -> CTFont? { nil }
+@inline(__always) private func measureLeading<P>(
+  _ p: P, _: @autoclosure () -> CTFont, _ measure: (P) -> ExactSceneMetrics
+) -> ExactSceneMetrics { measure(p) }
+
 @inline(__always) private func trimWorkerMetrics<P>(
   _: P, _ metrics: ExactSceneMetrics, _: @autoclosure () -> CTFont
 ) -> ExactSceneMetrics { metrics }
@@ -586,6 +598,12 @@ func measureWorkerCoreText(
 @inline(__always) private func workerFirstBaseline<T: AnyObject>(
   _: T, _: CFAttributedString, _: CGFloat?, _: () -> CTLine?
 ) -> CGFloat? { nil }
+@inline(__always) private func editorMetrics<T>(
+  _: T, _: @autoclosure () -> CTFont, _: Float, _: CGFloat
+)
+  -> ExactSceneMetrics?
+{ nil }
+
 @inline(__always) private func workerNormalLine<T: AnyObject>(
   _: T, _: inout CFAttributedString, _: @autoclosure () -> CTFont, field: Bool
 ) -> CGFloat? { nil }

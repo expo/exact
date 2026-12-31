@@ -49,10 +49,13 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
             };
             assert!(matches(&selected), "{name}, release={release}");
             if selected.origin {
+                selected.router = true;
                 selected.haptic_commands = true;
+                let (_, swift) = emit_links(&selected);
+                assert_eq!(swift.contains("let exact_session_back = "), local);
                 let owner = if expected { "account" } else { "origin" };
                 let drain = format!("let takeHapticCommands = exact_{owner}_view_take_haptics\n");
-                assert!(emit_links(&selected).1.contains(&drain), "{name}");
+                assert!(swift.contains(&drain), "{name}");
             }
             // Drop the hooks from the account build or leak them into another product.
             selected.account = if expected { None } else { account.clone() };
@@ -1293,7 +1296,7 @@ fn only_a_live_read_links_the_protocol_of_a_reply() {
 }
 
 #[test]
-fn account_actor_requires_one_development_window() {
+fn account_actor_accepts_several_windows() {
     use super::compile_presented_app;
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
@@ -1331,24 +1334,22 @@ export async function visit(draft: string): Promise<number> {
 }"#,
     )
     .unwrap();
-    let bytes = crate::calls::compile_mapped(
-        &compiled.plan,
-        dir,
-        Some(&compiled.map),
-        &config,
-        true,
-        false,
-        None,
-    )
-    .unwrap()
-    .ibc;
-    assert!(exact_apple_tool::build::app_http(bytes.as_deref()));
-    let manifest = contract::Manifest::read(dir).unwrap();
-    assert!(
-        super::admit_manifest(manifest, &compiled.plan, false, true, true)
-            .unwrap_err()
-            .contains("dataActor")
-    );
+    for release in [false, true] {
+        let bytes = crate::calls::compile_mapped(
+            &compiled.plan,
+            dir,
+            Some(&compiled.map),
+            &config,
+            true,
+            release,
+            None,
+        )
+        .unwrap()
+        .ibc;
+        assert!(exact_apple_tool::build::app_http(bytes.as_deref()));
+        let manifest = contract::Manifest::read(dir).unwrap();
+        super::admit_manifest(manifest, &compiled.plan, false, true, release).unwrap();
+    }
     fs::write(
         path,
         source.replace(
@@ -1357,11 +1358,9 @@ export async function visit(draft: string): Promise<number> {
         ),
     )
     .unwrap();
-    let error = compile_presented_app(dir, None, false)
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(error.contains("single window"), "{error}");
+    for release in [false, true] {
+        compile_presented_app(dir, None, release).unwrap();
+    }
 }
 
 #[test]

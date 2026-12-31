@@ -18,7 +18,7 @@ Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rul
 
 A finite exit works in nested `if` branches, keyed rows, routed pages and embedded views. Exit keyframes take the same properties as entry keyframes, including border colors, `box-shadow` and `font-variation-settings`.
 
-The replacement takes input at once. An inert copy plays the outermost exit at the old position, inside the same parent. The parent's clip, opacity, filter, mask, material and transform apply to it, and in a `scroll` or `list` it scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
+The replacement takes input at once. An inert copy plays the outermost exit at the old position, inside the same parent. The parent's clip, opacity, filter, mask, material and transform apply to it, and in a `scroll` or `list` it scrolls with the content. If the same `if` or row key brings the element back during the exit, the copy disappears. The new element picks up the copy's opacity, transforms and any other properties the exit animates. Reduced motion and page transitions skip exits.
 
 An exit on a `dialog` or a `popover` plays when it closes. The dialog stays modal and takes no input until the exit ends. Then the browser sends `close` and returns focus. A popover closes at once and leaves only its picture.
 
@@ -48,6 +48,24 @@ text:
 The web publisher rejects `rel` on a run without `href` (`<span>`) and on standalone `text` (`<div>`), even with `role="tab"`.
 
 For a static list, use `column role="list"` with `role="listitem"` on each row.
+
+When a list changes, give each item a stable key. In this example, Save adds a heading and inserts Tea before Bread. If the browser interrupts the update, press Save again. The page matches Bread by its key and shows each item once.
+
+```contract
+type Window = { width: number }
+component App:
+  resource window = exactViewport() as shape Window
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column:
+      button "Save" press=save
+      if saved:
+        text (window.width < 480 ? "Saved" : "Shopping list saved")
+      for item in (saved ? ["Tea", "Bread"] : ["Bread"]) key=item:
+        text item
+```
 
 For a virtualized listbox, give the list a fixed role and put `role="option"` on the root of each row. The browser can then read the option’s name and its position among all the options, including those outside the window.
 
@@ -157,7 +175,7 @@ To set the accent for the whole page, declare `AccentColor` in the [`theme` bloc
 
 A page follows the reader’s light or dark mode if one of its colors has a value for each, such as `light-dark(#fff, #111)` or `-exact-background`. It also does if it uses system colors such as `Canvas`, `-exact-link`, `-exact-symbol` or a material such as `glass`, and no fixed color. Any other page stays light. Set `userInterfaceStyle` in `app.json` to fix one scheme.
 
-To change the accent for a group of controls, set `accent-color="#224466"` on their container. If `app.forma` declares `AccentColor`, text and fills that use `AccentColor` in that group also take the local color. The default link color stays the same.
+To change the accent for a group of controls, set `accent-color="#224466"` on their container. Text and fills that use `AccentColor` in that group also take the local color. The default link color stays the same.
 
 `background-color` can read a string from a state or a record, as in `background-color=row.fill`. The app can write any colour there, and `exact check web` refuses a literal that is not one. A string from a server must be `#RRGGBB`. Any other string throws, and the page undoes the action that would show it. `color` and `border-color` need their choices in the view, as in `color=(row.late ? "#b00020" : "#1c1c1e")`.
 
@@ -257,8 +275,8 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `-exact-animation-trigger` | Refused by the CSS projector (starting an animation when a virtualized row first appears requires tracking its visibility) |
 | `zoom` | Refused by the CSS projector (zoom needs a web preview size and zoom projection) |
 | `-exact-press-haptic` | Requests vibration on primary pointer-down on an enabled control when the browser supports it |
-| `-exact-animation-start-time` | Starts the element’s animations at a time of `performanceNow()` |
 | `-exact-view-that-fits` | Shows the first child that fits the width of the box |
+| `-exact-animation-start-time` | Starts the element’s animations at a time of `performanceNow()` |
 | `line-clamp` | `-webkit-line-clamp` |
 | `animation-delay`, `animation-direction`, `animation-duration`, `animation-fill-mode`, `animation-iteration-count`, `animation-name`, `animation-play-state`, `animation-timing-function` | `animation` |
 | `-exact-tint-color` | `color` |

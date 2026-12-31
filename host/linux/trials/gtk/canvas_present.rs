@@ -177,7 +177,7 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
             feature = "vulkan-canvas"
         ))]
         let links = if active.is_some() {
-            api::delivery::live_links()
+            api::delivery::live_links(cfg!(feature = "uniform"))
         } else {
             links
         };

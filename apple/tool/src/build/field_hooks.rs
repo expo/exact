@@ -52,6 +52,9 @@ impl SwiftHooks {
         if self.list_rotors {
             CoreArchivePlan::emit_list_rotor(companion, header, registry);
         }
+        if self.glass_unions {
+            CoreArchivePlan::emit_glass_union(companion, header, registry);
+        }
         for (selected, symbol, function) in [
             (self.route_motion, "route_motion", "routeMotionWire"),
             (self.keyboard_context, "keyboard_context", "keyboardContext"),
@@ -93,6 +96,10 @@ impl SwiftHooks {
         config.editor_find = textarea && enabled(exact_core_plan::native_tables::editor_find);
         if config.editor_find {
             sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
+            if enabled(exact_core_plan::opens_find) {
+                sources.focus(true);
+                sources.swift(true, "keyboard/OpenEditorFind");
+            }
         }
         self.field_decorations = config.field_decorations;
         sources.swift(
@@ -116,7 +123,7 @@ impl SwiftHooks {
         );
         config.vertical_input = enabled(exact_core_link::plan_uses_vertical_input);
         self.vertical_input = self.field && config.vertical_input;
-        self.growing_textarea = textarea && enabled(selection::growing_textarea);
+        self.growing_textarea = textarea && enabled(selection::editor_lines);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
             "swift/TextAreaDismissal",
@@ -220,14 +227,25 @@ fn inline_search_links_cancel_only_for_a_handler_or_reload() {
 
 #[test]
 fn editor_find_links_only_for_the_opt_in_or_reload() {
-    for (attribute, reloadable, expected) in [
-        ("", false, false),
-        ("-exact-find=false", false, false),
-        ("-exact-find=true", false, true),
-        ("", true, true),
+    for (attribute, reloadable, expected, button) in [
+        ("", false, false, false),
+        ("-exact-find=false", false, false, false),
+        ("-exact-find=true", false, true, false),
+        ("-exact-find=true", false, true, true),
+        ("", true, true, false),
     ] {
+        let action = if button {
+            "  action search:\n    openFind(\"body\")\n"
+        } else {
+            ""
+        };
+        let trigger = if button {
+            "      button \"Find\" press=search\n"
+        } else {
+            ""
+        };
         let plan = contract::compile(&format!(
-            "component App:\n  view:\n    textarea aria-label=\"Note\" {attribute}\n"
+            "component App:\n{action}  view:\n    column:\n{trigger}      textarea id=\"body\" aria-label=\"Note\" {attribute}\n"
         ))
         .unwrap();
         let (config, sources, _) = field_sources(&plan, false, reloadable);
@@ -236,18 +254,36 @@ fn editor_find_links_only_for_the_opt_in_or_reload() {
         assert_eq!(linked(&sources), expected);
         let escape = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("FindEscape.swift"));
         assert_eq!(escape(&sources), expected);
+        let check = |files: &[PathBuf]| {
+            for name in ["OpenEditorFind.swift", "TakeFocus.swift"] {
+                assert_eq!(
+                    files.iter().any(|p| p.ends_with(name)),
+                    button || reloadable,
+                    "{name} {attribute}"
+                );
+            }
+        };
+        check(&sources);
         if !reloadable {
             let host = crate::build::native_session::Host::default()
                 .field()
                 .textarea()
                 .text_styles()
                 .typography()
-                .native_hints()
-                .command_drain()
-                .emit(&plan)
-                .unwrap();
+                .native_hints();
+            let host = if button {
+                host.button().heading().command_drain()
+            } else {
+                host
+            };
+            let host = host.emit(&plan).unwrap();
             assert_eq!(linked(&host.required_sources), expected);
             assert!(!escape(&host.required_sources));
+            check(&host.required_sources);
+            assert_eq!(
+                host.required_cfgs.contains(&"exact_document_commands"),
+                button
+            );
             assert_eq!(host.required_cfgs.contains(&"exact_editor_find"), expected);
         }
     }
@@ -429,6 +465,23 @@ impl CoreArchivePlan {
     pub fn emit_list_rotor(images: bool, header: &mut String, swift: &mut String) {
         let prefix = if images { "exact_images_" } else { "exact_" };
         emit_string(prefix, "list_rotor", "listRotorName", header, swift);
+    }
+
+    pub fn emit_glass_union(images: bool, header: &mut String, swift: &mut String) {
+        let prefix = if images { "exact_images_" } else { "exact_" };
+        emit_string(prefix, "glass_union", "glassUnionName", header, swift);
+        *header += &format!(
+            "typedef struct {{ uint32_t node, name_offset, name_count; }} ExactGlassUnion;\n\
+             const ExactGlassUnion *{prefix}revision_glass_unions(const void *, size_t *);\n"
+        );
+        *swift += &format!(
+            "/// The regular scan of a revision leaves out sparse rows.\n\
+             func glassUnionChanges(_ revision: Revision) -> [UInt32] {{\n  \
+               var count = 0\n  \
+               let rows = {prefix}revision_glass_unions(revision.raw, &count)\n  \
+               return UnsafeBufferPointer(start: rows, count: count).map(\\.node)\n\
+             }}\n"
+        );
     }
 }
 

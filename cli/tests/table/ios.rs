@@ -6,6 +6,8 @@ mod background;
 mod device;
 #[path = "ios/events.rs"]
 mod events;
+#[path = "ios/header_menu.rs"]
+mod header_menu;
 #[path = "ios/percentages.rs"]
 mod percentages;
 
@@ -414,14 +416,7 @@ fn a_text_says_that_it_is_cut_where_the_host_can_tell() {
     ];
     for host in ["ios", "android", "macos", "web", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), files);
-        let tells = !matches!(host, "linux" | "windows");
-        assert_eq!(out.exit_code == 0, tells, "{host}: {:?}", out.findings);
-        let remedy = out.findings.iter().any(|f| {
-            let hint = f.expected.as_deref().unwrap_or_default();
-            let diagnostic = format!("{} {hint}", f.message).to_lowercase();
-            diagnostic.contains("always offer the full text")
-        });
-        assert_eq!(remedy, !tells, "{host}: {:?}", out.findings);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 
@@ -1105,6 +1100,10 @@ fn scroll_behavior_refusals_name_the_declaration_and_repair() {
             &format!("exact check {host}"),
             &[("app.contract", source.as_bytes())],
         );
+        if host == "macos" {
+            assert!(finding(&report, "style.scroll_behavior").is_none());
+            continue;
+        }
         let error = finding(&report, "style.scroll_behavior").unwrap();
         let range = error.range.as_ref().unwrap();
         assert_eq!(&source[range.start..range.end], "scroll-behavior");

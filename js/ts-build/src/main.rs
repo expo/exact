@@ -36,6 +36,9 @@ struct Request {
     reserved: Option<Reserved>,
     #[serde(default)]
     direct_hex: Option<String>,
+    /// The hash of the declaration that the caller has for each package of the app.
+    #[serde(default)]
+    packages: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +77,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if request.skip_typecheck && !request.dev {
         return Err("skipping type checking requires a development build".into());
     }
+    if let Some(package) = exact_js_ts_build::other_declaration(&request.packages) {
+        return Err(format!("this program was built with another declaration of {package}").into());
+    }
     let mode = if request.dev {
         BuildMode::Development {
             skip_typecheck: request.skip_typecheck,
@@ -91,18 +97,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode,
     };
     let env = PublicEnv::for_app(request.settings, request.contract_reads);
+    let reserved = request.reserved.as_ref().map(|r| Reservations {
+        auth: r.auth.clone(),
+        headers: r.headers.iter().cloned().collect(),
+    });
     let result = if request.source_map {
         native_product_with_map(&req, &env, request.actor)
             .map(|(product, map)| (product, Some(map)))
     } else if request.actor && request.actor_native {
-        actor_product(&req, &env).map(|product| (product, None))
+        actor_product(&req, &env, reserved.as_ref()).map(|product| (product, None))
     } else if request.actor {
         native_product(&req, &env, true).map(|product| (product, None))
     } else if request.stateless_native {
-        let reserved = request.reserved.as_ref().map(|r| Reservations {
-            auth: r.auth.clone(),
-            headers: r.headers.iter().cloned().collect(),
-        });
         let direct = match &request.direct_hex {
             Some(hex) => {
                 let bytes = decode_hex(hex)?;

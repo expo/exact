@@ -196,12 +196,18 @@ impl swift_hooks::SwiftHooks {
             *registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
         }
         if self.image_companion {
-            let (image_header, image_swift) = image_api_from(
+            let (image_header, mut image_swift) = image_api_from(
                 SESSION_HEADER,
                 admission,
                 config.modal_panels,
                 config.shared_labels,
+                config.backdrop_colour,
             )?;
+            if config.uniform {
+                // The renderer calls this from C, for which an untyped alias is a closure.
+                let rows = "let exact_revision_rows";
+                image_swift = image_swift.replace(rows, &format!("{rows}: {ROWS}"));
+            }
             *header += &image_header;
             *registry += &image_swift;
         }
@@ -351,18 +357,21 @@ pub(super) fn refresh_assets(
     Ok(())
 }
 
+const ROWS: &str =
+    "@convention(c) (UnsafeRawPointer?, UInt32, UnsafeMutablePointer<Int>?) -> UnsafeRawPointer?";
 const SESSION_HEADER: &str = include_str!("../../../include/Session.h");
 
 /// The image consumer has the same C surface, selected by its generated host registry.
 #[cfg(test)]
 pub(super) fn image_api(admission: bool, modal_panels: bool) -> Result<(String, String)> {
-    image_api_from(SESSION_HEADER, admission, modal_panels, false)
+    image_api_from(SESSION_HEADER, admission, modal_panels, false, false)
 }
 fn image_api_from(
     source: &str,
     admission: bool,
     modal_panels: bool,
     shared_labels: bool,
+    backdrop: bool,
 ) -> Result<(String, String)> {
     for implementation in [
         include_str!("../../../src/snapshot.rs"),
@@ -403,6 +412,9 @@ fn image_api_from(
         }
         reject_if!(source.matches(&format!("{name}(")).count() != 1 =>
             "image export {name} must have one declaration; restore Session.h");
+        if !backdrop && name == "exact_snapshot_backdrop_colour" {
+            continue;
+        }
         if !shared_labels && name == "exact_snapshot_visit_shared_labels" {
             continue;
         }
