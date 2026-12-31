@@ -423,13 +423,6 @@ pub fn symbol(source: &str) -> Option<&'static str> {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Gesture {
-    Drag,
-    /// Recognizers that need every contact.
-    Photo,
-}
-
 mod refusal;
 use refusal::{desktop_cursor, plain_border, BORDER_REPAIR, CURSOR_REPAIR};
 pub use refusal::{navigation_split, Refusal, Refusals};
@@ -1014,6 +1007,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             .filter(|&id| exact_core_plan::BindingKey::is_prop(&p.binding(id), PropId::Rows))
             .map(|id| id.0),
     );
+    checked_bindings.extend(exact_core_plan::spin_values(p).map(|id| id.0));
     let admit_binding = |index: usize, b: exact_plan::BindingsRow| -> Result<(), String> {
         if checked_bindings.contains(&(index as u32)) {
             return Ok(());
@@ -1371,6 +1365,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | IntersectMargin
                 ) && prop.widget_aria().is_none()
                 {
+                    if let Some(why) = exact_core_plan::spin_value_refusal(&b, "Linux") {
+                        return Err(why);
+                    }
                     let name = prop.name();
                     return Err(format!(
                         "Linux does not support the property `{name}`. Remove it from the Linux entry."
