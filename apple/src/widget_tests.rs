@@ -40,6 +40,59 @@ fn a_ticking_time_names_its_instant_and_a_fixed_one_does_not() {
     );
 }
 
+#[test]
+fn progress_reads_the_interval_and_the_nearest_accent() {
+    let source = r##"component App:
+  state start = 1000
+  view:
+    column:
+      column accent-color="light-dark(#112233, #445566)":
+        progress start=start end=3000 accent-color="#9ccc65"
+        progress start=start end=3000 format="countdown"
+        progress start=3000 end=start accent-color="auto"
+      progress value=1 max=4
+"##;
+    let plan = contract::compile(source).unwrap().encode();
+    let mut session =
+        Session::boot::<false>(&plan, 909, 390., 700., 17., Box::new(Measured)).unwrap();
+    assert!(session.open("/"), "{}", session.error);
+    let mut scene = exact_scene::Snapshot::default();
+    scene.apply(&presented(&mut session)).unwrap();
+    let raw = std::ptr::from_mut(&mut session).cast();
+    let mut intervals = Vec::new();
+    let mut accents = Vec::new();
+    for item in &scene.tables().items {
+        if item.node.kind != exact_scene::Kind::Progress as u32 {
+            continue;
+        }
+        let node = item.node.node;
+        let (mut start, mut end, mut down) = (0., 0., false);
+        let timed = unsafe { exact_widget_interval(raw, node, &mut start, &mut end, &mut down) };
+        intervals.push(timed.then_some((start, end, down)));
+        let (mut light, mut dark) = (0, 0);
+        let tinted = unsafe { exact_widget_accent(raw, node, &mut light, &mut dark) };
+        accents.push(tinted.then_some([light, dark]));
+    }
+    assert_eq!(
+        intervals,
+        [
+            Some((1000., 3000., false)),
+            Some((1000., 3000., true)),
+            None,
+            None
+        ]
+    );
+    assert_eq!(
+        accents,
+        [
+            Some([0x9ccc65ff; 2]),
+            Some([0x112233ff, 0x445566ff]),
+            None,
+            None
+        ]
+    );
+}
+
 /// Whether each text settles in the slot, and what the slot then holds.
 fn settled(slot: &str, texts: &[&str]) -> Vec<(bool, String)> {
     let source = format!(

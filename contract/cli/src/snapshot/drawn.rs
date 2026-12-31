@@ -115,9 +115,10 @@ fn beyond_android(tag: &str, attrs: &[&Attr], slanted: bool) -> Option<&'static 
     let still =
         |e: &Expr| matches!(e, Expr::Str(s, _) if !matches!(s.as_str(), "timer" | "countdown"));
     match tag {
-        "progress" if value("value").is_none() => {
+        "progress" if value("start").is_some() || value("end").is_some() => {
             Some("the Android widget cannot animate `progress start=… end=…`. Instead, give it a `value` with each update")
         }
+        "progress" if value("value").is_none() => Some("give it a `value` for the Android widget"),
         "time" if !value("format").is_none_or(|e| values::choices(e, &ticks)) => {
             Some("Android has no `relative` time that ticks; write `timer` or `countdown`")
         }
@@ -643,13 +644,13 @@ component Card:
                 "`video` has no snapshot drawing",
             ),
             ("column\n  hr", 7, "the Android widget does not draw `hr`"),
-            ("progress start=0 end=at", 6, "give it a `value`"),
+            ("progress start=0 end=at", 6, "cannot animate"),
             (
                 "progress value=1 max=2 accent-color=\"red\"",
                 6,
                 "in the system's colour",
             ),
-            ("column\n  progress", 7, "give it a `value`"),
+            ("column\n  progress", 7, "`progress`: give it a `value`"),
             (
                 "column\n  view background-image=\"conic-gradient(red, blue)\" height=20",
                 7,
