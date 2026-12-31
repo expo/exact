@@ -349,6 +349,20 @@ component App:
 
 `T[]` is a list of `T`. `T[N]` is a list of at most `N` items, which the compiler uses to bound the work on that list (see [evaluation limits](#evaluation-limits)). Contract has no `xs[i]`: `xs.at(i)` gives an option, and `xs.at(-1)` is the last item. A list is a value, so a method returns a new list and never changes the list it reads.
 
+Contract has no `const`. Write a list or another value that never changes as `data`, above the components:
+
+```contract
+data cities: string[] = ["Rome", "Oslo"]
+
+component App:
+  view:
+    column:
+      for city in cities key=city:
+        text city
+```
+
+After `=` comes a [constant value](contract-grammar.md#data). For a calculated one, write a `fn` without parameters.
+
 ## Expressions and functions
 
 ### Operators
@@ -710,6 +724,33 @@ component App:
           text(`Row ${r}`)
 ```
 
+On a page with a list, read a changing value only where you show it. Here the clock reads `ticks` above the grouped list. On each tick the engine updates that text and skips the bindings of all 240 rows. If each row shows the time too, each row needs an update.
+
+```contract
+routes nav:
+  home "/"
+  notfound render=build
+
+component App:
+  state ticks = 0
+  action tick:
+    ticks = ticks + 1
+  task clock when true key=ticks:
+    after(1000, tick)
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column position="absolute" inset=0:
+          text `Updated ${ticks}s ago` testId="clock"
+          list height=400 listStyle="inset-grouped":
+            for g in range(40) key=g:
+              section:
+                header:
+                  text `Group ${g}`
+                for r in range(6) key=r:
+                  text `Item ${r}` testId=`item-${g}-${r}`
+```
+
 ## Components, providers and slots
 
 A component that another component uses is a child component. Its parameters (props) follow its name, and each use passes them by name. A parameter can have a default value. A parameter of type `action(T)` lets the child call an action of its parent. Give it the default `noop` if a use can leave it out.
@@ -985,7 +1026,7 @@ A router is a value. An action moves to another screen by assigning a new router
 | `open(nav, location)` | Opens `location` in the tab that declares its route. |
 | `select(nav, tab)` | Shows a tab. |
 
-Use `reset` when a person signs in or out. In an app without `partition account`, it deletes every answer that a resource with [`keep`](contract-grammar.md#resources-and-mutations) stored. A `keep` resource that the same action refreshes can store its new answer.
+Use `reset` when a person signs in or out. In an app without `partition account`, it deletes every answer that a resource with [`keep`](contract-grammar.md#resources-and-mutations) stored. A `keep` resource that the same action refreshes can store its new answer. `reset` does not stop a mutation of the root, so [set it to `none`](sign-in.md#drop-the-answer-to-a-write-at-sign-out) in the sign-out.
 
 `reset` also ends every visit. On the web, an older page that loads again after it opens as a new visit with empty fields. That includes a draft that the same person has in another tab.
 
@@ -1060,12 +1101,23 @@ type Reply = {
 
 api store:
   url "https://api.example.com"
+  refusal "error"
   source items() -> Item[]:
     get "/items"
     pointer "/data"
   source add(name: string) -> Reply:
     post "/items"
     body json
+
+fn why(failure: Failure?) -> string = match failure {
+  case none => "",
+  case some(f) => match f.code {
+    case "offline" => "No connection to the server. Check your network and try again.",
+    case "timeout" => "The server took too long to answer. Try again.",
+    case "not_available" => "This is not available right now.",
+    case _ => f.reason != "" ? `The server refused this (${f.reason}).` : `This did not work (${f.code}). Try again later.`,
+  },
+}
 
 component App:
   state name = ""
@@ -1083,16 +1135,18 @@ component App:
       input(value=name, input=edit, aria-label="Name")
       button(failed(added) ? "Try again" : "Add", press=save, disabled=pending(added))
       if failed(added):
-        text("We could not confirm that this was saved.", role="alert", aria-live="assertive")
+        text(`We could not confirm that this was saved. ${why(failure(added))}`, role="alert", aria-live="assertive")
       if current(items):
         for i in items key=i.id:
           text(i.name)
       elif pending(items):
         text("Loading…")
       if failed(items):
-        text("Could not load the items.")
+        text(`Could not load the items. ${why(failure(items))}`)
         button("Load again", press=reload)
 ```
+
+Copy `why` into your app, and add a `case` for each code that your server sends. `failed(added)` alone does not say whether the network or the server is at fault, so one sentence for every failure hides the reason from the person and from you. `refusal "error"` makes the server's own code, as in `{"error":"not_available"}`, the `code` and the `reason`. Exact has [six codes of its own](#limit-how-long-a-request-may-take).
 
 A write can get no answer, for example without a connection. `failed(added)` is then true until the next send, and [the action in a mutation's `then`](#send-a-mutation) does not run. Show success only from a reply, and leave the button usable so that a person can send the write again.
 

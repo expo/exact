@@ -1033,7 +1033,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             (false, Some(Reply::CalledTable(table))) => {
-                #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_app_calls)))]
+                #[cfg(all(
+                    not(exact_core_no_std),
+                    any(not(exact_core_product), exact_app_calls, exact_app_library)
+                ))]
                 {
                     let ty = session
                         .call_type(cap.record)
@@ -1055,7 +1058,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 #[cfg(not(all(
                     not(exact_core_no_std),
-                    any(not(exact_core_product), exact_app_calls)
+                    any(not(exact_core_product), exact_app_calls, exact_app_library)
                 )))]
                 {
                     let _ = table;

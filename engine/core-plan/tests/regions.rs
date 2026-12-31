@@ -420,6 +420,21 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
     if !places {
         refused(&end);
     }
+    // A desktop display keeps the scroll offset, so it can open a list at its end.
+    let windows = exact_core_plan::Links {
+        native: Some(
+            &const { exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(true) },
+        ),
+        ..exact_core_link::DYNAMIC
+    };
+    for (links, host) in [
+        (exact_core_link::DYNAMIC, Host::Gtk),
+        (windows, Host::Portable),
+    ] {
+        let admission = links.in_column(Column::Neutral);
+        let missing = admission.admit_on(host, &end, |_, _| {}).unwrap().missing;
+        assert!(!missing.contains_key("list.window-policy"), "{missing:?}");
+    }
     refused(&contract::compile(&source.replace(start, r#"scroll-restoration="manual""#)).unwrap());
     let pinned = contract::compile(&source.replace(start, "keep-mounted=[79]")).unwrap();
     let gaps = admit(&pinned).unwrap().missing;

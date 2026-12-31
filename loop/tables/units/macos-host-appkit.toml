@@ -39,6 +39,7 @@ paths = [
     "scene",
     "apps/apple-list/disclosure.contract",
     "apps/hello",
+    "apps/notes/fixtures/local",
     "apps/process-identity",
     "apps/apple-appearance",
     "apps/apple-text",

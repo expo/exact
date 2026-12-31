@@ -31,6 +31,10 @@ component App:
       button "Route" press=route
 LIST
 "#;
+#[cfg(feature = "origin")]
+const TYPES: &str = "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)";
+#[cfg(feature = "origin")]
+const LIST: &str = "      list virtualized=true height=200 estimated-item-height=48:\n        for n in notes:\n          text n.title";
 /// The window of another app, which has the focus when the person clicks.
 const OTHER: &str = "another app";
 const EVENT: &str = "<gate,Visitor,Door,,,{}>";
@@ -117,8 +121,8 @@ fn heard(times: usize) {
 }
 
 impl Desk {
-    /// Press a button of the page, and return the token of the reminder that it posts.
-    fn post(&self, label: &'static str) -> String {
+    /// Press a button of the page, and return the reminder that it posts.
+    fn press(&self, label: &'static str) -> BTreeMap<String, Variant> {
         until(label, || {
             on_window(move |window| {
                 let named = |w: &gtk4::Widget| w.is::<gtk4::Button>() && says(w, label);
@@ -130,6 +134,12 @@ impl Desk {
         let (method, args) = self.calls.recv_timeout(LIMIT).unwrap();
         assert_eq!(method, "AddNotification");
         let (_, fields): Post = args.get().unwrap();
+        fields
+    }
+
+    /// Press a button, and return the token of its reminder.
+    fn post(&self, label: &'static str) -> String {
+        let fields = self.press(label);
         assert_eq!(fields["default-action"].str(), Some("app.open-reminder"));
         fields["default-action-target"].str().unwrap().to_owned()
     }
@@ -270,10 +280,9 @@ fn desk() -> Desk {
     Desk { bus, calls }
 }
 
-/// Open the app as its executable does, and return when its window closes.
-fn run(root: &Path, source: &str, service: bool) {
+/// Open the app as its executable does with `flag`, and return when its window closes.
+fn run(root: &Path, flag: Option<&str>) -> Result<(), String> {
     let entry = root.join("app.contract");
-    fs::write(&entry, source).unwrap();
     let compiled = contract::compile_path_ported_for_target(&entry, "linux").unwrap();
     let mut linked = api::providers::Linked::default();
     let plan = match compiled {
@@ -295,7 +304,7 @@ fn run(root: &Path, source: &str, service: bool) {
     let schema = serde_json::to_vec(&schemas[0]).unwrap();
     let release = serde_json::to_vec(&release).unwrap();
     let launch = Launch {
-        flag: service.then(|| "--dbus".into()),
+        flag: flag.map(Into::into),
         ..Default::default()
     };
     Package::with_reminders(&schema, |package| {
@@ -306,16 +315,10 @@ fn run(root: &Path, source: &str, service: bool) {
         };
         show_providers(app, plan, linked, launch)
     })
-    .unwrap();
 }
 
-fn click_in_each_state(source: &str) {
-    if let Some(log) = private_log() {
-        // One line for each click on a used reminder.
-        let line = "The reminder was used, replaced or has expired. Nothing ran.\n";
-        assert_eq!(log.matches(line).count(), 3, "{log}");
-        return;
-    }
+/// The folder of an app that posts reminders, in the private data folder of this test.
+fn app(source: &str) -> std::path::PathBuf {
     let root = glib::user_data_dir().join("app");
     fs::create_dir(&root).unwrap();
     let package = exact_pkg_notifications::PACKAGE_ID;
@@ -325,6 +328,18 @@ fn click_in_each_state(source: &str) {
         "packages": [package], "grants": ["notifications.deliver"]
     });
     fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(root.join("app.contract"), source).unwrap();
+    root
+}
+
+fn click_in_each_state(source: &str) {
+    if let Some(log) = private_log() {
+        // One line for each click on a used reminder.
+        let line = "The reminder was used, replaced or has expired. Nothing ran.\n";
+        assert_eq!(log.matches(line).count(), 3, "{log}");
+        return;
+    }
+    let root = app(source);
     let applications = glib::user_data_dir().join("applications");
     fs::create_dir_all(&applications).unwrap();
     let program = std::env::current_exe().unwrap();
@@ -377,9 +392,9 @@ fn click_in_each_state(source: &str) {
             std::process::exit(101);
         }
     });
-    run(&root, &source, false);
+    run(&root, None).unwrap();
     exited.recv_timeout(LIMIT).unwrap();
-    run(&root, &source, true);
+    run(&root, Some("--dbus")).unwrap();
     person.join().unwrap();
 }
 
@@ -393,7 +408,142 @@ fn seeded_a_reminder_click_runs_the_root_action_once() {
 #[test]
 #[ignore = "requires a GTK display"]
 fn seeded_a_reminder_click_runs_the_root_action_of_a_collection_once() {
-    let types = "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)";
-    let list = "      list virtualized=true height=200 estimated-item-height=48:\n        for n in notes:\n          text n.title";
-    click_in_each_state(&ORDINARY.replace("TYPES", types).replace("LIST", list));
+    click_in_each_state(&ORDINARY.replace("TYPES", TYPES).replace("LIST", LIST));
+}
+
+/// A program chooses the features of the window that it opens.
+#[cfg(all(feature = "origin", not(feature = "commands")))]
+#[test]
+#[ignore = "runs with the window tests of reminders"]
+fn a_program_without_commands_refuses_a_collection_with_reminders_that_needs_them() {
+    if private_log().is_some() {
+        return;
+    }
+    let plain = ORDINARY.replace("TYPES", TYPES).replace("LIST", LIST);
+    let field = r#"textarea value=heard input=edit decorations=TextDecorations(value=heard, spans=[TextDecorationSpan(name="comment", start=0, end=0)]) aria-label="Heard"
+      button "Post""#;
+    let edit = "  action edit(next: string):\n    heard = next\n  view:";
+    let painted = plain
+        .replace("  view:", edit)
+        .replace(
+            "routes nav:",
+            "decoration comment color=\"#15803d\"\nroutes nav:",
+        )
+        .replace("button \"Post\"", field);
+    let root = app(&plain);
+    assert_eq!(run(&root, Some("--verify")), Ok(()));
+    let painted = painted.replace("PACKAGE", exact_pkg_notifications::PACKAGE_ID);
+    fs::write(root.join("app.contract"), painted).unwrap();
+    let refused = "Linux module presenter lacks the required window commands";
+    assert_eq!(run(&root, Some("--verify")), Err(refused.into()));
+}
+
+#[cfg(feature = "commands")]
+const PAINTED: &str = r##"use scheduleLocal from "PACKAGE"
+decoration comment color="#15803d"
+TYPES
+component App:
+  state source = "// note"
+  state said = ""
+  state pointer = 0
+  action edit(next: string):
+    source = next
+  action down(e: PointerEvent):
+    pointer = e.pointerId
+  action chosen(s: Selection):
+    said = s.text
+  action post:
+    scheduleLocal(id="gate", title="Visitor", body="Door")
+    copyText("Visitor")
+  view:
+    column gap=20:
+      textarea value=source input=edit decorations=TextDecorations(value=source, spans=[TextDecorationSpan(name="comment", start=0, end=2)]) width=240 height=80 aria-label="Source"
+      text "Words" user-select="text" selectionchange=chosen
+      text "Hold" pointerdown=down
+      text `Said ${said}`
+      text `Pointer ${pointer}`
+      button "Post" press=post
+LIST
+"##;
+
+/// The characters of the page's text area that have the colour of the comment.
+#[cfg(feature = "commands")]
+fn painted() -> Option<String> {
+    on_window(|window| {
+        let area = find(window.upcast_ref(), &|w| w.is::<gtk4::TextView>())?;
+        let buffer = area.downcast::<gtk4::TextView>().unwrap().buffer();
+        let green = gtk4::gdk::RGBA::parse("#15803d").unwrap();
+        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+        let inked = text.chars().enumerate().filter(|(at, _)| {
+            let tags = buffer.iter_at_offset(*at as i32).tags();
+            tags.iter().any(|t| t.foreground_rgba() == Some(green))
+        });
+        Some(inked.map(|(_, c)| c).collect())
+    })
+    .flatten()
+}
+
+/// Send `args` with the pointer in the middle of a text.
+#[cfg(feature = "commands")]
+fn point(label: &'static str, args: &[&str]) {
+    let spot = on_window(move |window| {
+        let label = find(window.upcast_ref(), &|w| {
+            w.is::<gtk4::Label>() && says(w, label)
+        })?;
+        let bounds = label.compute_bounds(window)?;
+        let (left, top) = window.surface_transform();
+        let x = left + f64::from(bounds.x() + bounds.width() / 2.);
+        let y = top + f64::from(bounds.y() + bounds.height() / 2.);
+        Some((x.to_string(), y.to_string()))
+    });
+    let (x, y) = spot.flatten().expect(label);
+    let name = std::process::Command::new("xdotool")
+        .args(["search", "--onlyvisible", "--name", "^Clicks$"])
+        .args(["mousemove", "--window", "%1", &x, &y])
+        .args(args)
+        .status();
+    assert!(name.unwrap().success());
+}
+
+/// The range has its colour, and a paragraph's selection and a pointer reach the app. A reminder
+/// still leaves for the desktop.
+#[cfg(feature = "commands")]
+fn paints_and_hears(source: &str) {
+    if private_log().is_some() {
+        return;
+    }
+    let root = app(source);
+    gtk4::init().unwrap();
+    let desk = desk();
+    let person = std::thread::spawn(move || {
+        let act = || {
+            until("painted range", || painted().as_deref() == Some("//"));
+            point("Words", &["click", "--repeat", "2", "1"]);
+            until("selection", || shows("Said Words".into()));
+            point("Hold", &["click", "1"]);
+            until("pointer", || shows("Pointer 1".into()));
+            assert_eq!(desk.press("Post")["title"].str(), Some("Visitor"));
+            copies();
+            desk.close();
+        };
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(act)).is_err() {
+            std::process::exit(101);
+        }
+    });
+    run(&root, None).unwrap();
+    person.join().unwrap();
+}
+
+#[cfg(feature = "commands")]
+#[test]
+#[ignore = "requires a GTK display"]
+fn a_window_with_reminders_paints_ranges_and_hears_selections_and_pointers() {
+    paints_and_hears(&PAINTED.replace("TYPES\n", "").replace("LIST\n", ""));
+}
+
+#[cfg(all(feature = "commands", feature = "origin"))]
+#[test]
+#[ignore = "requires a GTK display"]
+fn a_collection_with_reminders_paints_ranges_and_hears_selections_and_pointers() {
+    paints_and_hears(&PAINTED.replace("TYPES", TYPES).replace("LIST", LIST));
 }
