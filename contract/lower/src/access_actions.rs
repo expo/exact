@@ -62,16 +62,12 @@ struct Owner<'a> {
     path: Vec<Branch>,
     instance: u32,
     attr: &'a Attr,
-    /// The element has a press or a link of its own.
-    presses: bool,
 }
 
 /// The first use of each attribute.
 #[derive(Default)]
 pub(crate) struct Uses {
     pub actions: Option<Span>,
-    /// `aria-actions` on an element that has a press or a link of its own.
-    pub pressed_actions: Option<Span>,
     pub details: Option<Span>,
     /// `list` on a range, whose host marks the suggestions along the track.
     pub marks: Option<Span>,
@@ -170,8 +166,6 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError
                     path: path.clone(),
                     instance: *instance,
                     attr,
-                    presses: matches!(tag.as_str(), "button" | "link" | "summary")
-                        || (attrs.iter()).any(|a| a.name == "press" || a.name == "href"),
                 });
             }
             if let Some(attr) = attrs.iter().find(|a| suggests(tag, a)) {
@@ -192,7 +186,6 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError
                     path: path.clone(),
                     instance: *instance,
                     attr,
-                    presses: false,
                 });
             }
             spoken |= text || matches!(tag.as_str(), "button" | "link") || hides_children(attrs);
@@ -215,7 +208,6 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError
         path,
         instance,
         attr,
-        presses,
     } in owners
     {
         let Names {
@@ -281,10 +273,6 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError
             _ => continue,
         };
         *first = Some(first.map_or(attr.span, |span| span.min(attr.span)));
-        if presses && *written == ACTIONS.attr {
-            let first = &mut uses.pressed_actions;
-            *first = Some(first.map_or(attr.span, |span| span.min(attr.span)));
-        }
     }
     Ok(uses)
 }

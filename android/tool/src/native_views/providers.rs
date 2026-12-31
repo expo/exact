@@ -75,6 +75,7 @@ pub(super) fn granted(
             local::sign_in_provider(plan, id, sign_in::schema(), Target::Android)
         }
         scanner::ID => local::scanner::linked(plan),
+        local::age_range::PACKAGE_ID => local::age_range::android(plan, id),
         local::vision::PACKAGE_ID => local::vision::linked(plan, id),
         language_model::ID => local::language_model::linked(plan, id),
         _ => {

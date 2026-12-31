@@ -25,6 +25,8 @@ public enum Value: Equatable, Sendable {
   case keptTable(Kept)
   /// Incoming auto-kept typed `Table<Row>` passed through without a copy via `EXACT_ANSWER_HANDLE`.
   case exactHold(ExactHoldBox)
+  /// Internal sentinel returned by generated stream sources so `Runtime` emits no `EXACT_ANSWER`.
+  case streamDone
 
   public static func == (lhs: Value, rhs: Value) -> Bool {
     switch (lhs, rhs) {
@@ -40,6 +42,7 @@ public enum Value: Equatable, Sendable {
     case (.tableHandle(let a), .tableHandle(let b)): return a == b
     case (.keptTable(let a), .keptTable(let b)): return a == b
     case (.exactHold(let a), .exactHold(let b)): return a === b
+    case (.streamDone, .streamDone): return true
     default: return false
     }
   }
@@ -122,7 +125,7 @@ public enum Value: Equatable, Sendable {
       return appendItems(UInt8(EXACT_LIST), items, depth: depth, to: &out)
     case .record(let items):
       return appendItems(UInt8(EXACT_RECORD), items, depth: depth, to: &out)
-    case .table, .slabBox, .tableHandle, .keptTable, .exactHold:
+    case .table, .slabBox, .tableHandle, .keptTable, .exactHold, .streamDone:
       return false
     }
   }
@@ -143,7 +146,7 @@ public enum Value: Equatable, Sendable {
 
 /// Converts between typed Swift values (primitives, collections, and generated `ExactTypes`) and
 /// Exact's plan `Value` encoding.
-public protocol ExactContractValue {
+public protocol ExactContractValue: ExactStreamPayload {
   func toExactValue() -> Value
   static func fromExactValue(_ value: Value) -> Self?
 }
@@ -174,6 +177,8 @@ extension ExactUnit: ExactContractValue {
   }
 }
 
+extension Optional: ExactStreamPayload where Wrapped: ExactContractValue {}
+
 extension Optional: ExactContractValue where Wrapped: ExactContractValue {
   public func toExactValue() -> ExactApp.Value {
     switch self {
@@ -189,6 +194,8 @@ extension Optional: ExactContractValue where Wrapped: ExactContractValue {
     return .some(decoded)
   }
 }
+
+extension Array: ExactStreamPayload where Element: ExactContractValue {}
 
 extension Array: ExactContractValue where Element: ExactContractValue {
   public func toExactValue() -> Value {

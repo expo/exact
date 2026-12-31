@@ -120,13 +120,19 @@ pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
         #[cfg(feature = "tier2-stress-lab")]
         wire_scratch: RefCell::default(),
     };
+    let attach = move |driver, shaper| {
+        let driver =
+            exact_core_layout::attach_shaper_with_label_breaks(driver, shaper, label_breaks)?;
+        // The renderer paints behind the words of an element.
+        #[cfg(feature = "uniform-text")]
+        let driver = exact_core_layout::with_run_fragments(driver)?;
+        Ok::<_, String>(driver)
+    };
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
     engine.set_tier2_shaper_attach(
         Box::new(move || {
             let s = for_driver.clone();
-            Box::new(move |driver| {
-                exact_core_layout::attach_shaper_with_label_breaks(driver, s, label_breaks)
-            })
+            Box::new(move |driver| attach(driver, s))
         }),
         Box::new(state),
     );
@@ -134,12 +140,7 @@ pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
     engine.set_tier2_layout_factory(
         Box::new(move || {
             let s = for_driver.clone();
-            exact_core_layout::attach_shaper_with_label_breaks(
-                exact_core_layout::driver_all_tier2(),
-                s,
-                label_breaks,
-            )
-            .expect("Tier-2 driver accepts shaper")
+            attach(exact_core_layout::driver_all_tier2(), s).expect("Tier-2 driver accepts shaper")
         }),
         Box::new(state),
     );

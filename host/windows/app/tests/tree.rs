@@ -894,3 +894,101 @@ fn an_own_spinbutton_that_the_app_takes_away_gets_no_more_keys() {
         assert!(seen, "{stop} {state}: {tree:?}");
     }
 }
+
+const COMBOBOX: &str = include_str!("../../../../contract/reference/docs/recipes/combobox.md");
+
+/// The recipe of the guide, read by a client after each step.
+#[test]
+fn a_combobox_gives_the_focus_to_its_active_option() {
+    let source = COMBOBOX.split_once("```contract\n").unwrap().1;
+    let mut display = open(source.split_once("```").unwrap().0);
+    let watch = read(&mut display);
+    let shown = |watch: &Watch| {
+        let tree = watch.tree();
+        let focused: Vec<_> = tree.items.iter().filter(|e| e.focused).collect();
+        let [focused] = focused[..] else {
+            panic!("{focused:?}")
+        };
+        let field = tree.items.iter().find(|e| e.combo).unwrap();
+        assert_eq!(tree.defers(field.id), focused.id != field.id, "{focused:?}");
+        let lists = tree.controls(field.id);
+        let options = lists.flat_map(|list| {
+            assert_eq!(list.kind, Kind::List);
+            list.children.iter().map(|&at| &tree.items[at as usize])
+        });
+        let options = options.map(|e| {
+            assert_eq!(e.kind, Kind::Option);
+            assert_eq!(e.focused, e.state & exact_scene::state::SELECTED != 0);
+            e.name.clone()
+        });
+        let open = field.state & exact_scene::state::EXPANDED != 0;
+        (focused.name.clone(), open, options.collect::<Vec<_>>())
+    };
+    let is = |name: &str, options: &[&str]| {
+        let options: Vec<_> = options.iter().map(|o| o.to_string()).collect();
+        (name.to_owned(), !options.is_empty(), options)
+    };
+    let id = |watch: &Watch| {
+        let tree = watch.tree();
+        tree.items.iter().find(|e| e.combo).unwrap().id
+    };
+    let ask = |display: &mut _, action| {
+        let display: &mut Display<Standard> = display;
+        let message = display.targets().act(id(&watch), action);
+        display.deliver(message, |frame, _| Ok(frame)).unwrap();
+        shown(&watch)
+    };
+    let all = ["Apricot", "Apple", "Pear", "Plum"];
+    assert_eq!(ask(&mut display, Action::Unfold(true)), is("Apricot", &all));
+    assert_eq!(
+        ask(&mut display, Action::Write("ap".into())),
+        is("Apricot", &all[..2])
+    );
+    let mut key = |name| {
+        send(
+            &mut display,
+            Input::Stroke(name, exact_windows::Held::default(), false),
+        );
+        shown(&watch)
+    };
+    assert_eq!(key("ArrowDown"), is("Apple", &all[..2]));
+    assert_eq!(key("Home"), is("Apricot", &all[..2]));
+    assert_eq!(key("Escape"), is("Fruit", &[]));
+    assert_eq!(key("ArrowDown"), is("Apple", &all[..2]));
+    assert_eq!(key("Enter"), is("Fruit", &[]));
+    assert_eq!(
+        ask(&mut display, Action::Unfold(true)),
+        is("Apple", &["Apple"])
+    );
+    assert_eq!(ask(&mut display, Action::Unfold(false)), is("Fruit", &[]));
+}
+
+/// A field that stays as it is can control another list.
+#[test]
+fn a_list_that_opens_changes_the_field_that_controls_it() {
+    let mut display = open(
+        r#"component App:
+  state shown = false
+  action show:
+    shown = !shown
+  view:
+    column width=240 height=300:
+      input role="combobox" aria-label="Find" aria-expanded=true aria-controls="all" aria-activedescendant="" height=40
+      button "Show" press=show
+      if shown:
+        column id="all" role="listbox" aria-label="Found":
+          text "Plum"
+"#,
+    );
+    let watch = read(&mut display);
+    let before = watch.tree();
+    let id = |name: &str| before.items.iter().find(|e| e.name == name).unwrap().id;
+    let field = id("Find");
+    let message = display.targets().act(id("Show"), Action::Press);
+    display.deliver(message, |frame, _| Ok(frame)).unwrap();
+    let after = watch.tree();
+    assert_eq!(before.at(field), after.at(field));
+    assert_eq!(after.controls(field).count(), 1);
+    assert!(after.changed(&before, field));
+    assert!(!after.changed(&before, id("Show")));
+}

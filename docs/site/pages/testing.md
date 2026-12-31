@@ -95,6 +95,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect sound has "assets/kick.wav" at 0 gain 0.8`, `expect sound missing "assets/kick.wav"` | Checks that the app played or scheduled a declared sound, or did not. [More clauses](../../@main/contract/reference/docs/contract-grammar.md#check-a-sound) read its end, rate and pan. Only a hostless test runs this step. |
 | `answer events "message" with [at 100 {"text":"Hi"}]` | Supplies [events on a subscription](#answer-a-stream) at offsets in milliseconds. |
 | `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Plays the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts`, [`app.rs`](rust.md#websockets) or `app.c` opens. |
+| `answer socket "wss://example.com/" with convex {}` | [Answers Convex queries and mutations](#test-a-convex-deployment) in memory. |
 | `expect fetch "https://api.example.com/" times == 1` | Counts requests with this URL prefix since the test began, including across reloads. Add `method GET` before `times` to count only GETs. |
 | `expect fetch "https://notes.example/" method PATCH has header "Content-Type"` | Checks the last matching request for that header name, ignoring case. Omit `method PATCH` to include every method. |
 | `expect request GET "https://api.example.com/meal"` | Requires a batch of exactly one request. Match its method and full URL, then its JSON body if present. |
@@ -918,6 +919,63 @@ test "The screen shows the last price":
 - `expect sent "<prefix>" times == N` counts the messages that the app sent since the test began. `expect sent "<prefix>" == …` compares the last one, as text or as JSON.
 - Each new socket starts the schedule again. A new `answer socket` for the same prefix during the test also gives the sockets that are already open the new schedule, counted from that step.
 - A test that opens a socket without a matching `answer socket` fails and names the address.
+
+### Test a Convex deployment
+
+Use the [messages app](typescript.md#use-convex) with `CONVEX_URL=https://happy-animal-123.convex.cloud`. Put these tests in `app.test.contract`. Run `exact test` and `exact test web`. Each test gets a fresh deployment in memory.
+
+```contract-test
+test "A write from another client, then a lost reply":
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {
+    "tables": {"messages": [{"channel":"general","body":"First"}]},
+    "queries": {"messages:list": {"table":"messages","field":"body"}},
+    "mutations": {"messages:send": {"insert":"messages","set":{"body":"Hello"}}}
+  }
+  expect state list == ["First"]
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {
+    "mutation":"messages:send","args":{"channel":"general"}
+  }
+  expect text "messages" == "Messages: 2"
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {"dropAfter":"messages:send"}
+  tap "send"
+  expect state sent == none
+  clock +3000
+  expect state sent == "ok"
+  expect state list == ["First","Hello","Hello"]
+
+test "The deployment refuses the write":
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {
+    "queries": {"messages:list": {"table":"messages","field":"body"}},
+    "mutations": {"messages:send": {"error":"Read only"}}
+  }
+  tap "send"
+  expect text "failure" == "Could not send"
+  expect state list == []
+```
+
+The first `with convex` at each URL prefix declares the deployment. The app’s own Convex client sends its usual frames. The test runner answers them without opening a port or contacting your server. It answers only sockets that `app.ts` opens. This tests the client and the screen. Run the backend’s functions separately to test their logic.
+
+- **Queries** read a table in insertion order. Each argument must match the same field of a row, so a write to another channel stays out of this list. An absent table starts empty. Omit `field` to return whole rows.
+- **Mutations** can `insert` the arguments as a row. `set` adds or replaces fields. Give `result` for the reply, which defaults to `null`. Give `error` to refuse the write. An optional `args` object requires those exact arguments. Missing functions and mismatched arguments fail the test.
+- **Another client** can write between steps. Give its `mutation` and `args` as above. Name a mutation without `error`. Every open client sees the new results. A `reload` keeps the deployment and opens fresh connections.
+- **A lost write** takes `dropBefore` to lose the request or `dropAfter` to commit it and lose the reply. Each applies once to the named mutation. Advance the test clock through the client’s retry. The test fails if the client never sends the write or retries without the original session and request ID.
+- **Sign-in** uses synthetic tokens. Give `tokens` as a map from token to user ID. Set `"private":true` on a query to read only rows whose `owner` is that user. A signed-in insert sets `owner`. For another client, supply `identity` alongside `mutation`. To exercise refresh, declare both tokens, arrange the replies from your sign-in and refresh functions and send `{"expire":"first-token"}` with the same prefix once that token is in use. This sends Convex’s `AuthError` and retires the token. Use only test values. Keep real credentials out of test files.
+
+For the [file example](typescript.md#send-a-file-to-convex), put a small `photo.png` beside the test. The first mutation returns a URL. The HTTP reply supplies the ID that the second mutation must receive.
+
+```contract-test
+test "Save a file":
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {
+    "mutations": {
+      "files:generateUploadUrl":{"result":"https://happy-animal-123.convex.cloud/upload"},
+      "files:save":{"args":{"storageId":"photo1"}}
+    }
+  }
+  answer fetch "https://happy-animal-123.convex.cloud/upload" method POST with 200 {"storageId":"photo1"}
+  pick "picture" "photo.png"
+  expect request POST "https://happy-animal-123.convex.cloud/upload" file "photo.png"
+  expect state attached == "ok"
+```
 
 ### Pass a reply to TypeScript
 

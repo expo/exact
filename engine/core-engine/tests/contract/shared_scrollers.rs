@@ -22,7 +22,7 @@ fn page(body: &str, first: &str) -> String {
     log = `${{log}}${{id}} `
   view:
     column width=300 height=600:
-      text `${{log}}${{items.length}}`
+      text `${{log}}${{items.length}}` testId="result"
       button "Flip" press=flip testId="flip" appearance="none"
       Feed(end=end):
 {}      Feed(end=!end):
@@ -75,13 +75,15 @@ fn shown(scene: &Snapshot) -> Vec<String> {
     shown
 }
 
-/// What every row of the scene says, in a fixed order and without the numbers of its nodes.
+/// Compare every scene row except the numbers assigned to nodes and plan declarations.
+/// Two copies of a row have distinct sites where two mounts share one.
 fn rows(scene: &Snapshot) -> Vec<String> {
     let numbers = |line: &str| {
         let line = line.trim_end_matches([',', '(', ' ', ':']);
         line.parse::<u32>().is_ok()
             || line.starts_with("generation: ")
             || line.starts_with("node: ")
+            || line.starts_with("site: ")
     };
     let scene = format!("{scene:#?}");
     let lines = scene.lines().map(str::trim).filter(|line| !numbers(line));
@@ -135,7 +137,17 @@ fn a_shared_scroller_draws_its_children_as_a_copied_one_does() {
     };
     let arms = both("list height=70:\n  children\n  view height=1");
     let scroll = "scroll max-height=90:\n  column:\n    children";
+    let delete = r#"for item in items key=item:
+  row delete=pick(item) testId=`del-${item}`:
+    text item"#;
     for (body, first, cells) in [
+        (LIST, delete, true),
+        ("scroll height=90:\n  children", delete, false),
+        (
+            "list height=90 listStyle=\"none\":\n  children",
+            delete,
+            false,
+        ),
         (LIST, ROWS, true),
         (LIST, SWIPES, true),
         (LIST, PLACED, true),
@@ -175,6 +187,15 @@ fn a_shared_scroller_draws_its_children_as_a_copied_one_does() {
                     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
                     assert_eq!(engine.run(), Verdict::Accepted);
                     present(&mut engine, &mut scene);
+                    seen.push(shown(&scene));
+                }
+                if first == delete {
+                    let node = find(&mut engine, "del-y-delete").unwrap();
+                    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                    assert_eq!(engine.run(), Verdict::Accepted);
+                    present(&mut engine, &mut scene);
+                    let result = find(&mut engine, "result").unwrap();
+                    assert_eq!(scene.row::<Text>(result).unwrap().1, "y 4");
                     seen.push(shown(&scene));
                 }
                 if first == ROWS {
@@ -604,5 +625,48 @@ component Feed(id: string, h: {ty}):
         assert_eq!(ours, theirs, "{source}");
         // Each step but the last few changes what the page shows.
         assert!(ours.windows(2).filter(|pair| pair[0] != pair[1]).count() >= 5);
+    }
+}
+
+#[test]
+fn shared_sections_preserve_row_insets_and_separators() {
+    let section = "section:\n          text \"One\"";
+    let mixed = page("list height=90:\n  children", "text \"A\"")
+        .replace("        text \"c\"", &format!("        {section}"))
+        .replace("        text \"d\"", &format!("        {section}"));
+    for style in ["none", "grouped", "inset-grouped", "plain"] {
+        let grouped = format!(
+            r#"component App:
+  view:
+    column:
+      Feed(label="One")
+      Feed(label="Two")
+component Feed(label: string):
+  view:
+    list listStyle="{style}" height=120:
+      section:
+        text label
+        text "Last"
+"#
+        );
+        let source = if style == "none" { &mixed } else { &grouped };
+        let [shared, copied] = both_forms(source);
+        assert_eq!(
+            shared.component_uses.len(),
+            if style == "none" { 4 } else { 2 }
+        );
+        assert_eq!(missing(&shared), missing(&copied));
+        for column in [StyleColumn::Ios, StyleColumn::Web] {
+            let [ours, theirs] = [&shared, &copied].map(|plan| {
+                let mut inputs = host(VIEWPORT);
+                inputs.column = column;
+                let mut engine = exact_core_engine::CoreEngine::new(plan, 1, inputs).unwrap();
+                engine.open("/").unwrap();
+                let mut scene = Snapshot::default();
+                present(&mut engine, &mut scene);
+                (shown(&scene), rows(&scene))
+            });
+            assert_eq!(ours, theirs, "{column:?} {style}");
+        }
     }
 }

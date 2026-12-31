@@ -109,8 +109,8 @@ fn a_scroller_that_reads_its_place_stays_inline() {
             "    list virtualized=true max-height=\"none\":\n      for i in [n] key=i:\n        text `${i}`\n",
         ),
         (
-            "a grouped list",
-            two,
+            "a grouped list under a route",
+            "      column navigationKey=\"a\":\n        Box(n=1)\n        Box(n=2)\n",
             "    list listStyle=\"inset-grouped\" height=90:\n      section:\n        text `${n}`\n",
         ),
         (
@@ -409,8 +409,8 @@ fn a_call_whose_children_and_scroller_read_each_other_stays_inline() {
     let delete = "for item in items key=item:\n  row delete=pick(item):\n    text item";
     for (body, children, shared) in [
         (list, section, 3),
-        (list, delete, 3),
-        (scroll, delete, 3),
+        (list, delete, 4),
+        (scroll, delete, 4),
         (scroll, windowed, 3),
         (scroll, "Feed(items=items)\nFeed(items=items)", 3),
         (scroll, "scroll height=40:\n  text \"in\"", 4),
@@ -797,4 +797,51 @@ component Feed(id: string, items: number[]):
     let valid = source.replace("visibleKeys: string[]", "visibleKeys: number[]");
     let (shared, _) = accepted(&valid);
     assert_eq!(uses(&shared), [("Feed", 2)]);
+}
+
+#[test]
+fn a_list_shares_with_calls_that_draw_the_same_kind_of_rows() {
+    let page = r#"component App:
+  view:
+    column:
+      Feed():
+        section:
+          text "a"
+      Feed():
+        section:
+          text "b"
+      Feed():
+        text "c"
+      Feed():
+        text "d"
+component Feed:
+  slot
+  view:
+    list height=90:
+      children
+"#;
+    let own = r#"component App:
+  view:
+    column:
+      Feed(label="a")
+      Feed(label="b")
+component Feed(label: string):
+  view:
+    list listStyle="inset-grouped" height=90:
+      section:
+        text label
+"#;
+    for (source, defs, calls) in [(page, 2, 4), (own, 1, 2)] {
+        for web in [false, true] {
+            let (shared, inline) = lowered_for(source, web);
+            assert_eq!(shared.component_defs.len(), defs, "{source}");
+            assert_eq!(shared.component_uses.len(), calls, "{source}");
+            compare(
+                "lists",
+                (Outcome::Accepted(shared), Outcome::Accepted(inline)),
+                &[],
+            )
+            .unwrap();
+        }
+    }
 }
