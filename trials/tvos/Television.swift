@@ -72,6 +72,16 @@ private final class Board: UIViewController {
     super.viewDidAppear(animated)
     guard play == nil else { return }
     view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .black : .white }
+    #if GAME
+      let world =
+        ProcessInfo.processInfo.arguments.contains("-frames")
+        ? Probe(frame: view.bounds) : WorldView(frame: view.bounds)
+      world.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      world.surfaceName = "world"
+      world.onRefusal = { [weak self] reason in self?.refuse(Refusal(description: reason)) }
+      view.insertSubview(world, at: 0)
+      guard world.failure == nil else { return }
+    #endif
     let size = view.safeAreaLayoutGuide.layoutFrame.size
     let font = Float(UIFont.preferredFont(forTextStyle: .body).pointSize)
     play = Task { [weak self, worker, inputs] in
