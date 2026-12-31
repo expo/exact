@@ -1545,7 +1545,13 @@ component App:
     page("height=\"100%\"", &["88"; 4]);
     page("flex=1 min-height=0", &["88"; 4]);
     page("class=fill", &["88"; 4]);
-    page("height=h", &["\"\"", "\"unset\"", "\"88px\"", "\"\""]);
+    for size in ["height=h", "height=h max-height=\"none\""] {
+        page(size, &["\"\"", "\"unset\"", "\"88px\"", "\"\""]);
+    }
+    page(
+        "height=(h == \"88px\" ? \"90px\" : h)",
+        &["\"88px\"", "\"132px\"", "\"40vh\"", "\"88px\""],
+    );
     let shared = page(
         "height=h",
         &[
