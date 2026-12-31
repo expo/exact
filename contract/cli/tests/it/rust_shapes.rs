@@ -224,24 +224,76 @@ mod generated {
 }
 
 fn dispatches_typed_sources() {
-    use exact_plan::Value;
+    use exact_data_seam::{DataError, DataSource, Value};
+    use exact_engine_api::{CallFailureKind, Reply};
+    use exact_engine_carrier::Adapter;
     use generated::{dispatch_source, Hud, Sources};
 
-    struct App;
+    struct App(&'static str);
     impl Sources for App {
         fn load_stats(&mut self, arg0: String, arg1: f64) -> Result<Hud, String> {
             if arg1 < 0.0 {
                 return Err("negative".into());
             }
             Ok(Hud {
-                score: arg1,
+                score: if arg0 == "nan" {
+                    f64::from_bits(0x7ff8_0000_0000_0001)
+                } else {
+                    arg1
+                },
                 label: arg0,
-                note: None,
+                note: (arg1 == 0.0).then(|| "🗒".into()),
                 tags: vec!["x".into()],
             })
         }
     }
-    let call = |name: &str, args: &[Value]| dispatch_source(&mut App, name, args);
+    impl DataSource for App {
+        exact_data_seam::typed_sources!(generated);
+
+        fn grants(&self) -> &str {
+            self.0
+        }
+    }
+    struct ViaValue;
+    impl DataSource for ViaValue {
+        fn query(&mut self, name: &str, args: &[Value]) -> Result<Value, DataError> {
+            App("").query(name, args)
+        }
+    }
+    let call = |name: &str, args: &[Value]| {
+        let encoded = Value::list(args.to_vec()).to_bytes();
+        let reply = Adapter(App("")).answer(name, &encoded);
+        assert_eq!(reply, Adapter(ViaValue).answer(name, &encoded));
+        let answer = dispatch_source(&mut App(""), name, args);
+        match &answer {
+            Ok(value) => assert_eq!(reply, Reply::Called(Ok(value.to_bytes()))),
+            Err(_) => {
+                let Reply::Called(Err(failure)) = reply else {
+                    panic!("{reply:?}")
+                };
+                let expected = match (name, args) {
+                    ("other", _) => CallFailureKind::UnknownSource,
+                    (_, [_, Value::Number(_)]) => CallFailureKind::Unavailable,
+                    _ => CallFailureKind::BadArguments,
+                };
+                assert_eq!(failure.kind, expected);
+            }
+        }
+        answer
+    };
+    call("loadStats", &[Value::str("café"), Value::Number(-0.0)]).unwrap();
+    let nan = call("loadStats", &[Value::str("nan"), Value::Number(1.0)]).unwrap();
+    assert!(Value::from_bytes(&nan.to_bytes()).is_err());
+    let args = Value::list(vec![Value::str("a"), Value::Number(1.0)]);
+    assert!(matches!(
+        Adapter(App("secret.keep token")).answer("loadStats", &args.to_bytes()),
+        Reply::Called(Err(failure)) if failure.kind == CallFailureKind::Unavailable
+    ));
+    let invalid = Value::list(vec![Value::str("a"), Value::Number(f64::NAN)]);
+    assert!(matches!(
+        Adapter(App("")).answer("loadStats", &invalid.to_bytes()),
+        Reply::Called(Err(failure)) if failure.kind == CallFailureKind::BadArguments
+    ));
     let answer = call("loadStats", &[Value::str("a"), Value::Number(2.0)]).unwrap();
     assert_eq!(
         answer,

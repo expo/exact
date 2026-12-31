@@ -48,9 +48,29 @@ extension ExactMacAppDelegate {
     check(1999, x: clip.scrollRange.maxX, offset: 100 - clip.bounds.width)
     press("jump")
     check(1234, x: 1234 * 114)
+    let fitted = host.views[id("fitted")!] as! SceneScrollView
+    let port = fitted.contentView
+    func checkFit(_ width: CGFloat, offset: CGFloat = 25) {
+      let x = 200 * (width + 10)
+      wait("fitted card at \(x), got \(port.bounds) in \(port.documentRect)") {
+        guard let card = id("fit-200").flatMap({ host.views[$0] }) else { return false }
+        return card.frame.width == width && card.convert(card.bounds, to: port).minX == x
+          && port.bounds.minX == x + offset && port.documentRect.width == 500 * (width + 10) - 10
+      }
+    }
+    port.scroll(to: CGPoint(x: 22_025, y: 0))
+    fitted.reflectScrolledClipView(port)
+    host.flushMacScrollReports()
+    checkFit(100)
     press("wider")
+    checkFit(120)
     check(1234, x: 1234 * 164, width: 150)
+    port.scroll(to: CGPoint(x: 26_115, y: 0))
+    fitted.reflectScrolledClipView(port)
+    host.flushMacScrollReports()
+    checkFit(120, offset: 115)
     press("space")
+    checkFit(100, offset: 0)
     check(1234, x: 1234 * 170, width: 150, gap: 20)
 
     window.becomeKey()

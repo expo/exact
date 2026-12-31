@@ -374,6 +374,37 @@ fn guard_probes_fold_shared_derives_and_keep_dynamic_arms() {
 }
 
 #[test]
+fn only_retry_a_guard_derive_when_its_budget_or_inputs_improve() {
+    let source = r#"component App:
+  derive input = true && true && true && true && true && true && true && true
+  derive ready = input
+  view:
+    column:
+      if ready:
+        text "Ready"
+      if input:
+        text "Input"
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let scan = Scope::guard_scan();
+    let read = |id: usize, spent| {
+        let guard = scan.clone().probe();
+        guard.spend(spent).unwrap();
+        let value = constant(&plan, plan.regions[id].subject, &guard);
+        (value, guard.budget.unwrap().get())
+    };
+    let tight = BUDGET - 32;
+    let (answer, spent) = read(0, tight);
+    assert_eq!(answer, None);
+    assert!(spent > BUDGET && spent < usize::MAX);
+    assert_eq!(read(0, tight), (None, usize::MAX));
+    // A fresh probe can settle the input. Reading it by name makes ready fit.
+    assert_eq!(read(1, 0).0, Some(Value::Bool(true)));
+    assert_eq!(read(0, tight).0, Some(Value::Bool(true)));
+}
+
+#[test]
 fn id_calls_charge_nested_copies_and_cached_props_to_one_probe() {
     let source = r#"component App:
   view:

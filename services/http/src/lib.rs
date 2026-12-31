@@ -7,6 +7,7 @@
 mod address;
 pub mod download;
 mod exchange;
+mod socket;
 pub mod transfer;
 pub mod upload;
 
@@ -40,6 +41,7 @@ pub use exchange::{
     classify_carrier_error, classify_io_error, AdmittedHop, AsyncHttpClient, HeadOutcome, HopBody,
     HopDest, HopError, HopEvent, HopRequest, HopTimeout, HttpExchange, NetErrorKind, OnHopEvent,
 };
+pub use socket::SocketGrants;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::net::IpAddr;
@@ -59,6 +61,7 @@ const MAX_REDIRECT_HOPS: usize = 10;
 
 /// Grant suggestion emitted when a granted host resolves to a local-network address.
 pub const LOCAL_NETWORK_GRANT: &str = "net.fetch local-network";
+const SOCKET_LOCAL_NETWORK_GRANT: &str = "net.websocket local-network";
 
 /// Only the transport can set the authority, framing and connection fields.
 const TRANSPORT_HEADERS: [&str; 10] = [

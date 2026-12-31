@@ -34,6 +34,8 @@ pub mod app_files;
 pub mod app_http;
 #[cfg(feature = "pointing")]
 pub mod bars;
+#[cfg(feature = "data-actor")]
+pub mod data_actor;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 pub mod desktop;
 #[cfg(feature = "event-streams")]
@@ -140,5 +142,34 @@ fn end_at_once(animations: &mut exact_motion::Animations) {
     animations.0.retain(|a| a.end_time().is_finite());
     for animation in &mut animations.0 {
         (animation.duration, animation.delay) = (0., 0.);
+    }
+}
+
+/// A state change can draw the same revision again with a new target.
+#[cfg(any(
+    test,
+    feature = "motion",
+    all(target_os = "linux", feature = "desktop")
+))]
+fn skip_transitions(companion: &exact_core_engine::TerminalCompanion, previous: u64) -> bool {
+    companion.revision != previous && companion.still_transitions()
+}
+
+/// Timing during projection and, for a drawn control, the list to restore afterwards.
+/// The uniform renderer can change a hover or focus target without another projection.
+#[cfg(any(test, all(target_os = "linux", feature = "desktop")))]
+fn desktop_transitions(
+    declared: &exact_motion::Transitions,
+    skip: bool,
+    drawn: bool,
+) -> (exact_motion::Transitions, Option<exact_motion::Transitions>) {
+    if skip && !declared.0.is_empty() {
+        // The initial list keeps existing targets covered but starts no new transitions.
+        (
+            exact_motion::Transitions::initial(),
+            drawn.then(|| declared.clone()),
+        )
+    } else {
+        (declared.clone(), None)
     }
 }

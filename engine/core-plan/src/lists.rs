@@ -473,6 +473,7 @@ fn window_option(b: &BindingsRow) -> Option<&'static str> {
     (b.kind == BindingKind::Prop)
         .then(|| match PropId::from_wire(b.id) {
             Some(PropId::Virtualized) => Some("virtualized"),
+            Some(PropId::EstimatedItemWidth) => Some("estimatedItemWidth"),
             Some(PropId::InitialItemCount) => Some("initialItemCount"),
             Some(PropId::ReachMargin) => Some("reachMargin"),
             Some(PropId::KeepMounted) => Some("keepMounted"),
@@ -707,6 +708,8 @@ pub(crate) struct PolicyReader {
     pub follow: Option<Rc<[exact_core_eval::Step]>>,
     #[cfg(any(not(exact_core_product), exact_list_strip))]
     pub width: Option<Rc<[exact_core_eval::Step]>>,
+    #[cfg(any(not(exact_core_product), exact_list_strip))]
+    pub fit: Option<core::num::NonZeroU16>,
     #[cfg(exact_list_pins)]
     pub pins: Option<ListPins>,
     pub reads: BTreeSet<usize>,
@@ -757,6 +760,14 @@ fn estimate_expr(p: &Plan, expr: exact_plan::Code) -> Result<exact_plan::Code, &
 }
 
 impl Options {
+    pub fn fit_count(&self) -> Option<f64> {
+        #[cfg(any(not(exact_core_product), exact_list_strip))]
+        if self.across() {
+            return self.policy.as_ref()?.fit.map(|n| f64::from(n.get()));
+        }
+        None
+    }
+
     pub fn across(&self) -> bool {
         ACROSS && self.horizontal
     }
@@ -846,6 +857,17 @@ impl Options {
                         return Err("list.estimate-precision");
                     }
                     opt.estimate = n;
+                }
+                #[cfg(any(not(exact_core_product), exact_list_strip))]
+                (EstimatedItemWidth, Ok(Literal::Str(s))) if horizontal => {
+                    let count = p
+                        .str(s)
+                        .strip_prefix("fit(")
+                        .and_then(|s| s.strip_suffix(')'))
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("list.estimate")?;
+                    let reader = opt.policy.get_or_insert_with(Default::default);
+                    Rc::make_mut(reader).fit = Some(count);
                 }
                 #[cfg(any(not(exact_core_product), exact_list_strip))]
                 (EstimatedItemWidth, Err(_)) if horizontal => match follow {
@@ -1245,12 +1267,13 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS, Linux and Windows or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
         ("list.edge-without-window", "Attach reachend to a virtualized list"),
-        ("list.estimate", "Give the row estimate a positive number. A vertical list also accepts a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state"),
+        ("list.estimate", "Give the row estimate a positive number. A vertical list also accepts a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state or use `fit(3)` for three equal cards on native hosts"),
         ("list.estimate-precision", "Give the estimate in 1/64-point steps within the signed layout range"),
         ("list.initial-count", "Use a literal initial row count from 1 through 64"),
         ("list.reach-margin", "Use one or two nonnegative px or percent lengths"),
         ("list.follow-end", "Use a boolean expression on macOS or Windows, or a literal boolean on any virtualized list"),
         ("value.prop.virtualized", "Set virtualized to a literal boolean on a list"),
+        ("value.prop.estimatedItemWidth", "Set `estimated-item-width` on a horizontal virtualized list"),
         ("value.prop.initialItemCount", "Set initialItemCount on a virtualized list"),
         ("value.prop.reachMargin", "Set reachMargin on a virtualized list"),
         ("value.prop.keepMounted", "Set `keep-mounted` on a virtualized list"),

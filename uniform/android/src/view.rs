@@ -632,6 +632,9 @@ impl View {
             fields: !self.fields.is_empty(),
         };
         let screen = [0, 0, size.width as i32, size.height as i32];
+        // A page that changed is made in the memory of the frame.
+        let page = self.surfaces.get_mut(&PAGE).expect("the page's surface");
+        self.gpu.reuse(page);
         let mut stands = vec![];
         loop {
             stands.clear();
@@ -658,7 +661,6 @@ impl View {
         let before = std::mem::replace(&mut self.pulled, pull.map(|pull| pull.node));
         (self.stands, self.ground) = (stands, ground);
         let page = self.surfaces.get_mut(&PAGE).expect("the page's surface");
-        self.gpu.reuse(page);
         let mut whole = Whole::new(size, ground, &mut page.tiles);
         match (pull, copy) {
             (Some(pull), copy) => {

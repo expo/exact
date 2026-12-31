@@ -59,8 +59,19 @@ pub(super) fn resolve(preference: u8, system: System) -> Palette {
     Palette {
         dark,
         styled: dark || preference == 1,
-        system_accent: system.accent,
+        default_accent: system.accent.map(|c| [c; 2]),
         ..Default::default()
+    }
+}
+
+impl Palette {
+    pub(super) fn use_design(
+        &mut self,
+        plan: &exact_plan::Plan,
+        cached: &mut Option<Option<[u32; 2]>>,
+    ) {
+        let pair = cached.get_or_insert_with(|| exact_core_link::app_accent(plan));
+        self.default_accent = pair.or(self.default_accent);
     }
 }
 

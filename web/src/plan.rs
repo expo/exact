@@ -749,7 +749,7 @@ impl<'p> Plan<'p> {
     pub(crate) fn scroll_sites(&self) -> &ScrollSites {
         self.facts.view.scroll_sites.get_or_init(|| {
             let mut sites = ScrollSites::default();
-            for (site, node) in self.nodes.iter().enumerate() {
+            for (site, node) in self.view_nodes() {
                 if crate::route_scroll::is_scroller(self, site, &node) {
                     match crate::projection::props::direct(self, site, PropId::ScrollRestoration) {
                         Some("manual") => sites.manual.push(site),
