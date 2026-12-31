@@ -133,7 +133,7 @@ pub(super) fn publish<C: crate::Sources>(
         if bounds.is_empty() {
             continue;
         }
-        let meta = host.companion().nodes.get(&place.node);
+        let meta = host.companion().nodes.get(&place.node).map(AsRef::as_ref);
         let secure = meta.is_some_and(|m| m.secure);
         let item = host.snapshot().item(place.node);
         let kind = item.and_then(|i| Kind::of(i.node.kind));

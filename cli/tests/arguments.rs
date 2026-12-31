@@ -900,7 +900,7 @@ fn seeded_windows_screenshot_has_the_native_field_until_it_closes() {
           input value=words input=edit submit=close width=200 height=40 aria-label="Words" testId="field"
       box width=200 height=40 testId="blank"
       button "Close" press=close disabled=(!open) testId="close"
-      text words testId="echo"
+      text (words == "" ? "Empty" : words) testId="echo"
       text (open ? "Open" : "Closed") testId="status"
 "##,
     )
@@ -922,7 +922,7 @@ test "drag the selection":
   tap "field"
   tap "field" drag 180 0 from 2 16 mouse
   type "field" key "Backspace"
-  expect text "echo" == ""
+  expect text "echo" == "Empty"
 test "still open":
   tap "field"
   remember screenshot "blank" at 0 0 size 200 32 as blank
