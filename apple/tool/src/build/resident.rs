@@ -713,6 +713,7 @@ fn inspect(
         classify::unlinked_pane_choice(plan),
         classify::unlinked_inspector_width(plan),
         classify::unlinked_sidebar(plan),
+        classify::unlinked_atom_faces(plan),
         classify::unlinked_reader(plan),
         classify::unlinked_editor_find(plan).filter(|_| canvas.drawers.is_empty()),
     ];

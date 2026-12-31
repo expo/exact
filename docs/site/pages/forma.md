@@ -80,6 +80,22 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 
 "Web" means that `exact check` refuses the token on iOS, Android, macOS, Linux and Windows.
 
+To use a system colour for a label and a swatch, name the colour on each platform and put a fallback last. For example, add this token under `theme` in `app.forma`.
+
+```text
+  board.dot = -exact-platform-color(ios systemTealColor, macos systemTealColor, light-dark(#30b0c7, #40c8e0))
+```
+
+```text
+column color="board.dot":
+  text "Grid colour"
+  box width=48 height=24 background-color="board.dot"
+```
+
+The label inherits the column's colour. UIKit and AppKit draw the label and swatch in system teal for the current appearance and contrast. Other hosts use the light or dark fallback. You can also write the whole `-exact-platform-color(…)` value directly in a text's `color` or a box's `background-color`. On iOS, use `ios tintColor` to follow the nearest `accent-color`.
+
+Choose a fallback that also works for native button captions and backgrounds behind individual words. Those can still show the fallback on Apple devices.
+
 In an SVG, the web, iOS and macOS draw a system colour written as a literal `fill`, `stroke` or `color`, except that iOS refuses `SelectedItem` and `SelectedItemText`. Android, Linux and Windows refuse a system colour written that way, also through a token. For those hosts, write a hex colour or a pair such as `light-dark(#ffffff, #1c1c1e)`.
 
 iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a label. To share the colour between labels, define a token with a fixed colour for each scheme, such as `ink.shadow = light-dark(#00000066, #000000cc)`, and write `text-shadow="0 1px 3px ink.shadow"` on each label. iOS refuses the colour token if it has `when` lines. See [Cast a shadow from text or artwork](styles.md#cast-a-shadow-from-text-or-artwork).

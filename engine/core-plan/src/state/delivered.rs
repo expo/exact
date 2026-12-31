@@ -36,8 +36,9 @@ pub fn delivered_regions(p: &Plan) -> Vec<(u32, u32)> {
     };
     let mut retained = kept(p);
     if crate::lists::uses_window(p) {
+        let list = crate::lists::loop_lists(p);
         retained.extend(p.regions.iter().enumerate().filter_map(|(id, row)| {
-            (row.kind == RegionKind::Each && crate::lists::enabled(p, row.parent?))
+            (row.kind == RegionKind::Each && crate::lists::enabled(p, list(row)?))
                 .then_some(id as u32)
         }));
     }
@@ -120,11 +121,9 @@ fn kept(p: &Plan) -> Vec<u32> {
     let of_root = |r: u32| root.is_none() && !super::rows::beside::in_row(p, r);
     // The root renders a router loop by sites. Each page can hold a list of its own.
     let pages = |r| root.is_none() && super::rows::beside::pages(p, r);
-    let window = |r: u32| {
-        p.regions[r as usize]
-            .parent
-            .is_some_and(|at| crate::lists::enabled(p, at))
-    };
+    let list = crate::lists::loop_lists(p);
+    let window =
+        |r: u32| list(&p.regions[r as usize]).is_some_and(|at| crate::lists::enabled(p, at));
     let windowed = |r: u32| core::iter::successors(around(r), |&r| around(r)).any(window);
     // The regions before this one, by the node or else the arm that holds each directly.
     let mut in_node = vec![false; p.nodes.len()];

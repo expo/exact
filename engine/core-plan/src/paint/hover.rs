@@ -22,6 +22,8 @@ impl Colour {
     fn of(ink: StyleValue) -> Option<Self> {
         Some(match ink {
             StyleValue::Color(c) => Self::Pair([c; 2]),
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            StyleValue::PlatformColor(_, pair) => Self::Pair(pair),
             StyleValue::ColorPair(pair) => Self::Pair(pair),
             StyleValue::ColorRole(role) => Self::Role(role),
             _ => return None,
@@ -388,6 +390,8 @@ impl Look {
             _ => return,
         };
         let colour = match op.value {
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            PaintValue::Platform(_, pair) => Some(Colour::Pair(pair)),
             PaintValue::Pair(pair) | PaintValue::Accent(pair) => Some(Colour::Pair(pair)),
             PaintValue::Role(role) => Some(Colour::Role(role)),
             PaintValue::Current => Some(Colour::Current),

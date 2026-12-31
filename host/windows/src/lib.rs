@@ -29,7 +29,7 @@ pub use display::{
     sends::{Notice, Sends, Service},
     Http,
 };
-pub use display::{Answer, Calls, Frame, Held};
+pub use display::{Answer, Calls, Frame, Held, PointerType};
 #[cfg(feature = "player")]
 pub use display::{AudioEvent, AudioTrack};
 #[cfg(feature = "forms")]
@@ -761,8 +761,9 @@ pub enum Input {
     Lift(i32, i32, Held),
     /// Primary release with the modifiers from the window message.
     MouseUp(i32, i32, Held),
-    /// Secondary press at a client point, or on the focused control.
-    Context(Option<(i32, i32)>),
+    /// Secondary press at a client point, or on the focused control, with the keys held and what
+    /// made it.
+    Context(Option<(i32, i32)>, Held, PointerType),
     Cancel,
     Wheel(i32, i32, f32),
     Stroke(&'static str, Held, bool),

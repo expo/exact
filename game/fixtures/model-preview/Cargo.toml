@@ -8,6 +8,7 @@ license.workspace = true
 [package.metadata.exact.world]
 renderer = "baked"
 capabilities = true
+models = true
 
 [lib]
 crate-type = ["rlib", "cdylib"]
@@ -25,6 +26,8 @@ exact-game-glb.workspace = true
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 exact-apple-world = { workspace = true, features = ["models"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 exact-game-hosted.workspace = true
 exact-gpu-device.workspace = true
 

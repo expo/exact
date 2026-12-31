@@ -439,9 +439,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     sizes = Default::default();
                     displayed = paint::Palette::default();
                     design = None;
+                    cache.revoke(host);
                     #[cfg(feature = "commands")]
                     {
-                        cache.revoke(host);
                         pickers = input::Pickers::default();
                     }
                     // The window keeps its size, so the next screen needs the last one.
@@ -885,7 +885,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     seeks: std::mem::take(&mut seeks),
                     #[cfg(feature = "surfaces")]
                     drawn: Vec::new(),
-                    order: places::reading(scene),
+                    order: places::reading(scene, &layers::panels(&surface)),
                     parts,
                     folded: disclosure::folded(scene),
                     lost,

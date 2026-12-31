@@ -581,57 +581,25 @@ component Card(open: bool, size: number):
 /// a control, also when an earlier action called the same `fn` with the whole event.
 #[test]
 fn each_action_that_reads_an_event_through_a_fn_is_checked() {
-    for (target, event, field, value, control, says) in [
-        (
-            "ios",
-            "MouseEvent",
-            "detail",
-            "2",
-            "input type=\"checkbox\" switch bind=set press=b aria-label=\"S\"",
-            "native switch",
-        ),
-        (
-            "ios",
-            "MouseEvent",
-            "pointerType",
-            "\"pen\"",
-            "input type=\"checkbox\" switch bind=set press=b aria-label=\"S\"",
-            "native switch",
-        ),
-        (
-            "linux",
-            "PointerEvent",
-            "movementX",
-            "2",
-            "column contextmenu=b:\n        text \"b\"",
-            "`contextmenu` action",
-        ),
-    ] {
+    for (field, value) in [("detail", "2"), ("pointerType", "\"pen\"")] {
         let arms: Vec<_> = (0..80)
             .map(|i| format!("e.{field} == {value} && kind != \"k{i}\""))
             .collect();
-        let first = if event == "MouseEvent" {
-            "press"
-        } else {
-            "pointerdown"
-        };
         let app = |second: &str| {
             format!(
-                "fn hit(e: {event}, kind: string) -> bool = {}\nfn held(e: {event}, kind: string) -> bool = !hit(e, kind)\ncomponent App:\n  state on = true\n  state set = true\n  state kind = \"a\"\n  action a(e: {event}):\n    on = held(e, kind)\n  action b(e: {event}):\n    on = held(e, kind)\n  action c(e: {event}):\n    on = hit(e, kind)\n  view:\n    column:\n      button \"A\" {first}=a\n      button \"C\" {first}=c\n      {second}\n",
+                "fn hit(e: MouseEvent, kind: string) -> bool = {}\nfn held(e: MouseEvent, kind: string) -> bool = !hit(e, kind)\ncomponent App:\n  state on = true\n  state set = true\n  state kind = \"a\"\n  action a(e: MouseEvent):\n    on = held(e, kind)\n  action b(e: MouseEvent):\n    on = held(e, kind)\n  action c(e: MouseEvent):\n    on = hit(e, kind)\n  view:\n    column:\n      button \"A\" press=a\n      button \"C\" press=c\n      {second}\n",
                 arms.join(" || ")
             )
         };
         let check = |second: &str| {
             let path = super::control_roles::app("", "", &app(second));
             let mut session = contract::CompileSession::new();
-            session.check_target(&path, Some(target), &mut Default::default())
+            session.check_target(&path, Some("ios"), &mut Default::default())
         };
-        assert!(
-            check(&format!("button \"B\" {first}=b")).is_ok(),
-            "{target} {field}"
-        );
+        assert!(check("button \"B\" press=b").is_ok(), "{field}");
+        let control = "input type=\"checkbox\" switch bind=set press=b aria-label=\"S\"";
         let error = format!("{:?}", check(control).err().expect(field));
-        assert!(error.contains(says), "{target} {field}: {error}");
+        assert!(error.contains("native switch"), "{field}: {error}");
     }
 }
 

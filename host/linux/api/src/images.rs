@@ -391,11 +391,16 @@ impl Images {
         if self.cache.is_some() {
             return false;
         }
+        !self.packaged() && !self.remote()
+    }
+
+    /// Whether a picture comes from the package, a document or the clipboard.
+    pub(super) fn packaged(&self) -> bool {
         #[cfg(feature = "pasted")]
         if self.pasted.is_some() {
-            return false;
+            return true;
         }
-        self.files.is_empty() && self.documents.is_empty() && !self.remote()
+        !self.files.is_empty() || !self.documents.is_empty()
     }
 
     fn required(

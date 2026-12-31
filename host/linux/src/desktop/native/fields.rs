@@ -438,11 +438,33 @@ pub(in crate::desktop) fn name_node(widget: &Widget, target: Target) {
     unsafe { widget.set_data(NODE, (target.node, target.generation)) }
 }
 
+/// The node of a widget that shows an element, with its generation.
+pub(in crate::desktop) fn node(widget: &Widget) -> Option<(u32, u32)> {
+    // SAFETY: As in `name_node`. The value is copied before GTK can drop it.
+    unsafe { widget.data::<(u32, u32)>(NODE).map(|node| *node.as_ref()) }
+}
+
+#[cfg(feature = "context-menus")]
+const AROUND: &str = "exact-around";
+
+/// Let the widget of a fixed box name the closest element around it that answers a secondary
+/// click. GTK shows the box outside that element.
+#[cfg(feature = "context-menus")]
+pub(in crate::desktop) fn name_around(widget: &Widget, owner: Target) {
+    // SAFETY: `AROUND` holds a `Target` written and read only on this GTK thread.
+    unsafe { widget.set_data(AROUND, owner) }
+}
+
+/// The element that [`name_around`] gave `widget`.
+#[cfg(feature = "context-menus")]
+pub(in crate::desktop) fn around(widget: &Widget) -> Option<Target> {
+    // SAFETY: As in `name_around`. The value is copied before GTK can drop it.
+    unsafe { widget.data::<Target>(AROUND).map(|owner| *owner.as_ref()) }
+}
+
 /// The widget of an element, in or below `widget`.
 pub(in crate::desktop) fn named(widget: &Widget, target: Target) -> Option<Widget> {
-    // SAFETY: As in `name_node`. The value is copied before GTK can drop it.
-    let node = unsafe { widget.data::<(u32, u32)>(NODE).map(|node| *node.as_ref()) };
-    if node == Some((target.node, target.generation)) {
+    if node(widget) == Some((target.node, target.generation)) {
         return Some(widget.clone());
     }
     std::iter::successors(widget.first_child(), WidgetExt::next_sibling)
@@ -456,8 +478,7 @@ pub(in crate::desktop) fn focused_node(window: &Window) -> Option<(u32, u32)> {
         gtk4::prelude::GtkWindowExt::focus(window),
         WidgetExt::parent,
     )
-    // SAFETY: As in `name_node`. The value is copied before GTK can drop it.
-    .find_map(|w| unsafe { w.data::<(u32, u32)>(NODE).map(|node| *node.as_ref()) })
+    .find_map(|w| node(&w))
 }
 
 // A compositor can replace its keyboard without changing the focused

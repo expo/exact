@@ -115,7 +115,10 @@ fn seeded_a_press_a_scroll_and_a_key_close_a_hint_for_good() {
     for (input, name) in [
         (Input::Wheel(x, y, 0.), "a scroll"),
         (Input::Pan(x, y, 0.), "a sideways scroll"),
-        (Input::Context(Some((x, y))), "a press"),
+        (
+            Input::Context(Some((x, y)), Held::NONE, exact_windows::PointerType::Mouse),
+            "a press",
+        ),
         (key("Escape"), "Escape"),
         (key("End"), "End"),
     ] {

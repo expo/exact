@@ -153,6 +153,7 @@ impl WindowState {
         let left = held_groups.hold_places(&self.window, focused, &controls);
         let left = left.filter(|place| !turned || !place.vacant());
         let had = gtk4::prelude::GtkWindowExt::focus(&self.window);
+        self.layers.hold(had.as_ref());
         let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
         let replacements = focused
             .filter(|_| recover && !modal_changed)
@@ -283,6 +284,22 @@ impl WindowState {
             if let Some(child) = &mut native.child {
                 child.apply(c.child_data()?.1)?;
             }
+            let part = parts.remove(&target.node);
+            let grip = matches!(part, Some(exact_core_engine::ReorderPart::Handle { .. }));
+            let spot = places::Spot {
+                at: groups::node(target),
+                span: Default::default(),
+                widget: native.widget.clone(),
+                // `aria-hidden` hides a control from screen readers only.
+                stops: c.enabled && !c.meta.negative_tab_index(),
+                // The button of a grip and the rows that a list paints have no place of their own.
+                holds: !grip && native.holds() && !native.paints_rows(),
+            };
+            let panel =
+                || layers::PANELS && c.meta.popover.as_ref().is_some_and(|p| p.panel.is_some());
+            if !popup || panel() {
+                spots.insert(target.node, spot);
+            }
             if popup {
                 if let Some(motion) = &self.motion {
                     motion.place(&c, &native.widget);
@@ -304,18 +321,6 @@ impl WindowState {
             if native.mount(&c) {
                 covered.insert(target);
             }
-            let part = parts.remove(&target.node);
-            let grip = matches!(part, Some(exact_core_engine::ReorderPart::Handle { .. }));
-            let spot = places::Spot {
-                at: groups::node(target),
-                span: Default::default(),
-                widget: native.widget.clone(),
-                // `aria-hidden` hides a control from screen readers only.
-                stops: c.enabled && !c.meta.negative_tab_index(),
-                // The button of a grip and the rows that a list paints have no place of their own.
-                holds: !grip && native.holds() && !native.paints_rows(),
-            };
-            spots.insert(target.node, spot);
             if let Some(part) = part {
                 mounts.push(reorder::Mount {
                     target,
@@ -493,11 +498,11 @@ impl WindowState {
             });
             stops.next()
         });
-        let menu_focus = self.layers.update(frame.layers, &self.widgets);
+        let menu_focus = (self.layers).update(frame.layers, &self.widgets, autofocus.is_some());
         // A menu whose item opens the dialog would give the focus back to the page behind it.
         let menu_focus = menu_focus.filter(|_| first.is_none());
         if let Some(widget) = menu_focus {
-            layers::refocus(&widget);
+            layers::refocus_in_place(&widget);
         } else if let Some(None) = first {
             // Tab does not come to the dialog, so its card is not focusable.
             let card = self.card.popup().ancestor(gtk4::Frame::static_type());
