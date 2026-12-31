@@ -119,15 +119,20 @@ pub(crate) fn refusal(text: &str) -> Option<String> {
             let Some((host, name)) = part.trim().split_once(char::is_whitespace) else {
                 break;
             };
-            let (class, extra) = match host {
-                "ios" => ("UIColor", IOS),
-                "macos" => ("NSColor", MACOS),
+            let (class, extra, other, other_host) = match host {
+                "ios" => ("UIColor", IOS, MACOS, "macos"),
+                "macos" => ("NSColor", MACOS, IOS, "ios"),
                 "web" => continue,
                 _ => break,
             };
             let name = name.trim();
             if name.starts_with("named:") || COMMON.contains(&name) || extra.contains(&name) {
                 continue;
+            }
+            if other.contains(&name) {
+                return Some(format!(
+                    "Unknown {class} colour `{name}`. Did you mean `{other_host} {name}`?"
+                ));
             }
             if name.len() > 128 {
                 return Some(format!(

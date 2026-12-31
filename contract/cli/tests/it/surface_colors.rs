@@ -260,6 +260,12 @@ fn apple_colour_names_are_checked_on_the_platform_that_declares_them() {
         "component App:\n  view:\n    canvas surface=board(dot=color(\"board.dot\")) height=8\n";
     for (host, wrong, right) in [
         ("ios", "systemTelColor", "systemTealColor"),
+        ("ios", "controlAccentColor", "macos controlAccentColor"),
+        (
+            "macos",
+            "systemBackgroundColor",
+            "ios systemBackgroundColor",
+        ),
         ("macos", "controlAccntColor", "controlAccentColor"),
     ] {
         let value = format!("-exact-platform-color(web rgb(1, 2, 3), {host} {wrong}, #123456)");
