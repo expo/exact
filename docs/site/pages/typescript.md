@@ -155,7 +155,7 @@ An answer that does not have the declared type fails the call too. The code is `
 
 An `async` function works on every host. An `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, an `app.ts` that does so cannot import `exact:http`.
 
-On Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On Linux and Windows, an async generator there can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs).
+On Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On all three, an async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs).
 
 On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 
@@ -167,7 +167,7 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 ## Share TypeScript state across calls
 
-For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Use [`exact:fetch`](#read-a-reply-as-it-arrives) to read an HTTP response in parts.
+For an app with a collection, an [iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Use [`exact:fetch`](#read-a-reply-as-it-arrives) to read an HTTP response in parts.
 
 The web, Linux, iOS and macOS support this declaration. **On iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). For Linux, [install one more presenter](#keep-a-client-on-linux), then run `exact dev linux`, or `exact build linux --release` for a package. With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
@@ -277,6 +277,15 @@ Name `latest` in `dataActor.sources`. The socket is the one of the web, with its
 - An actor can have eight sockets open. The next `new WebSocket` throws a `RangeError`.
 - Without a grant for the origin, the socket fires `error` and `close`, and nothing leaves the device. The `message` of the `error` event names the grant to add.
 - Everything that discards the client closes its sockets with code 1000, and no handler runs for what arrives later. The system can close a socket while the app is suspended. Its `close` event then runs when the app returns.
+
+On iOS, macOS and Linux, each connection checks every address returned for the server name, including when you reconnect. If any address falls outside your grants, the socket fires `error` and then `close`. Read `event.message` in `onerror` for the reason. The connection uses a checked address and keeps the server name for TLS and the `Host` header.
+
+If the feed above runs on your local network, grant its private address as well as its name. For a feed that can move between devices on that network, use these two lines in `app.ts` instead of the single grant above.
+
+```ts
+export const grants = `net.websocket wss://feed.example.com
+net.websocket local-network`
+```
 
 In a function that `dataActor` does not name, `new WebSocket` throws a `ReferenceError`. To show a feed without code of your own, [declare the socket](../../@main/contract/reference/docs/recipes/socket-ticket.md) in `app.json`.
 
@@ -1047,6 +1056,8 @@ resource reply = answer(question) when account.state == "signed-in" && question 
 
 Show `text reply`. In an app without a login, omit the account condition.
 
+In a [Mac or iPad app with several windows](windows.md#share-an-account-between-windows), keep `question` in the page’s own state. Each window has its own actor and reader. Closing a window or resetting its navigation stops its reply. The other windows keep reading. All windows share one token refresh, and signing out ends every reply.
+
 Start the request in the source or in `next()`, before the first `await`, so the account host can cancel it even before headers arrive. Leaving the page or replacing the question calls `return()`, which cancels the reader even during a read. Signing out or switching accounts clears the actor.
 
 The host adds the bearer only at the issuer origin and stops a response that echoes it. The account door handles a 401 challenge before releasing the reply. If the final status is 401, the body is empty.
@@ -1066,7 +1077,7 @@ In a standalone development app, return an [async iterator](#keep-a-client-on-th
 
 On macOS, two windows can [share a Swift store](platforms/macos.md#share-a-swift-store-across-mac-windows). Open one SQLiteData database per login and keep each window’s subscription on its own module.
 
-A standalone [iOS account app](sign-in.md#keep-records-per-account) can run TypeScript and display images. On macOS, an account app can run TypeScript with a single-window development actor. It starts a fresh runtime at each login. Keep private records in the account collection. The Swift counter below uses an app-owned module in an ordinary standalone app.
+A standalone [iOS account app](sign-in.md#keep-records-per-account) can run TypeScript and display images. On macOS, an account app can run TypeScript with a development actor. Each window starts a fresh runtime at each login. Keep private records in the account collection. The Swift counter below uses an app-owned module in an ordinary standalone app.
 
 Try it with a counter. Put these five files in a new app directory.
 
@@ -1467,13 +1478,18 @@ In an app with no `app.ts` (and on iOS, no collection), `exact check ios --relea
 
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there. Set it to the folder that holds `esbuild-0.28.2-tsc-7.0.2`, with `bin/exact-ts-build` beside it for Android.
 
-To check types with another program than the pinned `tsc`, set `EXACT_TS_CHECKER` to its path or to its name on `PATH`. `EXACT_TS_CHECKER=bun` runs `bun check` and needs Bun 1.4.5 or later. On Windows, a name finds only an `.exe` file. Set `EXACT_TS_BUNDLER=bun` to run `bun build` for native bundles. The bundler setting accepts only lowercase `bun` and looks it up on `PATH`. Each setting replaces only its own tool. For example, with Bun on `PATH`, you can run Words without installing either `tsc` or esbuild.
+To check types with another program than the pinned `tsc`, set `EXACT_TS_CHECKER` to its path or to its name on `PATH`. `EXACT_TS_CHECKER=bun` runs `bun check` and needs Bun 1.4.5 or later. On Windows, a name finds only an `.exe` file. Set `EXACT_TS_BUNDLER=bun` to bundle `app.ts` with `bun build` instead of esbuild on every host and on the web. It needs Bun 1.4.5 or later, accepts only lowercase `bun` and looks it up on `PATH`. Each setting replaces only its own tool. For example, with Bun on `PATH`, you can run Words without installing either `tsc` or esbuild.
 
 ```sh
 EXACT_TS_CHECKER=bun EXACT_TS_BUNDLER=bun target/debug/exact test words
 ```
 
-Keep esbuild for session actors, the fetch reader and web bundles that need adapters or trusted browser sources. Convex signature generation needs `tsc` to emit declarations. A web build whose toolchain includes TypeScript uses that copy and ignores both variables.
+With Bun, two things differ:
+
+- Bun keeps modern syntax as you wrote it, such as `??=` and private fields. esbuild rewrites it for ES2020.
+- Bun cannot bundle the web code of a module: a provider in `modules/<name>/web`, its `image-decoder`, or the map and barcode scanner that Exact supplies. The build of such a web app stops and names the module. Unset `EXACT_TS_BUNDLER` for it.
+
+A web build whose toolchain includes TypeScript uses that copy and ignores both variables.
 
 Without the tools, `exact check ios` and `exact check android` still check the Contract and grants. They warn that they skipped `app.ts` and exit 0 if there are no errors. `exact check android` also warns when `bin/exact-ts-build` is missing, because the build needs it. With `--strict`, these warnings fail the check. An app with `dataActor` requires the tools even without `--strict`.
 
@@ -1484,6 +1500,17 @@ Without the tools, the web still builds the Words example and reports `web.ts-ch
 On iOS, Android, macOS, Linux and in [trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources), add `"env": ["API_BASE"]` to `app.json` and read `import.meta.env.API_BASE` in TypeScript. Use the name directly. You cannot copy the `env` object or look up a key with brackets. An app-owned module gets a setting [as an argument](../../@main/modules/AUTHORING.md#give-a-module-a-server-address).
 
 The build uses the first value it finds in the process environment, `.env.local` or `.env` beside `app.json`. A missing value is `undefined`. The value ships in the bundle, so keep secrets out of it. Each declared name must be read in TypeScript or used as a [Contract API base](contract.md).
+
+A setting can also belong to a file that only the iPhone app carries. Every host counts the reads in `app.ts`, in [`share.ts`](../../@main/contract/reference/APP-JSON.md#handling-text-inside-the-ios-share-sheet) and in [`watchos.ts`](../../@main/contract/reference/APP-JSON.md#an-apple-watch-app). For example, with `"env": ["API_BASE", "SHARE_LABEL"]`, read `API_BASE` in `app.ts` and `SHARE_LABEL` in `share.ts`:
+
+```ts
+export function submitShared({ score }: { score: string }) {
+  const label = import.meta.env.SHARE_LABEL ?? "Saved";
+  return { outcome: "done", message: `${label}: ${score}` } as const;
+}
+```
+
+The web build accepts both names, although it does not carry `share.ts`. A name that none of these files and no API base reads is refused with `Remove unused SHARE_LABEL from app.json env`.
 
 ## Choose where logic goes
 

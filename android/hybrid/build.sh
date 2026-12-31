@@ -402,13 +402,14 @@ if [ "$has_app_code" = 1 ]; then
     if [ "$development$profile$export_kit" = 1host-dev ]; then app_code_dev=1; fi
 fi
 app_ibc=$has_ibc app_vectors=$has_vectors
-dev_host=0
+# The app's own Kotlin opens the records, so only an app with `app.collection` gets that part.
+dev_host=0 links_records=$has_collection
 # An edit of a development build compiles no host for a feature that the last build lacked
 # (LLP 1172.008.002 D1). The engine that shapes all text cannot draw pills, so its apps keep a
 # host of their own.
 if [ "$all_features$profile$has_tier2$drawn" = 1host-dev0 ]; then
     dev_host=1 child_order=1 gestures=1 viewport_scheme=1 has_inputs=1 has_keyboard=1 has_field_toolbar=1
-    has_collection=1
+    links_records=1
     [ "$sound_session" != 0 ] || sound_session=ambient
     for feature in $plan_variables; do
         case $feature in
@@ -585,7 +586,7 @@ for option in \
     "$has_page:--cfg exact_page" \
     "$has_live_updates:--cfg exact_activities" \
     "$has_delivery_refusals:--cfg exact_update_refusals" \
-    "$has_collection:--cfg exact_collection" \
+    "$links_records:--cfg exact_collection" \
     "$has_frame_counts:--cfg exact_frame_counts" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_display_corner:--cfg exact_display_corner" \
@@ -890,7 +891,7 @@ for option in \
     "$has_uniform:uniform:Java_exact_android_UniformScenes_*; exact_uniform_font;" \
     "$((has_uniform * has_colour_roles)):uniform-colours:exact_uniform_colour;" \
     "$((has_uniform * has_images)):uniform-symbols:exact_uniform_symbol;" \
-    "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
+    "$links_records:collection:Java_exact_android_CollectionNative_bind;" \
     "$has_frame_counts:frame-counts:Java_exact_android_FrameCountNative_*;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
     "$has_video_picture:picture:Java_exact_android_PictureNative_unavailable;" \

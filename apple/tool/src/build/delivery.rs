@@ -867,6 +867,7 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
 
 #[derive(Clone, Copy)]
 pub(super) struct AccountArchive<'a> {
+    pub app_modules: bool,
     pub opening_display: bool,
     pub app_socket: bool,
     pub app_code: bool,
@@ -944,6 +945,7 @@ fn archive_variant(
             refusals || account.is_some_and(|a| a.archive.update_refusals),
             "-refusals",
         ),
+        (account.is_some_and(|a| a.app_modules), "-app-modules"),
         (account.is_some_and(|a| a.update_script), "-update-script"),
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
@@ -1198,6 +1200,7 @@ fn archive_variant(
         for feature in selected([
             (clipboard, "exact-apple-session/clipboard-writer"),
             (app.account_gestures, "exact-apple-session/gestures"),
+            (account.app_modules, "account-modules"),
             (app.account_files, "account-files"),
             (app.account_windows, "windows"),
             (app.account_sources && !app.account_files, "app-sources"),

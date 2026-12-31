@@ -205,7 +205,7 @@ fn one_declaration_is_one_line_naming_its_hosts() {
     let line = &said[0];
     assert!(
         line.starts_with(
-            "accent-color on iOS, macOS, the web, Linux and Windows: the platform's look stands on "
+            "The web ignores `buttonStyle`: a prominent button is the browser's plain grey button there. accent-color on iOS, macOS, the web, Linux and Windows: the platform's look stands on "
         ),
         "{line}"
     );
@@ -225,6 +225,17 @@ fn one_declaration_is_one_line_naming_its_hosts() {
         line.ends_with("; not shipping one? removing `linux` from `app.json` removes linux; otherwise delete its keys"),
         "{line}"
     );
+}
+
+/// An enabled prominent button loses its look on the web too, so the line starts with that.
+#[test]
+fn a_prominent_button_on_the_web_is_said_first() {
+    let view = "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    column accent-color=\"accent.brand\"\n      button \"Post\" buttonStyle=\"bordered-prominent\" press=go\n";
+    let said = |targets| unreachable(&app(targets, "  accent.brand = #e0218a\n", view));
+    let web = said("\"web\": {}");
+    let first = "The web ignores `buttonStyle`: a prominent button is the browser's plain grey button there. accent-color on the web's prominent buttons";
+    assert!(web.len() == 1 && web[0].starts_with(first), "{web:?}");
+    assert_eq!(said("\"ios\": {}"), Vec::<String>::new());
 }
 
 /// `accent-color="auto"` is the platform's accent, no override; the node's own `buttonStyle`

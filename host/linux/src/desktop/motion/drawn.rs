@@ -15,6 +15,15 @@ impl Motion {
             || opacity < 1. && self.passes(Slot::Opacity)
     }
 
+    /// How many times as large as its layout the box is where it rests, at least once and at most eight times.
+    pub fn grows(&self) -> f32 {
+        let list = self.list.as_ref();
+        let [a, b, c, d, ..] = list.map_or(IDENTITY, TransformList::matrix).map(f64::from);
+        let (across, down) = (self.scale.x, self.scale.y);
+        let [wide, high] = [[a, b], [c, d]].map(|[x, y]| (x * across).hypot(y * down));
+        wide.max(high).clamp(1., 8.) as f32
+    }
+
     /// Whether the background and the color of the text can change over time.
     pub fn tints(&self) -> [bool; 2] {
         [Slot::BackgroundColor, Slot::Color].map(|slot| {

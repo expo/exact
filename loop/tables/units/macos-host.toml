@@ -201,6 +201,7 @@ paths = [
     "apple/tool/tests/support/socket.rs",
     "apple/tool/tests/video",
     "apple/video/VideoResolution.swift",
+    "apple/video/VideoCuts.swift",
     "apple/video/VideoStart.swift",
     "apple/tool/src/selection.rs",
     "apple/tool/src/selection/access.rs",

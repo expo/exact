@@ -25,6 +25,7 @@ struct MotionSpec {
     max_samples: usize,
     entry_paused: u8,
     timeline_version: u8,
+    exit_address_flag: u8,
     axis_horizontal: u8,
     axis_drag: u8,
     axis_view: u8,
@@ -130,6 +131,7 @@ fn parse_spec(table: &Value) -> MotionSpec {
         transforms: table["entry_flags"]["transforms"].as_u64().unwrap() as u8,
         max_samples: table["max_transform_samples"].as_u64().unwrap() as usize,
         entry_paused: table["entry_flags"]["paused"].as_u64().unwrap() as u8,
+        exit_address_flag: table["exit_address_flag"].as_u64().unwrap() as u8,
         timeline_version: table["timeline_version"].as_u64().unwrap() as u8,
         axis_horizontal: table["timeline_axis_flags"]["horizontal"].as_u64().unwrap() as u8,
         view_x: table["view_consumers"]["x"].as_u64().unwrap() as u32,
@@ -211,6 +213,7 @@ pub const MAX_FILL_MODE: u8 = {max_fill_mode};
 
 pub const ENTRY_INFINITE: u8 = {entry_infinite};
 pub const ENTRY_PAUSED: u8 = {entry_paused};
+const EXIT_ADDRESS: u8 = {exit_address_flag};
 pub const TIMELINE_VERSION: u8 = {timeline_version};
 pub const AXIS_HORIZONTAL: u8 = {axis_horizontal};
 pub const AXIS_VIEW: u8 = {axis_view};
@@ -544,6 +547,10 @@ pub fn encode_wire(enter: &[WireAnim], exit: &[WireAnim]) -> Result<Vec<u8>, &'s
 }}
 
 pub fn encode_motion(enter: &[WireAnim], exit: &[WireAnim], timeline: Option<&WireTimeline>) -> Result<Vec<u8>, &'static str> {{
+    encode_addressed(enter, exit, timeline, None)
+}}
+
+fn encode_addressed(enter: &[WireAnim], exit: &[WireAnim], timeline: Option<&WireTimeline>, address: Option<&[u8]>) -> Result<Vec<u8>, &'static str> {{
     if enter.len() > MAX_ANIMS || exit.len() > MAX_ANIMS {{
         return Err("too many animations");
     }}
@@ -551,7 +558,7 @@ pub fn encode_motion(enter: &[WireAnim], exit: &[WireAnim], timeline: Option<&Wi
     out.extend_from_slice(&WIRE_MAGIC);
     out.push(if timeline.is_some() {{ TIMELINE_VERSION }} else {{ WIRE_VERSION }});
     out.push(enter.len() as u8);
-    out.push(exit.len() as u8);
+    out.push(exit.len() as u8 | u8::from(address.is_some()) * EXIT_ADDRESS);
     if let Some(t) = timeline {{
         t.validate()?;
         push_u32(&mut out, t.source);
@@ -574,6 +581,11 @@ pub fn encode_motion(enter: &[WireAnim], exit: &[WireAnim], timeline: Option<&Wi
     }}
     for a in exit {{
         push_anim(&mut out, a)?;
+    }}
+    if let Some(bytes) = address {{
+        if exit.is_empty() || bytes.is_empty() {{ return Err("missing exit or address"); }}
+        push_u32(&mut out, u32::try_from(bytes.len()).map_err(|_| "exit address too long")?);
+        out.extend_from_slice(bytes);
     }}
     Ok(out)
 }}
@@ -793,7 +805,12 @@ pub fn encode_base64_motion(enter: &[WireAnim], exit: &[WireAnim], timeline: Opt
     Ok(encode_base64(&encode_motion(enter, exit, timeline)?))
 }}
 
+pub fn encode_base64_addressed(enter: &[WireAnim], exit: &[WireAnim], timeline: Option<&WireTimeline>, address: Option<&[u8]>) -> Result<String, &'static str> {{
+    Ok(encode_base64(&encode_addressed(enter, exit, timeline, address)?))
+}}
+
 pub struct WireMotion {{
+    pub exit_address: Option<Vec<u8>>,
     pub enter: Vec<WireAnim>,
     pub exit: Vec<WireAnim>,
     pub timeline: Option<WireTimeline>,
@@ -812,7 +829,8 @@ pub fn decode_wire(bytes: &[u8]) -> Result<WireMotion, &'static str> {{
         return Err("unsupported motion version");
     }}
     let enter_count = usize::from(c.u8()?);
-    let exit_count = usize::from(c.u8()?);
+    let exits = c.u8()?;
+    let exit_count = usize::from(exits & !EXIT_ADDRESS);
     if enter_count > MAX_ANIMS || exit_count > MAX_ANIMS {{
         return Err("too many animations");
     }}
@@ -855,10 +873,15 @@ pub fn decode_wire(bytes: &[u8]) -> Result<WireMotion, &'static str> {{
     for _ in 0..exit_count {{
         exit.push(c.anim()?);
     }}
+    let exit_address = if exits & EXIT_ADDRESS != 0 {{
+        let len = c.u32()? as usize;
+        if exit.is_empty() || len == 0 {{ return Err("missing exit or address"); }}
+        Some(c.take(len)?.to_vec())
+    }} else {{ None }};
     if c.1 != bytes.len() {{
         return Err("trailing bytes in motion wire");
     }}
-    Ok(WireMotion {{ enter, exit, timeline }})
+    Ok(WireMotion {{ enter, exit, timeline, exit_address }})
 }}
 
 /// Whether the row names a timeline, read from its header alone.
@@ -889,6 +912,7 @@ pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{
         transforms = s.transforms,
         max_samples = s.max_samples,
         entry_paused = s.entry_paused,
+        exit_address_flag = s.exit_address_flag,
         timeline_version = s.timeline_version,
         axis_horizontal = s.axis_horizontal,
         axis_drag = s.axis_drag,
@@ -1077,6 +1101,7 @@ enum MotionWire {{
   static let maxFillMode: UInt8 = {max_fill_mode}
   static let entryInfinite: UInt8 = {entry_infinite}
   static let entryPaused: UInt8 = {entry_paused}
+  static let exitAddressFlag: UInt8 = {exit_address_flag}
   static let timelineVersion: UInt8 = {timeline_version}
   static let axisHorizontal: UInt8 = {axis_horizontal}
   static let axisView: UInt8 = {axis_view}
@@ -1254,19 +1279,20 @@ enum MotionWire {{
     }}
   }}
 
-  static func decode(_ wire: String) -> (enter: [MotionAnimSpec], exit: [MotionAnimSpec], timeline: MotionTimeline?)? {{
+  static func decode(_ wire: String) -> (enter: [MotionAnimSpec], exit: [MotionAnimSpec], timeline: MotionTimeline?, exitAddress: [UInt8]?)? {{
     guard !wire.isEmpty, let data = Data(base64Encoded: wire) else {{ return nil }}
     return decodeBytes([UInt8](data))
   }}
 
-  static func decodeBytes(_ bytes: [UInt8]) -> (enter: [MotionAnimSpec], exit: [MotionAnimSpec], timeline: MotionTimeline?)? {{
+  static func decodeBytes(_ bytes: [UInt8]) -> (enter: [MotionAnimSpec], exit: [MotionAnimSpec], timeline: MotionTimeline?, exitAddress: [UInt8]?)? {{
     guard bytes.count >= headerBytes else {{ return nil }}
     var cursor = Cursor(bytes: bytes)
     guard let m = cursor.take(4), Array(m) == magic,
       let v = cursor.u8(), v == version || v == timelineVersion,
       let enterCount = cursor.u8(), Int(enterCount) <= maxAnims,
-      let exitCount = cursor.u8(), Int(exitCount) <= maxAnims
+      let exits = cursor.u8(), Int(exits & ~exitAddressFlag) <= maxAnims
     else {{ return nil }}
+    let exitCount = exits & ~exitAddressFlag
     var timeline: MotionTimeline?
     if v == timelineVersion {{
       guard let source = cursor.u32(), let consumer = cursor.u32(),
@@ -1296,8 +1322,14 @@ enum MotionWire {{
       guard let a = cursor.anim() else {{ return nil }}
       exit.append(a)
     }}
+    var address: [UInt8]?
+    if exits & exitAddressFlag != 0 {{
+      guard !exit.isEmpty, let count = cursor.u32(), count > 0,
+        let bytes = cursor.take(Int(count)) else {{ return nil }}
+      address = Array(bytes)
+    }}
     guard cursor.pos == cursor.bytes.count else {{ return nil }}
-    return (enter, exit, timeline)
+    return (enter, exit, timeline, address)
   }}
 }}"#,
         ver = s.version,
@@ -1317,6 +1349,7 @@ enum MotionWire {{
         anim_has_start = s.anim_has_start,
         entry_infinite = s.entry_infinite,
         entry_paused = s.entry_paused,
+        exit_address_flag = s.exit_address_flag,
         timeline_version = s.timeline_version,
         axis_horizontal = s.axis_horizontal,
         axis_drag = s.axis_drag,

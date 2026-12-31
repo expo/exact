@@ -162,6 +162,27 @@ const LOOKS: Sheet = &[
         ],
     ),
     (
+        "glass",
+        &[
+            ("color", INK),
+            ("backgroundMaterial", "glass"),
+            (":disabled color", FAINT),
+            ("-exact-press-opacity", "0.7"),
+        ],
+    ),
+    (
+        "glass-fill",
+        &[
+            ("color", PAPER),
+            // Behind the glass. AppKit leaves the tint out in a window that is not in front.
+            ("background-color", INK),
+            ("backgroundMaterial", "glass"),
+            ("-exact-glass-tint", INK),
+            (":disabled opacity", "0.4"),
+            ("-exact-press-opacity", "0.7"),
+        ],
+    ),
+    (
         "ua",
         &[
             ("color", INK),
@@ -194,9 +215,25 @@ const ON: Rows = &[
     (":disabled opacity", "0.4"),
 ];
 
+/// The same for a button of glass, whose `background-color` is behind the glass.
+const GLASS_ON: Rows = &[(":checked -exact-glass-tint", INK)];
+
+/// The glass of a `buttonStyle` that asks for a clear one.
+const CLEAR: Sheet = &[
+    ("clear", &[("backgroundMaterial", "glass-clear")]),
+    ("", &[]),
+];
+
 /// A button that deletes or discards, by its look.
 const DESTRUCTIVE: Sheet = &[
     ("fill", &[(":destructive background-color", RED)]),
+    (
+        "glass-fill",
+        &[
+            (":destructive background-color", RED),
+            (":destructive -exact-glass-tint", RED),
+        ],
+    ),
     ("ua", &[(":destructive color", RED)]),
 ];
 
@@ -337,8 +374,10 @@ fn add(
         // An entry without this row leaves what stands there.
         let under = out.iter().rfind(|a| a.name == name);
         let under = under.map_or(Expr::None(span), |a| a.value.clone());
-        let of = |word: Option<&str>| {
+        let mut chosen = false;
+        let mut of = |word: Option<&str>| {
             let found = entry(sheet, word).iter().find(|(n, _)| *n == name);
+            chosen |= found.is_some();
             found.map_or_else(|| under.clone(), |(_, value)| literal_value(value, span))
         };
         let mut value = said.clone();
@@ -359,26 +398,49 @@ fn add(
             };
             Ok(())
         })?;
-        out.push(row(name, value));
+        if chosen {
+            out.push(row(name, value));
+        }
     }
     Ok(())
 }
 
-/// The look of a `buttonStyle`. There is no glass here.
-fn look(style: &str) -> &str {
+/// The look of a `buttonStyle` on a platform that has glass.
+fn glass_look(style: &str) -> &str {
     let style = exact_kernel_style::generated::button_style(style);
-    match style.map_or("ua", |style| style.look) {
+    style.map_or("ua", |style| style.look)
+}
+
+/// The same on the others.
+fn look(style: &str) -> &str {
+    match glass_look(style) {
         "glass" => "ua",
         "glass-fill" => "fill",
         look => look,
     }
 }
 
-/// The look of a button that is filled only while it is on.
+/// These two for a button that is filled only while it is on.
+fn glass_look_off(style: &str) -> &str {
+    match glass_look(style) {
+        "fill" => "soft",
+        "glass-fill" => "glass",
+        look => look,
+    }
+}
+
 fn look_off(style: &str) -> &str {
     match look(style) {
         "fill" => "soft",
         look => look,
+    }
+}
+
+fn clear(style: &str) -> &str {
+    if style.contains("clear") {
+        "clear"
+    } else {
+        ""
     }
 }
 
@@ -464,25 +526,41 @@ impl Lowerer<'_> {
         let on = states.any(|name| said(name).is_some()) && !said("role").is_some_and(item);
         let destructive =
             said("destructive").is_some_and(|a| !matches!(a.value, Expr::Bool(false, _)));
-        let key = if on { look_off } else { look };
+        let platform = self.cx.shortcut_platform;
+        let has_glass = matches!(platform, Some("ios" | "macos"));
+        let key = match (has_glass, on) {
+            (true, false) => glass_look,
+            (true, true) => glass_look_off,
+            (false, false) => look,
+            (false, true) => look_off,
+        };
         if segment {
             rows.extend(fixed(SEGMENT, span));
         } else {
             add(&mut rows, LOOKS, style, key, span)?;
+            let glass = rows.iter().any(|a| a.name == "backgroundMaterial");
+            let glass = |rows| fixed(if glass { rows } else { &[] }, span);
+            if has_glass {
+                add(&mut rows, CLEAR, style, clear, span)?;
+            }
             if on {
                 rows.retain(|a| !a.name.starts_with(":disabled"));
-                rows.extend(fixed(ON, span));
+                rows.extend(fixed(ON, span).chain(glass(GLASS_ON)));
             }
             if destructive {
                 add(&mut rows, DESTRUCTIVE, style, key, span)?;
             }
             let filled_or_chosen = style.is_some_and(|a| match &a.value {
-                Expr::Str(style, _) => destructive && key(style) == "fill",
+                Expr::Str(style, _) => destructive && key(style).ends_with("fill"),
                 _ => true,
             });
             if on || filled_or_chosen {
                 rows.retain(|a| !a.name.starts_with(":hover") && !a.name.starts_with(":active"));
                 rows.extend(fixed(TOUCHED, span));
+            }
+            // UIKit's glass answers a finger itself.
+            if platform == Some("ios") {
+                rows.retain(|a| a.name != "-exact-press-opacity");
             }
         }
         // That state is the cell's.

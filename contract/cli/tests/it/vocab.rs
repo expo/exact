@@ -1094,6 +1094,7 @@ fn placeholder_answers_with_its_block() {
         let out = stdout(&vocab(&[name]));
         assert!(out.contains("::placeholder (a concept)"), "{name}: {out}");
         assert!(out.contains("font-size=16"), "{name}: {out}");
+        assert!(out.contains("across modes and platforms"), "{name}: {out}");
         assert!(!out.contains("native module"), "{name}: {out}");
     }
     let all: Value = serde_json::from_str(&stdout(&vocab(&["--json"]))).unwrap();

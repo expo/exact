@@ -28,7 +28,20 @@ fn pinned(_app: &Path) -> Result<Option<Tools>, BuildError> {
 }
 
 pub(crate) fn required(app: &Path) -> Result<Tools, BuildError> {
-    pinned(app)?.map_or_else(Tools::resolve_with_esbuild, Ok)
+    pinned(app)?.map_or_else(Tools::resolve, Ok)
+}
+
+/// The tools for the web code of an app-owned module. Its publisher reads the names and comments
+/// that esbuild writes into a bundle.
+pub(crate) fn required_for_module(app: &Path) -> Result<Tools, BuildError> {
+    let tools = required(app)?;
+    if tools.bundles_with_bun() {
+        return Err(BuildError::new(
+            "contract-ts-bundle",
+            "Bun cannot bundle the web code of a module. Unset EXACT_TS_BUNDLER to build this app with esbuild",
+        ));
+    }
+    Ok(tools)
 }
 
 pub(crate) const SKIPPED: Id = Id {

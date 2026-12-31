@@ -257,6 +257,44 @@ fn a_menus_button_shows_that_it_opens_one() {
     assert!(rows.any(|id| plan.binding(id).direct_text(&plan) == arrow));
 }
 
+#[test]
+fn a_button_of_glass_has_the_platforms_glass_where_there_is_one() {
+    // Its material, and whether that has a tint.
+    let ground = |host: &str, page: &str| {
+        let app = App::new("uniform", page);
+        let compiled = contract::compile_path_ported_for_target(&app.page(), host);
+        let contract::PortCompiled::Ordinary(plan, _) = compiled.unwrap() else {
+            panic!("{host}");
+        };
+        let ids = plan.nodes.iter().flat_map(|node| node.bindings.iter());
+        let rows: Vec<_> = ids.map(|id| plan.binding(id)).collect();
+        let material = rows.iter().find(|b| b.is_prop(PropId::BackgroundMaterial));
+        let material = material.map(|b| b.direct_text(&plan).unwrap().to_owned());
+        let tint = rows.iter().any(|b| b.is_style(StyleId::GlassTint));
+        (material, tint)
+    };
+    let glass = "buttonStyle=\"glass\"";
+    for host in ["ios", "macos"] {
+        for (attrs, material, tint) in [
+            (glass, "glass", false),
+            ("buttonStyle=\"clear-glass\"", "glass-clear", false),
+            ("buttonStyle=\"prominent-glass\"", "glass", true),
+            ("buttonStyle=\"glass\" aria-pressed=true", "glass", true),
+        ] {
+            assert_eq!(
+                ground(host, &button(attrs)),
+                (Some(material.into()), tint),
+                "{host}, {attrs}"
+            );
+        }
+        let choice = "buttonStyle=(1 < 2 ? \"filled\" : \"gray\")";
+        assert_eq!(ground(host, &button(choice)), (None, false), "{host}");
+    }
+    assert_eq!(ground("android", &button(glass)), (None, false));
+    let pressed = "      button buttonStyle=\"glass\":\n        :active:\n          opacity=0.5\n        text \"Save\"\n";
+    assert_eq!(ground("macos", pressed), (Some("glass".into()), false));
+}
+
 /// The style of the node `at` with the uniform renderer.
 fn style(page: &str) -> StyleProps {
     App::new("uniform", page).at().1

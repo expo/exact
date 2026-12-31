@@ -178,7 +178,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/language-model`** (LLP 1133.016). The owner waiver of 2026-12-23 releases on-device availability and one cancellable foreground prompt on iOS, macOS and Android. It also releases explicit model downloads on Android.
 
-- **`@exact/calls`** (LLP 1172.008.003 D2, owner waiver of 2026-12-23 for requested improvements). An iOS app with a call transport can register with PushKit at launch and receive incoming calls and CallKit actions. Outgoing calls and mute stay out.
+- **`@exact/calls`** (LLP 1172.008.003 D2, owner waiver of 2026-12-23 for requested improvements). An iOS app with a call transport can register with PushKit at launch and receive incoming calls and CallKit actions. The owner released single-window account collections under the same waiver. Outgoing calls and mute stay out.
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
 - **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. The owner waiver of 2026-12-23 covers reporting account name changes, preferring immediately available credentials and returning typed failure details. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
@@ -262,8 +262,8 @@ than the beta still needs that reason answered.
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it. The owner also released the Android session worker
   for development. APK builds still refuse `dataActor`.
-  In single-window iOS and macOS account development apps, the owner
-  released shared in-memory state, grant-scoped requests with `exact:http`
+  In iOS and macOS account development apps, the owner
+  released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
   WebSockets and async iterators under the same waiver. The account host
   retires the actor on a change of login and keeps it across a token refresh.
@@ -733,6 +733,7 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 covers `-exact-video-start="best"` for HLS recordings in those apps, on Android, on Linux and on Windows.
   In Linux and Windows apps it also covers a start by recent throughput and the limit of the rendition to the box.
   It also covers `poster`, `playbackRate` and addresses from data for a `video` in Linux apps.
+  The owner released `-exact-video-cuts` for local video in standalone iOS and macOS apps under the same waiver.
   The owner released Windows video feeds with posters and MP4 and HLS addresses from data under the same waiver.
   The owner released automatic picture in picture for inline video in standalone iOS apps and on Android under the same waiver.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
