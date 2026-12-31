@@ -99,9 +99,10 @@ export async function wait(text: string): Promise<string> {
     }
 }
 
-/// The publisher of a module's web code reads text that only esbuild writes.
+/// The web code of a module takes packages from the app as they are, so the bundler meets the
+/// `browser` field, CommonJS and a package with the name of a module of Node.
 #[test]
-fn bun_refuses_the_web_code_of_a_module_by_name() {
+fn the_web_code_of_a_module_answers_the_same_with_either_bundler() {
     if !tools_or_skip() {
         return;
     }
@@ -115,35 +116,104 @@ fn bun_refuses_the_web_code_of_a_module_by_name() {
             ),
             (
                 "app.contract",
-                r#"component App:
-  resource said = read() as shape number
+                r#"use ping from "local/one"
+component App:
+  resource said = ping() as shape string
   view:
-    text `${said}`
+    text said
 "#,
             ),
             (
                 "modules/one/module.contract",
-                "module:\n  async ping() -> number\n",
-            ),
-            (
-                "app.ts",
-                "import { ping } from \"local/one\";\nexport async function read(): Promise<number> { return ping(); }\n",
+                "module:\n  read ping() -> string\n",
             ),
             (
                 "modules/one/web/index.mjs",
-                "export const ping = async () => 7;\n",
+                r#"import { Buffer } from "buffer";
+import old from "old";
+import { files } from "old/files.mjs";
+export const ping = async () => [Buffer, old.size, files(), process.env.NODE_ENV].join();
+"#,
             ),
+            // A setting for Bun as a runtime, which a build must not follow.
+            ("bunfig.toml", "preload = [\"./absent.ts\"]\n"),
+            (
+                "node_modules/buffer/package.json",
+                r#"{"name":"buffer","main":"index.js"}"#,
+            ),
+            ("node_modules/buffer/index.js", "exports.Buffer = 'package';\n"),
+            (
+                "node_modules/old/package.json",
+                r#"{"name":"old","main":"index.js","browser":{"fs":false,"./list.js":false}}"#,
+            ),
+            (
+                "node_modules/old/index.js",
+                "// A comment\n'use strict';\nif (typeof window) exports.size = 4;\nexports.default = 'not this';\n",
+            ),
+            (
+                "node_modules/old/files.mjs",
+                "import fs from 'fs';\nimport list from './list';\nexport const files = () => `${fs.readFileSync} ${list.length}`;\n",
+            ),
+            ("node_modules/old/list.js", "module.exports = [];\n"),
         ],
     );
-    let out = app.path().join("out");
-    let build = ["build", "web", "--out", out.to_str().unwrap()];
-    let (built, said) = exact(app.path(), "", &build);
-    assert!(built, "{said}");
-    let (built, said) = exact(app.path(), "bun", &build);
-    assert!(!built, "{said}");
-    let said = said["findings"].to_string();
-    assert!(
-        said.contains("local/one: Bun cannot bundle the web code of a module"),
-        "{said}"
-    );
+    for bundler in BUNDLERS {
+        let build = |name: &str| {
+            let out = app.path().join(format!("{name}{bundler}"));
+            let args = ["build", "web", "--out", out.to_str().unwrap()];
+            (exact(app.path(), bundler, &args), out)
+        };
+        let ((built, said), out) = build("out");
+        assert!(built, "{bundler}: {said}");
+        let provider = fs::read_dir(out.join("exact-pkg/local/one")).unwrap();
+        let provider = provider.map(|file| file.unwrap().path()).next().unwrap();
+        let run = Command::new("bun")
+            .args(["-e", "const { ping } = await import(process.argv[1]); process.stdout.write(await ping());"])
+            .arg(&provider)
+            .current_dir(&out)
+            .output()
+            .unwrap();
+        let answer = String::from_utf8_lossy(&run.stdout);
+        let why = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(
+            answer, "package,4,undefined undefined,development",
+            "{bundler}: {why}"
+        );
+
+        // What stops a build has one text with either bundler.
+        for (line, reason) in [
+            (
+                "import 'child_process';",
+                "Could not resolve \\\"child_process\\\"",
+            ),
+            (
+                "import './one.css';",
+                "package styles and assets separately",
+            ),
+            (
+                "import './half.js';",
+                "modules/one/web/half.js:2:1: A file that uses `import.meta`",
+            ),
+        ] {
+            let entry = app.path().join("modules/one/web/index.mjs");
+            let source = fs::read_to_string(&entry).unwrap();
+            write(
+                app.path(),
+                &[
+                    ("modules/one/web/index.mjs", &format!("{line}\n{source}")),
+                    ("modules/one/web/one.css", "a { color: red }\n"),
+                    (
+                        "modules/one/web/half.js",
+                        "const here = import.meta.url;\nmodule.exports = here;\n",
+                    ),
+                ],
+            );
+            let ((built, said), _) = build("refused");
+            fs::write(entry, source).unwrap();
+            assert!(
+                !built && said["findings"].to_string().contains(reason),
+                "{bundler}: {said}"
+            );
+        }
+    }
 }
