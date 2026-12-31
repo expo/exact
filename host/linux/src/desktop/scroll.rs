@@ -131,13 +131,18 @@ pub(super) fn mounted_rows(
         };
         (scene.role(node) != Some(exact_scene::Role::Listitem)).then_some(span)
     };
-    let [first, last] = near.unwrap_or([*children.first()?, *children.last()?]);
-    let place = |node| children.iter().position(|&child| child == node);
-    let before = children[..=place(first)?].iter().rev();
-    let after = children[place(last)?..].iter();
-    let start = before.copied().find_map(spacer);
+    let (start, end) = if let Some([first, last]) = near {
+        let place = |node| children.iter().position(|&child| child == node);
+        let before = children[..place(first)?].iter().rev();
+        let after = children[place(last)? + 1..].iter();
+        (
+            before.copied().find_map(spacer),
+            after.copied().find_map(spacer),
+        )
+    } else {
+        (spacer(*children.first()?), spacer(*children.last()?))
+    };
     let start = start.map_or(0, |(at, size)| (at + size).round() as i32);
-    let end = after.copied().find_map(spacer);
     let end = end.map_or(i32::MAX, |(at, _)| at.round() as i32);
     (start < end).then_some((start, end))
 }

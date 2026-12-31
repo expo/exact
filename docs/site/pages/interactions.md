@@ -1519,7 +1519,7 @@ component Album:
 
 On macOS, a scrollbar that always shows takes its width from the squares. A height that can only be a number may be computed. Put a longer calculation in a `derive`, and write a number from a record as `photo.height + 0`. On iOS, macOS and Android, an element inside a `row` can take a percentage as its height only if that `row` has a height.
 
-On the web, iOS, macOS, Linux and Windows, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. A field in such a row keeps its text, caret and focus, and the row keeps its state. This list keeps the row that a person is editing. The web keeps the row that has focus even without the attribute.
+On the web, iOS, macOS, Linux and Windows, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. The row keeps its state, and a focused field keeps its text and focus. This example uses the field’s focus to choose the row on the web, iOS, macOS and Linux. The web keeps the row that has focus even without the attribute.
 
 ```contract
 component App:
@@ -1542,7 +1542,7 @@ component App:
 - On macOS, set `retainFocus=true` on a button or its container to keep the marked text and caret when someone clicks it. For example, `button "Show Hint" retainFocus=true press=toggleHint` can show a reference during conversion. A click without this setting or a keyboard shortcut confirms the marked text first.
 - On iOS and macOS, deleting the edited row ends the edit without transferring focus or text to another field. Clear `editing` in the action that deletes the row, since the removed input receives no `blur`.
 - On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build a [standalone app](platforms/ios.md#build-a-standalone-simulator-app). iOS refuses the attribute in an app with a Canvas drawer, `surfaces` or `worlds`.
-- On Linux, a key typed while the row is out of view goes into its field, and the list scrolls back to it.
+- On Linux, the caret stays in place when the row scrolls out of view. Typing into the field scrolls it back into view.
 - Windows refuses `focus` and `blur` on an element. Name the row from `input` there, which keeps it from the first edit on:
 
   ```contract

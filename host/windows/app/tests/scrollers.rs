@@ -551,7 +551,6 @@ fn a_kept_row_goes_on_outside_the_port() {
     send(&mut display, Input::Wheel(50, 100, 2200.));
     assert!(display.host.find("row-55").is_some());
     assert_eq!(display.host.find("row-15"), None);
-    // The window keeps the caret and the draft of each field that is mounted.
     let shown = display.forms();
     assert_eq!(display.host.focus(), Some(field));
     assert!(shown.mounted.contains(&edited));
@@ -568,6 +567,9 @@ fn a_kept_row_goes_on_outside_the_port() {
     assert_eq!(display.host.text("typed-5").unwrap(), "Typed 1");
     type_on(&mut display, "d");
     assert_eq!(display.host.text("typed-5").unwrap(), "Typed 2");
+    let revealed = display.forms().active.unwrap();
+    assert_eq!(revealed.face.field, edited);
+    assert!(!revealed.clip.is_empty(), "typing reveals the field");
 
     // Rows in front leave the field alone.
     act(&mut display, &watch, "Add");

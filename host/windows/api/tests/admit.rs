@@ -271,6 +271,23 @@ fn a_list_can_leave_its_rows_to_the_author() {
 }
 
 #[test]
+fn a_list_that_keeps_the_edited_row_uses_the_field_runner() {
+    let page = plan(
+        r#"component App:
+  state editing = -1
+  action write(id: number, value: string):
+    editing = id
+  view:
+    list virtualized=true keep-mounted=[editing] height=320:
+      for id in range(100) key=id:
+        row height=40:
+          input input=write(id) aria-label=`Field ${id + 1}` placeholder="Note"
+"#,
+    );
+    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
+}
+
+#[test]
 fn only_a_slider_takes_suggestions() {
     let input = |attributes: &str| {
         view(&format!(
