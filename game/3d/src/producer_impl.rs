@@ -260,6 +260,7 @@ impl $($generic)* Producer for Solids<$mode> {
             .depth_write(false)
             .linear();
         self.drawn = Some(Drawn {
+            prefixes: Default::default(),
             pipelines,
             at,
             sky: r.pipeline(sky),
@@ -422,8 +423,8 @@ impl $($generic)* Producer for Solids<$mode> {
         if let Some((models, hooks)) = &self.models {
             (hooks.draw)(models, self, role, pass, [sun, lit]);
         }
-        let occupied = pass.sort_key_prefixes()
-            .take_while(|key| u64::from(*key >> 24) < SKY)
+        let mut prefixes = drawn.prefixes[pass.view().is_some() as usize].borrow_mut();
+        let occupied = prefixes.through(pass, ((SKY << 24) - 1) as u32)
             .map(|key| (u64::from(key >> 24), (key & SHAPE) as usize));
         self.batches((role, pass), [sun, lit], 0, occupied);
         if colour && self.draw_sky {

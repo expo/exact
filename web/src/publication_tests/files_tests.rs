@@ -317,20 +317,25 @@ fn dot_relative_fonts_share_the_published_file() {
 fn image_diagnostics_name_the_script_or_font_type() {
     let source = r#"component App:
   state k = "foo"
+  action change:
+    k = "bar"
   view:
     column:
       image "/app.js" alt="Script"
       image "assets/face.woff2" alt="Font"
       image `icons/${k}.js?v=1` alt="Relative"
+      video "/movie.mp4" poster="/cover.js" endTime=(k == "foo" ? 1 : 2)
+      button "Change" press=change
 "#;
     let (_dir, request) = crate::regressions_tests::fixture(source);
     std::fs::create_dir(request.app.join("assets")).unwrap();
     std::fs::write(request.app.join("assets/face.woff2"), "font").unwrap();
     let findings = crate::check_source(&request.app.join("app.contract"), source);
     for (line, path, kind) in [
-        (5, "/app.js", "text/javascript"),
-        (6, "/assets/face.", "font/woff2"),
-        (7, "icons/foo.js", "text/javascript"),
+        (7, "/app.js", "text/javascript"),
+        (8, "/assets/face.", "font/woff2"),
+        (9, "icons/foo.js", "text/javascript"),
+        (10, "/cover.js", "text/javascript"),
     ] {
         assert!(
             findings

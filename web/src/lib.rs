@@ -39,6 +39,8 @@ pub use build_entry::{
     build_recorded_with_test_hooks, build_unmeasured, build_with_cold_entries,
     build_with_page_drawer_for_lab, build_with_test_hooks, check, DevSession,
 };
+mod build_inputs;
+use build_inputs::OpenStage;
 mod build_prepare;
 pub use build_prepare::ColdEntries;
 use build_prepare::{
@@ -197,37 +199,6 @@ pub struct Build {
     pub fragment: Option<String>,
 }
 
-enum OpenStage {
-    Admit,
-    Routes,
-    Project(usize, usize),
-    Assemble,
-    Publish,
-}
-
-impl OpenStage {
-    fn report(self, options: &Build, census: &census::Census) -> Result<(), Box<Diagnostic>> {
-        // The opening host owns the directory containing its publication.
-        let Some(dir) = options.out.parent().filter(|_| census.session_selection) else {
-            return Ok(());
-        };
-        let progress;
-        let name = match self {
-            Self::Admit => "admit web plan",
-            Self::Routes => "select routes",
-            Self::Project(index, total) => {
-                progress = format!("project document {index} of {total}");
-                &progress
-            }
-            Self::Assemble => "assemble documents",
-            Self::Publish => "publish",
-        };
-        exact_session_host::stage::advance(dir, name).map_err(|why| {
-            diagnostic::refusal(diagnostic::IO, why, "Check the web session directory").into()
-        })
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct Prepared {
     server: Option<Box<request::Server>>,
@@ -269,7 +240,7 @@ fn prepare_inner(
     (compiled, map): &Compiled,
     resolve: &mut ResolveInput,
 ) -> Result<Prepared, Box<Diagnostic>> {
-    use diagnostic::{input_error, invalid, refusal, INPUT, IO};
+    use diagnostic::{input_error, invalid, refusal, INPUT};
     census.development = options.development;
     census.fragment.clone_from(&options.fragment);
     if let Some(root) = &options.fragment {
@@ -277,55 +248,9 @@ fn prepare_inner(
     }
     let edit_measure = census.edit_only;
     let timed = || edit_measure.then(edit_timing::start).flatten();
-    let reading = timed();
-    OpenStage::Admit.report(options, census)?;
-    let (admitted, manifest_bytes) = map
-        .admitted_manifest()
-        .expect("publication holds its admitted manifest");
-    if !admitted.declared {
-        return Err(refusal(
-            IO,
-            "Cannot read app.json",
-            "Provide the app manifest with its name",
-        )
-        .into());
-    }
+    let (admitted, manifest_bytes, title) =
+        build_inputs::admit(options, census, app, compiled, map, timed())?;
     let manifest = &admitted.json;
-    admission::authored_account(manifest)?;
-    census.edit_scheme = match manifest["userInterfaceStyle"].as_str() {
-        Some("light") => "light",
-        Some("dark") => "dark",
-        _ => "light dark",
-    };
-    let title = manifest["name"]
-        .as_str()
-        .filter(|v| !v.is_empty())
-        .unwrap_or(&admitted.name);
-    census.lang = match manifest.get("lang") {
-        None => None,
-        Some(serde_json::Value::String(tag)) if !tag.is_empty() => Some(tag.clone()),
-        Some(_) => {
-            return Err(refusal(
-                INPUT,
-                "Manifest lang must be a nonempty string",
-                "Set lang to the document language",
-            )
-            .into());
-        }
-    };
-    census.title = title.into();
-    finish_edit(
-        reading,
-        "select admitted manifest",
-        || json!({"bytes":manifest_bytes.len()}),
-    );
-    admission::account_sources(compiled, map, app, manifest)?;
-    let mut addresses = address_check::diagnostics(compiled, map, app)
-        .map_err(input_error("Repair the plan expression or URL template"))?;
-    if let Some(last) = addresses.pop() {
-        census.additional_refusals = addresses;
-        return Err(last.into());
-    }
     let authored = compiled;
     census.restored = web_persist::restored(compiled);
     let mut compiled = compiled.clone();
@@ -344,63 +269,17 @@ fn prepare_inner(
     // Reuse the SourceMap's already-loaded sources and design directly instead of
     // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1243.001` D3).
     let graph = map.publication_graph();
-    if !graph.errors.is_empty() {
-        return Err(invalid(
-            "The compiler source graph did not resolve",
-            "Repair its unresolved source",
-        ));
-    }
-    let editable = census.paint.is_some();
-    let selected_design = map.compiled_design();
-    let mut editable_inputs = std::collections::BTreeSet::new();
-    let mut inputs = BTreeMap::from([("app.json".to_string(), manifest_bytes.to_vec())]);
-    let non_app: std::collections::BTreeSet<_> = graph
-        .sources
-        .iter()
-        .filter(|s| {
-            matches!(
-                s.origin,
-                contract::Origin::Builtin | contract::Origin::Pinned(_)
-            )
-        })
-        .map(|s| s.path.as_path())
-        .collect();
-    for path in graph
-        .sources
-        .iter()
-        .map(|s| s.path.as_path())
-        .chain(compiled_text.keys().copied())
-        .filter(|path| !non_app.contains(path))
-    {
-        let name = provenance::input(app, path)?;
-        if editable
-            && (path.extension().is_some_and(|ext| ext == "contract")
-                || Some(path) == selected_design)
-        {
-            editable_inputs.insert(name);
-        }
-        let name = provenance::key(name).into_owned();
-        if let std::collections::btree_map::Entry::Vacant(input) = inputs.entry(name) {
-            let bytes = match compiled_text.get(path) {
-                Some(text) => text.as_bytes().to_vec(),
-                None => provenance::read_input(path, input.key())?,
-            };
-            input.insert(bytes);
-        }
-    }
-    for path in provenance::web_watches(app, &graph.consulted) {
-        let Some(name) = provenance::consulted_input(app, path)? else {
-            continue;
-        };
-        if !compiled_text.contains_key(path.as_path()) {
-            editable_inputs.remove(name);
-        }
-        let name = provenance::key(name).into_owned();
-        if let std::collections::btree_map::Entry::Vacant(input) = inputs.entry(name) {
-            let bytes = provenance::read_input(path, input.key())?;
-            input.insert(bytes);
-        }
-    }
+    let build_inputs::Sources {
+        mut inputs,
+        mut editable_inputs,
+    } = build_inputs::read(
+        app,
+        map,
+        manifest_bytes,
+        &compiled_text,
+        &graph,
+        census.paint.is_some(),
+    )?;
     finish_edit(
         reading,
         "read input graph",

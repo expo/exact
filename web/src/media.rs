@@ -26,6 +26,7 @@ pub(crate) struct Media {
     metadata: bool,
     /// A video plays one part of its file.
     parts: bool,
+    jumps: bool,
     /// A video plays a list of cuts.
     cuts: bool,
     /// A player names several files in `source` children.
@@ -44,12 +45,9 @@ impl Media {
         for (site, node) in plan.view_nodes() {
             media.enabled |= node.node_type == NodeType::Video as u8;
             media.metadata |= props::has_prop(plan, site, PropId::MediaTitle);
-            let auto = PropId::CanStartPictureInPictureAutomaticallyFromInline;
-            let value = props::binding(plan, site, auto)
-                .map(|row| crate::expr::constant(plan, row.expr, &Scope::default()));
-            if value.is_some_and(|value| value.and_then(|v| v.as_bool()) != Some(false)) {
+            if floats(plan, site) {
                 if !url_video(plan, site, &node) {
-                    census.refuse(format!("node:{site}"), url_video_only(auto.name()));
+                    census.refuse(format!("node:{site}"), url_video_only(AUTO_PICTURE.name()));
                 }
                 media.auto_picture = true;
             }
@@ -57,6 +55,7 @@ impl Media {
             media.parts |= [PropId::StartTime, PropId::EndTime, PropId::VideoCuts]
                 .iter()
                 .any(|id| props::has_prop(plan, site, *id));
+            media.jumps |= jumps(plan, &node);
             let listed = sources(plan, site, &node).next().is_some();
             if listed && props::has_prop(plan, site, PropId::VideoCuts) {
                 census.refuse(
@@ -71,12 +70,7 @@ impl Media {
                 || props::has_prop(plan, site, PropId::AudiovisualBackgroundPlaybackPolicy);
             for event in plan.events(&node) {
                 media.rate_events |= event == EventKind::Ratechange;
-                if matches!(
-                    event,
-                    EventKind::Enterpictureinpicture
-                        | EventKind::Leavepictureinpicture
-                        | EventKind::Pictureinpictureerror
-                ) {
+                if picture_event(event) {
                     if !url_video(plan, site, &node) {
                         census.refuse(format!("node:{site}"), url_video_only(event.name()));
                     }
@@ -91,6 +85,39 @@ impl Media {
     pub(crate) fn enabled(&self) -> bool {
         self.enabled
     }
+}
+
+const AUTO_PICTURE: PropId = PropId::CanStartPictureInPictureAutomaticallyFromInline;
+
+/// Whether a video can float when the viewer leaves the page.
+fn floats(plan: &Plan, site: usize) -> bool {
+    props::binding(plan, site, AUTO_PICTURE)
+        .map(|row| crate::expr::constant(plan, row.expr, &Scope::default()))
+        .is_some_and(|value| value.and_then(|v| v.as_bool()) != Some(false))
+}
+
+fn picture_event(event: EventKind) -> bool {
+    matches!(
+        event,
+        EventKind::Enterpictureinpicture
+            | EventKind::Leavepictureinpicture
+            | EventKind::Pictureinpictureerror
+    )
+}
+
+/// A floating window and a browser that chooses between source children both need
+/// the same native element throughout playback. Where one video floats by itself, the
+/// browser's own button can choose any video of the page.
+pub(crate) fn jumps(plan: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::Video as u8
+        && first_prop(plan, node, PropId::Src).is_some()
+        && [PropId::StartTime, PropId::EndTime].iter().any(|id| {
+            first_prop(plan, node, *id)
+                .is_some_and(|b| !crate::bindings::settled(plan, b.expr, node.arm))
+        })
+        && !crate::commands::selected(plan).picture
+        && !plan.events(node).any(picture_event)
+        && !plan.view_nodes().any(|(site, _)| floats(plan, site))
 }
 
 fn url_video_only(name: &str) -> String {
@@ -239,11 +266,7 @@ pub(crate) fn row_field(plan: &Plan, node: &NodesRow, scope: &Scope) -> Result<S
             PropId::PlaybackVisibilityThreshold => "playbackVisibilityThreshold",
             PropId::Disablepictureinpicture => "disablepictureinpicture",
             PropId::AllowsPictureInPicturePlayback => "allowsPictureInPicturePlayback",
-            PropId::CanStartPictureInPictureAutomaticallyFromInline
-                if plan.facts.media.auto_picture =>
-            {
-                "auto"
-            }
+            AUTO_PICTURE if plan.facts.media.auto_picture => "auto",
             PropId::AudiovisualBackgroundPlaybackPolicy => "policy",
             PropId::MediaTitle => "title",
             PropId::MediaArtist => "artist",
@@ -593,8 +616,10 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let source = crate::routes::select_template(&source, "media.loads", early.loads());
     let media = &plan.facts.media;
     let source = crate::routes::select_template(&source, "media.rate", media.rate_events);
+    let source = crate::routes::select_template(&source, "media.jump", media.jumps);
     // The part for one part of a file contains the hooks for a list of them.
     let source = crate::routes::select_template(&source, "media.cuts", media.cuts);
+    let source = crate::routes::select_template(&source, "media.turns", media.cuts || media.jumps);
     let mut source = crate::routes::select_template(&source, "media.part", media.parts);
     source.push_str(pick(media.cuts, include_str!("media-cuts.js")));
     let sounds = pick(media.sounds, "el.localName==='audio'||");

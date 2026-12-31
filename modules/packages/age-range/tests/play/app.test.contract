@@ -1,0 +1,11 @@
+test "Only shared signals show a range":
+  answer call "requestPlayAgeSignals" with {"status":"shared","lowerBound":13,"upperBound":15,"significantChangeStatus":"pending"}
+  tap "ask"
+  expect text "minimum" == "13"
+  expect text "approval" == "pending"
+  answer call "requestPlayAgeSignals" with {"status":"networkError","lowerBound":null,"upperBound":null,"significantChangeStatus":null}
+  tap "ask"
+  expect text "status" == "networkError"
+  expect text "approval" == "none"
+  expect tree missing "minimum"
+  expect no failures

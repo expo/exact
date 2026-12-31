@@ -54,7 +54,7 @@ fn design_edits_reclaim_the_previous_projection_at_commit() {
         engine.replace_design_plan(&original).unwrap();
         present(&mut engine);
     }
-    assert_eq!(reclaims, [0, 3, 4, 5, 6, 7]);
+    assert_eq!(reclaims, [0, 5, 6, 7, 8, 9]);
 }
 
 #[test]
