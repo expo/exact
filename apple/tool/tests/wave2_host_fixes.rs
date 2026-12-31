@@ -534,8 +534,7 @@ const CHROME_BAR_ITEMS_HARNESS: &str = concat!(
     include_str!("navigation/BarTitles.swift"),
 );
 
-#[test]
-fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
+fn chrome_bar_sources() -> (String, String, Vec<PathBuf>) {
     let swift = repo_root().join("apple/swift");
     let navigation = fs::read_to_string(swift.join("Navigation.swift")).unwrap();
     let start = navigation.find("  func layoutEntries(").unwrap();
@@ -567,17 +566,9 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         include_str!("../../swift/BarInk.swift"),
         include_str!("../../toolbar/BottomAction.swift"),
     );
-    let tmp = tempfile::tempdir().unwrap();
-    let chrome_path = tmp.path().join("Chrome.swift");
-    fs::write(&chrome_path, &chrome_src).unwrap();
-    let harness_path = tmp.path().join("Harness.swift");
-    let bin = tmp.path().join("chrome_bar_items");
-
     let style = exact_core_plan::measured_button_style("bordered-prominent").unwrap();
     let harness =
         format!("let borderedProminentStyle: UInt32 = {style}\n{CHROME_BAR_ITEMS_HARNESS}");
-    fs::write(&harness_path, &harness).unwrap();
-    let badge_path = swift.join("ChromeBadge.swift");
     let support = [
         "../panes/BarCommands.swift",
         "../panes/BarGroups.swift",
@@ -602,6 +593,20 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "NoTestIdentifiers.swift",
     ]
     .map(|file| swift.join(file));
+    (chrome_src, harness, support.into())
+}
+
+#[test]
+fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
+    let (chrome_src, harness, support) = chrome_bar_sources();
+    let tmp = tempfile::tempdir().unwrap();
+    let chrome_path = tmp.path().join("Chrome.swift");
+    fs::write(&chrome_path, &chrome_src).unwrap();
+    let harness_path = tmp.path().join("Harness.swift");
+    let bin = tmp.path().join("chrome_bar_items");
+
+    fs::write(&harness_path, &harness).unwrap();
+    let badge_path = repo_root().join("apple/swift/ChromeBadge.swift");
     let compile_chrome = |a: &Path, b: &Path, out: &Path| {
         let mut files = vec![a, b];
         files.extend(support.iter().map(PathBuf::as_path));

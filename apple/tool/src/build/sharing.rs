@@ -42,6 +42,11 @@ pub(super) fn select(
 ) -> Result<Commands, Refusal> {
     let limited = canvas || origin;
     let captured = reloadable && !limited;
+    if let Some(refusal) =
+        exact_apple_stamp::classify::unlinked_editor_find(plan).filter(|_| limited)
+    {
+        return Err(refusal);
+    }
     let template = exact_apple_stamp::classify::unlinked_template(plan);
     if let Some(refusal) = template.filter(|_| limited || reloadable) {
         return Err(refusal);
@@ -206,8 +211,7 @@ pub(super) fn select(
         player: exact_core_plan::any_command(plan, |name, _| {
             name == "fastSeek" || name.ends_with("PictureInPicture")
         }),
-        documents: exact_core_link::reader::selected(plan)
-            && exact_core_plan::document_commands_required(plan),
+        documents: super::reader::document_commands(plan),
         key_surface: exact_core_link::plan_uses_field_commands(plan)
             && (crate::selection::key_box(plan)
                 || crate::selection::key_canvas(plan)

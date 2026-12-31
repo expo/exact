@@ -970,7 +970,8 @@ impl Links {
                 && self.windows_display()
                 && matches!(
                     key,
-                    "command.motion.then"
+                    "command.motion"
+                        | "command.motion.then"
                         | "command.scrollBy"
                         | "command.scrollBy.page"
                         | "stdlib.scrollMetrics"
@@ -1135,7 +1136,7 @@ impl Links {
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.captureScreenshot" => capture,
                     "command.showFile" => support::SHOW_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
-                    "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
+                    "command.motion" => support::MOTION_ROWS && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas)),
                     "command.motion.then" => support::motion_results(apple, host == AdmissionHost::Gtk, host == AdmissionHost::AndroidCanvas),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),

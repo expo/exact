@@ -60,6 +60,8 @@ fn a_drawing_names_the_effect_it_cannot_hold() {
     assert_eq!(unread(moved), ["a transform"]);
     let still = "column width=20 height=20 transition=\"translate 1s\"";
     assert_eq!(unread(still), [""; 0]);
+    let curved = "column width=20 height=20 border-radius=8 corner-shape=\"squircle\"";
+    assert_eq!(unread(curved), [""; 0]);
 }
 
 /// The lines of a Markdown text say how each run looks.
