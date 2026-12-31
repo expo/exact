@@ -1307,17 +1307,7 @@ fn route_component_args(
 /// The routes and the entry variable of an arm that an expanded `outlet` draws, with or without
 /// `and not @route_hold`.
 pub(super) fn route_arm_match(cond: &Expr) -> Option<(Vec<String>, String)> {
-    let inner = match cond {
-        Expr::Binary(BinOp::And, l, r, _)
-            if matches!(
-                r.as_ref(),
-                Expr::Unary(UnOp::Not, id, _) if matches!(id.as_ref(), Expr::Ident(n, _) if n == ROUTE_HOLD_SLOT)
-            ) =>
-        {
-            l.as_ref()
-        }
-        other => other,
-    };
+    let inner = without_route_hold(cond);
     // A group starts with the provider's route and also owns detached children.
     let routes = named_routes(inner).or_else(|| match inner {
         Expr::Binary(BinOp::Or, parent, ..) => named_routes(parent),
@@ -1326,11 +1316,26 @@ pub(super) fn route_arm_match(cond: &Expr) -> Option<(Vec<String>, String)> {
     routes.filter(|(_, var)| is_outlet_entry(var))
 }
 
+/// `cond` without the `and not @route_hold` that an `outlet` adds. No source can spell that name.
+fn without_route_hold(cond: &Expr) -> &Expr {
+    match cond {
+        Expr::Binary(BinOp::And, routes, held, _)
+            if matches!(
+                held.as_ref(),
+                Expr::Unary(UnOp::Not, id, _) if matches!(id.as_ref(), Expr::Ident(n, _) if n == ROUTE_HOLD_SLOT)
+            ) =>
+        {
+            routes
+        }
+        cond => cond,
+    }
+}
+
 /// The route of an arm that asks for the visits of `entry` on one route. Routes that share an arm of
 /// an `outlet` open its screen alike, so the first stands for all of them. An author's arm for
 /// several routes promises nothing.
 pub fn arm_route(cond: &Expr, entry: &str) -> Option<String> {
-    let (names, var) = named_routes(cond)?;
+    let (names, var) = named_routes(without_route_hold(cond))?;
     let alike = names.len() == 1 || is_outlet_entry(&var);
     names.into_iter().next().filter(|_| var == entry && alike)
 }

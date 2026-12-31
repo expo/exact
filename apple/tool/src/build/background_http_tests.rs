@@ -1189,6 +1189,7 @@ fn compiled_background_and_press_hook_typechecks_against_ios_simulator_sdk_with_
         .arg(root().join("apple/activities/Press.swift"));
         if library_http {
             cmd.arg(root().join("apple/native-views/LibraryHttp.swift"));
+            cmd.arg(root().join("apple/transport/RequestProof.swift"));
         }
         let out = cmd.arg(&file).output().expect("invoke xcrun swiftc");
         let stderr = String::from_utf8_lossy(&out.stderr);

@@ -61,7 +61,18 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::process::Command;
 
+#[cfg(unix)]
 pub(super) mod python;
+
+// The shared Python forks a child for each script. Windows runs each command directly.
+#[cfg(windows)]
+pub(super) mod python {
+    pub(crate) fn output(
+        command: &mut std::process::Command,
+    ) -> std::io::Result<std::process::Output> {
+        command.output()
+    }
+}
 
 pub(super) fn run(dir: &Path, name: &str, args: &[&str]) -> Vec<u8> {
     finish(Command::new(name).args(args).current_dir(dir))

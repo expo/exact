@@ -1091,7 +1091,24 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 On iOS and macOS, a segmented radio group takes the buttons’ shared `-exact-control-size`. Set it once on the row. Different sizes keep the buttons separate. On iOS, mini through regular use the picker’s natural height. Large and extra-large use up to 48 points, limited by the height of the buttons.
 
-Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. A group named in another element’s `aria-controls` can leave the keys to that element.
+On the web, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. Up and Down move past disabled items. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
+
+```contract
+component App:
+  state selected = "Bold"
+  action pick(name: string):
+    selected = name
+  view:
+    column role="listbox" aria-label="Formatting":
+      for name in ["Bold", "Italic", "Underline", "Code"] key=name:
+        text name role="option" aria-selected=(selected == name) press=pick(name)
+```
+
+For a tree branch, set `aria-expanded` and give it a `press` action that toggles the children, in a `role="group"` after the branch. Right opens the branch or moves to its first available child. Left closes the branch or returns to the parent. In right-to-left text the keys reverse. A horizontal listbox uses Left and Right too.
+
+In a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
+
+Write the keys yourself on native hosts and for virtualized trees. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. A group named in another element’s `aria-controls` can leave the keys to that element.
 
 ## Toolbars and grids
 
@@ -1195,7 +1212,7 @@ component App:
       text "Banana" id="banana" role="option" tabindex=(active == "banana" ? 0 : -1) aria-selected=(selected == "banana") press=pick("banana")
 ```
 
-Exact leaves [focus within the group](accessibility.md#focus) to you for `option`, `treeitem`, `gridcell`, `row`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `tab` and `radio` on these elements. A role can also vary by item, as in `role=(branch ? "treeitem" : "option")`.
+With your own key handler, you manage [focus within the group](accessibility.md#focus) for `option`, `treeitem`, `gridcell`, `row`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `tab` and `radio` on these elements. A role can also vary by item, as in `role=(branch ? "treeitem" : "option")`.
 
 In a list of fallback roles such as `role="custom link"`, the first recognized role determines the Tab stop and activation keys.
 

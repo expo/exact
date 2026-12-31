@@ -33,7 +33,9 @@ fn video_hashes_local_assets_and_wires_controlled_playback_runtime() {
     .unwrap();
     let out = temp.path().join("site");
     let html = crate::tests::publish(&app, &out);
-    assert!(html.contains("<video"), "{html}");
+    assert_eq!(html.matches("<video").count(), 1);
+    assert!(!html.contains("exact-video"));
+    assert!(!html.contains("mediaJumps"));
     assert!(!html.contains("requestPictureInPicture"));
     assert!(!html.contains("pictureInPictureElement"));
     assert!(!html.contains("mediaSession"));
@@ -70,6 +72,11 @@ fn a_player_keeps_the_files_of_its_sources() {
         for file in ["a.mov", "a.webm", "b.webm"] {
             std::fs::write(app.join("assets").join(file), file).unwrap();
         }
+        let float = if view.contains("press=float") {
+            "  action float:\n    requestPictureInPicture(\"clip\")\n"
+        } else {
+            ""
+        };
         std::fs::write(
             app.join("app.json"),
             r#"{"name":"Clip","app":{"id":"dev.exact.clip","name":"Clip"}}"#,
@@ -77,7 +84,7 @@ fn a_player_keeps_the_files_of_its_sources() {
         .unwrap();
         std::fs::write(
             app.join("app.contract"),
-            format!("component App:\n  state other = false\n  action swap:\n    other = !other\n  view:\n    column:\n{view}      button \"Swap\" press=swap\n"),
+            format!("component App:\n  state other = false\n  action swap:\n    other = !other\n{float}  view:\n    column:\n{view}      button \"Swap\" press=swap\n"),
         )
         .unwrap();
         let out = temp.path().join(format!("{name}-site"));
@@ -108,6 +115,39 @@ fn a_player_keeps_the_files_of_its_sources() {
         assert_eq!(page.contains("lastElementChild"), several);
         assert_eq!(page.contains("replaceChildren()"), several);
         assert_eq!(page.contains("new MutationObserver("), several);
+    }
+    let moving = "      video \"assets/a.webm\" endTime=(other ? 2 : 1)";
+    for (name, view, jumps) in [
+        ("moving", format!("{moving}\n"), true),
+        (
+            "floating",
+            format!("{moving} enterpictureinpicture=swap\n"),
+            false,
+        ),
+        (
+            "command",
+            format!("{moving} id=\"clip\"\n      button \"Float\" press=float\n"),
+            false,
+        ),
+        (
+            "leaving",
+            format!("{moving}\n      video \"assets/b.webm\" canStartPictureInPictureAutomaticallyFromInline=true\n"),
+            false,
+        ),
+        (
+            "fixed",
+            "      video \"assets/a.webm\" startTime=1 endTime=2\n".into(),
+            false,
+        ),
+        (
+            "choice",
+            "      video endTime=(other ? 2 : 1):\n        source \"assets/a.webm\"\n".into(),
+            false,
+        ),
+    ] {
+        let html = page(name, &view);
+        assert_eq!(html.contains("<exact-video"), jumps, "{name}");
+        assert_eq!(html.contains("mediaJumps"), jumps, "{name}");
     }
 }
 

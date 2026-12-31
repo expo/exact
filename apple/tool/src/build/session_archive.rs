@@ -20,6 +20,7 @@ pub(super) struct SessionArchive {
     pub route_results: bool,
     pub send_keys: bool,
     pub skipped_lists: bool,
+    pub code_shapes: bool,
     pub file_drops: bool,
     pub link_moves: bool,
     pub drag_results: bool,
@@ -150,6 +151,8 @@ impl SessionArchive {
             route_results: plan.has_route_results(),
             send_keys: plan.has_send_keys(),
             skipped_lists: plan.has_skipped_lists(),
+            // An edit can make bodies long enough to share.
+            code_shapes: development_app.is_some() || plan.shares_code_shapes(),
             file_drops: crate::selection::file_drops(plan),
             link_moves: crate::selection::link_moves(plan),
             drag_results: crate::selection::drag_results(plan),
@@ -269,6 +272,7 @@ impl SessionArchive {
             self.shared_answers,
             self.send_keys,
             self.skipped_lists,
+            self.code_shapes,
         ]);
         if self.date_styles {
             dir.push_str("-dates");
@@ -281,6 +285,9 @@ impl SessionArchive {
         }
         if self.skipped_lists {
             dir.push_str("-skipped-lists");
+        }
+        if self.code_shapes {
+            dir.push_str("-code-shapes");
         }
         if self.functions {
             dir.push_str("-functions");
