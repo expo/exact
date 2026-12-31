@@ -8,13 +8,14 @@ use exact_core_plan::{
 };
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 mod family;
 mod menus;
+mod protocol;
 mod styles;
 use menus::{Menus, MENU};
+pub(crate) use protocol::digest;
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
@@ -329,67 +330,6 @@ const GRANTS: &[(&str, &str)] = &[
     ("saveFile", "fs.write doc:/"),
 ];
 
-/// Each rule that no list above holds. A program built before the rule then has
-/// another digest.
-const STANDARD: &[&str] = &[
-    "translated",
-    "menu bar",
-    "shortcuts",
-    "overlay",
-    "text-fit",
-    "hints",
-    "textarea",
-    "shapes that follow state",
-    "pointer targets",
-    "groups and second lines in a select",
-    "key targets",
-    "focus targets",
-    "event streams",
-    "packed fonts",
-    "the marks of a slider",
-    "pictures downloaded by TypeScript",
-    "dialog backdrops with blur",
-    "fitted frames",
-    "links to the browser",
-    "search tabs",
-    "a client header to loopback",
-    "a page that asks with POST",
-    "pictures that a source answers",
-    "what a transformed box holds",
-    "inputmode on a surface",
-    "scrollMetrics",
-    "setMode",
-    "hover records",
-    "transitions",
-    "keyframes",
-    "headers on a page GET",
-    "the turn of the display",
-    "a folder in a file input",
-    "menus of buttons in the page",
-    "appearance none on a radiogroup",
-    "appearance none on a list",
-];
-
-/// The engine compares the plan's own schema digest when it admits the plan.
-pub(crate) fn digest(runner: Runner) -> String {
-    runner_digest(runner, STANDARD)
-}
-
-fn runner_digest(_runner: Runner, standard: &[&str]) -> String {
-    let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{standard:?}");
-    #[cfg(feature = "video")]
-    let lists = if _runner == Runner::Video {
-        format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}")
-    } else {
-        lists
-    };
-    Sha256::digest(lists)[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
 struct Report<'a> {
     plan: &'a Plan,
     refusals: Vec<Refusal>,
@@ -606,6 +546,13 @@ impl Report<'_> {
                     for name in names {
                         let name = name.unwrap_or("untyped");
                         self.controls |= !["button", "submit"].contains(&name);
+                        if kind == NodeType::TextInput
+                            && !matches!(name, "text" | "search" | "email" | "url" | "tel")
+                            && exact_core_plan::node_bindings(self.plan, node)
+                                .any(|b| b.is_prop(PropId::Decorations))
+                        {
+                            self.refuse(format!("Windows cannot draw `decorations` on a `{name}` input. Remove `decorations` or use a plain `textarea`."), Some(site));
+                        }
                         if name == "password" && hears(&[EventKind::Compositionstart]) {
                             self.refuse("Windows disables composition in a password field. Remove `compositionstart` and handle `input` instead.".into(), Some(site));
                         }
@@ -664,6 +611,18 @@ impl Report<'_> {
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
             let site = AdmissionSite::NodeBinding(id, index);
+            if binding.is_prop(PropId::Decorations) {
+                if kind != NodeType::TextInput {
+                    self.refuse("Windows draws `decorations` only on fields. Remove `decorations` from `text` or build for iOS, macOS or the web.".into(), Some(site));
+                } else if let Err(reason) = exact_core_link::check_node_decorations(
+                    self.plan,
+                    node,
+                    exact_core_plan::AdmissionHost::Portable,
+                ) {
+                    self.refuse(reason, Some(site));
+                }
+                continue;
+            }
             if canvas && binding.is_prop(PropId::InputMode) {
                 let modes = exact_core_plan::literal_values(self.plan, &binding);
                 let supported = |value: &Value| {
@@ -798,13 +757,7 @@ impl Report<'_> {
                         self.refuse(CHORD.into(), Some(site));
                     }
                 }
-                Some(PropId::Decorations) => self.refuse(
-                    "Windows does not support `decorations`. Omit it or target the web, iOS or macOS. Android supports it on plain fields."
-                        .into(),
-                    Some(site),
-                ),
-                // The compiler adds this table to a field with `decorations`.
-                Some(PropId::DecorationStyles) => (),
+                Some(PropId::Decorations | PropId::DecorationStyles) => (),
                 Some(PropId::ButtonStyle) if on == NodeType::Control && b.direct_text(self.plan) == Some("bordered-prominent") => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 // A slider marks its suggestions. A text field cannot offer any.
@@ -1483,17 +1436,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             found.retain(|(key, _)| gaps.as_ref().is_ok_and(|g| g.missing.contains_key(key)));
             let sites = found.into_iter().map(|(_, at)| at).collect();
             Err(vec![Refusal { message, sites }])
-        }
-    }
-}
-
-#[test]
-fn runners_that_lack_a_rule_have_a_different_protocol() {
-    for rule in ["setMode", "hover records"] {
-        let mut earlier = STANDARD.to_vec();
-        earlier.retain(|&entry| entry != rule);
-        for runner in [Runner::Plain, Runner::Standard] {
-            assert_ne!(digest(runner), runner_digest(runner, &earlier), "{rule}");
         }
     }
 }

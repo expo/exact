@@ -313,7 +313,48 @@ fn linux_video_refusals_name_what_to_change() {
         "controls",
         10,
     );
-    refused(linux(&format!("{part} playbackRate=2")), "playbackRate", 10);
+    refused(linux(&format!("{part} ratechange=tick")), "ratechange", 10);
+}
+
+#[test]
+fn a_linux_window_plays_the_addresses_of_a_feed() {
+    let feed = |request: &str, video: &str| {
+        let app = format!(
+            r#"type Clip = {{ id: string, url: string, cover: string }}
+{request}  state speed = 1
+  action faster:
+    speed = 2
+  view:
+    column:
+      button "Faster" press=faster
+      list virtualized=true height=400 estimated-item-height=180:
+        for clip in clips key=clip.id:
+          {video} playbackRate=speed width=320 height=180
+"#
+        );
+        let files: super::Files = &[("app.contract", app.as_bytes()), POSTER[1]];
+        run("exact check linux --strict", files).0
+    };
+    let named = "source feed() -> Clip[]:
+  url \"https://example.com/feed.json\"
+component App:
+  resource clips = feed()
+";
+    let unnamed = "component App:
+  state clips: Clip[] = []
+";
+    let video = "video clip.url poster=clip.cover";
+    let out = feed(named, video);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = feed(unnamed, "video clip.url");
+    assert_eq!(out.exit_code, 1, "{:?}", out.findings);
+    let mut found = out.findings.iter();
+    assert!(
+        found.any(|f| f.message.contains("Read the list that has the address")
+            && f.range.as_ref().is_some_and(|r| r.line == 12)),
+        "{:?}",
+        out.findings
+    );
 }
 
 #[test]

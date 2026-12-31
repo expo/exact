@@ -1430,6 +1430,9 @@ class SceneState : SlotOwner() {
 
     internal fun decodeStrictUtf8(bytes: ByteArray, offset: Int, len: Int): String {
         if (len == 0) return ""
+        // Much faster, but it puts U+FFFD where the bytes are malformed.
+        val text = String(bytes, offset, len, Charsets.UTF_8)
+        if ('\uFFFD' !in text) return text
         utf8Decoder.reset()
         return try {
             utf8Decoder.decode(ByteBuffer.wrap(bytes, offset, len)).toString()

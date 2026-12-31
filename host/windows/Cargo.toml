@@ -169,7 +169,7 @@ modules = [
     "windows-sys/Win32_UI_Shell",
 ]
 # Local reminders as toasts (LLP 1271.008 D14).
-reminders = ["modules", "tray", "display/reminder-clicks", "dep:sha2", "windows/Data_Xml_Dom", "windows/Foundation", "windows/UI_Notifications"]
+reminders = ["modules", "tray", "display/reminder-clicks", "dep:sha2", "windows/Data_Xml_Dom", "windows/Foundation_Collections", "windows/UI_Notifications"]
 # Pictures that an app's own module saved (LLP 1271.003 D1).
 provider-images = ["modules", "own-pictures", "display/provider-images", "dep:exact-core-engine", "exact-uniform?/reduced-pictures"]
 own-pictures = ["artwork", "dep:exact-fs"]
@@ -220,6 +220,7 @@ field-drop = [
     "windows/Win32_System_Com_StructuredStorage",
     "windows/Win32_System_SystemServices",
 ]
+field-decorations = ["forms", "exact-core-engine/field-decorations", "exact-core-link/field-decorations", "exact-windows-editor/decorations"]
 field-markdown = ["fields", "exact-windows-editor/markdown"]
 new-document = ["file-picker", "dep:windows-core"]
 file-picker = [
