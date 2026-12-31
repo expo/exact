@@ -642,6 +642,9 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     let frames = d.owner.is_some() && needs_frames(plan, d.body);
     let local = d.owner.is_some() && (frames || effects(plan, d.body).instance);
     let mut key = if local { "k" } else { "''" };
+    if frames && owner.shift() != 0 && plan.facts.flat_view.get() {
+        owner.record_inherited_rows(plan, d.body);
+    }
     let args = if !frames {
         String::new()
     } else if crate::routes::joined(plan) {
@@ -666,9 +669,6 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
                 plan.facts.parent_keys.borrow_mut().insert(row);
                 key = "items.parent??k";
             }
-        }
-        if owner.shift() != 0 && plan.facts.flat_view.get() {
-            owner.record_inherited_rows(plan, d.body);
         }
         let slice = optional(offset != 0, || format!(".slice({offset})"));
         format!("items{slice}")

@@ -179,7 +179,23 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
     {
         return None;
     }
-    let value = match plan.facts.outer_item_reads.borrow().get(&(group, row)) {
+    let reads = plan.facts.outer_item_reads.borrow();
+    let fields = reads.get(&(group, row));
+    if !scope.uses_route_frames(plan) {
+        // A standalone list passes its enclosing rows by name. Keep the
+        // positions of indices and other rows when this group goes unread.
+        if fields.is_some() {
+            return None;
+        }
+        let name = scope.item(plan, depth)?;
+        let mut env = environment(plan, scope);
+        *env.iter_mut().find(|v| **v == name)? = "undefined".into();
+        return Some(match env.as_slice() {
+            [one] => format!(",{one}"),
+            _ => format!(",[{}]", env.join(",")),
+        });
+    }
+    let value = match fields {
         None => "undefined".into(),
         Some(fields) if fields.contains(&None) => return None,
         // Every child compares this record. Omit trailing unread fields
@@ -330,7 +346,12 @@ pub(super) fn emit(
                     ",[],",
                 )
                 .into()
-            } else if joined && scope.flat && lazy.is_none() {
+            } else if lazy.is_none()
+                && (joined
+                    || compact
+                        && scope.component_def.is_none()
+                        && crate::viewport_list::retained(plan, id))
+            {
                 group_inputs(plan, scope, row).unwrap_or_else(|| capture(plan, scope))
             } else {
                 capture(plan, scope)
