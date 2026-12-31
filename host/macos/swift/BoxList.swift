@@ -75,8 +75,10 @@ class MacListView: NSView {
   override func accessibilityFrame() -> NSRect {
     projectedFrame() ?? super.accessibilityFrame()
   }
+}
 
-  private func projectedFrame() -> NSRect? {
+extension NSView {
+  func projectedFrame(_ region: NSRect? = nil) -> NSRect? {
     guard let window, let page = window.contentView,
       let root = page.layer, let layer
     else { return nil }
@@ -85,9 +87,9 @@ class MacListView: NSView {
       if current.value(forKey: "exactList") != nil {
         let rect: CGRect
         if let live = layer.presentation(), let target = root.presentation() {
-          rect = live.convert(live.bounds, to: target)
+          rect = live.convert(region ?? live.bounds, to: target)
         } else {
-          rect = layer.convert(layer.bounds, to: root)
+          rect = layer.convert(region ?? layer.bounds, to: root)
         }
         return window.convertToScreen(page.convert(rect, to: nil))
       }

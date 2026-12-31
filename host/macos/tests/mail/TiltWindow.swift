@@ -73,9 +73,31 @@ extension ExactMacAppDelegate {
       let mask = button.layer!.convert(button.focusRingMaskBounds, to: page.layer)
       let frame = window.convertToScreen(page.convert(mask, to: nil))
       precondition(frame == button.accessibilityFrame())
+      func checkFrame(_ view: NSView, _ rect: CGRect, _ actual: CGRect) {
+        let projected = view.layer!.convert(rect, to: page.layer)
+        let expected = window.convertToScreen(page.convert(projected, to: nil))
+        precondition(actual == expected, "accessibility frame \(actual), expected \(expected)")
+      }
+      let toggle = (host.views[id("read")!]! as! MacFormView).control
+      checkFrame(toggle, toggle.bounds, toggle.cell!.accessibilityFrame())
+      let field = host.views[id("field")!]!
+      checkFrame(field, field.bounds, field.accessibilityFrame())
+      let link = host.views[id("inline")!]! as! SceneLinkTextView
+      let (owner, rect) = link.inlineBox!
+      checkFrame(owner, rect, link.accessibilityFrame())
       send(.leftMouseDown, point)
       send(.leftMouseUp, point)
       until("tap") { text("taps") == taps }
+      precondition(text("local") == "1,10")
     }
+    host.views[id("right")!]!.accessibilityPerformPress()
+    until("right") { text("x") == "80" }
+    // Inside the first 170 points of the presented card, outside the layout band.
+    let edge = page.convert(layer.convert(CGPoint(x: 150, y: 135), to: page.layer), to: nil)
+    send(.leftMouseDown, edge)
+    send(.leftMouseDragged, CGPoint(x: edge.x + 20, y: edge.y))
+    until("pan band") { text("x") == "100" }
+    send(.leftMouseUp, CGPoint(x: edge.x + 20, y: edge.y))
+    until("lift") { text("x") == "0" }
   }
 }
