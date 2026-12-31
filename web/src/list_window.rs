@@ -345,13 +345,19 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     if snaps {
         let item = NodesId(root as u32);
         snap = (!snap_styles(plan, item, across)?.is_empty()).then_some(item);
-        // The margin of a section depends on its neighbours.
-        (!sectioned).then_some(())?;
+        // The margin of a section depends on its neighbours. So does the space between rows with a
+        // margin on both sides, where a block layout keeps only the larger one.
+        let spaced =
+            |margin| has_style(&row, margin) && style(&row, margin) != Some(Value::Number(0.));
+        (!sectioned && (across || !spaced(MarginTop) || !spaced(MarginBottom))).then_some(())?;
     }
     let exact = (share || snap.is_some())
         && (across || plain)
         && exact_items(plan, node, &row, share, across);
     (exact || !share).then_some(())?;
+    // A window lays out a strip from the left. The page around an embedded app can run from the right.
+    let turns = plan.facts.route_options.hosted;
+    (!turns || !across || snap.is_none() || exact).then_some(())?;
     let fits = if across {
         fits_across(plan, node, &row, share)
             && ![MarginLeft, MarginRight, MarginInlineStart, MarginInlineEnd]

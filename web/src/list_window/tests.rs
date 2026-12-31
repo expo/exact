@@ -247,6 +247,33 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
 }
 
 #[test]
+fn a_snapping_strip_of_mixed_widths_is_windowed_where_the_app_sets_its_direction() {
+    let window = |hosted, turned: &str, item: &str| {
+        let source = format!(
+            r#"component App
+  view
+    column {turned}
+      list virtualized=true display="flex" height=96 estimated-item-width=120 scroll-snap-type="x mandatory"
+        for i in range(200) key=i
+          view {item} scroll-snap-align="start"
+            text i.toString()
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let mut plan = Plan::new(&compiled);
+        plan.facts.route_options.hosted = hosted;
+        let windowed = !windows(&plan).is_empty();
+        windowed
+    };
+    let mixed = "width=(90 + i % 5 * 30)";
+    assert!(window(false, "", mixed));
+    assert!(!window(false, r#"direction="rtl""#, mixed));
+    // The page around an embedded app sets the direction.
+    assert!(!window(true, "", mixed));
+    assert!(window(true, "", "width=120"));
+}
+
+#[test]
 fn a_vertical_list_that_snaps_is_windowed_where_its_marks_can_stand_for_its_items() {
     let window = |list: &str, item: &str| {
         let source = format!(
@@ -300,13 +327,20 @@ fn a_vertical_list_that_snaps_is_windowed_where_its_marks_can_stand_for_its_item
         ),
         (
             "height=400 estimated-item-height=60",
-            "height=48 scroll-margin-top=4 margin-top=8 margin-bottom=12",
+            "height=48 scroll-margin-top=4 margin-top=8 margin-bottom=0",
             Some((
                 loose,
                 60.,
-                "scroll-margin-top:calc(4px - 8px);scroll-margin-bottom:calc(0px - 12px);",
+                "scroll-margin-top:calc(4px - 8px);scroll-margin-bottom:calc(0px - 0px);",
             )),
         ),
+        // Only a block layout overlaps the margins of two rows.
+        (
+            "height=400",
+            "height=48 margin-top=8 margin-bottom=12",
+            None,
+        ),
+        ("height=400", "height=48 margin=8", None),
         // A percentage of an indefinite height is no height.
         ("max-height=400", r#"height="100%""#, None),
         ("height=400", r#"height="50%""#, None),
@@ -365,6 +399,23 @@ fn the_script_of_a_strip_replaces_every_vertical_word() {
     ] {
         assert!(!turned.contains(word), "{word}");
     }
+}
+
+#[test]
+fn a_list_that_opens_at_its_end_carries_no_code_of_a_snapping_one() {
+    let plain = Selection {
+        element: true,
+        proven: true,
+        holds_end: true,
+        ..Selection::default()
+    };
+    let write = "state.edited)port.scrollTo({top:end,behavior:'instant'});\n}";
+    assert!(release(true, plain).contains(write));
+    let snaps = Selection {
+        snaps: true,
+        ..plain
+    };
+    assert!(!release(true, snaps).contains(write));
 }
 
 #[test]

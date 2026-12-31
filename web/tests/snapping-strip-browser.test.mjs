@@ -1,9 +1,9 @@
 // A virtualized list that snaps, and a pager, hold the items near the screen (LLP 1070).
-import {expect} from 'bun:test';
+import {expect, test} from 'bun:test';
 import {press, publishedPages, requested, text} from './support/published-pages.mjs';
 
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
-const {published} = publishedPages(engine);
+const {newPage, publish, published} = publishedPages(engine);
 
 const COUNT = 2000;
 const app = (list, item) => `component App:
@@ -475,7 +475,75 @@ for (const [name, down, list, item, size] of [
     const seen = await rest(page, down);
     near(seen.items[1000]?.[1], size, 'new item');
     expect(Object.keys(seen.items).length).toBeLessThan(20);
+    // A reader who leaves the end scrolls as in any other list.
+    const moved = await page.getByTestId('strip').evaluate(async (node, down) => {
+      const at = down ? 'scrollTop' : 'scrollLeft', from = node[at];
+      const ended = new Promise(done => node.addEventListener('scrollend', () => done(node[at] - from), {once: true}));
+      Element.prototype.scrollBy.call(node, {[down ? 'top' : 'left']: -5200, behavior: 'smooth'});
+      return ended;
+    }, down);
+    expect(Math.abs(moved + 5200), `moved by ${moved}`).toBeLessThanOrEqual(size);
+    const away = await rest(page, down);
+    expect(Object.values(away.items).some(([, to]) => Math.abs(to - size) <= 1), 'at rest on an item').toBe(true);
+    expect(away.items[1000]).toBeUndefined();
+    await page.getByTestId('strip').evaluate((node, down) =>
+      node.scrollTo({[down ? 'top' : 'left']: down ? node.scrollHeight : node.scrollWidth, behavior: 'instant'}), down);
+    await rest(page, down);
+    await press(page, 'Add');
+    near((await rest(page, down)).items[1001]?.[1], size, 'new item after a return');
   }, [], {}, engine);
+
+published('a list that rests inside an item longer than itself stays there', 'snap-long', `component App:
+  view:
+    list virtualized=true testId="strip" listStyle="none" width=390 height=400 estimated-item-height=1000 scroll-snap-type="y mandatory":
+      for i in range(200) key=i:
+        view height=(900 + i % 3 * 100) scroll-snap-align="start" testId=\`item-\${i}\`:
+          text \`\${i}\`
+`, '/', async page => {
+  await rest(page, true);
+  const [at, ends] = await page.getByTestId('strip').evaluate(async node => {
+    let ends = 0;
+    node.addEventListener('scrollend', () => ends++);
+    Element.prototype.scrollBy.call(node, {top: 250, behavior: 'smooth'});
+    for (let i = 0; i < 90; i++) await new Promise(requestAnimationFrame);
+    return [node.scrollTop, ends];
+  });
+  near(at, 250, 'offset');
+  expect(ends).toBeLessThanOrEqual(2);
+}, [], {}, engine);
+
+published('rows with a margin on both sides keep the space of a block layout', 'snap-margins', `component App:
+  view:
+    list virtualized=true testId="strip" listStyle="none" width=390 height=400 estimated-item-height=60 scroll-snap-type="y mandatory":
+      for i in range(200) key=i:
+        view height=48 margin-top=8 margin-bottom=12 scroll-snap-align="start" testId=\`item-\${i}\`:
+          text \`\${i}\`
+`, '/', async page => {
+  const {items} = await rest(page, true);
+  near(items[1][0] - items[0][1], 12, 'space between two rows');
+}, [], {}, engine);
+
+test('a strip of mixed widths in an embedded app follows the direction of the page around it', async () => {
+  const {site} = publish('snap-embed', `component App:
+  view:
+    column width=390:
+      list virtualized=true testId="strip" listStyle="none" height=96 display="flex" gap=8 estimated-item-width=150 scroll-snap-type="x mandatory":
+        for i in range(200) key=i:
+          view width=(90 + i * 37 % 5 * 30) flex-shrink=0 height="100%" scroll-snap-align="start" testId=\`item-\${i}\`:
+            text \`\${i}\`
+`, '--embed', '--element', 'x-strip');
+  const page = await newPage();
+  try {
+    await page.setContent('<div dir="rtl"><x-strip></x-strip></div>');
+    await page.addScriptTag({type: 'module', path: `${site}/index.js`});
+    near((await rest(page)).items[0][1], 390, 'the first card is at the right');
+    await page.getByTestId('strip').evaluate(node => { node.scrollLeft = -3000; });
+    const {items} = await rest(page);
+    expect(Object.values(items).some(([, right]) => Math.abs(right - 390) <= 1), 'a card at the right').toBe(true);
+  } finally {
+    await page.close();
+  }
+}, 60000);
 
 if (engine === 'chromium')
   for (const [name, down, list, item, estimate] of forms.filter(([name]) => /^pages|twice|cards/.test(name)))

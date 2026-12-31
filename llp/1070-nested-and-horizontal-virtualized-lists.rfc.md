@@ -174,7 +174,8 @@ scroll on its items while that happens:
   returns it to its place.
 - The browser chose the end from the estimates and stops there, which can be between
   two items by then. At `scrollend` the window asks for that same offset again, and
-  the browser moves on to the nearest item (`windowSettle`).
+  the browser moves on to the nearest item (`windowSettle`). It asks once for each
+  offset, because Firefox answers with another `scrollend`.
 
 A fling ends within half an estimated item of its natural end, plus the error of the
 estimates of any items that it passed unmeasured. A browser without `scrollend`
@@ -183,5 +184,12 @@ corrects the offset at once.
 The list keeps all its items in the page if the snap styles of an item depend on
 state, if its margins or scroll margins are not in pixels, if an element inside it
 has a `scroll-snap-align`, if its items are sections, or if an item of `100%` is not
-exact. A list whose items have no `scroll-snap-align` or the value `none`, or whose
+exact. Two more lists keep them, because slots would draw their items elsewhere:
+
+- a vertical list whose items have a margin on both sides. A block layout keeps only
+  the larger of the two margins between items.
+- a strip of measured items in an app built with `--embed` or `--fragment`. The page
+  around the app can run from right to left, and slots run from the left.
+
+A list whose items have no `scroll-snap-align` or the value `none`, or whose
 `scroll-snap-type` is `none`, is a plain list without marks.

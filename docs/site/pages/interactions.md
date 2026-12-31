@@ -1590,13 +1590,15 @@ component Posters:
           text `Card ${i + 1}`
 ```
 
-A fling always ends on an item. The browser chooses which one before the page has measured the items on the way, so an estimate far from the average can make a fling end several items away from where it would with the real sizes. When all items have the same size, repeat that number as the estimate and the list measures nothing.
+With `mandatory`, a fling ends with an item in its snap position, unless an item longer than the list fills it. With `proximity`, it can also end between two items. The browser chooses the item before the page has measured the items on the way, so an estimate far from the average can make a fling end several items away from where it would with the real sizes. When all items have the same size, repeat that number as the estimate and the list measures nothing.
 
 The page still holds every item of a list that snaps in these cases:
 
 - The item's `scroll-snap-align`, `scroll-snap-stop` or `scroll-margin` depends on state, or its margin or `scroll-margin` is not in pixels.
 - An element inside the item has its own `scroll-snap-align`.
 - The items are `section`s.
+- The list is vertical and its items have a margin both above and below. The page overlaps the two margins between items, which a list with only some of its items can't do. Use a margin on one side.
+- The list is a strip of items that differ in width, and the app is built with `--embed` or `--fragment`. The page around it can run from right to left.
 - The item is `100%` as long as the list and has a margin, a minimum or a maximum along the list, or padding or a border without `box-sizing="border-box"`.
 
 It also holds every item of a list whose items have another percentage as their size, an `order` or an automatic margin. There the browser lays out only the items near the visible area, and with a wrong estimate they can shift when someone scrolls back over them.
