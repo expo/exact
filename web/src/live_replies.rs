@@ -158,16 +158,19 @@ impl Replies {
         Ok(dom)
     }
 
-    pub fn style(&self, plan: &Plan, icons: &BTreeSet<String>, css: &mut String) {
+    pub fn atom_style(&self, plan: &Plan, icons: &BTreeSet<String>, css: &mut String) {
         // Only names the app supplies can select artwork. Runtime data never enters CSS.
         for icon in icons {
-            if icon.contains(['"', '\\', '<', '>', '\n', '\r', '\x0c']) {
+            if icon.contains(['"', '\\', '<', '>']) || icon.contains(char::is_control) {
                 continue;
             }
             let paint = if let Ok(symbol) = props::symbol(plan, icon) {
                 format!("background:currentColor;mask:{}", symbol.atom_mask())
             } else {
                 let url = if let Some((name, suffix)) = crate::assets::local_asset(icon) {
+                    if suffix.contains(char::is_whitespace) {
+                        continue;
+                    }
                     let Some(path) = plan.facts.asset_urls.get(name) else {
                         continue;
                     };
@@ -187,14 +190,17 @@ impl Replies {
             let selector = format!(r#"[data-exact-atom][data-exact-icon="{icon}"]"#);
             css.push_str(&format!("{selector}{{display:inline-block;white-space:pre!important}}{selector}::before{{content:'';display:inline-block;width:1cap;height:1cap;margin-inline-end:.25em;{paint}}}"));
         }
-        // A `div` takes the box and the scrolling that browsers give a `textarea`.
-        css.push_if(self.fonts, FONTS);
         // The label wraps with the words around it.
         css.push_if(!self.atom_texts.is_empty(), "[data-exact-atom]{border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent);-webkit-box-decoration-break:clone;box-decoration-break:clone}");
         css.push_if(
             !self.atom_texts.is_empty() || self.field_press,
             "[data-exact-atom-press]{cursor:pointer}",
         );
+    }
+    pub fn style(&self, plan: &Plan, icons: &BTreeSet<String>, css: &mut String) {
+        self.atom_style(plan, icons, css);
+        // A `div` takes the box and the scrolling that browsers give a `textarea`.
+        css.push_if(self.fonts, FONTS);
         css.push_if(self.atoms, "[data-exact-editor] [data-exact-atom]{display:inline-block;white-space:pre;border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent)}");
         css.push_if(self.handles(), "@media (any-hover:hover){:where([data-exact-block-handles][contenteditable=plaintext-only]){\
             box-sizing:border-box;padding-inline-start:28px;--exact-padding-inline-start:28px;\

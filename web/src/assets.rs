@@ -1154,7 +1154,7 @@ pub(crate) fn collect(
 ) -> Result<Collected, String> {
     let mut result = Collected::default();
     let mut sources = Vec::new();
-    // Only an image reads a template name, which can look like a path. Its choices are
+    // An image or atom can read a template name that looks like a path. Image choices are
     // walked apart from those of a video.
     let template = |source: &str| templates.get(source).is_some();
     let mut computed = BTreeSet::new();
@@ -1214,7 +1214,7 @@ pub(crate) fn collect(
             .replies
             .icons
             .iter()
-            .filter(|s| local_asset_literal(s))
+            .filter(|s| !template(s) && local_asset_literal(s))
             .cloned(),
     );
     for image in map_images(plan) {

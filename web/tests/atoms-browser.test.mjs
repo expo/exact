@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -510,10 +510,15 @@ const PRESSED=`  state open = ""
     open = [e.kind, e.source, e.href, e.start.toString(), e.end.toString(), e.shiftKey.toString()].join("|")
 `;
 
-async function textPage(source,run,{app={},dev=false,head='',path='',touch=false,engine='chromium'}={}){
+async function textPage(source,run,{app={},dev=false,head='',path='',touch=false,engine='chromium',art}={}){
   const dir=mkdtempSync(join(tmpdir(),'exact-atom-text-')),out=join(dir,'site');
   let browser,server;
   try{
+    if(art){
+      mkdirSync(join(dir,'assets'));
+      for(const name of ['face.svg','badge.svg'])
+        writeFileSync(join(dir,'assets',name),'<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle cx="6" cy="6" r="5" fill="red"/></svg>');
+    }
     writeFileSync(join(dir,'app.json'),JSON.stringify({name:'Chat',app:{name:'Chat',id:'dev.exact.chat'},...app}));
     writeFileSync(join(dir,'app.contract'),`${head}${ATOMS}component Chat:\n${PRESSED}${source}`);
     const built=Bun.spawnSync([cli,'--static-web','build',dir,'--out',out,'--json',...dev?['--dev']:[]]);
@@ -521,6 +526,10 @@ async function textPage(source,run,{app={},dev=false,head='',path='',touch=false
     writeFileSync(out+'.json',built.stdout);
     const serve=staticPublication(out);
     server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async req=>{
+      if(art&&new URL(req.url).pathname.startsWith('/assets/')){
+        await art.promise;
+        return new Response(Bun.file(join(out,decodeURIComponent(new URL(req.url).pathname))));
+      }
       const {found}=await serve(new URL(req.url).pathname);
       return found?new Response(found.body,{headers:{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':found.policy}}):
         new Response(null,{status:404});
@@ -530,10 +539,11 @@ async function textPage(source,run,{app={},dev=false,head='',path='',touch=false
     page.setDefaultTimeout(4000);
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',said=>{if(said.type()==='warning')errors.push(said.text())});
-    await page.goto(server.url.href+path);
+    await page.goto(server.url.href+path,{waitUntil:art?'domcontentloaded':'load'});
     await run(page,async text=>page.getByTestId('open').filter({hasText:text}).waitFor());
     expect(errors).toEqual([]);
   }finally{
+    art?.resolve();
     server?.stop(true);
     await browser?.close();
     rmSync(dir,{recursive:true,force:true});
@@ -853,3 +863,30 @@ for(const engine of ['chromium','firefox','webkit'])test('a pill icon stays with
   await page.getByText('Hide').click();
   expect(await labels.evaluateAll(ns=>ns.map(n=>getComputedStyle(n,'::before').maskImage!=='none'))).toEqual([true,false,false]);
 },{engine,app:{web_live_markdown:true,userInterfaceStyle:'automatic'}}),30000);
+
+for(const engine of ['chromium','firefox','webkit'])test('pill pictures reserve space before loading in '+engine,async()=>{
+  const art=Promise.withResolvers();
+  await textPage(`
+  state draft = "Hi @ada there"
+  view:
+    column:
+      text "Hi @sam there" markup="markdown" atoms="mention" atomFaces=[${look('@sam',{label:'Sam',icon:'assets/badge'})}]
+      textarea bind=draft atoms="mention" atomFaces=[${look('@ada',{label:'Ada',icon:'assets/face.svg'})}] aria-label="Draft"
+`,async page=>{
+    const picture=page.getByText('Ada',{exact:true});
+    const measure=()=>picture.evaluate(n=>{
+      const icon=getComputedStyle(n,'::before');
+      return [n.getBoundingClientRect().width,parseFloat(icon.width),icon.backgroundImage,icon.maskImage];
+    });
+    const before=await measure();
+    expect(before[1]).toBeGreaterThan(0);
+    expect(before[2]).toContain('/assets/face.');
+    expect(before[3]).toBe('none');
+    expect(await page.getByText('Sam',{exact:true}).evaluate(n=>getComputedStyle(n,'::before').maskImage)).toContain('badge.');
+    const loaded=page.waitForResponse(r=>r.url().includes('/assets/face.'));
+    art.resolve();
+    expect((await loaded).status()).toBe(200);
+    await page.waitForLoadState('load');
+    expect(await measure()).toEqual(before);
+  },{engine,art,app:{web_image_templates:{'assets/badge':'assets/badge.svg'}}});
+},15000);
