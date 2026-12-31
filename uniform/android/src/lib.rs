@@ -4,9 +4,11 @@
 mod bitmap;
 #[cfg(target_os = "android")]
 mod calls;
-#[cfg(any(target_os = "android", all(test, exact_scene_admission)))]
+#[cfg(any(target_os = "android", test))]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod colours;
+#[cfg(any(target_os = "android", test))]
+mod controls;
 #[cfg(target_os = "android")]
 mod decode;
 #[cfg(any(target_os = "android", test))]
@@ -14,7 +16,11 @@ mod driver;
 #[cfg(any(target_os = "android", test))]
 mod fields;
 #[cfg(any(target_os = "android", test))]
+mod first;
+#[cfg(any(target_os = "android", test))]
 mod letters;
+#[cfg(any(target_os = "android", test))]
+mod looks;
 #[cfg(any(target_os = "android", test))]
 mod pace;
 #[cfg(target_os = "android")]

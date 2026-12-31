@@ -865,7 +865,7 @@ fn transpile_and_admit(
         }
     }
 
-    let js = apply_edits(source, edits, positions);
+    let js = erase::apply(source, edits, positions);
 
     // Fail-closed: verify stripped output parses cleanly as standard browser ESM.
     let js_alloc = oxc_allocator::Allocator::default();
@@ -874,45 +874,6 @@ fn transpile_and_admit(
         return Err(format!("app.ts has syntax that the web cannot turn into JavaScript, such as an enum or a parameter property: {error}"));
     }
     Ok((js, exports))
-}
-
-fn apply_edits(
-    source: &str,
-    mut edits: Vec<(Span, String)>,
-    mut positions: Option<&mut MapWriter>,
-) -> String {
-    // Outer edits own nested syntax. For equal spans a replacement takes priority.
-    edits.sort_by_key(|(span, text)| (span.start, std::cmp::Reverse(span.end), text.is_empty()));
-    let mut out = String::with_capacity(source.len());
-    let mut at = 0;
-    let mut removed = false;
-    for (span, text) in edits {
-        if span.start < at {
-            if removed && text.is_empty() && span.end > at {
-                if let Some(map) = &mut positions {
-                    map.remove(&source[at as usize..span.end as usize]);
-                }
-                at = span.end;
-            }
-            continue;
-        }
-        let copied = &source[at as usize..span.start as usize];
-        if let Some(map) = &mut positions {
-            map.copy(copied);
-            map.remove(span.source_text(source));
-            map.insert(&text);
-        }
-        out.push_str(copied);
-        out.push_str(&text);
-        at = span.end;
-        removed = text.is_empty();
-    }
-    let rest = &source[at as usize..];
-    if let Some(map) = positions {
-        map.copy(rest);
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Express a Contract value at a JavaScript call boundary, naming record fields by their declared type.
@@ -1108,7 +1069,9 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     }
     let module = &plan.facts.app_module;
     let account = crate::admission::auth::declared(plan);
-    let mut load = format!("import({})", quote(&format!("/{}", module.asset_path)));
+    // Import off the session stack so the browser need not reparse it to locate the caller.
+    let path = quote(&format!("/{}", module.asset_path));
+    let mut load = format!("Promise.resolve().then(()=>import({path}))");
     let owned = module.has_owned_sources();
     if owned {
         load = if account {

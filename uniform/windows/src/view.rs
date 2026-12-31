@@ -41,11 +41,12 @@ pub struct Patch {
     pub pixels: Vec<u32>,
 }
 
-/// Pages, and what the host draws over them. The patches of one stay until others replace them, or the
-/// window has another size.
+/// Pages, what the host draws over them, and the pages over that. The patches of one stay until others replace
+/// them, or the window has another size.
 pub struct Storey<P> {
     pub parts: Vec<Part<P>>,
     pub over: Vec<Patch>,
+    pub raised: Vec<Part<P>>,
 }
 
 /// One frame of the host.
@@ -157,8 +158,10 @@ impl<P: Encoded> View<P> {
     pub fn update(&mut self, update: Update<P>) -> Result<(), String> {
         let mut levels = vec![];
         for (storey, paper) in update.storeys.iter().zip(0..) {
-            levels.extend(storey.parts.iter().map(|part| Level::Page(part.name)));
+            let page = |part: &Part<P>| Level::Page(part.name);
+            levels.extend(storey.parts.iter().map(page));
             levels.push(Level::Paper(paper));
+            levels.extend(storey.raised.iter().map(page));
         }
         levels.extend(
             update
@@ -188,7 +191,16 @@ impl<P: Encoded> View<P> {
             None => live.turn(states, played),
         };
         for (storey, paper) in update.storeys.into_iter().zip(0..) {
-            for part in storey.parts {
+            let under = storey.parts.into_iter().map(Some);
+            let raised = storey.raised.into_iter().map(Some);
+            for part in under.chain([None]).chain(raised) {
+                let Some(part) = part else {
+                    let patches = storey.over.iter();
+                    let patches = patches.map(|patch| (patch.edges, &patch.pixels[..]));
+                    self.host.write(paper, update.size, patches)?;
+                    self.stages.push(stage(Level::Paper(paper)));
+                    continue;
+                };
                 let mut stage = stage(Level::Page(part.name));
                 (stage.corner, stage.ground) = (part.corner, part.ground);
                 stage.scale = update.scale;
@@ -196,10 +208,6 @@ impl<P: Encoded> View<P> {
                 stage.show(page, &mut self.host)?;
                 self.stages.push(stage);
             }
-            let patches = storey.over.iter();
-            let patches = patches.map(|patch| (patch.edges, &patch.pixels[..]));
-            self.host.write(paper, update.size, patches)?;
-            self.stages.push(stage(Level::Paper(paper)));
         }
         for turned in update.turned {
             let level = Level::Turned(turned.node);

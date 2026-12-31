@@ -2,7 +2,7 @@
 use super::*;
 use exact_layout_block::BlockFrame;
 
-fn lines(q: &Question) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>> {
+pub(super) fn lines(q: &Question) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>> {
     (q.solver == Solver::Block).then(|| {
         let frame = BlockFrame::new(&q.kind)
             .with_paragraph_clamping()
