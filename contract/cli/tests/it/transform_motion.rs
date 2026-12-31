@@ -244,21 +244,21 @@ fn y_turn_keyframes_are_refused() {
 }
 
 #[test]
-fn only_selected_turns_need_web() {
+fn only_selected_turns_need_a_presenter() {
     let path = std::path::Path::new("app.contract");
     let source = r#"type Page = { platform: string }
 component App:
   resource page = exactPage() as shape Page
   view:
     column:
-      if page.platform == "web":
+      if page.platform == "web" || page.platform == "ios":
         box transform="rotateY(6deg)"
-      box transform=(page.platform == "web" ? "rotateY(6deg)" : "none")
+      box transform=(page.platform == "web" || page.platform == "ios" ? "rotateY(6deg)" : "none")
 "#;
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, source);
     session
-        .check_target(path, Some("ios"), &mut Default::default())
+        .check_target(path, Some("macos"), &mut Default::default())
         .unwrap();
 }
 

@@ -15,10 +15,10 @@ pub(super) fn select_keyboard_text(table: &mut Value) {
             if let Value::Array(mut fields) = row[key].take() {
                 if key == "list_fields" {
                     for (feature, extension) in [
-                        ("BOX_TILTS", "tilt_fields"),
-                        ("LIST_TRANSITIONS", "list_transition_fields"),
+                        ("CARGO_CFG_EXACT_BOX_TILTS", "tilt_fields"),
+                        ("CARGO_CFG_EXACT_LIST_TRANSITIONS", "list_transition_fields"),
                     ] {
-                        if std::env::var_os(format!("CARGO_CFG_EXACT_{feature}")).is_some() {
+                        if std::env::var_os(feature).is_some() {
                             fields.extend_from_slice(list(&row[extension]));
                         }
                     }

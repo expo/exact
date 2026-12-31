@@ -385,7 +385,14 @@ fn only_box_lists_extend_the_transform_row() {
     )
     .unwrap();
     standalone(&separate, true, false, false);
-    let mixed = contract::compile("component App:\n  view:\n    column transform=\"rotateY(4deg)\":\n      box transform=\"skewX(5deg)\" transition=\"transform 1s\"\n").unwrap();
+    let mixed = contract::compile(
+        r#"component App:
+  view:
+    column transform="rotateY(4deg)":
+      box transform="skewX(5deg)" transition="transform 1s"
+"#,
+    )
+    .unwrap();
     standalone(&mixed, true, true, true);
     let error = host().emit(&animated).err().expect("no embedded player");
     assert!(error.to_string().contains("`transform`"), "{error}");

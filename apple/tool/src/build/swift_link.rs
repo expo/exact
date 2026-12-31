@@ -526,7 +526,7 @@ pub(super) fn select_opt_in_hosts(
         popover_rect: own.config.popover_rect,
         popover_range: reloadable || exact_core_plan::native_tables::popover_range(plan),
         box_transforms: own.config.box_transforms,
-        box_tilts: own.config.box_tilts,
+        box_tilts: own.config.uikit.box_tilts,
         list_transitions: own.config.list_transitions,
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,

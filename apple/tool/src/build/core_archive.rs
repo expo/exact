@@ -575,6 +575,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 /// `CoreArchivePlan` when AppKit needs to include it in host reuse.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
+    pub(super) box_tilts: bool,
     pub(super) simulator_saves: bool,
     pub(super) remote_tab_icons: bool,
     pub(super) tab_placement: bool,
@@ -734,7 +735,6 @@ pub struct CoreArchivePlan {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub box_transforms: bool,
-    pub box_tilts: bool,
     pub list_transitions: bool,
     pub background_layers: bool,
     pub shared_labels: bool,
@@ -1127,7 +1127,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.popover_anchor, "exact_popover_anchor"),
         (plan.popover_rect, "exact_popover_rect"),
         (plan.box_transforms, "exact_box_transforms"),
-        (plan.box_tilts, "exact_box_tilts"),
+        (plan.uikit.box_tilts, "exact_box_tilts"),
         (plan.list_transitions, "exact_list_transitions"),
         (plan.background_layers, "exact_background_layers"),
         (plan.shared_labels, "exact_shared_labels"),

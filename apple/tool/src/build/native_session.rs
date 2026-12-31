@@ -239,7 +239,7 @@ impl Host {
         }
         let mut own = Selected::default();
         own.config.box_transforms = self.hooks.box_transforms;
-        own.config.box_tilts = self.hooks.box_tilts;
+        own.config.uikit.box_tilts = self.hooks.box_tilts;
         own.config.list_transitions = self.hooks.list_transitions;
         if own.config.box_transforms && exact_core_link::plan_uses_animations(plan) {
             return Err(Failure::check(
