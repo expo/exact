@@ -1487,12 +1487,11 @@ export function read(): AsyncIterator<number> {
       if (i === 1) await hide(true);
       const state = await page.evaluate(async () => {
         await new Promise(requestAnimationFrame);
-        return [window.pulls, document.querySelector('[data-testid="value"]').textContent];
+        return [window.pulls, document.querySelector('[data-testid="value"]').textContent, window.events];
       });
-      expect(state).toEqual([i, 'Count ' + i]);
+      expect(state).toEqual([i, 'Count ' + i, []]);
       if (i < 32) await page.evaluate(() => window.resume());
     }
-    expect(await page.evaluate(() => window.events)).toEqual([]);
     await hide(false);
     await page.evaluate(() => window.resume());
     await page.waitForFunction(() => window.events.includes('closed'));
