@@ -35,9 +35,10 @@ const ENDS: [&str; 15] = [
 /// address, the history or a saved state asks for something else than the document shows, when a
 /// guard refuses it, or when a person has used it.
 ///
-/// Capture on the window so the document's key listener sees the first key. A browser fill can
-/// send input and change with no key or press. As in a lazy script, `r._ed` leaves the edit to
-/// its own event. Otherwise adoption could deliver the change before the field hears it.
+/// A pause stops no event. Capture on the window starts the page before the event reaches the
+/// document. A browser fill can send input and change with no key or press. As in a lazy script,
+/// `r._ed` keeps adoption from delivering that edit, and the start leaves the control the value
+/// that the event reports.
 fn paused(
     plan: &Plan,
     (guards, routed): (bool, bool),
@@ -46,7 +47,7 @@ fn paused(
     forget: &str,
     draw: &str,
 ) -> String {
-    let text = controls.ordinary && controls.activates_early();
+    let text = controls.activates_early();
     let clear = pick(text, "delete r._ed;");
     let (open, close) = if forget.is_empty() && !text {
         ("", String::new())
@@ -63,15 +64,15 @@ fn paused(
         concat!(
             "if(coldMatch&&!document.hidden&&!document.querySelector('style[data-exact-viewport-pending]'){allowed}",
             "&&!r._log?.length&&!r._picks?.size&&!r.querySelector(':focus'){still}{clean}){{",
-            "{late}let rows;const ears=new AbortController(),signal=ears.signal,",
+            "r._viewportReveal?.();{late}let rows;const ears=new AbortController(),signal=ears.signal,",
             "later=run=>globalThis.scheduler?.postTask?scheduler.postTask(run,{{priority:'background'}}):setTimeout(run),",
             "start=e=>{{const n=e?.target;if(signal.aborted||e?.type==='focus'&&!n.localName)return;ears.abort();const value=n?.value,checked=n?.checked,edit=/^(input|change)$/.test(e?.type);",
             "{mark}{open}activate(rows??({draw}));{close}",
             "if((edit||e?.type==='click')&&n.checked!==checked)n.checked=checked;",
-            "else if(edit&&value!==undefined)if(n.value!==value)n.value=value;else {stop}e.stopPropagation();}};",
+            "if(edit&&n.value!==value)n.value=value;}};",
             "for(const type of [{ends}])",
             "addEventListener(type,start,{{capture:true,signal}});",
-            "addEventListener('pagehide',start,{{signal}});{moves}",
+            "addEventListener('pagehide',e=>e.persisted?start(e):ears.abort(),{{signal}});{moves}",
             "later(()=>{{if(signal.aborted)return;rows={draw};later(start);}});",
             "}}else activate({draw});",
         ),
@@ -85,7 +86,6 @@ fn paused(
         open = open,
         close = close,
         mark = pick(text, "if(edit)r._ed=e;"),
-        stop = pick(text, "if(n._control!==2)"),
         still = pick(hovers, "&&!matchMedia('(any-hover:hover)').matches"),
         draw = draw,
     )

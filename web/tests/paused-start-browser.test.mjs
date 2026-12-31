@@ -1,7 +1,7 @@
 import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {publishLiteral} from './route-loading/literal-browser.mjs';
 import {webPublisher} from './support/browser.mjs';
@@ -51,6 +51,35 @@ ${view}      text log testId="log"
         row:
           text \`Line \${i}\`
 `;
+function ordered(more = '') {
+  return `routes nav:
+  home "/"
+type Viewport = {width: number}
+component App:
+  resource viewport = exactViewport() as shape Viewport
+  state draft = ""
+  state on = false
+  state size = ""
+  state log = ""
+  action type(value: string):
+    draft = value
+  action turn(value: bool):
+    on = value
+  action pick(value: string):
+    size = value
+  action fit:
+    log = log + (current(viewport) ? "fit:" : "none:") + draft + " "
+  view:
+    column:
+      button "Fit" press=fit
+      input aria-label="Draft" value=draft input=type${more}
+      text log testId="log"
+      text \`\${draft} \${on ? "on" : "off"} \${size}\` testId="held"
+      for i in range(300) key=i:
+        row:
+          text \`Line \${i}\`
+`;
+}
 const sources = {
   large: app(),
   small: app({rows: 20}),
@@ -105,6 +134,41 @@ const sources = {
     state: '  action loaded:\n    log = log + "load "\n  action failed(message: string):\n    log = log + "error "\n',
     view: '      image "https://pictures.test/a.png" alt="Picture" width=20 height=20 load=loaded\n      image "https://pictures.test/b.png" alt="Picture" width=20 height=20 error=failed\n',
   }),
+  edits: app({
+    state: `  state shout = ""
+  action upper(value: string):
+    log = log + "up:" + value + " "
+    shout = value.toUpperCase()
+  state several = ["a"]
+  action chose(ids: string[]):
+    log = log + "chose:" + ids.join(",") + " "
+    several = ids
+`,
+    view: `      input aria-label="Shout" value=shout input=upper
+      select aria-label="Free" change=pick:
+        option "None" value=""
+        option "Large" value="l"
+      select multiple aria-label="Several" change=chose:
+        option "A" value="a" selected=several.includes("a")
+        option "B" value="b" selected=several.includes("b")
+        option "C" value="c" selected=several.includes("c")
+`,
+  }),
+  // Each field only stores its value, so these pages take early edits and presses in order.
+  ordered: ordered(),
+  mixed: ordered(`
+      input type="checkbox" aria-label="Bold" checked=on change=turn
+      select aria-label="Size" value=size change=pick:
+        option "None" value=""
+        option "Large" value="l"`),
+  pointer: app({
+    state: '  action lifted(e: PointerEvent):\n    log = log + (e.isPrimary ? "first " : "other ")\n',
+    view: '      text "Pad" testId="pad" pointerup=lifted\n',
+  }),
+  leaving: app({
+    state: '  action leave:\n    log = log + "leave "\n    preventDefault()\n',
+    view: '      text "Unsaved" beforeunload=leave\n',
+  }),
   // It has no field and no press that the queue takes.
   bare: `routes nav:
   home "/"
@@ -129,7 +193,20 @@ const sites = {};
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'exact-paused-start-'));
   cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
-  sites.modules = dataSite();
+  sites.modules = moduleSite('modules', 'app.ts', 'export async function load() { return "Loaded"; }', app({
+    state: '  resource label = load() as shape string\n', view: '      text label\n',
+  }));
+  sites.files = moduleSite('files', 'modules/web/index.mjs', `export const implementation = () => ({
+    pickFiles: files => Array.from(files, f => ({path: 'picked', name: f.name, type: f.type, size: f.size})),
+  });`, app({
+    state: `  action receive(files: Picked[]):
+    match first(files)
+      case some(file)
+        log = log + "file:" + file.name + " "
+      case none
+`,
+    view: '      input type="file" aria-label="File" change=receive\n',
+  }));
   for (const [name, source] of Object.entries(sources)) {
     sites[name] = publishLiteral(dir, name, source, cli);
     expect(sites[name].ok, JSON.stringify(sites[name].findings)).toBe(true);
@@ -165,14 +242,13 @@ test('the limit counts elements and no text that looks like one', async () => {
   }
 }, 60000);
 
-function dataSite() {
-  const source = join(dir, 'modules'), out = join(source, 'site');
-  mkdirSync(source);
+// Publishes an app that brings the module `code` in `file`.
+function moduleSite(name, file, code, contract) {
+  const source = join(dir, name), out = join(source, 'site');
+  mkdirSync(dirname(join(source, file)), {recursive: true});
   writeFileSync(join(source, 'app.json'), JSON.stringify({modules: ['app-sources'], name: 'Data', app: {id: 'dev.exact.data', name: 'Data'}}));
-  writeFileSync(join(source, 'app.ts'), 'export async function load() { return "Loaded"; }');
-  writeFileSync(join(source, 'app.contract'), app({
-    state: '  resource label = load() as shape string\n', view: '      text label\n',
-  }));
+  writeFileSync(join(source, file), code);
+  writeFileSync(join(source, 'app.contract'), contract);
   const built = Bun.spawnSync([cli, '--static-web', 'build', source, '--out', out]);
   expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
   return {out};
@@ -210,6 +286,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       const [first, ...rest] = parts(html).map(part => new TextEncoder().encode(part));
       return new Response(new ReadableStream({start(stream) {
         stream.enqueue(first);
+        if (!rest.length) stream.close();
         send = () => { stream.enqueue(rest.shift()); if (!rest.length) stream.close(); };
       }}), {headers});
     }});
@@ -244,7 +321,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   }), 60000);
 
   const noHover = `(${holdTasks})();const match = matchMedia;self.matchMedia = query => query === '(any-hover:hover)' ? {matches: false} : match(query);`;
-  for (const site of ['large', 'modules', 'saved', 'guarded', 'keys', 'tooltip', 'hovered', 'heard', 'routed', 'fenced', 'bare'])
+  for (const site of ['large', 'modules', 'saved', 'guarded', 'keys', 'tooltip', 'hovered', 'heard', 'routed', 'fenced', 'edits', 'files', 'ordered', 'mixed', 'pointer', 'bare'])
     test(`${engine} both pauses of the ${site} page can end by themselves`, () => visit(site, async page => {
       for (let pause = 0; pause < 2; pause++) {
         expect(await waiting(page)).toBe(1);
@@ -291,6 +368,15 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     for (const type of ['dragenter', 'dragover', 'drop'])
       node.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, dataTransfer}));
   };
+  test(`${engine} a pointer that lifts in a pause reaches its action once`, alike('pointer', '/',
+    page => page.getByTestId('pad').evaluate(n => n.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, isPrimary: true, pointerId: 1, pointerType: 'touch'}))),
+    log, 'first '), 60000);
+  // The window would not call a listener that is added while it sends the event.
+  test(`${engine} a page that asks before it is left does not pause`, () => visit('leaving', async page => {
+    expect(await waiting(page)).toBe(0);
+    expect(await page.evaluate(() => dispatchEvent(new Event('beforeunload', {cancelable: true})))).toBe(false);
+    expect(await log(page)).toBe('leave ');
+  }), 60000);
   for (const [kind, act] of [
     ['focus', page => page.getByLabel('Focused').evaluate(n => n.focus())],
     ['paste', page => page.getByLabel('Pasted').evaluate(paste)],
@@ -356,7 +442,11 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   test(`${engine} a pause takes the width of the first turn when it ends`, () => visit('large', async page => {
     await page.setViewportSize({width: 500, height: 700});
     await page.waitForFunction(() => innerWidth === 500);
-    for (let pause = 0; pause < 2; pause++) await resume(page);
+    for (let pause = 0; pause < 2; pause++) {
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await page.evaluate(() => getComputedStyle(document.body).visibility)).toBe('visible');
+      await resume(page);
+    }
     expect(await text(page, 'width')).toBe('500');
   }), 60000);
 
@@ -364,6 +454,59 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     n.value = value;
     for (const type of ['input', 'change']) n.dispatchEvent(new Event(type, {bubbles: true}));
   }, value);
+
+  // An edit that comes with no key, pointer or focus before it. The reader of a control keeps its
+  // event from the document, which hears the other one.
+  const edit = (act, label) => async page => {
+    await page.evaluate(() => {
+      self.heard = [];
+      for (const type of ['input', 'change']) document.addEventListener(type, () => heard.push(type));
+    });
+    await act(page.getByLabel(label));
+  };
+  const edited = label => async page => [await page.evaluate(() => heard), await log(page), await page.getByLabel(label).evaluate(n =>
+    n.localName === 'select' && n.multiple ? [...n.selectedOptions].map(o => o.value) : n.value)];
+  for (const [what, label, act, expected, site = 'edits'] of [
+    ['a text that its action changes', 'Shout', field => fill(field, 'Ada'), [['change'], 'up:Ada ', 'ADA']],
+    ['a select without a value', 'Free', field => fill(field, 'l'), [['input'], 'pick:l ', 'l']],
+    ['a select of several', 'Several', field => field.evaluate(n => {
+      for (const option of n.options) option.selected = option.value !== 'a';
+      for (const type of ['input', 'change']) n.dispatchEvent(new Event(type, {bubbles: true}));
+    }), [['input'], 'chose:b,c ', ['b', 'c']]],
+    ['a file input', 'File', field => field.evaluate(n => {
+      const files = new DataTransfer();
+      files.items.add(new File(['x'], 'a.txt', {type: 'text/plain'}));
+      n.files = files.files;
+      for (const type of ['input', 'change']) n.dispatchEvent(new Event(type, {bubbles: true}));
+    }), [['input'], 'file:a.txt ', ''], 'files'],
+  ]) test(`${engine} an edit of ${what} in a pause reaches its action once`, alike(site, '/', edit(act, label), edited(label), expected), 60000);
+
+  // The actions of these pages only store, so the page counts what the readers and the document hear.
+  for (const [site, label, value, held] of [
+    ['ordered', 'Draft', 'Ada', 'Ada off '],
+    ['mixed', 'Draft', 'Ada', 'Ada off '],
+    ['mixed', 'Size', 'l', ' off l'],
+    ['mixed', 'Bold', true, ' on '],
+  ]) test(`${engine} an edit of ${label} in a pause of the ${site} page is heard once`, alike(site, '/', async page => {
+    expect(documentOf(sites[site].out)).toContain('function controlAdopt(');
+    await page.getByLabel(label).evaluate((n, value) => {
+      self.heard = [];
+      for (const reader of ['_input', '_change']) {
+        let read = n[reader];
+        Object.defineProperty(n, reader, {get: () => read, set: run => {
+          read = run && function (...of) { heard.push(reader); return run.apply(this, of); };
+        }});
+        n[reader] = read;
+      }
+      for (const type of ['input', 'change']) document.addEventListener(type, () => heard.push(type));
+      if (n.type === 'checkbox') return n.click();
+      n.value = value;
+      for (const type of ['input', 'change']) n.dispatchEvent(new Event(type, {bubbles: true}));
+    }, value);
+    await button(page, 'Fit').click();
+  }, async page => [await page.evaluate(() => heard.sort()), await text(page, 'held'), await log(page),
+    await page.getByLabel(label).evaluate(n => n.type === 'checkbox' ? n.checked : n.value)],
+  [label === 'Draft' ? ['_input', 'change'] : ['_change', 'input'], held, `fit:${label === 'Draft' ? value : ''} `, value]), 60000);
 
   test(`${engine} a page with a data module and no module view pauses and loads its data`, () => visit('modules', async page => {
     expect(await waiting(page)).toBe(1);
@@ -388,6 +531,21 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     expect(await waiting(page)).toBe(0);
     expect(await started(page)).toBe(true);
   }, {init: `(${holdTasks})();Object.defineProperty(document, 'hidden', {value:true});`}), 60000);
+
+  const countDraws = html => {
+    expect(html).toContain('const view=()=>{');
+    return [html.replace('const view=()=>{', '$&self.draws=(self.draws??0)+1;')];
+  };
+  test(`${engine} a page that is left for good in a pause draws nothing`, () => visit('large', async page => {
+    await page.waitForFunction(() => self.held?.length === 1);
+    await page.evaluate(() => {
+      dispatchEvent(new PageTransitionEvent('pagehide', {persisted: false}));
+      document.dispatchEvent(new Event('visibilitychange', {bubbles: true}));
+    });
+    await resume(page);
+    expect(await waiting(page)).toBe(0);
+    expect(await page.evaluate(() => self.draws)).toBeUndefined();
+  }, {parts: countDraws}), 60000);
 
   for (const pause of [1, 2]) {
     const paused = (check, options) => visit('large', async (page, tools) => {

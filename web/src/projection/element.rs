@@ -865,11 +865,11 @@ pub(super) fn open(
         let chosen = runner.select_chosen(node.id).map(|choice| choice.view);
         page.selected_options.extend(chosen);
         if crate::option_lines::has(plan, site.0 as usize) {
-            page.keyed += 2;
+            page.keyed += 2 * usize::from(*live);
             page.html
                 .push_str(&crate::option_lines::button(site, &suffix));
         }
-        page.keyed += 1;
+        page.keyed += usize::from(*live);
         page.html.push_str(&format!(
             "<option data-k=\"b{}{suffix}\" data-control-blank role=\"none\" hidden disabled{}></option>",
             site.0,
@@ -881,7 +881,7 @@ pub(super) fn open(
     }
     let void = nodes::is_void(tag);
     let mut close = crate::control_emission::optional(!void, || format!("</{tag}>"));
-    page.keyed += usize::from(login.is_some());
+    page.keyed += usize::from(*live && login.is_some());
     close.push_if(login.is_some(), submit::BUTTON);
     close.push_if(form, "</form>");
     close.push_if(part.wrapper.is_some(), "</div>");
@@ -906,7 +906,7 @@ pub(super) fn open(
         ) {
             let text = escape(node.props.str(PropId::Text).unwrap_or(""));
             if crate::option_lines::has(plan, site.0 as usize) {
-                page.keyed += 2;
+                page.keyed += 2 * usize::from(*live);
                 page.html
                     .push_str(&crate::option_lines::markup(site, &suffix, &text));
             } else {

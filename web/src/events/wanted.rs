@@ -220,6 +220,7 @@ pub(crate) fn heard(plan: &Plan) -> BTreeSet<&'static str> {
                     | Attachment::Frame
                     | Attachment::Clipboard
                     | Attachment::Pointer
+                    | Attachment::EveryPointer
             )
             .then_some(row.dom),
             _ => None,
@@ -232,6 +233,14 @@ pub(crate) fn heard(plan: &Plan) -> BTreeSet<&'static str> {
         heard.extend(["dragenter", "dragover"]);
     }
     heard
+}
+
+/// Whether an action hears the window itself. A window calls no listener that is added while it
+/// sends the event.
+pub(crate) fn hears_window(plan: &Plan) -> bool {
+    (plan.handlers.iter()).any(|h| {
+        matches!(disposition(h.event), Disposition::Lowered(row) if row.attachment == Attachment::Window)
+    })
 }
 
 pub(crate) fn hover(plan: &Plan) -> bool {

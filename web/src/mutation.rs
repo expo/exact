@@ -742,8 +742,9 @@ pub(crate) fn script(
     }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
     // The script of a whole document pauses by itself. An embed or a fragment starts at once for
-    // the page around it.
+    // the page around it, and so does a page whose action must hear the window.
     let whole = !cold
+        && !crate::events::hears_window(plan)
         && !census.split_regions
         && !plan.facts.tx_split
         && census.embed.is_none()
