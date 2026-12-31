@@ -1,6 +1,7 @@
 //! W1 tests for LLP 1250.000 D3 (`scroll_quiet_interval`) and D4 (`revision.replaces` row pairing).
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::*;
+use exact_kernel_style::style::metrics::Column;
 use exact_scene::Table;
 
 struct Fixed;
@@ -16,11 +17,11 @@ fn boot(source: &str) -> (CoreEngine, u32) {
 }
 
 fn boot_report(source: &str) -> (CoreEngine, exact_scene::Observation) {
-    let (engine, list, _) = boot_revision(source);
+    let (engine, list, _) = boot_revision(source, Column::Web);
     (engine, list)
 }
 
-fn boot_revision(source: &str) -> (CoreEngine, exact_scene::Observation, Revision) {
+fn boot_revision(source: &str, column: Column) -> (CoreEngine, exact_scene::Observation, Revision) {
     let plan = contract::compile(source).unwrap();
     let host = HostInputs {
         viewport: Viewport {
@@ -29,7 +30,7 @@ fn boot_revision(source: &str) -> (CoreEngine, exact_scene::Observation, Revisio
             font: 16.,
         },
         platform: Box::new(Fixed),
-        column: exact_kernel_style::style::metrics::Column::Web,
+        column,
     };
     let mut engine = CoreEngine::new(&plan, 1, host).unwrap();
     #[cfg(not(target_os = "android"))]

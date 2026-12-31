@@ -17,7 +17,7 @@ fn absolute_jump_and_reverse_moves() {
         let src = VIRTUAL_LIST
             .replace("row width=", "row testId=`item-${i}` width=")
             .replace("height=40\n", &format!("height={height}\n"));
-        let (mut engine, list, initial) = boot_revision(&src);
+        let (mut engine, list, initial) = boot_revision(&src, Column::Web);
         let mut snapshot = exact_scene::Snapshot::default();
         snapshot.apply(&initial).unwrap();
         let mut heights = [40.; 80];
@@ -214,8 +214,13 @@ fn a_scroll_handler_can_change_the_rows_at_the_landing() {
 fn a_scroll_handler_can_move_again_from_the_landing() {
     use exact_core_engine::HostCommand;
     let source = listening("    if y == 2980\n      scrollBy(\"messages\", 0, -115)\n");
+    let column = if cfg!(exact_host_appkit) {
+        Column::Mac
+    } else {
+        Column::Ios
+    };
     for ranged in [false, true] {
-        let (mut engine, list) = boot_report(&source);
+        let (mut engine, list, _) = boot_revision(&source, column);
         let ack = if ranged {
             assert_eq!(
                 report(&mut engine, list, "2990/3000", exact_scene::Phase::Changed),
