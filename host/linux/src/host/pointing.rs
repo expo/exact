@@ -118,9 +118,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 if front != c.node && !self.inside(front, c.node) || !self.enabled(c.node) {
                     continue;
                 }
-                if !cfg!(feature = "drawn-elsewhere")
-                    && !self.companion.node(c.node).is_some_and(|m| m.has_hover)
-                {
+                if c.cover_only {
                     continue;
                 }
                 let generation = self.snapshot.item(c.node).unwrap().node.generation;

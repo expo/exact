@@ -2010,7 +2010,7 @@ Android sends them from a focused text field, or a `canvas` or `view` with `tabi
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. iOS on a [button, box, range or text](interactions.md#track-one-hold). Android: any element but a text field, an `iframe`, a native view and text inside other text. Windows: any element but a text field and text inside other text. [Linux](interactions.md#track-one-hold): as Android, and not inside a button or a link |
 | `pointercancel` | Any element | | `PointerEvent` | Web, macOS. iOS on a button, box, range or text. Android, Windows and Linux: as `pointerdown` |
-| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) or `PointerEvent` | All five, Windows. The web, iOS, macOS, Android and Linux accept `PointerEvent`. The web, iOS, macOS and Linux accept `HoverEvent`, including on text inside other text. Windows takes just the boolean and sends `hover` on text inside other text. On Android, the canvas sends `hover` only to handlers that take the pointer. A module’s native view can send the boolean alone. Android refuses the pointer on a text field, an `iframe`, a native view or a `text` inside another `text`. |
+| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) or `PointerEvent` | All six accept `PointerEvent`. The web, iOS, macOS, Linux and Windows accept `HoverEvent`, including on text inside other text. On Android, the canvas sends `hover` only to handlers that take the pointer. A module’s native view can send the boolean alone. Android refuses the pointer on a text field, an `iframe`, a native view or a `text` inside another `text`. |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. Every host except macOS needs a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web, iOS, macOS and Android need a matching `gesture`. macOS sends it from a button, a box, a text or an image. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"` on a container. |
@@ -2611,7 +2611,7 @@ Three records have more fields. An app that reads none of them sends no more tha
 | `samples: PointerSample[]` | `PointerEvent` | [Points in time order](interactions.md#track-one-hold), each with `offsetX: number`, `offsetY: number` and `timeStamp: number` in milliseconds. All belong to the event's `pointerId`. | Web, iOS |
 | `movementX: number`, `movementY: number` | `PointerEvent` | The change in position in CSS pixels. On iOS each move and lift measures from the last point sent, starting at the press even without a `pointerdown` action. A press and a context menu give zero. On macOS, `pointerdown`, `contextmenu` and the first move over an element with no button down give zero on both axes. A drag starts at the press point even without a `pointerdown` action. Each later move and release measures from the last point delivered. A native slider measures from its last drag action even without a `pointermove` handler. With no button down, an element gets no `pointermove` after the pointer leaves it. On Linux, a press and the first move over an element give zero, and each later event measures from the last one. | Web, macOS, iOS, Linux |
 
-On the web, iOS, macOS, Android and Linux, write `action over(inside: bool, e: PointerEvent)` for
+On the web, iOS, macOS, Android, Linux and Windows, write `action over(inside: bool, e: PointerEvent)` for
 `hover=over` to read the pointer on entry and exit. For example, `e.shiftKey`
 tells whether Shift is down. On the web, iOS, macOS and Linux, `e.target` names
 the element entered or left or its nearest ancestor with an ID. On those
@@ -2632,6 +2632,10 @@ A finger on the screen does not hover. To identify the element, bind its name
 in the handler, as in `hover=over("pad")`. Android does not send `target`,
 contact size, movement or lock keys on a pointer event.
 For a word inside a paragraph, put the handler on the outer `text`.
+
+On Windows, `pointerType` on `hover` is `"mouse"`. Leaving the window gives
+the last position inside it. To identify the element, bind its name in
+the handler, as in `hover=over("pad")`.
 
 On Linux, `pointerType` on `hover` is always `"mouse"`. While a mouse button is
 held, `hover` waits for its release, and an element that the pointer only passed

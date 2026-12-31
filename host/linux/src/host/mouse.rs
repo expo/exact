@@ -87,7 +87,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         // A press on a slider is the slider's alone.
         let slider = self.slider_position().map(|(node, _)| node);
         if let Some((node, corner)) = self
-            .pointer_target(x, y, PointerHandlers::takes_pointer)
+            .pointer_target(x, y, PointerHandlers::any)
             .filter(|(node, _)| slider.is_none_or(|s| s == *node))
         {
             self.hold(node, corner, at, keys)?;

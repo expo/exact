@@ -108,6 +108,8 @@ pub struct Control {
     pub clip: Rect,
     /// Pointer input skips this control even when the keyboard can reach it.
     pub pointer_ignored: bool,
+    #[cfg(feature = "pointing")]
+    pub(crate) cover_only: bool,
 }
 
 impl Control {
@@ -117,6 +119,8 @@ impl Control {
             rect,
             clip,
             pointer_ignored,
+            #[cfg(feature = "pointing")]
+            cover_only: false,
         }
     }
 
@@ -1032,11 +1036,26 @@ fn node<'scene, const HARDWARE: bool>(
     #[cfg(feature = "drawn-elsewhere")]
     let hovers = hovers || native.hovers(id);
     #[cfg(feature = "pointing")]
-    // Later boxes can cover a listener even if they have no handler of their own.
-    if (hovers || !out.hovers.is_empty() && !ignored)
-        && !navigation.inert(snapshot, view.companion, id)
-    {
-        out.hovers.push(target());
+    if !ignored && (hovers || !out.hovers.is_empty()) {
+        let mut hit = target();
+        hit.cover_only = !hovers;
+        // A pose can move a box over a listener when its layer closes.
+        #[cfg(feature = "poses")]
+        let moving = from.posed;
+        #[cfg(not(feature = "poses"))]
+        let moving = false;
+        // Bound the search so painting a list of listeners stays linear.
+        let overlaps = || {
+            let visible = rect.intersect(hit.clip);
+            !visible.is_empty()
+                && (out.hovers.len() > 8
+                    || out.hovers.iter().any(|c| {
+                        !c.cover_only && !visible.intersect(c.rect).intersect(c.clip).is_empty()
+                    }))
+        };
+        if (hovers || moving || overlaps()) && !navigation.inert(snapshot, view.companion, id) {
+            out.hovers.push(hit);
+        }
     }
     // A drawing holds its parts. They are not boxes of the scene.
     let mut composed = cfg!(feature = "artwork") && kind == Kind::Svg;

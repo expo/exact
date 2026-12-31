@@ -295,10 +295,13 @@ fn cursor_only_changes_keep_the_drag_and_queued_release() {
     shape = "text"
   action finish(e: PointerEvent):
     shape = "auto"
+  action over(inside: bool, e: PointerEvent):
+    if inside:
+      shape = e.pointerType
   view:
     column:
       box width=100 height=50 pointerdown=start pointermove=drag pointerup=finish pointercancel=start:
-        box width=20 height=20 cursor="nwse-resize"
+        box width=20 height=20 cursor="nwse-resize" hover=over
       box width=100 height=50 cursor=shape scale=0.8
       text shape testId="shape"
 "#;
@@ -402,10 +405,10 @@ fn hover_records_follow_the_mouse_in_layout_pixels() {
       box width=100 height=60 border="4px solid red" hover=over
       text result testId="result"
 "#;
-    // Feed the Linux host the crossings GTK reports at the same border box.
-    let mut linux = Display::boot(contract::compile(source).unwrap(), (480, 360), 96).unwrap();
-    linux.dispatch(Expose, |f, _| Ok(f)).unwrap();
-    let node = linux.host.presented().unwrap().hovers[0].node;
+    // Compare display dispatch with direct crossings on the shared display::Host.
+    let mut direct = Display::boot(contract::compile(source).unwrap(), (480, 360), 96).unwrap();
+    direct.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    let node = direct.host.presented().unwrap().hovers[0].node;
     let mut crossing = |x, buttons, inside: bool| {
         let mouse = exact_engine_api::Crossing {
             at: exact_engine_api::MouseRelease {
@@ -416,12 +419,12 @@ fn hover_records_follow_the_mouse_in_layout_pixels() {
             },
             buttons,
         };
-        linux
+        direct
             .host
             .hover(node, inside.then_some([0., 0., 100., 60.]), Some(&mouse))
             .unwrap();
-        linux.dispatch(Expose, |f, _| Ok(f)).unwrap();
-        linux.host.text("result").unwrap()
+        direct.dispatch(Expose, |f, _| Ok(f)).unwrap();
+        direct.host.text("result").unwrap()
     };
     let enter = crossing(50., 0, true);
     let leave = crossing(120., 1, false);
@@ -562,4 +565,47 @@ fn hover_leaves_once_when_disabled_or_covered_and_silently_when_removed() {
             }
         }
     }
+}
+
+#[cfg(feature = "uniform")]
+#[test]
+fn hover_ignores_a_plain_sibling() {
+    let source = r#"component App:
+  state log = false
+  action over(inside: bool):
+    log = inside
+  view:
+    column position="relative":
+      box width=100 height=40 hover=over
+      box position="absolute" inset=0
+"#;
+    let mut app = Display::boot(contract::compile(source).unwrap(), (320, 240), 96).unwrap();
+    for event in [Expose, Move(8, 8)] {
+        app.dispatch(event, |f, _| Ok(f)).unwrap();
+    }
+    assert_eq!(app.host.hovered().count(), 0);
+}
+
+#[cfg(feature = "semantics")]
+#[test]
+fn hover_keeps_only_boxes_that_can_cover_the_word() {
+    let source = r#"component App:
+  state log = "start"
+  action over(inside: bool):
+    log = "entered"
+  view:
+    column position="relative":
+      text width=100:
+        text "Word" hover=over
+      for n in range(40) key=n:
+        box height=20 width=100 flex-shrink=0
+      box position="absolute" width=100 height=20 top=0 left=0 background-color="red"
+      text log testId="log"
+"#;
+    let mut app = Display::boot(contract::compile(source).unwrap(), (320, 1200), 96).unwrap();
+    app.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    let count = app.host.presented().unwrap().hovers.len();
+    app.dispatch(Move(2, 2), |f, _| Ok(f)).unwrap();
+    assert_eq!(app.host.text("log").as_deref(), Some("start"));
+    assert_eq!(count, 2);
 }
