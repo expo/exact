@@ -352,3 +352,14 @@ fn list_rotor_seeks_unmounted_rows() {
         exercise_list_fixture(worker, "FarRotor", &source, include_str!("FarRotor.swift"));
     }
 }
+
+#[test]
+#[ignore = "drags a card in an AppKit window"]
+fn tilt_card() {
+    exercise_list_fixture(
+        false,
+        "Tilt",
+        include_str!("tilt.contract"),
+        include_str!("TiltWindow.swift"),
+    );
+}

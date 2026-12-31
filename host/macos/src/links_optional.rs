@@ -436,10 +436,17 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
 @inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
+    swift_sources!(swift; !selected.archive_plan.box_transforms => [
+        "typealias MacListView = NSView\n"
+    ]);
     swift_sources!(swift; selected.archive_plan.mac_access_sets => [
         &format!("private let macTreeExpanded: UInt32 = {}, macTreeCollapsed: UInt32 = {}\n", exact_scene::state::EXPANDED, exact_scene::state::COLLAPSED),
         include_str!("../swift/AccessSets.swift")
-    ] else include_str!("../swift/NoAccessSets.swift"));
+    ] else if selected.archive_plan.box_transforms {
+        "typealias MacCollectionView = MacListView\nextension NSView { @inline(__always) func clearMacCollection() {} }\n"
+    } else {
+        include_str!("../swift/NoAccessSets.swift")
+    });
     if selected.archive_plan.mac_key_groups {
         header.push_str(exact_apple_tool::selection::FOCUS_HEADER);
     }
