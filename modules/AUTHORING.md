@@ -4550,7 +4550,7 @@ The function goes on after the page has the value. When it returns, the resource
 keeps the last one. It fails if it throws, or returns before the first `yield`.
 When the resource closes or its arguments change, its streams close too.
 
-On the web, Exact calls `return()` on the iterator and aborts the module read.
+On the web, Exact aborts the module read before it calls `return()` on the iterator.
 Use `finally` for cleanup in `app.ts`. If the generator awaits something else,
 its `finally` block can wait until that promise settles. In the provider, pass
 `signal` to the operation that waits for the next packet so it can stop too.
