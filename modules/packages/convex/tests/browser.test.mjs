@@ -48,9 +48,9 @@ function access(user) {
   play.access.set(token, user);
   return token;
 }
-function tokens(user) {
+function tokens(user, family = {}) {
   const refreshToken = 'REFRESH' + ++play.serial;
-  play.sessions.set(refreshToken, { user, used: false });
+  play.sessions.set(refreshToken, { user, used: false, family });
   return { accessToken: access(user), refreshToken };
 }
 
@@ -61,11 +61,12 @@ const functions = {
     const session = play.sessions.get(refreshToken);
     play.exchanges++;
     await play.refresh;
-    if (!session) return { kind: 'noSession' };
-    // A token works once, which is stricter than Convex Auth.
-    if (session.used) { play.twice++; return { kind: 'noSession' }; }
+    // As in Convex Auth 2.1, a token whose reply was lost works again until a later one is used.
+    if (!session || session.used && session.family.used !== session) return { kind: 'noSession' };
+    if (session.used) play.twice++;
     session.used = true;
-    return { kind: 'rotated', tokens: tokens(session.user) };
+    session.family.used = session;
+    return { kind: 'rotated', tokens: tokens(session.user, session.family) };
   },
   async 'auth:signOut'({ refreshToken }) { await play.signOut; play.sessions.delete(refreshToken); return null; },
 };
@@ -294,9 +295,51 @@ test('one tab at a time exchanges the token, also after a reset during an exchan
   await press(page, 'Start over');
   // The new client has the lock although the exchange before it never ended on the page.
   await exchanged(before + 2);
-  expect(errors).toEqual([]);
   answer.resolve();
+  await shows(page, 'for kit');
+  await exchanged(before + 3);
+  await page.reload();
+  await shows(page, 'for kit');
+  expect(errors).toEqual([]);
 }, 60_000);
+
+test('a sign-out ends the session whose token another tab has exchanged', async () => {
+  await start('storage');
+  const first = await tab();
+  await signIn(first, 'kit');
+  await shows(first, 'for kit');
+  const second = await tab();
+  await shows(second, 'for kit');
+  expect(play.exchanges).toBe(1);
+  await press(first, 'Sign out');
+  await signedOut(first);
+  await signedOut(second);
+  expect(play.sessions.values().filter(session => !session.used).toArray()).toEqual([]);
+}, 60_000);
+
+for (const [password, person] of [['right', 'robin'], ['wrong', 'kit']]) {
+  test(`two tabs that sign in at once agree on ${person}: the second password is ${password}`, async () => {
+    await start('cookie');
+    const first = await tab(), second = await tab(), answer = Promise.withResolvers(), later = Promise.withResolvers();
+    play.refresh = answer.promise;
+    await signIn(first, 'kit');
+    await exchanged(1);
+    play.refresh = later.promise;
+    await signIn(second, 'robin', password);
+    // Without the guide's lock, the second gets its cookie before the first has a token.
+    const waits = () => second.evaluate(async () => (await navigator.locks.query()).pending.length);
+    for (const end = Date.now() + 15_000; play.exchanges < 2 && !await waits(); await Bun.sleep(20)) {
+      if (Date.now() > end) throw Error('The second sign-in did not start');
+    }
+    answer.resolve();
+    await shows(first, 'for kit');
+    later.resolve();
+    await shows(first, 'for ' + person);
+    await shows(second, 'for ' + person);
+    const [{ value }] = await context.cookies();
+    expect(play.sessions.get(value).user).toBe(person);
+  }, 60_000);
+}
 
 test('a sign-out says when the browser still has the cookie', async () => {
   await start('cookie');
@@ -403,6 +446,16 @@ test('a stale refresh cannot overwrite or remove another sign-in', async () => {
     await store.remove();
   });
   expect(await second.evaluate(() => store.read())).toBe('robin');
+});
+
+test('a sign-out before anything else removes the sign-in of an earlier visit', async () => {
+  await start();
+  const page = await storePage();
+  expect(await page.evaluate(async () => {
+    await store.write('token');
+    await pkg.convexAccount(location.origin, {}, pkg.keptInStorage('test')).signOut();
+    return pkg.keptInStorage('test').read();
+  })).toBeNull();
 });
 
 test('a session always has a mark and keeps the whole refresh token', async () => {

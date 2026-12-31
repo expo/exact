@@ -31,12 +31,22 @@ export interface Kept {
   read(): Promise<string | null>
   write(refreshToken: string): Promise<void>
   remove(): Promise<void>
-  /** Only the server can remove a session cookie, even before the client connects. */
-  readonly cookie?: boolean
+  /**
+   * The error of a sign-out that leaves the server's session cookie. Only the server can remove it,
+   * even before the client connects.
+   */
+  readonly cookie?: string
   /** Runs `exchange` with the newest token, while no other tab does. Without a token, it does not. */
   alone?<T>(refreshToken: string, exchange: (newest: string) => Promise<T>): Promise<T | undefined>
-  /** Calls `changed` when another tab has signed in or out. */
-  watch?(changed: () => void): void
+  /** Returns `account` with the sign-in of the other tabs. `end` ends the one that it has. */
+  share?<A extends Shared>(account: A, end: (refused: string) => void): A
+}
+
+interface Shared {
+  account(): AsyncIterator<Account>
+  resume(): Promise<boolean>
+  // Each account has its own arguments.
+  signIn(...login: any[]): Promise<boolean>
 }
 
 const CLOSED: Connection = { open: false, code: 0, reason: "" }
@@ -230,7 +240,6 @@ export function convexAccount<Login extends unknown[]>(
   let resuming: Promise<boolean> | undefined
   // How many sign-ins have ended. An answer to an earlier one is dropped.
   let ended = 0
-  let follows = false
 
   function until<T>(answer: Promise<T>): Promise<T | undefined> {
     return new Promise((resolve, reject) => {
@@ -243,17 +252,6 @@ export function convexAccount<Login extends unknown[]>(
   /** A device that cannot keep the token asks for the sign-in after the next launch. */
   function keep(next?: Tokens) {
     return (next ? kept?.write(next.refreshToken) : kept?.remove())?.catch(() => {})
-  }
-
-  /** The tabs of a browser share a sign-in. */
-  function follow() {
-    if (follows) return
-    follows = true
-    kept?.watch?.(() => {
-      end("")
-      // The page can be on its way out, and then nobody waits for the answer.
-      void api.resume().catch(() => {})
-    })
   }
 
   /** Runs on a connection of its own, because the client's waits for the token. */
@@ -283,7 +281,7 @@ export function convexAccount<Login extends unknown[]>(
     }
     for (let wait = 1000; ; wait = Math.min(wait * 2, 30_000)) {
       try {
-        return await until(kept?.alone ? kept.alone(refreshToken, once) : once(refreshToken))
+        return await (kept?.alone ? until(kept.alone(refreshToken, once)) : once(refreshToken))
       } catch {
         let timer: ReturnType<typeof setTimeout> | undefined
         const waited = new Promise<true>(resolve => {
@@ -324,7 +322,6 @@ export function convexAccount<Login extends unknown[]>(
 
   function connect(first: Tokens): Promise<boolean> {
     tokens = first
-    follow()
     // With `expectAuth`, convex 1.51.0 can leave out the message that starts the session.
     const next = client = open(address, connection.set, { initialAuthTokenReuse: true })
     return accepted = until(new Promise<boolean>(resolve => {
@@ -370,10 +367,7 @@ export function convexAccount<Login extends unknown[]>(
       return client
     }, until),
     connection: connection.watch,
-    account() {
-      follow()
-      return account.watch()
-    },
+    account: account.watch,
 
     /** Signs in with the token of an earlier launch, once there is a network. */
     resume(): Promise<boolean> {
@@ -394,8 +388,15 @@ export function convexAccount<Login extends unknown[]>(
      */
     async signOut(): Promise<boolean> {
       const started = ended
-      const revoke = (mutate: Mutate) =>
-        within(3000, auth.signOut(mutate, tokens?.refreshToken ?? "")).then(() => true, () => false)
+      const last = tokens?.refreshToken ?? ""
+      const revoke = (mutate: Mutate) => {
+        const leave = (token: string) => auth.signOut(mutate, token)
+        // Another tab can have exchanged this token.
+        const answer = kept?.alone?.(last, async newest => {
+          if (ended === started) await until(leave(newest))
+        }) ?? leave(last)
+        return within(3000, answer).then(() => true, () => false)
+      }
       const revoked = client && tokens ? await revoke(client.mutation.bind(client))
         : !kept?.cookie || await apart(revoke)
       if (ended === started) {
@@ -404,11 +405,11 @@ export function convexAccount<Login extends unknown[]>(
       } else if (await (accepted ?? resuming)?.catch(() => false)) {
         return true
       }
-      if (kept?.cookie && !revoked) throw Error("The server did not end the session of the cookie")
+      if (kept?.cookie && !revoked) throw Error(kept.cookie)
       return false
     },
   }
-  return api
+  return kept?.share?.(api, end) ?? api
 }
 
 /** The build wraps the actor of a page in a function with this argument. */
@@ -417,7 +418,8 @@ declare const __exactLogin: { signal: AbortSignal }
 /** `own` marks the sign-in that this tab follows, in front of its token. */
 function inPage(name: string, cookie: boolean): Kept {
   const item = "exact.convex " + name
-  let own = ""
+  // Undefined until this tab has looked.
+  let own: string | undefined
 
   function stored(): [string, string?] {
     const entry = localStorage.getItem(item) ?? ""
@@ -426,9 +428,9 @@ function inPage(name: string, cookie: boolean): Kept {
   }
 
   async function remove() {
-    if (!own) return
     try {
-      if (stored()[0] === own) localStorage.removeItem(item)
+      own ??= stored()[0]
+      if (own && stored()[0] === own) localStorage.removeItem(item)
     } catch (error) {
       // A cookie's mark alone cannot restore a session that the server ended.
       if (!cookie) throw error
@@ -437,7 +439,7 @@ function inPage(name: string, cookie: boolean): Kept {
   }
 
   return {
-    cookie,
+    cookie: cookie ? "The server did not end the session of the cookie" : undefined,
     remove,
     async read() {
       const [id, token] = stored()
@@ -457,7 +459,8 @@ function inPage(name: string, cookie: boolean): Kept {
       }
       own = id
     },
-    async alone<T>(refreshToken: string, exchange: (newest: string) => Promise<T>) {
+    // The server reads its cookie itself, which is always the newest.
+    alone: cookie ? undefined : async <T>(refreshToken: string, exchange: (newest: string) => Promise<T>) => {
       const { signal } = __exactLogin
       if (signal.aborted) return
       const run = async () => {
@@ -480,18 +483,52 @@ function inPage(name: string, cookie: boolean): Kept {
         signal.removeEventListener("abort", quit)
       }
     },
-    watch(changed) {
+    share(account, end) {
+      // A sign-in of this tab replaces that of the others, or follows it if it fails.
+      let entering: Promise<boolean> | undefined
+      let follows = false
       const look = () => {
+        if (entering) return
         let id: string
         try { [id] = stored() } catch { return }
-        if (id !== own) changed()
+        own ??= ""
+        if (id === own) return
+        end("")
+        // The page can be on its way out, and then nobody waits for the answer.
+        void account.resume().catch(() => {})
       }
-      const { signal } = __exactLogin
-      addEventListener("storage", look, { signal })
-      // A page that the browser kept for a return has missed the events.
-      addEventListener("pageshow", look, { signal })
-      // A navigation reset starts a new actor, which finds the sign-in here.
-      look()
+      const follow = () => {
+        if (!follows) {
+          follows = true
+          const { signal } = __exactLogin
+          addEventListener("storage", look, { signal })
+          // A page that the browser kept for a return has missed the events.
+          addEventListener("pageshow", look, { signal })
+        }
+        // A navigation reset starts a new actor, which finds the sign-in here.
+        look()
+      }
+      return {
+        ...account,
+        account() {
+          follow()
+          return account.account()
+        },
+        resume() {
+          const run = account.resume()
+          follow()
+          return run
+        },
+        signIn(...login) {
+          const run = entering = account.signIn(...login)
+          follow()
+          return run.finally(() => {
+            if (entering !== run) return
+            entering = undefined
+            look()
+          })
+        },
+      }
     },
   }
 }

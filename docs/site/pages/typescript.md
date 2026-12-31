@@ -668,26 +668,26 @@ async function ask(path: string, method: string, body?: object, signal?: AbortSi
   return reply.json()
 }
 
-// A late sign-out response would clear the next cookie, even in another tab.
-function changeCookie(path: string, body: object, ms: number) {
+// One tab at a time changes the cookie. A late sign-out would clear the next one, and the token
+// of a sign-in must come from its own cookie.
+function alone<T>(ms: number, change: (signal: AbortSignal) => Promise<T>) {
   const signal = AbortSignal.timeout(ms)
-  const send = () => ask(path, "POST", body, signal)
-  return navigator.locks?.request("/api/auth/", { signal }, send) ?? send()
+  return navigator.locks?.request("/api/auth/", { signal }, () => change(signal)) ?? change(signal)
 }
 
-async function exchange() {
-  const answer = await ask("convex/token", "GET")
+async function exchange(signal?: AbortSignal) {
+  const answer = await ask("convex/token", "GET", undefined, signal)
   // The session stays in the cookie.
   return answer && { accessToken: String(answer.token), refreshToken: "" }
 }
 
 export const betterAuth: Auth<[email: string, password: string]> = {
-  async signIn(_, email, password) {
-    const answer = await changeCookie("sign-in/email", { email, password }, 15_000)
-    return (answer && await exchange()) ?? { refused: "INVALID_CREDENTIALS" }
-  },
-  refresh: exchange,
-  signOut: () => changeCookie("sign-out", {}, 3000),
+  signIn: (_, email, password) => alone(15_000, async signal => {
+    const answer = await ask("sign-in/email", "POST", { email, password }, signal)
+    return (answer && await exchange(signal)) ?? { refused: "INVALID_CREDENTIALS" }
+  }),
+  refresh: () => exchange(),
+  signOut: () => alone(3000, signal => ask("sign-out", "POST", {}, signal)),
 }
 ```
 
@@ -709,8 +709,9 @@ const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth), k
 ```
 
 - **`resume` signs in again after a reload.** `pending(resumed)` is true meanwhile, also without a network.
-- **The tabs of a browser share the sign-in.** A sign-out in one tab ends it in the others, and a sign-in in one signs in the others. Keep `resource account = account()` in the root component, because a tab follows the others from its first call. One tab at a time exchanges the token.
+- **The tabs of a browser share the sign-in.** A sign-out in one tab ends it in the others, and a sign-in in one signs in the others. Keep `resource account = account()` in the root component, because a tab follows the others from its first call. If two tabs sign in at once, both end up with the later sign-in.
 - **A navigation reset without a sign-out keeps the person signed in.** The new client finds the sign-in.
+- **With `keptInStorage`, one tab at a time exchanges the token.** The server must accept a token again until the next one is used, as Convex Auth 2.1 does, because a reload or a reset can lose the reply. If each token works only once, the person then has to sign in again.
 - **Only the server can delete its cookie.** Even while `resume` waits, `signOut` asks the server to end the session. The example gives that request three seconds and makes the next sign-in wait for it. If the server does not answer, the page shows its sign-in form and `failed(left)` warns that this device may still keep the sign-in.
 - **Both stores need `localStorage` to share a sign-in and restore it on reload.** If the browser refuses to save the mark or token, the person can still sign in for this page. If the browser refuses to remove a stored refresh token, `signOut` fails.
 - **Publish over HTTPS.** Without it, or `localhost`, the browser has no [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API), and two tabs can exchange the same token at once.
