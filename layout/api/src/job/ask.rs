@@ -433,7 +433,9 @@ impl<T: LayoutTree> Asking<'_, T> {
         // second run joins the first.
         let handed_over = self.state.txn.handed_over.iter().rev();
         let before = (handed_over.filter(|h| h.0 == node && h.2 > base)).map(|h| h.2);
-        let joins = before.last();
+        let joins = before
+            .last()
+            .or_else(|| self.state.joins_standing(self.tree, node));
         let outer = core::mem::replace(&mut work.joins, joins);
         let beside = self.state.deferred.beside_waiting;
         self.state.deferred.beside_waiting |=
