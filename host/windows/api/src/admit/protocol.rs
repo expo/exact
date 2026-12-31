@@ -29,6 +29,7 @@ fn runners_that_lack_a_rule_have_a_different_protocol() {
         "hover records",
         "popover panels and submenus",
         "a color input and a select in showPicker, and showPicker from a key",
+        "web pages that ask the app before each step",
     ] {
         let mut earlier = STANDARD.to_vec();
         earlier.retain(|&entry| entry != rule);

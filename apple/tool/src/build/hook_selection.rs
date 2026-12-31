@@ -115,6 +115,8 @@ impl SwiftHooks {
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
         self.alert_default = reloadable || selection::alert_default(plan);
+        self.shortcut_only = reloadable
+            || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "shortcut");
         self.menu_commands = reloadable || selection::menu_commands(plan);
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
         self.icon_rows = reloadable || selection::icon_rows(plan);

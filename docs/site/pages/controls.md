@@ -82,14 +82,11 @@ A disabled or inert input opens nothing. When you choose files, `input` and then
 
 On every host you can [set `accept` from state](contract-grammar.md#records-and-lists). Use `webkitdirectory=true` to choose a folder.
 
-On iOS and macOS, a literal `accept="image/*"` opens the files, not the photos. The photo picker needs a condition in `accept` that returns the literal, as [the rules for `accept`](contract-grammar.md#records-and-lists) say. Android refuses a condition there and shows photos for the literal, so an app for both phones has two inputs:
+On iOS and Android, `accept="image/*"` opens the photo picker and `accept="video/*"` offers videos in it. [Any other list](contract-grammar.md#records-and-lists) opens the files.
 
 ```contract
-type Page = { platform: string }
 component App:
-  state photos = true
   state name = ""
-  resource page = exactPage() as shape Page
   action choose:
     showPicker("photo")
   action receive(files: Picked[]):
@@ -97,10 +94,7 @@ component App:
   view:
     column:
       button "Add a photo" press=choose
-      if page.platform == "ios":
-        input id="photo" type="file" accept=(photos ? "image/*" : "") change=receive display="none" aria-label="Photo"
-      else:
-        input id="photo" type="file" accept="image/*" change=receive display="none" aria-label="Photo"
+      input id="photo" type="file" accept="image/*" change=receive display="none" aria-label="Photo"
       text name
 ```
 

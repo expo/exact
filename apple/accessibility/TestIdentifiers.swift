@@ -179,6 +179,19 @@ extension SessionView {
       }
     }
   }
+  /// Without a list of its own, a scroller gives a UI test the one above it, which has no plain boxes.
+  @available(iOS 17.0, *)
+  func listForTests(_ view: UIScrollView, _ id: UInt32) {
+    #if SCROLL
+      // UIKit takes the block but has no getter for it.
+      (view as? SceneScroll)?.givesList = true
+    #endif
+    view.automationElementsBlock = { [weak self, unowned view] in
+      self.map {
+        containerAutomationList(view, $0.accessibleContent(id, forAutomation: true, inside: true))
+      }
+    }
+  }
   /// UIKit's automation tree can include a container without adding a VoiceOver stop.
   func identifiedContainer(_ id: UInt32, forAutomation: Bool, children: () -> [Any]) -> [Any]? {
     guard forAutomation, #available(iOS 17.0, *) else { return nil }
@@ -255,7 +268,9 @@ private func viewlessAutomationList<T: UIView>(
     @available(iOS 17.0, *)
     override var automationElements: [Any]? {
       get {
-        guard isPagingEnabled, let shown = super.automationElements else {
+        guard isPagingEnabled, !givesTestList(self),
+          let shown = super.automationElements
+        else {
           return super.automationElements
         }
         return shown

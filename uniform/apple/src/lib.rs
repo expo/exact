@@ -8,6 +8,7 @@ pub mod display;
 mod encoded;
 mod fonts;
 pub mod layers;
+mod shared;
 mod view;
 
 use encoded::Encoded;
@@ -15,11 +16,12 @@ pub use encoded::Lease;
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
 use exact_uniform::{Scheme, State};
-use fonts::{Fonts, Lend};
+use fonts::Lend;
 use objc2::rc::Retained;
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGColorSpace, CGImage};
 use objc2_quartz_core::CALayer;
+use shared::{Held, Shared};
 use std::{ffi::c_void, ptr::null, slice};
 use view::{Again, RaisedPair, SystemColour, View, Views};
 
@@ -70,7 +72,7 @@ pub extern "C" fn exact_uniform_prepare() {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_open(layer: *mut c_void) -> *mut c_void {
     match View::open(unsafe { given(layer) }.expect("a layer to draw in")) {
-        Ok(view) => Box::into_raw(Box::new(view)).cast(),
+        Ok(view) => Shared::open(view),
         Err(why) => {
             eprintln!("The uniform renderer cannot draw here: {why}");
             std::ptr::null_mut()
@@ -81,25 +83,68 @@ pub unsafe extern "C" fn exact_uniform_open(layer: *mut c_void) -> *mut c_void {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_close(view: *mut c_void) {
     if !view.is_null() {
-        drop(unsafe { Box::from_raw(view.cast::<View>()) });
+        unsafe {
+            Shared::of(view).close();
+            Shared::release(view);
+        }
     }
 }
 
-unsafe fn held<'a>(view: *mut c_void) -> &'a mut View {
-    // SAFETY: The header says that the view is open, and that calls do not overlap.
-    unsafe { &mut *view.cast::<View>() }
+unsafe fn held<'a>(view: *mut c_void) -> Held<'a> {
+    // SAFETY: The header says that the view is open.
+    unsafe { Shared::of(view) }.hold()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_share(view: *mut c_void) -> *mut c_void {
+    unsafe { Shared::again(view) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_release(view: *mut c_void) {
+    unsafe { Shared::release(view) };
+}
+
+unsafe fn revision(header: Header, revision: *const c_void, rows: Rows) -> Revision {
+    Revision::filled(header, &mut Lent { revision, rows })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_see(
+    view: *mut c_void,
+    header: *const c_void,
+    of: *const c_void,
+    rows: Rows,
+) {
+    // The engine's thread has no pool of its own.
+    objc2::rc::autoreleasepool(|_| unsafe {
+        Shared::of(view).see(&revision(*header.cast(), of, rows));
+    });
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_enter(
+    view: *mut c_void,
+    waits: bool,
+    hurries: bool,
+) -> bool {
+    unsafe { Shared::of(view) }.enter(waits, hurries)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_leave(view: *mut c_void) {
+    unsafe { Shared::of(view) }.leave();
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_apply(
     view: *mut c_void,
     header: *const c_void,
-    revision: *const c_void,
+    of: *const c_void,
     rows: Rows,
 ) -> bool {
     let header = unsafe { *header.cast::<Header>() };
-    let revision = Revision::filled(header, &mut Lent { revision, rows });
-    unsafe { held(view) }.apply(&revision).is_ok()
+    unsafe { Shared::of(view).apply(&header, || revision(header, of, rows)) }
 }
 
 #[unsafe(no_mangle)]
@@ -129,7 +174,7 @@ pub unsafe extern "C" fn exact_uniform_contrast(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_fonts(view: *mut c_void, context: *mut c_void, lend: Lend) {
-    unsafe { held(view) }.fonts(Fonts { context, lend });
+    unsafe { held(view) }.fonts(context, lend);
 }
 
 #[unsafe(no_mangle)]
@@ -176,7 +221,7 @@ pub unsafe extern "C" fn exact_uniform_scroll(
     x: f32,
     y: f32,
 ) -> bool {
-    unsafe { held(view) }.scroll(node, [x, y])
+    unsafe { Shared::of(view) }.scroll(node, [x, y])
 }
 
 #[unsafe(no_mangle)]
@@ -207,10 +252,21 @@ pub unsafe extern "C" fn exact_uniform_part(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_apart(view: *mut c_void, count: *mut usize) -> *const u32 {
-    let apart = unsafe { held(view) }.apart();
+    let (first, many) = unsafe { Shared::of(view) }.apart();
     // SAFETY: the header says that a number fits there.
-    unsafe { count.write(apart.len()) };
-    apart.as_ptr()
+    unsafe { count.write(many) };
+    first
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_scrollers(
+    view: *mut c_void,
+    count: *mut usize,
+) -> *const u32 {
+    let (first, many) = unsafe { Shared::of(view) }.scroll_nodes();
+    // SAFETY: the header says that a number fits there.
+    unsafe { count.write(many) };
+    first
 }
 
 #[unsafe(no_mangle)]
@@ -229,7 +285,8 @@ pub unsafe extern "C" fn exact_uniform_state(
     let state = match state {
         0 => State::Over,
         1 => State::Keyed,
-        _ => State::Held,
+        2 => State::Held,
+        _ => State::Off,
     };
     unsafe { held(view) }.state(state, node, on, moves)
 }
@@ -256,7 +313,7 @@ pub unsafe extern "C" fn exact_uniform_bordered(view: *mut c_void, bordered: boo
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_draw(view: *mut c_void) {
-    unsafe { held(view) }.draw()
+    unsafe { Shared::draw(view) }
 }
 
 #[unsafe(no_mangle)]

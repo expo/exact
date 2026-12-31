@@ -212,6 +212,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(test)]
             self.tests.seed,
         );
+        if let Some(last) = &mut self.view.last {
+            last.dialogs.settle(false);
+        }
         let session = self.session.as_ref().expect("a booted session");
         let core = &session.style_reader();
         #[cfg(exact_positions)]
@@ -292,6 +295,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     let nav_updates = core::mem::take(&mut staged.nav_updates);
                     let stacking_updates = core::mem::take(&mut staged.stacking_updates);
+                    let mut dialog_updates = core::mem::take(&mut staged.dialog_updates);
                     let next = self.view.scene.publish_projected_delta(
                         last,
                         staged,
@@ -303,11 +307,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             )
                         },
                         |_, _| {},
-                        |last, staged, rows, removals| {
+                        |last, mut staged, rows, removals| {
+                            staged.dialog_updates = core::mem::take(&mut dialog_updates);
                             staged.install(last, rows, removals);
                             Ok(())
                         },
                     )?;
+                    // A command or a name for tests can settle these edits without a row.
+                    last.dialogs.waiting = dialog_updates;
                     // A display change can leave the scene identical and skip installation.
                     if let Some(nav) = native::with_bar::<SELECT, _>(last.nav.as_mut()) {
                         for (node, update) in nav_updates {
@@ -633,6 +640,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub(super) fn freeze_revision(&mut self, next: Option<&Revision>) -> Result<(), String> {
         // A new projection can replace boxes read earlier at the same live epoch.
         self.view.forget_frames();
+        #[cfg(exact_native)]
+        if let Some(last) = self.view.last.as_mut().filter(|_| next.is_some()) {
+            last.dialogs.settle(true);
+        }
         #[cfg(all(exact_motion_results, not(exact_native)))]
         if let Some(revision) = next {
             self.note_moving_edits(revision.header.revision);

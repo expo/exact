@@ -125,8 +125,32 @@ fn transitions(attrs: &[Attr], property: TransitionProperty) -> bool {
 }
 
 impl Lowerer<'_> {
+    /// A prop may split into individual rows. Check the original list before losing its scale.
+    pub(crate) fn check_slot_transform(&mut self, attr: &Attr, node: Span) {
+        use crate::anatomy::slot;
+        if self.file.library.is_empty() || !slot::on_library_chain(self.file, node) {
+            return;
+        }
+        let span = attr.span;
+        if self
+            .errors
+            .iter()
+            .any(|e| e.id == "lower-anatomy-slot" && e.span == span)
+        {
+            return;
+        }
+        if let Err(error) = crate::svg::each_literal(&attr.value, &mut |text, _| {
+            if let Some(why) = slot::denied("transform", text) {
+                return err("lower-anatomy-slot", format!("{why} and hides the slot fill. Choose a transform that leaves the slot visible."), span);
+            }
+            Ok(())
+        }) {
+            self.push(error);
+        }
+    }
+
     /// Record a box's checked `transform`.
-    pub(crate) fn note_transform(&mut self, value: &Expr, span: Span, node: Span) {
+    pub(crate) fn note_transform(&mut self, value: &Expr, span: Span) {
         let mut lists = Vec::new();
         crate::svg::each_literal(value, &mut |text, _| {
             lists.push((text.to_owned(), span));
@@ -134,31 +158,10 @@ impl Lowerer<'_> {
         })
         .expect("the visit refuses nothing");
         // A turn has its own host refusal, including when another arm is none.
-        if lists
+        if !lists
             .iter()
             .any(|(text, _)| Transform::tilt(text).is_some())
         {
-            use crate::anatomy::slot;
-            if let Some(why) = lists
-                .iter()
-                .find_map(|(text, _)| slot::denied("transform", text))
-            {
-                if slot::on_library_chain(self.file, node)
-                    && !self
-                        .errors
-                        .iter()
-                        .any(|e| e.id == "lower-anatomy-slot" && e.span == span)
-                {
-                    self.push(LowerError {
-                        id: "lower-anatomy-slot",
-                        message: format!(
-                            "{why} and hides the slot fill. Choose a turn away from edge-on."
-                        ),
-                        span,
-                    });
-                }
-            }
-        } else {
             self.note_lists(&lists, false);
         }
     }
@@ -423,6 +426,23 @@ fn choices(
             _ => build(arm(a), arm(b)),
         }
     })
+}
+
+/// A split translate can use percentages. Neither it nor the in-plane rotation changes area.
+pub(crate) fn area_transform(text: &str) -> Option<Transform> {
+    if let Ok([_, _, scale]) = literal(text, Span::default()) {
+        let [x, y] = match scale {
+            Expr::None(_) => [1.; 2],
+            Expr::Number(n, _) => [n as f32; 2],
+            Expr::Str(pair, _) => exact_kernel_style::style::space::scale(&pair)?,
+            _ => return None,
+        };
+        use exact_kernel_style::svg::transform::TransformFn;
+        return Some(Transform::Affine(TransformList(vec![TransformFn::Scale(
+            x, y,
+        )])));
+    }
+    Transform::parse(&css(text).ok()?)
 }
 
 /// A literal's rows: `none` sets none; otherwise each function is its row,

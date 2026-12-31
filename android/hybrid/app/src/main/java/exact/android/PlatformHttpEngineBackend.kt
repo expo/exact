@@ -180,6 +180,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
     ): HttpCallHandle {
         val finished = AtomicBoolean(false)
         val refusal = AtomicReference<String?>(null)
+        val redirect = AtomicReference<String?>()
         val timedOut = AtomicBoolean(false)
         val reqRef = AtomicReference<UrlRequest?>(null)
         var out = ReplyBody(0)
@@ -250,6 +251,8 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                 info: UrlResponseInfo,
                 newLocationUrl: String,
             ) {
+                val location = info.headers.asList.firstOrNull { it.key.equals("Location", ignoreCase = true) }
+                redirect.set(redirectDestination(info.httpStatusCode, info.url, location?.value))
                 refusal.compareAndSet(
                     null,
                     "redirect-admission: the engine must admit the next hop before a redirect; request the destination explicitly",
@@ -311,6 +314,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                             HTTP_FAIL_REFUSED,
                             msg,
                             HTTP_FAIL_CATEGORY_REFUSED,
+                            redirect.get(),
                         ),
                     )
                 } else {
@@ -339,6 +343,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                             HTTP_FAIL_REFUSED,
                             msg,
                             HTTP_FAIL_CATEGORY_REFUSED,
+                            redirect.get(),
                         ),
                     )
                 } else if (timedOut.get()) {
