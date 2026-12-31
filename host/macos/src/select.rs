@@ -101,6 +101,7 @@ macro_rules! selection_flags {
             pub(crate) default_world: String,
             pub(crate) world_selector: String,
             pub(crate) embedded_session: bool,
+            pub(crate) app_group: Option<String>,
             pub captured: Option<CapturedInputs>,
             $(pub $flag: bool,)*
             pub no_std: bool,
@@ -227,12 +228,18 @@ macro_rules! selection_flags {
                     text_root: _, uikit: _, quick: _, mac_updates: _,
                     // `mac_reader` selects the reader of this host.
                     reader: _,
+                    app_services,
                     queries, mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
                 let mut add = |name, enabled: bool| flags.extend(enabled.then_some(name));
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
+                add("core.app_timers", app_services.timers);
+                add("core.app_life", app_services.life);
+                add("core.app_library_secrets", app_services.secrets);
+                add("core.app_files", app_services.files);
+                add("core.app_background", app_services.background);
                 add("data_actor", !data_actor.is_empty());
                 add("event_streams", !event_streams.is_empty());
                 add("socket_streams", exact_apple_tool::build::streams::sockets(event_streams));
@@ -295,6 +302,7 @@ selection_flags! {
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
         mac_access_sets: false [hint] from mac_access_sets(plan),
         list_selection: false [input, account_control] from exact_core_plan::lists::uses_selection(plan),
+        list_primary: false [input, account_control] from plan.has_list_primary(),
         list_strip: false [input] from exact_core_plan::lists::uses_strip(plan),
         list_pins: false [input] from exact_core_plan::lists::uses_pins(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
@@ -514,7 +522,7 @@ selection_flags! {
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
         fullscreen: true from selection::reads_resource(plan, "exactViewport", &["displayMode", "fullscreen"]),
         color_scheme: true from selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"]),
-        reduced_motion: true from selection::reads_resource(plan, "exactViewport", &["prefersReducedMotion"]),
+        reduced_motion: true from exact_core_plan::visibility::timed(plan) || selection::reads_resource(plan, "exactViewport", &["prefersReducedMotion"]),
         reduced_transparency: true from selection::reads_resource(plan, "exactViewport", &["prefersReducedTransparency"]),
         contrast: true from selection::reads_resource(plan, "exactViewport", &["prefersContrast"]),
         color_differentiation: true from selection::reads_resource(plan, "exactViewport", &["differentiateWithoutColor"]),
@@ -554,6 +562,10 @@ selection_flags! {
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
         symbol_value: true from selection::symbol_value(plan),
         symbol_modes: true from selection::symbol_modes(plan),
+        preferred_symbol: true from plan.bindings.iter().any(|b| {
+            b.is_style(StyleId::SymbolColorRenderingMode)
+                && selection::literal_string(plan, b.expr).is_none_or(|mode| mode == "preferred")
+        }),
         symbol_scale: true from selection::symbol_scale(plan),
         symbol_replace: true from selection::symbol_replace(plan),
         face_options: true from selection::face_options(plan),
@@ -791,6 +803,7 @@ selection_flags! {
         swipe_cues: false derived(base.swipes && presentation::trackpad_swipe_cues(plan)),
         history_swipe: true from handles(plan, &[Historyswipe]),
         mouse_press: true [input] => "macMouseValues" from plan.reads_mouse_record(),
+        opens_list: true [input, account_control] => "macListPrimary" derived(base.archive_plan.list_primary),
         double_clicks: true [shown] from handles(plan, &[Dblclick]),
         context_events: true => "macContextEvents" from plan.takes_event_record(Contextmenu, 0),
         text_menus: true derived(plan.nodes.iter().enumerate().any(|(i, node)| {
@@ -1173,6 +1186,7 @@ pub(crate) fn select_with_modules(
     // The sessions of a collection and of an account have no owner that a pane could report to.
     let panes = !matches!(session, Session::Origin | Session::Account);
     let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules, panes);
+    s.app_group = config.app_group.clone();
     if s.fades {
         let (named, view) = exact_apple_tool::build::timelines(plan);
         s.timelines = named || view;
@@ -1223,6 +1237,7 @@ pub(crate) fn select_with_modules(
     };
     s.window_content_insets |= sidebar_width;
     s.viewport = config.any_expression
+        || s.reduced_motion
         || s.system_scheme
         || s.archive_plan.mac_margins
         || s.window_corners

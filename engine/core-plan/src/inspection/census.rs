@@ -3,7 +3,7 @@ use super::*;
 use alloc::collections::BTreeSet;
 use exact_core::vm::KeyTable;
 use exact_plan::{Code, CodeSlice, StrId};
-use AdmissionHost::AppKit;
+use AdmissionHost::{AndroidCanvas, AppKit, Gtk};
 
 /// Returns how often the plan uses each body of code. `pooled` says that `code_at` reads from
 /// one block and does not copy.
@@ -142,6 +142,9 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
                     // An unreachable write needs no host command.
                     _ if copy && (!writer || controls()) => {}
                     _ if copy => record("command.copyText", count),
+                    ("setSelectionRange", 5) if matches!(host.presenter(), Gtk | AndroidCanvas) => {
+                        record("command.setSelectionRange.affinity", count)
+                    }
                     _ if controls() && name != support::ROOT_FONT_COMMAND => {}
                     (name, arity) if host.is_text_export(p, name, arity) => {
                         if host.counts_text_export(p, &mut export) {

@@ -212,6 +212,9 @@ component App
       tags = ["was", `${was}`]
     seen = was
     nav = push(nav, path("item", `${next}`))
+  action divide
+    if `Value ${count}` == "Value 1"
+      count = count / count
   action short
     let was = count
     count = was + 1
@@ -225,6 +228,8 @@ component App
         text `${count}:${seen}`
       button press=sameSlot
         text "Same"
+      button press=divide
+        text "Divide"
       button press=short
         text "Short"
       button press=branch
@@ -245,7 +250,12 @@ component App
         branch.contains("$stores.push(2,true)") && !branch.contains("var $s"),
         "queued writes must carry their inputs directly: {branch}"
     );
-    let short = crate::expr::lower(&plan, plan.actions[3].body, &scope).unwrap();
+    let divide = crate::expr::lower(&plan, plan.actions[3].body, &scope).unwrap();
+    assert!(
+        divide.contains("finite(") && !divide.contains("$stores"),
+        "{divide}"
+    );
+    let short = crate::expr::lower(&plan, plan.actions[4].body, &scope).unwrap();
     assert!(
         short.contains("for(const $store of $stores)$store();")
             && !short.contains("$stores.push(2,true)"),
@@ -268,6 +278,17 @@ if (s0 !== 1 || s1 !== 1 || nav !== '/items/1')
 const expected = [['nav', 'push', '/items/1'], ['w', 0, 1], ['w', 1, 1]];
 if (JSON.stringify(log) !== JSON.stringify(expected))
   throw Error('wrong straight-line order: ' + JSON.stringify(log));
+log.length = 0;
+const divide = finite => {{ {divide} }};
+divide(finite);
+if (JSON.stringify(log) !== JSON.stringify([['w', 0, 1]])) throw Error(JSON.stringify(log));
+log.length = 0;
+try {{
+  divide(() => {{ throw Error('stop'); }});
+  throw Error('missing refusal');
+}} catch (error) {{
+  if (error.message !== 'stop' || log.length) throw error;
+}}
 s0 = 0; s1 = 0; nav = null; log.length = 0;
 {same_slot}
 if (s0 !== 2 || nav !== '/items/1')

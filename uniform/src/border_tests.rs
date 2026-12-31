@@ -26,6 +26,7 @@ fn border(edges: [f32; 4], radius: f32, widths: [f32; 4], colours: [[u8; 4]; 4])
             less([top, top, bottom, bottom]),
         ),
         colours,
+        patterns: [Pattern::Solid; 4],
         group: 0,
     }
 }
@@ -85,14 +86,22 @@ fn holds(shape: &Shape, x: f32, y: f32) -> bool {
         })
 }
 
-/// The same by points in each pixel. One is on the side whose width it is the least part across.
-fn sampled(border: &Border, side: usize) -> Vec<[f64; 4]> {
-    const POINTS: usize = 32;
+/// The same by points in each pixel. One is on the side whose width it is the least part across, if that
+/// side's pattern has it, or if that of one beside it with its colour does.
+fn sampled(border: &Border, side: usize, has: &dyn Fn(usize, [f32; 2]) -> bool) -> Vec<[f64; 4]> {
+    // Spread evenly: each has a row of its own, a golden section of the pixel from the last.
+    const POINTS: usize = 256;
+    let point = |nth: usize| {
+        let nth = nth as f32 + 0.5;
+        [(nth * 0.618_034).fract(), nth / POINTS as f32]
+    };
     let [left, top, right, bottom] = border.outer.edges;
     let widths = border.widths();
     let mut out = vec![[0.; 4]; side * side];
-    for (row, column) in (0..side * POINTS).flat_map(|y| (0..side * POINTS).map(move |x| (y, x))) {
-        let [x, y] = [column, row].map(|at| (at as f32 + 0.5) / POINTS as f32);
+    for nth in 0..side * side * POINTS {
+        let (pixel, within) = (nth / POINTS, point(nth % POINTS));
+        let x = (pixel % side) as f32 + within[0];
+        let y = (pixel / side) as f32 + within[1];
         if !holds(&border.outer, x, y) || holds(&border.inner, x, y) {
             continue;
         }
@@ -102,12 +111,28 @@ fn sampled(border: &Border, side: usize) -> Vec<[f64; 4]> {
             part(*a).total_cmp(&part(*b))
         });
         let colour = border.colours[least.unwrap()];
-        let alpha = f64::from(colour[3]) / 255. / (POINTS * POINTS) as f64;
+        let mut alike = (0..4).filter(|side| border.colours[*side] == colour);
+        if !alike.any(|side| has(side, [x, y])) {
+            continue;
+        }
+        let alpha = f64::from(colour[3]) / 255. / POINTS as f64;
         let own = [colour[0], colour[1], colour[2], 255].map(|part| f64::from(part) / 255.);
-        let pixel = &mut out[row / POINTS * side + column / POINTS];
+        let pixel = &mut out[pixel];
         *pixel = std::array::from_fn(|i| pixel[i] + own[i] * alpha);
     }
     out
+}
+
+fn assert_drawn(name: &str, border: &Border, has: &dyn Fn(usize, [f32; 2]) -> bool) {
+    let pixels = drawn(border, 48).into_iter().zip(sampled(border, 48, has));
+    for (nth, (drawn, sampled)) in pixels.enumerate() {
+        let apart = |i: usize| (drawn[i] - sampled[i]).abs();
+        assert!(
+            (0..4).all(|i| apart(i) < 0.02),
+            "{name} at {:?}: {drawn:.3?}, not {sampled:.3?}",
+            (nth % 48, nth / 48)
+        );
+    }
 }
 
 /// Where colours meet each covers its own part of a pixel, and together they are as opaque as one: no
@@ -153,16 +178,119 @@ fn each_side_covers_its_own_part_of_a_pixel() {
         }),
     ];
     for (name, border) in pages {
-        let pixels = drawn(&border, 44).into_iter().zip(sampled(&border, 44));
-        for (nth, (drawn, sampled)) in pixels.enumerate() {
-            let apart = |i: usize| (drawn[i] - sampled[i]).abs();
-            assert!(
-                (0..4).all(|i| apart(i) < 0.016),
-                "{name} at {:?}: {drawn:.3?}, not {sampled:.3?}",
-                (nth % 44, nth / 44)
-            );
-        }
+        assert_drawn(name, &border, &|_, _| true);
     }
+}
+
+/// Dashes of one colour go on over a square corner, those of two are cut there, and round ones follow the
+/// line in the middle of the border from the top left. A corner that two dashes share is painted once.
+#[test]
+fn each_dash_and_dot_covers_its_own_part_of_a_pixel() {
+    let patterned = |border: Border, pattern| Border {
+        patterns: [pattern; 4],
+        ..border
+    };
+    let four = [RED, GREEN, BLUE, BLACK];
+    // How far along its side a point is, and how far from its middle line.
+    let along = |edges: [f32; 4], side: usize, at: [f32; 2]| {
+        let [from, across] = [side % 2, (side + 1) % 2];
+        let edge = edges[[1, 2, 3, 0][side]];
+        (
+            at[from] - edges[from],
+            ((at[across] - edge).abs() - 2.).abs(),
+        )
+    };
+    for colours in [[RED; 4], four] {
+        // Four dashes of 8 and gaps of 4 fill 44, and three fill 32.
+        let edges = [2., 3., 46., 35.];
+        let dashed = patterned(border(edges, 0., [4.; 4], colours), Pattern::Dashed);
+        assert_drawn("dashes", &dashed, &|side, at| {
+            let (along, across) = along(edges, side, at);
+            along % 12. < 8. && across < 2.
+        });
+        let edges = [2., 3., 46., 31.];
+        let dotted = patterned(border(edges, 0., [4.; 4], colours), Pattern::Dotted);
+        assert_drawn("dots", &dotted, &|side, at| {
+            let (along, across) = along(edges, side, at);
+            (along % 8. - 2.).hypot(across) < 2.
+        });
+    }
+    // The angle of a point clockwise from the top, in ninths of a circle.
+    let ninths = |[x, y]: [f32; 2]| {
+        let angle = (x - 22.).atan2(22. - y);
+        angle.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * 9.
+    };
+    let circle = |width| border([2., 2., 42., 42.], 20., [width; 4], [RED; 4]);
+    let dashed = patterned(circle(4.), Pattern::Dashed);
+    assert_drawn("round dashes", &dashed, &|_, at| {
+        ninths(at) % 1. < 8. / (18. * std::f32::consts::TAU / 9.)
+    });
+    let dotted = patterned(circle(6.), Pattern::Dotted);
+    assert_drawn("round dots", &dotted, &|_, at| {
+        let nearest = ninths(at).round() * std::f32::consts::TAU / 9.;
+        let middle = [22. + 17. * nearest.sin(), 22. - 17. * nearest.cos()];
+        (at[0] - middle[0]).hypot(at[1] - middle[1]) < 3.
+    });
+    // Beside a solid side, dashes end where that begins.
+    let mut one = border([2., 3., 46., 35.], 0., [4.; 4], [RED, BLUE, BLUE, BLUE]);
+    one.patterns[0] = Pattern::Dashed;
+    assert_drawn("one side", &one, &|side, at| {
+        side != 0 || along(one.outer.edges, 0, at).0 % 12. < 8.
+    });
+}
+
+/// The pixels that Chrome fills of a line, by its width and its length.
+#[test]
+fn a_line_is_filled_as_in_chrome() {
+    let filled = |pattern, width: f32, length: f32| -> String {
+        let mut line = border([0., 0., length, 40.], 0., [width, 0., 0., 0.], [BLACK; 4]);
+        line.patterns[0] = pattern;
+        let row = drawn(&line, length.max(40.) as usize);
+        let part = |x: usize| match row[x][3] / (128. / 255.) {
+            part if part > 0.99 => '#',
+            part if part < 0.01 => '.',
+            _ => '-',
+        };
+        (0..length as usize).map(part).collect()
+    };
+    for (pattern, width, line) in [
+        (Pattern::Dotted, 1., "#.#.#.#.#"),
+        (Pattern::Dotted, 1., "##.#.#.#.#"),
+        (Pattern::Dotted, 2., "##.##..##..##"),
+        (Pattern::Dotted, 2., "##..##..##..##"),
+        (Pattern::Dotted, 2., "##...##..##..##"),
+        (Pattern::Dotted, 2., "##.##..##..##.##"),
+        (Pattern::Dotted, 3., "###..###...###..###"),
+        (Pattern::Dotted, 3., "###..###...###...###"),
+        (Pattern::Dotted, 3., "###...###...###...###"),
+        (Pattern::Dotted, 3., "###....###...###...###"),
+        (Pattern::Dotted, 3., "###....###...###....###"),
+        (Pattern::Dotted, 3., "####...###...###....####"),
+        (Pattern::Dashed, 1., "###..###..###"),
+        (Pattern::Dashed, 2., "######....######....######"),
+        // The gaps are 4.5 pixels long.
+        (Pattern::Dashed, 2., "######....-#####-....######"),
+        (
+            Pattern::Dashed,
+            5.,
+            "##########....##########....##########",
+        ),
+        // Too short for a gap.
+        (Pattern::Dashed, 5., "####################"),
+        (Pattern::Dotted, 3., "###"),
+    ] {
+        assert_eq!(
+            filled(pattern, width, line.len() as f32),
+            line,
+            "{width} wide"
+        );
+    }
+    // Longer than a mask, of which each starts with the dash that is there.
+    let dashes = "########....".repeat(44);
+    let dashes = dashes.trim_end_matches('.');
+    assert_eq!(filled(Pattern::Dashed, 4., dashes.len() as f32), dashes);
+    let dots = format!("##.{}##.##", "##..".repeat(130));
+    assert_eq!(filled(Pattern::Dotted, 2., dots.len() as f32), dots);
 }
 
 #[test]

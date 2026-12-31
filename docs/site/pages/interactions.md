@@ -710,7 +710,7 @@ component Card:
       text `Deck: ${deck}`
 ```
 
-Submenus work on the web, iOS, macOS and Linux. On iOS the item takes one text label after an optional `symbol:` image and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
+Submenus work on the web, iOS, macOS, Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button). In a Windows menu, omit the image and use a text label for **Move to deck**. On iOS the item takes one text label after an optional `symbol:` image and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
 
 In a native menu on iOS or macOS, you can also put independent action buttons directly in a `row role="group" aria-label="Text size"`. The row becomes a submenu named **Text size**. On macOS this works in context menus, at the top level of a status item menu, in menus opened from the menu bar and in a page button’s native pull-down.
 
@@ -739,6 +739,23 @@ component App:
 This works in the menus of the web, iOS, macOS, Android and Linux. If the app decides whether to ask, call `showModal("confirm-delete")` in the item's `press` action instead, and close the menu with `popovertarget` and `popovertargetaction="hide"`.
 
 ### Keep an iOS menu open for several choices
+
+On iOS and iPadOS, a menu opened by tapping a page button can stay open for repeated actions. Give a top-level button `role="menuitem"` and `press`, and omit `popovertarget` and `popovertargetaction`. Leave off `aria-checked`. Here Increase disables after two taps and Reset closes the menu.
+
+```contract
+component App:
+  state zoom = 0
+  action increase:
+    zoom = zoom + 1
+  action reset:
+    zoom = 0
+  view:
+    main:
+      button "Zoom" popovertarget="zoom"
+      column id="zoom" popover="auto" role="menu":
+        button "Increase" role="menuitem" press=increase disabled=(zoom == 2)
+        button "Reset" press=reset popovertarget="zoom" popovertargetaction="hide"
+```
 
 On iOS, a menu of filters can stay open while a person turns several on or off. Give the item `role="menuitemcheckbox"` or `role="menuitemradio"`, `aria-checked` and `press`, and leave out both `popovertarget` and `popovertargetaction`:
 
@@ -951,7 +968,7 @@ component App:
         button "Archive" press=archive popovertarget="details" popovertargetaction="hide" testId="archive"
 ```
 
-This app passes `exact check` on the web, iOS, macOS and Android. Linux refuses every popover that is not a `role="menu"`.
+This app passes `exact check` on the web, iOS, macOS, Android and [Windows](platforms/windows.md#open-a-menu-from-a-button). Linux refuses every popover that is not a `role="menu"`.
 
 The rows share one panel, which sits outside the loop. The button's `press` action runs as the panel opens, so it can choose what the panel shows. iOS needs this shape: it refuses a panel inside a `for` or an `if`, one with a computed `id`, and `popover="hint"`.
 
@@ -1027,9 +1044,9 @@ component App:
 - `togglePopover` does not take the offsets.
 - The web, Android, Linux and Windows refuse the offsets. On the web, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
 
-**Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
+**Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android and Windows. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
 
-**Anchor a calendar to the whole field.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it. This works on the web, iOS, macOS and Android, and for menus on Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button).
+**Anchor a calendar to the whole field.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it. This works on the web, iOS, macOS, Android and [Windows](platforms/windows.md#open-a-menu-from-a-button), and for menus on Linux.
 
 ```contract
 component App:
@@ -1043,7 +1060,7 @@ component App:
         text "Calendar"
 ```
 
-Use one literal name starting with `--` on each side. The compiler checks that the name exists. Inside a `for`, wrap each field and its popover in one row or column. The popover looks there first, then outside that iteration. If the named box is off screen when the calendar opens, the button takes its place. On iOS, macOS, Linux and Android, an open popover also moves to the button when the box leaves the page. If the button does not show either, an Apple or Android panel moves to the middle of the window. An iOS menu always opens from its button, because UIKit chooses its place. On macOS, a page button’s [native pull-down](#open-a-submenu) also ignores `position-anchor`. It opens below the button, or above it if there is too little room below. Development builds for the web log a missing anchor.
+Use one literal name starting with `--` on each side. The compiler checks that the name exists. Inside a `for`, wrap each field and its popover in one row or column. The popover looks there first, then outside that iteration. A Windows panel follows the named box and closes when the box leaves view. On other hosts and for a Windows menu, the button takes the place of a box that is off screen when the calendar opens. On iOS, macOS, Linux and Android, an open popover also moves to the button when the box leaves the page. If the button does not show either, an Apple or Android panel moves to the middle of the window. An iOS menu always opens from its button, because UIKit chooses its place. On macOS, a page button’s [native pull-down](#open-a-submenu) also ignores `position-anchor`. It opens below the button, or above it if there is too little room below. Development builds for the web log a missing anchor.
 
 On iOS, add `navigationDetent="auto"` to a named popover to let it open as a standard sheet in a compact window. For example, write `column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":` for a definition. When the window widens, the same definition returns to its anchor. To choose the sheet heights, use `navigationDetent="medium large"`. For a palette that should stay a popover at every width, omit `navigationDetent` and anchor it to the whole element.
 
@@ -1519,7 +1536,7 @@ component Album:
 
 On macOS, a scrollbar that always shows takes its width from the squares. A height that can only be a number may be computed. Put a longer calculation in a `derive`, and write a number from a record as `photo.height + 0`. On iOS, macOS and Android, an element inside a `row` can take a percentage as its height only if that `row` has a height.
 
-On the web, iOS and macOS, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. This list keeps the row that a person is editing. The web keeps the row that has focus even without the attribute.
+On the web, iOS, macOS, Linux and Windows, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. The row keeps its state, and a focused field keeps its text and focus. This example uses the field’s focus to choose the row on the web, iOS, macOS and Linux. The web keeps the row that has focus even without the attribute.
 
 ```contract
 component App:
@@ -1536,13 +1553,28 @@ component App:
           input focus=begin(id) blur=done aria-label=`Field ${id + 1}` placeholder="Note"
 ```
 
-- Repeated keys, missing rows and `none` add no rows. On iOS and macOS, a request for more than 64 distinct keys fails.
+- Repeated keys, missing rows and `none` add no rows. On iOS, macOS, Linux and Windows, a request for more than 64 distinct keys fails.
 - Put the `input` inside a `row`, as here. On the web, a list with a bare `input` as each row mounts every row.
 - On iOS, the field keeps its marked text and selection while the row is offscreen. If the app inserts a row above it, both are still there when you scroll back. The macOS test verifies the same behavior in an offscreen window.
 - On macOS, set `retainFocus=true` on a button or its container to keep the marked text and caret when someone clicks it. For example, `button "Show Hint" retainFocus=true press=toggleHint` can show a reference during conversion. A click without this setting or a keyboard shortcut confirms the marked text first.
 - On iOS and macOS, deleting the edited row ends the edit without transferring focus or text to another field. Clear `editing` in the action that deletes the row, since the removed input receives no `blur`.
 - On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build a [standalone app](platforms/ios.md#build-a-standalone-simulator-app). iOS refuses the attribute in an app with a Canvas drawer, `surfaces` or `worlds`.
-- `exact check` refuses the attribute for Android, Linux and Windows. For a short list there, put the keyed `for` in a `scroll`, which keeps every row mounted.
+- On Linux, the caret stays in place when the row scrolls out of view. Typing into the field scrolls it back into view.
+- Windows refuses `focus` and `blur` on an element. Name the row from `input` there, which keeps it from the first edit on:
+
+  ```contract
+  component App:
+    state editing = -1
+    action write(id: number, value: string):
+      editing = id
+    view:
+      list virtualized=true keep-mounted=[editing] height=320:
+        for id in range(100) key=id:
+          row height=40:
+            input input=write(id) aria-label=`Field ${id + 1}` placeholder="Note"
+  ```
+
+- `exact check` refuses the attribute for Android. For a short list there, put the keyed `for` in a `scroll`, which keeps every row mounted.
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
@@ -1566,7 +1598,7 @@ Press **Wider** partway along the strip. The first visible card stays in place a
 
 `scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the edge where the strip starts. `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
-On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. For a list that snaps, give every item the same width: a number, `100%`, or a computed number that `estimated-item-width` repeats. Put `scroll-snap-align` on the item itself, and use `gap` instead of a margin. An item with horizontal padding or a border also needs `box-sizing="border-box"`, which counts them in its width.
+On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. Put `scroll-snap-align` on the item itself. A page that is `100%` wide takes no margin, and with horizontal padding or a border it also needs `box-sizing="border-box"`, which counts them in its width. Use `gap` for the space between pages.
 
 ```contract
 component Pages:
@@ -1577,7 +1609,41 @@ component Pages:
           text `Page ${i + 1}`
 ```
 
-The page still holds every item of any other list that snaps, and of one whose items have another percentage as their width, an `order` or an automatic margin. There the browser lays out only the items near the visible area, and with a wrong estimate they can shift when someone scrolls back over them.
+A vertical list on the web snaps in the same way. In this feed, each post is as tall as the list:
+
+```contract
+component Feed:
+  view:
+    list id="feed" virtualized=true height=640 scroll-snap-type="y mandatory":
+      for i in range(1000) key=i:
+        view height="100%" scroll-snap-align="start" scroll-snap-stop="always":
+          text `Post ${i + 1}`
+```
+
+The items of a list that snaps can differ in size. Set `estimated-item-width`, or `estimated-item-height` for a vertical list, to about their average:
+
+```contract
+component Posters:
+  view:
+    list id="posters" virtualized=true height=120 display="flex" gap=12 estimated-item-width=150 scroll-snap-type="x mandatory":
+      for i in range(1000) key=i:
+        view width=(90 + i * 37 % 5 * 30) height="100%" flex-shrink=0 scroll-snap-align="start":
+          text `Card ${i + 1}`
+```
+
+With `mandatory`, a fling ends with an item in its snap position, unless an item longer than the list fills it. With `proximity`, it can also end between two items. The browser chooses the item before the page has measured the items on the way, so an estimate far from the average can make a fling end several items away from where it would with the real sizes. When all items have the same size, repeat that number as the estimate and the list measures nothing.
+
+The page still holds every item of a list that snaps in these cases:
+
+- The item's `scroll-snap-align`, `scroll-snap-stop` or `scroll-margin` depends on state, or its margin or `scroll-margin` is not in pixels.
+- An element inside the item has its own `scroll-snap-align`.
+- The items are `section`s.
+- The list is vertical and its items have a margin both above and below. The page overlaps the two margins between items, which a list with only some of its items can't do. Use a margin on one side.
+- The list is vertical, its items are `view`s in a block layout, and an element inside one has a margin above or below. That margin can move the whole item. Make the item a `column`, or give it padding above and below.
+- The list is a strip of items that differ in width, and the app is built with `--embed` or `--fragment`. The page around it can run from right to left.
+- The item is `100%` as long as the list and has a margin, a minimum or a maximum along the list, or padding or a border without `box-sizing="border-box"`.
+
+It also holds every item of a list whose items have another percentage as their size, an `order` or an automatic margin. There the browser lays out only the items near the visible area, and with a wrong estimate they can shift when someone scrolls back over them.
 
 On iOS, build a [standalone app](platforms/ios.md#build-a-standalone-simulator-app) without a Canvas drawer, `worlds` or an origin. The resident and dynamic hosts used by `exact dev ios` refuse a virtualized strip.
 
@@ -1625,6 +1691,27 @@ On macOS the list selects as a system table does. A click on a row gives the lis
 | Home, End, Page Up, Page Down | Scrolls and selects nothing |
 
 Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys, the four keys that scroll and the two Delete keys before the list answers them. If your action handles such a key itself, call `preventDefault()` in it. Command-A is a command of the Edit menu and does not reach `keydown`.
+
+To open documents together, put `press` on the list and give the action a `ListActionEvent`. Use string keys. On iOS, the list action takes precedence over a row link’s `href`. On Mac, a click starts selection even when `selected` is `none`. Clicking a selected document keeps the group selected. Double-click a selected document or press Return to open the group once, including documents scrolled out of view. The action receives the enabled keys in list order.
+
+```contract
+component Documents:
+  state selected: string[]? = none
+  state opened = ""
+  action open(e: ListActionEvent):
+    opened = e.keys.join(", ")
+  action done:
+    selected = none
+  view:
+    column:
+      text opened
+      button "Done" press=done
+      list virtualized=true bind=selected press=open height=200:
+        for doc in ["Draft", "Notes", "Report"] key=doc:
+          button doc height=48
+```
+
+On iPhone and iPad, a tap opens one document while `selected` is `none`. Shift or Command on iPad starts selection instead. While the list shows selection circles, taps change the selection. Choose Done to resume opening documents. With a single key (`string?`), a tap selects the document and opens it.
 
 The list has no use for Space, so your `keydown` action can open [a Quick Look preview of the selected row](platforms/macos.md#preview-a-document) with it.
 
@@ -1780,7 +1867,7 @@ component Move:
       button "Move" disabled=(destination == none)
 ```
 
-In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, Tab passes the list by on macOS, and the arrow keys and Command-A leave its rows alone. The web, Android, Linux and Windows refuse `bind` on a list.
+In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, the arrow keys and Command-A leave the rows alone on macOS. Tab skips the list unless it has a primary action. The web, Android, Linux and Windows refuse `bind` on a list.
 
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 
@@ -1808,8 +1895,8 @@ component Groceries:
 - iOS, macOS and Android draw swipe to delete, and their screen readers offer Delete as an action of the row. The web, Linux and Windows refuse it.
 - A web list can use a `link`, `image` or `button` as the whole row. Each starts a new line by default. Give images a width and height to reserve their space while they load. If every image fails and the rows collapse, they stay mounted. You can retry with new image addresses and keep the same row keys.
 - The web measures the list, so its `height` or `max-height` can be computed, as in `height=max(180, screen.height - 200)`, or a percentage of a parent that has a height. If the parent has no height, a percentage sets no limit and every row stays mounted.
-- The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
-- To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list.
+- The web keeps every row mounted if the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
+- To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list. Only `height="100%"` works, in a list with `scroll-snap-type`.
 
 ### Run a strip from right to left
 

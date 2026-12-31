@@ -25,9 +25,20 @@ pub(super) fn defer_writes(
     ordered: bool,
     transactional: bool,
 ) -> bool {
+    // The sole write can check its input in place when only the end
+    // of the branch or action follows it.
+    let Some(first) = ops.iter().position(|i| i.op == Opcode::StoreSlot) else {
+        return false;
+    };
+    if ops[first + 1..]
+        .iter()
+        .all(|i| matches!(i.op, Opcode::Jump | Opcode::DropLocal | Opcode::Return))
+    {
+        return false;
+    }
     let mut reads = false;
     let mut checked = false;
-    for i in ops.iter().rev() {
+    for i in ops[first..].iter().rev() {
         match i.op {
             Opcode::LoadSlot | Opcode::LoadDerive | Opcode::LoadLocal => reads = true,
             Opcode::StoreSlot => {
@@ -39,13 +50,15 @@ pub(super) fn defer_writes(
                 {
                     return true;
                 }
-                let site = finite_writes::Site::Store(code, i.pc);
-                checked |= finite_writes::store_checked(plan, slot.ty, site);
+                if ordered && !checked {
+                    let site = finite_writes::Site::Store(code, i.pc);
+                    checked = finite_writes::store_checked(plan, slot.ty, site);
+                }
             }
             _ => {}
         }
     }
-    ordered && checked && ops.iter().any(|i| super::printer::can_refuse(plan, i))
+    checked && ops.iter().any(|i| super::printer::can_refuse(plan, i))
 }
 
 pub(crate) fn capture_thunk(plan: &Plan, derive: &exact_plan::DerivesRow) -> bool {
@@ -399,14 +412,38 @@ impl Scope {
             .iter()
             .any(|frame| frame.3 == Some(region.0))
     }
-    // A direct field read has the same dependency through a declaration as
-    // it does inline. Other declarations can reach more rows through callees.
-    pub(crate) fn record_inherited_rows(&self, plan: &Plan, body: Code) {
-        if let Some([load, field]) = crate::plan::pair(plan, body) {
-            if load.op == Opcode::LoadItem && field.op == Opcode::Field {
-                self.record_outer_item_read(plan, load.args[0], Some(field.args[0]));
-                return;
+    // A computed label can combine fields named in several enclosing arms.
+    // Charge all callees to the same budget, including shared subexpressions.
+    fn inherited_fields(&self, plan: &Plan, body: Code, remaining: &mut usize) -> Option<()> {
+        use Opcode::{
+            Add, Bool, Concat, Div, Field, LoadDerive, LoadItem, Mul, Neg, Number, Rem, Return,
+            Str, Sub,
+        };
+        let mut ops = exact_plan::bytecode::instructions(plan.code(body)).map(Result::unwrap);
+        while let Some(op) = ops.next() {
+            *remaining = remaining.checked_sub(1)?;
+            match op.op {
+                LoadItem => {
+                    let field = ops.next().filter(|i| i.op == Field)?;
+                    *remaining = remaining.checked_sub(1)?;
+                    self.record_outer_item_read(plan, op.args[0], Some(field.args[0]));
+                }
+                LoadDerive => {
+                    let d = &plan.derives[op.args[0] as usize];
+                    self.owner(plan, d.owner)
+                        .ok()?
+                        .inherited_fields(plan, d.body, remaining)?;
+                }
+                Number | Str | Bool | Add | Sub | Mul | Div | Rem | Neg | Concat | Return => {}
+                _ => return None,
             }
+        }
+        Some(())
+    }
+
+    pub(crate) fn record_inherited_rows(&self, plan: &Plan, body: Code) {
+        if self.inherited_fields(plan, body, &mut 64).is_some() {
+            return;
         }
         let (outer, inner) = self.frames.split_at(self.visible_frames().len());
         let rows = |frame: &super::Frame| {

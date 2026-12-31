@@ -1017,6 +1017,7 @@ impl View {
                 scale: look.scale,
                 by: look.by,
                 looks: &[],
+                role: &|_| None,
             },
         );
         refused.into_iter().for_each(|why| self.say(why));

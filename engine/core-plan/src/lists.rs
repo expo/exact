@@ -365,6 +365,12 @@ fn on_desktop(host: AdmissionHost, links: &crate::Links) -> bool {
             || host == AdmissionHost::Portable && links.windows_display())
 }
 
+/// Whether a list can keep the rows that it names mounted outside its window.
+fn has_pins(host: AdmissionHost, links: &crate::Links) -> bool {
+    cfg!(exact_list_pins)
+        && (matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || on_desktop(host, links))
+}
+
 /// Whether this build can window a horizontal list.
 pub const ACROSS: bool = exact_list_index::GAPS;
 
@@ -984,18 +990,19 @@ fn handles_edge(p: &Plan, list: &exact_plan::NodesRow) -> bool {
 }
 
 pub(super) fn inspect<const SELECT: u32>(
-    p: &Plan,
+    mounts: &crate::Mounts<'_, SELECT>,
     id: NodesId,
     links: crate::Links,
     host: AdmissionHost,
     fixed_children: &impl Fn(usize, usize) -> bool,
     count: &mut impl FnMut(String, AdmissionSite),
 ) {
+    let p = mounts.plan;
     let n = p.node(id);
     let list = n.node_type == NodeType::List as u8;
     let virtualized = list && enabled(p, id);
     if virtualized
-        && (!cfg!(exact_list_pins) || !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
+        && !has_pins(host, &links)
         && bindings(p, id).any(|b| b.is_prop(PropId::KeepMounted))
     {
         count("list.keep-mounted".into(), AdmissionSite::Node(id));
@@ -1047,11 +1054,11 @@ pub(super) fn inspect<const SELECT: u32>(
     let img = crate::IMAGE_NODES || (SELECT & links.property_mask & crate::IMAGES != 0);
     let (s, fc) = (links.styles, fixed_children);
     let prove = if const { SELECT & crate::COMPONENTS != 0 } {
-        box_shape::<true>(p, id, virtualized, count);
+        box_shape::<true, SELECT>(mounts, id, virtualized, count);
         row_geometry::<true>(p, id, virtualized, img, s, fc, count);
         crate::code::boolean_choice::<true>
     } else {
-        box_shape::<false>(p, id, virtualized, count);
+        box_shape::<false, SELECT>(mounts, id, virtualized, count);
         row_geometry::<false>(p, id, virtualized, img, s, fc, count);
         crate::code::boolean_choice::<false>
     };

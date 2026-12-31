@@ -367,6 +367,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || text(columns, PropId::Dataset) != prev.dataset
                 || menu_action(columns).as_ref().map(|(t, h)| (t, *h))
                     != prev.popover.as_deref().map(|p| (&p.target, p.hide))
+                || prev
+                    .popover
+                    .as_ref()
+                    .and_then(|p| p.panel.as_ref())
+                    .is_some_and(|p| {
+                        p.default_surface != carried_bool(columns, PropId::DefaultSurface)
+                    })
                 || string(row, StringProperty::Id) != prev.id
             {
                 return true;
@@ -711,7 +718,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     fn keep_key(&self, route: &mut Vec<KeyListener>) {
         if route.len() > 1 {
             #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
-            let passes = exact_core_plan::bubbling_keys(&self.plan);
+            let passes = self.view.sites.bubbling_keys();
             #[cfg(not(any(not(exact_core_product), exact_host_appkit, exact_key_routes)))]
             let passes = alloc::collections::BTreeSet::<exact_plan::ActionsId>::new();
             let last = route
@@ -1257,27 +1264,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if site.declaration != exact_core_plan::lists::VIEW {
                     let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
                     if carried {
-                        if let Some((target, hide)) = menu_action(columns) {
-                            meta.popover = Some(Box::new(terminal_menus::Popover {
-                                site: site.declaration,
-                                target,
-                                hide,
-                                anchor: None,
-                                area: declaration
-                                    .bindings
-                                    .iter()
-                                    .find_map(|id| {
-                                        let b = self.plan.binding(id);
-                                        if !b.is_style(exact_schema::StyleId::PositionArea) {
-                                            return None;
-                                        }
-                                        exact_schema::PositionArea::from_name(
-                                            b.direct_text(&self.plan)?.trim(),
-                                        )
-                                    })
-                                    .unwrap_or_default(),
-                            }));
-                        }
+                        meta.popover = popover(
+                            &self.plan,
+                            site.declaration,
+                            row,
+                            columns,
+                            self.windows_forms(),
+                        );
                         meta.has_gesture = meta.dataset.is_some()
                             && exact_core_plan::presentation::has_gesture(&self.plan, &declaration);
                     }

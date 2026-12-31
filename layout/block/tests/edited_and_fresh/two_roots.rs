@@ -149,3 +149,68 @@ fn a_turn_that_resizes_both_roots_comes_after_the_resize_before_it() {
         assert_eq!(edited, turn(&mut new, &all, &changes[..=n]), "turn {n}");
     }
 }
+
+/// Every three turns of these: one window or both take another width in place, or a text in one of
+/// them changes, alone or as the window is resized.
+#[test]
+fn two_windows_resized_in_place_keep_their_waiting_records_apart() {
+    let window = |width: i32, words| {
+        let half = BoxStyle {
+            size: [LengthValue::Percent(0.5), LengthValue::Auto],
+            ..style(Display::Flex)
+        };
+        let held = BoxStyle {
+            flex_grow: 1.,
+            ..sized(px(60.), px(50.))
+        };
+        let inner = node(held, vec![text(style(Display::Block), words)]);
+        let words = text(style(Display::Block), 9);
+        node(
+            sized(px(width as f32), px(300.)),
+            vec![node(half, vec![inner]), words],
+        )
+    };
+    let job_at = |widths: [i32; 2], words: [i32; 2]| {
+        job_of(&[window(widths[0], words[0]), window(widths[1], words[1])])
+    };
+    // Which windows are resized, and in which a text changes.
+    let steps = [
+        ([true, false], [false; 2]),
+        ([false, true], [false; 2]),
+        ([true; 2], [false; 2]),
+        ([false; 2], [true, false]),
+        ([false; 2], [false, true]),
+        ([true, false], [true, false]),
+        ([true, false], [false, true]),
+    ];
+    for order in 0..steps.len().pow(3) {
+        let (mut widths, mut words) = ([300; 2], [6; 2]);
+        let (mut job, all) = job_at(widths, words);
+        turn(&mut job, &all, &[(change(|_, _| {}), widths)]);
+        for n in 0..3 {
+            let (resized, edited) = steps[order / steps.len().pow(n) % steps.len()];
+            for i in 0..2 {
+                if resized[i] {
+                    widths[i] = 500 - widths[i];
+                }
+                if edited[i] {
+                    words[i] = 7 - words[i];
+                }
+            }
+            let changes = change(move |job, all| {
+                for i in 0..2 {
+                    if resized[i] {
+                        assert!(job.txn_resize_root(all[5 * i], [widths[i] as f32, 300.]));
+                    }
+                    if edited[i] {
+                        job.txn_set_leaf(all[5 * i + 3], Some(Rc::new(Words(words[i]))));
+                    }
+                }
+            });
+            let kept = turn(&mut job, &all, &[(changes, widths)]);
+            let (mut new, all) = job_at(widths, words);
+            let fresh = turn(&mut new, &all, &[(change(|_, _| {}), widths)]);
+            assert_eq!(kept, fresh, "{order}, turn {n}");
+        }
+    }
+}
