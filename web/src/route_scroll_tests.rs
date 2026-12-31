@@ -263,9 +263,11 @@ component App
         "scroll document=true must emit data-exact-scroll-document"
     );
     assert!(
-        html.contains("scrollOffsets(node,row.attrs,true);"),
+        html.contains("if(row.offsets)scrollOffsets(node,row.attrs,true);"),
         "SSR adoption must pass adopting=true to scrollOffsets"
     );
+    assert!(html.contains("if(row.offsets)scrollOffsets(node,row.attrs);"));
+    assert!(html.contains(",offsets:1"));
     assert!(
         html.contains("port=page?document.scrollingElement:node"),
         "scrollOffsets must move the window for the page"

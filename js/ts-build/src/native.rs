@@ -21,9 +21,14 @@ impl Publication {
     }
 }
 
-/// A session actor and the other sources of its app share one native artifact.
-pub fn actor_product(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<Product, BuildError> {
-    product(req, env, Publication::Actor, None, None, None)
+/// A session actor and the other sources of its app share one native artifact. With `reserved`, its
+/// host has a secret store.
+pub fn actor_product(
+    req: &BuildRequest<'_>,
+    env: &PublicEnv,
+    reserved: Option<&exact_js_admit::secrets::Reservations>,
+) -> Result<Product, BuildError> {
+    product(req, env, Publication::Actor, None, reserved, None)
 }
 
 /// Omit ESM when admission relies on the native carrier, with optional secret store and `app.rs`

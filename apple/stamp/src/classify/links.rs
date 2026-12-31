@@ -232,6 +232,14 @@ pub fn tier2_atom_faces(plan: &Plan) -> Option<(&'static str, &'static str)> {
     ))
 }
 
+/// Shared hosts omit the document command stream even when the editor supports ⌘F.
+pub fn unlinked_editor_find(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    (exact_core_plan::opens_find(plan) && !exact_core_link::reader::selected(plan)).then_some((
+        "command.openFind",
+        "For `openFind`, build a standalone UIKit app from source without a collection, Canvas or world, or use ⌘F in the focused editor.",
+    ))
+}
+
 /// A shared host has no bundle for the documents of an app (LLP 1253.002 D1).
 pub fn unlinked_reader(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_link::reader::selected(plan).then_some((

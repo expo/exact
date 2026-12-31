@@ -801,7 +801,7 @@ pub(in crate::desktop) fn beside_a_collection(
                 font,
                 channels,
                 false,
-                #[cfg(any(feature = "script", feature = "providers"))]
+                #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
                 None,
             )
         })

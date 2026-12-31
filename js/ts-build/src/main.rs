@@ -91,18 +91,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode,
     };
     let env = PublicEnv::for_app(request.settings, request.contract_reads);
+    let reserved = request.reserved.as_ref().map(|r| Reservations {
+        auth: r.auth.clone(),
+        headers: r.headers.iter().cloned().collect(),
+    });
     let result = if request.source_map {
         native_product_with_map(&req, &env, request.actor)
             .map(|(product, map)| (product, Some(map)))
     } else if request.actor && request.actor_native {
-        actor_product(&req, &env).map(|product| (product, None))
+        actor_product(&req, &env, reserved.as_ref()).map(|product| (product, None))
     } else if request.actor {
         native_product(&req, &env, true).map(|product| (product, None))
     } else if request.stateless_native {
-        let reserved = request.reserved.as_ref().map(|r| Reservations {
-            auth: r.auth.clone(),
-            headers: r.headers.iter().cloned().collect(),
-        });
         let direct = match &request.direct_hex {
             Some(hex) => {
                 let bytes = decode_hex(hex)?;

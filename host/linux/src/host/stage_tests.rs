@@ -526,6 +526,30 @@ fn covered_ancestors_hide_fixed_and_dialog_controls() {
 }
 
 #[test]
+fn what_the_page_does_not_show_is_apart_from_it() {
+    let source = r#"component App:
+  action show:
+    showModal("card")
+  view:
+    column:
+      button "Notes" testId="placed" -exact-menu="status" popovertarget="tools"
+      column id="tools" testId="tools" popover="auto" role="menu":
+        button "Mute" press=show
+      button "More" testId="more" popovertarget="list"
+      column id="list" testId="list" popover="auto" role="menu":
+        button "Open" press=show
+      dialog id="card" testId="card" width=220:
+        text "Confirm"
+"#;
+    let host = actions_host(contract::compile(source).unwrap());
+    let apart = host.apart();
+    let is_apart = |name| apart.contains(&host.find(name).unwrap());
+    assert!(["tools", "list", "card"].into_iter().all(is_apart));
+    assert!(!is_apart("more"));
+    assert_eq!(is_apart("placed"), cfg!(feature = "status-item"));
+}
+
+#[test]
 fn a_native_key_cancels_only_its_own_default() {
     let source = include_str!("../../tests/desktop/keys.contract");
     let plan = contract::compile(source).unwrap();

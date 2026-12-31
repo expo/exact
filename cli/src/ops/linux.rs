@@ -1,5 +1,8 @@
 //! Linux builds stamp a host or link the app's providers (LLP 1231.000).
+mod actor;
+mod app_code;
 mod drawing;
+mod images;
 mod live;
 mod providers;
 mod surface;
@@ -14,6 +17,9 @@ use exact_linux_api as api;
 use exact_module_schema::local::rust::desktop::PREFIX as MODULE;
 use exact_op::{Outcome, Request};
 use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Target, TARGET};
+use images::compact_pngs;
+#[cfg(test)]
+use images::refilter_png;
 use serde_json::json;
 use std::{
     collections::BTreeSet,
@@ -148,7 +154,8 @@ fn collection(
         ).into());
     }
     let root = map.compiled_app_root();
-    stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan(), true)?;
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan())?;
+    let used_code = app_code.as_ref().filter(|c| c.used);
     let manifest = contract::Manifest::read(root)?;
     let streams = match plan.account_partition() {
         Some(_) => manifest.stream_rows(plan.plan(), dev)?,
@@ -172,10 +179,13 @@ fn collection(
     let packages =
         api::providers::clipboard(plan.plan()) || api::providers::login_item(plan.plan());
     if reminders || packages && !account {
-        let app = providers::window(map, plan.plan(), dev, release, Some(bytes), None)?;
+        let app = providers::window(map, plan.plan(), dev, release, Some(bytes), used_code)?;
         return Ok((app, plan.plan().clone()));
     }
-    let script = root.join("app.ts").exists();
+    let script = match used_code {
+        Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
+        None => root.join("app.ts").exists(),
+    };
     if script
         && (root.join("app.ibc").exists()
             || exact_static_web::rust_snapshot::package(root)
@@ -187,6 +197,14 @@ fn collection(
         );
     }
     if !account {
+        if let Some(code) = used_code {
+            if script && !contract::kept_secret_names(root).is_empty() {
+                return Err("Use app.ts without secrets in a Linux device collection.".into());
+            }
+            let (meta, module) =
+                app_code::collection_inputs(root, map, plan.plan(), code, script, release)?;
+            return api::origin::describe_app_code(root, bytes, dev, meta, module);
+        }
         if !script {
             return api::origin::describe(root, bytes, dev);
         }
@@ -224,11 +242,18 @@ fn collection(
             .transpose()
             .map_err(|error| format!("app.json auth.tokenRequest: {error}"))?,
     };
-    let module = script
-        .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
-        .transpose()?;
     let linked = packages
         .then(|| providers::input(root, plan.plan()))
+        .transpose()?;
+    if let Some(code) = used_code {
+        let (meta, module) =
+            app_code::collection_inputs(root, map, plan.plan(), code, script, release)?;
+        return api::account::prepare_with_app_code(
+            root, bytes, config, dev, module, linked, &streams, meta,
+        );
+    }
+    let module = script
+        .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
     api::account::prepare(root, bytes, config, dev, module, linked, &streams)
 }
@@ -266,7 +291,6 @@ pub(super) fn check(
         map.compiled_app_root(),
         exact_library_build::Host::Linux,
         plan,
-        false,
     )?;
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         let (app, _) = setting.prepare(map, plan, None)?;
@@ -361,8 +385,20 @@ fn described(
 ) -> Result<(api::App, Option<exact_plan::Plan>), api::Refusals> {
     use exact_static_web::rust_snapshot;
     let root = map.compiled_app_root();
-    let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan, false)?;
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan)?;
     let used_code = app_code.as_ref().filter(|c| c.used);
+    let actor = actor::sources(root, plan)?;
+    if !actor.is_empty() {
+        if let Some(code) = &app_code {
+            return Err(format!(
+                "Remove dataActor from app.json when using {}.",
+                code.file_name()
+            )
+            .into());
+        }
+        let bytes = actor::compile(map, plan, &actor, release.is_some())?;
+        return Ok((api::script::prepared(root, plan, dev, bytes, None)?, None));
+    }
     let drawing = drawing::setting(root)?;
     if api::providers::reminders(plan) {
         providers::check_settings(plan, drawing.is_some())?;
@@ -419,6 +455,13 @@ fn described(
     }
     if let Some(code) = used_code {
         let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+        if let Some(package) = package.as_deref().filter(|_| root.join("logic").exists()) {
+            live::selection(root, package)?;
+            return Ok((
+                api::live::product_with_app_code(root, plan, dev, package, meta, release)?,
+                None,
+            ));
+        }
         if let Some(store) = api::documents::read(root, plan)? {
             let bytes = if code.script_sources.is_empty() {
                 Vec::new()
@@ -569,7 +612,7 @@ fn compiled(
     match compiled {
         contract::PortCompiled::Ordinary(mut plan, map) => {
             select_scroll_views(&map, &mut plan);
-            stage::check_app_code(root, exact_library_build::Host::Linux, &plan, false)?;
+            stage::check_app_code(root, exact_library_build::Host::Linux, &plan)?;
             if let Some(setting) = updates::setting(root, &plan)? {
                 if release.is_none() {
                     return Err("Use exact build linux --release for an update-enabled app. Use a test channel for rehearsal.".into());
@@ -662,16 +705,23 @@ fn stamp(
     let updates = updates.as_mut();
     let provider = app.provider(plan);
     let drawing = provider == api::Provider::DrawingActivities;
+    let signed = updates.is_some();
     let app_code_linked = app.app_code.is_some()
         && !drawing
         && provider != api::Provider::Providers
-        && (matches!(
-            provider.base(),
-            api::Provider::Activities | api::Provider::Documents
-        ) || !parts(app, plan).is_empty());
+        && (signed
+            || matches!(
+                provider.base(),
+                api::Provider::Activities
+                    | api::Provider::Documents
+                    | api::Provider::Origin
+                    | api::Provider::Account
+                    | api::Provider::Queries
+                    | api::Provider::TimedQueries
+            )
+            || !parts(app, plan).is_empty());
     let linked = drawing || provider == api::Provider::Providers || app_code_linked;
-    let signed = updates.is_some();
-    let updated = signed && !drawing;
+    let updated = signed && !drawing && !app_code_linked;
     let (runner, protocol, needs) = presenter(app, plan, updated);
     let host = (updated || !linked)
         .then(|| probe_runner(runner, &protocol, &needs))
@@ -712,8 +762,17 @@ fn stamp(
                 drawing::link(root, app, plan, release.is_some(), dir.path(), signed)
                     .map(|others| read = others)
             } else if app_code_linked {
-                providers::link_app_code_host(root, app, plan, release.is_some(), dir.path())
-                    .map(|others| read.extend(others))
+                let bound = seal(app)?;
+                let app = bound.as_ref().unwrap_or(app);
+                app_code::link_app_code_host(
+                    root,
+                    app,
+                    plan,
+                    release.is_some(),
+                    dir.path(),
+                    updates,
+                )
+                .map(|others| read.extend(others))
             } else {
                 let bound = seal(app)?;
                 let app = bound.as_ref().unwrap_or(app);
@@ -891,7 +950,7 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     if matches!(app.payload, Some(api::Payload::Account(_))) {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
     }
-    if api::live::keeps_secrets(app) {
+    if api::live::keeps_secrets(app) || app.provider(plan) == api::Provider::ScriptActor {
         packages.push("libsecret-1-0");
     }
     if api::live::drawing(app).is_some() {
@@ -973,7 +1032,7 @@ fn debian(
     if dir.join("evolution.json").is_file() {
         fs::copy(dir.join("evolution.json"), lib.join("evolution.json"))?;
     }
-    if api::live::receipt(app).is_some() && app.app_code.is_none() {
+    if api::live::receipt(app).is_some() && dir.join(api::live::FILE).is_file() {
         fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
     }
     if app.surfaces.is_some() {
@@ -1080,78 +1139,6 @@ pub(super) fn build(request: &Request) -> Outcome {
         )
         .unwrap_or_else(|| build_refusal(&error))]),
     }
-}
-
-// Linux admission has already validated each image and bounded its decoded size.
-fn refilter_png(data: &[u8]) -> Option<Vec<u8>> {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info().ok()?;
-    let mut pixels = vec![0; reader.output_buffer_size()?];
-    let frame = reader.next_frame(&mut pixels).ok()?;
-    reader.finish().ok()?;
-    let info = reader.info();
-    if info.srgb.is_some()
-        || info.source_gamma.is_some()
-        || info.source_chromaticities.is_some()
-        || info.icc_profile.is_some()
-        || info.exif_metadata.is_some()
-    {
-        return None;
-    }
-    let mut packed = Vec::new();
-    let mut output = png::Encoder::new(&mut packed, frame.width, frame.height);
-    output.set_color(frame.color_type);
-    output.set_compression(png::Compression::High);
-    output.set_filter(png::Filter::Sub);
-    let mut writer = output.write_header().ok()?;
-    if frame.width * frame.height < 64 * 1024 {
-        writer.write_image_data(&pixels).ok()?;
-    } else {
-        // PNG Sub subtracts the same channel of the pixel to the left.
-        let stride = frame.color_type.samples();
-        let mut rows = Vec::with_capacity(frame.buffer_size() + frame.height as usize);
-        for row in pixels[..frame.buffer_size()].chunks_exact(frame.line_size) {
-            rows.push(1);
-            rows.extend_from_slice(&row[..stride]);
-            for (&value, &left) in row[stride..].iter().zip(row) {
-                rows.push(value.wrapping_sub(left));
-            }
-        }
-        pixels.resize(data.len(), 0);
-        let (body, status) =
-            zlib_rs::compress_slice(&mut pixels, &rows, zlib_rs::DeflateConfig::new(8));
-        if status != zlib_rs::ReturnCode::Ok {
-            return None;
-        }
-        writer.write_chunk(png::chunk::IDAT, body).ok()?;
-    }
-    writer.finish().ok()?;
-    (packed.len() < data.len()).then_some(packed)
-}
-
-fn compact_pngs(images: &mut api::Images) {
-    let mut files: Vec<_> = images
-        .files
-        .iter_mut()
-        .filter(|(path, _)| path.to_ascii_lowercase().ends_with(".png"))
-        .collect();
-    files.sort_unstable_by(|(_, a), (_, b)| (a.len(), a).cmp(&(b.len(), b)));
-    let mut groups: Vec<_> = files.chunk_by_mut(|a, b| a.1 == b.1).collect();
-    let batch = groups.len().div_ceil(4).max(1);
-    std::thread::scope(|scope| {
-        for groups in groups.chunks_mut(batch) {
-            scope.spawn(move || {
-                for group in groups {
-                    if let Some(packed) = refilter_png(group[0].1) {
-                        for (_, bytes) in group.iter_mut() {
-                            bytes.clone_from(&packed);
-                        }
-                    }
-                }
-            });
-        }
-    });
 }
 
 /// What the options of a Linux build have wrong by themselves.

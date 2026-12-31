@@ -45,6 +45,8 @@ query-clock = ["queries", "wall-clock"]
 query-motion = ["query-clock"]
 documents = []
 script = ["dep:exact-js-ibex", "documents"]
+# Admit an app.ts whose `dataActor` keeps a client.
+data-actor = ["script"]
 app-code = []
 script-app-code = ["script", "app-code", "exact-js-ibex/direct"]
 account = ["dep:exact-auth-oauth", "dep:url"]

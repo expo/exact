@@ -79,11 +79,12 @@ fn seeded_a_video_stays_out_of_what_the_player_cannot_follow() {
     let turned = page("row rotate=5:\n        video \"assets/a.mp4\"");
     assert!(refused(&turned, &App::default()).contains("a `video`"));
 
-    let clip = page("video \"assets/a.mp4\"");
+    let clip = page("video \"assets/a.mp4\" poster=\"assets/a.png\" ended=next");
     let mut app = App::default();
-    assert!(admit(&clip, &app).is_ok());
-    app.uniform = true;
-    assert!(refused(&clip, &app).contains("Remove `renderer`"));
+    for uniform in [false, true] {
+        app.uniform = uniform;
+        assert_eq!(admit(&clip, &app).unwrap().name(), "video");
+    }
 }
 
 #[test]
@@ -171,19 +172,38 @@ fn a_literal_remote_movie_needs_no_bundled_bytes() {
 }
 
 #[test]
-fn best_uses_screen_pixels_and_the_fit_of_the_picture() {
-    use exact_linux_api::videos::{best, Room};
-    let small =
+fn a_clip_starts_at_what_the_last_ones_measured() {
+    use exact_linux_api::videos::rendition::{best, most, renditions, Rates, Room};
+    use std::time::{Duration, Instant};
+    let low =
         "#EXT-X-STREAM-INF:CODECS=\"avc1,mp4a\",BANDWIDTH=900000,RESOLUTION=640x360\nlow.m3u8\n";
-    let large = "#EXT-X-STREAM-INF:RESOLUTION=1920x1080,AVERAGE-BANDWIDTH=5500000,BANDWIDTH=6000000\nhigh.m3u8\n";
-    for entries in [[small, large], [large, small]] {
-        let master = format!("#EXTM3U\n{}", entries.concat());
-        let start = |size, cover| best(&master, Room { size, cover });
-        assert_eq!(start((1920, 1080), false), Some(6_000_000));
-        assert_eq!(start((1080, 1920), false), Some(900_000));
-        assert_eq!(start((1080, 1920), true), Some(6_000_000));
-        assert_eq!(start((200, 100), false), Some(900_000));
-        assert_eq!(start((0, 0), false), None);
+    let high = "#EXT-X-STREAM-INF:RESOLUTION=1920x1080,AVERAGE-BANDWIDTH=5500000,BANDWIDTH=6000000\nhigh.m3u8\n";
+    for entries in [[low, high], [high, low]] {
+        let all = renditions(&format!("#EXTM3U\n{}", entries.concat()));
+        let (rates, start) = (Rates::default(), Instant::now());
+        let after = |seconds| start + Duration::from_secs(seconds);
+        // `AdaptiveMediaSource` knows each rendition by its `BANDWIDTH`.
+        let first = |size, fit, second| {
+            best(&all, Room { size, fit }, rates.budget(after(second))).map(|r| r.peak)
+        };
+        let large = (1920, 1080);
+        assert_eq!(first(large, 2, 0), Some(6_000_000));
+        assert_eq!(first((1080, 1920), 2, 0), Some(900_000));
+        assert_eq!(first((1080, 1920), 3, 0), Some(6_000_000));
+        assert_eq!(first((0, 0), 2, 0), None);
+        // A segment of 500 kB takes two seconds, and a later one half a second.
+        rates.transfer(after(1), 500_000, Duration::from_secs(2));
+        assert_eq!(first(large, 2, 2), Some(900_000));
+        rates.transfer(after(3), 500_000, Duration::from_millis(500));
+        assert_eq!(first(large, 2, 4), Some(6_000_000));
+        rates.transfer(after(20), 500_000, Duration::from_secs(2));
+        assert_eq!(first(large, 2, 34), Some(900_000));
+        assert_eq!(first(large, 2, 51), Some(6_000_000));
+
+        let limit = |size| most(&all, Room { size, fit: 2 }, |r| r.peak);
+        assert_eq!(limit((640, 360)), Some(900_000));
+        assert_eq!(limit((641, 361)), Some(6_000_000));
+        assert_eq!(limit((0, 0)), None);
     }
 }
 
