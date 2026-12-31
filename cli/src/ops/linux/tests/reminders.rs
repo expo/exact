@@ -53,6 +53,46 @@ fn seeded_collection_reminder_can_handle_external_navigation() {
     assert!(reason.contains("Navigate"), "{reason}");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn seeded_an_app_that_hears_reminder_clicks_starts_from_the_desktop() {
+    let hearing = COLLECTION_REMINDER
+        .replace(
+            "use scheduleLocal as post",
+            "use notificationclick, NotificationEvent, scheduleLocal as post",
+        )
+        .replace(", tapUrl=path(\"note\", \"42\")", "")
+        .replace(
+            "follow(url: string):\n    nav = go(nav, url)",
+            "hear(e: NotificationEvent):\n    nav = go(nav, path(\"note\", e.id))",
+        )
+        .replace("navigate=follow", "notificationclick=hear");
+    let silent = hearing.replace(" notificationclick=hear", "");
+    for (source, starts) in [(hearing, true), (silent, false)] {
+        let dir = reminder_app();
+        let root = dir.path();
+        std::fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = compile(root, false, None).unwrap();
+        assert_eq!(app.provider(&plan), api::Provider::Providers);
+        let depends = super::super::debian_dependencies(&app, &plan, false);
+        assert_eq!(depends.contains("xdg-desktop-portal (>= 1.20)"), starts);
+        for file in ["app", "app.exact"] {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+        let package = super::super::debian(root, &app, "1", &depends, &plan).unwrap();
+        let list = std::process::Command::new("dpkg-deb")
+            .arg("--contents")
+            .arg(package)
+            .output()
+            .unwrap();
+        let service = "/usr/share/dbus-1/services/org.example.notes.service";
+        assert_eq!(
+            String::from_utf8_lossy(&list.stdout).contains(service),
+            starts
+        );
+    }
+}
+
 #[test]
 fn seeded_collection_reminder_checks_menus_and_shortcuts() {
     let with = |control: &str| {

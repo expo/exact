@@ -25,7 +25,9 @@ const shopping = `component App:
     lastFailed = refused
     if !refused:
       items = items.concat([\`\${quantity} \${name.trim()} (\${aisle})\`])
-  action rename(name: string):
+  action rename(title: string):
+    replaceFirst(title)
+  action replaceFirst(name: string):
     items = [name].concat(items.slice(1))
     focus("name")
   action clearList:
@@ -189,7 +191,7 @@ test('the assistant lists the tools of the page and uses its actions', () =>
     expect(await call(page, 'addItem', {...milk, name:' '})).toEqual(
       {...ok('1 on the list'), outcome:'failed', certainty:'uncertain', message:uncertain});
     // A call leaves the person's focus alone and says so.
-    expect(await call(page, 'rename', {name:'Bread'})).toEqual(ok(1, {skipped:['focus']}));
+    expect(await call(page, 'rename', {title:'Bread'})).toEqual(ok(1, {skipped:['focus']}));
     expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
     expect(await call(page, 'addItem', {...milk, name:'Eggs'})).toEqual(ok('2 on the list'));
     expect(await call(page, 'addItem', milk)).toEqual(refused('unavailable', 'The tool is not available now'));
