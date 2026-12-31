@@ -8,6 +8,11 @@ extension Data {
 
 protocol AppWorkerOwner: AnyObject {
   @MainActor func workerDidWake(_ wake: AppWorker.Wake, refused: Bool)
+  var servicesPresenter: AnyObject? { get }
+}
+
+extension AppWorkerOwner {
+  var servicesPresenter: AnyObject? { nil }
 }
 
 class AppWorker {
@@ -23,6 +28,7 @@ class AppWorker {
 
   let wake: Wake
   let raw: UnsafeMutableRawPointer
+  private let services: AnyObject?
 
   init?(owner: AppWorkerOwner, plan: UnsafeBufferPointer<UInt8>, ibc: Data, library: String? = nil)
   {
@@ -42,13 +48,24 @@ class AppWorker {
         })
     }
     guard let raw = handle.flatMap(installIbexHTTP) else { return nil }
-    guard installLibraryHTTP(raw), installAppCode(raw) else {
+    guard installLibraryHTTP(raw),
+      let services = installLibraryServices(raw, owner.servicesPresenter)
+    else {
+      exact_mac_calls_close(raw)
+      return nil
+    }
+    guard installAppCode(raw) else {
+      closeLibraryServices(services)
       exact_mac_calls_close(raw)
       return nil
     }
     installIbexSockets(raw)
+    self.services = services
     self.raw = raw
   }
 
-  deinit { exact_mac_calls_close(raw) }
+  deinit {
+    closeLibraryServices(services)
+    exact_mac_calls_close(raw)
+  }
 }

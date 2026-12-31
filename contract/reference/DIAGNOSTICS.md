@@ -7708,6 +7708,7 @@ component Composer:
 A `ListActionEvent` in a menu needs string keys. Use a string key and bind the list to its string selection.
 A `ListActionEvent` in the menu of a list takes its keys when the menu opens. Remove `contextmenu`, and write `contextPopover` on the list alone.
 A `ListActionEvent` needs string keys. Use a string key or pass the row key to a button action explicitly.
+A list press with a `ListActionEvent` needs `bind` and string row keys. Bind a virtualized list to its string selection.
 Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.
 Two lists name this menu in `contextPopover`. Give each list with `bind` its own menu for a `ListActionEvent`.
 Use a `ListActionEvent` on a button in a keyed list row, or in the `role="menu"` that a `list` with `bind` names in `contextPopover`. Elsewhere, pass the key explicitly to an action taking a string.
@@ -11315,6 +11316,7 @@ Add … to `env` of the app, or remove it here.
 Choose a different name. Two builds produce the same .app or .exe filename.
 Choose one of … instead of …. …
 Declare `…` in `worlds` or remove it from `multiTouchWorlds`.
+Declare the embedded game in worlds.world or remove host.android.glesFallback.
 Give each variant an idSuffix of its own. Two apps with one id replace each other.
 Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.
 Remove U+…. An associated domain cannot contain this character.

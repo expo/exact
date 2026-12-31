@@ -489,6 +489,17 @@ fn specialize_app_code(
         }));
     }
 
+    // Runtime compiled sources and direct functions require their declared web service grants.
+    exact_library_build::check_service_grants(app, manifest, Some(code::Host::Web)).map_err(
+        |why| {
+            refuse(
+                diagnostic::INPUT,
+                why,
+                "Check grants and settings in app.json",
+            )
+        },
+    )?;
+
     // Compile each language that owns at least one web source or a direct function used by app.ts.
     let mut compiled_by_lang: Vec<(code::Language, code::CompiledCode)> = Vec::new();
     for (lang, used, _) in &lang_sources {

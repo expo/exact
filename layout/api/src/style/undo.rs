@@ -739,7 +739,7 @@ impl SimpleTree {
     }
     /// What the tree holds of `k`'s own style must not depend on the pixels of its size.
     #[cfg(debug_assertions)]
-    fn assert_same_summary(&self, k: NodeKey, next: &BoxStyle) {
+    pub(super) fn assert_same_summary(&self, k: NodeKey, next: &BoxStyle) {
         let node = self.node(k);
         let summary = |s: &BoxStyle| {
             let deps = s.dependencies(&self.calc);

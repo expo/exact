@@ -197,6 +197,15 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
             }
         }
     }
+    if value.pointer("/host/android/glesFallback") == Some(&Value::Bool(true))
+        && value.pointer("/worlds/world").is_none()
+    {
+        issues.add(
+            "manifest-value",
+            "/host/android/glesFallback",
+            "Declare the embedded game in worlds.world or remove host.android.glesFallback.",
+        );
+    }
     for (i, name) in value["multiTouchWorlds"]
         .as_array()
         .into_iter()
