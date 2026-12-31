@@ -408,6 +408,17 @@ impl<const SELECT: u32> Sites<SELECT> {
             defects: Defects::default(),
         })
     }
+    #[cfg(feature = "development")]
+    pub(super) fn admit_colours(&self, node: u32, declaration: u32) -> Result<(), String> {
+        let mut unsupported = self.unsupported_colours.iter();
+        match unsupported.find(|(decl, _, _)| *decl == declaration) {
+            Some((_, prop, raw)) => Err(format!(
+                "node {node} has an unsupported colour for {prop} ({raw:?}); add its colour record to the scene"
+            )),
+            None => Ok(()),
+        }
+    }
+
     #[cfg(exact_atom_press)]
     pub(super) fn hears_atoms(&self, site: Site) -> bool {
         let node = self.plan.node(exact_plan::NodesId(site.declaration));

@@ -313,15 +313,19 @@ pub(crate) fn region(
     };
     let compute = format!("const {children};return {{group:true,key:'viewport-list:{id}'+k,inert:children.every(row=>{inert}){top}{metadata},children}};");
     if scope.flat {
-        // The inner frame contains the outer items. If the same version
-        // guards both lists, a miss outside is already a miss inside.
-        let nested = plan.regions[id].parent.is_none()
-            && metadata.is_empty()
-            && scope.enclosing_list.is_some();
-        let shared = nested && scope.enclosing_list.as_ref() == Some(&inputs);
+        // The enclosing row or list already checked these inputs. A miss
+        // there also needs a new group with the current key and frame.
+        let parent = if plan.regions[id].parent.is_some() {
+            &scope.enclosing_kept
+        } else {
+            &scope.enclosing_list
+        };
+        let shared = metadata.is_empty() && parent.as_ref() == Some(&inputs);
         // The enclosing range can patch a single row by its qualified key.
         // Keep its cache when the outer list can miss without it changing.
-        if nested
+        if plan.regions[id].parent.is_none()
+            && metadata.is_empty()
+            && scope.enclosing_list.is_some()
             && scope.qualified_keys
             && crate::list_hint::literal_list_count(plan, plan.regions[id].subject) == Some(1)
             && crate::list_window::single_row(plan, &plan.regions[id])

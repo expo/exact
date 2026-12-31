@@ -441,10 +441,24 @@ component App:
           for i in group.rows key=i:
             button press=toggle:
               text `${i} of ${screen.width}`
+      column:
+        for j in range(2) key=j:
+          column:
+            text LABEL
+            for i in range(64) key=i:
+              button `City ${i}` press=toggle
       button "Close" press=close
 "#
         .replace("KEY", key)
         .replace("VISITS", visits)
+        .replace(
+            "LABEL",
+            if extra {
+                "`Cities at ${screen.width}`"
+            } else {
+                r#""Cities""#
+            },
+        )
         .replace("INDEX", if extra { "(shown ? i : i + 1)" } else { "i" });
         let (_dir, mut request) = crate::regressions_tests::fixture(&source);
         request.development = false;
@@ -463,6 +477,8 @@ component App:
         assert_eq!(scripts.contains("kept('n7',"), extra);
         // A group can change size while a surviving button keeps the same inputs.
         assert!(scripts.contains("kept('n11',"));
+        assert!(scripts.contains("viewport-list:6"));
+        assert_eq!(scripts.contains("viewportList(6,"), extra);
     }
 }
 

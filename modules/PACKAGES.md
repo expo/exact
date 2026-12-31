@@ -132,7 +132,7 @@ Check each package's entry for browser requirements.
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
-| [`@exact/vision`](#exactvision) | Crop a picture, read barcodes and text, or find faces | `cropImage` |
+| [`@exact/vision`](#exactvision) | Crop or resize a picture, read barcodes and text, or find faces | `cropImage`, `resizeImage` |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Receive calls on iOS even when the app is closed | Refused |
@@ -524,8 +524,8 @@ scope a standard package grant to an origin.
 ### `@exact/vision`
 
 Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
-four calls. The web supports `cropImage`. Android supports `cropImage` and
-`detectFaces`. Only `detectFaces` bundles the offline ML Kit detector.
+five calls. The web supports `cropImage` and `resizeImage`. Android supports
+those two and `detectFaces`. Only `detectFaces` bundles the offline ML Kit detector.
 Grant read access to the file or its folder, for example
 `"grants": ["fs.read app:/data/visitor.jpg"]` or `"grants": ["fs.read app:/data"]`.
 On iOS, macOS and the web you can also pass the `id` from `pickMedia`.
@@ -540,6 +540,7 @@ requires a new binary.
 | `detectBarcodes` | `image: string`, optional `formats: string[]` | `DetectedBarcodes` |
 | `detectFaces` | `image: string`, optional `maxDetectedFaces: int` | `DetectedFaces` |
 | `detectText` | `image: string` | `DetectedText` |
+| `resizeImage` | `image: string`, optional `crop: VisionBox`, `maxSide: int`, `maxBytes: int`, `quality: number` | `ResizedImage` |
 
 ```contract
 use detectBarcodes, DetectedBarcodes, detectText, DetectedText from "@exact/vision"
@@ -573,6 +574,42 @@ one that cannot be decoded gives `InvalidStateError`. Android also gives
 `InvalidStateError` for pictures over 128 megapixels. A path outside the
 read grants gives `NotAllowedError`. Omit `maxDetectedFaces` or pass a positive
 count. Zero and negative counts give `invalidArgument`.
+
+#### Make a photo small enough to upload
+
+`resizeImage` writes a JPEG copy of a picture and returns its `path`, `size` in bytes,
+`width` and `height`. Use it for every photo that leaves the device, even a
+small one: a phone photo can hold the place where it was taken, and the copy
+holds none of the original's metadata.
+
+```contract
+use resizeImage, ResizedImage from "@exact/vision"
+
+component SendPhoto(photo: string):
+  mutation small as shape ResizedImage then upload
+  mutation status as shape number
+
+  action prepare:
+    send small = resizeImage(image=photo, maxSide=2048, maxBytes=2000000)
+  action upload:
+    send status = sendPhoto(small?.path ?? "")
+
+  view:
+    button "Send photo" press=prepare
+```
+
+Write `sendPhoto` as [for a crop](#accept-only-a-photo-of-a-whole-face), with
+`"Content-Type": "image/jpeg"`. The copy lasts as long as the session.
+
+The copy is upright, in sRGB, with white behind transparent parts. It is never larger
+than the original picture in pixels. `maxSide` limits its longer side: 2048 if you omit it, and at
+most 4096. `quality` goes from 0 to 1 and is 0.9 if you omit it. With `maxBytes`, the call lowers
+the quality to 0.75 and then the size until the file fits, and gives
+`OperationError` if it cannot. To send part of a photo, pass a `crop`
+measured like the boxes of the detectors. A number out of range gives `invalidArgument`.
+
+The web refuses pictures over 64 megapixels with `InvalidStateError`, and HEIC
+photos in a browser that cannot show them.
 
 #### Accept only a photo of a whole face
 

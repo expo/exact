@@ -19,7 +19,7 @@ extension UniformPages {
       if view is SceneVectorView { return true }
     #endif
     return view is SceneBox || view is SceneScroll || view is SceneControl
-      || view is GlyphTextView || view is UILabel || view is UIImageView
+      || view is GlyphTextView || view is UILabel || view is UIImageView || isParagraph(view)
   }
 
   /// Whether this is the solid ground of a page. UIKit draws it too, under the renderer's layers,
@@ -207,3 +207,6 @@ final class UniformTextLayer: CALayer {
   }
   override func draw(in context: CGContext) { view?.drawSelection(in: context) }
 }
+
+// An app with text that can be selected links the concrete overload.
+@inline(__always) private func isParagraph<T: UIView>(_: T) -> Bool { false }

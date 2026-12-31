@@ -607,7 +607,8 @@ for option in \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_set_range_text:--cfg exact_set_range_text" \
     "$has_markdown_field:--cfg exact_markdown_field" \
-    "$has_event_facts:--cfg exact_event_facts" \
+    "$has_pointer_facts:--cfg exact_android_pointer_facts" \
+    "$((has_event_facts | has_pointer_facts)):--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_list_strip:--cfg exact_list_strip" \
