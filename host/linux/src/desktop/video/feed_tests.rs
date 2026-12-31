@@ -23,6 +23,9 @@ component App:
     paused = false
   action next:
     turn = 2
+  action last:
+    paused = true
+    turn = 3
   action ran(id: string):
     started = `${started} ${id}`
   action over(id: string):
@@ -36,6 +39,7 @@ component App:
       text `Failed${failed}`
       button "Play" press=play
       button "Next" press=next
+      button "Last" press=last
       list virtualized=true height=300 estimated-item-height=100:
         for clip in clips key=clip.id:
           column height=100:
@@ -47,7 +51,7 @@ component App:
 
 const RED: [u8; 3] = [255, 0, 0];
 
-/// The feed of a turn. The second clip is a file in the first turn and a stream in the next one. The
+/// The feed of a turn. The second clip is a stream in the second turn and a file in the others. The
 /// third is on a server that the app does not read, and twenty rows of words follow.
 fn data(server: &str, file: &str) -> Option<(&'static str, Vec<u8>)> {
     if file == "red.png" {
@@ -64,8 +68,8 @@ fn data(server: &str, file: &str) -> Option<(&'static str, Vec<u8>)> {
     let row =
         |id: String, url: String| serde_json::json!({ "id": id, "url": url, "poster": poster });
     let second = match turn {
-        "1" => "b/numbers.mp4",
-        _ => "turned/master.m3u8",
+        "2" => "turned/master.m3u8",
+        _ => "b/numbers.mp4",
     };
     let mut rows = vec![
         row("A".into(), format!("{server}/a/numbers.mp4")),
@@ -168,6 +172,11 @@ async fn use_feed(server: Server, other: Server) {
     };
     hand.eventually(|_| again("Started")).await;
     hand.eventually(|_| again("Finished")).await;
+
+    // A new address brings the poster back.
+    shows([false, false, true]).await;
+    hand.click("1", "Last").await;
+    shows([false, true, true]).await;
 
     let first = videos(&hand).remove(0);
     let port = first.ancestor(ScrolledWindow::static_type());

@@ -197,6 +197,8 @@ struct Run {
     /// The segment that is queued behind this one.
     queued: Option<(Seqnum, Span)>,
     plays: bool,
+    /// The app has heard that the pictures move, and nothing has stopped them since.
+    moves: bool,
     /// The player stands at the end of its part. Play then starts the part again.
     rests: bool,
     told: Instant,
@@ -311,6 +313,7 @@ impl Run {
             done: None,
             queued: None,
             plays: false,
+            moves: false,
             rests: false,
             told: Instant::now(),
             still: (0., Instant::now()),
@@ -406,6 +409,7 @@ impl Run {
             M::Buffering(buffering) => {
                 let starved = buffering.percent() < 100;
                 if starved != std::mem::replace(&mut self.starved, starved) && self.plays {
+                    self.moves = false;
                     self.run();
                     self.runs();
                 }
@@ -522,7 +526,10 @@ impl Run {
             } else {
                 self.goal
             };
+            // The pictures go on at the new speed.
+            let moves = self.moves;
             self.jump(self.within(at));
+            self.moves = moves;
         }
         if self.facts.paused && self.plays {
             let _ = self.pipe.set_state(gst::State::Paused);
@@ -540,7 +547,7 @@ impl Run {
             self.jump(self.span.start);
         }
         self.gate.lock().unwrap().moved = true;
-        self.plays = true;
+        (self.plays, self.moves) = (true, false);
         self.told = Instant::now();
         self.still.1 = self.told;
         self.run();
@@ -557,8 +564,9 @@ impl Run {
     }
 
     /// Tells the app that the pictures move.
-    fn runs(&self) {
-        if self.plays && self.arrived && !self.starved {
+    fn runs(&mut self) {
+        if self.plays && self.arrived && !self.starved && !self.moves {
+            self.moves = true;
             self.say(EventKind::Playing, Some(self.position()));
         }
     }
@@ -608,6 +616,7 @@ impl Run {
         let seek = self.segment(gst::SeekFlags::FLUSH | kind, second, self.span.end);
         (self.seek, self.goal) = (Some(seek.seqnum()), second);
         (self.arrived, self.rests, self.queued) = (false, false, None);
+        self.moves = false;
         self.told = Instant::now();
         self.still.1 = self.told;
         self.guard();

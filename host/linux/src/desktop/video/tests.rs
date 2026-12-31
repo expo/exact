@@ -392,7 +392,9 @@ fn seeded_a_speed_sets_how_long_a_video_takes() {
     let numbers: Vec<_> = window.frames.iter().map(|frame| frame.1).collect();
     assert!(numbers.is_sorted(), "{numbers:?}");
     assert_eq!(numbers.last(), Some(&119));
-    assert_eq!(window.heard(Ended), 1);
+    // A new speed starts nothing again.
+    let story = [Play, Playing, Pause, Play, Playing, Pause, Ended];
+    assert_eq!(window.story(), story);
 }
 
 /// Reads the sound as it reaches the loudspeaker, which plays a segment at the segment's own rate.

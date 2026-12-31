@@ -21,6 +21,7 @@ requires = [
     "gst-inspect-1.0 hlsdemux2",
     "gst-inspect-1.0 tsdemux",
     "gst-inspect-1.0 souphttpsrc",
+    "gst-inspect-1.0 scaletempo",
 ]
 
 reason = "Plays a clip whose frames carry their numbers and reads them at both ends of a part, at a repeat, a jump, a pause and a move. Also plays HLS streams from a server on this computer and reads which rendition the player asks for first. A window on a display of its own plays the addresses of a feed. An account window with the player starts before its account opens. The other Linux units run no test with the player."

@@ -150,3 +150,31 @@ fn seeded_an_address_from_data_plays_only_from_a_server_that_the_app_names() {
         assert_eq!(sources.permit(address), plays, "{address}");
     }
 }
+
+#[test]
+fn seeded_a_poster_from_data_leaves_the_icons_of_the_app_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let design = "forma feed\nicons\n  icon.edit = icon(sf \"hand.tap\", role \"pencil\")\n";
+    std::fs::write(folder.path().join("app.forma"), design).unwrap();
+    let entry = folder.path().join("app.contract");
+    for icon in [
+        r#""symbol:icon.edit""#,
+        r#"(clip.url == "" ? "symbol:icon.edit" : "symbol:star")"#,
+    ] {
+        let source = format!(
+            "{FEED}component App:
+  resource clips = feed()
+  view:
+    list:
+      for clip in clips key=clip.id:
+        column:
+          image {icon} alt=\"Edit\" width=20 height=20
+          video clip.url poster=clip.poster width=20 height=20
+"
+        );
+        std::fs::write(&entry, source).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        assert_eq!(plan.icons.len(), 1, "{icon}");
+        describe(folder.path(), &plan, false).unwrap();
+    }
+}

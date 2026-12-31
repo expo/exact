@@ -416,6 +416,10 @@ impl Images {
                         return Err(reason.into());
                     }
                 }
+                if poster && domain.is_none() {
+                    // The icons of the app are no posters.
+                    continue;
+                }
                 for value in packaged_sources(plan, domain) {
                     drawn(&value)?;
                     if !(saves && own_file(&value) || stand_in && value.is_empty()) {
