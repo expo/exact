@@ -15,6 +15,29 @@ pub(crate) fn displayed(scene: &exact_scene::Snapshot, node: u32) -> bool {
     !std::iter::successors(Some(node), |&id| scene.parent(id)).any(|id| scene.display_none(id))
 }
 
+/// Whether `showPicker` can open a control that nothing covers or makes inert. The engine has
+/// refused a disabled one. `gtk` is false for the window that paints its own controls.
+#[cfg(all(feature = "status-item", feature = "kept-window"))]
+pub(crate) fn opens_picker<const D: bool, const E: bool, const R: bool, const S: u32>(
+    scene: &exact_scene::Snapshot,
+    companion: &TerminalCompanion,
+    engine: &exact_core_engine::CoreEngine<D, E, R, S>,
+    node: u32,
+    gtk: bool,
+) -> bool {
+    let kind = scene.item(node).map(|item| item.node.kind);
+    let [file, list] = [Kind::File, Kind::Select].map(|k| kind == Some(k as u32));
+    // GTK opens no picker behind a dialog, and a list has no place there. The companion can still
+    // hold the dialogs from before the action.
+    let open = engine.open_modals();
+    let top = open.last().and_then(|id| companion.dialog(id));
+    let within = |top| std::iter::successors(Some(node), |&n| scene.parent(n)).any(|n| n == top);
+    let covered = (gtk || list) && top.is_some_and(|top| !within(top));
+    // Only a file input opens while the page does not show it.
+    let shown = file || displayed(scene, node) && !companion.unseen(scene, node);
+    shown && !covered && !engine.picker(node).is_some_and(|p| p.read_only)
+}
+
 impl<
         C: Calls,
         H: Http,

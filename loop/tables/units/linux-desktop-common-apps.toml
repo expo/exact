@@ -12,6 +12,7 @@ paths = [
   "js/ts-build/src/exact-fetch.mjs",
   "modules/AUTHORING.md",
   "modules/packages/app-icon/src/desktop.rs",
+  "modules/packages/login-item/tests/notes/app.contract",
   "markdown/tests/commands/cases.rs",
   "contract/tests/fixtures/account/password-auth.json",
   "delivery/tests/common/mod.rs",
