@@ -15,6 +15,7 @@ use exact_layout_block::BlockMetrics;
 
 type U = LayoutUnit;
 const ZERO: U = U::ZERO;
+const PIXEL: U = U::from_raw(U::SCALE);
 
 fn refuse_step(reason: &'static str) -> FrameStep {
     FrameStep::Refuse(LayoutRefusal::UnsupportedFragmentation(reason))
@@ -163,6 +164,31 @@ fn spans(style: &BoxStyle) -> bool {
         )
 }
 
+// Every row before a spanner balances, even with column-fill: auto.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowKind {
+    BeforeSpanner,
+    Final(ColumnFill),
+}
+
+impl RowKind {
+    fn new(style: &BoxStyle, before_spanner: bool) -> Self {
+        if before_spanner {
+            Self::BeforeSpanner
+        } else {
+            Self::Final(style.column_style().fill)
+        }
+    }
+
+    fn balances(self) -> bool {
+        self != Self::Final(ColumnFill::Auto)
+    }
+
+    fn moves_edge_float(self) -> bool {
+        self != Self::Final(ColumnFill::Balance)
+    }
+}
+
 #[derive(Default)]
 enum Phase {
     #[default]
@@ -170,9 +196,17 @@ enum Phase {
     Measure,
     Balance,
     Column,
+    Flow(Box<positioned_flow::Placement>),
     Spanner,
-    Position,
+    Position(U),
     Release,
+}
+
+struct PreviousRow {
+    origin: U,
+    height: U,
+    last: u32,
+    first: bool,
 }
 
 #[derive(Default)]
@@ -184,6 +218,7 @@ struct Columns {
     phase: Phase,
     size: LayoutSize,
     available_block: U,
+    row_height: U,
     sequential_extent: Option<U>,
     /// The unbroken column content every column is cut from.
     content: Option<FragmentId>,
@@ -193,28 +228,31 @@ struct Columns {
     segment: usize,
     /// Where the current row of columns starts, below the content edge.
     row: U,
+    previous_row: Option<PreviousRow>,
     resume: Resume,
     column: u32,
     /// The columns of the container's last cut this layout may take back,
     /// and the record of this cut, a column at a time.
     retained: Option<record::Retained>,
     balancer: Option<balance::Balancer>,
+    row_block: Option<cut::ConstrainedBlock>,
     /// Absolutely positioned boxes the content holds: placed here against
     /// this container's padding box once its size is known, or passed on.
     positioned: std::collections::VecDeque<OutOfFlow>,
     position: Option<exact_layout_block::positioned::PositionedBox>,
     exported: Vec<OutOfFlow>,
     record: Vec<RecordedColumn>,
+    forced: bool,
     children: Vec<PlacedChild>,
-    flow_containers: std::collections::HashMap<NodeKey, PlacedChild>,
+    flow_containers: positioned_flow::FlowContainers,
     placed_containers: Vec<(usize, u32)>,
     static_anchors: std::collections::HashMap<NodeKey, (usize, LayoutPoint)>,
+    soft_edges: positioned_flow::SoftEdges,
     refs: Vec<FragmentId>,
     arena: Option<FragmentArena>,
     scroll: ScrollContent,
-    /// A scrolling container's placed children, folded into its scroll
-    /// bounds at publication.
-    scrolled: Vec<(LayoutRect, LayoutPoint)>,
+    /// The final scrollport determines which child rectangles are reachable.
+    scrolled: std::collections::VecDeque<(LayoutRect, LayoutPoint)>,
     baselines: Baselines,
     root: Option<FragmentId>,
 }
@@ -344,17 +382,25 @@ impl Columns {
         Ok(self.ask_content(ctx))
     }
 
-    /// The column block size of a row when it needs no search: none for
-    /// an empty row, the height left when the last row fills in sequence.
-    /// Otherwise the balancer that searches for it.
+    fn balances_row(&self, style: &BoxStyle) -> bool {
+        RowKind::new(style, self.segment + 1 < self.segments.len()).balances()
+    }
+
+    /// Returns the row height or starts a search for it in `self.balancer`.
     fn row_block_size(
         &mut self,
         ctx: &StepContext<'_>,
         content: &Fragment,
         segment: &std::ops::Range<usize>,
         start: &Resume,
-    ) -> Result<U, balance::Balancer> {
+    ) -> Result<Option<U>, LayoutRefusal> {
         let style = ctx.tree.style(ctx.node);
+        self.row_block = None;
+        self.flow_containers.clear();
+        let overflow = balance::RowOverflow {
+            visible: style.column_style().fill == ColumnFill::Auto
+                && self.metrics.inner(1).is_none(),
+        };
         let end = content
             .children
             .iter()
@@ -363,60 +409,46 @@ impl Columns {
             .filter_map(|(_, c)| {
                 let f = ctx.arena.borrow(c.fragment);
                 let child_style = ctx.tree.style(f.node);
-                let mut height = f.size.height;
-                if style.column_style().fill == ColumnFill::Auto && self.metrics.inner(1).is_none()
-                {
-                    let visible = f.overflow_for_parent(child_style);
-                    height = height.max(visible.y + visible.height);
-                }
-                if self.segments.len() == 1 && positioned_flow::can_place(child_style, style) {
-                    let end = f
-                        .children
-                        .iter()
-                        .filter_map(|p| {
-                            let child = ctx.arena.borrow(p.fragment);
-                            exact_layout_block::positioned(ctx.tree.style(child.node))
-                                .then(|| p.offset.y + child.size.height)
-                        })
-                        .max();
-                    if let Some(end) = end {
-                        self.flow_containers.insert(f.node, *c);
-                        height = height.max(end);
-                    }
+                let (height, container) = overflow.height(ctx, *c, &f, child_style);
+                if let Some(container) = container {
+                    self.flow_containers.insert(f.node, container);
                 }
                 (!exact_layout_block::positioned(child_style)).then(|| c.offset.y + height)
             })
             .max();
         let Some(end) = end else {
-            return Ok(ZERO);
+            return Ok(Some(ZERO));
         };
         let natural = (end - start.start()).max(ZERO);
         let cap = self.metrics.clamp(1, U::MAX) - self.metrics.edges[1] - self.row;
         let remaining = self.metrics.inner(1).map(|inner| inner - self.row);
-        let last = self.segment + 1 == self.segments.len();
-        let pixel = U::from_raw(64);
         // A sequentially filled last row with an automatic height is as
         // tall as its content, under a pixel as well; a definite height
         // gets columns of at least a pixel, so content always advances.
-        if style.column_style().fill == ColumnFill::Auto && last {
+        if !self.balances_row(style) {
             self.sequential_extent =
                 (remaining.is_none() || alignment_divisor(style) != 0).then_some(ZERO);
-            return Ok(match remaining {
-                Some(remaining) => remaining.max(pixel),
-                None if natural < pixel => natural,
-                None => natural.min(cap).max(pixel),
-            });
+            return Ok(Some(match remaining {
+                Some(remaining) => remaining.max(PIXEL),
+                None if natural < PIXEL => natural,
+                None => natural.min(cap).max(PIXEL),
+            }));
         }
-        if natural == ZERO {
-            return Ok(ZERO);
-        }
-        Err(balance::Balancer::new(
+        let maximum = remaining.unwrap_or(cap).max(PIXEL);
+        self.row_block = cut::ConstrainedBlock::new(ctx, content, segment, start.start(), maximum)?;
+        let end = self
+            .row_block
+            .as_ref()
+            .map_or(end, |block| block.unbroken.max(end));
+        self.balancer = Some(balance::Balancer::new(
             segment.clone(),
             start.clone(),
             end,
-            remaining.unwrap_or(cap).max(pixel),
+            maximum,
             self.tracks.as_ref().unwrap().count,
-        ))
+            overflow,
+        ));
+        Ok(None)
     }
 
     /// Starts the current row: its first continuation and block size.
@@ -433,12 +465,12 @@ impl Columns {
         let sized = self.row_block_size(ctx, &content, &segment, &start);
         drop(content);
         match sized {
-            Ok(block) => self.begin_columns(ctx, block, start),
-            Err(balancer) => {
-                self.balancer = Some(balancer);
+            Ok(Some(block)) => self.begin_columns(ctx, block, start),
+            Ok(None) => {
                 self.phase = Phase::Balance;
                 FrameStep::Continue
             }
+            Err(reason) => FrameStep::Refuse(reason),
         }
     }
 
@@ -451,7 +483,12 @@ impl Columns {
             budget.layout_work.column_answers += 1;
         }
         let _ = &budget;
-        match balancer.step(ctx, &content) {
+        match balancer.step(
+            ctx,
+            &content,
+            self.row_block.as_ref(),
+            &mut self.flow_containers,
+        ) {
             Ok(None) => FrameStep::Continue,
             Ok(Some(block)) => {
                 let start = self.balancer.take().unwrap().start();
@@ -461,11 +498,44 @@ impl Columns {
         }
     }
 
+    fn placement(&self, style: &BoxStyle) -> ColumnPlacement {
+        if self.balances_row(style) {
+            let count = self.tracks.as_ref().unwrap().count;
+            if count > 1 {
+                ColumnPlacement::BalancedTracks { pair: count == 2 }
+            } else {
+                ColumnPlacement::Standard
+            }
+        } else if self.metrics.inner(1).is_none() {
+            ColumnPlacement::NaturalSequential
+        } else if self.metrics.definite[1] {
+            ColumnPlacement::DefiniteSequential
+        } else {
+            ColumnPlacement::Standard
+        }
+    }
+
+    fn cut_context(&self, ctx: &StepContext<'_>) -> ColumnCutContext {
+        ColumnCutContext {
+            style_epoch: ctx.tree.style_epoch(ctx.node),
+            placement: self.placement(ctx.tree.style(ctx.node)),
+            parent_display: ctx.tree.parent(ctx.node).map(|p| ctx.tree.style(p).display),
+            parallel_row: cut::parallel_row(ctx.tree, ctx.node),
+            constrained_maximum: self.row_block.as_ref().map(|b| b.maximum),
+        }
+    }
+
     /// The row's block size is known: its columns are cut from `start`.
     fn begin_columns(&mut self, ctx: &StepContext<'_>, block: U, start: Resume) -> FrameStep {
         if self.segments.len() != 1 && alignment_divisor(ctx.tree.style(ctx.node)) != 0 {
             return refuse_step("alignment across column spanners");
         }
+        self.row_height = block;
+        let block = if block > ZERO && self.balances_row(ctx.tree.style(ctx.node)) {
+            block.max(PIXEL)
+        } else {
+            block
+        };
         self.available_block = block;
         self.resume = start;
         self.column = 0;
@@ -473,7 +543,8 @@ impl Columns {
         if self.segments.len() == 1 {
             let content = ctx.arena.borrow(self.content.unwrap());
             let width = self.tracks.as_ref().unwrap().width;
-            self.retained = record::Retained::new(ctx, &content, width, block);
+            self.retained =
+                record::Retained::new(ctx, &content, width, block, self.cut_context(ctx));
         }
         FrameStep::Continue
     }
@@ -492,26 +563,35 @@ impl Columns {
                     self.column > 0 || divisor != 0
                 }
             })
-            .map_or(self.available_block, |extent| {
-                extent.min(self.available_block)
-            });
+            .map_or(self.row_height, |extent| extent.min(self.row_height));
         let shift = if divisor == 0 {
             ZERO
         } else {
             let space = self.metrics.used(1, used) - self.metrics.edges[1];
             U::from_raw((space - used).max(ZERO).raw() / divisor)
         };
+        let starts = self.static_starts(ctx);
         if !self.placed_containers.is_empty() {
-            if let Err(reason) = self.positioned_in_flow(ctx, shift, used, _budget) {
-                return FrameStep::Refuse(reason);
-            }
+            self.phase = Phase::Flow(Box::new(positioned_flow::Placement::new(
+                starts, used, shift,
+            )));
+            return FrameStep::Continue;
         }
+        self.finish_row(ctx, shift, used, &starts, _budget)
+    }
+
+    fn finish_row(
+        &mut self,
+        ctx: &StepContext<'_>,
+        shift: U,
+        used: U,
+        starts: &positioned_flow::StaticStarts,
+        _budget: &mut Budget,
+    ) -> FrameStep {
+        let style = ctx.tree.style(ctx.node);
         if shift != ZERO {
             for placed in &mut self.children {
                 placed.offset.y = placed.offset.y + shift;
-            }
-            for (_, offset) in &mut self.scrolled {
-                offset.y = offset.y + shift;
             }
             self.baselines.first = self.baselines.first.map(|b| b + shift);
             self.baselines.last = self.baselines.last.map(|b| b + shift);
@@ -564,8 +644,18 @@ impl Columns {
         let segment = self.segments[self.segment].clone();
         let content = ctx.arena.borrow(self.content.unwrap());
         let Some(spanner) = content.children.get(segment.end) else {
-            return self.start_positioning(ctx, &content, row_origin, _budget);
+            return self.start_positioning(ctx, &content, row_origin, shift, starts, _budget);
         };
+        // Even an empty row has a one-pixel column for positioned
+        // children. Consecutive spanners have no column between them.
+        if self.segment == 0 || !segment.is_empty() {
+            self.previous_row = Some(PreviousRow {
+                origin: row_origin,
+                height: used.max(PIXEL),
+                last: self.column,
+                first: self.segment == 0,
+            });
+        }
         let node = ctx.arena.borrow(spanner.fragment).node;
         let style = ctx.tree.style(node);
         if !matches!(
@@ -665,7 +755,7 @@ impl Columns {
         self.children.push(PlacedChild { offset, ..child });
         if fragment.index == 0 && child_style.display == Display::Block {
             for entry in fragment.out_of_flow.iter() {
-                if ctx.tree.parent(entry.node) == Some(fragment.node)
+                if cut::box_parent(ctx.tree, entry.node) == Some(fragment.node)
                     && entry.containing_block.is_none()
                     && (fragment.size.height == ZERO
                         || entry.static_position.y == ZERO
@@ -680,18 +770,17 @@ impl Columns {
                 }
             }
         }
-        let style = ctx.tree.style(ctx.node);
         if child_style.position == Position::Relative
-            && self.flow_containers.contains_key(&fragment.node)
+            && self.record_flow_piece(ctx, &fragment, child_style, child.offset.y)
         {
-            self.placed_containers
-                .push((self.children.len() - 1, self.column));
             return;
         }
-        if style.is_scroll_container() {
-            // The scrollport needs the final size, known once the last row
-            // ends: the contribution is folded in at publication.
-            self.scrolled.push((rect, offset));
+        self.include_overflow(ctx, rect, offset);
+    }
+
+    fn include_overflow(&mut self, ctx: &StepContext<'_>, rect: LayoutRect, offset: LayoutPoint) {
+        if ctx.tree.style(ctx.node).is_scroll_container() {
+            self.scrolled.push_back((rect, offset));
         } else {
             self.scroll.include(rect, offset);
         }
@@ -704,12 +793,16 @@ impl Columns {
         ctx: &StepContext<'_>,
         content: &Fragment,
         row_origin: U,
+        shift: U,
+        starts: &positioned_flow::StaticStarts,
         _budget: &mut Budget,
     ) -> FrameStep {
         self.size.height = self.metrics.used(1, self.row);
         let tracks = self.tracks.as_ref().unwrap();
         let style = ctx.tree.style(ctx.node);
         let origin = self.metrics.start;
+        let direct_edges =
+            Self::direct_positions(ctx, content, std::mem::take(&mut self.soft_edges));
         for e in content.out_of_flow.iter() {
             let tree = ctx.tree;
             let positioned = tree.style(e.node);
@@ -744,8 +837,9 @@ impl Columns {
                     y: anchor.y + local.y,
                 };
             } else if auto(0, 2) || auto(1, 3) {
-                // A static position exactly at a break belongs to the preceding column.
-                let direct = tree.parent(e.node) == Some(ctx.node);
+                // An unanchored static position at an unforced break
+                // belongs to the preceding column.
+                let direct = cut::box_parent(tree, e.node) == Some(ctx.node);
                 let plain =
                     direct && tree.children(e.node).is_empty() && tree.text(e.node).is_empty();
                 if positioned.establishes_columns()
@@ -769,39 +863,50 @@ impl Columns {
                     && auto(0, 2)
                     && auto(1, 3)
                     && e.containing_block.is_none()
-                    && tree
-                        .parent(e.node)
+                    && cut::box_parent(tree, e.node)
                         .is_some_and(|p| tree.style(p).display == Display::Block);
-                let column = if plain || block_static {
-                    self.record
+                let anchor = starts.get(&e.node);
+                let after = !direct
+                    && auto(0, 2)
+                    && matches!(anchor, Some(positioned_flow::StaticStart::After(_)));
+                let (column, local) = if self.forced || after {
+                    let Some(anchor) = anchor else {
+                        return refuse_step(
+                            "static position inside a block split by a forced break",
+                        );
+                    };
+                    anchor.resolve(&self.record, y)
+                } else if let Some(&(column, delta)) =
+                    direct_edges.get(&e.node).filter(|_| plain && auto(0, 2))
+                {
+                    (column, y + delta)
+                } else {
+                    let in_first =
+                        auto(0, 2) && matches!(anchor, Some(positioned_flow::StaticStart::In(0)));
+                    let i = self
+                        .record
                         .partition_point(|r| {
                             #[cfg(debug_assertions)]
                             {
                                 _budget.layout_work.column_static_probes += 1;
                             }
-                            r.start < y
+                            r.start < y || (r.start == y && !plain && !block_static && !in_first)
                         })
-                        .saturating_sub(1)
-                } else {
-                    #[cfg(debug_assertions)]
-                    {
-                        _budget.layout_work.column_static_probes += 1;
-                    }
-                    if self.record.get(1).is_some_and(|r| y >= r.start) {
-                        return refuse_step(
-                            "static position of a nested box or subtree past the first column",
-                        );
-                    }
-                    0
+                        .saturating_sub(1);
+                    (i as u32, y - self.record.get(i).map_or(ZERO, |r| r.start))
                 };
-                let start = self.record.get(column).map_or(ZERO, |r| r.start);
-                let step = tracks.offset(column as u32);
+                if column > 0 && !plain && !block_static {
+                    return refuse_step(
+                        "static position of a nested box or subtree past the first column",
+                    );
+                }
+                let step = tracks.offset(column);
                 let x = match style.writing.direction {
                     Direction::Ltr => step,
                     Direction::Rtl => self.metrics.inner(0).unwrap() - tracks.width - step,
                 };
                 e.static_position.x = e.static_position.x + origin.x + x;
-                e.static_position.y = y + origin.y + row_origin - start;
+                e.static_position.y = origin.y + row_origin + local;
             }
             if let Some(cb) = &mut e.containing_block {
                 cb.padding_box.x = cb.padding_box.x + origin.x;
@@ -809,7 +914,7 @@ impl Columns {
             }
             self.positioned.push_back(e);
         }
-        self.phase = Phase::Position;
+        self.phase = Phase::Position(shift);
         FrameStep::Continue
     }
 
@@ -865,11 +970,6 @@ impl Columns {
         if let Err(reason) = scope::column_baseline(ctx, &self.record) {
             return FrameStep::Refuse(reason);
         }
-        let reverse = style.writing.reversed_physical_axes();
-        for (rect, offset) in std::mem::take(&mut self.scrolled) {
-            let port = style.scrollport(self.size);
-            self.scroll.include_reachable(rect, offset, port, reverse);
-        }
         let width = self.tracks.as_ref().unwrap().width;
         if width == ZERO && self.column != 0 {
             let last = self.position(style);
@@ -919,6 +1019,7 @@ impl Columns {
             content: self.content.unwrap(),
             column_width: self.tracks.as_ref().unwrap().width,
             block_size: self.available_block,
+            context: self.cut_context(ctx),
             columns: std::mem::take(&mut self.record),
         });
         // The record is this frame's own and names only fragments it holds.
@@ -928,15 +1029,20 @@ impl Columns {
 
     /// Places a column taken back from the record, if the record holds the
     /// current one.
-    fn take_back(&mut self, ctx: &StepContext<'_>, budget: &mut Budget) -> Option<FrameStep> {
+    fn take_back(
+        &mut self,
+        ctx: &StepContext<'_>,
+        content: &Fragment,
+        budget: &mut Budget,
+    ) -> Option<FrameStep> {
         let retained = self.retained.as_mut()?;
         let (column, next) = match retained.tail {
             Some(m) => {
                 retained.tail = Some(m + 1);
-                retained.column(m, ctx.node)?
+                retained.column(m, self.column, ctx.node)?
             }
             None if !retained.prefix_done => {
-                retained.prefix_column(self.column as usize, &self.resume)?
+                retained.prefix_column(ctx, content, self.column as usize, &self.resume)?
             }
             None => return None,
         };
@@ -954,7 +1060,7 @@ impl Columns {
         for child in &column.pieces {
             self.place(ctx, position, *child, budget);
         }
-        self.record.push(column);
+        self.record_column(ctx, content, column);
         Some(match next {
             Some(next) => {
                 self.column = self.column.checked_add(1).expect("column ordinal overflow");
@@ -1004,7 +1110,8 @@ impl SolverFrame for Columns {
                 if segment.is_empty() {
                     return self.end_row(ctx, budget);
                 }
-                if let Some(step) = self.take_back(ctx, budget) {
+                self.forced |= self.resume.forced();
+                if let Some(step) = self.take_back(ctx, &content, budget) {
                     return step;
                 }
                 if let Some(retained) = &mut self.retained {
@@ -1016,21 +1123,8 @@ impl SolverFrame for Columns {
                     &self.resume,
                     self.available_block,
                     segment,
-                    if self.metrics.inner(1).is_none()
-                        && style.column_style().fill == ColumnFill::Auto
-                    {
-                        cut::CutPurpose::PlaceNaturalSequential
-                    } else if self.metrics.definite[1]
-                        && style.column_style().fill == ColumnFill::Auto
-                        && self.segment + 1 == self.segments.len()
-                    {
-                        cut::CutPurpose::PlaceDefiniteSequential
-                    } else {
-                        cut::CutPurpose::Place {
-                            balanced_tracks: style.column_style().fill == ColumnFill::Balance
-                                && self.tracks.as_ref().unwrap().count > 1,
-                        }
-                    },
+                    self.row_block.as_ref(),
+                    cut::CutPurpose::Place(self.placement(style)),
                 );
                 let column = match column {
                     Ok(column) => column,
@@ -1046,15 +1140,19 @@ impl SolverFrame for Columns {
                     self.place(ctx, position, *child, budget);
                 }
                 let next = column.next.clone();
-                self.record.push(RecordedColumn {
-                    pieces: column.children.clone(),
-                    next: next.as_ref().map(Resume::to_bytes),
-                    start: self.resume.start(),
-                    reach: column.reach,
-                });
+                self.record_column(
+                    ctx,
+                    &content,
+                    RecordedColumn {
+                        pieces: column.children.clone(),
+                        next: next.as_ref().map(Resume::to_bytes),
+                        start: self.resume.start(),
+                        reach: column.reach,
+                    },
+                );
                 column.release(&ctx.arena);
                 if let (Some(retained), Some(next)) = (&mut self.retained, &next) {
-                    retained.tail = retained.converge(next, ctx.node);
+                    retained.tail = retained.converge(ctx, &content, next);
                 }
                 match next {
                     Some(next) => {
@@ -1065,8 +1163,24 @@ impl SolverFrame for Columns {
                     None => self.end_row(ctx, budget),
                 }
             }
+            Phase::Flow(_) => self.place_flow_child(ctx, budget),
             Phase::Spanner => self.place_spanner(ctx, budget),
-            Phase::Position => self.position_step(ctx, budget),
+            Phase::Position(shift) => {
+                if let Some((rect, mut offset)) = self.scrolled.pop_front() {
+                    offset.y = offset.y + shift;
+                    self.scroll.include_reachable(
+                        rect,
+                        offset,
+                        style.scrollport(self.size),
+                        style.writing.reversed_physical_axes(),
+                    );
+                    return FrameStep::Continue;
+                }
+                // Boxes positioned against the final scrollport already
+                // include the row alignment in their static positions.
+                self.phase = Phase::Position(ZERO);
+                self.position_step(ctx, budget)
+            }
             Phase::Release => {
                 if let Some(id) = self.refs.pop() {
                     ctx.arena.release(id);

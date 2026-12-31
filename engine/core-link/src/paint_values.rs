@@ -164,7 +164,7 @@ fn uses_filter(plan: &Plan, draw: impl Fn(&FilterList) -> bool) -> bool {
         }
         (!draw(&FilterList::parse(value.as_str()?)?)).then_some(())
     };
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_style(StyleId::Filter)
             && binding_closed_values_with::<GUARD_CALLS>(plan, &b, true, inactive).is_none()
     })
@@ -319,7 +319,7 @@ pub fn plan_uses_entry_keyframes(p: &Plan) -> bool {
 pub fn plan_uses_animation_start(p: &Plan) -> bool {
     plan_uses_entry_keyframes(p)
         && p.bindings
-            .iter()
+            .unique_iter()
             .any(|b| has_style_value(p, &b, &[StyleId::AnimationStartTime]))
 }
 

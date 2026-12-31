@@ -452,6 +452,133 @@ fn contained_scroll_sizes_require_reachable_fixed_content() {
     );
 }
 
+pub(crate) const BALANCED: &str = r#"<p>Balanced columns</p>
+    <div id="t" style="columns:3;column-gap:0;width:120px" data-expected-height="45">
+      <div style="padding:9px 0 13px">
+        <div style="contain:size;height:36px"></div>
+        <div style="contain:size;height:15px"></div>
+      </div>
+    </div>"#;
+
+pub(crate) const FORCED: &str = r#"<div id="t" style="position:relative;width:118px;
+        column-width:78px;columns:2;column-gap:6px" data-expected-height="41">
+      <div style="break-after:column;height:6px"></div>
+      <div style="break-after:column;height:17px"></div>
+      <div style="contain:size;height:41px" data-offset-x="124"></div>
+    </div>"#;
+
+#[test]
+fn balanced_columns_keep_forced_overflow_tracks() {
+    admit(FORCED, CHECK);
+    let wider = FORCED.replace("gap:6px", "gap:10px");
+    assert!(matches!(fixture(&wider, CHECK, HARNESS).outcome,
+        Outcome::Differs(d) if d.attribute == "data-offset-x" && d.got == "128"));
+}
+
+pub(crate) const SINGLE: &str = r#"<div id="t" style="columns:3;width:126px" data-expected-height="58">
+    <div style="padding:9px 0 13px"><div style="contain:size;height:36px"></div></div>
+    </div>"#;
+
+#[test]
+fn balanced_columns_keep_outer_padding_with_the_contained_blocks() {
+    admit(SINGLE, CHECK);
+    admit(BALANCED, CHECK);
+    admit(&BALANCED.replace("columns:3", "column-count:3"), CHECK);
+    admit(
+        &BALANCED.replace(
+            "padding:",
+            "border-left-style:solid;border-left-width:0;padding:",
+        ),
+        CHECK,
+    );
+    let smaller = BALANCED.replace("height:36px", "height:23px");
+    assert!(matches!(fixture(&smaller, CHECK, HARNESS).outcome,
+        Outcome::Differs(d) if d.attribute == "data-expected-height" && d.got == "32"));
+}
+
+#[test]
+fn balanced_columns_keep_both_empty_edges() {
+    let page = r#"<div id="t" style="columns:4;width:136px" data-expected-height="26">
+        <div style="border-top:8px solid;padding-bottom:18px"></div></div>"#;
+    admit(page, CHECK);
+    let taller = page.replace("18px", "25px");
+    assert!(matches!(fixture(&taller, CHECK, HARNESS).outcome,
+        Outcome::Differs(d) if d.got == "33"));
+}
+
+#[test]
+fn balanced_columns_require_independent_block_sizes() {
+    for page in [
+        BALANCED.replacen("contain:size;", "", 1),
+        BALANCED.replace("<p>", r#"<p style="float:left">"#),
+        BALANCED.replace(
+            "height:15px\"></div>",
+            r#"height:15px"></div><div style="contain:size;height:9px"></div>"#,
+        ),
+        BALANCED.replace("height:15px\"></div>", "height:15px\">X</div>"),
+        BALANCED.replace("height:15px", "height:15px;break-after:column"),
+        FORCED.replacen("break-after:column;", "", 1),
+        FORCED.replace("height:17px", "height:60px"),
+        FORCED.replace("height:41px", "height:41px;break-after:column"),
+    ] {
+        refuse(&page, CHECK, "column contents");
+    }
+    for page in [
+        BALANCED.replace("gap:0", "gap:10%"),
+        BALANCED.replace("padding:", "border-left-style:solid;padding:"),
+        BALANCED.replace("padding:", "border-right-style:solid;padding:"),
+        BALANCED.replace("padding:9px", "min-height:80px;padding:9px"),
+        BALANCED.replace("padding:9px", "margin-top:-4px;padding:9px"),
+        BALANCED.replace("height:36px", "height:36px;margin:7px"),
+        BALANCED.replace("height:15px", "height:15px;float:left"),
+        BALANCED.replace("height:36px", "height:36px;contain-intrinsic-size:5px"),
+    ] {
+        refuse(&page, CHECK, "column style");
+    }
+    for page in [
+        BALANCED.replace("width:120px", "width:auto"),
+        BALANCED.replace("gap:0", "gap:60px"),
+        BALANCED.replace("height:15px", "height:25%"),
+        BALANCED.replace("height:36px", "height:0"),
+        FORCED.replace("column-width:78px;columns:2", "columns:2;column-width:78px"),
+    ] {
+        refuse(&page, CHECK, "column sizing");
+    }
+}
+
+#[test]
+fn balanced_columns_refuse_fragment_and_label_measurements() {
+    refuse(
+        &BALANCED.replace("<p>", r#"<p data-expected-height="17">"#),
+        "<script>checkLayout('body')</script>",
+        "column geometry",
+    );
+    for page in [
+        FORCED.replace("position:relative;", ""),
+        FORCED.replace("data-offset-x", "data-expected-width"),
+        BALANCED.replace("data-expected-height", "data-offset-y"),
+        BALANCED.replace("data-expected-height", "data-expected-scroll-height"),
+        BALANCED.replace(
+            "style=\"padding",
+            r#"data-expected-height="73" style="padding"#,
+        ),
+        BALANCED.replace("style=\"contain", r#"data-offset-x="0" style="contain"#),
+    ] {
+        refuse(&page, CHECK, "column geometry");
+    }
+    for page in [
+        format!("<style>#t::before{{content:'';display:block;height:22px}}</style>{BALANCED}"),
+        format!("<style>body{{padding-top:20px}}</style>{BALANCED}"),
+    ] {
+        refuse(&page, CHECK, "column context");
+    }
+    refuse(
+        r#"<div id="t" style="height:16px;break-after:column" data-expected-height="16"></div>"#,
+        CHECK,
+        "column break",
+    );
+}
+
 pub(crate) const COLUMNS: &str = r#"<div id="t" style="display:inline-block;columns:32px 3;column-gap:5px;
         contain:size;contain-intrinsic-size:none 24px;border:2px solid"
         data-expected-client-width="106" data-expected-client-height="24"></div>"#;

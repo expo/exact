@@ -1103,6 +1103,9 @@ pub(super) fn compile_and_link(
         if hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
+        } else if ctx.own.config.app_services.packages {
+            bridge.push_str("bool exact_mac_calls_transfer(void *, void *);\n");
+            sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
         }
     }
     if ctx.resident.is_some_and(|recipe| recipe.kind.calls()) {

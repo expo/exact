@@ -12,6 +12,9 @@ pub(crate) enum Mail {
     /// The answer to the call as an IBSL v1 table shared without a copy (LLP 1279 D4).
     #[cfg(feature = "app-code")]
     CalledTable(u64, exact_engine_api::SharedBytes),
+    /// A compiled-code stream update or resource refresh (LLP 1279 step 5c).
+    #[cfg(feature = "app-code")]
+    Compiled(crate::app_code::CompiledMail),
     Fetched(Capability, Reply),
     #[cfg(feature = "loopback-stream")]
     Records(crate::ndjson::Batch),
@@ -55,6 +58,10 @@ impl Mail {
         #[cfg(any(test, feature = "services"))]
         if let Self::Sent(..) = self {
             return true;
+        }
+        #[cfg(feature = "app-code")]
+        if let Self::Compiled(mail) = self {
+            return mail.streamed();
         }
         #[cfg(all(any(test, feature = "services"), feature = "script-worker"))]
         if let Self::Read(..) = self {

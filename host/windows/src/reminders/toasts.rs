@@ -1,15 +1,19 @@
 //! The toasts of an app that has no installer.
-use super::{Click, Context, Notifier, NOT_FOUND};
+use super::{Click, Context, Notifier, Scheduler, NOT_FOUND};
+use crate::modules::schedule::Clock;
 use std::{collections::VecDeque, fs, path::Path, ptr::null_mut, sync::Mutex};
 use windows::{
     core::{Error, Interface, HSTRING},
     Data::Xml::Dom::XmlDocument,
-    Foundation::{IPropertyValue, TypedEventHandler},
-    UI::Notifications::{ToastActivatedEventArgs, ToastNotification, ToastNotificationManager},
+    Foundation::{DateTime, IPropertyValue, TypedEventHandler},
+    UI::Notifications::{
+        ScheduledToastNotification, ToastActivatedEventArgs, ToastNotification,
+        ToastNotificationManager, ToastNotifier,
+    },
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
-    System::Registry::*,
+    Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, FILETIME, SYSTEMTIME},
+    System::{Registry::*, RemoteDesktop::*, SystemInformation::GetSystemTimeAsFileTime, Time::*},
 };
 
 const GROUP: &str = "exact";
@@ -112,6 +116,10 @@ impl Toasts {
         format!(r"Software\Classes\AppUserModelId\{}", self.id)
     }
 
+    fn notifier(&self) -> windows::core::Result<ToastNotifier> {
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(self.id))
+    }
+
     /// `exact build windows` makes no installer, so the first reminder of a run registers the app.
     fn register(&mut self, context: &Context) -> Result<(), String> {
         if self.registered {
@@ -137,9 +145,143 @@ impl Toasts {
     }
 }
 
-fn toast(tag: &str, xml: &str, click: Click) -> windows::core::Result<ToastNotification> {
+/// Windows counts 100 ns from 1601.
+const EPOCH: i64 = 11_644_473_600_000;
+
+fn epoch_ms(ticks: i64) -> i64 {
+    ticks.div_euclid(10_000) - EPOCH
+}
+
+/// A `Date` can be later than Windows can count, and then this is its last instant.
+fn ticks(ms: i64) -> i64 {
+    (ms + EPOCH).saturating_mul(10_000)
+}
+
+fn count(time: FILETIME) -> i64 {
+    (i64::from(time.dwHighDateTime) << 32) | i64::from(time.dwLowDateTime)
+}
+
+/// The clock and the time zone of this computer.
+pub struct LocalTime;
+
+impl Clock for LocalTime {
+    fn now(&self) -> i64 {
+        let mut now = FILETIME::default();
+        // SAFETY: The call writes one FILETIME.
+        unsafe { GetSystemTimeAsFileTime(&mut now) };
+        epoch_ms(count(now))
+    }
+
+    fn offset(&self, at: i64) -> i64 {
+        // The functions keep milliseconds, so the difference is exact.
+        let utc = ticks(at);
+        let file = FILETIME {
+            dwLowDateTime: utc as u32,
+            dwHighDateTime: (utc >> 32) as u32,
+        };
+        let mut local = FILETIME::default();
+        let [mut system, mut shown] = [SYSTEMTIME::default(); 2];
+        // SAFETY: Each call reads and writes one structure. Null names the current time zone.
+        let converted = unsafe {
+            FileTimeToSystemTime(&file, &mut system) != 0
+                && SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(), &system, &mut shown) != 0
+                && SystemTimeToFileTime(&shown, &mut local) != 0
+        };
+        if converted {
+            (count(local) - utc) / 10_000
+        } else {
+            0
+        }
+    }
+}
+
+fn document(xml: &str) -> windows::core::Result<XmlDocument> {
     let document = XmlDocument::new()?;
     document.LoadXml(&HSTRING::from(xml))?;
+    Ok(document)
+}
+
+fn later(tag: &str, at: i64, xml: &str) -> windows::core::Result<ScheduledToastNotification> {
+    let time = DateTime {
+        UniversalTime: ticks(at),
+    };
+    let toast =
+        ScheduledToastNotification::CreateScheduledToastNotification(&document(xml)?, time)?;
+    toast.SetTag(&HSTRING::from(tag))?;
+    toast.SetGroup(&HSTRING::from(GROUP))?;
+    Ok(toast)
+}
+
+/// Remove the app's scheduled toasts with this tag, and return their times.
+fn unschedule(notifier: &ToastNotifier, tag: &str) -> windows::core::Result<Vec<i64>> {
+    let mut times = Vec::new();
+    for toast in notifier.GetScheduledToastNotifications()? {
+        if toast.Tag()? == tag && toast.Group()? == GROUP {
+            times.push(epoch_ms(toast.DeliveryTime()?.UniversalTime));
+            notifier.RemoveFromSchedule(&toast)?;
+        }
+    }
+    Ok(times)
+}
+
+impl Scheduler for Toasts {
+    fn add(&mut self, context: &Context, tag: &str, at: i64, xml: &str) -> Result<(), String> {
+        let toast = later(tag, at, xml).map_err(failed)?;
+        if cfg!(feature = "authored-tests") {
+            return Ok(());
+        }
+        self.register(context)?;
+        self.notifier()
+            .and_then(|notifier| notifier.AddToSchedule(&toast))
+            .map_err(failed)
+    }
+
+    fn clear(&mut self, tag: &str) -> Result<Vec<i64>, String> {
+        if cfg!(feature = "authored-tests") || !known(&self.key()) {
+            return Ok(Vec::new());
+        }
+        self.notifier()
+            .and_then(|notifier| unschedule(&notifier, tag))
+            .map_err(failed)
+    }
+
+    fn showing(&mut self, tag: &str) -> Option<String> {
+        if cfg!(feature = "authored-tests") {
+            return None;
+        }
+        let history = ToastNotificationManager::History().ok()?;
+        let shown = history.GetHistoryWithId(&HSTRING::from(self.id)).ok()?;
+        let ours = |toast: &ToastNotification| {
+            toast.Tag().is_ok_and(|own| own == tag) && toast.Group().is_ok_and(|own| own == GROUP)
+        };
+        let toast = shown.into_iter().find(ours)?;
+        Some(toast.Content().ok()?.GetXml().ok()?.to_string())
+    }
+
+    fn signed_in(&self) -> i64 {
+        let mut info: *mut WTSINFOW = null_mut();
+        let mut bytes = 0;
+        // SAFETY: The call allocates one WTSINFOW, which is read before it is freed.
+        unsafe {
+            let read = WTSQuerySessionInformationW(
+                WTS_CURRENT_SERVER_HANDLE,
+                WTS_CURRENT_SESSION,
+                WTSSessionInfo,
+                (&raw mut info).cast(),
+                &mut bytes,
+            );
+            if read == 0 || info.is_null() {
+                return 0;
+            }
+            let time = epoch_ms((*info).LogonTime);
+            WTSFreeMemory(info.cast());
+            time
+        }
+    }
+}
+
+fn toast(tag: &str, xml: &str, click: Click) -> windows::core::Result<ToastNotification> {
+    let document = document(xml)?;
     let toast = ToastNotification::CreateToastNotification(&document)?;
     toast.SetTag(&HSTRING::from(tag))?;
     toast.SetGroup(&HSTRING::from(GROUP))?;
@@ -185,9 +327,9 @@ impl Notifier for Toasts {
             return Ok(());
         }
         self.register(context)?;
-        let id = HSTRING::from(self.id);
-        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&id).map_err(failed)?;
-        notifier.Show(&toast).map_err(failed)?;
+        self.notifier()
+            .and_then(|notifier| notifier.Show(&toast))
+            .map_err(failed)?;
         self.shown.retain(|(shown, _)| shown != tag);
         self.shown.truncate(KEPT - 1);
         self.shown.push_front((tag.to_owned(), toast));
@@ -274,6 +416,34 @@ mod tests {
         assert_eq!(toast.Tag().unwrap(), "review");
         let text = toast.Content().unwrap().InnerText().unwrap().to_string();
         assert_eq!(text, "Tea & <b>milk</b> at 5\nor 6");
+    }
+
+    #[test]
+    fn the_local_time_is_a_whole_number_of_minutes_from_utc() {
+        assert_eq!(epoch_ms(ticks(1_767_225_600_123)), 1_767_225_600_123);
+        assert_eq!(ticks(8_640_000_000_000_000), i64::MAX);
+        assert!(LocalTime.now() > 1_767_225_600_000);
+        // Zones are from 12 hours behind UTC to 14 ahead.
+        let offset = LocalTime.offset(1_767_225_600_123);
+        assert_eq!(offset % 60_000, 0);
+        assert!((-12 * 3_600_000..=14 * 3_600_000).contains(&offset));
+    }
+
+    /// Windows keeps the toast for an hour from now and gives it back. Nothing is shown.
+    #[test]
+    fn windows_keeps_a_toast_until_it_is_taken_back() {
+        let id = format!("org.exact.ToastTest.Later.{}", std::process::id());
+        let key = Cleanup(format!(r"Software\Classes\AppUserModelId\{id}"));
+        register(&key.0, "Toast test", None).unwrap();
+        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&id.into()).unwrap();
+        let at = LocalTime.now() + 3_600_000;
+        for tag in ["review", "other"] {
+            let toast = later(tag, at, &crate::reminders::xml("Tea", None, &[])).unwrap();
+            notifier.AddToSchedule(&toast).unwrap();
+        }
+        assert_eq!(unschedule(&notifier, "review").unwrap(), [at]);
+        assert!(unschedule(&notifier, "review").unwrap().is_empty());
+        assert_eq!(unschedule(&notifier, "other").unwrap(), [at]);
     }
 
     /// On a Windows desktop, type 42 in the toast and press Send.

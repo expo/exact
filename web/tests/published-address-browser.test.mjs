@@ -796,3 +796,34 @@ for (const flags of [[], ['--dev']]) {
     expect(await page.locator('body').textContent()).toContain('"detail":"/missing"');
   }, flags), 120000);
 }
+
+published('a path choice checks the segment after choosing the first matching prefix',
+  'path-choice', await Bun.file(join(import.meta.dir, 'path-choice.contract')).text(), '/', async (page, mode) => {
+    for (const [button, path] of [
+      ['Red', '/red/a%20b'],
+      ['Blue', '/blue/%E6%9D%B1%E4%BA%AC'],
+      ['Gold', '/gold/42'],
+      ['Empty', '/gold/42'],
+      ['Slash', '/gold/42'],
+      ['Half', '/gold/%EF%BF%BD'],
+    ]) {
+      await press(page, button);
+      expect(new URL(page.url()).pathname).toBe(path);
+      expect(await page.getByTestId('address').textContent()).toBe(path);
+      expect(await page.getByTestId('url').textContent()).toBe(path);
+    }
+    await page.getByLabel('Segment').evaluate(field => {
+      field.value = '\ud800';
+      field.dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    await press(page, 'Red');
+    expect(new URL(page.url()).pathname).toBe('/gold/%EF%BF%BD');
+    expect(await page.getByTestId('address').textContent()).toBe('/gold/%EF%BF%BD');
+    if (mode === 'release') {
+      // Each inlined copy of the action needs one segment check.
+      const script = await page.evaluate(() => fetch('/').then(r => r.text()));
+      const copies = script.match(/"\/red\/"/g)?.length;
+      expect(copies).toBeGreaterThan(0);
+      expect(script.match(/PathParameter:/g)).toHaveLength(copies);
+    }
+  });

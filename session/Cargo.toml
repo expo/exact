@@ -31,7 +31,7 @@ exact-js-api = { path = "../js/api" }
 exact-js-ibex = { path = "../js/ibex", features = ["test-zone", "direct"] }
 exact-js-ibex-compile = { path = "../js/ibex-compile" }
 exact-library-build = { path = "../app-library/build" }
-exact-library-session = { path = "../app-library/session", features = ["http", "sockets", "host-load", "timers", "secrets", "files", "background"] }
+exact-library-session = { path = "../app-library/session", features = ["http", "sockets", "host-load", "timers", "secrets", "files", "background", "packages", "platform", "streams", "refresh"] }
 exact-service-http = { path = "../services/http" }
 exact-service-sockets = { path = "../services/sockets" }
 exact-service-secrets = { path = "../services/secrets", features = ["memory-keys"] }

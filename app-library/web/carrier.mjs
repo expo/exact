@@ -1,12 +1,82 @@
 // Runs one plain WebAssembly app library for one session, in turns (LLP 1279 D1, D2; LLP 1279.000 D3).
 import {
+  SESSION,
+  LIMIT_BYTES,
+  LIMIT_KEPT,
+  EVENT_LIFE_TASK_RESULT,
+  EVENT_SECRET_RESULT,
+  EVENT_FILE_RESULT,
+  EVENT_BG_RESULT,
+  EVENT_PACKAGE_RESULT,
+  EVENT_PLATFORM_MAIN_RESULT,
+  EVENT_HTTP_HEAD,
+  EVENT_HTTP_CHUNK,
+  EVENT_HTTP_BODY_WANT,
+  EVENT_HTTP_FAILED,
+  EVENT_HTTP_FILE_DONE,
+  EVENT_TRANSFER_RESULT,
+  EVENT_HTTP_PROGRESS,
+  EVENT_WS_OPENED,
+  EVENT_WS_MESSAGE,
+  EVENT_WS_SENT,
+  EVENT_WS_CLOSED,
+  EVENT_WS_FAILED,
+  WORK_ANSWER,
+  WORK_FAIL,
+  WORK_SEND,
+  WORK_KEEP,
+  WORK_RELEASE,
+  WORK_AGAIN,
+  WORK_REOPEN,
+  WORK_ANSWER_VIEW,
+  WORK_ANSWER_HANDLE,
+  WORK_TIMER_SET,
+  WORK_TIMER_CLEAR,
+  WORK_LIFE_BEGIN_TASK,
+  WORK_LIFE_END_TASK,
+  WORK_SECRET,
+  WORK_FILE,
+  WORK_BG,
+  WORK_PACKAGE_CALL,
+  WORK_PACKAGE_SUBSCRIBE,
+  WORK_PACKAGE_UNSUBSCRIBE,
+  WORK_PLATFORM_MAIN,
+  WORK_STREAM_OPEN,
+  WORK_STREAM_EMIT,
+  WORK_STREAM_EMIT_VIEW,
+  WORK_STREAM_EMIT_HANDLE,
+  WORK_STREAM_END,
+  WORK_REFRESH,
+  WORK_HTTP_OPEN,
+  WORK_HTTP_READ,
+  WORK_HTTP_BODY_CHUNK,
+  WORK_HTTP_CANCEL,
+  WORK_TRANSFER,
+  WORK_WS_CONNECT,
+  WORK_WS_SEND,
+  WORK_WS_READ,
+  WORK_WS_CLOSE,
+  LIFE_FOREGROUND,
+  LIFE_BACKGROUND,
+  FILE_ASSET,
+  BG_AVAILABILITY,
+  PKG_EVENT_ITEM,
+  PKG_EVENT_ERROR,
+  STREAM_LATEST,
+  HTTP_BODY_BYTES,
+  NET_ERR_OTHER,
+  NET_ERR_CANCELLED,
+} from './abi.mjs';
+import {
   Events,
   WEB_REFUSAL_BACKGROUND,
   WEB_REFUSAL_LIFE_BG_TASK,
+  WEB_REFUSAL_PLATFORM,
   WEB_REFUSAL_SECRETS,
   asBytes,
   copyWorkOut,
   createOpfsStore,
+  createWebStream,
   decodeWorkBatch,
   handleWebFileWork,
   inspectWasmModule,
@@ -22,232 +92,11 @@ import {
   writeNetEvent,
 } from './net.mjs';
 
-export { createWebNetService, reserve };
+export { LIMIT_BYTES, createWebNetService, reserve };
 
 const VIEW_SIZE = 16;
 const BATCH_SIZE = 16;
 const HOST_SIZE = 16;
-
-// BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15)
-const VERSION = 1;
-const SESSION = 0;
-const LIMIT_RECORDS = 4096;
-export const LIMIT_BYTES = 16777216;
-const LIMIT_KEPT = 268435456;
-
-const EXPORT_SOURCE = 1;
-const EXPORT_FUNCTION = 2;
-
-const EVENT_OPENED = 1;
-const EVENT_CALL = 2;
-const EVENT_DROPPED = 3;
-const EVENT_REPLY = 4;
-const EVENT_REPLY_FAILED = 5;
-const EVENT_KEPT = 6;
-const EVENT_CLOCK = 20;
-const EVENT_TIMER_FIRED = 21;
-const EVENT_LIFE = 22;
-const EVENT_LIFE_TASK_RESULT = 23;
-const EVENT_SECRET_RESULT = 24;
-const EVENT_FILE_RESULT = 25;
-const EVENT_FILE_CHANGED = 26;
-const EVENT_BG_RESULT = 27;
-const EVENT_HTTP_HEAD = 30;
-const EVENT_HTTP_CHUNK = 31;
-const EVENT_HTTP_BODY_WANT = 32;
-const EVENT_HTTP_FAILED = 33;
-const EVENT_HTTP_FILE_DONE = 34;
-const EVENT_TRANSFER_RESULT = 35;
-const EVENT_TRANSFER_EVENT = 36;
-const EVENT_HTTP_PROGRESS = 37;
-const EVENT_WS_OPENED = 40;
-const EVENT_WS_MESSAGE = 41;
-const EVENT_WS_SENT = 42;
-const EVENT_WS_CLOSED = 43;
-const EVENT_WS_FAILED = 44;
-
-const WORK_ANSWER = 1;
-const WORK_FAIL = 2;
-const WORK_SEND = 3;
-const WORK_KEEP = 4;
-const WORK_RELEASE = 5;
-const WORK_AGAIN = 6;
-const WORK_REOPEN = 7;
-const WORK_ANSWER_VIEW = 8;
-const WORK_ANSWER_HANDLE = 9;
-const WORK_TIMER_SET = 20;
-const WORK_TIMER_CLEAR = 21;
-const WORK_LIFE_BEGIN_TASK = 22;
-const WORK_LIFE_END_TASK = 23;
-const WORK_SECRET = 24;
-const WORK_FILE = 25;
-const WORK_BG = 27;
-const WORK_HTTP_OPEN = 30;
-const WORK_HTTP_READ = 31;
-const WORK_HTTP_BODY_CHUNK = 32;
-const WORK_HTTP_CANCEL = 33;
-const WORK_TRANSFER = 34;
-const WORK_WS_CONNECT = 40;
-const WORK_WS_SEND = 41;
-const WORK_WS_READ = 42;
-const WORK_WS_CLOSE = 43;
-
-const TAG_NUMBER = 0;
-const TAG_BOOL = 1;
-const TAG_TEXT = 2;
-const TAG_UNIT = 3;
-const TAG_NONE = 4;
-const TAG_SOME = 5;
-const TAG_LIST = 6;
-const TAG_RECORD = 7;
-
-const LIFE_FOREGROUND = 1;
-const LIFE_BACKGROUND = 2;
-const LIFE_MEMORY_WARNING = 3;
-const LIFE_TASK_EXPIRING = 4;
-
-const SECRET_READ = 1;
-const SECRET_WRITE = 2;
-const SECRET_DELETE = 3;
-const SECRET_KEY_MAKE = 4;
-const SECRET_KEY_PUBLIC = 5;
-const SECRET_KEY_SIGN = 6;
-const SECRET_KEY_DECRYPT = 7;
-const SECRET_KEY_AGREE = 8;
-const SECRET_KEY_DELETE = 9;
-
-const SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY = 0;
-const SECRET_ACCESSIBLE_AFTER_FIRST_UNLOCK = 1;
-const SECRET_ACCESSIBLE_WHEN_UNLOCKED_THIS_DEVICE_ONLY = 2;
-const SECRET_ACCESSIBLE_WHEN_UNLOCKED = 3;
-const SECRET_ACCESSIBLE_WHEN_PASSCODE_SET_THIS_DEVICE_ONLY = 4;
-
-const SECRET_UNLOCK_NONE = 0;
-const SECRET_UNLOCK_USER_PRESENCE = 1;
-const SECRET_UNLOCK_BIOMETRY_ANY = 2;
-const SECRET_UNLOCK_BIOMETRY_CURRENT_SET = 3;
-const SECRET_UNLOCK_DEVICE_PASSCODE = 4;
-
-const FILE_DIRS = 1;
-const FILE_ASSET = 2;
-const FILE_PICK = 3;
-const FILE_OPEN_PICKED = 4;
-const FILE_CLOSE_PICKED = 5;
-const FILE_WATCH_START = 6;
-const FILE_WATCH_STOP = 7;
-const FILE_PRIVATE_READ = 8;
-const FILE_PRIVATE_WRITE = 9;
-const FILE_PRIVATE_REMOVE = 10;
-const FILE_PRIVATE_LIST = 11;
-
-const FILE_CHANGE_CREATED = 1;
-const FILE_CHANGE_MODIFIED = 2;
-const FILE_CHANGE_REMOVED = 3;
-const FILE_CHANGE_RENAMED = 4;
-const FILE_CHANGE_RESCAN = 5;
-
-const BG_AVAILABILITY = 1;
-const BG_REGISTER = 2;
-const BG_REQUEST = 3;
-const BG_UNREGISTER = 4;
-
-const HTTP_BODY_NONE = 0;
-const HTTP_BODY_BYTES = 1;
-const HTTP_BODY_STREAM = 2;
-const HTTP_BODY_FILE = 3;
-
-const HTTP_RESPONSE_STREAM = 0;
-const HTTP_RESPONSE_FILE = 1;
-
-const TRANSFER_START_DOWNLOAD = 1;
-const TRANSFER_START_UPLOAD = 2;
-const TRANSFER_LIST = 3;
-const TRANSFER_CANCEL = 4;
-const TRANSFER_STATUS = 5;
-const TRANSFER_FORGET = 6;
-
-const NET_ERR_OTHER = 0;
-const NET_ERR_TIMEOUT = 1;
-const NET_ERR_NO_CONNECTION = 2;
-const NET_ERR_NAME_NOT_FOUND = 3;
-const NET_ERR_TLS = 4;
-const NET_ERR_REFUSED_BY_GRANT = 5;
-const NET_ERR_CANCELLED = 6;
-const NET_ERR_HTTP_STATUS = 7;
-const NET_ERR_INVALID_INPUT = 8;
-const NET_ERR_PROTOCOL = 9;
-
-const TRANSFER_EVENT_PROGRESS = 1;
-const TRANSFER_EVENT_COMPLETED = 2;
-const TRANSFER_EVENT_FAILED = 3;
-const TRANSFER_EVENT_CANCELLED = 4;
-
-const WS_TEXT = 1;
-const WS_BINARY = 2;
-const WS_PING = 3;
-const WS_PONG = 4;
-// END GENERATED
-
-const NET_IDS = {
-  EVENT_HTTP_HEAD,
-  EVENT_HTTP_CHUNK,
-  EVENT_HTTP_BODY_WANT,
-  EVENT_HTTP_PROGRESS,
-  EVENT_HTTP_FAILED,
-  EVENT_HTTP_FILE_DONE,
-  EVENT_TRANSFER_RESULT,
-  EVENT_TRANSFER_EVENT,
-  EVENT_WS_OPENED,
-  EVENT_WS_MESSAGE,
-  EVENT_WS_SENT,
-  EVENT_WS_CLOSED,
-  EVENT_WS_FAILED,
-  WORK_HTTP_OPEN,
-  WORK_HTTP_READ,
-  WORK_HTTP_BODY_CHUNK,
-  WORK_HTTP_CANCEL,
-  WORK_TRANSFER,
-  WORK_WS_CONNECT,
-  WORK_WS_SEND,
-  WORK_WS_READ,
-  WORK_WS_CLOSE,
-  HTTP_BODY_NONE,
-  HTTP_BODY_BYTES,
-  HTTP_BODY_STREAM,
-  HTTP_BODY_FILE,
-  HTTP_RESPONSE_STREAM,
-  HTTP_RESPONSE_FILE,
-};
-
-const CORE_IDS = {
-  EVENT_OPENED,
-  EVENT_CALL,
-  EVENT_DROPPED,
-  EVENT_REPLY,
-  EVENT_REPLY_FAILED,
-  EVENT_KEPT,
-  EVENT_CLOCK,
-  EVENT_TIMER_FIRED,
-  EVENT_LIFE,
-  EVENT_LIFE_TASK_RESULT,
-  EVENT_BG_RESULT,
-  WORK_ANSWER,
-  WORK_ANSWER_VIEW,
-  WORK_ANSWER_HANDLE,
-  WORK_FAIL,
-  WORK_SEND,
-  WORK_KEEP,
-  WORK_RELEASE,
-  WORK_AGAIN,
-  WORK_REOPEN,
-  WORK_TIMER_SET,
-  WORK_TIMER_CLEAR,
-  WORK_LIFE_BEGIN_TASK,
-  WORK_LIFE_END_TASK,
-  WORK_SECRET,
-  WORK_FILE,
-  WORK_BG,
-};
 
 /** Why a call has no answer. `unknown` is true when a write may have happened. */
 export class LibraryFailure extends Error {
@@ -262,21 +111,10 @@ export class LibraryFailure extends Error {
 
 export const align8 = (n) => Math.ceil(n / 8) * 8;
 
-const newEvents = () => new Events(CORE_IDS, LIMIT_RECORDS);
-
-function decodeWork(records, views) {
-  return decodeWorkBatch(
-    records,
-    views,
-    CORE_IDS,
-    LIMIT_RECORDS,
-    (kind, fields, reader, v, expectWhole, expectText) =>
-      decodeNetWork(kind, fields, reader, v, expectWhole, expectText, NET_IDS),
-  );
-}
+const newEvents = () => new Events();
 
 export function inspectModule(module) {
-  return inspectWasmModule(module, VERSION, LIMIT_BYTES, EXPORT_SOURCE, EXPORT_FUNCTION);
+  return inspectWasmModule(module);
 }
 
 /**
@@ -323,6 +161,16 @@ export function start(module, services) {
     pushLife(kind, taskId = 0) {
       if (closed) return;
       inbox.push({ type: 'life', kind, taskId });
+      scheduleMicrotask();
+    },
+    givePackage(token, payload) {
+      if (closed || !token) return;
+      inbox.push({ type: 'service_reply', token, kind: EVENT_PACKAGE_RESULT, payload });
+      scheduleMicrotask();
+    },
+    pushPackageEvent(openingNum, event) {
+      if (closed) return;
+      inbox.push({ type: 'pkg_event', opening: openingNum, event });
       scheduleMicrotask();
     },
   };
@@ -416,13 +264,48 @@ export function start(module, services) {
         break;
       case 'drop':
         if (opening !== null) {
-          const call = opening.calls.get(message.id);
-          if (call && call.resolve !== null) {
-            call.resolve = null;
-            call.reject = null;
+          const stream = opening.streams.get(message.id);
+          if (stream) {
+            opening.streams.delete(message.id);
             opening.events.dropped(message.id);
             opening.dropped.add(message.id);
+          } else {
+            const call = opening.calls.get(message.id);
+            if (call && call.resolve !== null) {
+              call.resolve = null;
+              call.reject = null;
+              opening.events.dropped(message.id);
+              opening.dropped.add(message.id);
+            }
           }
+        }
+        break;
+      case 'stream_demand':
+        if (
+          opening !== null
+          && opening.number === message.opening
+          && opening.streams.has(message.call)
+        ) {
+          opening.events.streamDemand(message.call, message.credits);
+        }
+        break;
+      case 'pkg_event':
+        if (
+          opening !== null
+          && opening.number === message.opening
+          && opening.pkgSubs.has(message.event.subId)
+        ) {
+          const ev = message.event;
+          if (ev.kind !== PKG_EVENT_ITEM) opening.pkgSubs.delete(ev.subId);
+          const viewEntries = (ev.views ?? []).map((b) => [++opening.lastHandle, b]);
+          opening.events.packageEvent(
+            ev.subId,
+            ev.kind,
+            ev.payload ?? null,
+            viewEntries,
+            ev.code ?? '',
+            ev.message ?? '',
+          );
         }
         break;
       case 'reply':
@@ -439,24 +322,18 @@ export function start(module, services) {
                 opening.events,
                 EVENT_HTTP_HEAD,
                 { request: reqId, status: rep.status, headers: rep.headers ?? [] },
-                () => (opening.lastHandle += 1n),
-                NET_IDS,
-              );
+                () => (opening.lastHandle += 1n));
               writeNetEvent(
                 opening.events,
                 EVENT_HTTP_CHUNK,
                 { request: reqId, bytes: rep.body ? asBytes(rep.body) : null, done: true },
-                () => (opening.lastHandle += 1n),
-                NET_IDS,
-              );
+                () => (opening.lastHandle += 1n));
             } else {
               writeNetEvent(
                 opening.events,
                 EVENT_HTTP_FAILED,
                 { request: reqId, reason: rep.reason },
-                () => (opening.lastHandle += 1n),
-                NET_IDS,
-              );
+                () => (opening.lastHandle += 1n));
             }
           } else {
             opening.lastHandle += 1n;
@@ -488,9 +365,7 @@ export function start(module, services) {
               opening.events,
               eventKind,
               { ...ev, request: reqId },
-              () => (opening.lastHandle += 1n),
-              NET_IDS,
-            );
+              () => (opening.lastHandle += 1n));
           }
         }
         break;
@@ -518,9 +393,7 @@ export function start(module, services) {
               opening.events,
               eventKind,
               { ...ev, socket: sockId },
-              () => (opening.lastHandle += 1n),
-              NET_IDS,
-            );
+              () => (opening.lastHandle += 1n));
           }
         }
         break;
@@ -575,14 +448,29 @@ export function start(module, services) {
               p.code ?? '',
               p.message ?? '',
             );
+          } else if (message.kind === EVENT_PACKAGE_RESULT) {
+            const viewEntries = p.ok ? (p.views ?? []).map((b) => [++opening.lastHandle, b]) : [];
+            opening.events.packageResult(
+              message.token.request,
+              p.ok,
+              p.value ?? null,
+              viewEntries,
+              p.code ?? '',
+              p.message ?? '',
+            );
+          } else if (message.kind === EVENT_PLATFORM_MAIN_RESULT) {
+            opening.events.platformMainResult(
+              message.token.request,
+              p.ok,
+              p.code ?? '',
+              p.message ?? '',
+            );
           } else if (message.kind === EVENT_TRANSFER_RESULT) {
             writeNetEvent(
               opening.events,
               EVENT_TRANSFER_RESULT,
               { request: message.token.request, ...p },
-              () => (opening.lastHandle += 1n),
-              NET_IDS,
-            );
+              () => (opening.lastHandle += 1n));
           }
         }
         break;
@@ -603,6 +491,8 @@ export function start(module, services) {
     });
     opening.events.call(asked.id, asked.source, asked.args, tables);
     opening.calls.set(asked.id, {
+      source: asked.source,
+      allowStream: asked.allowStream,
       resolve: asked.resolve,
       reject: asked.reject,
       wrote: false,
@@ -625,6 +515,8 @@ export function start(module, services) {
       sockets: new Set(),
       assetAborts: new Map(),
       timers: new Map(),
+      pkgSubs: new Map(),
+      streams: new Map(),
       monoStartMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
       lastRequest: 0,
       lastHandle: 0n,
@@ -710,6 +602,8 @@ export function start(module, services) {
     const answered = new Set();
     const kept = new Set(state.kept.keys());
     const timers = new Set(state.timers.keys());
+    const pkgSubs = new Set(state.pkgSubs.keys());
+    const streams = new Set(state.streams.keys());
     const sockets = new Set(state.sockets);
     let lastRequest = state.lastRequest;
     for (const item of work) {
@@ -717,12 +611,16 @@ export function start(module, services) {
       switch (item.kind) {
         case WORK_ANSWER:
         case WORK_ANSWER_VIEW:
+          if (!waits(item.call) || streams.has(item.call)) return 'an answer to a call that does not wait';
+          answered.add(item.call);
+          break;
         case WORK_FAIL:
           if (!waits(item.call)) return 'an answer to a call that does not wait';
           answered.add(item.call);
+          streams.delete(item.call);
           break;
         case WORK_ANSWER_HANDLE:
-          if (!waits(item.call)) return 'an answer to a call that does not wait';
+          if (!waits(item.call) || streams.has(item.call)) return 'an answer to a call that does not wait';
           if (events.viewed(item.handle) === undefined && !kept.has(item.handle)) {
             return 'it answers with a handle that it does not hold';
           }
@@ -735,9 +633,39 @@ export function start(module, services) {
         case WORK_SECRET:
         case WORK_FILE:
         case WORK_BG:
+        case WORK_PACKAGE_CALL:
+        case WORK_PLATFORM_MAIN:
           if (item.call !== SESSION && !waits(item.call)) return 'a request for a call that does not wait';
           if (item.request <= lastRequest) return 'the number of a request is used twice';
           lastRequest = item.request;
+          break;
+        case WORK_PACKAGE_SUBSCRIBE:
+          if (item.call !== SESSION && !waits(item.call)) return 'a package subscription for a call that does not wait';
+          if (pkgSubs.has(item.subId)) return 'the number of a package subscription is already active';
+          pkgSubs.add(item.subId);
+          break;
+        case WORK_PACKAGE_UNSUBSCRIBE:
+          pkgSubs.delete(item.subId);
+          break;
+        case WORK_STREAM_OPEN:
+          if (!waits(item.call) || streams.has(item.call)) return 'a stream open for a call that cannot stream';
+          streams.add(item.call);
+          break;
+        case WORK_STREAM_EMIT:
+        case WORK_STREAM_EMIT_VIEW:
+          if (!waits(item.call) || !streams.has(item.call)) return 'a stream sample for a call that is not streaming';
+          break;
+        case WORK_STREAM_EMIT_HANDLE:
+          if (!waits(item.call) || !streams.has(item.call)) return 'a stream sample for a call that is not streaming';
+          if (events.viewed(item.handle) === undefined && !kept.has(item.handle)) {
+            return 'it streams a handle that it does not hold';
+          }
+          break;
+        case WORK_STREAM_END:
+          if (!waits(item.call) || !streams.delete(item.call)) return 'a stream end for a call that is not streaming';
+          answered.add(item.call);
+          break;
+        case WORK_REFRESH:
           break;
         case WORK_WS_CONNECT:
           if (item.call !== SESSION && !waits(item.call)) return 'a socket for a call that does not wait';
@@ -773,15 +701,6 @@ export function start(module, services) {
     return null;
   }
 
-  const FILE_IDS = {
-    EVENT_FILE_RESULT,
-    FILE_ASSET,
-    FILE_PRIVATE_READ,
-    FILE_PRIVATE_WRITE,
-    FILE_PRIVATE_REMOVE,
-    FILE_PRIVATE_LIST,
-  };
-
   function armTimer(state, timerId, call, delayMs) {
     const openingNum = state.number;
     const entry = { call, handle: null };
@@ -797,6 +716,11 @@ export function start(module, services) {
         scheduleMicrotask();
       },
     );
+  }
+
+  function isLiveCall(state, callId) {
+    const call = state.calls.get(callId);
+    return Boolean(call && (call.resolve !== null || state.streams.has(callId)));
   }
 
   function startWorkItem(state, item, events) {
@@ -819,21 +743,27 @@ export function start(module, services) {
       }
       case WORK_FAIL: {
         state.answered = true;
-        const call = state.calls.get(item.call);
-        state.calls.delete(item.call);
-        call?.reject?.(new LibraryFailure('app', item.message, item.code));
+        const stream = state.streams.get(item.call);
+        if (stream) {
+          state.streams.delete(item.call);
+          state.calls.delete(item.call);
+          stream.fail(new LibraryFailure('app', item.message, item.code));
+        } else {
+          const call = state.calls.get(item.call);
+          state.calls.delete(item.call);
+          call?.reject?.(new LibraryFailure('app', item.message, item.code));
+        }
         break;
       }
       case WORK_SEND: {
         state.lastRequest = item.request;
         const req = item.requestObj;
         if (item.call !== SESSION) {
-          const call = state.calls.get(item.call);
-          if (call.resolve === null) {
+          if (!isLiveCall(state, item.call)) {
             state.events.reply(item.request, { ok: false, reason: 'nobody waits for this call any more' }, 0n);
             return;
           }
-          if (isWriteHttp(req.method, req.headers)) call.wrote = true;
+          if (isWriteHttp(req.method, req.headers)) state.calls.get(item.call).wrote = true;
         }
         state.requests.set(item.request, item.call);
         hostServices.send({ opening: state.number, request: item.request }, req);
@@ -843,8 +773,7 @@ export function start(module, services) {
         state.lastRequest = item.request;
         const req = item.requestObj;
         if (item.call !== SESSION) {
-          const call = state.calls.get(item.call);
-          if (call.resolve === null) {
+          if (!isLiveCall(state, item.call)) {
             writeNetEvent(
               state.events,
               EVENT_HTTP_FAILED,
@@ -853,12 +782,10 @@ export function start(module, services) {
                 errorKind: NET_ERR_CANCELLED,
                 reason: 'nobody waits for this call any more',
               },
-              () => (state.lastHandle += 1n),
-              NET_IDS,
-            );
+              () => (state.lastHandle += 1n));
             return;
           }
-          if (isWriteHttp(req.method, req.headers)) call.wrote = true;
+          if (isWriteHttp(req.method, req.headers)) state.calls.get(item.call).wrote = true;
         }
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
@@ -906,7 +833,7 @@ export function start(module, services) {
         break;
       }
       case WORK_WS_CONNECT: {
-        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) {
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) {
           writeNetEvent(
             state.events,
             EVENT_WS_FAILED,
@@ -917,9 +844,7 @@ export function start(module, services) {
               status: null,
               headers: [],
             },
-            () => (state.lastHandle += 1n),
-            NET_IDS,
-          );
+            () => (state.lastHandle += 1n));
           return;
         }
         state.sockets.add(item.socket);
@@ -975,10 +900,7 @@ export function start(module, services) {
         state.again = true;
         break;
       case WORK_TIMER_SET: {
-        if (item.call !== SESSION) {
-          const call = state.calls.get(item.call);
-          if (!call || call.resolve === null) return;
-        }
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
         const delayMs = item.delaySecs * 1000 + item.delayNanos / 1e6;
         armTimer(state, item.timerId, item.call, delayMs);
         break;
@@ -993,7 +915,7 @@ export function start(module, services) {
       }
       case WORK_LIFE_BEGIN_TASK: {
         state.lastRequest = item.request;
-        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         replies.giveService(token, EVENT_LIFE_TASK_RESULT, {
@@ -1007,7 +929,7 @@ export function start(module, services) {
         break;
       case WORK_SECRET: {
         state.lastRequest = item.request;
-        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         replies.giveService(token, EVENT_SECRET_RESULT, {
@@ -1019,7 +941,7 @@ export function start(module, services) {
       }
       case WORK_FILE: {
         state.lastRequest = item.request;
-        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         let signal;
@@ -1028,12 +950,12 @@ export function start(module, services) {
           state.assetAborts.set(item.request, ac);
           signal = ac.signal;
         }
-        handleWebFileWork(opfs, hostServices, replies, token, item, FILE_IDS, signal);
+        handleWebFileWork(opfs, hostServices, replies, token, item, signal);
         break;
       }
       case WORK_BG: {
         state.lastRequest = item.request;
-        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         if (item.action === BG_AVAILABILITY) {
@@ -1048,6 +970,126 @@ export function start(module, services) {
             message: WEB_REFUSAL_BACKGROUND,
           });
         }
+        break;
+      }
+      case WORK_PACKAGE_CALL: {
+        state.lastRequest = item.request;
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
+        state.requests.set(item.request, item.call);
+        const token = { opening: state.number, request: item.request };
+        if (typeof hostServices.packageCall === 'function') {
+          hostServices.packageCall(token, item, replies);
+        } else {
+          replies.givePackage(token, {
+            ok: false,
+            code: 'E_UNAVAILABLE',
+            message: `package ${item.pkg}.${item.operation} is unavailable on this host`,
+          });
+        }
+        break;
+      }
+      case WORK_PACKAGE_SUBSCRIBE: {
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
+        state.pkgSubs.set(item.subId, item.call);
+        if (typeof hostServices.packageSubscribe === 'function') {
+          hostServices.packageSubscribe(state.number, item.subId, item, replies);
+        } else {
+          replies.pushPackageEvent(state.number, {
+            subId: item.subId,
+            kind: PKG_EVENT_ERROR,
+            code: 'E_UNAVAILABLE',
+            message: `package event ${item.pkg}.${item.event} is unavailable on this host`,
+          });
+        }
+        break;
+      }
+      case WORK_PACKAGE_UNSUBSCRIBE: {
+        if (state.pkgSubs.delete(item.subId)) {
+          hostServices.packageUnsubscribe?.(state.number, item.subId);
+        }
+        break;
+      }
+      case WORK_PLATFORM_MAIN: {
+        state.lastRequest = item.request;
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
+        state.requests.set(item.request, item.call);
+        replies.giveService({ opening: state.number, request: item.request }, EVENT_PLATFORM_MAIN_RESULT, {
+          ok: false,
+          code: 'E_UNSUPPORTED',
+          message: WEB_REFUSAL_PLATFORM,
+        });
+        break;
+      }
+      case WORK_STREAM_OPEN: {
+        state.answered = true;
+        const call = state.calls.get(item.call);
+        const openingNum = state.number;
+        const callId = item.call;
+        if (call && !call.allowStream) {
+          const reject = call.reject;
+          call.resolve = null;
+          call.reject = null;
+          state.events.dropped(callId);
+          state.dropped.add(callId);
+          reject?.(
+            new LibraryFailure(
+              'unavailable',
+              `source \`${call.source}\` opened a stream, which this caller cannot receive`,
+            ),
+          );
+          break;
+        }
+        const stream = createWebStream(
+          item.streamKind === STREAM_LATEST,
+          item.capacity,
+          (credits) => {
+            inbox.push({ type: 'stream_demand', opening: openingNum, call: callId, credits });
+            scheduleMicrotask();
+          },
+          () => {
+            if (!closed) {
+              inbox.push({ type: 'drop', id: callId });
+              scheduleMicrotask();
+            }
+          },
+        );
+        state.streams.set(callId, stream);
+        if (call) {
+          const resolve = call.resolve;
+          call.resolve = null;
+          call.reject = null;
+          resolve?.(stream.handle);
+        }
+        break;
+      }
+      case WORK_STREAM_EMIT: {
+        state.streams.get(item.call)?.push({ bytes: item.value, isView: false, isBytes: false });
+        break;
+      }
+      case WORK_STREAM_EMIT_VIEW: {
+        state.streams.get(item.call)?.push({ bytes: item.value, isView: true, isBytes: item.isBytes });
+        break;
+      }
+      case WORK_STREAM_EMIT_HANDLE: {
+        const bytes = state.kept.get(item.handle) ?? events.viewed(item.handle);
+        if (bytes !== undefined) {
+          state.streams.get(item.call)?.push({ bytes, isView: true, isBytes: item.isBytes });
+        }
+        break;
+      }
+      case WORK_STREAM_END: {
+        const stream = state.streams.get(item.call);
+        state.streams.delete(item.call);
+        state.calls.delete(item.call);
+        stream?.end();
+        break;
+      }
+      case WORK_REFRESH: {
+        const owned = libraryExports.filter((e) => !e.function).map((e) => e.name);
+        const filtered = item.names.length === 0
+          ? owned
+          : item.names.filter((n) => owned.includes(n));
+        if (filtered.length > 0) hostServices.onRefresh?.(filtered);
         break;
       }
     }
@@ -1104,7 +1146,7 @@ export function start(module, services) {
     }
 
     // Re-read memory.buffer after exact_turn in case linear memory grew.
-    const copied = copyWorkOut(state.memory, workPtr, LIMIT_BYTES, LIMIT_RECORDS);
+    const copied = copyWorkOut(state.memory, workPtr);
     try {
       state.instance.exports.exact_release(state.app);
     } catch (err) {
@@ -1116,7 +1158,7 @@ export function start(module, services) {
     }
     let work;
     try {
-      work = decodeWork(copied.records, copied.views);
+      work = decodeWorkBatch(copied.records, copied.views, decodeNetWork);
     } catch (err) {
       return { error: `the library's work was refused: ${err.message}` };
     }
@@ -1193,6 +1235,12 @@ export function start(module, services) {
           clearTimeout(entry.handle);
         }
       }
+      for (const [subId, callId] of [...state.pkgSubs.entries()]) {
+        if (dropped.has(callId)) {
+          state.pkgSubs.delete(subId);
+          hostServices.packageUnsubscribe?.(state.number, subId);
+        }
+      }
     }
     if (reopen) {
       failed = false;
@@ -1221,6 +1269,14 @@ export function start(module, services) {
       clearTimeout(entry.handle);
     }
     state.timers.clear();
+    for (const subId of state.pkgSubs.keys()) {
+      hostServices.packageUnsubscribe?.(state.number, subId);
+    }
+    state.pkgSubs.clear();
+    for (const stream of state.streams.values()) {
+      stream.fail(new LibraryFailure('unavailable', why));
+    }
+    state.streams.clear();
     // Do not call exact_close on an instance that trapped.
     if (!state.trapped) {
       try {
@@ -1362,10 +1418,11 @@ export function start(module, services) {
       };
     },
 
-    ask(source, args, tables = []) {
+    ask(source, args, tables = [], options = undefined) {
       const id = nextCallId++;
       const argsBytes = asBytes(args);
       const tableBytes = tables.map(asBytes);
+      const allowStream = options?.stream !== false;
       let resolve, reject;
       const promise = new Promise((res, rej) => {
         resolve = res;
@@ -1380,6 +1437,7 @@ export function start(module, services) {
         type: 'ask',
         id,
         source: String(source),
+        allowStream,
         args: argsBytes,
         tables: tableBytes,
         resolve,

@@ -318,7 +318,7 @@ impl Roles {
 
 fn has_accent_scope(plan: &Plan) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.is_style(StyleId::AccentColor))
 }
 
