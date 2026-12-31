@@ -304,6 +304,7 @@ fn compute_stamp(
             "app-library/laser/exact_app.lsr",
             "app-library/laser/exact_laser_bridge.h",
             "app-library/laser/exact_laser_services.h",
+            "app-library/laser/exact_laser_net.h",
         ] {
             let p = root.join(hdr);
             if p.is_file() {

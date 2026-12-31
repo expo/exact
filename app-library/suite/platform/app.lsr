@@ -13,14 +13,20 @@ record App:
 fn probePlatform(edit app: App, call: u64):
 	platform_main_thread(call, TAG_MAIN, 42)
 
-fn on_platform_main(edit app: App, call: u64, tag: u64, ctx: u64, platform_kind: u32, ok: bool):
+// Runs on the host's main thread without access to App state.
+fn on_main(handles: PlatformHandles, tag: u64, ctx: u64) -> u64:
+	return u64(handles.platform_kind) * 1000 + ctx + tag - tag
+
+fn on_platform(edit app: App, call: u64, tag: u64, ctx: u64, result: u64, ok: bool):
 	if tag != TAG_MAIN: return
 	if not ok:
 		exact_fail(call, "E_UNSUPPORTED", "platform main_thread failed")
 		return
+	let platform_kind = u32(result / 1000)
+	let echoed_ctx = result % 1000
 	var out: u8[+]
 	out.add_all("platform:")
 	out.add_all(platform_kind_label(platform_kind))
 	out.add(':')
-	out.add_number(ctx)
+	out.add_number(echoed_ctx)
 	answer_probePlatform(call, out)

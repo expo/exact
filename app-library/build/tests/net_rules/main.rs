@@ -256,9 +256,13 @@ static void exact_lsr_dispatch_ws_(void *s, uint64_t rt, uint64_t sid, uint32_t 
 static void exact_lsr_dispatch_package_(void *s, uint64_t rt, uint64_t c, uint64_t t, uint64_t x, uint32_t ek, uint64_t r, bool ok) {
     DOOR(exact_laser_package)(&((exact_lsr_state_ *)s)->box, rt, c, t, x, ek, r, ok);
 }
-static void exact_lsr_dispatch_platform_main_(void *s, uint64_t c, uint64_t t, uint64_t x, uint32_t pk, bool ok) {
-    DOOR(exact_laser_platform_main)(&((exact_lsr_state_ *)s)->box, c, t, x, pk, ok);
+static void exact_lsr_dispatch_file_change_(void *s, uint64_t rt, uint64_t w, uint32_t k, const uint8_t *p, uint32_t n, uint64_t t, uint64_t x) { (void)s;(void)rt;(void)w;(void)k;(void)p;(void)n;(void)t;(void)x; }
+static uint64_t exact_lsr_dispatch_on_main_(uint32_t pk, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t t, uint64_t x) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h;(void)i;(void)j;(void)t;(void)x; return (uint64_t)pk; }
+static void exact_lsr_dispatch_platform_(void *s, uint64_t c, uint64_t t, uint64_t x, uint64_t r, bool ok) {
+    DOOR(exact_laser_platform)(&((exact_lsr_state_ *)s)->box, c, t, x, r, ok);
 }
+static void exact_lsr_dispatch_stream_demand_(void *s, uint64_t c, uint32_t cr, uint64_t t, uint64_t x) { (void)s;(void)c;(void)cr;(void)t;(void)x; }
+static void exact_lsr_dispatch_wake_(void *s, uint64_t rt, uint64_t t, uint64_t x) { (void)s;(void)rt;(void)t;(void)x; }
 
 static void exact_lsr_app_close_(void *app) {
     exact_lsr_state_ *st = (exact_lsr_state_ *)app;

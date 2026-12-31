@@ -1054,9 +1054,44 @@ fn render_entry_lsr(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks) -> Strin
             out.push_str("\tpass\n\n");
         }
 
-        out.push_str("pub fn exact_laser_platform_main(edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, platform_kind: u32, ok: bool):\n");
-        if hooks.has_on_platform_main {
-            out.push_str("\ton_platform_main(edit box.app, call, tag, ctx, platform_kind, ok)\n\n");
+        out.push_str("pub fn exact_laser_file_change(edit box: ExactAppBox, rt: u64, watch_id: u64, change_kind: u32, path: u8[], tag: u64, ctx: u64):\n");
+        if hooks.has_on_file_change {
+            out.push_str(
+                "\ton_file_change(edit box.app, rt, watch_id, change_kind, path, tag, ctx)\n\n",
+            );
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_on_main(pk: u32, a_app: u64, a_act: u64, jvm: u64, cl: u64, i_scene: u64, i_win: u64, i_vc: u64, m_win: u64, w_hwnd: u64, l_gtk: u64, tag: u64, ctx: u64) -> u64:\n");
+        if hooks.has_on_main {
+            out.push_str(
+                "\tlet h = PlatformHandles(android_application: a_app, android_activity: a_act, java_vm: jvm, class_loader: cl, ios_window_scene: i_scene, ios_window: i_win, ios_view_controller: i_vc, macos_window: m_win, windows_hwnd: w_hwnd, linux_gtk_window: l_gtk, platform_kind: pk)\n\
+                 \treturn on_main(h, tag, ctx)\n\n",
+            );
+        } else {
+            out.push_str("\treturn u64(pk)\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_platform(edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, result: u64, ok: bool):\n");
+        if hooks.has_on_platform {
+            out.push_str("\ton_platform(edit box.app, call, tag, ctx, result, ok)\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_stream_demand(edit box: ExactAppBox, call: u64, credits: u32, tag: u64, ctx: u64):\n");
+        if hooks.has_on_stream_demand {
+            out.push_str("\ton_stream_demand(edit box.app, call, credits, tag, ctx)\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str(
+            "pub fn exact_laser_wake(edit box: ExactAppBox, rt: u64, tag: u64, ctx: u64):\n",
+        );
+        if hooks.has_on_wake {
+            out.push_str("\ton_wake(edit box.app, rt, tag, ctx)\n\n");
         } else {
             out.push_str("\tpass\n\n");
         }

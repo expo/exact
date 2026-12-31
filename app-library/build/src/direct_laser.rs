@@ -20,11 +20,15 @@ pub(crate) struct LaserHooks {
     pub has_on_timer: bool,
     pub has_on_life: bool,
     pub has_on_service: bool,
+    pub has_on_file_change: bool,
     pub has_on_http_stream: bool,
     pub has_on_transfer: bool,
     pub has_on_ws: bool,
     pub has_on_package: bool,
-    pub has_on_platform_main: bool,
+    pub has_on_main: bool,
+    pub has_on_platform: bool,
+    pub has_on_stream_demand: bool,
+    pub has_on_wake: bool,
 }
 
 /// Scans `app.lsr` for optional lifecycle/callback functions at column 0.
@@ -52,6 +56,8 @@ pub(crate) fn scan_laser_hooks(text: &str) -> LaserHooks {
             h.has_on_life = true;
         } else if l.starts_with("fn on_service(") {
             h.has_on_service = true;
+        } else if l.starts_with("fn on_file_change(") {
+            h.has_on_file_change = true;
         } else if l.starts_with("fn on_http_stream(") {
             h.has_on_http_stream = true;
         } else if l.starts_with("fn on_transfer(") {
@@ -60,8 +66,14 @@ pub(crate) fn scan_laser_hooks(text: &str) -> LaserHooks {
             h.has_on_ws = true;
         } else if l.starts_with("fn on_package(") {
             h.has_on_package = true;
-        } else if l.starts_with("fn on_platform_main(") {
-            h.has_on_platform_main = true;
+        } else if l.starts_with("fn on_main(") {
+            h.has_on_main = true;
+        } else if l.starts_with("fn on_platform(") {
+            h.has_on_platform = true;
+        } else if l.starts_with("fn on_stream_demand(") {
+            h.has_on_stream_demand = true;
+        } else if l.starts_with("fn on_wake(") {
+            h.has_on_wake = true;
         }
     }
     h

@@ -139,7 +139,7 @@ pub fn exact_laser_package(
 		return
 	answer_str(call, pkg_resolve_bytes(rep, tok))
 
-pub fn exact_laser_platform_main(
-	edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, platform_kind: u32, ok: bool
+pub fn exact_laser_platform(
+	edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, result: u64, ok: bool
 ):
 	pass

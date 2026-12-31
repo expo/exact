@@ -134,14 +134,49 @@ pub(super) fn render_bridge_c(
              \x20   DOOR(exact_laser_package)(&st->box, rt_h, call_h, tag, ctx, ev_kind, rep_h, ok);\n\
              \x20   exact_lsr_active_scope_ = prev;\n\
              }\n\
-             static void exact_lsr_dispatch_platform_main_(\n\
-             \x20   void *app_state, uint64_t call_h, uint64_t tag, uint64_t ctx,\n\
-             \x20   uint32_t platform_kind, bool ok\n\
+             static void exact_lsr_dispatch_file_change_(\n\
+             \x20   void *app_state, uint64_t rt_h, uint64_t watch_id, uint32_t change_kind,\n\
+             \x20   const uint8_t *path, uint32_t n_path, uint64_t tag, uint64_t ctx\n\
              ) {\n\
              \x20   exact_lsr_state_ *st = (exact_lsr_state_ *)app_state;\n\
              \x20   exact_lsr_scope_ *prev = exact_lsr_active_scope_;\n\
              \x20   if (st) exact_lsr_active_scope_ = &st->scope;\n\
-             \x20   DOOR(exact_laser_platform_main)(&st->box, call_h, tag, ctx, platform_kind, ok);\n\
+             \x20   DOOR(exact_laser_file_change)(&st->box, rt_h, watch_id, change_kind, path, n_path, tag, ctx);\n\
+             \x20   exact_lsr_active_scope_ = prev;\n\
+             }\n\
+             static uint64_t exact_lsr_dispatch_on_main_(\n\
+             \x20   uint32_t pk, uint64_t a_app, uint64_t a_act, uint64_t jvm, uint64_t cl,\n\
+             \x20   uint64_t i_scene, uint64_t i_win, uint64_t i_vc, uint64_t m_win,\n\
+             \x20   uint64_t w_hwnd, uint64_t l_gtk, uint64_t tag, uint64_t ctx\n\
+             ) {\n\
+             \x20   return DOOR(exact_laser_on_main)(pk, a_app, a_act, jvm, cl, i_scene, i_win, i_vc, m_win, w_hwnd, l_gtk, tag, ctx);\n\
+             }\n\
+             static void exact_lsr_dispatch_platform_(\n\
+             \x20   void *app_state, uint64_t call_h, uint64_t tag, uint64_t ctx,\n\
+             \x20   uint64_t result, bool ok\n\
+             ) {\n\
+             \x20   exact_lsr_state_ *st = (exact_lsr_state_ *)app_state;\n\
+             \x20   exact_lsr_scope_ *prev = exact_lsr_active_scope_;\n\
+             \x20   if (st) exact_lsr_active_scope_ = &st->scope;\n\
+             \x20   DOOR(exact_laser_platform)(&st->box, call_h, tag, ctx, result, ok);\n\
+             \x20   exact_lsr_active_scope_ = prev;\n\
+             }\n\
+             static void exact_lsr_dispatch_stream_demand_(\n\
+             \x20   void *app_state, uint64_t call_h, uint32_t credits, uint64_t tag, uint64_t ctx\n\
+             ) {\n\
+             \x20   exact_lsr_state_ *st = (exact_lsr_state_ *)app_state;\n\
+             \x20   exact_lsr_scope_ *prev = exact_lsr_active_scope_;\n\
+             \x20   if (st) exact_lsr_active_scope_ = &st->scope;\n\
+             \x20   DOOR(exact_laser_stream_demand)(&st->box, call_h, credits, tag, ctx);\n\
+             \x20   exact_lsr_active_scope_ = prev;\n\
+             }\n\
+             static void exact_lsr_dispatch_wake_(\n\
+             \x20   void *app_state, uint64_t rt_h, uint64_t tag, uint64_t ctx\n\
+             ) {\n\
+             \x20   exact_lsr_state_ *st = (exact_lsr_state_ *)app_state;\n\
+             \x20   exact_lsr_scope_ *prev = exact_lsr_active_scope_;\n\
+             \x20   if (st) exact_lsr_active_scope_ = &st->scope;\n\
+             \x20   DOOR(exact_laser_wake)(&st->box, rt_h, tag, ctx);\n\
              \x20   exact_lsr_active_scope_ = prev;\n\
              }\n\n\
              static void exact_lsr_app_open_(void *app, exact_runtime *rt) {\n\
@@ -237,8 +272,21 @@ pub(super) fn render_bridge_c(
              static void exact_lsr_dispatch_package_(void *a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint32_t f, uint64_t g, bool h) {\n\
              \x20   (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h;\n\
              }\n\
-             static void exact_lsr_dispatch_platform_main_(void *a, uint64_t b, uint64_t c, uint64_t d, uint32_t e, bool f) {\n\
+             static void exact_lsr_dispatch_file_change_(void *a, uint64_t b, uint64_t c, uint32_t d, const uint8_t *e, uint32_t f, uint64_t g, uint64_t h) {\n\
+             \x20   (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h;\n\
+             }\n\
+             static uint64_t exact_lsr_dispatch_on_main_(uint32_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t k, uint64_t l, uint64_t m) {\n\
+             \x20   (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m;\n\
+             \x20   return (uint64_t)a;\n\
+             }\n\
+             static void exact_lsr_dispatch_platform_(void *a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, bool f) {\n\
              \x20   (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;\n\
+             }\n\
+             static void exact_lsr_dispatch_stream_demand_(void *a, uint64_t b, uint32_t c, uint64_t d, uint64_t e) {\n\
+             \x20   (void)a; (void)b; (void)c; (void)d; (void)e;\n\
+             }\n\
+             static void exact_lsr_dispatch_wake_(void *a, uint64_t b, uint64_t c, uint64_t d) {\n\
+             \x20   (void)a; (void)b; (void)c; (void)d;\n\
              }\n\n",
         );
     }
