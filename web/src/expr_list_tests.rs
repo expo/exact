@@ -162,6 +162,7 @@ fn a_discarded_position_read_does_not_widen_row_frames() {
     assert!(!plan.is_code_materialized());
 }
 
+#[test]
 fn mapped_finds_visit_each_stock_item_at_most_once() {
     let source = r#"type Row = {
   code: string,
