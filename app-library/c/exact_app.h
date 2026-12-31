@@ -382,11 +382,21 @@ typedef struct exact_u64_node_ {
     struct exact_u64_node_ *next;
 } exact_u64_node_;
 
-typedef struct {
+typedef struct exact_str_node_ {
+    char *text;
+    struct exact_str_node_ *next;
+} exact_str_node_;
+
+typedef struct exact_shared_ {
     exact_host host;
+    size_t refs;
     bool turning;
+    bool closed;
+    bool wake_pending;
+    bool pending_refresh_all;
     exact_held_ *held_list;
     exact_u64_node_ *free_handles;
+    exact_str_node_ *pending_refreshes;
     exact_lock_t_ mu;
     exact_cond_t_ cv;
 } exact_shared_;
@@ -769,6 +779,7 @@ static inline void *exact_rt_open_(const exact_host *host, exact_hooks_ hooks) {
     exact_shared_ *sh = (exact_shared_ *)calloc(1, sizeof(exact_shared_));
     if (!rt || !sh) { free(rt); free(sh); return NULL; }
     sh->host = *host;
+    sh->refs = 1u;
     exact_lock_init_(&sh->mu);
     exact_cond_init_(&sh->cv);
     rt->shared = sh;
@@ -1253,7 +1264,10 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
 
     exact_lock_acquire_(&rt->shared->mu);
     rt->shared->turning = false;
-    bool late_free = rt->shared->free_handles != NULL;
+    bool late_free = rt->shared->free_handles != NULL
+        || rt->shared->wake_pending
+        || rt->shared->pending_refresh_all
+        || rt->shared->pending_refreshes != NULL;
     exact_lock_release_(&rt->shared->mu);
     if (late_free && !more && !did_reopen && emitted < max_records) {
         exact_val_w_list(&rt->out_records, 1u);
@@ -1274,6 +1288,30 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
         exact_buf_free(&rt->out_records);
     }
     return 0;
+}
+
+static inline void exact_shared_release_(exact_shared_ *sh) {
+    if (!sh) return;
+    exact_lock_acquire_(&sh->mu);
+    size_t left = --sh->refs;
+    exact_lock_release_(&sh->mu);
+    if (left > 0u) return;
+    while (sh->free_handles) {
+        exact_u64_node_ *f = sh->free_handles;
+        sh->free_handles = f->next;
+        free(f);
+    }
+    while (sh->pending_refreshes) {
+        exact_str_node_ *n = sh->pending_refreshes;
+        sh->pending_refreshes = n->next;
+        free(n->text);
+        free(n);
+    }
+#ifndef __wasm__
+    exact_cond_destroy_(&sh->cv);
+    exact_lock_destroy_(&sh->mu);
+#endif
+    free(sh);
 }
 
 static inline void exact_rt_close_(void *raw) {
@@ -1301,10 +1339,20 @@ static inline void exact_rt_close_(void *raw) {
 #ifndef __wasm__
     exact_lock_acquire_(&sh->mu);
     while (sh->held_list != NULL) exact_cond_wait_(&sh->cv, &sh->mu);
+    sh->closed = true;
+    sh->wake_pending = false;
+    sh->pending_refresh_all = false;
+    exact_str_node_ *stale_ref = sh->pending_refreshes;
+    sh->pending_refreshes = NULL;
     exact_lock_release_(&sh->mu);
-    exact_cond_destroy_(&sh->cv);
-    exact_lock_destroy_(&sh->mu);
+    while (stale_ref) {
+        exact_str_node_ *n = stale_ref;
+        stale_ref = n->next;
+        free(n->text);
+        free(n);
+    }
 #else
+    sh->closed = true;
     while (sh->held_list) {
         exact_held_ *h = sh->held_list;
         sh->held_list = h->next;
@@ -1312,12 +1360,7 @@ static inline void exact_rt_close_(void *raw) {
         free(h);
     }
 #endif
-    while (sh->free_handles) {
-        exact_u64_node_ *f = sh->free_handles;
-        sh->free_handles = f->next;
-        free(f);
-    }
-    free(sh);
+    exact_shared_release_(sh);
     free(rt);
 }
 

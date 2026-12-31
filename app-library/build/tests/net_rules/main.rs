@@ -530,6 +530,7 @@ fn build_blood() -> Library {
             "app-library/c/exact_app.h",
             "app-library/c/exact_net.h",
             "app-library/c/exact_services.h",
+            "app-library/c/exact_services_internal.h",
             "app-library/c/exact_slab.h",
             "app-library/c/exact_json.h",
             "app-library/c/exact_schema_json.h",
