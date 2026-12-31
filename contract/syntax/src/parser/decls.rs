@@ -6,9 +6,7 @@
 use super::*;
 
 impl Parser<'_> {
-    /// `mutation NAME as shape T [queue | parallel] [refreshes a, b] [then action] [on failed(e)]`. The
-    /// clauses after the shape may continue on deeper-indented lines, in the same order
-    /// (`then` on the next line was `syntax-expected-section`).
+    /// Mutation clauses follow the shape in declaration order, inline or indented.
     pub(super) fn mutation(&mut self, actions: &mut Vec<Action>) -> R<MutationDecl> {
         let span = self.expect_word("mutation")?;
         let name = self.named_ident(span)?;
@@ -56,6 +54,31 @@ impl Parser<'_> {
         if mode != MutationMode::Newest {
             self.bump();
         }
+        let keep = if self.clause_ahead("keep", &mut continued) {
+            let span = self.bump();
+            let ms = self.mutation_duration()?;
+            let owner = if self.at_ident("for") {
+                self.bump();
+                Some(self.expr()?)
+            } else {
+                None
+            };
+            Some(MutationKeep { ms, owner, span })
+        } else {
+            None
+        };
+        let closes = if self.clause_ahead("closes", &mut continued) {
+            let span = self.bump();
+            let source = self.parse_source_target(span)?;
+            self.names
+                .sources
+                .insert(span, self.tokens[self.pos - 1].span);
+            self.expect_word("within")?;
+            let ms = self.mutation_duration()?;
+            Some(MutationClose { source, ms, span })
+        } else {
+            None
+        };
         let mut refreshes = Vec::new();
         if self.clause_ahead("refreshes", &mut continued) {
             self.bump();
@@ -68,7 +91,7 @@ impl Parser<'_> {
         }
         if !refreshes.is_empty()
             && matches!(self.peek_kind(), TokenKind::Ident(word)
-                if !matches!(word.as_ref(), "queue" | "parallel" | "refreshes" | "then" | "on"))
+                if !matches!(word.as_ref(), "queue" | "parallel" | "keep" | "closes" | "refreshes" | "then" | "on"))
         {
             return self.err(
                 "syntax-expected-newline",
@@ -89,7 +112,7 @@ impl Parser<'_> {
         }
         // A clause out of order (such as `refreshes cards queue`), or
         // both modes.
-        if let Some(word) = ["queue", "parallel", "refreshes", "then"]
+        if let Some(word) = ["queue", "parallel", "keep", "closes", "refreshes", "then"]
             .into_iter()
             .find(|w| self.at_ident(w))
         {
@@ -97,7 +120,7 @@ impl Parser<'_> {
                 "syntax-expected-newline",
                 format!(
                     "`{word}` is out of place: a mutation's clauses go `as shape T`, then \
-                     `queue` or `parallel`, then `refreshes a, b`, then `then action`, each at most once"
+                     `queue` or `parallel`, then `keep duration [for owner]`, `closes source within duration`, `refreshes a, b` and `then action`, each at most once"
                 ),
             );
         }
@@ -159,7 +182,7 @@ impl Parser<'_> {
             return self.err(
                 "syntax-expected",
                 format!(
-                    "a mutation's continued lines hold `queue` or `parallel`, `refreshes …`, `then …` and `on failed(e)`, in that order; found {}",
+                    "a mutation's continued lines hold `queue` or `parallel`, `keep …`, `closes …`, `refreshes …`, `then …` and `on failed(e)`, in that order; found {}",
                     describe(self.peek_kind())
                 ),
             );
@@ -171,11 +194,48 @@ impl Parser<'_> {
             name,
             shape,
             mode,
+            keep,
+            closes,
             refreshes,
             then,
             failed,
             span,
         })
+    }
+
+    fn mutation_duration(&mut self) -> R<f64> {
+        let at = self.peek().span;
+        let plain = matches!(self.peek_kind(), TokenKind::Number(_));
+        let (mut ms, valid) = match self.peek_kind() {
+            TokenKind::Unit(n, "ms") if n.fract() == 0.0 => (*n, true),
+            TokenKind::Unit(n, "s") if n.fract() == 0.0 => (*n * 1000.0, true),
+            TokenKind::Number(n) if n.fract() == 0.0 => (*n, true),
+            _ => (0.0, false),
+        };
+        if !valid {
+            return self.err("syntax-mutation-duration", "write a whole duration, such as `5m`, in milliseconds, s, m, h or d, within the exact integer range");
+        }
+        self.bump();
+        let suffix = self.peek().span;
+        if plain && suffix.line == at.line && suffix.col == at.end_col {
+            let scale = match self.peek_kind() {
+                TokenKind::Ident(w) if w == "m" => Some(60_000.0),
+                TokenKind::Ident(w) if w == "h" => Some(3_600_000.0),
+                TokenKind::Ident(w) if w == "d" => Some(86_400_000.0),
+                _ => None,
+            };
+            if let Some(scale) = scale {
+                ms *= scale;
+                self.bump();
+            }
+        }
+        if !ms.is_finite() || ms > 9_007_199_254_740_991.0 {
+            return self.err(
+                "syntax-mutation-duration",
+                "write a duration within the exact integer range",
+            );
+        }
+        Ok(ms)
     }
 
     pub(super) fn resource(&mut self) -> R<ResourceDecl> {

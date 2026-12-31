@@ -180,6 +180,14 @@ fn collect_component(
             }
         }
     }
+    for m in &c.mutations {
+        if let Some(owner) = m.keep.as_ref().and_then(|k| k.owner.as_ref()) {
+            collect_expr(owner, bound, called);
+        }
+        if let Some(close) = &m.closes {
+            sources.insert(close.source.clone());
+        }
+    }
     for a in &c.actions {
         bound.extend(a.params.iter().map(|p| p.name.clone()));
         for req in &a.requires {

@@ -296,7 +296,10 @@ pub(crate) fn framed_candidate<'a>(
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
                     framed_scroller(attrs, styles, grouped)?;
-                    if crate::collection::is_virtual_list(tag, attrs) && holds() {
+                    if crate::collection::is_virtual_list(tag, attrs)
+                        && holds()
+                        && !crate::components_slots::holds_window(c, attrs, children)
+                    {
                         return Err("placed-scroller");
                     }
                     if holds() && !(scrolled && plain_scroller(attrs)) {

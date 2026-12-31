@@ -66,10 +66,11 @@ extension ExactMacAppDelegate {
           && FieldPaintCompletion.observer(editor) == nil
       }
       check(painted(editor, 4), "same candidate paint \(id)")
-      editor.setSelectedRange(NSRange(location: 7, length: 0))
+      let end = original.utf16.count
+      editor.setSelectedRange(NSRange(location: end, length: 0))
       editor.insertText("7", replacementRange: editor.selectedRange())
       until("edit") { host.snapshot?.text(id) == original + "7" }
-      check(painted(editor, 7) && editor.selectedRange().location == 8, "edit and caret")
+      check(painted(editor, end) && editor.selectedRange().location == end + 1, "edit and caret")
       if editor === area { area.undo(nil) } else { editor.undoManager?.undo() }
       until("undo") { host.snapshot?.text(id) == original }
       editor.setMarkedText(

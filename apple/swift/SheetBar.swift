@@ -12,7 +12,8 @@ import UIKit
     ground != groupedPageColour(host)
   else { return nil }
   let ink = barInk(ground, barTraits(host, node, bar))
-  let fills = opaque && entry.modal_group != 0
+  let fills =
+    opaque && entry.modal_group != 0 && entry.presentation != ScenePresentation.fullscreen.rawValue
   return fills || ink != nil ? BarGround(color: fills ? ground : nil, ink: ink) : nil
 }
 

@@ -45,6 +45,7 @@ body_kinds! {
     State => "state initializers": slots [init],
     Pages => "page expressions": resource_pages [query_key_expr, next_expr],
     Resource => "resources": resources [],
+    KeptOwner => "kept mutation owners": kept_mutations [owner],
     // Read at each call, as if written there.
     Function => "function bodies": functions [body],
 }

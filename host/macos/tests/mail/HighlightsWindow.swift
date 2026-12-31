@@ -17,7 +17,6 @@ extension ExactMacAppDelegate {
     let plain = host.views[id("plain")!] as! SceneTextView
     let spaced = host.views[id("spaces")!] as! SceneTextView
     let rich = host.views[id("reader")!] as! SceneTextView
-    let reader = MacParagraph.reader(rich)!
     let selection = NSRange(location: 4, length: 5)
     func check(_ showing: Bool) {
       plain.updateLayer(allowDefer: false)
@@ -32,7 +31,7 @@ extension ExactMacAppDelegate {
       precondition(yellow.isEmpty != showing)
       let line = "The quick brown fox"
       for (text, expected) in [
-        (plain.readerText(plain.label!), line), (reader.attributedString(), line),
+        (plain.readerText(plain.label!), line), (rich.readerText(rich.label!), line),
         (spaced.readerText(spaced.label!), line.uppercased()),
       ] {
         precondition(text.string == expected)
@@ -46,10 +45,11 @@ extension ExactMacAppDelegate {
       }
     }
     check(true)
-    reader.setSelectedRange(selection)
+    rich.setAccessibilitySelectedTextRange(selection)
+    precondition(rich.painted.range == selection)
     precondition(host.performAccessiblePress(id("clear")!))
     until { host.snapshot?.sideText(id("plain")!, .fielddecorations) == "" }
     check(false)
-    precondition(reader.selectedRange() == selection)
+    precondition(rich.painted.range == selection)
   }
 }

@@ -134,6 +134,7 @@ exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap", "custom-sidebar", "motion-answer"] }
 exact-trust = { path = "../../trust" }
 ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 exact-module-door = { path = "../../modules/door" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan-observe = { path = "../../plan/observe" }
@@ -376,7 +377,7 @@ http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
 picture-cache = ["web-reads", "exact-linux-api/picture-cache", "dep:ring"]
 # The read carrier without a desktop presenter (LLP 1197 D1).
-web-reads = ["http-tls", "dep:exact-linux-api"]
+web-reads = ["http-tls", "dep:exact-linux-api", "dep:url"]
 # The streams that `event_streams` declares (LLP 1016.000 D11).
 event-streams = ["http-tls", "dep:exact-linux-api", "exact-linux-api/event-streams", "exact-core-engine/event-streams", "exact-engine-origin?/event-streams"]
 # Those that open a WebSocket (LLP 1016.000 D14).
@@ -389,7 +390,7 @@ place = ["dep:exact-origin-state"]
 loopback-post = ["loopback"]
 post-attention = ["loopback-post"]
 loopback-stream = ["loopback-post", "dep:serde_json"]
-reads = ["desktop", "http-tls", "exact-linux-api/local-photos"]
+reads = ["desktop", "http-tls", "exact-linux-api/local-photos", "dep:url"]
 sends = ["reads", "dep:exact-store-sqlite", "dep:exact-store-api", "dep:serde_json"]
 local = ["desktop", "dep:exact-store-sqlite", "dep:exact-store-api", "dep:serde_json"]
 gtk4 = ["dep:gtk4", "dep:futures-channel", "dep:futures-util"]

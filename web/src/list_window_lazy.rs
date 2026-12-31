@@ -77,13 +77,15 @@ fn arm_has_owned(plan: &Plan, root: exact_plan::ArmsId) -> bool {
 pub(crate) fn lazy_parent(
     plan: &Plan,
     parent: Option<NodesId>,
+    arm: Option<exact_plan::ArmsId>,
     has_outlet: bool,
 ) -> Option<Window> {
-    let p = parent?;
-    if has_outlet && crate::resource::navigation_shell(plan, p) {
-        return None;
-    }
-    crate::list_window::pitch(plan, p).filter(|w| w.lazy)
+    let window = match parent {
+        Some(p) if has_outlet && crate::resource::navigation_shell(plan, p) => None,
+        Some(p) => crate::list_window::pitch(plan, p),
+        None => crate::list_window::filled(plan, arm).map(|(_, window)| window),
+    };
+    window.filter(|w| w.lazy)
 }
 
 /// Give a recycled element the identity, artwork and styles of its new row.

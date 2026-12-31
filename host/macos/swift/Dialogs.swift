@@ -638,7 +638,9 @@ final class MacDialogHost {
         if let view = status ?? host.views[id] {
           anchor = (view, view.bounds)
         } else {
-          guard let node = snapshot.node(id), snapshot.tier(node) == .nothing else { return }
+          guard let node = snapshot.node(id), host.macTier(snapshot, node) == .nothing else {
+            return
+          }
           let placement = host.placement(id, in: snapshot)
           anchor = (placement.parent, placement.frame)
         }
