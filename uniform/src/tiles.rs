@@ -445,9 +445,11 @@ impl Tiles {
         self.renderer.feed()
     }
 
-    /// Lets go of every tile until a page is shown again, and gives their textures.
+    /// Lets go of the page and of every tile until a page is shown again, and gives their textures.
     pub fn clear(&mut self) -> Vec<Handle<TextureView>> {
-        self.apart = vec![];
+        // Another part of a page can take the tiles, and have none to show yet.
+        let nothing = self.show(&Page::default());
+        nothing.expect("a page without anything in it");
         self.drop_tiles()
     }
 
