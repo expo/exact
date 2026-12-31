@@ -3,6 +3,7 @@ package exact.android
 import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
+import exact.android.ExactVideoHost.PreparedPlaybackPlan
 import exact.android.ExactVideoHost.VideoSpec
 
 internal enum class PlaybackOverride(val paused: Boolean) {
@@ -194,4 +195,32 @@ internal class VideoPositionStore {
     }
 
     fun size(): Int = positions.size
+}
+
+internal fun preparedPosition(
+    paused: Boolean, loop: Boolean, savedPositionMs: Int?, savedCompleted: Boolean, durationMs: Int,
+): PreparedPlaybackPlan {
+    val clampedSaved = savedPositionMs?.let { raw ->
+        val nonNeg = raw.coerceAtLeast(0)
+        if (durationMs > 0) nonNeg.coerceAtMost(durationMs) else nonNeg
+    }
+    if (paused) {
+        return PreparedPlaybackPlan(
+            seekToMs = clampedSaved ?: 0,
+            shouldStart = false,
+            completed = savedCompleted && !loop,
+        )
+    }
+    if (savedCompleted && !loop) {
+        return PreparedPlaybackPlan(
+            seekToMs = clampedSaved,
+            shouldStart = false,
+            completed = true,
+        )
+    }
+    return PreparedPlaybackPlan(
+        seekToMs = clampedSaved?.takeIf { it > 0 },
+        shouldStart = true,
+        completed = false,
+    )
 }

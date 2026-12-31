@@ -46,7 +46,9 @@ internal class ExactVideoHost(
         /** The second to seek to, or -1 without a `currentTime`. */
         val position: Float = -1f,
     ) {
-        val src get() = if (BACKGROUND_PLAYBACK && flags and 128 != 0) payload.substringBefore('\u0000') else payload
+        val src get() = if (BACKGROUND_PLAYBACK && flags and 128 != 0 ||
+            VIDEO_CUTS && flags and FLAG_CUTS != 0
+        ) payload.substringBefore('\u0000') else payload
         val positionMs: Int? get() = if (position >= 0f) (position * 1000.0).roundToInt() else null
         val paused: Boolean get() = (flags and (1 shl 0)) != 0
         val loop: Boolean get() = (flags and (1 shl 1)) != 0
@@ -247,7 +249,8 @@ internal class ExactVideoHost(
 
     /** Where playback stops: at the end of the part or of the file. */
     private fun endOf(binding: VideoBinding, length: Int): Int =
-        if (VIDEO_PART) partOf(binding)?.end(length) ?: length else length
+        if (VIDEO_CUTS && binding.spec.flags and FLAG_CUTS != 0) binding.player?.cutEnd(length) ?: length
+        else if (VIDEO_PART) partOf(binding)?.end(length) ?: length else length
 
     private fun VideoBinding.shows(next: VideoSpec) = spec.src == next.src && spec.bundled == next.bundled
 
@@ -1068,7 +1071,9 @@ internal class ExactVideoHost(
         val srcChanged = !forceRebuild && prev !== spec && !binding.shows(spec)
         val explicitResume = prev.paused && !spec.paused
         val seekToMs = spec.positionMs?.takeIf { prev.position != spec.position }
-        val resize = VIDEO_START && !srcChanged && needsNewMaster(binding, spec.fit)
+        val edited = VIDEO_CUTS && !srcChanged && prev.payload != spec.payload &&
+            (prev.flags or spec.flags) and FLAG_CUTS != 0
+        val resize = edited || VIDEO_START && !srcChanged && needsNewMaster(binding, spec.fit)
         // Saving the previous spec lets the store apply a simultaneous Play or seek.
         if (resize) capturePlaybackPosition(binding)
         binding.spec = spec
@@ -1225,7 +1230,12 @@ internal class ExactVideoHost(
         if (spec.src.isEmpty()) return
 
         val best = VIDEO_START && spec.flags and VIDEO_BEST != 0 && !spec.bundled && !spec.src.startsWith("app:/")
-        val mp = if (VIDEO_START && best) startPlayer(bindings) else MediaPlayer()
+        val preview = VIDEO_CUTS && spec.flags and FLAG_CUTS != 0
+        val mp = when {
+            VIDEO_CUTS && preview -> cutPlayer()
+            VIDEO_START && best -> startPlayer(bindings)
+            else -> MediaPlayer()
+        }
         try {
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -1233,7 +1243,7 @@ internal class ExactVideoHost(
                     .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build(),
             )
-            if (!best && !mp.open(context, spec.src, spec.bundled, ".mp4 .m4v", address)) {
+            if (!preview && !best && !mp.open(context, spec.src, spec.bundled, ".mp4 .m4v", address)) {
                 mp.release()
                 if (PLAYER_REPORTS) reports?.fails(binding.nodeId)
                 return
@@ -1254,7 +1264,7 @@ internal class ExactVideoHost(
                 if (VIDEO_PART && part != null) {
                     if (binding.started) endPart(binding, player, part, stopped = true)
                 } else if (!binding.spec.loop) {
-                    finish(binding, player, player.duration)
+                    finish(binding, player, endOf(binding, player.duration))
                 }
             }
             mp.setOnPreparedListener { player ->
@@ -1304,7 +1314,7 @@ internal class ExactVideoHost(
                         (saved?.completed == true && !turned || atEnd(from ?: 0, endOf(binding, durationMs)))
                     if (plan.seekToMs != null) {
                         // Frames from before the part must not show.
-                        go(binding, player, plan.seekToMs, back = !turned, wait = VIDEO_PART && part != null)
+                        go(binding, player, plan.seekToMs, back = !turned, wait = preview || VIDEO_PART && part != null)
                         if (plan.seekToMs > 0) leavePoster(binding)
                     }
                     if (plan.shouldStart) {
@@ -1323,7 +1333,14 @@ internal class ExactVideoHost(
                 true
             }
             binding.player = mp
-            if (VIDEO_START && best) {
+            if (VIDEO_CUTS && preview) {
+                mp.prepareCuts(context, spec.src, spec.bundled, spec.payload.substringAfter('\u0000'), { end ->
+                    if (PLAYER_REPORTS && binding.player === mp) reports?.ends(binding.nodeId, end, goesOn = true)
+                }) {
+                    releasePlayer(binding)
+                    if (PLAYER_REPORTS) reports?.fails(binding.nodeId)
+                }
+            } else if (VIDEO_START && best) {
                 mp.startVideo(context, address(spec.src).trim(), binding.widthPx, binding.heightPx, spec.fit) { url ->
                     if (binding.player !== mp || destroyed) return@startVideo
                     if (needsNewMaster(binding, binding.spec.fit)) return@startVideo rebuildPlayer(binding)
@@ -1432,6 +1449,7 @@ internal class ExactVideoHost(
     internal companion object {
         const val VIDEO_TAIL_MAGIC: Int = 0x45585644
         const val FLAG_CONTROLS: Int = 1 shl 5
+        private const val FLAG_CUTS = 1 shl 14
         /** The payload ends with the times of a part. */
         private const val FLAG_PART: Int = 1 shl 10
 
@@ -1469,29 +1487,7 @@ internal class ExactVideoHost(
             savedCompleted: Boolean,
             durationMs: Int,
         ): PreparedPlaybackPlan {
-            val clampedSaved = savedPositionMs?.let { raw ->
-                val nonNeg = raw.coerceAtLeast(0)
-                if (durationMs > 0) nonNeg.coerceAtMost(durationMs) else nonNeg
-            }
-            if (paused) {
-                return PreparedPlaybackPlan(
-                    seekToMs = clampedSaved ?: 0,
-                    shouldStart = false,
-                    completed = savedCompleted && !loop,
-                )
-            }
-            if (savedCompleted && !loop) {
-                return PreparedPlaybackPlan(
-                    seekToMs = clampedSaved,
-                    shouldStart = false,
-                    completed = true,
-                )
-            }
-            return PreparedPlaybackPlan(
-                seekToMs = clampedSaved?.takeIf { it > 0 },
-                shouldStart = true,
-                completed = false,
-            )
+            return preparedPosition(paused, loop, savedPositionMs, savedCompleted, durationMs)
         }
     }
 }
