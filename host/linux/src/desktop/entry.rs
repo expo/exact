@@ -183,7 +183,7 @@ pub(super) fn print_protocol(provider: api::Provider) {
 }
 
 /// The protocol of `provider`, with the optional parts that this build links.
-fn protocol(provider: api::Provider) -> String {
+pub(super) fn protocol(provider: api::Provider) -> String {
     let tray = cfg!(feature = "tray").then_some(api::TRAY);
     let reader = cfg!(feature = "reader").then_some(api::READER);
     let links = cfg!(feature = "web-links").then_some(api::LINKS);
@@ -244,6 +244,18 @@ pub(super) fn check_surfaces(app: &api::App) -> Result<(), String> {
     surfaces.check(&app.with_file_name(api::surfaces::FILE))
 }
 
+#[cfg(feature = "queries")]
+fn verify_queries(
+    bytes: &[u8],
+    worker: &std::path::Path,
+    provider: api::Provider,
+) -> Result<(), String> {
+    let (app, _plan) = api::live::decode(bytes, worker, provider)?;
+    #[cfg(all(feature = "query-clock", feature = "commands"))]
+    super::start::linked_transport(&app, &_plan)?;
+    check_surfaces(&app)
+}
+
 pub(super) fn package_for<const MOTION: bool>(
     provider: api::Provider,
 ) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
@@ -260,10 +272,7 @@ pub(super) fn package_for<const MOTION: bool>(
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if args.len() == 1 && args[0] == "--verify" {
         #[cfg(feature = "queries")]
-        let queries = || {
-            let file = path.with_file_name(api::live::FILE);
-            check_surfaces(&api::live::decode(&bytes, &file, provider)?.0)
-        };
+        let queries = || verify_queries(&bytes, &path.with_file_name(api::live::FILE), provider);
         match provider {
             #[cfg(feature = "desktop-app-code")]
             api::Provider::AppCode | api::Provider::AppCodeHttp => {

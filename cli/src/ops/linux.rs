@@ -626,6 +626,14 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || exact_core_plan::uses_motion_results(plan)
 }
 
+/// Whether the running copy holds what the next one opens.
+fn keeps(app: &api::App, plan: &exact_plan::Plan) -> bool {
+    // The store of its submissions.
+    let submits =
+        app.provider(plan).query_window() && api::transport(app, plan) == api::Transport::Sends;
+    submits || plan.root_settings_required() || (app.app_code.is_some() && plan.router.is_some())
+}
+
 fn stamp(
     root: &Path,
     output: &Path,
@@ -754,11 +762,7 @@ fn stamp(
     copy_videos(root, plan, dir.path())?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
-    // The running copy holds the store of its submissions.
-    let submits = provider.query_window() && api::transport(app, plan) == api::Transport::Sends;
-    let keeps = submits
-        || plan.root_settings_required()
-        || (app.app_code.is_some() && plan.router.is_some());
+    let keeps = keeps(app, plan);
     if signed
         || keeps
         || app.images.photos()
@@ -863,6 +867,7 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     });
     if app.provider(plan).app_http()
         || secure_source
+        || app.images.secure()
         || api::videos::remote(plan)
         || app.app_code.as_ref().is_some_and(|code| code.http)
     {
