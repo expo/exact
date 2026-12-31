@@ -182,6 +182,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 "rust/lib.rs".into(),
                 include_str!("install/process/lib.rs").into(),
             ),
+            ("rust/windows.rs".into(), include_str!("install/process/windows.rs").into()),
         ],
         "reading-editor" => vec![
             (
