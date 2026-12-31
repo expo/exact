@@ -322,6 +322,8 @@ component App:
 
 On iOS 26 and later, an iPhone shows search as a field or a button to fit the width. The other actions leave while a person searches and return on Cancel. On iPad, inside a tab and on earlier versions, the search field is in the navigation bar and the buttons stay at the bottom.
 
+To keep Search as a magnifying glass even when a field would fit, add `searchBarPlacement="button"` to the search input in the iOS entry. On iOS 26 and later, tapping the button opens the field. Rotating the phone keeps the search open. Cancel brings back the button, Filter and Add. Earlier versions use automatic placement. Omit the attribute on macOS, where the bottom row stays in the page and the window toolbar manages its own search field.
+
 The row must be the last child of the route's outer element, and the screen needs a navigation bar. Use one search field for each screen, here or in the `header`. The web, macOS and Android draw the row where you wrote it. Linux and Windows refuse `toolbarPlacement`.
 
 ### Put controls beside the search field
@@ -377,7 +379,7 @@ component App:
 
 To keep the title, Back and bar buttons visible while searching on iOS, write `hidesNavigationBar=false` on an `input type="search"` directly inside the `header`. This leaves the field where iOS puts it. A change during a search applies to the next search. Other hosts already keep the bar visible.
 
-`exact check` accepts the options in the following table only for a route’s header search on iOS.
+For a header search on iOS, you can also request `searchBarPlacement="button"`. The following options apply only to header search on iOS.
 
 | Write | Result |
 | --- | --- |
@@ -509,6 +511,15 @@ Back removes the top screen and does nothing on the first one. iOS adds the edge
 A screen under another one stays mounted and its values stay up to date. Nobody can press or type there, but a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) on it can still send its events.
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
+
+In a standalone iOS app with a native navigation bar, set `navigationBack` on the root and put one [hosted web view](../../@main/modules/AUTHORING.md#show-a-hosted-page-on-ios) directly under the pushed route. While the view has a previous page, Back returns to that page before leaving the route. If two visible, interactive views offer history, Back goes to the route instead.
+
+The screen need not have the named control. If it does, the web view takes Back first only when both conditions hold.
+
+- The control is enabled and its action is only `nav = back(nav)`.
+- Neither the screen nor the control is in a sheet or an inspector.
+
+A Back control in an open inspector also takes precedence over a web view in the detail screen. An active `-exact-confirm-leave` on the screen takes precedence over its web view.
 
 On iOS the bar shows a chevron for that control. Write `navigationBackDisplay="text"` beside a pushed screen's `navigationKey`, or on the root for every pushed screen, to show the control's own title instead, such as Cancel in an editor. The edge swipe works as it does with the chevron: it goes back when the control's action is only `nav = back(nav)`, and is off when the action does more. `"automatic"` on a screen brings its chevron back. The other hosts refuse the word, so put it in an arm for iOS if the app has other targets.
 

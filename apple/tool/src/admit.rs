@@ -1165,6 +1165,7 @@ pub(crate) fn check_product(
     app_dir: &Path,
     canvas: bool,
     has_world: bool,
+    intents: bool,
     unlinked: Option<(&contract::Manifest, Unlinked)>,
     other: Vec<String>,
     fix: &[&str],
@@ -1176,6 +1177,11 @@ pub(crate) fn check_product(
     }
     let mut scene = inspect_scene(plan, canvas, has_world);
     scene.refusals.extend(paste_refusals(plan, canvas, false));
+    if has_world && unlinked.is_none() {
+        scene
+            .refusals
+            .extend(unlinked_drawing(plan, DRAWING_LINKS, intents, false));
+    }
     let packages = ios_packages(plan, app_dir);
     if let Some((manifest, session)) = unlinked {
         let transport = packages

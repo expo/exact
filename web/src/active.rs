@@ -75,10 +75,6 @@ impl Handler {
             slots.extend(&guards[*id].reads);
         }
     }
-
-    fn input(&self) -> bool {
-        self.event == EventKind::Input
-    }
 }
 
 #[derive(Default)]
@@ -570,10 +566,11 @@ impl Active {
                 crate::projection::props::idref::field::mount(plan),
             ));
         }
+        const TEXT_WRITER: &str = "function text(n,v){if(n.data!==v)n.data=v}";
         let mut attribute_writer = "";
         let mut text_writer = "";
         for ((node, id), handler) in &self.handlers {
-            let input = handler.input();
+            let input = handler.event == EventKind::Input;
             let writes = &handler.writes;
             let control_node = written_control(node, handler.event);
             let extended = !control_node && events::extended(handler.event);
@@ -802,8 +799,9 @@ impl Active {
                     } else {
                         js.push_str(&format!("attr(n{node},'{name}',{value});"));
                     }
-                } else if compact_form {
-                    text_writer = "function text(n,v){if(n.data!==v)n.data=v}";
+                } else if compact_form || input && value.len() >= TEXT_WRITER.len() {
+                    // One omitted copy of the expression pays for the writer.
+                    text_writer = TEXT_WRITER;
                     js.push_str(&format!("text(n{node}.firstChild,{value});"));
                 } else {
                     if input {

@@ -1035,6 +1035,8 @@ fn images_select_native_extension_and_symbol_colors_independently() {
         "",
         " decoding=\"sync\"",
         " -exact-symbol-rendering=\"multicolor\"",
+        " -exact-symbol-variable-value-mode=\"draw\"",
+        " -exact-symbol-color-rendering-mode=\"gradient\"",
         " -exact-symbol-scale=\"large\"",
         " -exact-safe-area-extend=\"top start end\"",
     ] {
@@ -1070,7 +1072,11 @@ fn images_select_native_extension_and_symbol_colors_independently() {
         }
         assert_eq!(
             links.contains("nativeSymbolInk"),
-            attr.contains("symbol-rendering")
+            attr.contains("symbol-rendering") || attr.contains("-mode")
+        );
+        assert_eq!(
+            links.contains("SymbolConfig(variableValueMode:"),
+            attr.contains("-mode")
         );
         assert_eq!(
             links.contains("func symbolScale("),
