@@ -262,7 +262,7 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
             world_type,
             selection.shaders,
             selection.surface_events,
-            selection.surface_colours,
+            (selection.surface_colours, selection.surface_platform),
             selection.colour_scopes,
             "acknowledgement == nil && !publication.unapplied && !applyingRevision",
             r#"

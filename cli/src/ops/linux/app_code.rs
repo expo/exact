@@ -1,7 +1,6 @@
 //! Compiles a single-app Linux presenter linking compiled app code beside collections, accounts,
 //! live activities, Rust queries, document stores, or signed updates (LLP 1279).
-use super::{providers, updates};
-use crate::ops::providers::{quoted, Sdk, Stage};
+use super::{programs::link_window, updates};
 use exact_linux_api as api;
 use exact_plan::Plan;
 use std::{
@@ -244,8 +243,6 @@ pub(super) fn link_app_code_host(
     output: &Path,
     updates: Option<&mut updates::Package>,
 ) -> Result<BTreeSet<PathBuf>, String> {
-    let sdk = providers::sdk_root()?;
-    let host = sdk.join("host/linux");
     let mut bound = app.clone();
     let lib_path = output.join(api::app_code::FILE);
     let read = crate::ops::stage::build_app_code(
@@ -260,43 +257,8 @@ pub(super) fn link_app_code_host(
         code.seal(&lib_path)?;
     }
     let (features, entry_call) = app_code_host(&bound, plan, updates.is_some())?;
-    let feature_list = features
-        .iter()
-        .map(|f| format!("{f:?}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let manifest = format!(
-        "[workspace]\nresolver = \"2\"\n\n\
-         [package]\nname = \"exact-linux-provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n\
-         [dependencies]\nexact-linux = {{ path = {}, features = [{feature_list}] }}\n\n\
-         [profile.dev]\ndebug = 0\npanic = \"unwind\"\nincremental = false\n\n\
-         [profile.release]\nopt-level = 2\npanic = \"unwind\"\nstrip = true\n",
-        quoted(&host)?
-    );
-    let mut stage = Stage::default();
-    stage.files.insert(
-        "src/main.rs".into(),
-        format!("exact_linux::desktop_main!({entry_call});\n").into_bytes(),
-    );
-    let lock_path = sdk.join("Cargo.lock");
-    let lock =
-        fs::read(&lock_path).map_err(|e| format!("Linux SDK {}: {e}", lock_path.display()))?;
-    let version = providers::sdk_key(&sdk)?;
-    let sdk_build = Sdk {
-        host: "Linux",
-        root: &sdk,
-        lock: &lock,
-        manifest: &manifest,
-        builds: &root.join("target/exact-linux/modules/v1"),
-        key: version,
-    };
-    sdk_build.build(
-        &stage,
-        "cargo".as_ref(),
-        release,
-        ("exact-linux-provider", &output.join("app")),
-        |_, _, _| Ok(()),
-    )?;
+    let main = format!("exact_linux::desktop_main!({entry_call});\n");
+    link_window(root, features, main.into(), release, output)?;
     if let Some(updates) = updates {
         updates.bind_app_code(output, &bound, plan)?;
     } else {
