@@ -274,8 +274,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
 
 **Gaps**
 
@@ -322,7 +322,13 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
 - `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
 - `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
-- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.swift` on exact test (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on macOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on iOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on watchOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.kt` on exact test (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Android (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Web (2026-12-31): Kotlin host services SDK is not finished yet.
 
 ### App life
 
@@ -335,8 +341,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
 
 **Gaps**
 
@@ -383,7 +389,13 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
 - `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
 - `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
-- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.swift` on exact test (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on macOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on iOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on watchOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.kt` on exact test (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Android (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Web (2026-12-31): Kotlin host services SDK is not finished yet.
 
 ### Secrets and hardware keys
 
@@ -396,8 +408,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -439,7 +451,12 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
 - `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
 - `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
-- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.swift` on exact test (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on macOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on iOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on watchOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.kt` on exact test (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Android (2026-12-31): Kotlin host services SDK is not finished yet.
 
 ### App folders, picked files, assets, and watch
 
@@ -452,8 +469,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
 
 **Gaps**
 
@@ -500,7 +517,13 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
 - `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
 - `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
-- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.swift` on exact test (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on macOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on iOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on watchOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.kt` on exact test (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Android (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Web (2026-12-31): Kotlin host services SDK is not finished yet.
 
 ### Background work
 
@@ -513,8 +536,8 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-31) | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -556,7 +579,12 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
 - `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
 - `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
-- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.swift` on exact test (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on macOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on iOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.swift` on watchOS (2026-12-31): Swift host services SDK is not finished yet.
+- `app.kt` on exact test (2026-12-31): Kotlin host services SDK is not finished yet.
+- `app.kt` on Android (2026-12-31): Kotlin host services SDK is not finished yet.
 
 ## Minimum OS requirements
 

@@ -1665,22 +1665,22 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK
 windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
 
 [capability.cells.swift]
-hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads"] }
-web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a reply runs only the one call that waits for it"] }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+web = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
@@ -1766,22 +1766,22 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK
 windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
 
 [capability.cells.swift]
-hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads"] }
-web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a reply runs only the one call that waits for it"] }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+web = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
@@ -1875,21 +1875,21 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK
 windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
 
 [capability.cells.swift]
-hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads"] }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
@@ -1984,22 +1984,22 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK
 windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
 
 [capability.cells.swift]
-hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads"] }
-web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a reply runs only the one call that waits for it"] }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+web = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
 
@@ -2089,21 +2089,21 @@ linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK
 windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
 
 [capability.cells.swift]
-hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_executor_stays_on_turn_thread_and_wakes_from_other_threads"] }
-watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads"] }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
