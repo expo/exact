@@ -484,7 +484,6 @@ fn apple_c_abi_handles_null_and_empty_inputs_without_ub() {
         ));
         assert!(last_error_string(h).contains("null pointer"));
 
-        #[cfg(target_os = "macos")]
         {
             use exact_apple_delivery::exact_delivery_check_plan;
             extern "C" fn accept(_: *const u8, _: usize) -> bool {

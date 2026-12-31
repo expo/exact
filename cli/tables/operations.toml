@@ -2771,7 +2771,7 @@ output = '''{"type":"object","required":["update","sequence"],"properties":{"upd
 verb = "push"
 summary = "Check, stage or publish local updates."
 description = """
-Check iOS source links or sign a Mac update with --against."""
+Use --against to check an iOS plan and its capabilities or sign a Mac update."""
 handler = "crate::ops::release::push"
 hosts = ["ios", "macos"]
 without_host = "uses app.json or prepared files"
@@ -2799,7 +2799,7 @@ side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["push.update-refused", "push.unavailable", "push.evolution-refused"]
-refused = '{ "type":"object","required":["ios_expressions","ios_styles"],"properties":{"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_styles":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]}}}} }'
+refused = '{ "type":"object","required":["ios_expressions","ios_styles"],"properties":{"ios_admission":{"type":"object","required":["status"],"properties":{"status":{"enum":["refused"]}}},"ios_kinds":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_styles":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]}}}} }'
 output = '''
 {
   "type": "object",

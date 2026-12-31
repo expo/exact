@@ -579,9 +579,17 @@ with `"expressions": "any"`. The new condition and safe-area inset pass
 together. Try `padding-top="calc(33.333% + 8px)"` instead. The check names
 the element and `padding-top` when the build lacks that calculation.
 
-This command checks the compiled source plan against one build. It neither
-signs nor stages an update. Check the prepared files separately before
-publication. Use the bundled bootstrap, which can differ from the source file.
+The check reports each affected element and property once. If UIKit refuses
+the plan, the JSON receipt shows `ios_admission.status` as `refused`. The
+build comparisons in `ios_kinds`, `ios_styles` and `ios_expressions` then
+show `not checked`.
+
+The source check compares the capabilities the plan needs with those in
+the bundled `delivery.json`. If an older build omits a required name, the
+source check refuses the update.
+Check the prepared files with the recovery plan before publication. This
+step also checks bytecode grants that the source check cannot see. Use the
+bundled bootstrap, which can differ from the source file.
 
 ```sh
 exact push --check --ios-build "$record_sha256:App.app/App" \

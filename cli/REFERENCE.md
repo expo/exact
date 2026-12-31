@@ -6026,7 +6026,7 @@ exact push: Check, stage or publish local updates.
 
 Usage: exact push [host] [--against <string>] [--keys <string>] [--sequence <integer>] [--commit <string>] [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
 
-Check iOS source links or sign a Mac update with --against.
+Use --against to check an iOS plan and its capabilities or sign a Mac update.
 
 Hosts: ios, macos; optional (with none, uses app.json or prepared files).
 Target: none.

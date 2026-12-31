@@ -15,6 +15,9 @@ use exact_plan::bytecode::instructions_of;
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_plan::{BindingKind, Code, EventKind, NodesId, NodesRow, Plan};
 use exact_schema::{ControlKind, NodeType, PropId, StyleId, StyleMask};
+#[path = "../../src/required_links.rs"]
+mod required_links;
+pub(crate) use required_links::*;
 include!("../../link_table.rs");
 
 impl crate::admit::Playback {
@@ -44,44 +47,9 @@ pub fn timer_delays(plan: &Plan, any_expression: bool) -> bool {
     plan.has_timer_delays() || any_expression
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct RequestFlag(pub(crate) bool);
-impl RequestFlag {
-    pub(crate) fn classifies_accounts(self) -> bool {
-        self.0
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ListFlag(pub(crate) bool);
-impl ListFlag {
-    pub(crate) fn has_seek(self) -> bool {
-        self.0
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct RequiredLinks {
-    pub(crate) requests: Option<RequestFlag>,
-    pub(crate) transport: Option<()>,
-    pub(crate) router: Option<()>,
-    pub(crate) settings: Option<()>,
-    pub(crate) lists: Option<ListFlag>,
-    pub(crate) canvas: Option<()>,
-    pub(crate) format: Option<()>,
-    pub(crate) geometry: Option<()>,
-    pub(crate) surface_answer: Option<()>,
-    pub(crate) keyframes: Option<()>,
-    pub(crate) components: Option<()>,
-}
-
 pub(crate) fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
     let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
     Ok(exact_core_plan::app_sources(&plan))
-}
-
-pub(crate) fn has_node(plan: &Plan, kind: NodeType) -> bool {
-    plan.nodes.iter().any(|n| n.node_type == kind as u8)
 }
 
 pub fn required_inputs(plan: &Plan) -> bool {
@@ -99,75 +67,6 @@ pub(crate) fn required_links(bytes: &[u8]) -> Result<RequiredLinks> {
     Ok(required_plan_links(&plan))
 }
 
-pub(crate) fn required_plan_links(plan: &Plan) -> RequiredLinks {
-    scan_required_links(plan, false)
-}
-
-fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> RequiredLinks {
-    use exact_plan::{Opcode, Stdlib, StrId};
-    use Stdlib::*;
-
-    let plan = units.plan();
-    let node = |kind| has_node(plan, kind);
-    // FormatTime alone uses the built-in formatter unless the plan selects a locale.
-    let mut format = plan.format.is_some();
-    let mut geometry = false;
-    let mut seek = false;
-    let resource = |name: &str| plan.resources.iter().any(|r| plan.str(r.source) == name);
-    let transport = !plan.sequences.is_empty() || resource("exactTransport");
-    let surface_answer = resource("exactSurface");
-    units.each_unit(&mut |code| {
-        for instruction in instructions_of(plan.read_code_at(code).0).flatten() {
-            let args = instruction.args;
-            match instruction.op {
-                Opcode::Command => {
-                    seek |= args[1] == 7 && plan.str(StrId(args[0] as u32)) == "scrollIntoView";
-                }
-                Opcode::Call => match Stdlib::from_wire(args[0] as u8) {
-                    Some(
-                        FormatDate | FormatDateRange | FormatDuration | RelativeTime | FormatNumber
-                        | ToFixed | FormatDecimal | FormatDay,
-                    ) => format = true,
-                    Some(
-                        Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint
-                        | QuerySelectorAll | ScrollMetrics | LangOf,
-                    ) => geometry = true,
-                    _ => {}
-                },
-                _ => {}
-            }
-        }
-    });
-    let lists = node(NodeType::List);
-    if lists && !seek {
-        seek = native_property(plan, &[PropId::ReorderGroup])
-            && native_property(plan, &[PropId::ReorderFor]);
-    }
-    let external = |name| !origin || plan.str(name) != "exactTime";
-    let requests = !plan.fetches.is_empty()
-        || !plan.mutations.is_empty()
-        || plan.sources.iter().any(|s| external(s.name))
-        || plan.resources.iter().any(|r| external(r.source));
-    let components = !plan.component_defs.is_empty()
-        || !plan.route_params.is_empty()
-        || !plan.redirects.is_empty()
-        || !plan.route_guards.is_empty()
-        || !plan.route_splits.is_empty()
-        || !plan.route_windows.is_empty();
-    RequiredLinks {
-        requests: requests.then(|| RequestFlag(units.needs_account_classification())),
-        transport: transport.then_some(()),
-        router: plan.router.is_some().then_some(()),
-        settings: (!origin && plan.root_settings_required()).then_some(()),
-        lists: lists.then_some(ListFlag(seek)),
-        canvas: node(NodeType::Canvas).then_some(()),
-        format: format.then_some(()),
-        geometry: geometry.then_some(()),
-        surface_answer: surface_answer.then_some(()),
-        keyframes: (!plan.keyframes.is_empty()).then_some(()),
-        components: components.then_some(()),
-    }
-}
 macro_rules! names {
     (@presenter core) => {
         true
@@ -242,14 +141,6 @@ fn border_width(b: &exact_plan::BindingsRow) -> bool {
     )
 }
 
-fn required_rows(required: &RequiredLinks) -> Vec<&'static str> {
-    macro_rules! select {
-        ($($name:ident => $field:ident [$($selection:tt)*]),*) => {
-            [$(apple_links!(@required required, $field [$($selection)*]).then_some(stringify!($name))),*]
-        };
-    }
-    apple_links!(select).into_iter().flatten().collect()
-}
 #[cfg(test)]
 fn emit(selected: &[&str], accessible: bool) -> Result<(String, String)> {
     emit_registry(selected, accessible, None, false)

@@ -437,15 +437,53 @@ pub(super) fn decode<const TABLES: u128>(
     Ok(input)
 }
 
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
+fn shared_delivery_requires_the_installed_seek_row() {
+    let plan = contract::compile(
+        r#"component App:
+  action go:
+    scrollIntoView("feed", 80)
+  view:
+    column:
+      button "Go" press=go
+      list id="feed" virtualized=true width=180 height=80 estimated-item-height=20:
+        for i in range(81) key=i:
+          text `${i}` height=20
+"#,
+    )
+    .unwrap();
+    let bytes = plan.encode();
+    let check = |installed: &str| {
+        let mut reason = [0; 256];
+        let len = unsafe {
+            exact_apple_check_update(
+                bytes.as_ptr(),
+                bytes.len(),
+                installed.as_ptr(),
+                installed.len(),
+                reason.as_mut_ptr(),
+                reason.len(),
+            )
+        };
+        String::from_utf8(reason[..len].to_vec()).unwrap()
+    };
+    let kinds = exact_core_link::kinds(&plan).unwrap().join(" ");
+    let installed = format!("{kinds} registry.lists");
+    let refusal = check(&installed);
+    assert!(refusal.contains("registry.list_seek"), "{refusal:?}");
+    assert_eq!(check(&format!("{installed} registry.list_seek")), "");
+}
+
+#[cfg(all(any(test, exact_delivery_check), not(exact_core_product)))]
+#[path = "required_links.rs"]
+mod required_links;
+
 /// Admit the staged plan with the installed engine's links before selection or launch.
 ///
 /// # Safety
 /// The two inputs are readable for their given lengths and the output can hold `capacity` bytes.
-#[cfg(any(
-    exact_delivery_check,
-    exact_check_update,
-    all(target_os = "ios", not(exact_core_product))
-))]
+#[cfg(any(test, exact_delivery_check, exact_check_update))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_apple_check_update(
     bytes: *const u8,
@@ -468,16 +506,24 @@ pub unsafe extern "C" fn exact_apple_check_update(
             exact_core_plan::AdmissionHost::UIKit
         };
         let admitted = links.admit_update::<SESSION_DATA, SESSION_SELECTION>(host, input.plan())?;
-        // A canvas uses the same archive for every plan. Its Swift host selects the views.
+        // Shared archives rely on the Swift host to select views and registry rows.
+        if cfg!(all(exact_delivery_check, not(exact_core_product))) && count == 0 {
+            return Err("Missing the installed view’s kinds. Rebuild the app.".into());
+        }
         if !cfg!(exact_check_update) && count != 0 {
             let own = core::slice::from_raw_parts(kinds, count);
-            for kind in exact_core_plan::kinds(input.plan(), &admitted.used) {
+            let needed = exact_core_plan::kinds(input.plan(), &admitted.used);
+            #[cfg(all(any(test, exact_delivery_check), not(exact_core_product)))]
+            let needed = needed
+                .into_iter()
+                .chain(required_links::registry_kinds(input.plan()));
+            for kind in needed {
                 if !own
                     .split(|&b| b == b' ')
                     .any(|name| name == kind.as_bytes())
                 {
                     return Err(alloc::format!(
-                        "missing {kind}. Rebuild the app with this control."
+                        "missing {kind}. Rebuild the app with this feature."
                     ));
                 }
             }

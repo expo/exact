@@ -64,11 +64,13 @@ impl Build {
 
     pub fn check_source(&self, cwd: &Path) -> Result<Outcome, String> {
         let path = self.bundle.join("delivery.json");
-        let mut file = open_input(&path)
+        let file = open_input(&path)
             .map_err(|e| format!("Restore {} from the release build ({e}).", path.display()))?;
-        let mut digest = Sha256::new();
-        std::io::copy(&mut file, &mut digest).map_err(|e| e.to_string())?;
-        let bootstrap = encode_hex(digest.finalize().into());
+        let mut bytes = Vec::new();
+        file.take(exact_delivery::BOOTSTRAP_LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        let bootstrap = encode_hex(sha256_bytes(&bytes));
         let path = cwd.join("app.contract");
         let compiled = contract::compile_path_ported_for_target(&path, "ios")
             .map_err(|errors| errors[0].to_string())?;
@@ -77,6 +79,16 @@ impl Build {
         };
         // Only a prepared update has a verified recovery plan for older records.
         self.verify(&bootstrap, &[], &plan.encode())?;
+        let installed: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("Restore delivery.json from the selected build ({e})."))?;
+        let needs = exact_apple_tool::build::delivery::ios_needs(&plan);
+        let missing: Vec<_> = needs
+            .difference(&installed.linked_capabilities)
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!("The selected build does not list {} in delivery.json. Ship a build with these capabilities or check a prepared update with its recovery plan.", missing.join(", ")));
+        }
         Ok(Outcome::new(
             json!({"state":"checked", "target":"ios-arm64", "bootstrap_sha256":bootstrap,
                    "plan_decoding":"pending"}),
@@ -175,7 +187,6 @@ impl PlanCheck for Build {
                 offsets.push(offset);
             }
         })?;
-        let mut count = 0;
         let mut names = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         self.record
@@ -184,8 +195,8 @@ impl PlanCheck for Build {
                 let row = plan.binding(id);
                 let name = row.style_id().map_or("style", |id| id.name());
                 let offset = row.expr.offset;
-                count += 1;
-                if seen.insert(name) {
+                let site = AdmissionSite::Binding(id).style_element(&plan);
+                if seen.insert((site.clone(), name)) {
                     use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
                     let property = STYLE_NAMES
                         .iter()
@@ -194,7 +205,6 @@ impl PlanCheck for Build {
                                 .then_some(attr)
                         })
                         .unwrap_or(name);
-                    let site = AdmissionSite::Binding(id).style_element(&plan);
                     names.push(match site {
                         Some(site) => format!("{site}, {property} at offset {offset}"),
                         None => format!("{property} at offset {offset}"),
@@ -208,6 +218,7 @@ impl PlanCheck for Build {
             let noun = if missing == 1 { "use" } else { "uses" };
             gaps.push(format!("evaluator.body-unlinked: {missing} {noun} in hello.plan at code offsets {offsets:?}"));
         }
+        let count = names.len();
         if count != 0 {
             self.missing_styles.set(count);
             let names = names.join(", ");

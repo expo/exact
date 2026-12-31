@@ -29,7 +29,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const UPDATE_DEVICE: &str = "f3-ios-update-check-before-selection";
 const DOMAIN: &str = "app.exact.delivery";
 const CHANNEL: &str = "prod";
 const TARGET: &str = "ios-simulator";
@@ -785,7 +784,7 @@ fn simulator_hello_stages_refuses_and_rolls_back_signed_releases() {
         "dead-origin" => dead_origin(app, seeded_bundle.path()),
         _ => app,
     };
-    let device = Simulator::fresh_named(UPDATE_DEVICE).unwrap();
+    let device = Simulator::fresh_named("delivery-simulator").unwrap();
     device.install(&app).unwrap();
     let mut journey = Journey {
         device,
@@ -1015,7 +1014,7 @@ component App:
     );
     fs::write(&source, screen("Embedded")).unwrap();
     let app = build::build_app_core_from(OPTIONS, "scene-admission", &source).unwrap();
-    let device = Simulator::fresh_named(UPDATE_DEVICE).unwrap();
+    let device = Simulator::fresh_named("delivery-scene-admission").unwrap();
     device.install(&app).unwrap();
     let mut journey = Journey {
         device,
@@ -1168,7 +1167,7 @@ fn fixed_select_refuses_an_update_that_mounts_options() {
     );
     fs::write(&source, fixed).unwrap();
     let app = build::build_app_from(OPTIONS, "delivery-select", &source).unwrap();
-    let device = Simulator::fresh_named(UPDATE_DEVICE).unwrap();
+    let device = Simulator::fresh_named("delivery-select").unwrap();
     device.install(&app).unwrap();
     let mut journey = Journey {
         device,
@@ -1372,7 +1371,7 @@ fn a_release_that_links_any_expression_opens_an_update_with_new_ones() {
             fs::write(dir.path().join("app.json"), app.to_string()).unwrap();
         }
         let app = build::build_app_core_from(OPTIONS, "any-expression", &source).unwrap();
-        let device = Simulator::fresh_named(UPDATE_DEVICE).unwrap();
+        let device = Simulator::fresh_named("any-expression").unwrap();
         device.install(&app).unwrap();
         let mut journey = Journey {
             device,

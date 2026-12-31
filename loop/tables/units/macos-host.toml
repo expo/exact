@@ -209,6 +209,7 @@ paths = [
     "apple/video/VideoCuts.swift",
     "apple/video/VideoStart.swift",
     "apple/tool/src/selection.rs",
+    "apple/src/required_links.rs",
     "apple/tool/src/selection/access.rs",
     "apple/tool/src/selection/appkit.rs",
     "apple/tool/src/selection/bars.rs",

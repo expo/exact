@@ -29,6 +29,16 @@ fn canvas_checks_update_kinds() {
 #[test]
 #[ignore = "launches a shared switch catalogue with signed updates on a Simulator"]
 fn switch_checks_updates_off_main() {
+    switch_update(false);
+}
+
+#[test]
+#[ignore = "launches a shared switch catalogue with signed updates on a Simulator"]
+fn shared_catalogue_checks_update_kinds() {
+    switch_update(true);
+}
+
+fn switch_update(add_input: bool) {
     let dir = tempfile::tempdir().unwrap();
     let installed = r#"component App:
   view:
@@ -38,15 +48,24 @@ fn switch_checks_updates_off_main() {
 "#;
     let good = installed.replace("Embedded", "Updated");
     let bad = good.replace("margin-top=24", r#"margin-top="-21474836.48%""#);
+    let (name, bad, reason) = if add_input {
+        (
+            "switch-input",
+            format!("{good}      input aria-label=\"Name\"\n"),
+            "node.TextInput",
+        )
+    } else {
+        ("switch-updates", bad, "margin-top")
+    };
     let app = install(
         dir.path(),
-        "switch-updates",
+        name,
         installed,
         [(&bad, None), (&good, None)],
         "exact_uikit_switch_metrics",
         ProductKind::Switch,
     );
-    check_release(app, "margin-top");
+    check_release(app, reason);
 }
 
 #[test]
@@ -260,7 +279,7 @@ fn install_with<const N: usize>(
         !link::live(&link::link_map(&app), entry).is_empty(),
         "missing {entry}"
     );
-    let device = Simulator::fresh_named(UPDATE_DEVICE).unwrap();
+    let device = Simulator::fresh_named(name).unwrap();
     device.install(&app).unwrap();
     let journey = Journey {
         device,

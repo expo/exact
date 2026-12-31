@@ -85,6 +85,7 @@ impl SwiftHooks {
     pub(in crate::build) fn link_update_check(
         &self,
         plan: &exact_plan::Plan,
+        shared: bool,
         header: &mut String,
         registry: &mut String,
     ) -> Result<(), String> {
@@ -93,12 +94,17 @@ impl SwiftHooks {
         }
         // Staging runs off main. Even a deferred session can measure UIKit controls.
         header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
-        let kinds = if self.canvas {
-            exact_core_link::kinds(plan)?.join(" ")
-        } else {
-            String::new()
-        };
-        writeln!(registry, "private let deliveryCanvasKinds = {kinds:?}").unwrap();
+        let mut kinds = Vec::new();
+        if self.canvas || shared {
+            kinds = exact_core_link::kinds(plan)?;
+            kinds.extend(crate::selection::registry_kinds(plan));
+        }
+        writeln!(
+            registry,
+            "private let deliveryKinds = {:?}",
+            kinds.join(" ")
+        )
+        .unwrap();
         registry.push_str(include_str!("../../../delivery/swift/PlanCheck.swift"));
         Ok(())
     }
@@ -884,7 +890,7 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         let mut header = String::new();
         let mut registry = String::new();
         hooks
-            .link_update_check(&plan, &mut header, &mut registry)
+            .link_update_check(&plan, true, &mut header, &mut registry)
             .unwrap();
         assert_eq!(header.contains("exact_apple_check_update("), session);
         assert_eq!(registry.contains("exact_apple_check_update("), session);
@@ -906,10 +912,16 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         ..view()
     }));
     assert!(!checks(SwiftHooks::default()));
-    assert!(!checks(SwiftHooks {
-        delivery: DeliveryHooks::Origin,
-        ..SwiftHooks::default()
-    }));
+    for delivery in [
+        DeliveryHooks::Origin,
+        DeliveryHooks::Account { script: false },
+        DeliveryHooks::Account { script: true },
+    ] {
+        assert!(!checks(SwiftHooks {
+            delivery,
+            ..SwiftHooks::default()
+        }));
+    }
     for canvas in [false, true] {
         assert!(checks(SwiftHooks {
             worker_engine: !canvas,
