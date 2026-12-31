@@ -293,7 +293,9 @@ pub(crate) fn prepare_with_direct(
             if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {
                     if !plan.modules.iter().any(|m| {
-                        m.send && plan.str(m.package) == specifier && plan.str(m.declared) == name
+                        (m.send || m.live && specifier.starts_with("local/"))
+                            && plan.str(m.package) == specifier
+                            && plan.str(m.declared) == name
                     }) {
                         return Err(format!("{specifier} has no selected operation {name}"));
                     }

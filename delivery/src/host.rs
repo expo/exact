@@ -621,6 +621,16 @@ impl HostSession {
         blobs: &BTreeMap<BlobDigest, Vec<u8>>,
         activate_now: impl FnOnce() -> Option<u64>,
     ) -> Result<ReleaseId> {
+        let id = self.stage_bundle(update, blobs)?;
+        self.activate(id, activate_now)?;
+        Ok(id)
+    }
+
+    fn stage_bundle(
+        &mut self,
+        update: SignedUpdate<'_>,
+        blobs: &BTreeMap<BlobDigest, Vec<u8>>,
+    ) -> Result<ReleaseId> {
         require_clock(update.now)?;
         let manifest_bytes = update.manifest;
         let id = self
@@ -635,7 +645,6 @@ impl HostSession {
             let bytes = blobs.get(&blob.sha256).ok_or(Error::MissingBlobs)?;
             self.store.stage_blob(id, blob.sha256, bytes.as_slice())?;
         }
-        self.activate(id, activate_now)?;
         Ok(id)
     }
 
@@ -646,6 +655,17 @@ impl HostSession {
         bundle_json: &[u8],
         stage_now_secs: u64,
         activate_now_secs: impl FnOnce() -> Option<u64>,
+    ) -> Result<ReleaseId> {
+        let id = self.stage_bundle_json(bundle_json, stage_now_secs)?;
+        self.activate(id, activate_now_secs)?;
+        Ok(id)
+    }
+
+    /// Verify and stage all files so a host can inspect them before activation.
+    pub fn stage_bundle_json(
+        &mut self,
+        bundle_json: &[u8],
+        stage_now_secs: u64,
     ) -> Result<ReleaseId> {
         let stage_now = require_clock(Some(stage_now_secs))?;
         if bundle_json.len() > BUNDLE_JSON_LIMIT {
@@ -670,7 +690,7 @@ impl HostSession {
             targets: bundle.targets.as_bytes(),
             manifest: bundle.manifest.as_bytes(),
         };
-        self.stage_and_activate(update, &blobs, activate_now_secs)
+        self.stage_bundle(update, &blobs)
     }
 
     /// Serializes the active launch state as a compact JSON object for platform bridges.
@@ -693,11 +713,8 @@ impl HostSession {
         })
         .to_string()
     }
-}
 
-#[cfg(feature = "refusals")]
-impl HostSession {
-    /// Reads what the store keeps. The session alone changes its selection.
+    /// Read the verified stage before activation or inspect a recorded refusal.
     pub fn store(&self) -> &Delivery {
         &self.store
     }

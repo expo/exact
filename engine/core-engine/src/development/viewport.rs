@@ -682,6 +682,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let [left, top] = Self::travel(session, &self.view.numbers, id);
                 let offset = if horizontal {
                     let low = x - f64::from(port.left);
+                    let leftward = core.computed_style(id).is_some_and(|s| s.scrolls_left());
+                    let inline = match inline {
+                        0 | 2 if leftward => 2 - inline,
+                        _ => inline,
+                    };
                     aligned(left, port.width, [low - ml, low + w + mr], [pl, pr], inline)
                 } else {
                     let low = y - f64::from(port.top);
