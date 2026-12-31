@@ -430,15 +430,17 @@ struct VersionInputs {
     router: Option<usize>,
 }
 
-// A leading == or != changes exactly when the row gains or loses selection. The rest of
-// the expression can depend on other inputs, including the selection itself.
+// A leading comparison with the selection or progress is the only part of it that a row shows.
+// The rest of the expression can depend on other inputs, including the selection itself.
 fn row_choice(
     plan: &Plan,
     scope: &Scope,
     derive: &exact_plan::DerivesRow,
     kind: Version,
 ) -> Option<(String, String, Code)> {
-    use exact_plan::Opcode::{Eq, Field, LoadDerive, LoadIndex, LoadItem, LoadSlot, Ne};
+    use exact_plan::Opcode::{
+        Eq, Field, Ge, Gt, Le, LoadDerive, LoadIndex, LoadItem, LoadSlot, Lt, Ne,
+    };
     if !kind.is_view()
         || plan.facts.development
         || !scope.flat
@@ -476,7 +478,9 @@ fn row_choice(
         _ => return None,
     }
     let read = selection.or_else(|| ops.next())?;
-    if !matches!(ops.next()?.op, Eq | Ne) {
+    let test = ops.next()?.op;
+    let ordered = matches!(test, Lt | Le | Gt | Ge);
+    if !ordered && !matches!(test, Eq | Ne) {
         return None;
     }
     let owner = scope.owner(plan, Some(arm)).ok()?;
@@ -507,11 +511,10 @@ fn row_choice(
         ),
         _ => return None,
     };
-    if !matches!(
-        plan.type_(ty).kind,
-        exact_plan::TypeKind::String | exact_plan::TypeKind::Number
-    ) {
-        return None;
+    match plan.type_(ty).kind {
+        exact_plan::TypeKind::Number => {}
+        exact_plan::TypeKind::String if !ordered => {}
+        _ => return None,
     }
     let row = if item.op == LoadIndex {
         owner.index(plan, item.args[0])?
@@ -523,9 +526,15 @@ fn row_choice(
         }
         value
     };
+    let input = match exact_plan::bytecode::js_binary_operator(test) {
+        Some(operator) if selection.is_some() => format!("{value}{operator}{row}"),
+        Some(operator) => format!("{row}{operator}{value}"),
+        // Equality and inequality in either order change together.
+        None => format!("{row}==={value}"),
+    };
     let consumed = ops.next()?.pc as u32;
     Some((
-        row,
+        input,
         value,
         Code {
             offset: derive.body.offset + consumed,
@@ -668,10 +677,10 @@ fn version_inputs(
                 let body = plan.derives[id as usize].body;
                 let effects = crate::derive::effects(plan, body);
                 let input = if !crate::derive::validates(plan, id) {
-                    if let Some((field, selection, rest)) =
+                    if let Some((test, selection, rest)) =
                         row_choice(plan, scope, &plan.derives[id as usize], kind)
                     {
-                        choices.push((field, selection));
+                        choices.push((test, selection));
                         pending.push(rest);
                     } else if effects.nonliteral {
                         pending.push(body);
@@ -849,9 +858,9 @@ fn version_inputs(
         }
     }
     // A direct read anywhere in the subtree already invalidates the row on every move.
-    for (field, selection) in choices {
+    for (test, selection) in choices {
         if !values.contains(&selection) {
-            values.insert(format!("{field}==={selection}"));
+            values.insert(test);
         }
     }
     if !scope.flat && kind != Version::Resource {

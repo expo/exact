@@ -1257,8 +1257,12 @@ component App:
         let upcoming = station.id == next || station.id == another
         let channel = station.channel
         let later = channel.id != next
+        let passed = picked >= station.id
+        let waiting = station.id > next
         text (upcoming ? "Next" : "")
         text (later ? "Later" : "")
+        text (passed ? "Passed" : "")
+        text (waiting ? "Waiting" : "")
         button press=selectStation(station.channel.id) aria-pressed=active:
           text (active ? "Playing" : "Listen")
         text `Picked ${picked}`
@@ -1286,7 +1290,15 @@ component App:
         ["s1", "v[0]===d0('')"]
     );
     let (mut all, _) = codes(&plan, None, arm);
-    let expected = ["s0", "s1", "v[0]===d0('')", "v[1][0]===d0('')"];
+    let (passed, _) = plan.nodes_at(None, arm).nth(2).unwrap();
+    assert_eq!(row_plan(&plan, passed, &scope).unwrap().deps, ["s0>=v[0]"]);
+    let expected = [
+        "s0",
+        "s1",
+        "v[0]===d0('')",
+        "v[0]>d0('')",
+        "v[1][0]===d0('')",
+    ];
     assert_eq!(inputs_for(all.clone()), expected);
     all.reverse();
     assert_eq!(inputs_for(all), expected);
