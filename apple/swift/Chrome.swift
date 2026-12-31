@@ -17,6 +17,10 @@ let barMenuTap: UInt32 = 1 << 30
 ) {}
 
 @MainActor func projectedOverflow(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
+@MainActor func projectedTitleCommands(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
+@MainActor private func installTitleCommands(
+  _: some UIViewController, _: (UInt32) -> [UIBarButtonItem]
+) {}
 
 // A module can install a menu anywhere in the navigation item. Replace
 // only the buttons created here, in UIKit order from the outside edge.
@@ -708,6 +712,7 @@ extension SessionView {
     let bar = controller.navigationItem
     return barPlacementMask != 0 && bar.pinnedTrailingGroup?.barButtonItems.contains(item) == true
       || barPlacementMask != 0 && projectedOverflow(bar).contains(item)
+      || barPlacementMask != 0 && projectedTitleCommands(bar).contains(item)
       || bar.anchor(for: item) != nil ? (controller, item) : nil
   }
 
@@ -921,6 +926,7 @@ extension SessionView {
         commands.compactMap { $0.flags & barPlacementMask == value << 23 ? makeBarItem($0) : nil }
       }
       installBarPlacements(bar, placed(1), placed(2))
+      installTitleCommands(controller, placed)
     }
     func ordinary(_ key: ChromeBarItemKey) -> UIBarButtonItem? {
       key.flags & barPlacementMask == 0 ? makeBarItem(key) : nil

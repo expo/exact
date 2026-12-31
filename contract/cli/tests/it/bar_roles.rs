@@ -47,6 +47,65 @@ fn rename_inline_title_is_an_ios_header_field() {
 }
 
 #[test]
+fn title_menu_needs_an_ios_action_and_a_native_title() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  action duplicate:
+    count = count + 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Deck"
+            button "Duplicate" toolbarPlacement="title-menu" press=duplicate
+"#;
+    let path = app("", "", source);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    let (plan, map) = contract::compile_path_source_mapped(&path, source).unwrap();
+    check("ios").unwrap();
+    for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
+        let errors = check(host).err().expect("unsupported title menu");
+        let built = contract::check_plan_target(&plan, host, Some(&map), &path).unwrap_err();
+        let saved = contract::check_plan_target(&plan, host, None, &path).unwrap_err();
+        assert_eq!(built[0].span.line, 13);
+        assert_eq!(saved[0].message, built[0].message);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("title-menu") && e.message.contains("popovertarget")),
+            "{host}: {errors:?}"
+        );
+    }
+    for invalid in [
+        source.replace("header:", "column:"),
+        source.replace("header:", "text \"Before\"\n          header:"),
+        source.replace("h2 \"Deck\"", ""),
+        source.replace("h2 \"Deck\"", "h2 \"Deck\" display=\"none\""),
+        source.replace(
+            "h2 \"Deck\"",
+            "row role=\"tablist\"\n            h2 \"Deck\"",
+        ),
+        source.replace("h2 \"Deck\"", "h2 \"Deck\" text-align=\"start\""),
+        source.replace("press=duplicate", ""),
+        source.replace(
+            "button \"Duplicate\"",
+            "row:\n              button \"Duplicate\"",
+        ),
+        source.replace("\"title-menu\"", "(count == 0 ? \"title-menu\" : \"\")"),
+    ] {
+        std::fs::write(&path, &invalid).unwrap();
+        let errors = check("ios").err().unwrap_or_else(|| panic!("{invalid}"));
+        assert!(
+            errors.iter().any(|e| e.message.contains("title-menu")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn bar_priority_requires_an_apple_bar_button() {
     let view = r#"routes nav:
   home "/"

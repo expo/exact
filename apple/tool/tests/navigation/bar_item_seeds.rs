@@ -206,6 +206,11 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "stale bar priority",
         ),
         (
+            "installTitleCommands(controller, placed)",
+            "",
+            "missing title commands",
+        ),
+        (
             "installBarPlacements(bar, placed(1), placed(2))",
             "",
             "lost reserved navigation commands",

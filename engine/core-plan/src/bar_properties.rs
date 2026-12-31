@@ -102,6 +102,13 @@ pub fn title_editor(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a header adds commands to the navigation title.
+pub fn title_menu(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        literal_text(plan, &node, crate::vocab::PropId::ToolbarPlacement) == Some("title-menu")
+    })
+}
+
 /// Whether a header reserves commands for the trailing edge or overflow.
 pub fn bar_placement(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {

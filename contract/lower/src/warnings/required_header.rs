@@ -122,11 +122,30 @@ impl Spot {
 fn bar_preference(a: &Attr) -> bool {
     matches!(a.name.as_str(), AXIS | PRIORITY)
         || a.name == "toolbarPlacement"
-            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow" | "menu" | "title"))
+            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow" | "menu" | "title" | "title-menu"))
 }
 
 const PRIORITY: &str = "-exact-visibility-priority";
 const AXIS: &str = "-exact-bar-axis";
+
+fn native_title(children: &[Node], styles: &[StyleDecl]) -> bool {
+    !any(children, &|node| {
+        matches!(node, Node::Element { attrs, .. }
+        if literal(attrs, "role") == Some("tablist"))
+    }) && children.iter().any(|node| {
+        let Node::Element { tag, attrs, .. } = node else {
+            return false;
+        };
+        let styled = super::styled_attrs(tag, attrs, styles);
+        let attrs = styled.as_deref().unwrap_or(attrs);
+        super::bar_heading(tag, attrs)
+            && literal(attrs, "display") != Some("none")
+            && !has(attrs, "popover")
+            && !has(attrs, "press")
+            && !computed(attrs, "text-align")
+            && !matches!(literal(attrs, "text-align"), Some("start" | "left"))
+    })
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Items {
@@ -163,6 +182,16 @@ impl Check<'_> {
         for attr in attrs.iter().filter(|a| bar_preference(a)) {
             let name = &attr.name;
             let placement = name == "toolbarPlacement";
+            if placement && literal(attrs, name) == Some("title-menu") {
+                if parent != Items::Header || !header_bar::action(node, self.styles) {
+                    self.out.push(LowerError {
+                        id: "lower-route-bar",
+                        message: r#"Use toolbarPlacement="title-menu" on a button with press in the route's first native header. Elsewhere use a button that opens a menu."#.into(),
+                        span: attr.span,
+                    });
+                }
+                continue;
+            }
             if placement && literal(attrs, "toolbarPlacement") == Some("menu") {
                 let styled = super::styled_attrs(tag, attrs, self.styles);
                 let attrs = styled.as_deref().unwrap_or(attrs);
@@ -214,6 +243,17 @@ impl Check<'_> {
                 self.out.push(LowerError {
                     id: "lower-route-bar",
                     message: r#"The input with toolbarPlacement="title" and the row with role="tablist" both need the navigation title. Move the tab list below the header."#.into(),
+                    span: node.span(),
+                });
+            }
+            if any(children, &|node| {
+                matches!(node, Node::Element { attrs, .. }
+                if literal(attrs, "toolbarPlacement") == Some("title-menu"))
+            }) && !native_title(children, self.styles)
+            {
+                self.out.push(LowerError {
+                    id: "lower-route-bar",
+                    message: r#"For toolbarPlacement="title-menu", put a plain heading or a title input directly in the header. Leave the title centered and move any tab list below the header."#.into(),
                     span: node.span(),
                 });
             }

@@ -594,6 +594,7 @@ component App:
             h2 "Review"
             button "12 of 40" testId="count" press=play toolbarPlacement="pinned-trailing" -exact-bar-axis="horizontal-only" -exact-visibility-priority=(reset ? "standard" : "high")
             button "Archive" testId="archive" disabled=true toolbarPlacement="overflow" press=play
+            button "Share" testId="share" disabled=reset toolbarPlacement="title-menu" press=play
           row role="toolbar" toolbarPlacement="bottom":
             button "Play" testId="play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred") -exact-visibility-priority="low"
 "#,
@@ -607,7 +608,10 @@ component App:
         1
     );
     let play = host.node("play");
-    for expected in [2, 0, 2] {
+    let share = host.node("share");
+    for (expected, disabled) in [(2, 0), (0, 2), (2, 0)] {
+        let flags = host.scene.row::<ChromeItem>(share).unwrap().0.flags;
+        assert_eq!((flags >> 23 & 3, flags & 2), (3, disabled));
         let axis = |id| (host.scene.row::<ChromeItem>(id).unwrap().0.flags >> 18) & 3;
         assert_eq!((axis(count), axis(play)), (1, expected));
         let priority = |id| (host.scene.row::<ChromeItem>(id).unwrap().0.flags >> 21) & 3;

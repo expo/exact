@@ -1022,6 +1022,63 @@ extension ChromeBarItemsMain {
     session.pressed.removeAll()
   }
 
+  static func checkTitleMenu(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
+    let kids = snap.kids[21]!
+    let titles = item.rightBarButtonItems?.map(\.title)
+    let placement: UInt32 = 3 << 23
+    let table = UInt64(SceneTable.chromeitem.rawValue) << 32
+    snap.store.texts[table | 68] = "9:Duplicate0:0:"
+    snap.store.texts[table | 69] = "6:Export0:0:"
+    snap.kids[21] = kids + [68, 69]
+    for id: UInt32 in 68...69 {
+      snap.chromeItems[id] = ExactSceneChromeItem(
+        node: id, route: 20, header: 21, ordinal: id, flags: placement | 1)
+    }
+    snap.chromeItems[69]?.flags |= 2
+    func refresh() {
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    }
+    refresh()
+    let rename = UIAction(title: "Rename") { _ in }
+    func actions() -> [UIAction] {
+      item.titleMenuProvider?([rename])?.children.compactMap { $0 as? UIAction } ?? []
+    }
+    let plain = actions()
+    check(plain.map(\.title) == ["Duplicate", "Export"], "missing title commands")
+    check(item.rightBarButtonItems?.map(\.title) == titles, "title menu changed the bar buttons")
+    check(plain[1].attributes.contains(.disabled), "menu enabled a disabled command")
+    session.pressed.removeAll()
+    for action in plain { action.performWithSender(nil, target: nil) }
+    snap.generations[68] = 9
+    refresh()
+    plain[0].performWithSender(nil, target: nil)
+    check(session.pressed.map(\.0) == [68], "stale or disabled title command fired")
+    session.pressed.removeAll()
+    snap.kinds[67] = .field
+    snap.kids[21] = kids + [67, 68, 69]
+    snap.chromeItems[67] = ExactSceneChromeItem(
+      node: 67, route: 20, header: 21, ordinal: 0, flags: 1 << 25)
+    refresh()
+    check(actions().map(\.title) == ["Rename", "Duplicate", "Export"], "missing Rename")
+    snap.chromeItems[67]?.flags |= 2
+    refresh()
+    check(actions().map(\.title) == ["Duplicate", "Export"], "read-only menu changed")
+    snap.chromeItems[67]?.flags = 1 << 25
+    snap.kids[21] = kids + [67]
+    for id: UInt32 in 68...69 {
+      snap.chromeItems[id] = nil
+      snap.store.texts[table | UInt64(id)] = nil
+    }
+    snap.generations[68] = nil
+    refresh()
+    check(actions().map(\.title) == ["Rename"], "last command removed Rename")
+    snap.chromeItems[67] = nil
+    snap.kinds[67] = nil
+    snap.kids[21] = kids
+    refresh()
+    check(item.titleMenuProvider == nil, "empty title menu remained")
+  }
+
   static func checkRename(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
     let kids = snap.kids[21]
     snap.kids[21] = (kids ?? []) + [67]
@@ -1314,6 +1371,7 @@ extension ChromeBarItemsMain {
     checkButtonOwners()
     checkLeadingTitle(session, snap, item)
     checkRename(session, snap, item)
+    checkTitleMenu(session, snap, item)
     checkTitleSegments(session, snap, item)
     checkTitleGroup(session, snap, item)
   }

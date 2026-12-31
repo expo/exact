@@ -167,6 +167,17 @@ header:
 - `change` runs once for each rename, with the new name. It does not run if the person cancels, leaves the name as it was, or enters a blank name.
 - While the field has `disabled=true` or `readonly=true`, the title offers no Rename. Use this while a save is running.
 
+To add commands to the title menu on iPhone and iPad, put buttons with `toolbarPlacement="title-menu"` directly in the same header. Tapping the title shows the buttons in document order. A disabled button stays in the menu.
+
+```text
+header:
+  input type="text" toolbarPlacement="title" value=name change=rename aria-label="Deck name" readonly=saving
+  button "Duplicate" toolbarPlacement="title-menu" press=duplicate
+  button "Export" toolbarPlacement="title-menu" press=exportDeck
+```
+
+While `saving` is true, Duplicate and Export stay available. When it becomes false, iOS adds Rename. For the two commands alone, replace the input with `h2 name`. Keep the heading centered and the tab list outside the header. On other hosts, use a button with a `popovertarget` that opens a menu.
+
 The other hosts refuse `toolbarPlacement="title"`. For an app that also runs there, [choose by platform](contract.md#use-another-file-on-one-platform), with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). Give their `header` a heading, and put the field in the page:
 
 ```text
