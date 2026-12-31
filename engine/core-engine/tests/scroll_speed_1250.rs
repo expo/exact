@@ -923,18 +923,19 @@ fn native_scroll_range_keeps_a_jump_on_target_when_rows_grow() {
             writes[0].value.parse::<f64>().unwrap()
         };
         assert_eq!(reported(&listening), offset);
-        if cfg!(exact_host_appkit) && offset == 3000. {
-            // Without a listener the window can settle beyond the reported clip.
+        if offset == 3000. {
+            // AppKit follows the measured end on release.
             let (engine, list) = jump(&source);
             let window = engine.probe_window_position(list.node).unwrap();
             assert!(window.maximum > offset);
-            let goal = if phase == Changed {
-                offset
-            } else {
+            let goal = if cfg!(exact_host_appkit) && phase == Completed {
                 window.maximum
+            } else {
+                offset
             };
+            assert_eq!(engine.display_list_offset(list.node), Some(goal));
             assert_eq!(window.offset, goal);
-        } else if offset < 3000. {
+        } else {
             let followed = listening.replace("list scroll=", "list scrollFollowEnd=true scroll=");
             assert!(reported(&followed) > offset, "lost the row above {offset}");
         }
