@@ -53,8 +53,9 @@ class GrowingTextArea: SceneTextArea {
         textInputSetPlaceholder(value, colour: placeholderLabel.textColor)
       }
       // With font leading enabled, TextKit shortens a line by its positive baseline offset.
-      if font.leading == 0, textLayoutManager?.usesFontLeading == fallback {
-        textLayoutManager?.usesFontLeading = !fallback
+      let leadingEnabled = !fallback && (next?.height == nil || font.leading <= 0)
+      if textLayoutManager?.usesFontLeading != leadingEnabled {
+        textLayoutManager?.usesFontLeading = leadingEnabled
       }
     }
 

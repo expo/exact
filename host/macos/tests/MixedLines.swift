@@ -405,6 +405,17 @@ class MacGrowingBase: NSTextView {
   for family: UInt32 in [0, 8] {
     for size: CGFloat in [12, 16, 40] {
       let font = face(family, size)
+      func measure(_ text: String) -> ExactSceneMetrics {
+        let bytes = Array((text.hasSuffix("\n") ? text + "\u{200b}" : text).utf8)
+        var record = ExactSceneMeasureRun()
+        (record.style.size, record.style.family) = (Float(size), family)
+        record.text_count = UInt32(bytes.count)
+        var p = ExactSceneMeasureParagraph()
+        (p.strut, p.field, p.whitespace) = (record.style, 2, 2)
+        var result = ExactSceneMetrics()
+        measureStyledTextMac(&record, 1, &p, bytes, bytes.count, 240, &result)
+        return result
+      }
       for text in ["ปู่ฎุ๋", "بَّْٰٓ", "Tiếng Việt", "🧩"] {
         let whole = pixels {
           $0.textPosition = CGPoint(x: 10, y: 70)
@@ -412,14 +423,7 @@ class MacGrowingBase: NSTextView {
             CTLineCreateWithAttributedString(
               NSAttributedString(string: text, attributes: [.font: font])), $0)
         }
-        let bytes = Array(text.utf8)
-        var record = ExactSceneMeasureRun()
-        (record.style.size, record.style.family) = (Float(size), family)
-        record.text_count = UInt32(bytes.count)
-        var p = ExactSceneMeasureParagraph()
-        (p.strut, p.field, p.whitespace) = (record.style, 2, 1)
-        var result = ExactSceneMetrics()
-        measureStyledTextMac(&record, 1, &p, bytes, bytes.count, 240, &result)
+        let result = measure(text)
         for grows in [true, false] {
           let rect = NSRect(x: 0, y: 20, width: 240, height: grows ? CGFloat(result.height) : 100)
           let area = MacGrowingArea(usingTextLayoutManager: true)
@@ -467,6 +471,18 @@ class MacGrowingBase: NSTextView {
               selection.minY <= 0 && selection.maxY >= height, "selection \(selection) \(name)")
           }
           window.makeFirstResponder(nil)
+          if text == "ปู่ฎุ๋" {
+            for value in ["café", "One\nปู่ฎุ๋  بَّْٰٓ\nthree", "One\nปู่ฎุ๋\nthree", "ปู่ฎุ๋\n\nthree", "ปู่ฎุ๋\n"] {
+              area.string = value
+              area.applyGrowingEditor(ExactSceneTextStyle(), grows: grows)
+              manager.ensureLayout(for: manager.documentRange)
+              let fit = CGFloat(measure(value).height)
+              let drawn = manager.usageBoundsForTextContainer.height
+              precondition(
+                fit.isFinite && fit == drawn,
+                "editor fit \(value.debugDescription) \(size) measured \(fit), drew \(drawn)")
+            }
+          }
           area.removeFromSuperview()
         }
       }

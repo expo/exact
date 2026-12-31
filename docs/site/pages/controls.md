@@ -497,7 +497,7 @@ Tap Find or focus the note and press ⌘F. Type `match`. With several editors on
 
 With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. Set `line-height` to reserve the same height for every line.
 
-On iOS and macOS, leave out `line-height` in a plain text area to give stacked marks room above or below a letter. This works with the system font and with a font you load. Only the line with the marks needs extra room.
+In standalone iOS and macOS apps, leave out `line-height` in a plain text area to give stacked marks room above or below a letter. This works with the system font and with a font you load. Only the line with the marks needs extra room.
 
 ```contract
 component App:

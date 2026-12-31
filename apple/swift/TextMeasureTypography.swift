@@ -181,8 +181,9 @@ final class TextMeasurementResources {
     let final = spaceLines(prewrap && p.field < 2 ? prewrappedLayout(paragraph) : paragraph, gap)
     let width = fittingWidth(width, atomAdvances(final), p.wrap, &breaks)
     if normalEditor,
-      let metrics = editorMetrics(final, resolveFont(runs[0].style) as CTFont, width, gap)
+      var metrics = editorMetrics(final, resolveFont(runs[0].style) as CTFont, width, gap)
     {
+      if minimum { metrics.width = width }
       return metrics
     }
     if useBounds {

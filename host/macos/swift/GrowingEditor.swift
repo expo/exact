@@ -78,7 +78,15 @@ class MacGrowingArea: MacGrowingBase {
     let fixed = leading?.line ?? fixedLine(authored)
     let fallback = formatting == nil && fixed == nil && (grows || authored == nil)
     let line = fallback ? own : nil
-    let height = fixed ?? line?.height ?? 0
+    // With leading disabled, TextKit can add a point to the system font's descent.
+    // Give unraised lines the same rounded box as the measurer.
+    let height: CGFloat
+    if fallback, line == nil, let font = authoredStyle?.font {
+      let box = lineBox([font as CTFont])
+      height = box.above + box.below
+    } else {
+      height = fixed ?? line?.height ?? 0
+    }
     editorFallback(textLayoutManager, fallback)
     resizeLinesToViewport()
     let leadingEnabled = !fallback && !(own != nil && height > 0)
@@ -91,7 +99,7 @@ class MacGrowingArea: MacGrowingBase {
     // A Markdown heading can be taller than a body line.
     if formatting == nil { paragraph.maximumLineHeight = height }
     paragraph.alignment = alignment
-    let styled = grows || line != nil
+    let styled = grows || fallback
     if styled, defaultParagraphStyle != paragraph {
       defaultParagraphStyle = paragraph
       formatting?.refresh()

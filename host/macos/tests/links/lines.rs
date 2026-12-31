@@ -18,6 +18,7 @@ fn appkit_editors_raise_only_the_lines_with_taller_glyphs() {
         "checkEditorLines()\ncheckEditorMarks()",
         &[
             ("ceil(ink.maxY) + headroom", "box.above", "editor ink"),
+            ("glyphs.length -= 1", "glyphs.length -= 0", "editor fit"),
             (
                 "available: growsWithText",
                 "available: growsWithText || minSize.height <= 0",

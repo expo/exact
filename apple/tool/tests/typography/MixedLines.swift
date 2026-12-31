@@ -540,6 +540,60 @@ extension MultilineLineHeightMain {
 }
 
 extension MultilineLineHeightMain {
+  static func editorFitting() {
+    let host = SessionView()
+    let offer = CGSize(width: 240, height: CGFloat.greatestFiniteMagnitude)
+    let area = GrowingTextArea(frame: CGRect(x: 0, y: 0, width: 240, height: 120))
+    area.textInputHost = host
+    area.textContainerInset = .zero
+    area.textContainer.lineFragmentPadding = 0
+    var p = ExactSceneMeasureParagraph()
+    (p.field, p.whitespace) = (2, SceneKernelWhiteSpace.prewrap.rawValue)
+    for family: UInt32 in [8, 0] {
+      let font = gapFont(family, 16)
+      for value in ["café ", "ปู่ฎุ๋ "] {
+        let run = GapRun(text: value, family: family, size: 16)
+        let words = NSAttributedString(string: value, attributes: [.font: font])
+        var breaks: CFStringTokenizer?
+        let minimum = fittingWidth(-0.0, words, p.wrap, &breaks)
+        let advance = CTLineGetTypographicBounds(
+          CTLineCreateWithAttributedString(words), nil, nil, nil)
+        for worker in [false, true] {
+          let narrow = gapMeasure([run], p, worker: worker, width: -0.0)
+          let wide = gapMeasure([run], p, worker: worker, width: .infinity)
+          check(
+            narrow.width == minimum && wide.width == layoutAdvance(advance),
+            "editor width \(value) worker \(worker) minimum \(narrow.width) natural \(wide.width)")
+        }
+      }
+
+      host.snapshot!.hints.content_sizing = 1
+      host.snapshot!.style.line_height_set = 1
+      host.snapshot!.style.line_height = 32
+      area.textInputApplyStyle(font: font, adjustsFont: false, color: .black, alignment: nil)
+      area.textInputResetRecycled()
+      host.snapshot!.style.line_height_set = 0
+      // An app write after styling reapplies the editor attributes when letter spacing is set.
+      for value in ["café", "One\nปู่ฎุ๋  بَّْٰٓ\nthree", "One\nปู่ฎุ๋\nthree", "ปู่ฎุ๋\n\nthree", "ปู่ฎุ๋\n", "🧩"] {
+        host.snapshot!.style.spacing = value == "🧩" ? 2 : 0
+        area.textInputApplyStyle(font: font, adjustsFont: false, color: .black, alignment: nil)
+        area.text = value
+        area.layoutIfNeeded()
+        let fitted = Float(area.sizeThatFits(offer).height)
+        // Layout reserves a caret line after a final newline.
+        let text = value.hasSuffix("\n") ? value + "\u{200b}" : value
+        let run = GapRun(text: text, family: family, size: 16)
+        for worker in [false, true] {
+          let m = gapMeasure([run], p, worker: worker, width: Float(offer.width))
+          check(
+            m.height.isFinite && m.height == fitted,
+            "editor fit \(value.debugDescription) worker \(worker) measured \(m.height) fitted \(fitted)"
+          )
+        }
+      }
+    }
+  }
+
   static func editorMarks() {
     let window = UIWindow(frame: UIScreen.main.bounds)
     window.rootViewController = UIViewController()
@@ -600,7 +654,7 @@ extension MultilineLineHeightMain {
               if focused { check(area.becomeFirstResponder(), "focus text area") }
               let shown = pixels(area)
               let caret = area.caretRect(for: area.beginningOfDocument)
-              let height = CGFloat(main.height)
+              let height = layout.usageBoundsForTextContainer.height
               var selection = CGRect.null
               layout.enumerateTextSegments(in: layout.documentRange, type: .selection, options: [])
               {
@@ -619,8 +673,9 @@ extension MultilineLineHeightMain {
                 area.frame == rect && area.contentOffset == .zero && shown == resting,
                 "editor moved \(name)")
               check(
-                abs(layout.usageBoundsForTextContainer.height - height) < 0.01,
-                "editor height \(name) \(layout.usageBoundsForTextContainer.height) vs \(height)")
+                Float(area.sizeThatFits(rect.size).height) == main.height
+                  && Float(ceil(height * format.scale) / format.scale) == main.height,
+                "editor height \(name) \(height) vs \(main.height)")
               check(
                 caret.minY <= 0 && caret.maxY >= height && selection.height >= height - 0.01,
                 "editor caret \(name) \(caret) selection \(selection) height \(height)")

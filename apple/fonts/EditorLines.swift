@@ -4,12 +4,17 @@ import CoreText
   import UIKit
   private func editorDescent(_ font: CTFont) -> CGFloat { CTFontGetDescent(font) }
   private func editorHeadroom(_ font: CTFont) -> CGFloat { 0 }
+  private func fittedEditorHeight(_ height: CGFloat) -> CGFloat {
+    let scale = max(1, UITraitCollection.current.displayScale)
+    return ceil(height * scale) / scale
+  }
 
   private func naturalEditorBox(_ font: CTFont) -> EditorBox {
     (CTFontGetAscent(font), CTFontGetDescent(font))
   }
 #else
   import AppKit
+  private func fittedEditorHeight(_ height: CGFloat) -> CGFloat { height }
   private func editorDescent(_ font: CTFont) -> CGFloat { CTFontGetDescent(font).rounded() }
   // For some system sizes TextKit rounds the descent up and draws a point higher.
   private func editorHeadroom(_ font: CTFont) -> CGFloat {
@@ -53,9 +58,12 @@ private func editorRows(
       typesetter, CFRange(location: row.location, length: row.length))
     let box = lineBox(lineFonts(line).fonts + [strut])
     let ink = CTLineGetImageBounds(line, nil)
-    let above = max(box.above, ceil(ink.maxY) + headroom)
-    let below = max(box.below, ceil(-ink.minY))
-    visit(row, line, (above, below) == own ? natural : (above, below))
+    var fitted = box
+    if !ink.isEmpty {
+      fitted.above = max(box.above, ceil(ink.maxY) + headroom)
+      fitted.below = max(box.below, ceil(-ink.minY))
+    }
+    visit(row, line, fitted == own ? natural : fitted)
   }
 }
 
@@ -63,13 +71,18 @@ func editorMetrics(_ text: NSAttributedString, _ font: CTFont, _ width: Float, _
   -> ExactSceneMetrics?
 {
   guard !text.string.utf8.allSatisfy({ $0 < 128 }) else { return nil }
-  var result = ExactSceneMetrics()
+  var height: CGFloat = 0
+  var baseline: CGFloat = 0
+  var advance: CGFloat = 0
   editorRows(text, font, CGFloat(width)) { row, line, box in
-    if row.location == 0 { result.baseline = Float(box.above) } else { result.height += Float(gap) }
-    result.height += Float(box.above + box.below)
-    result.width = max(result.width, Float(CTLineGetTypographicBounds(line, nil, nil, nil)))
+    if row.location == 0 { baseline = box.above } else { height += gap }
+    height += box.above + box.below
+    advance = max(advance, CTLineGetTypographicBounds(line, nil, nil, nil))
   }
-  return result
+  // TextKit fits the whole editor to pixels. Rounding each line would move later baselines.
+  return ExactSceneMetrics(
+    width: layoutAdvance(advance), height: Float(fittedEditorHeight(height)),
+    baseline: Float(baseline))
 }
 
 /// Give only the layout copy a height and baseline per visual line. Typing and Undo keep
@@ -100,8 +113,11 @@ private final class EditorLines: NSObject, NSTextContentStorageDelegate {
       let style = (base ?? .default).mutableCopy() as! NSMutableParagraphStyle
       style.minimumLineHeight = box.above + box.below
       style.maximumLineHeight = style.minimumLineHeight
+      // AppKit uses the newline's style for the empty caret line after it.
+      var glyphs = row
+      if (text.string as NSString).character(at: NSMaxRange(row) - 1) == 10 { glyphs.length -= 1 }
       copy.addAttributes(
-        [.paragraphStyle: style, .baselineOffset: box.below - editorDescent(strut)], range: row)
+        [.paragraphStyle: style, .baselineOffset: box.below - editorDescent(strut)], range: glyphs)
     }
     return raised.map { NSTextParagraph(attributedString: $0) }
   }

@@ -304,6 +304,18 @@ fn every_line_has_the_height_that_its_fonts_give() {
 
     for (at, find, replace, expected) in [
         (
+            MEASURE,
+            "if minimum { metrics.width = width }",
+            "",
+            "FAIL: editor width",
+        ),
+        (
+            LABELS,
+            "if font.leading > 0 { editor.textLayoutManager?",
+            "if true { editor.textLayoutManager?",
+            "FAIL: editor fit",
+        ),
+        (
             LABELS,
             "ceil(ink.maxY) + headroom",
             "box.above",
@@ -420,8 +432,8 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             LABELS,
-            "height == 0 || font.leading <= 0",
-            "true",
+            "usesFontLeading = height == 0",
+            "usesFontLeading = true",
             "FAIL: text area",
         ),
         (
