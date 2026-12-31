@@ -70,7 +70,7 @@ const files = hero => ({
   'assets/tick.wav': readFileSync(join(import.meta.dir, '../../semantics/corpus/actions/assets/tick.wav')),
 });
 // Each "i" is as wide as its size in the first font, and 0.6 of it in the second.
-const brand = (colour, font) => ({
+const brand = (colour, font, more = '') => ({
   'app.json': JSON.stringify({app: {name: 'Brand', id: 'org.example.brand'}}),
   'app.contract': `font "Brand" = "assets/Brand.ttf"
 
@@ -89,9 +89,11 @@ component App:
       text "iiii" font-size=20 font-family="Installed, serif" testId="installed"
       text "iiii" font-size=20 font-family=(own ? "Brand, sans-serif" : "serif") testId="chosen"
       button "Swap" press=swap
-`,
+${more}`,
   'assets/Brand.ttf': readFileSync(join(import.meta.dir, '../..', font)),
 });
+const FITTED = `      text "iiii" font-size=20 font-family="Brand, sans-serif" width=40 text-fit="shrink 25%" testId="fitted"
+`;
 const MONO = 'fonts/exchequer-mono/ExchequerMono-Regular.ttf';
 // The second folder has every character that HTML or CSS could read as its own.
 const FIRST = '/apps/files/v1/', SECOND = "/apps/it's (v2)&copy/";
@@ -103,7 +105,7 @@ beforeAll(async () => {
   sites = {[FIRST]: publish('red', files('red')), [SECOND]: publish('blue', files('blue'))};
   brands = {
     [FIRST]: publish('square', brand('red', 'layout/corpus/data/flow-square.ttf')),
-    [SECOND]: publish('mono', brand('blue', MONO)),
+    [SECOND]: publish('mono', brand('blue', MONO, FITTED)),
   };
 }, 120_000);
 /** Builds the embedded app `name` from its files, and returns the folder of its output. */
@@ -272,6 +274,37 @@ test('two versions of an app draw with their own font and sheet', async () => {
   }
 }, 60_000);
 
+test('a copy of an app draws with its font after another copy found none', async () => {
+  const store = serve({[FIRST]: brands[FIRST], '/apps/copy/': brands[FIRST]}, []), {page, errors} = await open(store);
+  try {
+    await page.route('**/apps/copy/assets/**', route => route.fulfill({status: 404}));
+    for (const shadow of [true, false]) {
+      const start = folder => page.evaluate(async ([address, shadow]) => {
+        const place = document.body.appendChild(document.createElement('section'));
+        (window.apps ??= []).push((await import(address)).mount(place, {shadow}));
+      }, [store.url.href + folder.slice(1) + 'index.js', shadow]);
+      const places = page.locator('section');
+      await start('/apps/copy/');
+      await page.waitForFunction(() => [...document.fonts].some(face => face.status === 'error'));
+      // WebKit keeps the system font for the name once it has drawn a frame without the file.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await start(FIRST);
+      await draws(places.nth(1).getByTestId('fixed'), 80);
+      await page.evaluate(() => apps[0].destroy());
+      await draws(places.nth(1).getByTestId('fixed'), 80);
+      await page.evaluate(() => {
+        apps[1].destroy();
+        apps = [];
+        document.querySelectorAll('section').forEach(place => place.remove());
+      });
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+    store.stop(true);
+  }
+}, 60_000);
+
 test('an app in a frame draws with its font there', async () => {
   const store = serve(brands, []), {page, errors} = await open(store);
   try {
@@ -280,11 +313,15 @@ test('an app in a frame draws with its font there', async () => {
     for (const shadow of [true, false]) {
       await page.evaluate(async ([address, shadow]) => {
         const {mount} = await import(address);
-        window.apps = [document, frame.contentDocument].map(doc => mount(doc.body.appendChild(doc.createElement('section')), {shadow}));
+        window.start = doc => mount(doc.body.appendChild(doc.createElement('section')), {shadow});
+        window.apps = [null, start(frame.contentDocument)];
       }, [new URL(encodeURI(SECOND) + 'index.js', store.url).href, shadow]);
       const inside = page.frameLocator('iframe').getByTestId('fixed');
-      await draws(page.locator('section').getByTestId('fixed'), 48);
       await draws(inside, 48);
+      // The system font fits at the full size, so this text shrinks after its own font has loaded.
+      await draws(page.frameLocator('iframe').getByTestId('fitted'), 40);
+      await page.evaluate(() => { apps[0] = start(document); });
+      await draws(page.locator('section').getByTestId('fixed'), 48);
       expect(await sheets()).toEqual([1, 1]);
       await page.evaluate(() => apps[0].destroy());
       expect(await sheets()).toEqual([0, 1]);
@@ -293,6 +330,33 @@ test('an app in a frame draws with its font there', async () => {
       expect(await sheets()).toEqual([0, 0]);
       await page.evaluate(() => [document, frame.contentDocument].forEach(doc => doc.querySelector('section').remove()));
     }
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+    store.stop(true);
+  }
+}, 60_000);
+
+test('fonts need no head, and a mount that throws leaves none', async () => {
+  const store = serve(brands, []), {page, errors} = await open(store);
+  try {
+    const threw = await page.evaluate(async address => {
+      document.head.remove();
+      const {mount} = await import(address), host = document.querySelector('main'), Observer = MutationObserver;
+      window.MutationObserver = class { constructor() { throw Error('no observer'); } };
+      try { mount(host, {shadow: false}); } catch (error) { return error.message; } finally {
+        window.MutationObserver = Observer;
+        host.replaceChildren();
+        window.start = () => { window.app = mount(host); };
+      }
+    }, new URL(encodeURI(SECOND) + 'index.js', store.url).href);
+    expect(threw).toBe('no observer');
+    const faces = () => page.evaluate(() => document.fonts.size);
+    expect(await faces()).toBe(0);
+    await page.evaluate(() => start());
+    await draws(page.getByTestId('fixed'), 48);
+    await page.evaluate(() => app.destroy());
+    expect(await faces()).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     await page.context().close();

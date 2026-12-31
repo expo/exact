@@ -256,10 +256,12 @@ component App:
 
 `mount()` puts the `@font-face` rules into the `<head>` of the document that holds
 `host`, because browsers ignore them in a ShadowRoot, and removes them when the last
-mount of that `index.js` there ends. The build adds a mark to the family's name, such
-as `Brand f8638cb4`. The name of an installed font, such as `Georgia`, stays as it is. Two versions of an app thus each draw with their own `Brand`, and
-so does a page that has a font of that name. The page itself cannot use the app's
-font as `Brand`.
+mount of that `index.js` there ends. The family's name in the page has a digest of
+the rules and the folder of `index.js` after it, such as
+`Brand f8638cb4 https://cdn.example/shop/v2/`. Two versions of an app thus each draw
+with their own `Brand`, and so does a page that has a font of that name. The page
+itself cannot use the app's font as `Brand`. The name of an installed font, such as
+`Georgia`, stays as it is.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to

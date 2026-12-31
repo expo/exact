@@ -37,7 +37,8 @@ pub(crate) fn root(plan: &Plan) -> &'static str {
 /// `@font-face` in a shadow root.
 #[derive(Clone, Default)]
 pub(crate) struct Faces {
-    /// Follows the name of each family, and is another one for other files.
+    /// Follows the name of each family, and is another one for other files or another folder.
+    /// WebKit does not try a second address for one name when the first gave no font.
     pub(crate) mark: String,
     rules: String,
 }
@@ -48,7 +49,7 @@ pub(crate) fn own_faces(
     assets: &crate::assets::Cache,
     fonts: &str,
 ) -> Result<(), String> {
-    let mark = digest(&[fonts])[..8].to_owned();
+    let mark = format!("{} {BESIDE}", &digest(&[fonts])[..8]);
     let mut faces = Faces {
         mark,
         ..Default::default()
@@ -403,7 +404,11 @@ pub(crate) fn bundle_module(
 ) -> Result<String, String> {
     // Two versions of an app on one page each find their own sheet by it.
     let app_hash = digest(&[&crate::route_window::app_id_hash(plan, app_id), root_css]);
-    let app_hash = app_hash[..16].to_owned();
+    let mut app_hash = app_hash[..16].to_owned();
+    if plan.facts.embedded_faces.is_some() {
+        // The sheet names the fonts of its folder.
+        app_hash.push_str(BESIDE);
+    }
     let shadow_sheet = shadow_css(root_css);
     let light_sheet = light_scope_css(&app_hash, root_css);
     let markup_len = page.html.len().saturating_sub(page.shape_data.len());
@@ -454,7 +459,11 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     };
 
     let faces = plan.facts.embedded_faces.as_ref().map(|faces| {
-        adapter.push_str("__faces(host.ownerDocument,routeEmbedAc.signal);");
+        // A mount that throws returns nothing to destroy, so it ends itself.
+        adapter.push_str(
+            "const __fonts=host.ownerDocument.fonts;\
+try{__faces(host.ownerDocument,routeEmbedAc.signal);",
+        );
         let rules = crate::resource::quote(&faces.rules);
         // A page can mount the app in the document of a frame too, which has fonts of its own.
         format!(
@@ -465,7 +474,7 @@ function __faces(doc,signal){{\n\
     st=doc.createElement('style');\n\
     st.textContent={rules};\n\
     st.mounts=0;\n\
-    doc.head.append(st);\n\
+    (doc.head||doc.documentElement).append(st);\n\
     __faceSheets.set(doc,st);\n\
   }}\n\
   st.mounts++;\n\
@@ -473,6 +482,10 @@ function __faces(doc,signal){{\n\
 }}\n"
         )
     });
+    let fail = crate::control_emission::pick(
+        faces.is_some(),
+        "  }catch(e){routeEmbedAc.abort();throw e;}\n",
+    );
     let faces = faces.unwrap_or_default();
 
     if page.command_key {
@@ -674,7 +687,7 @@ export function mount(host,opts={{}}){{\n\
   function navigate(url){{{navigate_body}}}\n\
   function destroy(){{__retire();__baseDestroy?.();if(shadow&&host.shadowRoot)host.shadowRoot.textContent='';else r.remove();}}\n\
   return {{destroy,navigate,get url(){{{url_getter}}}}};\n\
-}}\n"
+{fail}}}\n"
     );
 
     if let Some(tag) = &embed.custom_element {
@@ -691,6 +704,10 @@ export function mount(host,opts={{}}){{\n\
         ));
     }
 
+    if plan.facts.embedded_faces.is_some() {
+        // What measures text waits for the fonts of the document that has the rules.
+        out = rewrite_code(&out, &[("document.fonts", "__fonts")])?;
+    }
     beside_module(out)
 }
 
