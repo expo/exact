@@ -18,21 +18,25 @@ extension ExactMacAppDelegate {
         var fill = Set<Int>()
         var outline = 0
         var shadow = 0
+        var fillLeft = image.pixelsWide
+        var strokeLeft = image.pixelsWide
         var fillRight = 0
         var strokeRight = 0
         for y in top..<Int(row.maxY * scale) {
           for x in 0..<image.pixelsWide {
             let pixel = image.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
             let (r, g, b) = (pixel.redComponent, pixel.greenComponent, pixel.blueComponent)
-            if CGFloat(x) > 85 * scale {
+            if CGFloat(x) > (row.minX + 85) * scale {
               if min(r, g, b) > 0.2 { shadow += 1 }
             } else {
               if g > 0.95 {
                 fill.insert((y - top) * image.pixelsWide + x)
+                fillLeft = min(x, fillLeft)
                 fillRight = max(x, fillRight)
               }
               if (dark ? b - r : r - b) > 0.8 {
                 outline += 1
+                strokeLeft = min(x, strokeLeft)
                 strokeRight = max(x, strokeRight)
               }
             }
@@ -44,6 +48,7 @@ extension ExactMacAppDelegate {
         let outlined = name == "both" || (name == "edge" && !cleared)
         precondition(outlined ? outline > 400 : outline == 0, "wrong outline")
         if outlined {
+          precondition(CGFloat(fillLeft - strokeLeft) >= 4 * scale, "clipped leading stroke")
           precondition(CGFloat(strokeRight - fillRight) >= 4 * scale, "clipped trailing stroke")
         }
         precondition(name == "both" ? shadow > 200 : shadow == 0, "wrong shadow")

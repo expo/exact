@@ -142,6 +142,24 @@ func readMarkdownRuns(
     precondition(plain == pixels(true))
     precondition(plain == pixels(true, dark: true))
     precondition(plain == pixels(false))
+    scene.texts[7] = "AVA"
+    for size: Float in [42, 0, 24] {
+      scene.styles[7] = ExactSceneTextStyle(size: size, decoration: 3)
+      caption.font = host.platformFont(7)
+      host.applyTypography(caption, 7, text: "AVA")
+      let stroke = strokeLabel(caption, caption)
+      if size == 0 {
+        precondition(stroke == nil)
+        continue
+      }
+      let attributes = stroke!.attributedText!.attributes(at: 0, effectiveRange: nil)
+      let percent = attributes[.strokeWidth] as! CGFloat
+      precondition(abs(percent * CGFloat(size) / 100 - 12) < 0.001)
+      for key in [NSAttributedString.Key.underlineStyle, .strikethroughStyle] {
+        precondition(caption.attributedText!.attribute(key, at: 0, effectiveRange: nil) != nil)
+        precondition(attributes[key] == nil, "only the fill draws the decoration")
+      }
+    }
     let paragraph = InlineLabel(frame: CGRect(x: 0, y: 0, width: 250, height: 44))
     paragraph.isUserInteractionEnabled = true
     let target = InlineControl()

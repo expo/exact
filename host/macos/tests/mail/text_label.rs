@@ -74,7 +74,7 @@ fn caption_stroke_on_appkit() {
   action clear:
     lit = false
   view:
-    column background-color="black" width=200 height=300 testId="sheet":
+    column background-color="black" width=200 height=300 padding-left=12 testId="sheet":
       text "AVA" font-size=42 letter-spacing="-5px" width=180 height=80 color="#00ff00" testId="plain"
       text "AVA" font-size=42 letter-spacing="-5px" width=180 height=80 color="#00ff00" -webkit-text-stroke=(lit ? "12px light-dark(red, blue)" : "0") testId="edge"
       text "AVA" font-size=42 letter-spacing="-5px" width=180 height=80 color="#00ff00" -webkit-text-stroke="12px light-dark(red, blue)" text-shadow="90px 0 3px white" testId="both"

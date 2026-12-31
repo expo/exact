@@ -133,6 +133,15 @@ fn declaration(
     (names.is_empty() && !styles::root_value(&patch) && !styles::paired_shadow(&patch))
         .then_some(())?;
     let text = styles::declaration(&patch, style, plan).ok()?;
+    if style == StyleId::TextStrokeWidth {
+        if let Some(order) =
+            crate::native_caption::stroke_order(plan, &plan.node(NodesId(site)), style, &text)
+        {
+            // A zero width must undo the base rule's order. Keep the width last
+            // so it receives the priority that overrides the inline width.
+            return Some(format!("paint-order:{order};{}", text.strip_suffix(';')?));
+        }
+    }
     let mut text = crate::native_caption::place(plan, site as usize, style, text);
     if style == StyleId::Display {
         // The rule for every viewport places the content, also while the box is hidden.
@@ -736,6 +745,21 @@ mod sizes {
         let mut sheet = Sheet::default();
         sheet.lower_media_styles(&mut plan, false);
         sheet
+    }
+
+    #[test]
+    fn viewport_caption_strokes_keep_the_width_and_paint_order_in_css() {
+        let css = sheet(r#"type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    text "Caption" -webkit-text-stroke-width=(viewport.width < 400 ? "0" : viewport.width < 600 ? "4px" : "8px")
+"#).css;
+        assert!(css.contains("@media (width < 600px)"), "{css}");
+        for (width, order) in [(4, "stroke fill"), (8, "stroke fill"), (0, "inherit")] {
+            let rule = format!("paint-order:{order};-webkit-text-stroke-width:{width}px!important");
+            assert!(css.contains(&rule), "{css}");
+        }
     }
 
     #[test]

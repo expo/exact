@@ -14,18 +14,35 @@ enum Caption {
     Turning,
 }
 
+pub(crate) fn stroke_order(
+    plan: &Plan,
+    node: &NodesRow,
+    id: StyleId,
+    css: &str,
+) -> Option<&'static str> {
+    (id == StyleId::TextStrokeWidth
+        && node.node_type == NodeType::Text as u8
+        && mode::style(plan, node, StyleId::PaintOrder).is_none())
+    .then(|| {
+        if css.ends_with(":0px;") || css.ends_with(":unset;") {
+            "inherit"
+        } else {
+            "stroke fill"
+        }
+    })
+}
+
 /// Finish the same declaration for the initial page and the live view.
 pub(crate) fn place(plan: &Plan, site: usize, id: StyleId, css: String) -> String {
     use StyleId::{Appearance, BoxSizing, Display, FlexDirection, TextAlign};
     let node = plan.node(NodesId(site as u32));
     // Keep the default order with the width so clearing it removes both.
-    if id == StyleId::TextStrokeWidth
-        && node.node_type == NodeType::Text as u8
-        && !css.ends_with(":0px;")
-        && !css.ends_with(":unset;")
-        && mode::style(plan, &node, StyleId::PaintOrder).is_none()
-    {
-        return format!("{css}paint-order:stroke fill;");
+    if let Some(order) = stroke_order(plan, &node, id, &css) {
+        return if order == "inherit" {
+            css
+        } else {
+            format!("{css}paint-order:{order};")
+        };
     }
     if !matches!(
         id,

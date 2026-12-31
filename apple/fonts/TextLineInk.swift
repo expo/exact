@@ -76,7 +76,7 @@ func withLineInks(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
   }
 
   @MainActor func strokeLabel(_ shown: UILabel, _ host: UILabel) -> UILabel? {
-    guard let content = shown.attributedText, content.length > 0,
+    guard shown.font.pointSize > 0, let content = shown.attributedText, content.length > 0,
       let ink = content.attribute(lineInkKey, at: 0, effectiveRange: nil) as? TextLineInk,
       let pair = ink.outline
     else { return nil }
@@ -86,6 +86,9 @@ func withLineInks(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
     let color = UIColor(red: channel(24), green: channel(16), blue: channel(8), alpha: channel(0))
     let stroke = NSMutableAttributedString(attributedString: content)
     let range = NSRange(location: 0, length: stroke.length)
+    // Draw decorations once, with the fill. A second pass darkens translucent lines.
+    stroke.removeAttribute(.underlineStyle, range: range)
+    stroke.removeAttribute(.strikethroughStyle, range: range)
     stroke.addAttributes(
       [
         .strokeWidth: CGFloat(ink.width) * 100 / shown.font.pointSize, .strokeColor: color,
@@ -94,6 +97,7 @@ func withLineInks(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
     label.numberOfLines = shown.numberOfLines
     label.lineBreakMode = shown.lineBreakMode
     label.attributedText = stroke
+    copyTightening(shown, label)
     return label
   }
 
@@ -136,6 +140,25 @@ func withLineInks(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
   }
 #else
   func strokeRadius(_ ink: TextLineInk) -> CGFloat { CGFloat(ink.width) / 2 }
+
+  private final class StrokeLayer: CALayer {
+    override func action(forKey event: String) -> CAAction? { nil }
+  }
+
+  // Only the ink extends outside the label. Its background and hit area stay in place.
+  @MainActor func strokeTarget(_ view: NSView, _ pad: CGFloat) -> CALayer? {
+    guard let layer = view.layer else { return nil }
+    let held = layer.sublayers?.first { $0 is StrokeLayer }
+    guard pad > 0 else {
+      held?.removeFromSuperlayer()
+      return nil
+    }
+    if let held { return held }
+    let target = StrokeLayer()
+    layer.contents = nil
+    layer.addSublayer(target)
+    return target
+  }
 
   // CTLineDraw takes the colour of each run. Stroke its positioned glyphs with
   // the outline colour first, then let Core Text draw the original line.
