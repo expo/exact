@@ -5,7 +5,7 @@ use std::{fs, sync::mpsc, time::Duration};
 
 pub(super) const LIMIT: Duration = Duration::from_secs(5);
 
-#[cfg(any(feature = "notifications", feature = "nearby"))]
+#[cfg(any(feature = "notifications", feature = "nearby", feature = "login-item"))]
 const BUS: &str = r#"<busconfig>
   <type>session</type>
   <listen>unix:tmpdir=/tmp</listen>
@@ -16,14 +16,14 @@ const BUS: &str = r#"<busconfig>
   </policy>
 </busconfig>"#;
 
-#[cfg(any(feature = "notifications", feature = "nearby"))]
+#[cfg(any(feature = "notifications", feature = "nearby", feature = "login-item"))]
 pub(crate) fn private_session() -> bool {
     private_log().is_none()
 }
 
 /// Run this test again on a private bus and return what that process logged. In that process,
 /// return nothing.
-#[cfg(any(feature = "notifications", feature = "nearby"))]
+#[cfg(any(feature = "notifications", feature = "nearby", feature = "login-item"))]
 pub(crate) fn private_log() -> Option<String> {
     // The test owns the name of a service. Never request it on the developer's bus.
     if std::env::var_os("EXACT_PRIVATE_REMINDER_BUS").is_none() {

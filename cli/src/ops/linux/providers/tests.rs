@@ -59,7 +59,9 @@ fn an_app_links_the_login_item() {
         let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
         let package = r#"Package::login_item(include_bytes!("login.json"), "org.example.tray", "My \"tray\"")?"#;
         assert!(main.contains(package), "{main}");
-        let id = local::login_item::PACKAGE_ID;
-        binds_installed_source(&mut sources, root, id, "src/providers/login.rs");
+        if packages.is_empty() {
+            let id = local::login_item::PACKAGE_ID;
+            binds_installed_source(&mut sources, root, id, "src/providers/login.rs");
+        }
     }
 }
