@@ -1,6 +1,8 @@
 package exact.android
 
 import android.media.MediaPlayer
+import android.net.ConnectivityManager
+import android.net.TrafficStats
 import android.os.Handler
 import com.sun.net.httpserver.HttpServer
 import java.net.HttpURLConnection
@@ -66,6 +68,8 @@ object VideoStartTest {
             val next = startPlayer(bindings) as StartPlayer
             val low = checkNotNull(next.firstVariant(uri, 1920, 1080, 2) { false })
             check(low.lines()[2] == "${root}180.m3u8?clip=1" && "1080.m3u8" in low)
+            val quoted = master.replace("BANDWIDTH=5400000", """X-NOTE="a,AVERAGE-BANDWIDTH=1,b",BANDWIDTH=5400000""")
+            check(next.orderMaster(uri, quoted, 1920, 1080, 2)?.lines()?.get(2) == "${root}180.m3u8?clip=1")
             val average = master.replace("BANDWIDTH=1800000", "AVERAGE-BANDWIDTH=1700000,BANDWIDTH=1800000")
             check(next.orderMaster(uri, average, 1920, 1080, 2)?.lines()?.get(2) == "${root}360.m3u8?clip=1")
             next.rates.record(1_000_000, 1_000_000_000)
@@ -74,6 +78,11 @@ object VideoStartTest {
             check(next.rates.budget() == 1_700_000.0)
             check(next.rates.budget(System.nanoTime() + 30_000_000_000L) == null)
             check((startPlayer(VideoBindings<Unit>(4)) as StartPlayer).rates.budget() == null)
+            val slowest = StartPlayer()
+            slowest.rates.record(32_768, 1_000_000_000)
+            val cheaper = master.replace("BANDWIDTH=1800000", "BANDWIDTH=300000")
+            check(slowest.orderMaster(uri, cheaper, 1920, 1080, 2)?.lines()?.get(2) == "${root}360.m3u8?clip=1")
+            resize(uri.toString())
             for ((width, fit, first) in listOf(Triple(960, 2, 540), Triple(640, 2, 360), Triple(320, 3, 540))) {
                 val ordered = checkNotNull(player.firstVariant(uri, width, 540, fit) { false })
                 lateinit var reader: Thread
@@ -120,16 +129,31 @@ object VideoStartTest {
             finish.countDown()
             server.stop(0)
         }
-        resize(master, root)
         println("VideoStartTest passed")
     }
 
-    private fun resize(master: String, root: URI) {
-        val clip = VideoPlaybackTest.Clip { row(1 or (1 shl 11), file = "master.m3u8") }
-        Handler.runNext()
-        val inline = clip.player as StartPlayer
-        checkNotNull(inline.orderMaster(root, master, 100, 100, 2))
-        inline.prepare()
+    private fun resize(url: String) {
+        val clip = VideoPlaybackTest.Clip {
+            context.services[ConnectivityManager::class.java] = ConnectivityManager(false)
+            row(VIDEO_BEST or 1, file = url)
+        }
+        fun prepare(bytes: Long, full: Boolean = false): StartPlayer {
+            Handler.runNext()
+            val player = MediaPlayer.latest as StartPlayer
+            check(player.source != url)
+            val master = URL(player.source).readText()
+            check("180.m3u8" in master)
+            check(("1080.m3u8" in master) == full)
+            TrafficStats.reader()
+            TrafficStats.bytes += bytes
+            player.prepare()
+            val worker = TrafficStats.reader()
+            worker.join(5000)
+            check(!worker.isAlive)
+            return player
+        }
+        val inline = prepare(32_767)
+        check(inline.rates.budget() == null)
         inline.position = 1250
         val node = clip.scene.nodes.getValue(1)
         node.width = 200f
@@ -139,11 +163,24 @@ object VideoStartTest {
         node.height = 1080f
         clip.host.sync()
         check(inline.released)
-        Handler.runNext()
-        val large = MediaPlayer.latest as StartPlayer
-        checkNotNull(large.orderMaster(root, master, 1920, 1080, 2))
-        large.prepare()
-        check("seek 1250 closest" in large.calls && !large.playing)
+        val large = prepare(32_768, full = true)
+        val budget = checkNotNull(large.rates.budget())
+        check("seek 1250 closest" in large.calls && "start" !in large.calls)
+
+        clip.row(VIDEO_BEST, file = url)
+        large.complete()
+        clip.row(VIDEO_BEST or 1, file = url)
+        node.width = 200f
+        clip.row(VIDEO_BEST, file = url)
+        val replay = prepare(0)
+        check(replay.rates.budget() == budget)
+        check("start" in replay.calls && replay.position == 0) { "Replay after resize: ${replay.calls}" }
+        replay.complete()
+        clip.row(VIDEO_BEST or 1, file = url)
+        node.width = 1920f
+        clip.row(VIDEO_BEST, position = 3f, file = url)
+        val moved = prepare(0, full = true)
+        check("start" in moved.calls && "seek 3000 closest" in moved.calls)
         clip.host.onDestroy()
     }
 }

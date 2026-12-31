@@ -1052,6 +1052,9 @@ internal class ExactVideoHost(
         val srcChanged = !forceRebuild && prev !== spec && !binding.shows(spec)
         val explicitResume = prev.paused && !spec.paused
         val seekToMs = spec.positionMs?.takeIf { prev.position != spec.position }
+        val resize = VIDEO_START && !srcChanged && needsNewMaster(binding, spec.fit)
+        // Saving the previous spec lets the store apply a simultaneous Play or seek.
+        if (resize) capturePlaybackPosition(binding)
         binding.spec = spec
         if (forceRebuild) spec.positionMs?.let { holdRequestedTime(binding.nodeId, spec, it) }
         if ((BACKGROUND_PLAYBACK || EXACT_VIDEO_CONTROLS_ENABLED || VIDEO_PICTURE) && prev !== spec) {
@@ -1072,11 +1075,7 @@ internal class ExactVideoHost(
             if (EXACT_VIDEO_CONTROLS_ENABLED) syncControlsAttachment(binding, spec)
         }
         if (prev.fit != spec.fit) updateTransform(binding)
-        if (VIDEO_START && !srcChanged && resizeStart(binding)) {
-            seekToMs?.let { savedPositions.at(binding.nodeId)?.move(it) }
-            return
-        }
-        if (forceRebuild || srcChanged) {
+        if (forceRebuild || srcChanged || resize) {
             if (surfaceOf(binding) != null) {
                 rebuildPlayer(binding)
             } else if ((BACKGROUND_PLAYBACK || VIDEO_PICTURE) && srcChanged) {
@@ -1200,14 +1199,8 @@ internal class ExactVideoHost(
         return savedPositions.consume(binding.nodeId, binding.generation, spec.src, spec.bundled)
     }
 
-    private fun resizeStart(binding: VideoBinding): Boolean {
-        if (!VIDEO_START) return false
-        val player = binding.player ?: return false
-        if (!player.changedBox(binding.widthPx, binding.heightPx, binding.spec.fit) || surfaceOf(binding) == null) return false
-        capturePlaybackPosition(binding)
-        rebuildPlayer(binding)
-        return true
-    }
+    private fun needsNewMaster(binding: VideoBinding, fit: Int): Boolean =
+        VIDEO_START && binding.player?.changedBox(binding.widthPx, binding.heightPx, fit) == true && surfaceOf(binding) != null
 
     private fun rebuildPlayer(binding: VideoBinding) {
         releasePlayer(binding)
@@ -1316,7 +1309,8 @@ internal class ExactVideoHost(
             binding.player = mp
             if (VIDEO_START && best) {
                 mp.startVideo(context, address(spec.src).trim(), binding.widthPx, binding.heightPx, spec.fit) { url ->
-                    if (binding.player !== mp || destroyed || resizeStart(binding)) return@startVideo
+                    if (binding.player !== mp || destroyed) return@startVideo
+                    if (needsNewMaster(binding, binding.spec.fit)) return@startVideo rebuildPlayer(binding)
                     try {
                         mp.setDataSource(context, requireNotNull(webMediaUri(url)))
                         mp.prepareAsync()

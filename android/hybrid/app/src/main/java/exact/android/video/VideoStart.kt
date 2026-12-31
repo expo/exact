@@ -167,14 +167,29 @@ internal fun StartPlayer.firstVariant(uri: URI, width: Int, height: Int, fit: In
 
 private fun URI.effectivePort() = if (port >= 0) port else if (scheme.equals("https", true)) 443 else 80
 
+/** A comma inside a quoted value such as CODECS does not start an attribute. */
+private fun streamAttributes(tag: String): Map<String, String>? {
+    val fields = HashMap<String, String>()
+    var start = tag.indexOf(':') + 1
+    var quoted = false
+    for (i in start..tag.length) {
+        when (tag.getOrNull(i)) {
+            '"' -> quoted = !quoted
+            ',', null -> if (!quoted) {
+                val field = tag.substring(start, i).trim()
+                fields[field.substringBefore('=')] = field.substringAfter('=')
+                start = i + 1
+            }
+        }
+    }
+    return fields.takeUnless { quoted }
+}
+
 internal fun StartPlayer.orderMaster(uri: URI, text: String, width: Int, height: Int, fit: Int): String? {
     val lines = text.lineSequence().filter { it.isNotBlank() }.iterator()
     if (!lines.hasNext() || lines.next() != "#EXTM3U") return null
     val header = StringBuilder("#EXTM3U\n")
     val variants = mutableListOf<Variant>()
-    val resolution = Regex("""(?:^|,)RESOLUTION=(\d+)x(\d+)(?:,|$)""")
-    val bandwidth = Regex("""(?:^|,)BANDWIDTH=(\d+)(?:,|$)""")
-    val average = Regex("""(?:^|,)AVERAGE-BANDWIDTH=(\d+)(?:,|$)""")
     while (lines.hasNext()) {
         val tag = lines.next()
         if (tag.startsWith("#EXT-X-VERSION:") || tag == "#EXT-X-INDEPENDENT-SEGMENTS") {
@@ -182,18 +197,18 @@ internal fun StartPlayer.orderMaster(uri: URI, text: String, width: Int, height:
             continue
         }
         if (!tag.startsWith("#EXT-X-STREAM-INF:") || variants.size == 8 || !lines.hasNext()) return null
-        val fields = tag.substringAfter(':')
-        val size = resolution.find(fields) ?: return null
-        val w = size.groupValues[1].toIntOrNull() ?: return null
-        val h = size.groupValues[2].toIntOrNull() ?: return null
+        val fields = streamAttributes(tag) ?: return null
+        val size = fields["RESOLUTION"] ?: return null
+        val w = size.substringBefore('x').toIntOrNull() ?: return null
+        val h = size.substringAfter('x', "").toIntOrNull() ?: return null
         val path = lines.next()
         if (w <= 0 || h <= 0 || path.startsWith('#')) return null
         val url = uri.resolve(path)
         if (url.userInfo != null || !url.scheme.equals(uri.scheme, true) ||
             !url.host.equals(uri.host, true) || url.effectivePort() != uri.effectivePort()
         ) return null
-        fun rate(pattern: Regex) = pattern.find(fields)?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
-        val cost = rate(average) ?: rate(bandwidth) ?: return null
+        fun rate(name: String) = fields[name]?.toLongOrNull()?.takeIf { it > 0 }
+        val cost = rate("AVERAGE-BANDWIDTH") ?: rate("BANDWIDTH") ?: return null
         val link = url.toString().replaceBefore(':', uri.scheme)
         variants.add(Variant(VideoResolution(w, h), cost, "$tag\n$link\n"))
     }
