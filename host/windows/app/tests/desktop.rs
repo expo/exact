@@ -13,6 +13,9 @@ use windows::Win32::{
 };
 use windows_core::{Interface, Result, BSTR, HSTRING};
 
+#[cfg(feature = "standard")]
+#[path = "support/actions.rs"]
+mod actions;
 #[cfg(feature = "modules")]
 #[path = "support/bounds.rs"]
 mod bounds;

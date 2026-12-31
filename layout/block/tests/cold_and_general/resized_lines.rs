@@ -1,4 +1,4 @@
-//! Texts that the block solver breaks into lines, on pages that a resize lays out again.
+//! Texts that the block solver breaks into lines, which the fast paths hand to it one by one.
 use super::*;
 use exact_layout_block::BlockFrame;
 
@@ -24,9 +24,9 @@ fn window(width: Option<i32>) -> ConstraintSpace {
     }
 }
 
-/// The boxes in the last of these windows: after the ones before it, where the resizes take the
-/// fast paths, and on a new page by the general solvers.
-fn resized(root: &Node, windows: &[ConstraintSpace]) -> [Vec<[f32; 4]>; 2] {
+/// The boxes and their baselines in the second window: on the fast paths, after the first window
+/// and on a new page, and by the general solvers on a new page.
+fn laid_out(root: &Node, windows: [ConstraintSpace; 2]) -> [Vec<([f32; 4], Baselines)>; 3] {
     let lay = |registry, windows: &[ConstraintSpace]| {
         let mut tree = SimpleTree::default();
         let key = insert(&mut tree, None, root);
@@ -46,21 +46,23 @@ fn resized(root: &Node, windows: &[ConstraintSpace]) -> [Vec<[f32; 4]>; 2] {
             job.settle();
         }
         let layout = job.accepted_fragment(key).unwrap();
-        boxes(&canonicalize_fragment_tree(job.arena(), layout))
+        let tree = canonicalize_fragment_tree(job.arena(), layout);
+        let baselines = tree.fragments.iter().map(|f| f.baselines);
+        boxes(&tree).into_iter().zip(baselines).collect()
     };
+    let fast = || registry().with_factory_beside_fast_paths(lines);
+    let general = registry().with_configured_factory(lines);
     [
-        lay(registry().with_resizing_configured_factory(lines), windows),
-        lay(
-            registry().with_configured_factory(lines),
-            &windows[windows.len() - 1..],
-        ),
+        lay(fast(), &windows),
+        lay(fast(), &windows[1..]),
+        lay(general, &windows[1..]),
     ]
 }
 
 /// Two texts, each in every kind of box, in every kind of container. A text can hold a box that is
 /// not in its lines.
 #[test]
-fn a_resize_leaves_texts_where_a_new_page_has_them() {
+fn the_fast_paths_leave_texts_where_the_general_solvers_do() {
     use SizeKeyword::{FitContent, MaxContent, MinContent};
     let keyword = LengthValue::Keyword;
     let with = |display, change: fn(&mut BoxStyle)| {
@@ -120,10 +122,12 @@ fn a_resize_leaves_texts_where_a_new_page_has_them() {
                     // The container is the page itself, which alone is laid out in an unlimited width.
                     let page = node(container.clone(), vec![item(text), item(&|_| {})]);
                     for width in [Some(60), Some(130), None] {
-                        let [kept, new] = resized(&page, &[window(Some(300)), window(width)]);
+                        let windows = [Some(300), width].map(window);
+                        let [resized, new, general] = laid_out(&page, windows);
                         let around = around.map(|s| s.display);
                         let page = (container.display, around, at, inside, width);
-                        assert_eq!(kept, new, "{page:?}");
+                        assert_eq!(new, general, "{page:?}");
+                        assert_eq!(resized, general, "resized {page:?}");
                     }
                 }
             }
@@ -147,11 +151,12 @@ fn a_child_as_high_as_a_column_with_words_of_its_own_is_stretched_with_it() {
         style(Display::Block),
         vec![node(style(Display::Flex), vec![column])],
     );
-    let [kept, new] = resized(&page, &[window(Some(300)), window(Some(120))]);
-    let [column, own, text] = [2, 3, 4].map(|at| new[at]);
+    let [resized, new, general] = laid_out(&page, [Some(300), Some(120)].map(window));
+    let [column, own, text] = [2, 3, 4].map(|at| general[at].0);
     assert_eq!(
         [own[3], text[1], text[3]],
         [column[3] / 2., column[3] / 2., column[3]]
     );
-    assert_eq!(kept, new);
+    assert_eq!(new, general);
+    assert_eq!(resized, general);
 }

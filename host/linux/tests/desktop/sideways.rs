@@ -21,6 +21,7 @@ fn a_right_to_left_rail_opens_and_stays_at_its_right_end() {
             quiet: None,
             program: None,
             rows: None,
+            end: Default::default(),
             snap: Default::default(),
         });
         window.present();

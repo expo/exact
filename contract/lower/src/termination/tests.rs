@@ -392,6 +392,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("route_windows", "route policy"),
         ("route_handoffs", "route enabled"),
         ("route_inspectors", "route"),
+        ("route_inspector_widths", "route width min_pane max_pane"),
         ("route_sheet_sizes", "route form"),
         ("route_results", "action receiver args"),
         ("route_form_widths", "route width"),
