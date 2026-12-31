@@ -37,6 +37,7 @@ MEMORY = {
                              "Increased Memory Limit"),
 }
 MAIL_CLIENT = "com.apple.developer.mail-client"
+AGE_RANGE = "com.apple.developer.declared-age-range"
 PRIVATE_CLOUD = "com.apple.developer.private-cloud-compute"
 HEALTH = "com.apple.developer.healthkit"
 HEALTH_BACKGROUND = HEALTH + ".background-delivery"
@@ -781,6 +782,7 @@ def profile_grants(profile, meta):
               f'provisioning profile with {APPLE_SIGN_IN} = ["Default"] and build again.')
         grants[APPLE_SIGN_IN] = ["Default"]
     for field, key, name in (("private_cloud_compute", PRIVATE_CLOUD, "Private Cloud Compute"),
+                             ("declared_age_range", AGE_RANGE, "Declared Age Range"),
                              ("healthkit", HEALTH, "HealthKit"),
                              ("healthkit_background", HEALTH_BACKGROUND, "HealthKit Background Delivery")):
         if meta.get(field):
@@ -890,7 +892,7 @@ def distribution(app, meta):
         check(ent.get(KEYCHAIN, []) == signed_groups(meta, team),
               f"Rebuild with the approved {KEYCHAIN} entitlement.")
     if allowed is not None:
-        for key in (HEALTH, HEALTH_BACKGROUND, PRIVATE_CLOUD):
+        for key in (HEALTH, HEALTH_BACKGROUND, PRIVATE_CLOUD, AGE_RANGE):
             check(ent.get(key) is allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         for key in ("aps-environment", APPLE_SIGN_IN, *ICLOUD):
             check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
@@ -1237,6 +1239,7 @@ def approve(app, root, approval, platform, version, build):
                 meta["push"] = True
             for name, flag in (("signin.apple", "apple_sign_in"),
                                ("device.private-cloud-compute", "private_cloud_compute"),
+                               ("device.age-range", "declared_age_range"),
                                ("device.health-read", "healthkit"),
                                ("device.health-write", "healthkit"),
                                ("device.health-background", "healthkit_background")):

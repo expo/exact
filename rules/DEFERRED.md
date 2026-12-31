@@ -170,6 +170,10 @@ than the beta still needs that reason answered.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
+- **`@exact/age-range`** (LLP 1172.008.000 §3.7). Under the owner waiver of
+  2026-12-23 for requested improvements, the owner released the two Declared
+  Age Range checks and the sharing request for standalone iOS apps.
+
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login. On Windows the same waiver covers per-user startup for portable executables and hidden startup for tray apps. On Linux it covers the autostart entry of an app.
 - **`local/face-tracking`** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). The owner released on-device iOS face weights and head and eye rotations for a native avatar renderer. The same waiver covers macOS camera capture and Vision estimates of facial weights and head rotation. It also covers Android front camera capture and tracking from app-supplied frames.
 - **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released barcode and text recognition and face detection in still pictures in `@exact/vision` on iOS and macOS and face detection in still pictures on Android under the same waiver. The owner also released `cropImage` for visitor photo uploads on iOS, macOS, Android and the web, and `resizeImage` for photo uploads on the same hosts (LLP 1172.008.004). Telling whose face it is stays out.
