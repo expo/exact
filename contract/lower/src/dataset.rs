@@ -423,7 +423,8 @@ pub const EDITOR_FIND: &str = "-exact-find";
 pub const BLOCK_HANDLES: &str = "-exact-block-handles";
 /// Reserved dataset key for the editor upgrade.
 pub const BLOCK_HANDLES_KEY: &str = "exact-block-handles";
-/// The part of an element's box where its layout pan can start.
+/// The part of an element's box where its layout pan can start. On an element inside that box,
+/// `none` keeps the pan from starting there.
 pub const PAN_START: &str = "-exact-pan-start";
 /// Reserved dataset key for the start of a layout pan.
 pub const PAN_START_KEY: &str = "exact-pan-start";
@@ -582,7 +583,7 @@ pub fn part_value(property: &str, value: &str) -> bool {
         "font-size" => hint_size(value).is_some(),
         BLOCK_HANDLES | EDITOR_FIND => value == "true",
         MAXLENGTH_BOUNDARY => value == "grapheme",
-        PAN_START => value == "auto" || pan_start_band(value),
+        PAN_START => pan_start_inside(value) || pan_start_band(value),
         FRAME_SIZING => matches!(value, "auto" | "content-height"),
         "transition" => {
             use exact_motion::{Property, TimingFunction, TransitionProperty, Transitions};
@@ -617,6 +618,16 @@ pub fn part_value(property: &str, value: &str) -> bool {
             }),
         _ => false,
     }
+}
+
+/// Whether a `pan` around the element can start in it.
+fn pan_start_inside(value: &str) -> bool {
+    matches!(value, "auto" | "none")
+}
+
+/// Whether every choice of `value` is one that an element without a `pan` can have.
+pub(crate) fn bounds_outer_pan(value: &Expr) -> bool {
+    literals(value, pan_start_inside)
 }
 
 /// A side of the box, a space and a positive length in pixels.
@@ -930,7 +941,15 @@ impl Lowerer<'_> {
                 if !literals(&a.value, |start| part_value(PAN_START, start)) {
                     self.errors.push(LowerError {
                         id: "lower-attr-value",
-                        message: r#"Set `-exact-pan-start` to `auto` or to a side and a positive length in px, as in "inline-start 20px". The sides are left, right, top, bottom, inline-start and inline-end. Write a literal or a choice between literals."#.into(),
+                        message: r#"Set `-exact-pan-start` to `auto` or to a side and a positive length in px, as in "inline-start 20px". The sides are left, right, top, bottom, inline-start and inline-end. On an element inside the one with `pan`, `none` keeps the pan from starting there. Write a literal or a choice between literals."#.into(),
+                        span: a.span,
+                    });
+                } else if attrs.iter().any(|a| a.name == "pan")
+                    && !literals(&a.value, |start| start != "none")
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: "`-exact-pan-start=\"none\"` goes on an element inside the one with `pan`. To turn off the pan of this element, write `pan=(off ? none : action)`.".into(),
                         span: a.span,
                     });
                 } else if !literals(&a.value, |start| start == "auto") {

@@ -241,3 +241,98 @@ fn a_submenu_row_opens_only_a_menu_from_the_page() {
         );
     }
 }
+
+/// An action opens a panel or a menu beside a named element of the page.
+#[test]
+fn seeded_an_action_opens_a_popover_of_the_page() {
+    const PAGE: &str = r#"component App:
+  state shown = ""
+  state name = "info"
+  action show:
+    showPopover("info", source="anchor")
+  action flip:
+    togglePopover("info")
+  action hide:
+    hidePopover("info")
+  action told(e: ToggleEvent):
+    shown = e.newState
+  view:
+    column:
+      text "Report" id="anchor"
+      button "Show" press=show
+      button "Flip" press=flip
+      column id="info" popover="auto" toggle=told:
+        button "Hide" press=hide
+      text shown
+"#;
+    for (from, to) in [
+        ("", ""),
+        ("popover=\"auto\"", "popover=\"manual\""),
+        ("popover=\"auto\"", "popover=\"auto\" role=\"menu\""),
+        // A computed name can be any popover, and a computed `id` any source.
+        ("showPopover(\"info\"", "showPopover(name"),
+        ("source=\"anchor\"", "source=name"),
+        ("id=\"anchor\"", "id=name"),
+    ] {
+        let page = plan(&PAGE.replacen(from, to, 1));
+        let runner = admit(&page, &App::default());
+        assert_eq!(runner.unwrap(), Runner::Standard, "{to}");
+    }
+    for (from, to, reason) in [
+        (
+            "hidePopover(\"info\")",
+            "hidePopover(\"other\")",
+            "give `showPopover`, `togglePopover` and `hidePopover` the `id`",
+        ),
+        ("id=\"anchor\"", "", "that `source` names"),
+        (
+            "column id=\"info\"",
+            "dialog aria-label=\"Info\" id=\"info\"",
+            "Remove it from a `dialog`",
+        ),
+        (
+            "source=\"anchor\"",
+            "source=\"anchor\", sourceRect=DOMRect(x=1, y=1, width=9, height=9)",
+            "Remove `sourceRect`",
+        ),
+        (
+            "source=\"anchor\"",
+            "source=\"anchor\", selectionStart=1, selectionEnd=3",
+            "`selectionStart`",
+        ),
+        (
+            "text \"Report\"",
+            "button \"Icon\" -exact-menu=\"status\" popovertarget=\"info\"\n      text \"Report\"",
+            "of its own",
+        ),
+        (
+            "text shown",
+            "button \"Save\" interestfor=\"tip\"\n      text \"Saves\" id=\"tip\" popover=\"hint\" toggle=told",
+            "Windows delivers `toggle` from a panel",
+        ),
+    ] {
+        // A command with a computed name does not excuse the others.
+        for computed in ["", "  action other:\n    showPopover(name, source=name)\n"] {
+            let page = PAGE.replacen(from, to, 1);
+            assert_ne!(page, PAGE, "{from}");
+            let page = page.replace("  action told", &format!("{computed}  action told"));
+            let message = refused(&plan(&page));
+            assert!(message.contains(reason), "{to}: {message}");
+        }
+    }
+    // Neither does a computed source excuse the target of the same command.
+    let computed = "showPopover(\"other\", source=name)";
+    let page = PAGE.replace("showPopover(\"info\", source=\"anchor\")", computed);
+    let message = refused(&plan(&page));
+    assert!(message.contains("give `showPopover`"), "{message}");
+    // The menu of a status icon belongs to the icon.
+    let icon = "button \"Icon\" -exact-menu=\"status\" popovertarget=\"tools\"\n      column id=\"tools\" popover=\"auto\" role=\"menu\":\n        button \"Hide\" press=hide\n      text shown";
+    let page = PAGE.replace("text shown", icon);
+    assert_eq!(
+        admit(&plan(&page), &App::default()).unwrap(),
+        Runner::Standard
+    );
+    let page = page.replace("hidePopover(\"info\")", "hidePopover(\"tools\")");
+    let message = refused(&plan(&page));
+    assert!(message.contains("the menu of an icon"), "{message}");
+}

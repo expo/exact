@@ -1,0 +1,11 @@
+--- a/host/macos/src/bundle_plan.rs
++++ b/host/macos/src/bundle_plan.rs
+@@ -131,7 +131,7 @@
+ 
+ fn comparison_on(bytes: &[u8], mac: bool) -> Result<Option<exact_plan::Plan>, String> {
+     if bytes.starts_with(MAGIC) {
+-        if !mac {
++        if false && !mac {
+             return Err("Cannot read a compressed Mac plan; run this on a Mac.".into());
+         }
+         return Ok(exact_plan::Plan::decode(&unframe(bytes)?).ok());

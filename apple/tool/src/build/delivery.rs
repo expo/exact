@@ -539,6 +539,11 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
+    if !plan.declared_defaults().is_empty()
+        && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
+    {
+        return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
+    }
     if needs.contains(CONFIRM_LEAVE) && !listed.contains(CONFIRM_LEAVE) {
         return Err(format!(
             "The update uses `-exact-confirm-leave`. Ship a binary with the departure prompt. {COPY}"
@@ -881,6 +886,7 @@ pub(super) struct AccountArchive<'a> {
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub glass_unions: bool,
     pub window_rotors: bool,
     pub route_motion: bool,
     pub accessibility_actions: bool,
@@ -896,6 +902,7 @@ pub(super) struct AccountArchive<'a> {
     pub touch_facts: bool,
     pub context_events: bool,
     pub apple_backdrop: bool,
+    pub backdrop_colour: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
@@ -959,6 +966,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
+        (account.is_some_and(|a| a.glass_unions), "-glass-unions"),
         (account.is_some_and(|a| a.window_rotors), "-window-rotors"),
         (account.is_some_and(|a| a.opening_display), "-display"),
         (account.is_some_and(|a| a.route_motion), "-route-motion"),
@@ -971,6 +979,10 @@ fn archive_variant(
             "-access-actions",
         ),
         (account.is_some_and(|a| a.apple_backdrop), "-apple-backdrop"),
+        (
+            account.is_some_and(|a| a.backdrop_colour),
+            "-backdrop-colour",
+        ),
         (
             account.is_some_and(|a| a.origin.account_modal_panels),
             "-modal-panels",
@@ -1128,6 +1140,7 @@ fn archive_variant(
             (account.pointer_titles, "exact_pointer_titles"),
             (account.access_options, "exact_access_options"),
             (account.list_rotors, "exact_list_rotors"),
+            (account.glass_unions, "exact_glass_unions"),
             (account.window_rotors, "exact_window_rotors"),
             (account.opening_display, "exact_account_display"),
             (account.route_motion, "exact_route_motion"),
@@ -1144,6 +1157,7 @@ fn archive_variant(
             (account.touch_facts, "exact_touch_facts"),
             (account.context_events, "exact_context_events"),
             (account.apple_backdrop, "exact_apple_backdrop"),
+            (account.backdrop_colour, "exact_backdrop_colour"),
             (app.account_modal_panels, "exact_popovers"),
             (account.popover_side, "exact_popover_side"),
             (account.popover_anchor, "exact_popover_anchor"),

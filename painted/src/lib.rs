@@ -6,6 +6,7 @@ mod line_inks;
 mod moves;
 mod over;
 mod pictures;
+mod run_boxes;
 
 use exact_scene::{
     exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, Role, ScrollExtent,
@@ -20,7 +21,13 @@ use moves::moved;
 pub use moves::{movers, stays};
 pub use pictures::is_symbol;
 use pictures::{ink_of, picture};
-use std::{collections::HashMap, fmt::Write, sync::Arc};
+use run_boxes::runs;
+pub use run_boxes::RunBox;
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write,
+    sync::Arc,
+};
 
 pub type Frame = (f32, f32, f32, f32);
 
@@ -205,6 +212,8 @@ pub struct Decor {
     pub lines: Vec<LineInk>,
     /// The colours of the elements in its text in order, where one has another than the text.
     pub inks: Vec<Ink>,
+    /// What lies under some of its words. One is over those that it is in.
+    pub runs: Vec<RunBox>,
 }
 
 /// One node in paint order, including structural nodes with no drawing facts.
@@ -368,6 +377,8 @@ struct Accum<'a> {
     faded: HashMap<u32, Arc<Faded>>,
     /// The nodes so far that cast a shadow of all that they show.
     casts: HashMap<u32, Vec<Cast>>,
+    /// The runs that the drawing of their text has a box for.
+    boxed: HashSet<u32>,
     #[cfg(exact_tier2_text)]
     bad_glyphs: Option<(u32, &'static str)>,
 }
@@ -535,7 +546,7 @@ impl Accum<'_> {
             self.owned.push((node, control));
         } else if let Some(whole) = within.paragraph.filter(|_| is_run(s, item)) {
             self.owned.push((node, whole));
-            if s.row::<Paint>(node).is_some() {
+            if s.row::<Paint>(node).is_some() && !self.boxed.contains(&node) {
                 let faded = self.faded(s, node, within);
                 self.display
                     .push(Drawing::apart(node, within.clipper, faded, RUN));
@@ -603,9 +614,14 @@ impl Accum<'_> {
         let (mut decor, casts) = decor(s, node);
         if let Some(text) = &glyphs {
             let (lines, inks) = (line_inks(s, node, &text.source_text), inks(s, node, text));
-            if !lines.is_empty() || !inks.is_empty() {
+            let runs = match item.children.is_empty() {
+                true => vec![],
+                false => runs(s, node),
+            };
+            if !lines.is_empty() || !inks.is_empty() || !runs.is_empty() {
+                self.boxed.extend(runs.iter().map(|run| run.node));
                 let decor = decor.get_or_insert_default();
-                (decor.lines, decor.inks) = (lines, inks);
+                (decor.lines, decor.inks, decor.runs) = (lines, inks, runs);
             }
         }
         let paint = s.row::<Paint>(node).map(|(r, _)| *r);
@@ -626,10 +642,7 @@ impl Accum<'_> {
             node,
             rectangle,
             paint,
-            patterns: s.row::<BorderPattern>(node).map_or(0, |(r, _)| {
-                // The bits above the four sides mark the accent colour.
-                r.styles & ((1 << BorderPattern::ACCENT_SHIFT) - 1)
-            }),
+            patterns: patterns(s, node),
             decor: decor.map(Box::new),
             text,
             glyphs,
@@ -651,6 +664,13 @@ impl Accum<'_> {
             faded,
         });
     }
+}
+
+fn patterns(s: &Snapshot, node: u32) -> u32 {
+    // The bits above the four sides mark the accent colour.
+    let sides = (1 << BorderPattern::ACCENT_SHIFT) - 1;
+    s.row::<BorderPattern>(node)
+        .map_or(0, |(row, _)| row.styles & sides)
 }
 
 impl Drawing {
@@ -765,7 +785,8 @@ fn inks(s: &Snapshot, node: u32, lines: &ExglDocument) -> Vec<Ink> {
 pub const APART: &str = "a part of the page in a view of its own";
 /// [`Drawing::unread`] of the top of another part that this one shows itself.
 pub const POSED: &str = "a box that a transform moves";
-/// [`Drawing::unread`] of a run whose words are in the glyph lines of its paragraph.
+/// [`Drawing::unread`] of a run whose words are in the glyph lines of its paragraph, where the scene does
+/// not say what place it has there.
 pub const RUN: &str = "the background or border of a run of text";
 /// [`Drawing::unread`] of what a view of its own shows.
 pub const VIEWS: [&str; 4] = ["a canvas", "a native view", "a web view", "a video"];

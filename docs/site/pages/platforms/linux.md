@@ -44,7 +44,7 @@ The `linux` profile keeps the presenters small, and compiles for speed what a pa
 
 `exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one. Apps that use optional Linux capabilities such as collections or accounts need the matching Cargo features from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml).
 
-An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself.
+An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself, and another one if it has a collection.
 
 An app with [`"renderer": "uniform"`](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) uses no presenter. Each build compiles the app's window with the parts that the app needs, so skip the installs of presenters on this page. Install the development files that they name, such as those of GStreamer for a video.
 

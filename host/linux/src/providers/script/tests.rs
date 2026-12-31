@@ -1,5 +1,6 @@
 use super::super::{tests::LIMIT, *};
-use super::{Mail, Mailbox};
+use super::Mail;
+use crate::answer::Mailbox;
 use exact_module_schema::local;
 use std::fs;
 
@@ -287,6 +288,34 @@ fn seeded_app_ts_passes_the_checks_that_contract_does() {
     let ended = rx.recv_timeout(LIMIT).err();
     assert_eq!(ended, Some(mpsc::RecvTimeoutError::Disconnected));
     assert!(!editor.live());
+}
+
+#[cfg(all(feature = "data-actor", feature = "services"))]
+#[test]
+fn a_call_that_is_over_leaves_nothing_to_cancel() {
+    let mut d = Driver::new();
+    let module = exact_js_ibex_compile::compile_module("app.ts", BUNDLE).unwrap();
+    let (gate, files) = (d.services.gate.clone(), Default::default());
+    let script =
+        super::Script::open_sending(d.plan.clone(), module.bytes, gate, files, Ok).unwrap();
+    let sent = script.sent.clone().unwrap();
+    let left = || {
+        let left = std::cell::Cell::new(0);
+        sent.retain(|_| {
+            left.set(left.get() + 1);
+            true
+        });
+        left.get()
+    };
+    d.services.script = Some(script);
+    assert_eq!(d.asked("echo").unwrap(), "echo 3");
+    d.asked("erase").unwrap_err();
+    assert_eq!(left(), 0);
+    d.call(2, "held", false);
+    assert_eq!(left(), 1);
+    d.services.cancel(2);
+    assert_eq!(left(), 0);
+    d.release.send(()).unwrap();
 }
 
 #[cfg(feature = "clipboard-image")]

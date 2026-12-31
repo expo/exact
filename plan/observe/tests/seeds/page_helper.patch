@@ -1,0 +1,11 @@
+--- a/web/src/web_settings.rs
++++ b/web/src/web_settings.rs
+@@ -174,7 +174,7 @@
+     // It holds the others, so it comes last.
+     let script = select_template(&script, "forgets", forgets);
+     let script = crate::events::compact_script(&script);
+-    let reader = optional(records, || {
++    let reader = optional(false, || {
+         crate::events::compact_script(include_str!("web-persist-record.js"))
+     });
+     Ok(format!(

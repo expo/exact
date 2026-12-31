@@ -409,9 +409,14 @@ fn box_list(p: &exact_core_plan::paint::PaintInputs<'_>) -> Option<(u32, [f32; 6
     if let Some(list) = p.transform_list {
         return Some(match list.matrix {
             BoxMatrix::Affine(m) => (1, m.map(f32::from_bits)),
-            BoxMatrix::Tilt(angle, inverse) => {
-                (2, [angle, inverse, 0, 0, 0, 0].map(f32::from_bits))
-            }
+            BoxMatrix::Tilt {
+                about_x,
+                degrees,
+                inverse,
+            } => (
+                if about_x { 3 } else { 2 },
+                [degrees, inverse, 0, 0, 0, 0].map(f32::from_bits),
+            ),
         });
     }
     p.animations

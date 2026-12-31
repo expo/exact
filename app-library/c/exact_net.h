@@ -39,6 +39,7 @@ static inline const char *exact_net_error_kind_name(int kind) {
         case EXACT_NET_ERR_HTTP_STATUS: return "http_status";
         case EXACT_NET_ERR_INVALID_INPUT: return "invalid_input";
         case EXACT_NET_ERR_PROTOCOL: return "protocol";
+        case EXACT_NET_ERR_UNSENT: return "unsent";
         default: return "other";
     }
 }

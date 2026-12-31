@@ -604,7 +604,7 @@ impl ObservedNode {
             }
         }
     }
-    pub(super) fn clone_retaining(&self, arena: &FragmentArena) -> Self {
+    pub(crate) fn clone_retaining(&self, arena: &FragmentArena) -> Self {
         for entry in self.questions.iter() {
             entry.retain(arena);
         }
@@ -667,22 +667,42 @@ impl ObservedNode {
             later: run > caller.run || self.missed == Missed::Later,
         }
     }
-    /// The record of a box that has none, by a parent that asked only for this layout of it, in the
-    /// space that the layout names. It holds the layout twice: in its question, and as accepted.
-    pub(crate) fn first(
-        (parent, parent_epoch, parent_run): (NodeKey, Epoch, u64),
+    fn is_of_epoch(&self, caller: &Caller) -> bool {
+        self.parent() == Some(caller.node) && self.parent_epoch == caller.epoch
+    }
+    /// Whether no question of the record stays once `caller` asks, and it is then complete.
+    #[inline(always)]
+    pub(crate) fn starts_over(&self, caller: &Caller) -> bool {
+        let kept = self.kept_for(caller, None);
+        let stands = self.missed == Missed::Standing && self.is_of_epoch(caller);
+        kept.questions == 0 && !kept.same_run && !kept.replaced && !stands
+    }
+    /// Makes this record, which starts over, that of a parent which asked only for this layout, in the
+    /// space that the layout names. What the box's own runs noted stays. The record takes over two
+    /// references to the layout: for its question, and as accepted.
+    #[inline(always)]
+    pub(crate) fn hold_only(
+        &mut self,
+        arena: &FragmentArena,
+        caller: &Caller,
         (solver, run_serial): (Solver, u64),
         layout: FragmentId,
-    ) -> Self {
+    ) {
+        let ends = if self.is_of_epoch(caller) { 0 } else { EARLIER };
+        self.set_run(run_serial, true);
+        self.flags &= !(MIXED | WIDTHS | ends);
+        if self.held.below() {
+            self.held = Held::Renewed;
+        }
+        self.parent_raw = caller.node;
+        self.parent_epoch = caller.epoch;
+        self.parent_run = caller.run;
+        (self.standing, self.missed) = (0, Missed::Nothing);
         let asked = ObservedEntry::Box(CacheKind::Layout, solver, Asked::OWN, layout);
-        Self {
-            parent_raw: parent,
-            parent_epoch,
-            parent_run,
-            run_serial,
-            questions: ObservedQuestions::One(asked),
-            accepted_raw: layout,
-            ..Default::default()
+        let old = core::mem::replace(&mut self.questions, ObservedQuestions::One(asked));
+        old.iter().for_each(|entry| entry.release(arena));
+        if let Some(old) = self.replace_accepted(Some(layout)) {
+            arena.release(old);
         }
     }
     fn miss(&mut self, stands: bool) {

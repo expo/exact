@@ -32,6 +32,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "disposeNativeViews(host)",
             "closeReaders(host)",
             "closeMaterialHost(host)",
+            "closeGlassUnions(host)",
             "closeBoxShadowHost(host)",
             "closeTransformHost(host)",
             "closeScrollEdgeHost(host)",
@@ -111,7 +112,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
     ),
     (
         "settleLinkedHosts",
-        "(_ host: SessionView, _ revision: Revision, _ shown: Snapshot, _ changed: @autoclosure () -> Set<UInt32>, _ placed: @autoclosure () -> Set<UInt32>)",
+        "(_ host: SessionView, _ revision: Revision, _ shown: Snapshot, _ changed: @autoclosure () -> Set<UInt32>, _ placed: @autoclosure () -> Set<UInt32>, _ animated: Bool)",
         &[
             "flushPendingBeginRefreshingHook(host)",
             "applyTransformDeltaHook(host, revision)",
@@ -122,6 +123,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "finishRowRasterApply(host, shown)",
             "applySystemBars(host, revision)",
             "refreshPointerTips(host)",
+            "settleGlassUnions(host, revision, shown, changed().union(placed()), animated)",
             "refreshWidgetBackOwners(host, changed().union(placed()))",
             "refreshDateSuggestions(host, shown, changed())",
             "refreshSliderLists(host, shown, changed(), !revision.removals.isEmpty)",
@@ -155,13 +157,18 @@ pub(super) fn moments<'a>(sources: impl IntoIterator<Item = &'a str>) -> String 
     out
 }
 
-/// Add the moments of an app to its Swift files.
-pub fn link(out: &Path, sources: &mut Vec<PathBuf>) -> io::Result<()> {
+/// Embedded hosts keep the generated declarations in memory until all presenters are selected.
+pub(super) fn for_sources(sources: &[PathBuf], generated: &str) -> io::Result<String> {
     let swift = |path: &&PathBuf| path.extension().is_some_and(|kind| kind == "swift");
     let read = sources.iter().filter(swift).map(fs::read_to_string);
     let texts = read.collect::<io::Result<Vec<_>>>()?;
+    Ok(moments(texts.iter().map(String::as_str).chain([generated])))
+}
+
+/// Add the moments of an app to its Swift files.
+pub fn link(out: &Path, sources: &mut Vec<PathBuf>) -> io::Result<()> {
     let file = out.join("Moments.swift");
-    fs::write(&file, moments(texts.iter().map(String::as_str)))?;
+    fs::write(&file, for_sources(sources, "")?)?;
     sources.push(file);
     Ok(())
 }

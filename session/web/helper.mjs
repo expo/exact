@@ -812,13 +812,11 @@ async function nextRequest({rest}){
   }
   return found&&{...found,work:released(found.work)};
 }
-// The browser receives a response or a lost connection from the network. No network gives the
-// other failures, so the app's record of the request takes them.
 async function answerRequest({ticket,reply:{Response:response,Failed:failure}}){
   const url=await evaluate(`exactRequests.url(${ticket})`);
   if(!url)return false;
   const send=own=>evaluate(`exactRequests.send(${ticket},${JSON.stringify(own)})`);
-  if(failure&&failure.kind!=='Network'){await send(failure);return true;}
+  if(failure){await send(failure);return true;}
   let refused;
   const paused=async({sessionId,method,params})=>{
     if(sessionId!==page||method!=='Fetch.requestPaused')return;
@@ -830,7 +828,6 @@ async function answerRequest({ticket,reply:{Response:response,Failed:failure}}){
     const fulfil=(responseCode,responseHeaders,body)=>call('Fetch.fulfillRequest',{requestId,responseCode,responseHeaders,body});
     if(request.method==='OPTIONS')return fulfil(204,[...cors,admit('Allow-Methods',own['access-control-request-method']),
       admit('Allow-Headers',own['access-control-request-headers']??'')]);
-    if(failure)return call('Fetch.failRequest',{requestId,errorReason:'ConnectionFailed'});
     const given=response.headers.filter(([name])=>!/^access-control-/i.test(name)).map(([name,value])=>({name,value}));
     // A server with web sign-in confirms the login of each request.
     const login=own['exact-login'];
