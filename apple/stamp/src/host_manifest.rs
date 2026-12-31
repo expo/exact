@@ -48,6 +48,8 @@ impl PlanFormatContract {
                 );
             }
         }
+        let (shapes, version) = exact_plan::CODE_SHAPES;
+        optional_table_digests.insert(shapes.into(), format!("{version:016x}"));
         Self {
             format_version: exact_plan::FORMAT_VERSION,
             core_digest: format!("{:016x}", exact_plan::FORMAT_DIGEST),

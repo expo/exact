@@ -56,6 +56,8 @@ The plain Core product accepts only the empty format tag. Run `RUSTFLAGS="--cfg 
 
 ## 3. JSON catalogs and compile-time checks
 
+Native sessions check the shared string pool, references and table ranges at load. Before the first `t` lookup in a table, the session checks message syntax and strict key order throughout that table. A missing key triggers the same check for the base table. Windows sharing an immutable plan share each result. A damaged table refuses the lookup by language name. Builds and explicit plan validation check every table.
+
 Each declared locale has one flat JSON object at `strings/<locale>.json` mapping string keys to MF2 messages:
 
 - **Simple messages:** `{name}` (Contract shorthand) or `{$name}` interpolates a named argument; `\{`, `\}`, and `\\` escape literal syntax characters.

@@ -49,6 +49,7 @@ class LibraryBackgroundService : JobService() {
         activeCancels.put(jobId, cancel)?.trigger()
         try {
             executor.execute {
+                bindKotlinAndroidContext(applicationContext)
                 val host = LibraryServicesHost(applicationContext, activity = null)
                 var needsReschedule = false
                 try {

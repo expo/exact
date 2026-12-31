@@ -1167,6 +1167,9 @@ fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr) {
                  \x20   }\n}\n\n",
             );
         }
+        DirectReturnIr::Unit | DirectReturnIr::String => {
+            unreachable!("direct unit/string return not yet enabled for Blood")
+        }
         DirectReturnIr::Record { layout, .. } => {
             let _ = writeln!(
                 out,

@@ -66,7 +66,7 @@ uint16_t exact_account_origin_proxy(const void *done);
 bool exact_account_origin_streaming(const void *done);
 bool exact_account_origin_part(void *done, uint16_t status, const uint8_t *data, size_t len);
 // A request's answer: an HTTP status, its headers and its body, or -1 network, -2 timeout,
-// -3 refused or -4 decode. A failure carries the carrier's text as the body.
+// -3 refused, -4 decode or -5 unsent. A failure carries the carrier's text as the body.
 void exact_account_origin_answered(void *done, int32_t status, const uint8_t *headers,
                                    size_t headers_len, const uint8_t *body, size_t len);
 

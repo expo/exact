@@ -233,3 +233,56 @@ fn age_range_checks_are_reads_and_only_a_press_can_request_sharing() {
         out.findings
     );
 }
+
+#[test]
+fn play_age_signals_require_android_a_press_and_the_age_grant() {
+    let manifest = include_str!("../../../../modules/packages/age-range/tests/play/app.json");
+    let files = [
+        ("app.json", manifest.as_bytes()),
+        (
+            "app.contract",
+            &include_bytes!("../../../../modules/packages/age-range/tests/play/app.contract")[..],
+        ),
+        (
+            "app.test.contract",
+            &include_bytes!("../../../../modules/packages/age-range/tests/play/app.test.contract")
+                [..],
+        ),
+    ];
+    for op in ["exact check android", "exact test"] {
+        let (out, _) = run(op, &files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    let (out, _) = run("exact check ios", &files);
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("requestPlayAgeSignals") && f.message.contains("Android")),
+        "{:?}",
+        out.findings
+    );
+    let read = br#"use requestPlayAgeSignals, PlayAgeSignals from "@exact/age-range"
+component App:
+  resource answer = requestPlayAgeSignals(mandatoryOnly=true) as shape PlayAgeSignals
+  view:
+    text "Age"
+"#;
+    let (out, _) = run("exact check android", &[files[0], ("app.contract", read)]);
+    assert!(
+        finding(&out, "[contract-module-kind]").is_some(),
+        "{:?}",
+        out.findings
+    );
+    let missing = manifest.replace("\"device.age-range\"", "");
+    let (out, _) = run(
+        "exact check android",
+        &[("app.json", missing.as_bytes()), files[1]],
+    );
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("device.age-range")),
+        "{:?}",
+        out.findings
+    );
+}

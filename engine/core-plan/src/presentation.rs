@@ -523,15 +523,6 @@ pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
                     .is_some()))
 }
 
-/// A reduced-motion rule with no base transition selects an absent value
-/// on the other branch (LLP 1223.001 D2).
-pub fn transition_text(value: &Value) -> Option<&str> {
-    match value {
-        Value::Option(None) => Some("none"),
-        _ => value.as_str().map(str::trim),
-    }
-}
-
 /// The duration in seconds that a mount's layout timing text selects.
 pub fn layout_duration(text: &str) -> Option<f32> {
     let mut policy = Presentation::default();

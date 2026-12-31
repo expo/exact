@@ -70,6 +70,9 @@ pub struct PlanBuilder {
     mutation_refreshes_by: runs::Runs,
     /// The functions expanded in each code body that has any.
     pub expansions: std::collections::BTreeMap<Vec<u8>, Vec<Expansion>>,
+    /// Whether the plan that this one continues shares shapes. An edit undoes it.
+    #[cfg(exact_code_shapes)]
+    shares_shapes: bool,
 }
 
 /// A `types` row's structure: what makes two rows equal.
@@ -198,6 +201,8 @@ impl PlanBuilder {
             .map(|(i, s)| (s.to_owned(), StrId(i as u32)))
             .collect();
         PlanBuilder {
+            #[cfg(exact_code_shapes)]
+            shares_shapes: plan.shares_code_shapes(),
             plan,
             interned,
             ..PlanBuilder::default()
@@ -1346,6 +1351,10 @@ impl PlanBuilder {
                 row.source.map(|s| s.0),
             )
         });
+        #[cfg(exact_code_shapes)]
+        if self.shares_shapes {
+            self.plan.share_code_shapes();
+        }
         self.plan.validate()?;
         Ok(self.plan)
     }

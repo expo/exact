@@ -122,12 +122,38 @@ pub(super) struct Frame {
     /// The testIds of the password fields, which are no targets.
     passwords: Vec<String>,
     covers: Vec<(Cover, Edges)>,
+    page: Option<Page>,
+    #[serde(skip)]
+    pub since: usize,
+}
+
+#[derive(Clone, Deserialize)]
+struct Page {
+    logical: [u32; 2],
+    physical: [u32; 2],
+    visible: bool,
+    minimized: bool,
+    route: String,
+    painted: bool,
+    mounted: usize,
+    texts: Vec<String>,
+    changes: Vec<[u32; 3]>,
+}
+
+impl Frame {
+    pub fn change_count(&self) -> usize {
+        self.page.as_ref().map_or(0, |page| page.changes.len())
+    }
 }
 
 fn missing(frame: &Frame, id: &str) -> String {
     let mut why = format!("No painted element has testId {id:?}.");
     if let Some(reason) = frame.unpainted.get(id) {
         why.push_str(&format!(" Mounted but {reason}."));
+    } else if frame.passwords.iter().any(|name| name == id) {
+        why.push_str(" Mounted but private.");
+    } else {
+        why.push_str(" The page has no element with this testId.");
     }
     const LIMIT: usize = 12;
     let ids: std::collections::BTreeSet<_> = frame.targets.iter().map(|t| &t.id).collect();
@@ -144,6 +170,40 @@ fn missing(frame: &Frame, id: &str) -> String {
             why.push_str(&format!(" and {} more", ids.len() - LIMIT));
         }
         why.push('.');
+    }
+    if let Some(page) = &frame.page {
+        let [w, h] = page.logical;
+        let [pw, ph] = page.physical;
+        let visibility = if page.visible { "visible" } else { "hidden" };
+        let state = if page.minimized {
+            "minimized"
+        } else {
+            "not minimized"
+        };
+        why.push_str(&format!(" At the last presentation on {:?}, the window was {visibility} and {state}. Content measured {w}×{h} logical pixels ({pw}×{ph} physical pixels).", page.route));
+        if !page.painted {
+            why.push_str(&format!(
+                " The page is empty ({} mounted elements).",
+                page.mounted
+            ));
+        } else if !page.texts.is_empty() {
+            let texts = page
+                .texts
+                .iter()
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>();
+            why.push_str(&format!(" Painted text includes {}.", texts.join(", ")));
+        }
+        let mut changes = page.changes.iter().skip(frame.since).peekable();
+        if changes.peek().is_some() {
+            why.push_str(" Client changes since the previous step (physical pixels)");
+            for [w, h, dpi] in changes {
+                why.push_str(&format!(" → {w}×{h} at {dpi} DPI"));
+            }
+            why.push('.');
+        } else {
+            why.push_str(" No resize or DPI change since the previous step.");
+        }
     }
     if let Some(error) = &frame.last_error {
         why.push_str(&format!(" Last error was {error:?}."));
@@ -542,6 +602,51 @@ mod tests {
             .write_image_data(&[0; 8193])
             .unwrap();
         assert!(prepare_display(&path, dir.path()).is_err());
+    }
+
+    #[test]
+    fn missing_words_after_resize() {
+        let f = frame(|f| {
+            f["targets"] = serde_json::json!([]);
+            f["page"] = serde_json::json!({
+                "logical":[800,600],"physical":[1000,750],"route":"/edit",
+                "visible":false,"minimized":true,"painted":false,"mounted":4,
+                "texts":[],"changes":[[900,700,96],[1000,750,120]]
+            });
+        });
+        let why = missing(&f, "words");
+        for fact in [
+            "The page has no element with this testId.",
+            "empty",
+            "4 mounted",
+            "800×600 logical",
+            "1000×750 physical",
+            "hidden and minimized",
+            "/edit",
+            "900×700 at 96 DPI",
+            "1000×750 at 120 DPI",
+        ] {
+            assert!(why.contains(fact), "{why}");
+        }
+    }
+
+    #[test]
+    fn missing_on_an_unnamed_page_shows_only_recent_changes() {
+        let mut f = frame(|f| {
+            f["targets"] = serde_json::json!([]);
+            f["page"] = serde_json::json!({
+                "logical":[800,600],"physical":[1000,750],"route":"/",
+                "visible":true,"minimized":false,"painted":true,"mounted":4,
+                "texts":["Editor closed"],"changes":[[900,700,96],[1000,750,120]]
+            });
+        });
+        f.since = 1;
+        let why = missing(&f, "words");
+        assert!(why.contains("Editor closed") && why.contains("visible and not minimized"));
+        assert!(!why.contains("empty") && !why.contains("96 DPI"));
+        assert!(why.contains("120 DPI"));
+        f.since = f.change_count();
+        assert!(missing(&f, "words").contains("No resize or DPI change"));
     }
 
     #[test]
